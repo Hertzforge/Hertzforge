@@ -312,8 +312,11 @@ later app updates from.
   services of its own (there is no single-instance handling yet). On Linux the `.hforge` type is
   named by a MIME type no package declares yet.
 - On macOS the File menu has Open, Import, Save and Save As; on Windows and Linux, which have no menu
-  bar yet, those are buttons in the top bar. They use the native dialogs, and files dropped on the
-  window open or import by their paths (`capabilities/main.json` grants the main window its events
-  and the two dialogs; the display windows get nothing).
+  bar yet, those are buttons in the top bar. They use the native dialogs. Files dropped on the
+  window, or pasted, are imported into the open project by their paths, as Import does; a `.hforge`
+  or `.vdyn` project or a run's `run.json` opens in its place instead, after asking when that loses
+  unsaved changes, and a `.mat` or HDF5 file opens only into a project that holds nothing yet
+  (`capabilities/main.json` grants the main window its events and the two dialogs; the display
+  windows get nothing).
 - Windows on Arm.
 - Updates on Windows and Linux: the updater is wired for the macOS app only.

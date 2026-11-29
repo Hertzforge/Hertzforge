@@ -1,19 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectState, type AppState } from '$lib/app/state.svelte';
-import { askToReplace, openingOrder } from './files';
+import { askToReplace, openingOrder, opensOnDrop } from './files';
 
 const g = globalThis as Record<string, unknown>;
 
-function summary(modified: boolean) {
-	return { title: 'Survey', file: null, modified, objects: [], groups: [] };
+function summary(modified: boolean, objects: { name: string }[] = []) {
+	return { title: 'Survey', file: null, modified, objects, groups: [] };
 }
 
-function state(modified: boolean | null) {
+function state(modified: boolean | null, objects: { name: string }[] = []) {
 	const request = vi.fn(async (_method: string, _params: Record<string, unknown>) => ({ project: summary(false) }));
 	const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, workspace: 'signals' };
 	const project = new ProjectState(app as unknown as AppState);
 	project.apply = vi.fn();
-	if (modified !== null) project.summary = summary(modified) as unknown as ProjectState['summary'];
+	if (modified !== null) project.summary = summary(modified, objects) as unknown as ProjectState['summary'];
 	return { project, sent: () => request.mock.calls.map(([method, params]) => [method, params.path]) };
 }
 
@@ -89,6 +89,72 @@ describe('opening over the open project', () => {
 		const { project, sent } = state(true);
 		await project.openPaths(['/a/one.hforge', '/a/x.unv']);
 		expect(sent()).toEqual([]);
+	});
+});
+
+describe('a file dropped on the window', () => {
+	const work = [{ name: 'Survey FRFs' }];
+
+	it('adds a data file to a project with unsaved work, asking nothing', async () => {
+		const confirm = vi.fn().mockReturnValue(false);
+		vi.stubGlobal('confirm', confirm);
+		const { project, sent } = state(true, work);
+		await project.dropPaths(['/a/run3.mat']);
+		expect(sent()).toEqual([['project.import', '/a/run3.mat']]);
+		expect(confirm).not.toHaveBeenCalled();
+	});
+
+	it('adds HDF5 and other data files the same way, whatever their case', async () => {
+		const { project, sent } = state(false, work);
+		await project.dropPaths(['/a/RUN.MAT', '/a/data.h5', '/a/data.hdf5', '/a/data.escdf', '/a/x.unv']);
+		expect(sent().map(([method]) => method)).toEqual(Array(5).fill('project.import'));
+	});
+
+	it('still opens a Hertzforge project, asking first when that loses work', async () => {
+		const confirm = vi.fn().mockReturnValue(true);
+		vi.stubGlobal('confirm', confirm);
+		const { project, sent } = state(true, work);
+		await project.dropPaths(['/a/run3.mat', '/a/other.hforge']);
+		expect(confirm).toHaveBeenCalledOnce();
+		expect(sent()).toEqual([
+			['project.open', '/a/other.hforge'],
+			['project.import', '/a/run3.mat']
+		]);
+	});
+
+	it('opens a .mat file in place of a project that holds nothing yet', async () => {
+		const { project, sent } = state(false);
+		await project.dropPaths(['/a/run3.mat']);
+		expect(sent()).toEqual([['project.open', '/a/run3.mat']]);
+	});
+
+	it('imports a pasted data file into the open project', async () => {
+		g.__TAURI__ = { core: { invoke: vi.fn().mockResolvedValue(['/a/run3.mat']) }, dialog: { open: vi.fn(), save: vi.fn() } };
+		const { project, sent } = state(true, work);
+		await project.paste();
+		expect(sent()).toEqual([['project.import', '/a/run3.mat']]);
+	});
+
+	it('sends a file a browser dropped and imports its upload into the open project', async () => {
+		const request = vi.fn(async (method: string, params: Record<string, unknown>) =>
+			method === 'project.upload' ? { upload: 'u1', received: (params.data as Uint8Array).length } : { added: ['x'], project: summary(true, work) }
+		);
+		const app = { analysis: { request, on: vi.fn() }, analyze: { selectProject: vi.fn() }, workspace: 'signals' };
+		const project = new ProjectState(app as unknown as AppState);
+		project.apply = vi.fn();
+		project.summary = summary(true, work) as unknown as ProjectState['summary'];
+		await project.dropFiles([new File(['data'], 'run3.mat')]);
+		expect(request.mock.calls.map(([method]) => method)).toEqual(['project.upload', 'project.import']);
+		expect(request.mock.calls[1][1]).toEqual({ upload: 'u1' });
+	});
+
+	it('opens only what a drop names: a project, a run, or a shared format into an empty project', () => {
+		expect(opensOnDrop('/a/x.hforge', false)).toBe(true);
+		expect(opensOnDrop('/a/old.vdyn', false)).toBe(true);
+		expect(opensOnDrop('/data/run/run.json', false)).toBe(true);
+		expect(opensOnDrop('/a/run3.mat', false)).toBe(false);
+		expect(opensOnDrop('/a/run3.mat', true)).toBe(true);
+		expect(opensOnDrop('/a/x.unv', true)).toBe(false);
 	});
 });
 
