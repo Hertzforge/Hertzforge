@@ -344,6 +344,25 @@ def mode(index: int, frequency_hz: float, damping: float | None,
     return out
 
 
+def heatmap(title: str, row_label: str, ticks: Sequence[str], x: dict, x_values: Any,
+            values: Any, value_label: str, value_unit: str | None,
+            row_bands: Sequence[dict] = ()) -> dict[str, Any]:
+    """A `heatmap` view: rows of values against frequency, f32 [R, C], one
+    tick per row and `x_values` the frequency of each column. `row_bands`
+    are each row's alarm and abort bands where the values are errors; with
+    none the values run 0 to 1, as a coherence does."""
+    values = np.ascontiguousarray(values, np.float32)
+    x_values = np.ascontiguousarray(x_values, np.float64)
+    if values.ndim != 2 or values.shape != (len(ticks), x_values.size):
+        raise ValueError(f'heatmap {title!r}: values {values.shape} must be one row per tick '
+                         f'({len(ticks)}) and one column per x value ({x_values.size})')
+    return {'view': 'heatmap', 'title': title,
+            'rows': {'label': row_label, 'ticks': [str(t) for t in ticks]},
+            'x': x, 'x_values': x_values, 'values': values,
+            'value': {'label': value_label, 'unit': value_unit},
+            'row_bands': list(row_bands)}
+
+
 def matrix(title: str, rows: dict[str, Any], columns: dict[str, Any],
            values: np.ndarray, value_label: str,
            value_range: tuple[float, float]) -> dict[str, Any]:

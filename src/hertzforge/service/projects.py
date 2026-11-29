@@ -868,6 +868,8 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
         raise bad_request('project.show "quantity" is a quantity the view lists, or null')
     if 'sine_reading' in prefs and prefs['sine_reading'] not in ('curves', 'bars'):
         raise bad_request('project.show "sine_reading" is curves or bars')
+    if 'coherence_reading' in prefs and prefs['coherence_reading'] not in ('curves', 'map'):
+        raise bad_request('project.show "coherence_reading" is curves or map')
     from hertzforge.drawing.viz.geometry import drawing_once
 
     # a view changes nothing, so its mesh is drawn once, and kept for the next view

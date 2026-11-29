@@ -516,6 +516,53 @@ def test_a_histories_forms_with_no_apply_are_averaging_and_the_wavelet_it_draws(
     assert {row['id'] for row in rows if row.get('shows')} == {'project.wavelet'}
 
 
+def test_a_coherence_reads_as_a_map_on_the_flat_plot(plate, validate):
+    """A coherence alone offers the map; on the flat plot with the map chosen it is a heatmap
+    with a row per record (the picked ones, or every one) and every line, on 0 to 1, as the
+    report's coherence figure reads (Brandon, 2026-11-29)."""
+    from hertzforge.core.data import MultipleCoherence
+
+    project = plate.project
+    lines = np.arange(0.0, 200.5, 0.5)
+    gamma = np.vstack([np.linspace(0.0, 1.0, lines.size),
+                       np.full(lines.size, 0.5), np.full(lines.size, 0.9)])
+    gamma[1, 3] = 1.02          # estimation scatter above one
+    gamma[2, 7] = np.nan
+    project.add('Coherence', MultipleCoherence(lines, gamma, response_dof=['1X+', '2Y+', '3Z+']))
+    try:
+        curves = shown(plate, 'Coherence', prefs={'flat': True}, validate=validate)
+        assert curves['offers']['coherence_map'] is True
+        assert [view['view'] for view in curves['views']] == ['spectrum'], 'curves by default'
+        mapped = shown(plate, 'Coherence', prefs={'flat': True, 'coherence_reading': 'map'},
+                       validate=validate)
+        (view,) = mapped['views']
+        assert view['view'] == 'heatmap' and view['row_bands'] == []
+        assert view['rows'] == {'label': 'Channel',
+                                'ticks': [project['Coherence'].record_label(i) for i in range(3)]}
+        assert view['value'] == {'label': 'Coherence', 'unit': None}
+        assert view['x']['label'] == 'Frequency' and view['x']['unit'] == 'Hz'
+        assert view['x']['scale'] == curves['views'][0]['x']['scale'], 'opens as its curves do'
+        assert np.array_equal(view['x_values'], lines), 'every line, not thinned'
+        assert view['values'].shape == (3, lines.size) and view['values'].dtype == np.float32
+        assert view['values'][1, 3] == 1.0, 'held to the top of the scale'
+        assert np.isnan(view['values'][2, 7]), 'left blank'
+        picked = shown(plate, 'Coherence', records={'Coherence': [2, 0]},
+                       prefs={'flat': True, 'coherence_reading': 'map'}, validate=validate)
+        assert picked['views'][0]['rows']['ticks'] == [
+            project['Coherence'].record_label(i) for i in (0, 2)]
+        # the stage is still the stage, and anything else offers no map
+        stage = shown(plate, 'Coherence', prefs={'coherence_reading': 'map'})
+        assert stage['views'][0]['view'] == 'waterfall'
+        frf = named(plate, 'frf')
+        assert shown(plate, frf, prefs={'flat': True, 'coherence_reading': 'map'}
+                     )['views'][0]['view'] == 'spectrum'
+        assert shown(plate, frf)['offers']['coherence_map'] is False
+        with pytest.raises(ProtocolError, match='"coherence_reading" is curves or map'):
+            shown(plate, 'Coherence', prefs={'coherence_reading': 'grid'})
+    finally:
+        project.remove('Coherence')
+
+
 def test_the_averaging_form_draws_its_frames_on_the_history(plate, validate):
     project = plate.project
     history = named(plate, 'time_history')
