@@ -86,6 +86,8 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
     'create_sensors': (('geometry',), 'It holds no points measured on accelerometers'),
     'geometry_from_motion': (
         _HISTORY, 'It needs seven channels of translation with their units declared'),
+    'rigid_body_check': (
+        _HISTORY, 'It needs seven channels of translation with their units declared'),
     'project_onto_basis': (('shape_set',), 'It needs a second shape set'),
     'expand_modes': (('shape_set',), "It needs a model's shape set to expand through"),
     'synthesize_modal_frfs': (('shape_set',), 'It needs real modes'),

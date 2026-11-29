@@ -200,9 +200,10 @@ def test_the_summary_lists_each_objects_verbs_from_the_cores_table(plate):
     state = projects.OpenProject(plate)
     listed = {o['name']: o['verbs'] for o in projects.summary(state)['objects']}
     # the plate's channel table is linked with its record, so it can be read
-    # against the table's ranges as well
+    # against the table's ranges as well, and Infer Geometry reads it, so it can be
+    # checked against a geometry
     assert listed['Time History'] == [verb for verb, _ in plate.verbs('Time History')] + [
-        'overload_check']
+        'overload_check', 'rigid_body_check']
     assert 'compute_frfs' in listed['Time History']
     assert 'compute_frfs' not in listed['Channel Table']
 

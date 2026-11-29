@@ -26,7 +26,7 @@ ParamType = Literal['number', 'integer', 'enum', 'boolean', 'string']
 #: Records, Save As, the averaging settings) says `everywhere`.
 Workspace = Literal['acquire', 'simulate', 'signals', 'sysid', 'random', 'shock', 'transient',
                     'sine', 'modal', 'geometry', 'specify', 'report']
-ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'table']
+ViewKind = Literal['spectrum', 'reading', 'shape3d', 'waterfall', 'matrix', 'table', 'bars']
 
 #: marks a param with no default: the request must give it
 REQUIRED = object()
