@@ -73,7 +73,7 @@ pub mod plants;
 
 pub use hertzforge_sdm::{MatrixStack, C64};
 pub use jointed::{
-    JointLaw, JointedMode, JointedPlant, JointedStep, LevelRule, Simulated, Stepper,
+    DelayedPath, JointLaw, JointedMode, JointedPlant, JointedStep, LevelRule, Simulated, Stepper,
 };
 pub use plant::{
     Discretization, FrfPlant, FrfTaps, ModalPlant, ModalSoftening, Mode, ModeResponse, PlantModel,
