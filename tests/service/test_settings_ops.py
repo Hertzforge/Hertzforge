@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from hertzforge.service import projects
@@ -39,7 +40,8 @@ def settings(state, name='Time History'):
 def test_the_descriptors_validate_and_open_on_settings(validate):
     for op in OPERATIONS:
         validate(op.to_json(), 'operation')
-        assert op.edits
+        # the reading drawn while a pass-band edge is dragged changes nothing, on purpose
+        assert op.edits or op.id == 'project.filter_response'
         # a drag's span is where the pointer let go, not a setting to open on, nor is the word
         # that it was dragged; `more` is the other histories picked beside the source, which is
         # not a setting either
@@ -98,18 +100,156 @@ def test_detected_averaging_frames_the_steady_stretch(state):
     assert {row['label'] for row in reading['rows']} >= {'Frames averaged', 'Line spacing'}
 
 
-@pytest.mark.parametrize(('kind', 'said'), [('low-pass', 'low-pass at 400 Hz'),
-                                            ('high-pass', 'high-pass at 20 Hz'),
-                                            ('band-pass', 'band-pass')])
-def test_a_filter_takes_the_edges_its_kind_has(state, kind, said):
-    trace, reading = run(state.project, 'project.set_filter', kind=kind, low=20.0, high=400.0)
+@pytest.mark.parametrize(('kind', 'said', 'only', 'band'), [
+    ('low-pass', 'low-pass at 400 Hz', 'high', (None, 400.0)),
+    ('high-pass', 'high-pass at 20 Hz', 'low', (20.0, None)),
+    ('band-pass', 'band-pass from 20 to 400 Hz', None, (20.0, 400.0))])
+def test_a_filter_is_drawn_in_frequency_with_the_edges_its_kind_has_to_drag(
+        state, validate, kind, said, only, band):
+    """The preview: the record's spectrum as recorded and through the filter with the
+    filter's response over them, the record in time, and every channel's spectrum on a
+    stage. The pass band is a span on both plots in frequency: a low-pass has its high edge
+    to drag, a high-pass its low edge, a band-pass both."""
+    project = state.project
+    history = project['Time History']
+    views = run(project, 'project.set_filter', kind=kind, low=20.0, high=400.0)
+    wire_views(views, validate)
+    spectrum, trace, stage, reading = views
+    assert [view['view'] for view in views] == ['spectrum', 'spectrum', 'waterfall', 'reading']
+    assert spectrum['title'].endswith(f': {said}, order 4')
+    assert (spectrum['x']['scale'], spectrum['y']['scale']) == ('log', 'log')
+    assert [line['role'] for line in spectrum['series']] == ['drive', 'measured', 'reference']
+    # every curve on the same lines, so the plot takes new curves in place as an edge moves
+    lines = spectrum['series'][0]['x']
+    assert all(np.array_equal(line['x'], lines) for line in spectrum['series'])
+    assert lines[0] > 0 and lines[-1] == history.sample_rate / 2
     assert [line['role'] for line in trace['series']] == ['measured', 'drive']
     assert trace['series'][0]['name'].endswith(', filtered')
-    assert said in reading['rows'][0]['value']
-    listed = settings(state)['filtering']
-    assert listed['kind'] == kind
-    assert ('low' in listed) == (kind != 'low-pass')
-    assert ('high' in listed) == (kind != 'high-pass')
+    assert reading['rows'][0]['value'] == said
+    low = lines[0] if band[0] is None else band[0]
+    high = lines[-1] if band[1] is None else band[1]
+    for view in (spectrum, stage):
+        *stops, passed = view['regions']
+        assert all(region['kind'] == 'cut' for region in stops)
+        assert [(r['x0'], r['x1']) for r in stops] == [
+            span for span in ((lines[0], low), (high, lines[-1])) if span[1] > span[0]]
+        assert (passed['kind'], passed['x0'], passed['x1']) == ('span', low, high)
+        drag = passed['drag']
+        held = {'source': 'Time History', 'kind': kind, 'order': 4, 'record': 1}
+        assert (drag['op'], drag['params'], drag['low'], drag['high']) == (
+            'project.set_filter', held, 'low', 'high')
+        assert drag.get('only') == only
+        assert drag['live'] == {'op': 'project.filter_response', 'params': held}
+        # an edge is let go to three figures, on the plot and a line short of half the rate
+        assert passed['figures'] == 3
+        assert passed['within'] == {'low': lines[0], 'high': lines[-2]}
+    # the stage holds every channel of the record's quantity, on the same lines
+    quantity = history.ordinate_dim[0]
+    alike = [i for i in range(history.num_records) if history.ordinate_dim[i] == quantity]
+    assert len(stage['records']) == len(alike) and stage['x']['scale'] == 'log'
+    # a preview changes nothing
+    assert history.filtering is None and 'filtering' not in settings(state)
+    assert list(project) == ['Channel Table', 'Time History']
+
+
+def test_the_filters_curves_are_the_spectra_of_the_record_and_of_what_apply_makes(state):
+    """The drawn curves against an independent reading: the as-recorded curve is the
+    record's own amplitude spectrum, the filtered curve is the amplitude spectrum of the
+    record Apply makes, and the response is `filters.response` on the same lines, 0 dB on
+    the record's tallest line. Nothing is drawn under a tenth of the record's floor."""
+    from hertzforge.core.filters import Filtering, response
+
+    project = state.project
+    history = project['Time History']
+    spectrum, *_rest = run(project, 'project.set_filter', kind='band-pass', low=50.0,
+                           high=600.0, order=3, record=2)
+    recorded, passed, gain = (line['y'] for line in spectrum['series'])
+    f = spectrum['series'][0]['x']
+    own = history.amplitude_spectrum()
+    expected = np.asarray(own.amplitude[1])[1:]
+    assert np.allclose(recorded, expected, rtol=1e-12, equal_nan=True)
+    # Apply's own record, read the same way
+    run(project, 'project.set_filter', kind='band-pass', low=50.0, high=600.0, order=3,
+        keep=True)
+    made = np.asarray(project['Time History Filtered'].amplitude_spectrum().amplitude[1])[1:]
+    least = 0.1 * expected[expected > 0].min()
+    drawn = np.isfinite(passed)
+    assert drawn.any() and not drawn.all()
+    assert np.allclose(passed[drawn], made[drawn], rtol=1e-9)
+    assert (made[~drawn] < least).all() and (made[drawn] >= least).all()
+    _f, decibels = response(Filtering(low=50.0, high=600.0, order=3), history.sample_rate,
+                            frequencies=f)
+    shown = np.isfinite(gain)
+    assert np.allclose(gain[shown], expected.max() * 10 ** (decibels[shown] / 20), rtol=1e-12)
+    # at an edge the zero-phase filter is 6.02 dB down, which the curve and the rows both say
+    at = int(np.argmin(np.abs(f - 600.0)))
+    assert f[at] == 600.0
+    assert 20 * np.log10(gain[at] / expected.max()) == pytest.approx(-6.0206, abs=1e-3)
+    assert gain[shown].max() <= expected.max() * (1 + 1e-9)
+
+
+def test_the_response_alone_is_read_while_an_edge_is_dragged(state, validate):
+    """`project.filter_response` answers the one view, the same curves the preview draws
+    for the same filter, and changes nothing: it is run again and again under a drag."""
+    project = state.project
+    journaled = len(project.journal)
+    (live,) = run(project, 'project.filter_response', kind='low-pass', high=300.0)
+    wire_views([live], validate)
+    whole, *_rest = run(project, 'project.set_filter', kind='low-pass', high=300.0)
+    assert live['title'] == whole['title']
+    for a, b in zip(live['series'], whole['series'], strict=True):
+        assert a['name'] == b['name'] and np.array_equal(a['y'], b['y'], equal_nan=True)
+    # the edge moved: the filtered curve and the response move, the record's own does not
+    (moved,) = run(project, 'project.filter_response', kind='low-pass', high=150.0)
+    assert np.array_equal(moved['series'][0]['y'], live['series'][0]['y'], equal_nan=True)
+    assert not np.array_equal(moved['series'][2]['y'], live['series'][2]['y'], equal_nan=True)
+    assert [len(line['x']) for line in moved['series']] == [len(line['x']) for line in
+                                                           live['series']]
+    assert project['Time History'].filtering is None and len(project.journal) == journaled
+    with pytest.raises(ProtocolError, match='below half the sample rate'):
+        run(project, 'project.filter_response', kind='low-pass', high=1e6)
+
+
+def test_a_dead_a_constant_and_a_nan_record_each_say_what_they_are():
+    import hertzforge as hz
+    from hertzforge.core.data import TimeHistory
+
+    rate = 1000.0
+    t = np.arange(4000) / rate
+    rng = np.random.default_rng(5)
+    rows = np.vstack([rng.standard_normal(t.size), np.zeros(t.size), np.full(t.size, 2.5),
+                      rng.standard_normal(t.size)])
+    rows[3, 17] = np.nan
+    project = hz.Project('Dead')
+    project.add('Run', TimeHistory(t, rows, response_dof=['1Z+', '2Z+', '3Z+', '4Z+'],
+                                   ordinate_dim=['acceleration'] * 4))
+    # an all-zero record: nothing of it to draw, the response alone, and the reason said
+    spectrum, _trace, _stage, reading = run(project, 'project.set_filter', source='Run',
+                                           kind='low-pass', high=100.0, record=2)
+    recorded, passed, gain = (line['y'] for line in spectrum['series'])
+    assert not np.isfinite(recorded).any() and not np.isfinite(passed).any()
+    assert np.nanmax(gain) == pytest.approx(1.0)
+    notes = [row['value'] for row in reading['rows'] if row['label'] == 'Note']
+    assert notes == [("2Z+ is zero on every line above 0 Hz, so only the filter's response "
+                      'is drawn')]
+    # a constant record is all at 0 Hz, which a log axis does not hold. The window spreads
+    # its mean onto the first line, where it would read as a tone: the rows say it is the mean
+    spectrum, _trace, _stage, reading = run(project, 'project.set_filter', source='Run',
+                                           kind='low-pass', high=100.0, record=3)
+    assert spectrum['series'][0]['y'][0] == pytest.approx(2.5)
+    notes = [row['value'] for row in reading['rows'] if row['label'] == 'Note']
+    assert notes == [("3Z+'s mean reads on the first lines above 0 Hz under the hann window: a "
+                      'peak there is the mean, and a high-pass takes it out')]
+    # a record with no mean has no such note
+    *_views, reading = run(project, 'project.set_filter', source='Run', kind='low-pass',
+                           high=100.0, record=1)
+    assert not [row for row in reading['rows'] if row['label'] == 'Note']
+    # a record with a sample that is not a number is refused by name, as Apply refuses it
+    with pytest.raises(ProtocolError, match=r'Run: record 4 \(4Z\+\) has a sample that is not '
+                                            'a number'):
+        run(project, 'project.set_filter', source='Run', kind='low-pass', high=100.0, record=4)
+    with pytest.raises(ProtocolError, match='there is no record 9'):
+        run(project, 'project.set_filter', source='Run', kind='low-pass', high=100.0, record=9)
 
 
 def test_a_filter_edge_above_nyquist_is_refused(state):
@@ -291,15 +431,20 @@ def test_a_dragged_frame_span_slides_the_frames_and_keeps_the_rest(state):
 def test_filter_is_set_previewed_and_applied_in_one_action(state, validate):
     project = state.project
     before = list(project)
-    # the preview stores the settings and adds nothing
-    trace, reading = run(project, 'project.set_filter', kind='low-pass', high=300.0)
-    wire_views([trace, reading], validate)
-    assert list(project) == before
+    # the preview changes nothing: no setting stored, nothing added, nothing journaled
+    journaled = len(project.journal)
+    views = run(project, 'project.set_filter', kind='low-pass', high=300.0)
+    wire_views(views, validate)
+    reading = views[-1]
+    assert list(project) == before and len(project.journal) == journaled
     history = next(obj for obj in project.values() if type(obj).__name__ == 'TimeHistory')
-    assert history.filtering.describe() == reading['rows'][0]['value']
-    # Apply adds the filtered history, made with those settings
+    assert history.filtering is None and reading['rows'][0]['value'] == 'low-pass at 300 Hz'
+    op = OPS['project.set_filter']
+    assert not op.edits_when({'keep': False}) and op.edits_when({'keep': True})
+    # Apply stores the settings and adds the filtered history, made with them
     (drawn,) = run(project, 'project.set_filter', kind='low-pass', high=300.0, keep=True)
     wire_views([drawn], validate)
+    assert history.filtering.describe() == 'low-pass at 300 Hz'
     added = [name for name in project if name not in before]
     assert len(added) == 1 and added[0].endswith('Filtered')
     assert drawn['view'] == 'waterfall' and drawn['title'] == added[0]

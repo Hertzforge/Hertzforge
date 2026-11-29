@@ -215,11 +215,17 @@
           "type": "object", "required": ["low", "high"], "additionalProperties": false,
           "properties": {"low": {"type": "number"}, "high": {"type": "number"}}
         },
+        "figures": {"type": "integer", "minimum": 1},
         "drag": {
           "type": "object", "required": ["op", "params", "low"], "additionalProperties": false,
           "properties": {
             "op": {"type": "string"}, "params": {"type": "object"},
-            "low": {"type": "string"}, "high": {"type": "string"}
+            "low": {"type": "string"}, "high": {"type": "string"},
+            "only": {"enum": ["low", "high"]},
+            "live": {
+              "type": "object", "required": ["op", "params"], "additionalProperties": false,
+              "properties": {"op": {"type": "string"}, "params": {"type": "object"}}
+            }
           }
         }
       }

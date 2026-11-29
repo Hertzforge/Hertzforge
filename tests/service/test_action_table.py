@@ -542,6 +542,37 @@ def test_sensors_says_a_table_names_no_sensor_model(rich):
     assert 'no sensor model' in _refusal(rich.project, found['id'], {'table': name})
 
 
+def test_the_filter_form_opens_on_a_filter_the_history_can_take(rich):
+    """Its form previews as it opens, so what it opens on has to be a filter: the history's
+    own, or the one suggested for its sample rate, never a default above half the rate. The
+    edge a filter does not have is filled a decade inside the other, for a change of kind."""
+    from hertzforge.core.filters import Filtering
+
+    history = named(rich, 'time_history')
+    held = rich.project[history]
+    rate = held.sample_rate
+    rows = {r['id']: r for r in table(rich, history)[0]['rows']}
+    assert 'project.filter_response' not in rows, 'drawn under a drag, never an action'
+    fill = rows['project.set_filter']['fill']
+    assert (fill['kind'], float(fill['high']), float(fill['low']), fill['order']) == (
+        'low-pass', rate / 10, rate / 100, '4')
+    typed = {'source': history, 'kind': fill['kind'], 'low': float(fill['low']),
+             'high': float(fill['high']), 'order': int(fill['order'])}
+    assert _refusal(rich.project, 'project.set_filter', typed) is None
+    # every kind it can be switched to is a filter this history takes
+    for kind in ('high-pass', 'band-pass'):
+        assert _refusal(rich.project, 'project.set_filter', {**typed, 'kind': kind}) is None
+    held.filtering = Filtering(low=30.0, order=6)
+    fill = _offered(rich, history, 'Filter', 'project.set_filter')['fill']
+    assert (fill['kind'], float(fill['low']), float(fill['high']), fill['order']) == (
+        'high-pass', 30.0, 300.0, '6')
+    # a high edge a decade above the low one would pass half the rate: it stops short of it
+    held.filtering = Filtering(low=rate / 4)
+    fill = _offered(rich, history, 'Filter', 'project.set_filter')['fill']
+    assert float(fill['high']) == rate / 2.5 and float(fill['high']) > float(fill['low'])
+    held.filtering = None
+
+
 def test_truncation_is_one_action_that_opens_on_the_historys_own_span(rich):
     """Set and applied in its one form, as a filter is: Apply Truncation is not a row. The
     form opens on the span the history holds, or on its whole record when it has none, to the

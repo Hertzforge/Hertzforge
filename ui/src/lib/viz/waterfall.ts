@@ -397,13 +397,15 @@ export type HandlePart = 'low' | 'move' | 'high';
 /**
  * The handles a draggable region is moved by on the stage, along the floor's front edge between
  * stage x `a` and `b`: one at each end when the span has two edges to drag, and one in the middle
- * that slides the whole of it. The rest of the stage stays the camera's. A span that runs past
- * the stage keeps its handles on the part that shows; one wholly off it has none.
+ * that slides the whole of it; with `only`, the handle of that edge alone. The rest of the stage
+ * stays the camera's. A span that runs past the stage keeps its handles on the part that shows;
+ * one wholly off it has none.
  */
-export function regionHandles(a: number, b: number, two: boolean): { part: HandlePart; at: [number, number, number] }[] {
+export function regionHandles(a: number, b: number, two: boolean, only?: 'low' | 'high'): { part: HandlePart; at: [number, number, number] }[] {
 	if (Math.max(a, b) < 0 || Math.min(a, b) > STAGE.x) return [];
 	const lo = Math.max(0, Math.min(a, b));
 	const hi = Math.min(STAGE.x, Math.max(a, b));
+	if (only) return [{ part: only, at: [only === 'low' ? lo : hi, 0, 0] }];
 	const middle: { part: HandlePart; at: [number, number, number] } = { part: 'move', at: [(lo + hi) / 2, 0, 0] };
 	return two ? [{ part: 'low', at: [lo, 0, 0] }, middle, { part: 'high', at: [hi, 0, 0] }] : [middle];
 }

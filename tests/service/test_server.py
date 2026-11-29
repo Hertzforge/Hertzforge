@@ -614,3 +614,44 @@ def test_a_truncation_is_drawn_dragged_and_applied_through_the_service():
         assert len(state.project['Time History Truncated'].abscissa) == 361
     finally:
         service.close()
+
+
+def test_a_filter_previews_on_the_project_itself_and_changes_nothing(monkeypatch):
+    """A preview of Filter changes nothing, so it is given the project and not a copy: a
+    long history copied for every change typed would take seconds. A preview that asked to
+    keep its result would change something, and gets the copy."""
+    from hertzforge.service import server as serving
+
+    service, connection = _connection(PLATE / 'random.nc4')
+    state = connection.project
+    state.modified = False
+    copied = []
+    copy_of = serving._preview_copy
+    monkeypatch.setattr(serving, '_preview_copy',
+                        lambda project, *names: copied.append(names) or copy_of(project, *names))
+    params = {'source': 'Time History', 'kind': 'low-pass', 'high': 300.0}
+    try:
+        answer = asyncio.run(connection.project_op(
+            {'op': 'project.set_filter', 'params': params, 'preview': True}))
+        assert [view['view'] for view in answer['views']] == ['spectrum', 'spectrum',
+                                                              'waterfall', 'reading']
+        assert copied == [] and 'project' not in answer
+        assert state.project['Time History'].filtering is None and not state.modified
+        # the same run for real, without the go-ahead: still nothing changed
+        asyncio.run(connection.project_op({'op': 'project.set_filter', 'params': params}))
+        assert state.project['Time History'].filtering is None and not state.modified
+        # what is drawn under a drag
+        live = asyncio.run(connection.project_op(
+            {'op': 'project.filter_response', 'params': params}))
+        assert [view['view'] for view in live['views']] == ['spectrum'] and not state.modified
+        asyncio.run(connection.project_op(
+            {'op': 'project.set_filter', 'params': {**params, 'keep': True}, 'preview': True}))
+        assert copied == [('Time History',)]
+        assert 'Time History Filtered' not in state.project and not state.modified
+        # Apply
+        asyncio.run(connection.project_op(
+            {'op': 'project.set_filter', 'params': {**params, 'keep': True}}))
+        assert 'Time History Filtered' in state.project and state.modified
+        assert state.project['Time History'].filtering.high == 300.0
+    finally:
+        service.close()
