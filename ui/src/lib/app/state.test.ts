@@ -997,3 +997,24 @@ describe('the analysis client', () => {
 		expect((app.control as unknown as { busyOn?: string }).busyOn).toBeUndefined();
 	});
 });
+
+// Delete on a history's picked records asked first, in a bar at the top of the action pane, where
+// Delete on an object's row deleted at once. RED-MUTATION: hold the deletion for a confirmation
+// again and nothing is sent.
+describe('Delete in the tree', () => {
+	it('deletes the picked records at once, with nothing asked first', async () => {
+		const { app } = make();
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			sent.push({ method, params });
+			return method === 'project.delete_parts' ? { project: summary } : {};
+		});
+		app.project.clickObject('H', ['G', 'H']);
+		app.project.clickRecord('H', 1);
+		app.project.clickRecord('H', 3, { toggle: true });
+		expect(await app.project.removeSelected()).toBe(true);
+		const deleted = sent.filter((s) => s.method === 'project.delete_parts');
+		expect(deleted).toEqual([{ method: 'project.delete_parts', params: { parts: { H: [1, 3] } } }]);
+		expect('confirming' in app.project).toBe(false);
+	});
+});
