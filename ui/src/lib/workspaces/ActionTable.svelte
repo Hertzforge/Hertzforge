@@ -194,12 +194,16 @@
 			{#if liveForm}
 				{#if a.formRow?.shows}
 					<p class="muted live" data-testid="form-live">Drawn again after each change, when you leave its field.</p>
+				{:else if a.op.commits}
+					<p class="muted live" data-testid="form-live">Drag the span on the plot, or type it here. Each change is stored when you leave its field or let go on the plot.</p>
 				{:else}
 					<p class="muted live" data-testid="form-live">Each change applies when you leave its field{a.formRow?.part ? ', or let go of the gimbal' : ', or let go of a handle on the plot'}.</p>
 				{/if}
-			{:else}
+			{/if}
+			<!-- a live form that also makes something keeps its Apply, for that alone -->
+			{#if !liveForm || a.op.commits}
 			<div class="runrow">
-				{#if a.previewButton}
+				{#if a.previewButton && !liveForm}
 					<button class="btn run" data-testid="preview-op" onclick={() => a.run(true)} disabled={a.running || !app.analysis.isOpen} title="Show what Apply would do, without changing the project">Preview</button>
 				{/if}
 				<button class="btn primary run" data-testid="run-op" onclick={() => a.run()} disabled={a.running || !app.analysis.isOpen}>

@@ -88,7 +88,7 @@ PREFS = {'flat': False, 'component': 'magnitude', 'line': None,
          'values_dofs': 'all', 'values_form': 'shapes', 'arrows': False, 'arrow_role': 'all',
          'drive': None,
          'sensors': True,
-         'averaging': None,
+         'averaging': None, 'truncation': None,
          'environment': None, 'table_view': 'channels', 'tone': None, 'sine_reading': 'curves',
          'quantity': None, 'coherence_reading': 'curves'}
 
@@ -362,6 +362,54 @@ def _averaging(project: Any, views: list[dict], objects: list[str], prefs: dict[
     if draft is None or len(objects) != 1 or not isinstance(project[objects[0]], TimeHistory):
         return []
     regions, said = averaging_drawn(project, objects[0], draft)
+    if regions is not None:
+        for view in views:
+            if view.get('view') in ('spectrum', 'waterfall'):
+                view['regions'] = [dict(region) for region in regions]
+    return [said]
+
+
+#: what `prefs.truncation` may hold: the Truncation form's fields
+TRUNCATION_FIELDS = ('start', 'stop')
+
+
+def truncation_drawn(project: Any, name: str, draft: dict[str, Any]
+                     ) -> tuple[list[dict] | None, str]:
+    """(regions, note) for a truncation drawn on the time history `name`:
+    what `draft` holds of the Truncation form's fields, the history's own
+    span for the rest, or the whole record when it has none
+    (`ops_settings.truncation_regions`: the ends it cuts, then the span it
+    keeps, which is dragged). No regions, and why, when it cannot be drawn."""
+    from hertzforge.core.truncate import Truncation
+
+    from .ops_settings import truncation_regions, truncation_said
+
+    history = project[name]
+    held = history.truncation or history.suggest_truncation()
+    first, last = float(history.abscissa[0]), float(history.abscissa[-1])
+    try:
+        truncation = Truncation(float(draft.get('start', held.start)),
+                                float(draft.get('stop', held.stop)))
+    except (TypeError, ValueError) as error:
+        return None, f'truncation not drawn: {error}'
+    if truncation.start < first or truncation.stop > last:
+        return None, (f'truncation not drawn: {name} runs from {first:g} s to {last:g} s, and '
+                      f'the span {truncation.start:g} to {truncation.stop:g} s is not inside it')
+    return truncation_regions(name, history, truncation), truncation_said(history, truncation)
+
+
+def _truncation(project: Any, views: list[dict], objects: list[str], prefs: dict[str, Any]
+                ) -> list[str]:
+    """The truncation drawn on a lone time history's own plot, the stage or
+    the flat one, while its form is open: `prefs.truncation` holds what the
+    form holds, typed or stored, and the cut ends and the kept span come as
+    `regions` (`truncation_drawn`). Returns the notes."""
+    from hertzforge.core.data import TimeHistory
+
+    draft = prefs.get('truncation')
+    if draft is None or len(objects) != 1 or not isinstance(project[objects[0]], TimeHistory):
+        return []
+    regions, said = truncation_drawn(project, objects[0], draft)
     if regions is not None:
         for view in views:
             if view.get('view') in ('spectrum', 'waterfall'):
@@ -1689,6 +1737,7 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
         raise refused(str(error)) from None
     notes += _marks(project, views, objects, prefs, records)
     notes += _averaging(project, views, objects, prefs)
+    notes += _truncation(project, views, objects, prefs)
     _home(project, views, objects)
     if part and part.get('kind') and len(objects) == 1:
         from .ops_geometry import part_entities

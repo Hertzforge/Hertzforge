@@ -211,6 +211,10 @@
           "properties": {"frame": {"type": "number", "exclusiveMinimum": 0}, "hop": {"type": "number", "exclusiveMinimum": 0},
                          "low": {"type": "number"}, "high": {"type": "number"}}
         },
+        "within": {
+          "type": "object", "required": ["low", "high"], "additionalProperties": false,
+          "properties": {"low": {"type": "number"}, "high": {"type": "number"}}
+        },
         "drag": {
           "type": "object", "required": ["op", "params", "low"], "additionalProperties": false,
           "properties": {
@@ -752,6 +756,7 @@
         "note": {"type": "string"}
       }
     },
+    "truncationDrawn": {"$ref": "#/$defs/averagingDrawn"},
     "shown": {
       "type": "object", "required": ["title", "views", "note"], "additionalProperties": false,
       "properties": {

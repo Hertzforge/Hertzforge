@@ -574,3 +574,43 @@ def test_without_the_shell_a_plain_request_is_refused_as_before():
         assert asyncio.run(run()) == 426
     finally:
         service.close()
+
+
+def test_a_truncation_is_drawn_dragged_and_applied_through_the_service():
+    """What the shell does with the Truncation form open: asks for the span's regions alone,
+    runs the span's own drag when it is let go, and runs Apply."""
+    service, connection = _connection(PLATE / 'random.nc4')
+    state = connection.project
+    history = state.project['Time History']
+    times = history.abscissa
+    # an import is itself a change; from here only the truncation is
+    state.modified = False
+    try:
+        drawn = asyncio.run(connection.project_request(
+            'project.truncation', {'name': 'Time History', 'truncation': {'start': 0.5}}))
+        cut, span = drawn['regions']
+        assert (cut['kind'], cut['x1'], span['kind'], span['x0']) == ('cut', 0.5, 'span', 0.5)
+        assert history.truncation is None and not state.modified, 'drawn, not stored'
+        with pytest.raises(ProtocolError, match="it has no 'span'"):
+            asyncio.run(connection.project_request(
+                'project.truncation', {'name': 'Time History', 'span': {}}))
+        # the drag the span carries, let go between samples and past the record's end
+        drag = span['drag']
+        low = float(times[40]) + 0.3 * float(times[1] - times[0])
+        answer = asyncio.run(connection.project_op(
+            {'op': drag['op'], 'params': {**drag['params'], drag['low']: low, drag['high']: 1e9}}))
+        assert (history.truncation.start, history.truncation.stop) \
+            == (float(times[40]), float(times[-1]))
+        assert state.modified
+        held = next(o for o in answer['project']['objects'] if o['name'] == 'Time History')
+        assert held['settings']['truncation'] == {'start': float(times[40]),
+                                                 'stop': float(times[-1])}
+        # Apply, with what the form then holds
+        added = asyncio.run(connection.project_op(
+            {'op': 'project.set_truncation',
+             'params': {'source': 'Time History', 'start': float(times[40]),
+                        'stop': float(times[400]), 'keep': True}}))
+        assert 'Time History Truncated' in [o['name'] for o in added['project']['objects']]
+        assert len(state.project['Time History Truncated'].abscissa) == 361
+    finally:
+        service.close()

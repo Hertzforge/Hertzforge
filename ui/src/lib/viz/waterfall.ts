@@ -374,6 +374,23 @@ export function regionMarks(a: number, b: number): { faces: number[]; edges: num
 	return { faces, edges };
 }
 
+/**
+ * The veil over a span the stage leaves out (a `cut` region), between stage x `a` and `b`: the
+ * front, the back and the top of the box that span takes up, as triangles. Drawn in the plot's
+ * background at part opacity, it dims every record's curve inside the span from wherever the stage
+ * is looked at, as the flat plot's shading dims them.
+ */
+export function cutVeil(a: number, b: number): number[] {
+	const { y: Y, z: Z } = STAGE;
+	const lo = Math.max(0, Math.min(STAGE.x, Math.min(a, b)));
+	const hi = Math.max(0, Math.min(STAGE.x, Math.max(a, b)));
+	if (hi <= lo) return [];
+	const faces: number[] = [];
+	for (const y of [0, Y]) faces.push(lo, y, 0, hi, y, 0, hi, y, Z, lo, y, 0, hi, y, Z, lo, y, Z);
+	faces.push(lo, 0, Z, hi, 0, Z, hi, Y, Z, lo, 0, Z, hi, Y, Z, lo, Y, Z);
+	return faces;
+}
+
 /** Which part of a draggable region a handle moves: its low edge, the whole of it, or its high edge. */
 export type HandlePart = 'low' | 'move' | 'high';
 

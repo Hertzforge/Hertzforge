@@ -341,7 +341,8 @@ class AnalyzeState {
 						sine_reading: this.prefs.sine_reading,
 						coherence_reading: this.prefs.coherence_reading,
 						quantity: this.prefs.quantity,
-						averaging: this.averagingDraft
+						averaging: this.draftFor('averaging'),
+						truncation: this.draftFor('truncation')
 					}
 				},
 				{ timeoutMs: RUN_TIMEOUT_MS }
@@ -353,8 +354,8 @@ class AnalyzeState {
 			const apart = res.views.some((v) => v.view === 'shape3d' && (v.overlay_triangles !== undefined || v.overlay_lines !== undefined));
 			const compared = res.views.find((v): v is MatrixView => v.view === 'matrix' && v.selects === 'shape3d');
 			if (apart && compared && !this.pair) this.pair = bestCell(compared.values, compared.columns.ticks.length);
-			// the views bring the averaging's frames themselves
-			this.averagingRegions = null;
+			// the views bring the setting's regions themselves
+			this.settingRegions = null;
 			this.showError = null;
 		} catch (err) {
 			if (seq !== this.showSeq) return;
@@ -364,68 +365,80 @@ class AnalyzeState {
 	}
 
 	/**
-	 * What the Averaging form holds while it is open on the one time history selected, which the
-	 * service draws on that history's plot (`prefs.averaging`); null otherwise.
+	 * What the form of a setting the history's own plot draws (`ON_PLOT`: Averaging, Truncation)
+	 * holds while it is open on the one time history selected, which the service draws on that
+	 * history's plot (`prefs.averaging`, `prefs.truncation`); null otherwise.
 	 */
-	get averagingDraft(): Record<string, unknown> | null {
+	get settingDraft(): { pref: PlotSetting; values: Record<string, unknown> } | null {
+		const drawn = this.opId ? ON_PLOT[this.opId] : undefined;
 		const objects = this.app.project.selection.objects;
 		const values = this.currentValues;
-		if (!this.formOpen || this.opId !== 'project.set_averaging' || objects.length !== 1 || values.source !== objects[0]) return null;
+		if (!drawn || !this.formOpen || objects.length !== 1 || values.source !== objects[0]) return null;
 		const draft: Record<string, unknown> = {};
-		for (const key of ['frame_length', 'overlap', 'window', 'frames', 'start', 'detrend']) {
-			if (values[key] !== undefined && values[key] !== null && values[key] !== '') draft[key] = values[key];
+		for (const key of drawn.fields) {
+			const value = values[key];
+			// a field cleared, or holding no number, is left out: the service draws the history's own
+			if (value === undefined || value === null || value === '' || (typeof value === 'number' && !Number.isFinite(value))) continue;
+			draft[key] = value;
 		}
-		return draft;
+		return { pref: drawn.pref, values: draft };
+	}
+
+	/** What `project.show` is sent for one of those settings: the open form's fields, or null when it is not the one open. */
+	private draftFor(pref: PlotSetting): Record<string, unknown> | null {
+		const draft = this.settingDraft;
+		return draft?.pref === pref ? draft.values : null;
 	}
 
 	/**
-	 * The averaging's frames drawn over the views the selection already shows, in place of the
-	 * views' own regions: asked for alone as the form is typed into (`project.averaging`), so the
-	 * plot is not sent or built again. Null while the views' own regions stand.
+	 * The open setting's regions drawn over the views the selection already shows, in place of the
+	 * views' own regions: asked for alone as the form is typed into (`project.averaging`,
+	 * `project.truncation`), so the plot is not sent or built again. Null while the views' own
+	 * regions stand.
 	 */
-	averagingRegions = $state.raw<Region[] | null>(null);
-	private averagingKey = 'null';
+	settingRegions = $state.raw<Region[] | null>(null);
+	private settingKey = 'null';
 	/** The form's values as last stored on the history, so a field left unchanged stores nothing. */
-	private averagingStored = '';
-	private averagingSeq = 0;
-	private averagingTimer: ReturnType<typeof setTimeout> | null = null;
+	private settingStored = '';
+	private settingSeq = 0;
+	private settingTimer: ReturnType<typeof setTimeout> | null = null;
 
-	/** The Averaging form opened, closed or typed into: once the typing rests, its frames are drawn again on the plot that is there. */
-	followAveraging(): void {
-		const draft = this.averagingDraft;
+	/** Such a form opened, closed or typed into: once the typing rests, its regions are drawn again on the plot that is there. */
+	followSetting(): void {
+		const draft = this.settingDraft;
 		const key = JSON.stringify(draft);
-		if (key === this.averagingKey) return;
-		const opening = this.averagingKey === 'null';
+		if (key === this.settingKey) return;
+		const opening = this.settingKey === 'null';
 		// the form opens on what the history holds
-		if (opening) this.averagingStored = JSON.stringify(this.currentValues);
-		this.averagingKey = key;
-		if (this.averagingTimer) clearTimeout(this.averagingTimer);
+		if (opening) this.settingStored = JSON.stringify(this.currentValues);
+		this.settingKey = key;
+		if (this.settingTimer) clearTimeout(this.settingTimer);
 		if (draft === null) {
-			// the form closed: its frames go
-			this.averagingSeq++;
+			// the form closed: its regions go
+			this.settingSeq++;
 			if (this.shown) {
-				this.averagingRegions = [];
+				this.settingRegions = [];
 				this.shown = { ...this.shown, note: '' };
 			}
 			return;
 		}
-		this.averagingTimer = setTimeout(() => void this.drawAveraging(), opening ? 0 : 250);
+		this.settingTimer = setTimeout(() => void this.drawSetting(), opening ? 0 : 250);
 	}
 
-	/** The frames of what the Averaging form holds, drawn over the plot that is there; the whole selection read when nothing is shown yet. */
-	async drawAveraging(): Promise<void> {
-		const draft = this.averagingDraft;
+	/** The regions of what the open setting's form holds, drawn over the plot that is there; the whole selection read when nothing is shown yet. */
+	async drawSetting(): Promise<void> {
+		const draft = this.settingDraft;
 		const name = this.app.project.selection.objects[0];
 		if (!draft || !name) return;
 		if (!this.shown) return this.showSelection(true);
-		const seq = ++this.averagingSeq;
+		const seq = ++this.settingSeq;
 		try {
-			const res = await this.app.analysis.request<{ regions: Region[]; note: string }>('project.averaging', { name, averaging: draft });
-			if (seq !== this.averagingSeq || !this.shown) return;
-			this.averagingRegions = res.regions;
+			const res = await this.app.analysis.request<{ regions: Region[]; note: string }>(`project.${draft.pref}`, { name, [draft.pref]: draft.values });
+			if (seq !== this.settingSeq || !this.shown) return;
+			this.settingRegions = res.regions;
 			this.shown = { ...this.shown, note: res.note };
 		} catch (err) {
-			if (seq === this.averagingSeq) this.runError = message(err);
+			if (seq === this.settingSeq) this.runError = message(err);
 		}
 	}
 
@@ -436,20 +449,20 @@ class AnalyzeState {
 		if (typeof document !== 'undefined' && document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
 		try {
 			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, [drag.low]: x0, ...(drag.high ? { [drag.high]: x1 } : {}) } }, { timeoutMs: RUN_TIMEOUT_MS });
-			// the plot is the same records: only the frames over it are drawn again, below
-			if (res.project) this.app.project.apply(res.project, !this.averagingDraft);
+			// the plot is the same records: only the regions over it are drawn again, below
+			if (res.project) this.app.project.apply(res.project, !this.settingDraft);
 		} catch (err) {
 			this.runError = message(err);
 		}
-		// the form takes up what the drag stored, and its frames are drawn once: a drag that was
+		// the form takes up what the drag stored, and its regions are drawn once: a drag that was
 		// refused goes back to where it was
 		this.followSource();
-		if (this.averagingDraft) {
-			this.averagingKey = JSON.stringify(this.averagingDraft);
-			if (!this.runError) this.averagingStored = JSON.stringify(this.currentValues);
-			if (this.averagingTimer) clearTimeout(this.averagingTimer);
+		if (this.settingDraft) {
+			this.settingKey = JSON.stringify(this.settingDraft);
+			if (!this.runError) this.settingStored = JSON.stringify(this.currentValues);
+			if (this.settingTimer) clearTimeout(this.settingTimer);
 			const refused = this.runError;
-			await this.drawAveraging();
+			await this.drawSetting();
 			if (refused) this.runError = refused;
 		}
 	}
@@ -645,12 +658,13 @@ class AnalyzeState {
 
 	/** A form that applies as it goes (`live`): what it holds now is run, and it is filled again from what the change left. */
 	async applyLive(): Promise<void> {
-		if (this.opId === 'project.set_averaging') {
-			// the averaging is stored as it stands, and drawn on the plot that is there
+		if (this.opId && this.opId in ON_PLOT) {
+			// the setting is stored as it stands, and drawn on the plot that is there. An operation
+			// that also makes something (Truncation) stores it when run without its go-ahead
 			const now = JSON.stringify(this.currentValues);
-			if (now === this.averagingStored) return;
-			await this.run();
-			if (!this.runError && !Object.keys(this.errors).length) this.averagingStored = JSON.stringify(this.currentValues);
+			if (now === this.settingStored) return;
+			await this.run(!!this.op?.commits);
+			if (!this.runError && !Object.keys(this.errors).length) this.settingStored = JSON.stringify(this.currentValues);
 			return;
 		}
 		await this.run();
@@ -950,8 +964,9 @@ class AnalyzeState {
 		try {
 			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
 			const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params }, { timeoutMs: RUN_TIMEOUT_MS });
-			// an averaging stored from the history's own plot leaves the plot as it is: only its frames are drawn again
-			const sameplot = !preview && op.id === 'project.set_averaging' && !!this.shown && this.app.project.selection.objects.length === 1 && params.source === this.app.project.selection.objects[0];
+			// a setting stored from the history's own plot leaves the plot as it is: only its regions are drawn again
+			const stores = op.id in ON_PLOT && (op.commits ? preview : !preview);
+			const sameplot = stores && !!this.shown && this.app.project.selection.objects.length === 1 && params.source === this.app.project.selection.objects[0];
 			if (res.project) this.app.project.apply(res.project, !sameplot);
 			// an act's result joins the tree and is selected; a reading
 			// takes the view until Back
@@ -960,13 +975,14 @@ class AnalyzeState {
 			const onPlot = selected.length === 1 && params.source === selected[0] && !!this.shown;
 			if (added.length) {
 				const order = (res.project?.objects ?? []).map((o) => o.name);
-				this.app.project.clickObject(added[0], order);
+				// the form closes first: what selecting the result shows is not drawn with a form's span on it
 				this.closeForm();
-			} else if (!preview && onPlot && op.id === 'project.set_averaging') {
-				// the frames are on the history's own plot: it stays, with the form, and draws what was stored
+				this.app.project.clickObject(added[0], order);
+			} else if (stores && onPlot) {
+				// the setting is on the history's own plot: it stays, with the form, and draws what was stored
 				this.followSource();
-				this.averagingKey = JSON.stringify(this.averagingDraft);
-				await this.drawAveraging();
+				this.settingKey = JSON.stringify(this.settingDraft);
+				await this.drawSetting();
 			} else if (!preview && onPlot && op.id === 'project.detect_averaging' && this.rowOf('project.set_averaging')) {
 				// what was found is shown where it can be seen and changed: the Averaging form, on the plot
 				this.openRow(this.rowOf('project.set_averaging')!);
@@ -1173,6 +1189,14 @@ const PART_DELETES: Record<string, { op: string; param: string; words: string }>
 
 /** How long an operation may take: fitting or computing on a large project is not quick. */
 const RUN_TIMEOUT_MS = 120_000;
+
+/** A setting of a time history that its own plot draws: `project.show`'s pref for it, and the request that answers its regions alone (`project.<pref>`). */
+type PlotSetting = 'averaging' | 'truncation';
+/** The operations that set one, each with the fields of its form the plot draws. */
+const ON_PLOT: Record<string, { pref: PlotSetting; fields: string[] }> = {
+	'project.set_averaging': { pref: 'averaging', fields: ['frame_length', 'overlap', 'window', 'frames', 'start', 'detrend'] },
+	'project.set_truncation': { pref: 'truncation', fields: ['start', 'stop'] }
+};
 /** How long a file dialog the service shows may stay open: it waits on the person, not on work. */
 const DIALOG_TIMEOUT_MS = 3_600_000;
 

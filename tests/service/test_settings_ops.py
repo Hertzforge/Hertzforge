@@ -40,10 +40,11 @@ def test_the_descriptors_validate_and_open_on_settings(validate):
     for op in OPERATIONS:
         validate(op.to_json(), 'operation')
         assert op.edits
-        # a drag's span is where the pointer let go, not a setting to open on; `more` is the
-        # other histories picked beside the source, which is not a setting either
+        # a drag's span is where the pointer let go, not a setting to open on, nor is the word
+        # that it was dragged; `more` is the other histories picked beside the source, which is
+        # not a setting either
         assert all('setting' in p.to_json() for p in op.params
-                   if p.name not in ('source', 'record', 'keep', 'more')
+                   if p.name not in ('source', 'record', 'keep', 'more', 'dragged')
                    and not (op.id == 'project.drag_averaging'
                             and p.name in ('start', 'stop', 'was_stop')))
 
@@ -117,24 +118,111 @@ def test_a_filter_edge_above_nyquist_is_refused(state):
     assert state.project['Time History'].filtering is None
 
 
-def test_a_truncation_span_lets_apply_truncation_run(state):
+def test_a_truncation_span_is_stored_and_drawn_with_the_ends_it_cuts(state, validate):
     project = state.project
-    trace, _reading = run(project, 'project.set_truncation', start=0.5, stop=1.5)
+    history = project['Time History']
+    last = float(history.abscissa[-1])
+    trace, reading = run(project, 'project.set_truncation', start=0.5, stop=1.5)
+    wire_views([trace, reading], validate)
     assert settings(state)['truncation'] == {'start': 0.5, 'stop': 1.5}
     *cut, kept = trace['regions']
     assert [r['kind'] for r in cut] == ['cut', 'cut']
-    assert (cut[0]['x1'], cut[1]['x0']) == (0.5, 1.5)
-    assert (kept['x0'], kept['x1']) == (0.5, 1.5)
+    assert (cut[0]['x0'], cut[0]['x1'], cut[1]['x0'], cut[1]['x1']) == (0.0, 0.5, 1.5, last)
+    assert (kept['kind'], kept['x0'], kept['x1']) == ('span', 0.5, 1.5)
+    # the kept span is dragged, on the record and no further, and the drag says it was one
     assert kept['drag'] == {'op': 'project.set_truncation',
-                            'params': {'source': 'Time History', 'record': 1},
+                            'params': {'source': 'Time History', 'record': 1, 'dragged': True},
                             'low': 'start', 'high': 'stop'}
-    added = project.truncate_data('Time History')
-    assert float(project[added].abscissa[-1]) <= 1.5
+    assert kept['within'] == {'low': 0.0, 'high': last}
+    rate = history.sample_rate
+    samples = round(1.0 * rate) + 1
+    assert {row['label']: row['value'] for row in reading['rows']} == {
+        'From': 0.5, 'To': 1.5, 'Kept': 1.0,
+        'Samples kept': f'{samples:,} of {len(history.abscissa):,}'}
+    # nothing is added until it is asked for
+    assert list(project) == ['Channel Table', 'Time History']
+
+
+def test_truncation_applied_adds_the_history_cut_to_its_span(state, validate):
+    project = state.project
+    (view,) = run(project, 'project.set_truncation', start=0.5, stop=1.5, keep=True)
+    wire_views([view], validate)
+    assert view['view'] == 'waterfall'
+    assert settings(state)['truncation'] == {'start': 0.5, 'stop': 1.5}
+    made = project['Time History Truncated']
+    assert (float(made.abscissa[0]), float(made.abscissa[-1])) == (0.5, 1.5)
+    assert made.num_records == project['Time History'].num_records
+    assert project.provenance['Time History Truncated']['verb'] == 'truncate_data'
+
+
+def test_a_span_that_keeps_the_whole_record_is_not_applied(state):
+    """Keeping everything cuts nothing: Apply says so and stores nothing, while the same span
+    typed without Apply is a span like any other."""
+    project = state.project
+    history = project['Time History']
+    first, last = float(history.abscissa[0]), float(history.abscissa[-1])
+    with pytest.raises(ProtocolError, match='nothing would be cut'):
+        run(project, 'project.set_truncation', start=first, stop=last, keep=True)
+    assert history.truncation is None and 'Time History Truncated' not in project
+    run(project, 'project.set_truncation', start=first, stop=last)
+    assert (history.truncation.start, history.truncation.stop) == (first, last)
+
+
+def test_a_dragged_span_lands_on_samples_inside_the_record(state):
+    """A drag lets go at a pixel: each edge goes to the sample nearest it, an edge past the
+    record's end stops at the end, and a span squeezed to nothing keeps two samples."""
+    project = state.project
+    history = project['Time History']
+    times = history.abscissa
+    period = float(times[1] - times[0])
+
+    def dragged(start, stop):
+        run(project, 'project.set_truncation', start=start, stop=stop, dragged=True)
+        return history.truncation.start, history.truncation.stop
+
+    # nearest, from either side of a sample
+    assert dragged(float(times[100]) + 0.4 * period, float(times[900]) - 0.4 * period) \
+        == (float(times[100]), float(times[900]))
+    assert dragged(float(times[100]) + 0.6 * period, float(times[900]) - 0.6 * period) \
+        == (float(times[101]), float(times[899]))
+    # past either end of the record
+    assert dragged(-3.0, 1e6) == (float(times[0]), float(times[-1]))
+    # squeezed onto one sample, in the record and at its very end
+    assert dragged(float(times[500]), float(times[500])) == (float(times[500]), float(times[501]))
+    assert dragged(1e6, 1e6) == (float(times[-2]), float(times[-1]))
+    # the same edges typed are taken as typed, and refused outside the record
+    run(project, 'project.set_truncation', start=float(times[100]) + 0.4 * period, stop=1.0)
+    assert history.truncation.start == float(times[100]) + 0.4 * period
+    with pytest.raises(ProtocolError, match='is not inside it'):
+        run(project, 'project.set_truncation', start=-3.0, stop=1.0)
+
+
+def test_a_dragged_span_follows_a_record_that_starts_late_and_samples_unevenly():
+    """The record's own clock: a record that starts at 12 s, with a gap in it, takes a
+    dragged edge to the nearest time it holds."""
+    import numpy as np
+
+    import hertzforge as hz
+    from hertzforge.core.data import TimeHistory
+
+    times = np.concatenate([12.0 + np.arange(50) * 0.01, 13.0 + np.arange(50) * 0.02])
+    project = hz.Project('Late')
+    project.add('Run', TimeHistory(times, np.zeros((2, times.size)), response_dof=['1Z+', '2Z+'],
+                                   ordinate_dim=['acceleration'] * 2))
+    history = project['Run']
+    run(project, 'project.set_truncation', source='Run', start=0.0, stop=12.62, dragged=True)
+    # 12.62 lies in the gap between 12.49 and 13 s, nearer 12.49
+    assert (history.truncation.start, history.truncation.stop) == (12.0, float(times[49]))
+    run(project, 'project.set_truncation', source='Run', start=12.8, stop=13.031, dragged=True)
+    assert (history.truncation.start, history.truncation.stop) == (13.0, float(times[52]))
+    made = project[project.truncate_data('Run')]
+    assert made.abscissa.tolist() == times[50:53].tolist()
 
 
 def test_a_span_outside_the_record_is_refused(state):
     with pytest.raises(ProtocolError, match='is not inside it'):
         run(state.project, 'project.set_truncation', start=0.0, stop=1e6)
+    assert state.project['Time History'].truncation is None
 
 
 def test_many_frames_shade_as_one_span(state):

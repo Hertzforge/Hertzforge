@@ -9,6 +9,7 @@ import {
 	namedRecords,
 	onStage,
 	pickedPoint,
+	cutVeil,
 	regionMarks,
 	recordOf,
 	segmentIndex,
@@ -189,6 +190,21 @@ describe('regions on the stage', () => {
 		const wall = onStage([0.5, -1, 0.2], [0, 1, 0])!;
 		expect(wall[1]).toBeCloseTo(STAGE.y);
 		expect(onStage([0.5, 0.2, 1], [0, 0, 1])).toBeNull();
+	});
+
+	it('veils a cut span from the front, the back and the top, on the stage alone', () => {
+		const veil = cutVeil(0.2, 0.4);
+		// three faces of two triangles each
+		expect(veil).toHaveLength(3 * 6 * 3);
+		const corners = Array.from({ length: veil.length / 3 }, (_, k) => veil.slice(3 * k, 3 * k + 3));
+		expect(new Set(corners.map((c) => c[0]))).toEqual(new Set([0.2, 0.4]));
+		const face = (k: number) => corners.slice(6 * k, 6 * k + 6);
+		expect(face(0).every((c) => c[1] === 0)).toBe(true);
+		expect(face(1).every((c) => c[1] === STAGE.y)).toBe(true);
+		expect(face(2).every((c) => c[2] === STAGE.z)).toBe(true);
+		// a span off the stage has no veil, and one that runs past it stops at its end
+		expect(cutVeil(-1, -0.5)).toHaveLength(0);
+		expect(Math.max(...cutVeil(1, 9).filter((_v, i) => i % 3 === 0))).toBeCloseTo(STAGE.x);
 	});
 
 	it('shades the floor and back wall between its edges, held on the stage', () => {

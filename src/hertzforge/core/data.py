@@ -1775,8 +1775,9 @@ class TimeHistory(DataArray):
     segments = None
 
     #: the stretch this history would be cut to, when something
-    #: knows. Set in the truncate view; Truncate Data cuts with
-    #: whatever is here at the time.
+    #: knows. Set on the Truncation form or by dragging the span on the
+    #: history's plot; `Project.truncate_data` cuts with whatever is
+    #: here at the time.
     truncation = None
 
     #: what each channel is to an FRF — {(DOF, quantity): role}, with
@@ -1804,9 +1805,10 @@ class TimeHistory(DataArray):
     def suggest_truncation(self) -> Any:
         """A truncation that spans the whole record.
 
-        This is the starting position of the truncate view's handles,
-        not a default that `truncate` uses: keeping everything changes
-        nothing, so Truncate Data is refused until a span is set.
+        This is where the span on the history's plot starts before it
+        is dragged, not a default that `truncate` uses: keeping
+        everything changes nothing, so `Project.truncate_data` is
+        refused until a span is set.
 
         Returns
         -------

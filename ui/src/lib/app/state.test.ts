@@ -1105,3 +1105,157 @@ describe('Delete in the tree', () => {
 		expect('confirming' in app.project).toBe(false);
 	});
 });
+
+describe("the Truncation form, on the history's own plot", () => {
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	const truncation = {
+		id: 'project.set_truncation',
+		title: 'Truncation',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['spectrum', 'reading', 'waterfall'],
+		commits: 'keep',
+		params: [
+			{ name: 'source', label: 'Time history', type: 'enum', options_from: 'objects:time_history' },
+			{ name: 'start', label: 'Start', type: 'number', default: 0, setting: 'truncation.start' },
+			{ name: 'stop', label: 'Stop', type: 'number', default: 1, setting: 'truncation.stop' },
+			{ name: 'dragged', label: 'Edges from a drag on the plot', type: 'boolean', default: false, in_view: true },
+			{ name: 'keep', label: 'Add the truncated record', type: 'boolean', default: false }
+		]
+	} as unknown as OperationDescriptor;
+	const theRow = { id: truncation.id, verb: 'Truncation', kind: 'run', ready: true, live: true, fill: { source: 'Run', start: '0', stop: '12' } } as unknown as ActionRow;
+	const drag = { op: truncation.id, params: { source: 'Run', record: 1, dragged: true }, low: 'start', high: 'stop' };
+
+	/** A service that holds the history's span as the real one does: a run without `keep` stores it, one with `keep` adds the truncated history. */
+	function made() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		let held: { start: number; stop: number } | null = null;
+		let added = false;
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		const project = () =>
+			({
+				...summary,
+				objects: [{ name: 'Run', kind: 'time_history', settings: held ? { truncation: held } : {} }, ...(added ? [{ name: 'Run Truncated', kind: 'time_history' }] : [])]
+			}) as unknown as ProjectSummary;
+		const regions = (draft: { start?: number; stop?: number }) => [{ x0: draft.start ?? held?.start ?? 0, x1: draft.stop ?? held?.stop ?? 12, kind: 'span', drag, within: { low: 0, high: 12 } }];
+		const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			sent.push({ method, params });
+			if (method === 'op.run') {
+				const given = params.params as { start: number; stop: number; keep?: boolean; dragged?: boolean };
+				if (given.stop > 12) throw new RequestError('refused', 'not inside it', method);
+				// a dragged edge lands on a sample: here, a whole second
+				held = given.dragged ? { start: Math.round(given.start), stop: Math.round(given.stop) } : { start: given.start, stop: given.stop };
+				if (given.keep) added = true;
+				return { views: [{ view: 'waterfall', title: 'ANSWER' }], project: project() };
+			}
+			if (method === 'project.truncation') return { regions: regions(params.truncation as { start?: number; stop?: number }), note: 'kept' };
+			if (method === 'project.show') {
+				const draft = (params.prefs as { truncation: { start?: number; stop?: number } | null }).truncation;
+				return { title: 'shown', note: draft ? 'kept' : '', views: [{ view: 'waterfall', title: 'STAGE', ...(draft ? { regions: regions(draft) } : {}) }] };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [theRow] }] } };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [truncation] } as never;
+		app.project.summary = project();
+		app.project.selection = { objects: ['Run'], records: {} } as never;
+		const of = (method: string) => sent.filter((s) => s.method === method);
+		return { app, a: app.analyze, sent, of };
+	}
+
+	/** The form opened on the selected history, its span drawn, as the effects in Analyze.svelte do it. */
+	async function opened() {
+		const m = made();
+		await m.a.showSelection();
+		await m.a.perform(theRow, column);
+		m.a.followSource();
+		m.a.followSetting();
+		await rest();
+		return m;
+	}
+
+	it('opens with Apply still to press, drawing its span on the plot that is there and storing nothing', async () => {
+		const { a, of } = await opened();
+		expect(a.formOpen).toBe(true);
+		expect(of('op.run')).toHaveLength(0);
+		// the span alone was asked for, with what the form holds; the stage was not read again
+		expect(of('project.show')).toHaveLength(1);
+		expect(of('project.truncation').map((s) => s.params)).toEqual([{ name: 'Run', truncation: { start: 0, stop: 12 } }]);
+		expect(a.settingRegions?.[0]).toMatchObject({ x0: 0, x1: 12, kind: 'span' });
+		expect(a.shown?.note).toBe('kept');
+		// neither the go-ahead nor the word that a span was dragged is asked for
+		expect(a.formParams.map((p) => p.name)).toEqual(['start', 'stop']);
+	});
+
+	it('sends what the form holds to project.show, and nothing of it once the form is closed', async () => {
+		const { a, of } = await opened();
+		await a.showSelection(true);
+		expect((of('project.show').at(-1)!.params.prefs as { truncation: unknown; averaging: unknown }).truncation).toEqual({ start: 0, stop: 12 });
+		expect((of('project.show').at(-1)!.params.prefs as { averaging: unknown }).averaging).toBeNull();
+		a.closeForm();
+		a.followSetting();
+		expect(a.settingRegions).toEqual([]);
+		await a.showSelection(true);
+		expect((of('project.show').at(-1)!.params.prefs as { truncation: unknown }).truncation).toBeNull();
+	});
+
+	it('a span let go on the plot is stored by its own drag, and the fields follow it', async () => {
+		const { a, of } = await opened();
+		await a.spanOnSelection(drag, 2.2, 8.9);
+		const run = of('op.run').at(-1)!.params as { op: string; params: Record<string, unknown> };
+		expect(run.op).toBe(truncation.id);
+		expect(run.params).toEqual({ source: 'Run', record: 1, dragged: true, start: 2.2, stop: 8.9 });
+		// the form holds what the service stored, not where the pointer was
+		expect([a.currentValues.start, a.currentValues.stop]).toEqual([2, 9]);
+		expect(of('project.truncation').at(-1)!.params).toEqual({ name: 'Run', truncation: { start: 2, stop: 9 } });
+		expect(a.settingRegions?.[0]).toMatchObject({ x0: 2, x1: 9 });
+		// the stage it was dragged on stays: nothing read the selection again
+		expect(of('project.show')).toHaveLength(1);
+		expect(a.formOpen).toBe(true);
+	});
+
+	it('a field typed and left stores the span without applying it, and the span is drawn again', async () => {
+		const { a, of } = await opened();
+		a.values = { ...a.values, [truncation.id]: { ...a.currentValues, start: 3 } };
+		a.followSetting();
+		await rest();
+		// drawn as it is typed, before it is stored
+		expect(of('op.run')).toHaveLength(0);
+		expect(of('project.truncation').at(-1)!.params).toEqual({ name: 'Run', truncation: { start: 3, stop: 12 } });
+		await a.applyLive();
+		const run = of('op.run').at(-1)!.params as { params: Record<string, unknown> };
+		expect(run.params).toMatchObject({ source: 'Run', start: 3, stop: 12, keep: false });
+		expect(a.formOpen).toBe(true);
+		expect(a.reading, 'the answer is not drawn in place of the stage').toBeNull();
+		expect(of('project.show')).toHaveLength(1);
+		// left again unchanged, nothing more is stored
+		await a.applyLive();
+		expect(of('op.run')).toHaveLength(1);
+	});
+
+	it('Apply sends the go-ahead, selects the history it added and closes the form', async () => {
+		const { app, a, of } = await opened();
+		await a.spanOnSelection(drag, 2, 9);
+		await a.run();
+		const run = of('op.run').at(-1)!.params as { params: Record<string, unknown> };
+		expect(run.params).toMatchObject({ source: 'Run', start: 2, stop: 9, keep: true });
+		expect(a.formOpen).toBe(false);
+		expect(app.project.selection.objects).toEqual(['Run Truncated']);
+		// what the new history shows is asked for with no span on it
+		await rest();
+		expect((of('project.show').at(-1)!.params as { objects: string[] }).objects).toEqual(['Run Truncated']);
+		expect((of('project.show').at(-1)!.params.prefs as { truncation: unknown }).truncation).toBeNull();
+	});
+
+	it('a drag the service refuses says why and draws the span back where it was', async () => {
+		const { a, of } = await opened();
+		await a.spanOnSelection(drag, 2, 40);
+		expect(a.runError).toBe('not inside it');
+		expect([a.currentValues.start, a.currentValues.stop]).toEqual([0, 12]);
+		expect(of('project.truncation').at(-1)!.params).toEqual({ name: 'Run', truncation: { start: 0, stop: 12 } });
+	});
+});

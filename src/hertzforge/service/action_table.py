@@ -97,9 +97,11 @@ VERB_WHEN: dict[str, tuple[tuple[str, ...], str]] = {
 
 #: the operations on the project row that run at once, asking nothing (Brandon, 2026-11-10)
 INSTANT = frozenset({'project.new_geometry', 'project.new_channel_table'})
-#: forms with no Apply: each change is stored as it is made, and drawn where it is seen
+#: forms whose changes are stored as they are made, and drawn where they are seen. One that
+#: also makes something (Truncation, whose Apply adds the truncated history) keeps its Apply
+#: for that alone; the rest have none
 LIVE = frozenset({'project.set_averaging', 'project.set_projection',
-                  'project.set_time_comparison_window'})
+                  'project.set_time_comparison_window', 'project.set_truncation'})
 #: readings whose form has no Apply either: drawn as the form opens and again after each change,
 #: since running them changes nothing. Live rows that carry `shows`
 SHOWN_LIVE = frozenset({'project.wavelet', 'project.color_element_shapes',
@@ -265,10 +267,6 @@ def _shocks_to_unmark(project: Any, name: str) -> str:
     return '' if history.shocks else 'It has no shocks marked'
 
 
-def _span(project: Any, name: str) -> str:
-    return '' if project[name].truncation is not None else 'No span is set: Truncation sets one'
-
-
 def _sensors_placed(project: Any, name: str) -> str:
     try:
         placed, _notes = project.sensors(name)
@@ -303,7 +301,6 @@ WHEN: dict[str, tuple[str, Callable[[Any, str], str]]] = {
     'project.realizability': ('data', _cross_terms),
     'project.mesh_solids': ('geometry', _solids),
     'project.remove_shock': ('history', _shocks_to_unmark),
-    'project.truncate_data': ('source', _span),
     'project.sensors': ('table', _sensors_placed),
     'project.fit_modes': ('frf', _fittable),
     'project.reprocess_modal_test': ('source', _modal_test_frames),
@@ -446,7 +443,6 @@ NESTS: dict[str, tuple[str, ...]] = {
                               'project.compute_cpsds', 'project.compute_frfs',
                               'project.compute_multiple_coherence', 'project.compute_spectra',
                               'project.geometry_from_motion'),
-    'project.set_truncation': ('project.truncate_data',),
     'project.resample_reading': ('project.resample',),
     'project.shocks': ('project.detect_shocks', 'project.set_shock', 'project.remove_shock',
                        'project.pulse_check', 'project.compute_srs'),
@@ -914,6 +910,8 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill.update(_match_fill(project, op.id, fill))
         if op.id == 'project.set_averaging':
             fill.update(_averaging_fill(project, fill.get('source')))
+        if op.id == 'project.set_truncation':
+            fill.update(_truncation_fill(project, fill.get('source')))
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:
@@ -1051,6 +1049,21 @@ def _mapped(project: Any, first: str, second: str, method: str) -> tuple[str, st
     fits the other set at those DOFs and takes it to the first one's."""
     source, onto, _distance = project.projection_of(first, second)
     return (source, onto) if method == 'reduction' else (onto, source)
+
+
+def _truncation_fill(project: Any, name: str | None) -> dict[str, str]:
+    """The Truncation form's fields for the history `name`: the span it holds, or its whole
+    record when it has none, which is where the span on its plot starts
+    (`TimeHistory.suggest_truncation`). So the form opens on each history's own span and
+    not on the last history's. Nothing for an object that is not a time history."""
+    from hertzforge.core.data import TimeHistory
+
+    if name is None or name not in project or not isinstance(project[name], TimeHistory):
+        return {}
+    history = project[name]
+    held = history.truncation or history.suggest_truncation()
+    # to the last digit: a stop rounded up would lie past the record's last sample
+    return {'start': repr(held.start), 'stop': repr(held.stop)}
 
 
 def _averaging_fill(project: Any, name: str | None) -> dict[str, str]:

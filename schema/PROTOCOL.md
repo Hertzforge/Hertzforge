@@ -91,7 +91,11 @@ overlap shade darker where they do), and a `cut` is a span left out, such as the
 discards; a `span` draws its edges alone. `label` is said when the span is hovered. A region with
 `"drag":{"op","params","low","high"?}` is moved on the plot: its middle slides it and, with
 `high`, an edge moves that edge. On release the shell runs `op` with `params`, the new x0 as
-`low` and the new x1 as `high`, and the answer's views take the result's place. They are not listed in the legend; the
+`low` and the new x1 as `high`, and the answer's views take the result's place. A dragged span
+with `"within":{"low","high"}` is what is kept of a record that runs from `low` to `high`: it
+stays between them while it is dragged, and the `cut` regions drawn with it follow its edges, one
+from `low` to its x0 and one from its x1 to `high`, so the plot shows what would be kept before
+the pointer lets go. They are not listed in the legend; the
 result's reading says what they are. A frame with `window` (its weights from 0 to 1, evenly spaced
 from x0 to x1) has that window drawn in a slot on a rail along the top of the plot, on the back wall
 of a stage, and its shading follows the window on the plot and on the stage's floor and wall alike,
@@ -673,6 +677,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 | `project.units` | `{"name"}` | `{"name","tables":[{"side","rows":[...]}]}` |
 | `project.children` | `{"name"}` | what the object holds (below) |
 | `project.averaging` | `{"name","averaging"?}` | `{"regions","note"}` |
+| `project.truncation` | `{"name","truncation"?}` | `{"regions","note"}` |
 | `project.entity_rows` | `{"geometry","kind","family"?,"groups"?,"start","count"}` | `{"rows"}`: more of an entity table that sent its first rows (its `more`) |
 | `project.mesh_size` | `{"geometry","solids","elements"}` (a Mesh form's values) | `{"value"}`: the element size those solids are likely to hold at, in the display units |
 | `project.show` | `{"objects","records"?,"part"?,"prefs"?,"span"?}` | `{"title","views","note","offers"}` |
@@ -929,7 +934,17 @@ and says how many, while the span is still being dragged. `project.averaging` an
 `regions` and `note` for the time history `name` without its plot: `averaging` is what
 `prefs.averaging` is. The shell asks it as the form is typed into and after a drag, and draws those
 regions over the view it already has, so the plot itself is not sent again. More than 1,000 frames
-are one shaded span. A lone channel table shows typed into, its cells
+are one shaded span. `prefs.truncation` draws a truncation on a lone time history's own view the
+same way: each end it cuts as a `cut` region, then the `span` it keeps. The shell sends it while
+the Truncation form is open on that history: an object holding the form's `start` and `stop`,
+seconds on the record's clock (one left out is the history's own, or its record's end when it has
+no span), so the span follows the typing and nothing is stored; null draws none. The span's drag
+runs `project.set_truncation` with `dragged` true and its new edges as `start` and `stop`: each
+edge is taken to the sample nearest it, and the span is stored. It carries `within`, the record's
+ends, so the shell keeps it on the record and moves the cut ends with it while it is dragged.
+`project.truncation` answers the same `regions` and `note` without the plot, as
+`project.averaging` does. The note says how much of the record is kept, in seconds and in samples.
+A lone channel table shows typed into, its cells
 edited with the widgets `edit.kinds` names (a flag by a check box, a choice from its list, a date in a
 date field, a unit from a shortlist); `prefs.environment` picks the loop whose control channels the
 Control column shows (`offers.environments`) and `prefs.table_view` the table or one of that loop's
@@ -981,7 +996,7 @@ for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
 `self.`). A row that cannot run has `ready` false and a `reason` to show, including one whose operation
-would refuse what the selection holds, as far as that can be told with nothing typed. In the selection's column a row may be listed `under` another, by that row's id: the setting or the reading it works from (Compute PSDs under Averaging, Apply Truncation under Truncation, the breakpoint acts under Edit Spec), and the shell draws it under that row, which opens and closes. A row is put under another only while that other can run. A row with `open` shows what is under it to start with. Rows that go together and have no action to sit under are under a row of kind `group`, which is not an action and only opens; it stands where the first of its rows stood. They are `group.calculus` (Integrate, Differentiate), and with nothing selected `group.auto_compute` (the six computations by kind of test), `group.index`, `group.reports` and `group.new`. The acts every object has on itself and its group (Export, Units, Group Role, Name Group, Basis, Unlink, Recompute, Duplicate, Rename) are under `group.object`, the last row. A row without `modules` is
+would refuse what the selection holds, as far as that can be told with nothing typed. In the selection's column a row may be listed `under` another, by that row's id: the setting or the reading it works from (Compute PSDs under Averaging, Resample under Resample View, the breakpoint acts under Edit Spec), and the shell draws it under that row, which opens and closes. A row is put under another only while that other can run. A row with `open` shows what is under it to start with. Rows that go together and have no action to sit under are under a row of kind `group`, which is not an action and only opens; it stands where the first of its rows stood. They are `group.calculus` (Integrate, Differentiate), and with nothing selected `group.auto_compute` (the six computations by kind of test), `group.index`, `group.reports` and `group.new`. The acts every object has on itself and its group (Export, Units, Group Role, Name Group, Basis, Unlink, Recompute, Duplicate, Rename) are under `group.object`, the last row. A row without `modules` is
 offered in every module. In a combination column, `candidates` names the project's objects that
 complete the row, and a row with none is not ready. `part`, the part of a geometry picked in the tree
 as `project.show` takes it, offers the operations on that part alone, each carrying `"part": true`,
@@ -1001,7 +1016,7 @@ geometry named Geometry (then Geometry (2) and on) in the display system's lengt
 `unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. One solid picked offers its shape's Add as `Edit`, with
 `"live": true` and `fill` holding the solid's own values (lengths in the display units) and its id in
 `solid`; run with `solid` set, an Add changes that solid instead of adding one, only what differs from
-it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
+it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
 booleans and patterns. A solid added, edited or picked is drawn in the view's `bodies`, in its own
 color, with the gimbal (`gizmo`) on it. A row's `omit` names params its form leaves out, because the tree's picks fill them (above) or because they
 do not apply to what is picked: Set Properties on element groups with no shells is not asked for a
