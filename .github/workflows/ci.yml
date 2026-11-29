@@ -195,36 +195,92 @@ jobs:
       # test that looks for the run's folder fails on a runner whose disk the
       # build has filled. The last step prints what was left.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # Every build here starts from a fresh checkout, which incremental
+      # compilation cannot reuse; its files would only fill the disk and the
+      # saved build.
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v7
+        with:
+          # the merge commit and its first parent, the base it merges into
+          fetch-depth: 2
+      # A pull request that changes nothing the Rust workspace reads (the Python
+      # package and its tests, the shell, the documentation) leaves the steps
+      # below out; tools/ci_paths.py has the rule and its tests run in the tree
+      # job. The job still runs and reports, so every required check is there.
+      # Everything else runs every step.
+      - name: Whether the changes reach Rust
+        id: paths
+        # Anything but a plain true or false (the script failed, say) stops
+        # the job rather than leaving the steps out.
+        run: |
+          rust=true
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            rust=$(python3 tools/ci_paths.py rust HEAD^1 HEAD)
+          fi
+          case "$rust" in
+            true|false) echo "rust=$rust" | tee -a "$GITHUB_OUTPUT" ;;
+            *) echo "::error::tools/ci_paths.py printed '$rust'"; exit 1 ;;
+          esac
       - name: Install the toolchain rust-toolchain.toml names
+        if: steps.paths.outputs.rust == 'true'
         run: rustup toolchain install --no-self-update
+      # The build main last passed with: the downloaded crates and target/.
+      # Cargo rebuilds whatever changed since, so the verdict is the one a
+      # build from nothing gives. Saved only from main, so a pull request
+      # never writes what another restores; a new Cargo.lock or toolchain
+      # starts from nothing.
+      - name: Restore the build main last passed with
+        if: steps.paths.outputs.rust == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
       # One package at a time. `cargo fmt --all` hands rustfmt the whole
       # workspace's file list on one command line, and with this many crates
       # that line is past the length Windows allows ("The filename or
       # extension is too long", os error 206). Every package is still checked
       # on every system.
       - name: Formatting
+        if: steps.paths.outputs.rust == 'true'
         shell: bash
         run: |
           for p in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[].name' | tr -d '\r'); do
             cargo fmt --check -p "$p"
           done
       - name: Lint
+        if: steps.paths.outputs.rust == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The control laws and the law host's test fixtures, built to
       # WebAssembly (the wasm32-wasip2 target rust-toolchain.toml names).
       # The test passes build them too; this step gives the build its own
       # log and verdict.
       - name: Build the guest laws
+        if: steps.paths.outputs.rust == 'true'
         run: bash scripts/build_laws.sh
       # Every test whose verdict does not rest on the wall clock. The timing
       # tests (scripts/rust_timing_tests.txt) run in the `timing` job below.
       - name: Test
+        if: steps.paths.outputs.rust == 'true'
         run: bash scripts/rust_tests.sh parallel
       - name: Disk space left after the build and the tests
-        if: always()
+        if: always() && steps.paths.outputs.rust == 'true'
         run: df -h .
+      - name: Keep the build for the next run
+        if: steps.paths.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
 
   # The timing tests: real-time pacing, deadlines and the 400-channel run,
   # one at a time. They assume a machine that keeps up with real time, which a
@@ -263,11 +319,31 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # The same rule as the control job's: Cargo.lock and deny.toml always
+      # reach Rust.
+      - name: Whether the changes reach Rust
+        id: paths
+        # Anything but a plain true or false (the script failed, say) stops
+        # the job rather than leaving the steps out.
+        run: |
+          rust=true
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            rust=$(python3 tools/ci_paths.py rust HEAD^1 HEAD)
+          fi
+          case "$rust" in
+            true|false) echo "rust=$rust" | tee -a "$GITHUB_OUTPUT" ;;
+            *) echo "::error::tools/ci_paths.py printed '$rust'"; exit 1 ;;
+          esac
       - name: Install the toolchain rust-toolchain.toml names
+        if: steps.paths.outputs.rust == 'true'
         run: rustup toolchain install --no-self-update
       - name: Install cargo-deny
+        if: steps.paths.outputs.rust == 'true'
         run: cargo install --locked cargo-deny
       - name: Licenses, bans, sources and advisories
+        if: steps.paths.outputs.rust == 'true'
         run: cargo deny check
 
   # The tree's own rules: no names, every Python file in a license-check
