@@ -1,0 +1,342 @@
+package hertzforge:control-law@0.1.0;
+
+// MIMO time waveform replication: several drives, several control channels,
+// one whole record at a time, the loop closed between plays.
+//
+// - The record grid. Every record has `record-len` samples (a power of two)
+//   at `fs-hz`, the rate the station runs at, always stated in the setup and
+//   never assumed: a quiet lead-in, the replicated section, a quiet lead-out.
+//   A spectrum is the one-sided transform under the negative-exponent
+//   convention, X[k] = sum_n x[n] exp(-j 2 pi k n / N): `N / 2 + 1` lines,
+//   line `k` at `k * fs-hz / N`. The identification is formed in this
+//   convention, so a linear structure gives `Y = H D` with `H` the
+//   identification's response over drive, and a law never conjugates.
+// - The model is on the identification's own grid, never on the record's:
+//   `lines` lines from 0 Hz, line `l` at `l * grid-df-hz`. A law interpolates
+//   it to the lines it works on.
+// - Channel records. A set of records, one per channel, is passed flat,
+//   channel after channel: sample `n` of channel `c` is `data[c * len + n]`,
+//   `len` the length of the span the call covers (the record, or one
+//   segment of it). Controls are in the setup's control order, drives in its
+//   drive order, limit channels in its limit order.
+// - Matrices travel in full, row-major within a line, lines one after
+//   another: element (r, c) of line l of a `matrix-stack` is
+//   `data[(l * rows + r) * cols + c]`; the model is controls (or limit
+//   channels) by drives. A list of values per channel and per line is flat,
+//   channel after channel: the value of channel `c` on line `l` is
+//   `data[c * lines + l]`. Complex values are a pair of f64.
+// - Level. Everything a law sees and returns is at full level (0 dB). The
+//   core scales the drive to the rung it plays at and refers each measured
+//   response back up by that rung's attenuation, so on a structure that
+//   changes with level a law sees a linear extrapolation of the rung's
+//   response. A law never scales for level and cannot change it.
+// - Means. Metrics, envelopes and rms limits are taken about each record's
+//   mean.
+// - Units. References, responses and limit channels in each channel's own
+//   units (EU); drives in volts; the model in EU per volt.
+// - Cadence. Called between plays, never while one plays: once before the
+//   first play (`seed`), then after each played, measured and judged play
+//   the core wants corrected (`iterate`). Each call has a time budget the
+//   core sets; a call past it is not used.
+// - Segments. A record too long for one call is split (`segmenting` in the
+//   setup): the setup is sent once, and each seed or iterate is then one
+//   call per segment, in index order from 0, on the same law instance,
+//   before the next play. A segment's records are that segment's span of
+//   the record; the core joins the returned drive segments under a window
+//   that sums to one. A law sees each segment's measurement only in that
+//   segment's call.
+// - The core's word is final. Whatever a law returns, the core checks it
+//   before it is played: the drive's count and length, finite samples, the
+//   values, the model report, each drive's ceiling, the growth caps and
+//   the first-drive bound. A refused answer, a failed call or a late one is
+//   a miss: the drive in force is held. A trap, a late call or memory past
+//   the cap leave the instance unusable.
+
+/// Types for MIMO time waveform replication.
+interface mimo-twr-types {
+    use types.{diagnostic-value, manifest};
+
+    /// A complex number.
+    record complex {
+        re: f64,
+        im: f64,
+    }
+
+    /// One complex matrix per line, stacked and passed in full: `lines`
+    /// matrices of `rows` by `cols`, row-major within a line, line after
+    /// line. `data` holds `lines * rows * cols` values.
+    record matrix-stack {
+        lines: u32,
+        rows: u32,
+        cols: u32,
+        data: list<complex>,
+    }
+
+    /// The count of controls against the count of drives.
+    enum twr-shape {
+        /// As many control channels as drives.
+        square,
+        /// More control channels than drives: the controls are met in the
+        /// least-squares sense.
+        more-controls-than-drives,
+        /// Fewer control channels than drives: the spare drives are free, and
+        /// the drive of least norm meets the controls.
+        fewer-controls-than-drives,
+    }
+
+    /// The identification taken before the run, on its own grid:
+    /// independent random on every drive, the response over the drive at
+    /// every control and limit channel.
+    record model {
+        /// The grid's spacing, Hz: line `l` is at `l * grid-df-hz`.
+        grid-df-hz: f64,
+        /// Lines on the grid, from 0 Hz.
+        lines: u32,
+        /// Every control's response to every drive, EU per volt: `lines`
+        /// matrices of controls by drives.
+        response: matrix-stack,
+        /// Every limit channel's response to every drive: `lines` matrices of
+        /// limit channels by drives (no data when the run has none).
+        limit-response: matrix-stack,
+        /// Each control's multiple coherence on all drives, 0 to 1:
+        /// `controls * lines` values, control after control.
+        coherence: list<f64>,
+        /// Each limit channel's multiple coherence, 0 to 1: `limits * lines`
+        /// values.
+        limit-coherence: list<f64>,
+        /// Whether the core trusts each control's identification on each
+        /// line (in the band, its multiple coherence at or over the floor):
+        /// `controls * lines` values, control after control.
+        trusted: list<bool>,
+        /// The condition number of the response on each line, 1 or more
+        /// (infinite where a line is singular): `lines` values.
+        condition: list<f64>,
+    }
+
+    /// One limit channel's bounds, each absent where it has none. A limit
+    /// channel only trips the run; a law may use its bounds and its
+    /// responses to keep it clear.
+    record limit-bound {
+        /// The bound on the channel's peak about its mean, in its units.
+        peak: option<f64>,
+        /// The bound on its running rms about its mean, in its units.
+        running-rms: option<f64>,
+        /// The running rms's window, seconds (above 0).
+        rms-window-s: f64,
+    }
+
+    /// How close the core holds each control.
+    record twr-tolerance {
+        /// Each control's gate, percent rms error about the mean: a play
+        /// passes a rung when every control is at or under its own gate. One
+        /// per control.
+        gate-pct: list<f64>,
+        /// The envelope's alarm and abort bands around each control's
+        /// reference at the rung, a fraction of its peak (alarm at most
+        /// abort).
+        envelope-alarm-frac: f64,
+        envelope-abort-frac: f64,
+    }
+
+    /// How a record too long for one call is split.
+    record segmenting {
+        /// Samples in every segment: a power of two, less than `record-len`.
+        segment-len: u32,
+        /// Samples two neighbouring segments share: less than `segment-len`
+        /// (half of it as the core splits).
+        overlap: u32,
+        /// Segments in the record, 2 or more. Segment `i` covers samples
+        /// `i * (segment-len - overlap)` to that plus `segment-len`; the last
+        /// ends at `record-len`.
+        count: u32,
+    }
+
+    /// What a MIMO TWR law is built for: fixed for the run.
+    record mimo-twr-setup {
+        /// Control channels, 1 to 24.
+        controls: u32,
+        /// Drives the law commands, 1 to 12.
+        drives: u32,
+        /// Limit channels, 0 to 8.
+        limits: u32,
+        /// The station's sample rate, Hz.
+        fs-hz: f64,
+        /// Samples in every record: a power of two, at most 1048576.
+        record-len: u32,
+        /// The replicated section's first sample and length within the
+        /// record (the lead-in is `section-start` samples).
+        section-start: u32,
+        section-len: u32,
+        /// The count of controls against the count of drives.
+        shape: twr-shape,
+        /// The band the law corrects, Hz.
+        band-lo-hz: f64,
+        band-hi-hz: f64,
+        /// Each drive's ceiling at full level, volts peak, one per drive.
+        drive-ceiling-v: list<f64>,
+        model: model,
+        /// The level the model was taken at, dB against full level: the
+        /// largest, over the controls, of the identification's response rms
+        /// over the reference's. A structure that changes with level was
+        /// measured here. Not finite when the core could not measure it.
+        identification-level-db: f64,
+        /// The full-level reference of every control on the record grid:
+        /// `controls * record-len` values, control after control, EU.
+        reference: list<f64>,
+        /// Each control's weight in the law's sense of error, 0 or more, at
+        /// least one above 0: one per control.
+        weights: list<f64>,
+        /// Each limit channel's bounds, one per limit channel.
+        limit-bounds: list<limit-bound>,
+        tolerance: twr-tolerance,
+        /// The level ladder, dB, ascending, ending at 0.
+        ladder-db: list<f64>,
+        /// How the record is split into segments, absent when each call
+        /// covers the whole record.
+        segmenting: option<segmenting>,
+    }
+
+    /// What the call follows.
+    enum play-kind {
+        /// No play yet: the first drive.
+        seed,
+        /// A play on the ladder.
+        play,
+        /// A repeat after full level passed.
+        repeat,
+    }
+
+    /// The core's judgement of one control on the last play.
+    record control-verdict {
+        /// At or under the control's gate.
+        passed: bool,
+        /// 100 ||y - r|| / ||r|| over the record, each about its mean.
+        rms-error-pct: f64,
+        /// 100 max|y - r| / max|r|, each about its mean.
+        peak-error-pct: f64,
+        /// Mean |20 log10(|Y| / |R|)| over the control's trusted lines in
+        /// the band, dB.
+        spectral-error-db: f64,
+    }
+
+    /// The core's judgement of the last play.
+    record play-verdict {
+        /// Every control passed.
+        passed: bool,
+        /// The energy-weighted global rms error over the controls, percent.
+        global-rms-error-pct: f64,
+        /// Each control's judgement, in control order.
+        controls: list<control-verdict>,
+    }
+
+    /// Everything a law sees on one call.
+    record mimo-twr-inputs {
+        /// Plays judged so far, the identification not counted: 0 at the
+        /// seed.
+        play-index: u64,
+        /// The rung the last play was played at, dB (the first rung at the
+        /// seed).
+        rung-db: f64,
+        /// Plays judged at that rung, 0 at the seed.
+        plays-at-rung: u32,
+        kind: play-kind,
+        /// The segment this call covers, from 0; 0 when the record is not
+        /// split.
+        segment-index: u32,
+        /// This segment's span of the full-level reference, `controls *
+        /// segment-len` values, when the record is split; empty when it is
+        /// not (the whole reference is the setup's).
+        reference: list<f64>,
+        /// The last play's control responses referred to full level, EU:
+        /// `controls * len` values. Empty at the seed.
+        response: list<f64>,
+        /// The last play's limit channels referred to full level: `limits *
+        /// len` values. Empty at the seed.
+        limits: list<f64>,
+        /// The drive the last play played, referred to full level, volts,
+        /// after every guard: `drives * len` values. Empty at the seed.
+        drive-in-force: list<f64>,
+        /// A guard changed the drive the law last returned before it played.
+        limited: bool,
+        /// The core's judgement of the last play; none at the seed.
+        verdict: option<play-verdict>,
+    }
+
+    /// One line on which a law moved its model.
+    record model-change {
+        /// The line on the model's grid.
+        line: u32,
+        /// The size of the change, ||new - old|| / ||old|| of that line's
+        /// controls-by-drives matrix (Frobenius norms), 0 or more.
+        relative-change: f64,
+    }
+
+    /// One call's answer.
+    record mimo-twr-outputs {
+        /// The next drive at full level, volts: `drives * len` finite
+        /// values, drive after drive.
+        drive: list<f64>,
+        /// The law's own judgement that it is faulted. Shown and recorded;
+        /// the core never relies on it.
+        fault: bool,
+        /// At most 8 values, each under a key the manifest declares, each
+        /// once.
+        values: list<diagnostic-value>,
+        /// The lines on which the law changed its model on this call, each
+        /// once, or none. Recorded; the core never uses it.
+        model-report: option<list<model-change>>,
+    }
+
+    /// What a MIMO TWR law says about itself. Read once, when the law file
+    /// is loaded.
+    record mimo-twr-manifest {
+        /// Name, version, author, summary, parameters and diagnostics, as for
+        /// every law. A per-channel parameter holds one value per control.
+        law: manifest,
+        /// The shapes the law accepts. The controller refuses a setup of
+        /// another shape. At least one, each at most once.
+        shapes: list<twr-shape>,
+        /// Whether the law changes its model as the run goes.
+        changes-model: bool,
+        /// The longest record the law accepts, samples. The controller
+        /// refuses a longer one.
+        max-record-len: u32,
+        /// Whether the law accepts a record split into segments. A law that
+        /// needs the whole record at once says false, and is refused a
+        /// record the core would split.
+        segmented: bool,
+    }
+}
+
+/// A MIMO TWR law: its state lives in one `law` resource, built once per run,
+/// after identification, and kept for the whole run.
+interface twr-mimo-law {
+    use types.{param};
+    use mimo-twr-types.{mimo-twr-setup, mimo-twr-inputs, mimo-twr-outputs};
+
+    resource law {
+        /// Build the law for a run. `params` holds every declared parameter,
+        /// already checked against the manifest, in manifest order; values
+        /// the operator left out carry their defaults. An error refuses the
+        /// run with the given reason.
+        constructor(setup: mimo-twr-setup, params: list<param>) -> result<law, string>;
+
+        /// The first drive, before any play.
+        seed: func(inputs: mimo-twr-inputs) -> result<mimo-twr-outputs, string>;
+
+        /// The next drive, after a play was played, measured and judged.
+        iterate: func(inputs: mimo-twr-inputs) -> result<mimo-twr-outputs, string>;
+    }
+}
+
+/// The world a MIMO TWR law file implements.
+world twr-mimo {
+    use mimo-twr-types.{mimo-twr-manifest};
+
+    /// The law's name, version, parameters, diagnostics, shapes, whether it
+    /// changes its model, the longest record it accepts and whether it
+    /// accepts a segmented call.
+    export describe: func() -> mimo-twr-manifest;
+
+    export twr-mimo-law;
+}

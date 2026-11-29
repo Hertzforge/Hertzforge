@@ -2084,6 +2084,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "law-fixture-twr-mimo-minimal"
+version = "0.1.30"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "law-fixture-twr-misbehave"
 version = "0.1.30"
 dependencies = [
