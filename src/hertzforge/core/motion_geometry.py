@@ -25,9 +25,22 @@ along its own line changes nothing it reads. `place` takes the size and
 the image from a geometry that already holds some of the nodes, or from
 a length, and says what was left open.
 
-All six rigid motions must be in the data. One test that shakes along
-one axis rarely has them; several tests together can, and are pooled:
-their co-spectra are summed, so each adds the motions it excited.
+All six rigid motions must be in the data to place the sensors well. One
+test that shakes along one axis rarely has them; several tests together
+can, and are pooled: their co-spectra are summed, so each adds the
+motions it excited.
+
+Where six motions do not stand clear of the rest, the sensors are placed
+on the six strongest anyway (`fit_weak`), each motion counted by its
+amplitude, so the directions rest on the strong motions and the positions
+on the weak. Whether the positions are worth anything is read from the
+three weaker motions themselves: where they are rigid motion of the
+layout fitted, they are the body turning, and the positions rest on them;
+where they are not, they are what the structure does besides, and the
+positions are said not to be relied on. Three tests of one drive each,
+their rotation in step with their translation, are the second case
+whatever the estimator: to first order such data gives the positions
+only up to a stretch of the whole layout.
 
 Tests on a table that only translates hold three motions, not six. Then
 every channel reads d . a0(t) and nothing of r: the data says how each
@@ -96,6 +109,17 @@ PAIRS = 60
 STARTS = 24
 AFTER_LINEAR = 6
 
+#: the share of the three weaker motions a layout must give back as rigid motion for its
+#: positions to rest on them
+WEAK_RIGID = 0.98
+#: the numbers the weaker motions hold must be this many times the positions fitted to
+#: them, or a layout fits whatever they are
+WEAK_SPARE = 2.0
+#: the starts of a fit to motions that do not stand clear, beside the linear one, and the
+#: evaluations a parameter each is given: its minimum is flat where the data says little
+WEAK_STARTS = 4
+WEAK_EVALUATIONS = 20
+
 _UPPER = np.triu_indices(MOTIONS)
 
 
@@ -142,7 +166,10 @@ class Motion:
     edges, Hz, and `values` (bands, k) the amplitudes of the strongest
     motions in each, largest first, the evidence the band was chosen on.
     `notes` say what was left out or could not be done, and `without_six`
-    why six motions were not read when three were."""
+    why six motions do not stand clear, '' when they do. Then `six`
+    (channels, 6) are the six strongest motions of the band all the same,
+    and `weights` their amplitudes, for the fit that places the sensors
+    on them anyway (`fit_weak`)."""
 
     channels: tuple[Channel, ...]
     basis: np.ndarray
@@ -152,6 +179,8 @@ class Motion:
     lines: int
     notes: tuple[str, ...] = ()
     without_six: str = ''
+    six: np.ndarray | None = None
+    weights: np.ndarray | None = None
 
     @property
     def count(self) -> int:
@@ -214,6 +243,11 @@ class Recovered:
     degrees by DOF, and `agree` how many of the channels compared read
     within `AGREES` of it, and how many were compared.
 
+    `unclear` says six motions did not stand clear and the sensors were
+    placed on the six strongest anyway, with why; `weak_rigid` is then
+    how much of the three weaker motions is rigid motion of the layout,
+    and `relied` whether the positions rest on that or are a guess.
+
     `framed` says the sensors are in the frame of a known geometry, at
     its size: `place` moved them onto three of its nodes that are not in
     a line, or `turn` put them at its nodes. Until then they are in a
@@ -232,6 +266,13 @@ class Recovered:
     off: Mapping[str, float] = field(default_factory=dict)
     agree: tuple[int, int] | None = None
     framed: bool = False
+    #: why six motions did not stand clear, when the sensors were placed on the six
+    #: strongest anyway (`fit_weak`); '' when six stood clear, or three were read
+    unclear: str = ''
+    #: then the share of the three weaker motions the layout gives back as rigid motion,
+    #: and whether the positions rest on them or are not to be relied on
+    weak_rigid: float | None = None
+    relied: bool = True
 
     def sensor(self, node: int) -> Sensor:
         """The sensor at `node`."""
@@ -413,7 +454,13 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
 
     With no `band`, it is the lowest run of third-octave bands in which
     six motions stand `CLEAR` times above the seventh: below it the
-    excitation has not started, and above it the structure bends. The
+    excitation has not started, and above it the structure bends. Where
+    there is no such run it is the one in which three stand clear of the
+    fourth and stay the same three, read as the three translations, and
+    failing that the lowest bands the data moves in, with six motions
+    read all the same and `Motion.without_six` saying they do not stand
+    clear. A band that is given is read as it is, in the same three ways.
+    The
     subspace is then taken to zero frequency: a bending structure adds a
     part that grows as the frequency squared, so the subspace of each of
     `SUB_BANDS` parts of the band is fitted against the square of its
@@ -423,9 +470,9 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     ------
     ValueError
         If there is no history, the histories hold different channels,
-        there are fewer than seven channels, the band holds no lines, a
-        channel does not move in it, or six motions do not stand clear,
-        in which case the message says by how much.
+        there are fewer than seven channels, the record is too short to
+        hold a band of lines, the band holds no lines, or a channel does
+        not move in it.
     """
     histories = list(histories)
     if not histories:
@@ -453,12 +500,13 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     if band is None:
         try:
             band = _clear_band(edges, values, len(histories))
-        except ValueError as six:
+        except NotClear as six:
             translating = _translating_band(
                 edges, values, [vectors[:, :TRANSLATIONS] for _a, vectors in found])
             if translating is None:
-                raise
-            band, count, without_six = translating, TRANSLATIONS, str(six)
+                band = _lowest_band(edges, values)
+            else:
+                band, count, without_six = translating, TRANSLATIONS, str(six)
     low, high = float(band[0]), float(band[1])
     if not 0 <= low < high:
         raise ValueError(f'a band runs from a lower frequency to a higher one, not {low:g} to '
@@ -483,15 +531,25 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     parts = min(SUB_BANDS, lines // SUB_BAND_LINES)
     end = low + (high - low) / parts if parts >= 3 else high
     judged = _amplitudes(pool.cospectrum(low, end))[0]
-    if given and clear_motions(judged) < MOTIONS:
-        without_six = _too_few(judged, low, high, len(histories))
-        if not _three_stand(judged):
-            raise NotClear(without_six, edges, values, (low, high))
-        count = TRANSLATIONS
+    if count == MOTIONS and clear_motions(judged) < MOTIONS:
+        if given and _three_stand(judged):
+            without_six, count = _too_few(judged, low, high, len(histories)), TRANSLATIONS
+        else:
+            without_six = _unclear(judged, low, high)
     notes = list(notes)
     basis = _at_zero(pool, low, high, lines, notes, count)
+    six = weights = None
+    if without_six:
+        # the six motions taken to zero frequency span a subspace and are in no order in
+        # it: they are put in the order of what the band holds of each, strongest first,
+        # so the first three are the ones the directions rest on
+        within = basis if count == MOTIONS else _at_zero(pool, low, high, lines, [], MOTIONS)
+        weights, order = _amplitudes(within.T @ together @ within)
+        six = within @ order
+        if count == MOTIONS:
+            basis = six
     return Motion(tuple(channels), basis, (low, high), edges, values, lines, tuple(notes),
-                  without_six)
+                  without_six, six, weights)
 
 
 def _too_few(values: np.ndarray, low: float, high: float, histories: int) -> str:
@@ -499,13 +557,24 @@ def _too_few(values: np.ndarray, low: float, high: float, histories: int) -> str
     judged by: how far the sixth strongest motion stands above the
     seventh. It does not count the rigid motions, since a bending that
     stands clear of the noise would be counted with them."""
-    ratio = values[MOTIONS - 1] / values[MOTIONS] if values[MOTIONS] > 0 else np.inf
     more = ('' if histories > 1 else
             ' Tests that shake it along other axes can be picked with this one.')
+    return (f'{_unclear(values, low, high)} The three translations and the three rotations '
+            f'must all be in the data to place the sensors.{more}')
+
+
+def _unclear(values: np.ndarray, low: float, high: float) -> str:
+    """That six motions do not stand clear in a band, by how much."""
+    ratio = values[MOTIONS - 1] / values[MOTIONS] if values[MOTIONS] > 0 else np.inf
     return (f'six rigid motions do not stand clear in {low:.3g} to {high:.3g} Hz: the sixth '
-            f'strongest motion is {ratio:.1f} times the seventh, and {CLEAR:g} times is needed. '
-            'The three translations and the three rotations must all be in the data to place '
-            f'the sensors.{more}')
+            f'strongest motion is {ratio:.1f} times the seventh, and {CLEAR:g} times is needed.')
+
+
+def _lowest_band(edges: np.ndarray, values: np.ndarray) -> tuple[float, float]:
+    """The band read when no run of bands holds six clear motions or three: `REACH` bands
+    on from the lowest in which anything stands clear, or from the lowest there is."""
+    start = next((k for k, row in enumerate(values) if clear_motions(row)), 0)
+    return float(edges[start]), float(edges[min(start + REACH + 1, len(edges) - 1)])
 
 
 def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[float, float]:
@@ -1031,6 +1100,138 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
                      'More sensors of two or three axes would settle it')
     return _settled(Recovered(tuple(made), motion, misfit, starts, notes=tuple(notes),
                               left_out=tuple(left_out)))
+
+
+def _refine_places(basis: np.ndarray, sensors: Mapping[Any, list], turns: np.ndarray,
+                   start: np.ndarray, evaluations: int) -> np.ndarray:
+    """`_refine` on the positions alone, each sensor's rotation held at
+    `turns` (sensors, 3): the poses, stacked."""
+    count = basis.shape[0]
+    layout = _layout(sensors)
+    size = float(np.sqrt(np.mean(start ** 2))) or 1.0
+
+    def left_over(places: np.ndarray) -> np.ndarray:
+        lines = _lines(np.hstack([turns, places.reshape(-1, 3)]).ravel(), sensors, count, layout)
+        lines[:, 3:] /= size
+        q, _r = np.linalg.qr(lines)
+        return (basis - q @ (q.T @ basis)).ravel()
+
+    fit = least_squares(left_over, start.ravel(), method='lm', x_scale='jac',
+                        max_nfev=evaluations * start.size)
+    return np.hstack([turns, fit.x.reshape(-1, 3)]).ravel()
+
+
+def fit_weak(motion: Motion, seed: int = 0) -> Recovered:
+    """The sensors placed on six motions that do not stand clear.
+
+    The six strongest motions of the band are fitted as `fit_poses` fits
+    six that stand clear, each counted by its amplitude: what of
+    `motion.six` times `motion.weights` the lines of the poses do not
+    span. The strong motions then settle how the sensors are turned, and
+    the weak ones, which are all that holds the rotation of a body that
+    mostly translates, where they are. The fit is started from the linear
+    conditions and from the directions the three strongest motions give
+    as translations (`_turned_fit`) with the sensors at random places,
+    `WEAK_STARTS` times, and the one that leaves least is taken.
+
+    Whether the positions mean anything is read from the three weaker
+    motions: the share of them the layout gives back as rigid motion
+    (`Recovered.weak_rigid`). At `WEAK_RIGID` or more they are the body
+    turning and the positions rest on them. Under it they are mostly what
+    the structure does besides, bending or noise, and a layout fitted to
+    that is a guess: the directions are then taken from the three
+    strongest motions, the positions fitted with those directions held,
+    and `Recovered.relied` is False. The same holds where the weaker
+    motions hold fewer than `WEAK_SPARE` numbers a position fitted, since
+    a layout then fits them whatever they are.
+
+    A set of three axes that is left-handed as labeled is fitted with its
+    Z reversed and said, as `fit_directions` does; nothing else is looked
+    into, since a fit this poor does not single a DOF out.
+
+    Raises
+    ------
+    ValueError
+        If six motions stand clear in `motion`, which `fit_poses` reads.
+    """
+    if motion.six is None or motion.weights is None:
+        raise ValueError('six motions stand clear, which `fit_poses` reads')
+    labeled: Mapping[Any, list] = _sensors_of(motion.channels)
+    weighted = motion.six * (motion.weights / motion.weights[0])
+    count = weighted.shape[0]
+    rng = np.random.default_rng(seed)
+    strongest = motion.six[:, :TRANSLATIONS]
+    turned = _turned_fit(strongest, labeled)
+    apart: list[str] = []
+    if turned is not None and turned.misfit > POOR_MISFIT:
+        # a channel that is not square to the others of its node, as `fit_directions` finds it
+        looked = _turns_looked_into(motion.channels, strongest, labeled, turned)
+        if looked is not None:
+            turned, apart = looked
+    groups: Mapping[Any, list] = labeled if turned is None else turned.groups
+    left_handed = set() if turned is None else set(turned.left_handed)
+    turns = None if turned is None else turned.turns.reshape(-1, 3)
+
+    def leaves(poses: np.ndarray) -> float:
+        return float(np.linalg.norm(_left_over(weighted, groups, poses)))
+
+    starts = []
+    lines = _linear_start(motion.six, groups)
+    if lines is not None:
+        starts.append(_poses_from(lines, groups))
+    for _ in range(WEAK_STARTS):
+        turn = (turns if turns is not None
+                else Rotation.random(len(groups), random_state=rng).as_rotvec())
+        starts.append(np.hstack([turn, rng.standard_normal((len(groups), 3))]).ravel())
+    poses = min((_refine(weighted, groups, start, WEAK_EVALUATIONS)[0] for start in starts),
+                key=leaves)
+    left = _left_over(weighted, groups, poses)
+    weak = float(np.sum(weighted[:, TRANSLATIONS:] ** 2))
+    weak_rigid = (max(0.0, 1.0 - float(np.sum(left[:, TRANSLATIONS:] ** 2)) / weak)
+                  if weak > 0 else 0.0)
+    fitted = sum(3 if len(members) > 1 else 2 for members in groups.values()) - 4
+    enough = TRANSLATIONS * (count - MOTIONS) >= WEAK_SPARE * fitted
+    relied = enough and weak_rigid >= WEAK_RIGID
+    if not relied and turns is not None:
+        poses = min((_refine_places(weighted, groups, turns, rng.standard_normal((len(groups), 3)),
+                                    WEAK_EVALUATIONS) for _ in range(WEAK_STARTS)), key=leaves)
+        left = _left_over(weighted, groups, poses)
+    # a left-handed set is said as a placed one is; a channel kept apart from its node is
+    # said by how it reads, since where a guess puts it says nothing
+    short, said, _none = _label_notes(motion.channels, {}, poses, left_handed)
+    said += apart
+    left_out = [motion.channels[members[0][0]].dof for key, members in groups.items()
+                if not isinstance(key, int)]
+    made = []
+    for k, (key, members) in enumerate(groups.items()):
+        if not isinstance(key, int):
+            continue
+        frame = Rotation.from_rotvec(poses[6 * k:6 * k + 3]).as_matrix().T
+        notes_here = [short.get(key, ''), *(f'{dof} left out' for dof in left_out
+                                             if parse_dof(dof)[0] == key)]
+        made.append(Sensor(key, tuple(sorted(axis for _r, axis, _s in members)), frame,
+                           poses[6 * k + 3:6 * k + 6].copy(), _share(left, weighted, members),
+                           reversed=(2,) if key in left_handed else (),
+                           note='; '.join(filter(None, notes_here))))
+    if relied:
+        said.append('the sensors are placed on the six strongest motions all the same. The '
+                    f'three weaker ones are {weak_rigid:.1%} rigid motion of this layout, and '
+                    'the positions rest on them')
+    else:
+        why = (f'the three weaker motions are {weak_rigid:.0%} rigid motion of the layout that '
+               'fits them best, so they are mostly what the structure does besides'
+               if enough else 'there are too few channels to tell whether the three weaker '
+               'motions are the body turning')
+        said.append(f'the positions are a guess and not to be relied on: {why}. '
+                    + ('The directions are those the three strongest motions give as '
+                       'translations' if turns is not None else
+                       'The channels do not settle the directions either'))
+    misfit = leaves(poses) / float(np.linalg.norm(weighted))
+    # why, in its first sentence: what follows it is said of a refusal, and this is not one
+    unclear = motion.without_six.split('. The three translations', 1)[0].rstrip('.') + '.'
+    return _settled(Recovered(tuple(made), motion, misfit, len(starts),
+                              notes=(*motion.notes, *said), left_out=tuple(left_out),
+                              unclear=unclear, weak_rigid=weak_rigid, relied=relied))
 
 
 def _held(sensors: Sequence[Sensor]) -> list[Sensor]:
@@ -1575,13 +1776,21 @@ def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
 
 def recover(histories: Sequence[Any], band: tuple[float, float] | None = None, *,
             records: Sequence[Sequence[int] | None] | None = None,
-            averagings: Sequence[Any] | None = None, seed: int = 0) -> Recovered:
+            averagings: Sequence[Any] | None = None, seed: int = 0,
+            turned: bool = True) -> Recovered:
     """`rigid_motion` then `fit_poses`: the sensors of one or several
     time histories, from their motion alone. Where three motions stand
     clear and six do not, `fit_directions`: the sensors turned and not
-    placed."""
+    placed, for a geometry that holds their nodes to place them (`turn`).
+    Without `turned`, and wherever neither six nor three stand clear, the
+    sensors are placed on the six strongest motions all the same
+    (`fit_weak`), and the result says so (`Recovered.unclear`)."""
     motion = rigid_motion(histories, band, records=records, averagings=averagings)
-    return fit_poses(motion, seed) if motion.count == MOTIONS else fit_directions(motion)
+    if not motion.without_six:
+        return fit_poses(motion, seed)
+    if turned and motion.count == TRANSLATIONS:
+        return fit_directions(motion)
+    return fit_weak(motion, seed)
 
 
 def assemble(recovered: Recovered) -> Any:

@@ -2285,14 +2285,21 @@ class Project(dict):
         with three shared nodes not in a line, the image with four not in
         a plane, and a one-axis sensor's place when it holds its node.
 
-        Where three motions stand clear and six do not, as in tests on a
-        table that only translates, the sensors are turned and not
-        placed (`Recovered.turned_only`): each has its axes and no
-        position. `known` then gives the positions of the nodes it holds
-        and the frame, fitted to the coordinate systems it measures those
-        nodes in, and each channel is given how far it reads from its
-        direction there (`Recovered.off`). `span` and `mirror` are
-        refused, since there is no layout to size or reflect.
+        Where six motions do not stand clear the sensors are placed on
+        the six strongest all the same, and the result says so
+        (`Recovered.unclear`): the directions rest on the strong motions
+        and the positions on the weak, and `Recovered.relied` says
+        whether those are the structure turning or the positions are a
+        guess.
+
+        With `known`, where three motions stand clear and six do not, as
+        in tests on a table that only translates, the sensors are turned
+        and not placed (`Recovered.turned_only`): `known` gives the
+        positions of the nodes it holds and the frame, fitted to the
+        coordinate systems it measures those nodes in, and each channel
+        is given how far it reads from its direction there
+        (`Recovered.off`). `span` and `mirror` are then refused, since
+        `known` gives the layout.
 
         Parameters
         ----------
@@ -2301,7 +2308,8 @@ class Project(dict):
         band : tuple of (float, float), optional
             The band the rigid motion is read in, Hz. When omitted, the
             lowest run of third-octave bands in which six motions stand
-            clear of the seventh.
+            clear of the seventh, or failing that three, or failing that
+            the lowest the data moves in.
         records : mapping, optional
             The records to read of a history, {name: indices from zero};
             every record of a history it does not name.
@@ -2328,10 +2336,9 @@ class Project(dict):
             geometry.
         ValueError
             If the histories hold different channels, fewer than seven
-            read a translation, a channel does not move, neither six
-            rigid motions nor three translations stand clear in the band,
-            or `known`, `span` and `mirror` cannot be used as given; the
-            message says which.
+            read a translation, a channel does not move, or `known`,
+            `span` and `mirror` cannot be used as given; the message says
+            which.
         """
         from .core import motion_geometry
 
@@ -2339,11 +2346,19 @@ class Project(dict):
         held = None if known is None else self[self.name_of(known)]
         if held is not None and not isinstance(held, Geometry):
             raise TypeError(f'{self.name_of(known)} is not a geometry')
-        recovered = motion_geometry.recover(histories, band, records=picked, averagings=frames)
+        try:
+            recovered = motion_geometry.recover(histories, band, records=picked,
+                                                averagings=frames, turned=held is not None)
+        except motion_geometry.NotClear:
+            # three motions that are not the translations, or directions the channels do
+            # not settle: the sensors are placed on the six strongest all the same
+            recovered = motion_geometry.recover(histories, band, records=picked,
+                                                averagings=frames, turned=False)
         if recovered.turned_only:
             if span is not None or mirror:
                 raise ValueError('the data holds three translations and no rotation, so the '
-                                 'sensors are turned and not placed: there is no layout for '
+                                 'sensors are turned and set at their nodes in the known '
+                                 'geometry: there is no layout for '
                                  + ('a span to size' if span is not None else 'Mirror to reflect'))
             if held is None:
                 return recovered

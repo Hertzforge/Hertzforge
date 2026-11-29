@@ -254,11 +254,22 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
             v.row('Band', f'{low:.4g} to {high:.4g} Hz'
-                  + ('' if settings['band'] else ', the lowest in which six motions stand '
+                  + ('' if settings['band'] else ', the lowest the data moves in'
+                     if recovered.unclear else ', the lowest in which six motions stand '
                      f'{CLEAR:g} times above the seventh'), None, 'info'),
             v.row('Lines in the band', str(motion.lines), None, 'info'),
             v.row('Motion not explained', f'{100 * recovered.misfit:.2f} %', None,
                   'pass' if recovered.misfit <= POOR_MISFIT else 'warn')]
+    if recovered.unclear:
+        # placed all the same: what the placing rests on is said where it is read
+        rows += [v.row('Six motions', recovered.unclear[0].upper() + recovered.unclear[1:]
+                       + ' The sensors are placed on the six strongest all the same', None,
+                       'warn'),
+                 v.row('Positions', f'rest on the three weaker motions, '
+                       f'{100 * recovered.weak_rigid:.1f} % of which is rigid motion of this '
+                       'layout' if recovered.relied else 'a guess, not to be relied on: the '
+                       'notes say why. Rigid Check scores the geometry against the data',
+                       None, 'info' if recovered.relied else 'warn')]
     pair = recovered.span_nodes
     between = f'nodes {pair[0]} and {pair[1]}' if pair else 'the farthest two'
     if settings['known']:
@@ -331,7 +342,8 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
         scene = f'Sensors of {title} as they are turned, set out on a grid'
     return [_scene(scene, recovered, model),
             _motions(f'Motions of {title}', recovered.motion.bands, recovered.motion.values,
-                     recovered.motion.count, recovered.motion.band,
+                     # placed on six all the same, whichever way the band was read
+                     6 if recovered.unclear else recovered.motion.count, recovered.motion.band,
                      'Band, chosen' if settings['band'] is None else 'Band'),
             (_turned_table if turned else _table)(f'Sensors of {title}', recovered),
             v.reading(f'Geometry from the motion of {title}', readings)]
@@ -344,18 +356,21 @@ def _kept(params: dict[str, Any]) -> bool:
 OPERATIONS = (
     Operation(
         id='project.geometry_from_motion', title='Infer Geometry', workspace='signals',
-        summary='Where the sensors are and how they are turned, read from the data alone. '
+summary='Where the sensors are and how they are turned, read from the data alone. '
                 'Below its first elastic mode a structure moves as a rigid body, and each '
                 'channel reads that motion according to where its sensor is and which way it '
                 'points. The channels of one node are one sensor. All six rigid motions must '
-                'be in the data: pick several histories of the same sensors, each from a test '
-                'that shook the structure another way, to pool them. The preview draws the '
+                'be in the data to place the sensors well: pick several histories of the same '
+                'sensors, each from a test that shook the structure another way, to pool them. '
+                'Where six motions do not stand clear the sensors are placed on the six '
+                'strongest all the same, and the reading says whether the positions are to be '
+                'relied on. The preview draws the '
                 'sensors and the motions in each third-octave band, the band read marked. The '
                 'data cannot give the size or tell the layout from its mirror image: a '
                 'geometry that holds some of the nodes gives both, or a span the size. Apply '
                 'adds a geometry with a node and a coordinate system for each sensor. Tests on '
-                'a table that only translates hold three motions: the sensors are then turned '
-                'and not placed, and a geometry that holds the nodes gives their positions and '
+                'a table that only translates hold three motions: with a geometry that holds '
+                'the nodes, the sensors are then turned and set at its positions, and it '
                 'shows which channels do not read the way it has them. A model in the '
                 'coordinates of that geometry can be drawn behind the sensors.',
         params=(_source('geometry_from_motion', 'Time history'), LOW, HIGH, KNOWN, SPAN, MIRROR,

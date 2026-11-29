@@ -220,38 +220,47 @@ def test_what_cannot_be_read_is_refused_in_the_cores_words(project, given, said)
     assert list(project) == ['Run', 'Some Nodes'] and project.journal == journal
 
 
-def test_a_band_that_does_not_hold_six_draws_the_motions_and_why(project, validate):
-    """Refused, the preview still draws the motions of every band, the band judged marked,
-    so a band where six stand clear can be seen and typed; Apply makes nothing."""
+def test_a_band_that_does_not_hold_six_places_the_sensors_and_says_it_is_a_guess(
+        project, validate):
+    """Across the first mode six motions do not stand clear. The sensors are placed on the
+    six strongest all the same, and the reading says so and that the positions are a
+    guess; the preview still makes nothing."""
     journal = list(project.journal)
     views = run(project, low=250.0, high=350.0)
     wire_views(views, validate)
-    motions, reading = views
+    _scene, motions, _table, reading = views
     assert motions['view'] == 'spectrum' and motions['title'] == 'Motions of Run'
-    assert [line['role'] for line in motions['series']] == ['other'] * 8, 'none was read'
+    assert [line['role'] for line in motions['series']] == ['measured'] * 6 + ['other'] * 2
     (band,) = motions['regions']
-    assert (band['x0'], band['x1'], band['label']) == (250.0, 350.0, 'Band judged')
-    said = reading['rows'][0]
-    assert said['status'] == 'fail'
-    assert said['value'].startswith('Six rigid motions do not stand clear in 250 to 350 Hz')
-    assert reading['rows'][-1]['label'] == 'Not created'
-    with pytest.raises(ProtocolError, match='six rigid motions do not stand clear in 250 to 350'):
-        run(project, keep=True, low=250.0, high=350.0)
+    assert (band['x0'], band['x1'], band['label']) == (250.0, 350.0, 'Band')
+    said = _rows(reading)
+    assert said['Six motions'][1] == 'warn'
+    assert said['Six motions'][0].startswith('Six rigid motions do not stand clear in 250 to '
+                                             '350 Hz: the sixth strongest motion is ')
+    assert said['Six motions'][0].endswith('and 5 times is needed. The sensors are placed on '
+                                           'the six strongest all the same')
+    assert said['Positions'] == (('a guess, not to be relied on: the notes say why. Rigid Check '
+                                  'scores the geometry against the data'), 'warn')
+    assert said['Sensors'][0].startswith('11 placed')
+    assert said['Not created'] == ('Apply adds the geometry', 'info')
+    assert any(str(row['value']).startswith('The positions are a guess and not to be relied on')
+               for row in reading['rows'])
     assert list(project) == ['Run', 'Some Nodes'] and project.journal == journal
 
 
-def test_one_table_test_draws_the_band_its_refusal_names(table_project, validate):
-    """With the band left to be chosen, the band marked is the one the message names, where
-    the sixth motion came nearest to standing clear."""
+def test_one_table_test_is_placed_as_a_guess_in_the_band_it_names(table_project, validate):
+    """With the band left to be chosen and nothing standing clear, the band marked is the one
+    read, the one the reading says six motions do not stand clear in."""
     views = run(table_project, source='Table X')
     wire_views(views, validate)
-    motions, reading = views
+    _scene, motions, _table, reading = views
     (band,) = motions['regions']
-    said = reading['rows'][0]['value']
-    assert said.startswith(f"Six rigid motions do not stand clear in {band['x0']:.3g} to "
-                           f"{band['x1']:.3g} Hz")
-    assert said.endswith('Tests that shake it along other axes can be picked with this one.')
-    assert len(motions['series']) == 8 and band['label'] == 'Band judged'
+    said = _rows(reading)
+    assert said['Six motions'][0].startswith(
+        f"Six rigid motions do not stand clear in {band['x0']:.3g} to {band['x1']:.3g} Hz")
+    assert said['Band'][0].endswith('the lowest the data moves in')
+    assert said['Positions'][1] == 'warn' and band['label'] == 'Band, chosen'
+    assert len(motions['series']) == 8
 
 
 def _offered(project, names, records=None):
@@ -347,41 +356,25 @@ def table_project(layout, on_table):
     return out
 
 
-def test_table_tests_preview_the_sensors_turned_on_a_grid(table_project, validate):
+def test_table_tests_with_no_geometry_are_placed_as_a_guess(table_project, validate):
+    """Three translations and no rotation, and no geometry to give the positions: the
+    sensors are placed all the same, their directions from the three motions, and the
+    reading says the positions are a guess."""
     journal = list(table_project.journal)
     scene, motions, table, reading = run(table_project, **TABLE)
     wire_views([scene, motions, table, reading], validate)
     assert table_project.journal == journal and len(table_project) == 4
-    # no positions: the sensors are set out one apart, four to a row, in the order of the data
-    assert scene['title'] == ('Sensors of Table X, Table Y, Table Z as they are turned, set out '
-                              'on a grid')
-    assert scene['unit'] == 'undefined' and 'segments' not in scene
-    assert scene['nodes'][:5].tolist() == [[0, 0, 0], [1, 0, 0], [2, 0, 0], [3, 0, 0], [0, -1, 0]]
+    assert scene['title'] == 'Sensors of Table X, Table Y, Table Z from their motion'
+    assert scene['unit'] == 'undefined' and scene['nodes'].shape == (11, 3)
     assert scene['arrows']['labels'] == list(table_project['Table X'].response_dof)
-    # three motions are the measured ones, not six
-    assert [line['role'] for line in motions['series']] == ['measured'] * 3 + ['other'] * 5
-    assert table['columns'] == ['Node', 'Axes', 'X reads along', 'Y reads along',
-                                'Z reads along', 'Misfit [%]', 'Note']
-    # the frame is the first three-axis sensor's, and a one-axis sensor has one direction
-    assert table['rows'][0][:5] == ['10', 'X Y Z', '(1.000, 0.000, 0.000)',
-                                    '(0.000, 1.000, 0.000)', '(0.000, 0.000, 1.000)']
-    assert table['rows'][8][1:4] == ['Z', '', ''] and table['rows'][8][4].startswith('(')
+    assert [line['role'] for line in motions['series']] == ['measured'] * 6 + ['other'] * 2
+    assert table['columns'] == ['Node', 'Axes', 'X', 'Y', 'Z', 'Misfit [%]', 'Note']
     said = _rows(reading)
-    assert said['Sensors'] == (('11 turned, not placed: 5 of three axes, 3 of two axes, 3 of '
-                                'one axis'), 'pass')
-    assert said['Band'][0].endswith('the lowest in which three motions stand 5 times above the '
-                                    'fourth and stay the same three')
-    assert said['Positions'] == (('not in the data, which holds three translations and no '
-                                  'rotation: a geometry that holds the nodes gives them'), 'warn')
-    assert said['Frame'] == (('not known: the axes of sensor 10 are taken as the global ones. '
-                              'A geometry that holds the nodes gives it'), 'warn')
-    assert said['Mirror image'] == ('settled', 'pass')
-    assert said['Motion not explained'][1] == 'pass'
-    assert said['Motion not explained'][0].endswith(' %: most directions are within about 0.0 '
-                                                    'degrees, and the worst about twice that')
-    assert said['Not created'] == (('Apply needs a geometry that holds the nodes: the data '
-                                    'does not place the sensors'), 'info')
-    assert 'Size' not in said and 'One-axis sensors' not in said
+    assert said['Sensors'] == (('11 placed: 5 of three axes, 3 of two axes, 3 of one axis'),
+                               'pass')
+    assert said['Six motions'][1] == 'warn' and said['Positions'][1] == 'warn'
+    assert said['Not created'] == ('Apply adds the geometry', 'info')
+    assert said['Mirror image'][1] == 'warn' and said['Size'][1] == 'warn'
 
 
 def test_a_geometry_that_holds_the_nodes_places_them_and_shows_what_is_off(table_project, layout,
@@ -429,8 +422,15 @@ def test_a_channel_left_out_on_the_table_has_no_arrow_and_is_in_its_row(table_pr
                                           more='Crossed Y\nCrossed Z')
     assert '40Z+' not in scene['arrows']['labels'] and len(scene['arrows']['labels']) == 23
     row = next(row for row in table['rows'] if row[0] == '40')
-    assert row[1] == 'X Y' and row[4] == '' and row[-1] == '40Z+ left out'
+    assert row[1] == 'X Y' and row[-1] == '40Z+ left out'
     assert _rows(reading)['Sensors'][1] == 'warn'
+    assert any('40Z+ does not read at right angles to 40X+ and 40Y+' in str(line['value'])
+               for line in reading['rows'])
+    # with the geometry that holds the nodes it is the turned reading, and says the same
+    _scene, _motions, table, _reading = run(table_project, source='Crossed X',
+                                            more='Crossed Y\nCrossed Z', known='Layout')
+    row = next(row for row in table['rows'] if row[0] == '40')
+    assert row[1] == 'X Y' and row[4] == '' and row[-1] == '40Z+ left out'
 
 
 def test_rocking_with_the_table_is_said_as_degrees_and_the_axes_are_off_by_about_that(layout):
@@ -447,21 +447,23 @@ def test_rocking_with_the_table_is_said_as_degrees_and_the_axes_are_off_by_about
     assert off[len(off) // 2] < said < off[-1] < 3 * said
 
 
-def test_apply_on_table_tests_needs_the_geometry_and_makes_its_nodes(table_project, layout):
+def test_apply_on_table_tests_makes_a_guess_or_the_known_geometrys_nodes(table_project, layout):
     journal = list(table_project.journal)
-    with pytest.raises(ProtocolError, match='pick a geometry that holds the nodes'):
-        run(table_project, keep=True, **TABLE)
-    for given, why in (({'span': 0.5}, 'no layout for a span to size'),
-                       ({'mirror': True, 'known': 'Layout'}, 'no layout for Mirror to reflect')):
-        for keep in (False, True):
-            with pytest.raises(ProtocolError, match=why):
-                run(table_project, keep=keep, **given, **TABLE)
+    for keep in (False, True):
+        with pytest.raises(ProtocolError, match='no layout for Mirror to reflect'):
+            run(table_project, keep=keep, mirror=True, known='Layout', **TABLE)
     assert len(table_project) == 4 and table_project.journal == journal
     *_views, reading = run(table_project, keep=True, known='Layout', **TABLE)
     assert _rows(reading)['Created'] == ('Table X Sensors', 'pass')
     made = table_project['Table X Sensors']
     assert list(made.node_id) == list(SOME) and made.length_unit == 'm'
     assert np.degrees(np.arccos(made.dof_direction('60X+') @ layout.frame[60][0])) < 0.25
+    # with no geometry the data places every sensor, at a guess, and a span sizes the layout
+    *_views, reading = run(table_project, keep=True, span=0.5, **TABLE)
+    said = _rows(reading)
+    assert said['Created'] == ('Table X Sensors (2)', 'pass') and said['Positions'][1] == 'warn'
+    guess = table_project['Table X Sensors (2)']
+    assert guess.num_nodes == 11 and guess.length_unit == 'm'
 
 
 # ---- a model drawn behind the sensors ---------------------------------------
@@ -529,7 +531,8 @@ def test_a_model_is_drawn_behind_table_tests_only_with_the_geometry_that_holds_t
         table_project, layout):
     table_project.add('Model', _model())
     with pytest.raises(ProtocolError, match='so Model cannot be drawn behind them: a geometry '
-                                            'that holds the nodes sets them in its frame$'):
+                                            'that holds three of the nodes, not in a line, '
+                                            'sets them in its frame$'):
         run(table_project, model='Model', **TABLE)
     scene, _motions, _table, reading = run(table_project, known='Layout', model='Model', **TABLE)
     assert scene['nodes'].shape == (len(SOME) + 5, 3) and scene['triangles'].min() == len(SOME)

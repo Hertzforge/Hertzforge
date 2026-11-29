@@ -35,10 +35,11 @@ global ones.
   one quantity. Forces and other quantities in the same history are left out, as are rotations and
   records with no node; the preview says what was left out.
 - At least seven channels of translation. Three tri-axial sensors are the least that can be placed.
-- All six rigid motions. A free structure driven by several shakers that push different ways has
-  them. A test that shakes along one axis usually does not, and is refused with how far the sixth
-  motion is from standing clear; several such tests can be read together (see Several tests).
-  Three translations with no rotation turn the sensors without placing them (see Tests on a table).
+- All six rigid motions, to place the sensors well. A free structure driven by several shakers
+  that push different ways has them. A test that shakes along one axis usually does not; several
+  such tests can be read together (see Several tests). Where six motions do not stand clear the
+  sensors are placed all the same, and the reading says how far to rely on it (see Where six
+  motions do not stand clear).
 - A band below the first elastic mode in which the structure is excited.
 
 A channel that does not move in the band is refused by name, and so is a record that holds a sample
@@ -79,7 +80,8 @@ band in which anything stands clear of the noise. A band higher up in which six 
 stand clear among the elastic modes is not taken.
 
 Type the band's ends to set it, and press **Preview** to draw the result again. A band that is given
-is checked at its low end and refused if six motions do not stand clear there.
+is read as it is. It is checked at its low end, and the reading says so if six motions do not stand
+clear there.
 
 Bending adds a part to the low-frequency response that grows as the square of the frequency. To
 remove it, the band is cut into as many as six parts, the six directions found in each part are
@@ -97,13 +99,42 @@ together in the tree and run **Infer Geometry**. Every history must hold the sam
 co-spectra are summed, so each test adds the rigid motions it excited.
 
 A set of three single-axis tests, one along each axis, is the common case. On the free BARC of the
-example below each such test is refused alone, two together are refused, and the three together
-place the sensors as accurately as one test with every drive running.
+example below each such test alone, and two together, are placed only as a guess, which the reading
+says. The three together place the sensors as accurately as one test with every drive running.
 
 Three single-axis tests place the sensors only if the rotations are in the data as well as the
 translations. A free structure driven off its center of mass rotates. A structure on a slip table
 that only translates gives three motions, and no number of such tests gives six. Those three
 still say how every sensor is turned.
+
+## Where six motions do not stand clear
+
+Six motions that each stand five times above the seventh are what makes a placement sure. Where
+they do not, Infer Geometry places the sensors on the six strongest motions all the same. Each
+motion counts by its amplitude, so the strong motions settle how the sensors are turned and the
+weak ones settle where they are. The reading has a row, Six motions, that says how far the sixth is
+from standing clear, and a row, Positions, that says what the positions rest on.
+
+What the positions rest on is read from the three weaker motions themselves. A sensor's position
+shows only in the body's rotation, and in a test that mostly translates the structure the rotation
+is in those three. Where the layout fitted gives at least 98 % of them back as rigid motion, they
+are the body turning, and the positions rest on them. In a synthetic case of three table tests on
+a layout 0.6 m across, with rocking of its own at 0.6 % of the translation, the sixth motion stood
+4.5 times above the seventh, the weaker motions were 99.9 % rigid, and the sensors of two and
+three axes were placed to 5 mm at the median.
+
+Where the weaker motions are less than that, they are mostly what the structure does besides:
+bending in the band, or noise. A layout fitted to that is a guess. The reading says the positions
+are not to be relied on, and the directions are the ones the three strongest motions give as
+translations. The same is said when the weaker motions hold fewer than twice as many numbers as
+positions fitted to them, since a layout then fits them whatever they are; nine channels are too
+few to tell.
+
+Three tests of one drive each, whose rotation is in step with their translation, are such a case
+however long they run. To first order that data gives the positions only up to a stretch of the
+whole layout, whatever is fitted to it. Rotation that is not in step with the translation is what
+places the sensors. Rigid Check scores any geometry, this one included, against the data
+([`rigid-body-check.md`](rigid-body-check.md)).
 
 ## Tests on a table
 
@@ -112,10 +143,12 @@ far the channel's direction is from that axis. Where the sensor sits makes no di
 such tests, one along each axis, hold the three translations and no rotation. A channel then reads
 d . a0(t) and nothing of r, so the data says how each sensor is turned and not where it is.
 
-Infer Geometry reads the data this way when six motions do not stand clear and three do. The
-preview says the sensors are turned and not placed. Its table gives the direction each channel
-reads along in place of a position, and the 3-D view draws each sensor's arrows. One such test is
-one motion, and two tests are two; both are refused as before.
+With a geometry that holds the nodes, Infer Geometry reads the data this way when six motions do
+not stand clear and three do. The preview says the sensors are turned and not placed. Its table
+gives the direction each channel reads along in place of a position, and the 3-D view draws each
+sensor's arrows at its node. With no such geometry the sensors are placed on the six strongest
+motions as above, their directions the same ones. One such test is one motion, and two tests are
+two; both are placed as a guess.
 
 The band is the lowest run of third-octave bands in which the third strongest motion is at least
 five times the fourth. Tests with one drive each hold three motions at every frequency, the bending
@@ -161,8 +194,9 @@ that are in fact turned every way, reads like this.
 **Apply** then makes a geometry of the sensors the known geometry holds, each at its node's
 position with a coordinate system whose axes are the ones the data gives. A sensor with one axis
 keeps the geometry's other two axes, turned the least that brings the measured axis into line.
-Without a geometry that holds the nodes there are no positions, and Apply is refused. The span and
-the other mirror image have nothing to act on here and are refused as well.
+The span and the other mirror image have nothing to act on here, since the geometry gives the
+layout, and are refused. Without a geometry that holds the nodes, Apply makes the geometry of the
+sensors as the data placed them.
 
 ### A table that rocks
 
@@ -171,9 +205,9 @@ rotation is not a fourth motion: it is read as part of the translation, and it t
 read. The tilt is about the rotation's share of the motion across the sensors. Rocking that adds
 3 % to the motion 0.3 m from the middle tilts the axes by one or two degrees, and leaves about 2 %
 of the motion unexplained. The reading gives the motion not explained and the tilt that goes with
-it. Above 5 % it warns. Above 15 % the three motions are not taken as translations and the data is
-refused, which is also what happens to one free test that shakes along one axis and turns the
-structure about the other two.
+it. Above 5 % it warns. Above 15 % the three motions are not taken as translations, and the
+sensors are placed on the six strongest motions instead, which is also what happens to one free
+test that shakes along one axis and turns the structure about the other two.
 
 Rocking that is not in step with the translation is a motion of its own. When it stands clear on
 all three axes, the six motions are there and the sensors are placed as well.
