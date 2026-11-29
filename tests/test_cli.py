@@ -30,7 +30,9 @@ def test_no_command_without_a_built_interface_says_where_to_get_one(capsys, monk
     assert main([]) == 1
     out = capsys.readouterr().out
     assert "carries no interface" in out
-    assert "npm --prefix ui run build" in out
+    # the packages are installed before the build, which fails on a fresh clone without them
+    assert out.index("npm ci --prefix ui") < out.index("npm --prefix ui run build")
+    assert "pip install hertzforge" in out
 
 
 def test_no_command_starts_the_service_and_opens_its_page(capsys, monkeypatch, tmp_path):

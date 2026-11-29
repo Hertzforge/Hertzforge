@@ -6,6 +6,7 @@
   "type": "module",
   "license": "MIT",
   "scripts": {
+    "prepare": "svelte-kit sync || echo ''",
     "dev": "vite dev --host 127.0.0.1",
     "build": "vite build",
     "build:report": "vite build --config vite.report.config.ts",
