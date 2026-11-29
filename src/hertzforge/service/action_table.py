@@ -909,6 +909,8 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 fill[param] = _runs(items) if items else ''
         if op.id in MATCHED and 'distance' not in more.get('omit', ()):
             fill.update(_match_fill(project, op.id, fill))
+        if op.id == 'project.set_averaging':
+            fill.update(_averaging_fill(project, fill.get('source')))
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:
@@ -1046,6 +1048,29 @@ def _mapped(project: Any, first: str, second: str, method: str) -> tuple[str, st
     fits the other set at those DOFs and takes it to the first one's."""
     source, onto, _distance = project.projection_of(first, second)
     return (source, onto) if method == 'reduction' else (onto, source)
+
+
+def _averaging_fill(project: Any, name: str | None) -> dict[str, str]:
+    """The Averaging form's fields for the history `name` as its spectra would be computed
+    now (`Project.averaging_in_use`), so the form opens on each history's own frames and
+    not on the last history's. Nothing for an object that is not a time history. The
+    detector runs here only for a history of one capture with none set, while it is the
+    one picked."""
+    from hertzforge.core.data import TimeHistory
+
+    from .ops_settings import DETREND, FRAME, FRAMES, OVERLAP, START, WINDOW
+
+    if name is None or name not in project or not isinstance(project[name], TimeHistory):
+        return {}
+    try:
+        used = project.averaging_in_use(name)
+    except ValueError:
+        # a record the detector cannot frame: Compute PSDs says why when it is asked, and the
+        # form opens on its own defaults rather than on the last history's values
+        return {p.name: str(p.default) for p in (FRAME, OVERLAP, WINDOW, FRAMES, START, DETREND)}
+    return {'frame_length': str(int(used.frame_length)), 'overlap': f'{used.overlap:.12g}',
+            'window': str(used.window), 'frames': str(int(used.frames)),
+            'start': f'{used.start:.12g}', 'detrend': str(used.detrend)}
 
 
 def _projection_fill(project: Any, fill: dict[str, str], distance_only: bool = False

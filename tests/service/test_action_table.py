@@ -694,6 +694,40 @@ def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):
     assert all('under' not in row for row in loose)
 
 
+def test_the_averaging_form_opens_on_each_historys_own_frames(plate):
+    """Picking another history fills the form with the frames that history's spectra
+    would be computed with, not the last history's values: its own averaging, or the
+    detector's for one capture with none set."""
+    from hertzforge.core.averaging import Averaging
+    from hertzforge.core.data import TimeHistory
+
+    project = plate.project
+    rate = 1024.0
+    t = np.arange(int(rate * 24)) / rate
+    rng = np.random.default_rng(8)
+    for name in ('Held', 'Unset'):
+        project.add(name, TimeHistory(t, rng.standard_normal((2, t.size)),
+                                      response_dof=['1Z+', '2Z+'], ordinate_dim='acceleration',
+                                      ordinate_unit='m/s**2'))
+    try:
+        project['Held'].averaging = Averaging(frame_length=512, overlap=0.25, window='hamming',
+                                              frames=30, start=1.5, start_set=True)
+        fills = {name: next(r for r in table(plate, name)[0]['rows']
+                            if r['id'] == 'project.set_averaging')['fill']
+                 for name in ('Held', 'Unset')}
+        assert fills['Held'] == {'source': 'Held', 'frame_length': '512', 'overlap': '0.25',
+                                 'window': 'hamming', 'frames': '30', 'start': '1.5',
+                                 'detrend': 'none'}
+        found = project['Unset'].suggest_averaging()
+        assert fills['Unset']['frame_length'] == str(found.frame_length) != '512'
+        assert fills['Unset']['frames'] == str(found.frames)
+        assert fills['Unset']['start'] == f'{found.start:.12g}'
+        assert project['Unset'].averaging is None, 'opening the form stores nothing'
+    finally:
+        project.remove('Held')
+        project.remove('Unset')
+
+
 def test_the_projects_own_actions_are_grouped(validate):
     from hertzforge.service.action_table import HEADS
 

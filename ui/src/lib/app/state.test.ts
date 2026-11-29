@@ -420,6 +420,52 @@ describe('a value typed into an open form', () => {
 	});
 });
 
+describe('the Averaging form, another history picked', () => {
+	// Brandon, 2026-11-29: a frame typed for one history stayed on the form for the next
+	const averaging = {
+		id: 'project.set_averaging',
+		title: 'Averaging',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		params: [
+			{ name: 'source', label: 'Time history', type: 'enum', options_from: 'objects:time_history' },
+			{ name: 'frame_length', label: 'Frame', type: 'integer', default: 4096 },
+			{ name: 'frames', label: 'Frames', type: 'integer', default: 1 }
+		]
+	} as unknown as OperationDescriptor;
+	const histories = { ...summary, objects: [{ name: 'X', kind: 'time_history' }, { name: 'Y', kind: 'time_history' }] } as never;
+
+	it('shows the frames of the history now picked, every field it fills', async () => {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		// each history's frames as its spectra would be computed: both detected at 1024
+		const fills: Record<string, Record<string, string>> = { X: { source: 'X', frame_length: '1024', frames: '34' }, Y: { source: 'Y', frame_length: '1024', frames: '25' } };
+		let picked = 'X';
+		const request = vi.fn(async (method: string) => {
+			if (method === 'project.actions') {
+				const rows = [{ id: averaging.id, verb: 'Averaging', kind: 'run', ready: true, live: true, fill: { ...fills[picked] } }];
+				return { table: { columns: [{ kinds: ['time_history'], current: true, rows }] } };
+			}
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [averaging] } as never;
+		app.project.summary = histories;
+		const a = app.analyze;
+		await a.perform({ id: averaging.id, verb: 'Averaging', kind: 'run', ready: true, live: true, fill: { ...fills.X } } as unknown as ActionRow, column);
+		expect(a.currentValues.frame_length).toBe(1024);
+		// a frame typed for X, which the form stores on X alone
+		a.values = { ...a.values, [averaging.id]: { ...a.currentValues, frame_length: 512 } };
+		picked = 'Y';
+		await a.loadActions();
+		expect(a.currentValues.source).toBe('Y');
+		expect(a.currentValues.frame_length, "X's typed frame must not stay on Y's form").toBe(1024);
+		expect(a.currentValues.frames).toBe(25);
+	});
+});
+
 describe('a reading drawn as its form opens', () => {
 	// Brandon, 2026-11-22: Wavelet drawn at once and again after each change, with no Apply, and a
 	// choice of record when the history is picked whole or several of its records are
