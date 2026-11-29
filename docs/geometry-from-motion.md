@@ -359,9 +359,9 @@ when the sensors are placed by six motions, since only its position is compared.
 the three translations alone are compared with the coordinate systems of such a geometry, and do
 show them (see Tests on a table).
 
-Releasing a sensor needs about twenty conditions left among the others, which three tri-axial
-sensors and one more give only just. With fewer the mistake is not named, and the reading says only
-that the motion is not explained by rigid sensors.
+Releasing a sensor needs twenty independent conditions left among the others (see Reading the
+result), which five tri-axial sensors give once one of them is released. With fewer the mistake is
+not named, and the reading says only that the motion is not explained by rigid sensors.
 
 ## Reading the result
 
@@ -371,7 +371,9 @@ rigid sensors is fitted to them. It is a fraction of a percent on the example. W
 label: a sensor on a part that moves on its own in the band, or a band that reaches into the
 bending.
 
-A set of sensors with fewer than about twenty conditions between them (three tri-axial sensors
-give eighteen) is fitted from random starting layouts instead of from a direct solution. When those
-starts do not reach a close fit, the reading says the layout may not be the right one. Sets with no
-tri-axial sensor at all are the hardest to place, and more sensors with two or three axes settle it.
+A direct solution needs twenty independent conditions among the sensors. Tri-axial sensors give 6,
+11, 15, 18 and 20 for one to five of them, a sensor of two axes three more and a sensor of one axis
+one more. A set with fewer (four tri-axial sensors alone, or three and one of two axes) is fitted
+from random starting layouts instead. When those starts do not reach a close fit, the reading says
+the layout may not be the right one. Sets with no tri-axial sensor at all are the hardest to place,
+and more sensors with two or three axes settle it.

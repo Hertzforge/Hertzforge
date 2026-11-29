@@ -108,22 +108,19 @@ def test_single_axis_tests_place_the_sensors_only_together(axis_tests):
     assert _worst(project, found) < 0.25e-3 and _axes_off(project, found) < 0.25
 
 
-def test_four_triaxial_sensors_fit_once_released_and_nothing_is_said(random_test):
-    """Four tri-axial sensors give just enough linear conditions to start
-    from, and the start is poor. Looked into, the worst sensor's channels
-    turn out square, meeting and right-handed: the sensor is put back, the
-    fit is good from where that left it, and no DOF is said to be wrong."""
+def test_four_triaxial_sensors_fit_from_random_starts_and_nothing_is_said(random_test):
+    """Four tri-axial sensors give twenty-four linear conditions, of which
+    eighteen are independent: too few to start from, though more than the
+    twenty-one numbers. They are fitted from random starts, the fit is
+    good, and no DOF is said to be wrong."""
     from hertzforge.core.data import parse_dof
 
     history = random_test['BARC Random']
     rows = [row for row, dof in enumerate(history.response_dof) if parse_dof(dof)[0] in (1, 2, 3, 4)]
     motion = mg.rigid_motion([history], records=[rows])
-    start = mg._started(motion.basis, mg._sensors_of(motion.channels), None)
-    assert start is not None and start[1] > mg.POOR_MISFIT
+    assert mg._started(motion.basis, mg._sensors_of(motion.channels), None) is None
     found = mg.fit_poses(motion)
-    # the first fit and at least one after the release; how many more depends on which
-    # minimum the released fit's linear start finds
-    assert found.misfit < mg.GOOD_MISFIT and found.starts >= 2
+    assert found.misfit < mg.GOOD_MISFIT and found.starts >= 1
     assert not found.notes and not found.left_out
     assert [(one.node, one.axes, one.reversed, one.note) for one in found.sensors] == [
         (node, (0, 1, 2), (), '') for node in (1, 2, 3, 4)]
@@ -131,16 +128,12 @@ def test_four_triaxial_sensors_fit_once_released_and_nothing_is_said(random_test
 
 def test_four_triaxial_sensors_fit_from_any_basis_of_their_motion(random_test):
     """The fit reads the subspace the motion spans, not the basis it is
-    given for it. Released, four tri-axial sensors give exactly as many
-    linear conditions as unknowns, so the start the release is fitted
-    from is set by the last digits of the data, as a change of basis or
-    of thread count leaves them, and its refine can stop in a minimum
-    near the warning level. Read from that partial fit, the released
-    sensor's channels do not meet, and a sound sensor is said to have
-    every axis wrong. When releasing from linear starts alone does not
-    make the rest fit, the release is fitted from random starts too; some
-    of these bases need them, and the whole layout's random starts alone
-    land wrong. The result must not depend on which basis is given."""
+    given for it. Four tri-axial sensors give too few independent linear
+    conditions to start from. A start taken from them all the same is set
+    by the last digits of the data, as a change of basis or of thread
+    count leaves them: its refine stopped in a minimum near the warning
+    level, and a sound sensor was said to have every axis wrong. The
+    result must not depend on which basis is given."""
     from dataclasses import replace
 
     from scipy.stats import special_ortho_group
