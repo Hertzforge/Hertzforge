@@ -42,6 +42,8 @@
 		scaleOf?: string;
 		/** A draggable region released at new edges. */
 		onspan?: (region: number, x0: number, x1: number) => void;
+		/** A draggable region on a flat plot moved, still held. */
+		onspanmove?: (region: number, x0: number, x1: number) => void;
 		/** Regions drawn on a spectrum or a stage in place of the view's own. */
 		regions?: Region[] | null;
 		/** An editable table's cell typed into; resolves to the refusal's words, or null. */
@@ -64,7 +66,7 @@
 		whole?: boolean;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, regions = null, onpick, onhandle, ongizmo, whole = false }: Props = $props();
+	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false }: Props = $props();
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -73,7 +75,7 @@
 </script>
 
 {#if view.view === 'spectrum'}
-	<SpectrumPane {view} {live} {showTitle} {minHeight} {scope} {scaleToggle} {scaleOf} {onspan} {onhandle} {regions} />
+	<SpectrumPane {view} {live} {showTitle} {minHeight} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions} />
 {:else if view.view === 'reading'}
 	<ReadingPane {view} {layout} {showTitle} />
 {:else if view.view === 'shape3d'}

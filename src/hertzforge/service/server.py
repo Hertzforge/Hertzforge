@@ -592,9 +592,14 @@ class Connection:
             if params.get('preview') and not op.previews:
                 raise bad_request(f'{op.id} does not preview')
             if params.get('preview'):
-                scratch = _preview_copy(project, *(
-                    values[p.name] for p in op.params
-                    if (p.kinds or p.verb) and values.get(p.name) in project))
+                if op.previews_in_place and op.edits_when is not None \
+                        and not op.edits_when(values):
+                    # a preview that changes nothing needs no copy to change
+                    scratch = project
+                else:
+                    scratch = _preview_copy(project, *(
+                        values[p.name] for p in op.params
+                        if (p.kinds or p.verb) and values.get(p.name) in project))
                 views, thinned = await self._ran(op, scratch, values, span=span)
                 if thinned:
                     zoom.mark(views, 'op.run', params)

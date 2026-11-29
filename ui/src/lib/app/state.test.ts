@@ -1259,3 +1259,147 @@ describe("the Truncation form, on the history's own plot", () => {
 		expect(of('project.truncation').at(-1)!.params).toEqual({ name: 'Run', truncation: { start: 0, stop: 12 } });
 	});
 });
+
+describe('the Filter form, its pass band dragged on the plot', () => {
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	const filter = {
+		id: 'project.set_filter',
+		title: 'Filter',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['spectrum', 'reading', 'waterfall'],
+		commits: 'keep',
+		previews: true,
+		params: [
+			{ name: 'source', label: 'Time history', type: 'enum', options_from: 'objects:time_history' },
+			{ name: 'kind', label: 'Filter', type: 'enum', default: 'low-pass', options: [{ value: 'low-pass', label: 'Low-pass' }, { value: 'band-pass', label: 'Band-pass' }] },
+			{ name: 'low', label: 'Low edge', type: 'number', default: 10 },
+			{ name: 'high', label: 'High edge', type: 'number', default: 1000 },
+			{ name: 'keep', label: 'Add the filtered record', type: 'boolean', default: false }
+		]
+	} as unknown as OperationDescriptor;
+	const theRow = { id: filter.id, verb: 'Filter', kind: 'run', ready: true, fill: { source: 'Run', kind: 'low-pass', low: '40', high: '400' } } as unknown as ActionRow;
+	const held = { source: 'Run', kind: 'low-pass' };
+	const lowPass = { op: filter.id, params: held, low: 'low', high: 'high', only: 'high' as const, live: { op: 'project.filter_response', params: held } };
+	const curves = (edge: number) => [{ name: 'response', role: 'reference', x: [1, 2], y: [edge, edge] }];
+	const views = (edge: number) => [
+		{ view: 'spectrum', title: 'FREQUENCY', x: {}, y: {}, series: curves(edge), regions: [{ x0: 1, x1: edge, kind: 'span', drag: lowPass }] },
+		{ view: 'spectrum', title: 'TIME', x: {}, y: {}, series: [] }
+	];
+
+	function made() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		/** The live readings asked for and not yet answered, each answered by hand. */
+		const waiting: { edge: number; answer: () => void }[] = [];
+		const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			sent.push({ method, params });
+			if (method === 'op.run' && params.op === 'project.filter_response') {
+				const edge = (params.params as { high: number }).high;
+				await new Promise<void>((answer) => waiting.push({ edge, answer }));
+				return { views: [{ view: 'spectrum', title: 'LIVE', x: {}, y: {}, series: curves(edge) }] };
+			}
+			if (method === 'op.run') {
+				const given = params.params as { high: number; keep?: boolean };
+				return { views: views(given.high), project: params.preview ? undefined : { ...summary, objects: [{ name: 'Run', kind: 'time_history' }] } };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [theRow] }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [filter] } as never;
+		app.project.summary = { ...summary, objects: [{ name: 'Run', kind: 'time_history' }] } as never;
+		app.project.selection = { objects: ['Run'], records: {} } as never;
+		const runs = () => sent.filter((s) => s.method === 'op.run').map((s) => s.params as { op: string; params: Record<string, unknown>; preview?: boolean });
+		return { app, a: app.analyze, runs, waiting };
+	}
+
+	/** The form opened, its preview drawn once the debounce has run. */
+	async function opened() {
+		const m = made();
+		await m.a.perform(theRow, column);
+		m.a.followPreview();
+		await rest();
+		return m;
+	}
+	const edgeDrawn = (a: ReturnType<typeof made>['a']) => (a.reading?.views[0] as unknown as { series: { y: number[] }[] }).series[0].y[0];
+
+	it('opens on its preview, drawn as the form opens with nothing pressed', async () => {
+		const { a, runs } = await opened();
+		expect(runs()).toEqual([{ op: filter.id, params: { source: 'Run', kind: 'low-pass', low: 40, high: 400, keep: false }, preview: true }]);
+		expect(edgeDrawn(a)).toBe(400);
+	});
+
+	it('an edge let go goes into its field alone, is previewed and never applied', async () => {
+		const { a, runs } = await opened();
+		await a.spanOnReading(lowPass, 1, 250);
+		// a low-pass has no low edge: where the pass band starts on the plot is not typed into Low edge
+		expect([a.currentValues.low, a.currentValues.high]).toEqual([40, 250]);
+		const run = runs().at(-1)!;
+		expect(run.params).toMatchObject({ source: 'Run', kind: 'low-pass', low: 40, high: 250, keep: false });
+		expect(edgeDrawn(a)).toBe(250);
+		expect(a.formOpen).toBe(true);
+		// what it drew is the form's preview: not asked for again, and Back takes it away
+		const before = runs().length;
+		a.followPreview();
+		await rest();
+		expect(runs()).toHaveLength(before);
+		a.closeForm();
+		expect(a.reading).toBeNull();
+	});
+
+	it('a band dragged whole sends both edges', async () => {
+		const { a, runs } = await opened();
+		await a.spanOnReading({ ...lowPass, only: undefined, params: { source: 'Run', kind: 'band-pass' } }, 20, 300);
+		expect(runs().at(-1)!.params).toMatchObject({ kind: 'band-pass', low: 20, high: 300 });
+		expect([a.currentValues.kind, a.currentValues.low, a.currentValues.high]).toEqual(['band-pass', 20, 300]);
+	});
+
+	it('draws the curves of the edge as it moves, one reading out at a time and the newest next', async () => {
+		const { a, runs, waiting } = await opened();
+		const before = runs().length;
+		a.spanMovingOnReading(0, lowPass, 1, 390);
+		a.spanMovingOnReading(0, lowPass, 1, 380);
+		a.spanMovingOnReading(0, lowPass, 1, 370);
+		await rest();
+		// the first is out; the two that came while it was are one request to come, the last
+		expect(waiting.map((w) => w.edge)).toEqual([390]);
+		expect(runs().at(-1)).toEqual({ op: 'project.filter_response', params: { source: 'Run', kind: 'low-pass', high: 390 } });
+		waiting[0].answer();
+		await rest();
+		expect(edgeDrawn(a)).toBe(390);
+		expect(waiting.map((w) => w.edge)).toEqual([390, 370]);
+		waiting[1].answer();
+		await rest();
+		expect(edgeDrawn(a)).toBe(370);
+		expect(runs()).toHaveLength(before + 2);
+		// the curves alone were drawn again: the plot's title, its regions and the other views stand
+		const drawn = a.reading!.views as { title: string; regions?: unknown[] }[];
+		expect([drawn[0].title, drawn[1].title]).toEqual(['FREQUENCY', 'TIME']);
+		expect(drawn[0].regions).toHaveLength(1);
+	});
+
+	it('does not draw a moving edge over the answer once the span is let go', async () => {
+		const { a, waiting } = await opened();
+		a.spanMovingOnReading(0, lowPass, 1, 390);
+		await rest();
+		await a.spanOnReading(lowPass, 1, 250);
+		expect(edgeDrawn(a)).toBe(250);
+		// the reading asked for while it moved comes back late
+		waiting[0].answer();
+		await rest();
+		expect(edgeDrawn(a)).toBe(250);
+	});
+
+	it('asks nothing while a span that names no reading moves', async () => {
+		const { a, runs } = await opened();
+		const before = runs().length;
+		a.spanMovingOnReading(0, { ...lowPass, live: undefined }, 1, 300);
+		await rest();
+		expect(runs()).toHaveLength(before);
+	});
+});

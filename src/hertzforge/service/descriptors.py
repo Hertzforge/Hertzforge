@@ -247,6 +247,10 @@ class Operation:
     #: the form can show this while it is typed: `op.run` with `preview` runs it on
     #: copies of the objects it takes, so nothing in the project changes
     previews: bool = False
+    #: with `previews`: its preview changes nothing in the project (it edits only when
+    #: `edits_when` says so, which a preview never asks), so the preview runs on the project
+    #: itself. A copy of a long time history for every change typed would take seconds
+    previews_in_place: bool = False
     #: the boolean param that says go ahead, for an operation that shows what it would do
     #: until told to (Mesh Solids, Merge Coincident Nodes): the form does not ask it, and sets
     #: it false for its Preview button and true for Apply (Brandon, 2026-11-11)

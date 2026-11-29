@@ -24,7 +24,7 @@
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
-	import { heldWithin, previewCuts, spanText } from './keptSpan';
+	import { heldWithin, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
@@ -52,6 +52,8 @@
 		onPick?: (x: number) => void;
 		/** A draggable region released at new edges: its index in the regions drawn, and the edges in x. */
 		onspan?: (region: number, x0: number, x1: number) => void;
+		/** A draggable region moved, still held: its index and its edges in x as they stand. */
+		onspanmove?: (region: number, x0: number, x1: number) => void;
 		/** Regions drawn in place of the view's own: they change without the plot being built again. */
 		regions?: Region[] | null;
 		/** The x range on screen, each time it changes: a zoom the caller reads as a band. */
@@ -131,6 +133,7 @@
 		onMarkerDrag,
 		onhandle,
 		onspan,
+		onspanmove,
 		regions = null,
 		grid = 'major',
 		legend = 'outside',
@@ -545,7 +548,9 @@
 		placeGuides();
 		regionEls = [];
 		builtRail = logY ? 0 : railShare(shownRegions);
-		drawRegions(shownRegions);
+		// a rebuild under a span being dragged keeps the span in hand, as it does the cursor line
+		if (spanInHand) plot.over.appendChild(spanInHand);
+		drawRegions(shownRegions, spanInHand);
 		handleEls = [];
 		placeHandles();
 		plot.over.addEventListener('mousedown', (e) => (pressedAt = e.clientX));
@@ -1096,7 +1101,7 @@
 	 * A draggable region pressed: the middle slides it, an edge (when the span has two) moves that
 	 * edge. It follows the pointer and, on release, its new edges in x go to `onspan`.
 	 */
-	function startSpan(e: PointerEvent, k: number, el: HTMLDivElement) {
+	function startSpan(e: PointerEvent, k: number, el: HTMLDivElement, edge?: 'low' | 'high') {
 		const region = shownRegions[k];
 		if (!plot || !region?.drag || e.button !== 0) return;
 		e.preventDefault();
@@ -1105,8 +1110,12 @@
 		const b = plot.valToPos(region.x1, 'x');
 		const at = e.clientX - plot.over.getBoundingClientRect().left;
 		const two = !!region.drag.high;
-		const part: DragPart = two && Math.abs(at - a) <= EDGE_PX ? 'low' : two && Math.abs(at - b) <= EDGE_PX ? 'high' : 'move';
+		// a span with one edge to drag is pressed on that edge's grip; any other by where it is pressed
+		const part: DragPart = edge ?? (two && Math.abs(at - a) <= EDGE_PX ? 'low' : two && Math.abs(at - b) <= EDGE_PX ? 'high' : 'move');
 		const x = e.clientX;
+		spanInHand = el;
+		/** The span as it would be sent, let go where it stands. */
+		const now = () => settled(region, part, plot!.posToVal(left, 'x'), plot!.posToVal(right, 'x'));
 		let left = a;
 		let right = b;
 		const move = (m: PointerEvent) => {
@@ -1117,13 +1126,17 @@
 			else right = Math.max(b + d, left + 2);
 			if (region.within) {
 				// kept on the record, with the ends it would cut drawn as it is dragged, and where it stands
-				const kept = heldWithin(region.within, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+				const kept = heldWithin(region.within, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'), logX);
 				[left, right] = [plot.valToPos(kept.x0, 'x'), plot.valToPos(kept.x1, 'x')];
-				el.dataset.count = spanText(kept, view.x.unit);
+				el.dataset.count = spanText(now(), view.x.unit, region.drag?.only);
 				drawRegions(previewCuts(shownRegions, region.within, kept), el);
 			}
 			el.style.left = `${left}px`;
 			el.style.width = `${right - left}px`;
+			if (onspanmove) {
+				const at = now();
+				onspanmove(k, at.x0, at.x1);
+			}
 			if (region.snap) {
 				// the whole frames this would leave, drawn as it is dragged, and how many
 				const kept = draggedSpan(region.snap, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
@@ -1134,10 +1147,12 @@
 		const up = () => {
 			window.removeEventListener('pointermove', move);
 			window.removeEventListener('pointerup', up);
+			spanInHand = null;
 			delete el.dataset.count;
 			if (!plot || (left === a && right === b)) return drawRegions(shownRegions);
 			// what was dragged to stays drawn until the answer's regions take its place
-			onspan?.(k, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+			const at = now();
+			onspan?.(k, at.x0, at.x1);
 		};
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
@@ -1148,6 +1163,9 @@
 		const box = el.getBoundingClientRect();
 		return Math.min(Math.abs(e.clientX - box.left), Math.abs(e.clientX - box.right)) <= EDGE_PX;
 	}
+
+	/** The span a pointer holds, from its press to its release: a plot built again meanwhile takes it along. */
+	let spanInHand: HTMLDivElement | null = null;
 
 	/** The span being dragged, kept on the plot apart from the regions drawn under it. */
 	let heldRegion: HTMLDivElement | null = null;
@@ -1178,7 +1196,18 @@
 				el.style.background = windowGradient(r.window);
 				el.insertAdjacentHTML('beforeend', windowGlyph(r.window, r.level ?? 0, r.rows ?? 1));
 			}
-			if (r.drag && onspan) {
+			if (r.drag?.only && onspan) {
+				// one edge is dragged: it has a grip to press, and the rest of the span stays the plot's
+				const side = r.drag.only;
+				const grip = document.createElement('div');
+				grip.className = `grip ${side}`;
+				grip.title = r.label ?? '';
+				grip.addEventListener('mousedown', (e) => e.stopPropagation());
+				grip.addEventListener('pointerdown', (e) => startSpan(e, k, el, side));
+				el.classList.add('edged');
+				el.appendChild(grip);
+				plot!.over.appendChild(el);
+			} else if (r.drag && onspan) {
 				// dragged in the top layer, so the press is the span's and not a zoom
 				el.classList.add('drag');
 				el.addEventListener('mousedown', (e) => e.stopPropagation());
@@ -1335,7 +1364,7 @@
 			if ((logY ? 0 : railShare(list)) !== builtRail) {
 				yRange = null;
 				build();
-			} else drawRegions(list);
+			} else drawRegions(list, spanInHand);
 		});
 	});
 
@@ -1987,7 +2016,8 @@
 	}
 
 	/* how many frames a drag would leave, or where a kept span stands, said on the span while it is dragged */
-	.plot :global(.region.drag[data-count]::after) {
+	.plot :global(.region.drag[data-count]::after),
+	.plot :global(.region.edged[data-count]::after) {
 		content: attr(data-count);
 		position: absolute;
 		left: 50%;
@@ -2005,6 +2035,40 @@
 
 	.plot :global(.region.drag.edge) {
 		cursor: ew-resize;
+	}
+
+	/* the one edge of a span that is dragged: a strip to press over the edge, with a tab on it to see */
+	.plot :global(.region .grip) {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: 14px;
+		pointer-events: auto;
+		cursor: ew-resize;
+	}
+
+	.plot :global(.region .grip.low) {
+		left: -7px;
+	}
+
+	.plot :global(.region .grip.high) {
+		right: -7px;
+	}
+
+	.plot :global(.region .grip::after) {
+		content: '';
+		position: absolute;
+		left: 4px;
+		top: calc(50% - 16px);
+		width: 6px;
+		height: 32px;
+		border-radius: 3px;
+		background: var(--region-frame-edge);
+		border: 1px solid var(--line-2);
+	}
+
+	.plot :global(.region .grip:hover::after) {
+		background: var(--blue-2);
 	}
 
 	.plot :global(.region.drag:hover) {

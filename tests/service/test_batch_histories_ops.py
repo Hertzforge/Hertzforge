@@ -81,8 +81,12 @@ def test_the_filter_previews_the_first_and_apply_filters_each_into_a_group(valid
     fill = _rows(project, names[:2])['project.set_filter']['fill']
     views = run(project, 'project.set_filter', **fill, kind='low-pass', high=100.0, order=4)
     wire_views(views, validate)
-    trace, reading = views
+    spectrum, trace, stage, reading = views
     assert trace['title'] == 'Test 1X+, 1X+'
+    assert spectrum['title'] == 'Test 1X+, 1X+: low-pass at 100 Hz, order 4'
+    # a pass band dragged on either plot keeps the other histories picked
+    for view in (spectrum, stage):
+        assert view['regions'][-1]['drag']['params']['more'] == fill['more']
     said = {row['label']: row['value'] for row in reading['rows']}
     assert said['Histories'] == 'Test 1X+ and 1 more, each filtered by Apply'
     assert reading['title'] == 'Filter of Test 1X+'

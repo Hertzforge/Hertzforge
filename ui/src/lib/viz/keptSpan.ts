@@ -13,8 +13,14 @@ type Within = NonNullable<Region['within']>;
 /**
  * The span a drag would leave, kept on the record: the middle dragged keeps its length and stops at
  * either end of the record, and an edge dragged stops at the record's end and at the other edge.
+ * Along a `log` axis a span slid keeps the ratio of its edges, which is its width on the plot.
  */
-export function heldWithin(within: Within, part: DragPart, was: { x0: number; x1: number }, x0: number, x1: number): { x0: number; x1: number } {
+export function heldWithin(within: Within, part: DragPart, was: { x0: number; x1: number }, x0: number, x1: number, log = false): { x0: number; x1: number } {
+	if (part === 'move' && log && was.x0 > 0) {
+		const ratio = was.x1 / was.x0;
+		const start = Math.max(within.low, Math.min(x0, within.high / ratio));
+		return { x0: start, x1: start * ratio };
+	}
 	if (part === 'move') {
 		const length = was.x1 - was.x0;
 		const start = Math.max(within.low, Math.min(x0, within.high - length));
@@ -36,7 +42,24 @@ export function previewCuts(regions: Region[], within: Within, span: { x0: numbe
 	return [...cuts, ...regions.filter((r) => r.kind !== 'cut')];
 }
 
-/** The span's edges in words, said on the plot while it is dragged. */
-export function spanText(span: { x0: number; x1: number }, unit: string | null | undefined): string {
+/**
+ * A span as it is sent when it is let go: each edge that was dragged rounded to the region's
+ * `figures`, when it has them, and the span held inside `within`, which rounding may have taken an
+ * edge past. An edge that was not dragged is sent as it stood.
+ */
+export function settled(region: Pick<Region, 'figures' | 'within'>, part: DragPart, x0: number, x1: number): { x0: number; x1: number } {
+	const round = (x: number) => (region.figures ? Number(x.toPrecision(region.figures)) : x);
+	const inside = (x: number) => (region.within ? Math.max(region.within.low, Math.min(region.within.high, x)) : x);
+	return { x0: part === 'high' ? x0 : inside(round(x0)), x1: part === 'low' ? x1 : inside(round(x1)) };
+}
+
+/** What a drag sends of a span's edges: both, or the one edge it drags when it drags `only` one. */
+export function draggedEdges(drag: NonNullable<Region['drag']>, x0: number, x1: number): Record<string, number> {
+	return { ...(drag.only === 'high' ? {} : { [drag.low]: x0 }), ...(drag.high && drag.only !== 'low' ? { [drag.high]: x1 } : {}) };
+}
+
+/** The span's edges in words, said on the plot while it is dragged; of a span with `only` one edge to drag, that edge. */
+export function spanText(span: { x0: number; x1: number }, unit: string | null | undefined, only?: 'low' | 'high'): string {
+	if (only) return withUnit(formatNumber(only === 'low' ? span.x0 : span.x1), unit);
 	return `${formatNumber(span.x0)} to ${withUnit(formatNumber(span.x1), unit)}`;
 }

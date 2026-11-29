@@ -38,6 +38,7 @@ import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
 import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
+import { draggedEdges } from '$lib/viz/keptSpan';
 import { liveTestOf, TestTypeView, type LiveTest, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createAnalysisServer } from '$lib/protocol/mock/analysis';
@@ -443,12 +444,12 @@ class AnalyzeState {
 	}
 
 	/** A draggable span on what the selection shows let go at new edges: its operation runs with them, and what it stored is drawn. */
-	async spanOnSelection(drag: { op: string; params: Record<string, unknown>; low: string; high?: string }, x0: number, x1: number): Promise<void> {
+	async spanOnSelection(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
 		this.runError = null;
 		// a field being typed in keeps its own text; let go of it, so it shows what the drag stores
 		if (typeof document !== 'undefined' && document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, [drag.low]: x0, ...(drag.high ? { [drag.high]: x1 } : {}) } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, ...draggedEdges(drag, x0, x1) } }, { timeoutMs: RUN_TIMEOUT_MS });
 			// the plot is the same records: only the regions over it are drawn again, below
 			if (res.project) this.app.project.apply(res.project, !this.settingDraft);
 		} catch (err) {
@@ -794,12 +795,64 @@ class AnalyzeState {
 	 * the span names take them, and the reading is drawn again from them. An operation that commits
 	 * is previewed, never applied, by a drag. A span of another operation than the one open is left.
 	 */
-	async spanOnReading(drag: { op: string; params: Record<string, unknown>; low: string; high?: string }, x0: number, x1: number): Promise<void> {
+	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
 		const op = this.op;
 		if (!op || !this.reading || drag.op !== op.id) return;
-		const patch = { ...drag.params, [drag.low]: x0, ...(drag.high ? { [drag.high]: x1 } : {}) } as ParamValues;
+		// the span is let go: what was asked for while it moved is not drawn over the answer
+		this.liveSeq++;
+		this.liveNext = null;
+		const patch = { ...drag.params, ...draggedEdges(drag, x0, x1) } as ParamValues;
 		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
 		await this.run(!!op.commits);
+		// a form that previews as it is typed has now drawn what it holds: the same preview is not
+		// asked for again, and Back takes it off the stage as it does any preview
+		if (op.previews && this.reading && !this.runError) {
+			this.stopPreview();
+			this.previewKey = `${op.id}\u0000${JSON.stringify(this.currentValues)}`;
+			this.previewDrawn = this.reading;
+		}
+	}
+
+	/** The span last reported moving, while the reading asked for it is still out. */
+	private liveNext: { view: number; drag: NonNullable<Region['drag']>; x0: number; x1: number } | null = null;
+	private liveBusy = false;
+	private liveSeq = 0;
+
+	/**
+	 * A span on a reading's plot moved, still held, over the view at `view` in the reading: when
+	 * the span names a reading to draw while it moves (`drag.live`), that reading is run with the
+	 * edges as they stand and its curves are drawn in place of the view's, whose axes and regions
+	 * stay. One request is out at a time, and the newest edges go next, so the curves keep up
+	 * with the pointer however fast it moves.
+	 */
+	spanMovingOnReading(view: number, drag: NonNullable<Region['drag']>, x0: number, x1: number): void {
+		if (!drag.live || !this.reading) return;
+		this.liveNext = { view, drag, x0, x1 };
+		if (!this.liveBusy) void this.drawLive();
+	}
+
+	private async drawLive(): Promise<void> {
+		this.liveBusy = true;
+		try {
+			while (this.liveNext) {
+				const { view, drag, x0, x1 } = this.liveNext;
+				this.liveNext = null;
+				const seq = this.liveSeq;
+				try {
+					const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.live!.op, params: { ...drag.live!.params, ...draggedEdges(drag, x0, x1) } });
+					const got = res.views.find((v) => v.view === 'spectrum');
+					const was = this.reading;
+					const at = was?.views[view];
+					if (seq !== this.liveSeq || !got || got.view !== 'spectrum' || !was || at?.view !== 'spectrum') continue;
+					this.reading = { ...was, views: was.views.map((v, i) => (i === view ? { ...at, series: got.series } : v)) };
+					if (was === this.previewDrawn) this.previewDrawn = this.reading;
+				} catch {
+					// an edge passing through a place the reading refuses: the curves stay until it moves on
+				}
+			}
+		} finally {
+			this.liveBusy = false;
+		}
 	}
 
 	private previewTimer: ReturnType<typeof setTimeout> | null = null;
