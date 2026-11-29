@@ -1739,9 +1739,11 @@ with the station: `shock_plant` is MIMO Shock's plant, `sine_structure` the sine
 Sine and MIMO Mixed, `twr_structure` the structure of MIMO TWR (its own key: MIMO TWR's set of
 structures is not MIMO Shock's). `models` in the simulator's entry lists every name with the table size it
 plays (`inputs`: for `shock_plant` the enabled control and monitor rows, for `sine_structure`
-every enabled row that is not a drive; `drives`: the enabled drive rows), and `twr_structure` once
-the simulator has MIMO TWR structures (it has none yet, so a `twr_structure` name is refused and
-only null is accepted). A null model, or one left
+every enabled row that is not a drive; `drives`: the enabled drive rows); it does not list
+`twr_structure` yet. `twr_structure` takes one of `twr-linear-4x4`, `twr-softening-4x4-mild`,
+`twr-softening-4x4-moderate`, `twr-tall-6x3`, `twr-wide-3x6`, `twr-base-article-5x4`,
+`twr-near-singular-4x4` and `twr-linear-24x12`, each of which sizes the simulator to its own
+responses and drives at 8192 Hz. A null model, or one left
 out, is sized to the channel table: the module takes its standard model of the table's size. A
 name the simulator does not have is refused `bad_params` (`detail.param`
 `simulator.shock_plant`, `simulator.sine_structure` or `simulator.twr_structure`), and so is `simulator` with `ni`. The
