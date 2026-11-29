@@ -1,7 +1,7 @@
 //! No matrix is held per record line: the memory a law call takes at the
 //! largest built-in size, measured by a counting allocator.
 //!
-//! The size: 24 controls by 12 drives (design D8's largest), a record of
+//! The size: 24 controls by 12 drives (the largest setup), a record of
 //! 262 144 frames (the largest power of two with (24 controls + 8 limits +
 //! 12 drives) x frames within the built-in cap of 16 777 216), the model on
 //! the default 1 Hz grid at 8 192 Hz (4 097 lines). One stack of the
