@@ -18,15 +18,6 @@ pub enum Refusal {
     },
     /// Control weights of the wrong count, negative, not finite, or all zero.
     Weights(String),
-    /// A channel count of zero or a count that does not match.
-    Channels {
-        /// What was counted.
-        what: &'static str,
-        /// The count expected.
-        expected: usize,
-        /// The count given.
-        got: usize,
-    },
     /// A record length that is not a power of two of at least 4, or a record
     /// buffer whose length is not channels times the record length.
     RecordLength {
@@ -68,7 +59,6 @@ impl Refusal {
         match self {
             Refusal::Parameter { .. } => "parameter",
             Refusal::Weights(_) => "weights",
-            Refusal::Channels { .. } => "channels",
             Refusal::RecordLength { .. } => "record_length",
             Refusal::NonFinite { .. } => "non_finite",
             Refusal::Model(_) => "model",
@@ -90,11 +80,6 @@ impl fmt::Display for Refusal {
                 range.0, range.1
             ),
             Refusal::Weights(why) => write!(f, "control weights: {why}"),
-            Refusal::Channels {
-                what,
-                expected,
-                got,
-            } => write!(f, "{what}: expected {expected} channels, got {got}"),
             Refusal::RecordLength { what, len } => write!(
                 f,
                 "{what}: a length of {len} is not a power-of-two record of at least 4 samples \
