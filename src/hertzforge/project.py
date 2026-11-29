@@ -2429,6 +2429,82 @@ class Project(dict):
             pass
         return added
 
+    def rigid_body_check(self, source: Any, geometry: Any = None, *,
+                         band: tuple[float | None, float | None] | None = None,
+                         records: Sequence[int] | None = None) -> Any:
+        """Check a time history against a geometry: each channel against
+        the rigid motion the other channels give it
+        (`core.rigid_check`). Nothing is added to the project.
+
+        Below its first elastic mode a structure moves as a rigid body.
+        The channels, filtered to a band below that mode, are fitted with
+        the six rigid-body shapes of the geometry, and the fit is carried
+        back out to each channel: from the channels to six motions and
+        back. Each channel is scored against what the others give it, by
+        TRAC and sTRAC. A sensor the geometry has in the wrong place or
+        turned the wrong way scores a low TRAC. A channel that reads more
+        or less than it should, as with a sensitivity entered wrong,
+        keeps its TRAC and has an sTRAC away from one; one whose polarity
+        is reversed has an sTRAC near minus one.
+
+        A sensor's position shows only through the body's rotation, so a
+        test that hardly turns the structure checks how the sensors are
+        turned and what they read, and little of where they are
+        (`RigidCheck.rotation`, and the notes).
+
+        Parameters
+        ----------
+        source : str or object
+            The time history, its channels' DOFs naming nodes of the
+            geometry.
+        geometry : str or object, optional
+            The geometry to check. The one the history is drawn on when
+            omitted (`geometry_for`).
+        band : tuple of (float or None, float or None), optional
+            The pass band the history is filtered to, Hz, an edge None
+            for none. The history as it stands when omitted.
+        records : sequence of int, optional
+            Which of the history's records to read, by index from zero.
+            Every record when omitted.
+
+        Returns
+        -------
+        RigidCheck
+            Every channel's scores (`core.rigid_check.ChannelScore`), the
+            comparison of each channel with its prediction, a
+            `TimeComparison`, how much the structure turns, and the
+            notes.
+
+        Raises
+        ------
+        TypeError
+            If the source is not a time history or the geometry is not a
+            geometry.
+        ValueError
+            If no geometry is given and the history is on none, the
+            channels are of more than one quantity, none is at a node of
+            the geometry, they do not move in the band, the band does
+            not fit the record, or too few are left to check one against
+            the others; the message says which.
+        """
+        from .core.rigid_check import rigid_check
+
+        name = self.name_of(source)
+        history = self[name]
+        if not isinstance(history, TimeHistory):
+            raise TypeError(f'{name} is not a time history')
+        if geometry is None:
+            found = self.geometry_for(name)
+            if found is None:
+                raise ValueError(f'{name} is on no geometry: name the geometry to check it '
+                                 'against')
+            held = found[1]
+        else:
+            held = self[self.name_of(geometry)]
+            if not isinstance(held, Geometry):
+                raise TypeError(f'{self.name_of(geometry)} is not a geometry')
+        return rigid_check(history, held, band, records=records)
+
     def channel_table_for(self, name: Any) -> tuple[str, ChannelTable] | None:
         """(name, table) for the channel table linked with an object:
         the one lookup the overload check and the shape values share.
@@ -11597,6 +11673,8 @@ _VERB_APPLIES: tuple = (
     ('create_sensors', _has_measured_points),
     # sensors placed by the rigid motion they measured (Brandon, 2026-11-24)
     ('geometry_from_motion', _reads_rigid_motion),
+    # a geometry checked against the rigid motion its sensors measured
+    ('rigid_body_check', _reads_rigid_motion),
     # coincident nodes matter to connectivity, so a geometry of elements;
     # a sensor layout of bare nodes has none to tie
     ('merge_coincident_nodes', lambda p, o: (isinstance(o, Geometry)

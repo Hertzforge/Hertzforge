@@ -233,6 +233,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.plan_instrumentation': 'plan_instrumentation',
 	'project.create_sensors': 'plan_instrumentation',
 	'project.geometry_from_motion': 'plan_instrumentation',
+	'project.rigid_body_check': 'curves',
 	'project.predict': 'drive_prediction',
 	'project.project_onto_basis': 'project',
 	'project.set_projection': 'project',

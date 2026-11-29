@@ -1,0 +1,275 @@
+"""A geometry checked against the rigid motion its sensors measured
+(`core.rigid_check`), on the layouts `test_motion_geometry` makes."""
+
+import numpy as np
+import pytest
+from test_motion_geometry import RATE, Layout
+
+from hertzforge import Project
+from hertzforge.core import rigid_check as rc
+from hertzforge.core.data import TimeComparison, TimeHistory
+from hertzforge.core.filters import Filtering
+
+BAND = (8.0, 60.0)
+
+
+@pytest.fixture(scope='module')
+def layout():
+    return Layout()
+
+
+@pytest.fixture(scope='module')
+def measured(layout):
+    return layout.history()
+
+
+@pytest.fixture(scope='module')
+def geometry(layout):
+    return layout.geometry()
+
+
+def changed(history, change, **fields):
+    """`history` with its samples as `change` leaves them."""
+    rows = np.array(history.ordinate, dtype=float)
+    change(rows)
+    given = {'response_dof': list(history.response_dof), 'ordinate_dim': 'acceleration',
+             'ordinate_unit': 'm/s**2', **fields}
+    return TimeHistory(history.abscissa, rows, **given)
+
+
+def by_dof(check):
+    return {one.dof: one for one in check.channels}
+
+
+@pytest.mark.parametrize('seed', [1, 2, 3])
+def test_the_true_geometry_gives_every_channel_back(layout, geometry, seed):
+    """Under the default thresholds no channel of a rigid body on its own geometry is said
+    to be off, whatever the noise drawn."""
+    check = rc.rigid_check(layout.history(seed=seed), geometry, BAND)
+    assert len(check.channels) == len(check.scored) == 24
+    assert [one.dof for one in check.channels] == layout.dofs
+    assert min(one.trac for one in check.scored) > 0.99
+    assert max(abs(one.strac - 1.0) for one in check.scored) < 0.03
+    assert not any(one.off or one.reason for one in check.channels)
+    assert all(one.fitted for one in check.channels)
+    assert check.motions == 6 and check.rigid > 0.999
+    # three rotations as strong as the translations, 0.3 m out
+    assert 0.4 < check.rotation < 0.8
+    assert check.band == BAND and check.notes == ()
+    assert isinstance(check.comparison, TimeComparison)
+    assert check.comparison.pairs[3] == [rc.MEASURED, 3, rc.RIGID, 3]
+    assert check.comparison.response_dof[6:8] == [layout.dofs[3]] * 2
+
+
+def test_a_wrong_sensitivity_and_a_reversed_polarity_are_found_and_only_they(
+        layout, measured, geometry):
+    """A channel a fifth high keeps its TRAC and has an sTRAC of 1.2; a reversed one an
+    sTRAC of minus one. The fit is made again without them, so no other channel is said to
+    be off because of them."""
+    def spoil(rows):
+        rows[3] *= 1.2
+        rows[7] *= -1.0
+
+    check = rc.rigid_check(changed(measured, spoil), geometry, BAND)
+    scores = by_dof(check)
+    high, reversed_one = scores[layout.dofs[3]], scores[layout.dofs[7]]
+    assert high.trac > 0.99 and high.strac == pytest.approx(1.2, abs=0.01)
+    assert high.off == 'reads 1.20 times what the others give'
+    assert reversed_one.trac > 0.99 and reversed_one.strac == pytest.approx(-1.0, abs=0.01)
+    assert reversed_one.off == 'reversed' and reversed_one.correlation < -0.99
+    assert not high.fitted and not reversed_one.fitted
+    assert [one.dof for one in check.channels if one.off] == [layout.dofs[3], layout.dofs[7]]
+    rest = [one for one in check.channels if one.dof not in (layout.dofs[3], layout.dofs[7])]
+    assert all(one.fitted for one in rest)
+    assert max(abs(one.strac - 1.0) for one in rest) < 0.03
+    assert check.notes == ((f'{layout.dofs[3]}, {layout.dofs[7]} are left out of the fit that '
+                           'predicts the others, and scored against it'),)
+
+
+def test_each_channel_is_predicted_by_the_others_alone(layout, measured, geometry):
+    """The prediction of a channel is the rigid fit of every other channel, read at it: the
+    same as fitting again without it. What is fitted is the history through its filter."""
+    check = rc.rigid_check(measured, geometry, BAND)
+    assert all(one.fitted for one in check.channels)
+    lines = layout.lines()
+    rows = np.asarray(measured.filter(Filtering(low=BAND[0], high=BAND[1])).ordinate)
+    for k in (0, 10, 23):
+        others = [row for row in range(len(lines)) if row != k]
+        motion = np.linalg.lstsq(lines[others], rows[others], rcond=None)[0]
+        station = check.channels[k].station
+        assert np.allclose(check.comparison.ordinate[2 * station + 1], lines[k] @ motion,
+                           atol=1e-9 * np.abs(rows).max())
+        assert np.array_equal(check.comparison.ordinate[2 * station], rows[k])
+    hat = lines @ np.linalg.pinv(lines)
+    assert np.allclose([one.leverage for one in check.channels], np.diag(hat))
+
+
+def test_a_sensor_in_the_wrong_place_stands_out(layout, measured):
+    """A sensor the geometry has 50 mm from where it is: the channel of it the rotation
+    moves most is not what the others give, and no channel of another sensor is said."""
+    moved = Layout()
+    moved.position[20] = moved.position[20] + np.array([0.05, 0.0, 0.0])
+    check = rc.rigid_check(measured, moved.geometry(), BAND)
+    off = [one for one in check.channels if one.off]
+    assert off and {one.dof[:2] for one in off} == {'20'}
+    assert all('is not what the others give' in one.off for one in off)
+    assert all(one.trac > 0.98 for one in check.scored)   # TRAC alone would not have said it
+
+
+def test_dead_constant_and_nan_channels_are_named_and_not_scored(layout, measured, geometry):
+    def spoil(rows):
+        rows[0] = 0.0
+        rows[1] = 3.0
+        rows[2, 100] = np.nan
+
+    check = rc.rigid_check(changed(measured, spoil), geometry, BAND)
+    scores = by_dof(check)
+    assert scores[layout.dofs[0]].reason == 'does not move in the band'
+    assert scores[layout.dofs[1]].reason == 'does not move in the band'
+    assert scores[layout.dofs[2]].reason == 'holds a sample that is not a number'
+    for dof in layout.dofs[:3]:
+        assert scores[dof].trac is None and scores[dof].station is None
+        assert not scores[dof].off and not scores[dof].fitted
+    assert len(check.scored) == 21 and not any(one.off for one in check.channels)
+    # not filtered, a constant channel is still one that does not move
+    plain = by_dof(rc.rigid_check(changed(measured, spoil), geometry))
+    assert plain[layout.dofs[1]].reason == plain[layout.dofs[0]].reason == 'does not move'
+    with pytest.raises(ValueError, match='the channels do not move in the band'):
+        rc.rigid_check(changed(measured, lambda rows: rows.fill(0.0)), geometry, BAND)
+
+
+def test_the_ends_where_the_filter_settles_are_not_scored(layout, measured, geometry,
+                                                          monkeypatch):
+    """The filter rings at both ends of a record that holds much above the band, and the
+    ringing is not rigid: eight periods of the band's lower edge are left out at each end."""
+    check = rc.rigid_check(measured, geometry, BAND)
+    clock = measured.abscissa
+    assert check.comparison.start == pytest.approx(clock[0] + 1.0, abs=1 / RATE)
+    assert check.comparison.stop == pytest.approx(clock[-1] - 1.0, abs=1 / RATE)
+    # a band narrower than its lower edge settles by its width
+    narrow = rc.rigid_check(measured, geometry, (20.0, 24.0))
+    assert narrow.comparison.start == pytest.approx(clock[0] + 2.0, abs=1 / RATE)
+    whole = rc.rigid_check(measured, geometry)
+    assert (whole.comparison.start, whole.comparison.stop) == (clock[0], clock[-1])
+    assert whole.band == (None, None)
+    monkeypatch.setattr(rc, 'SETTLING', 0.0)
+    rung = rc.rigid_check(measured, geometry, BAND)
+    assert min(one.trac for one in rung.scored) < 0.9, 'the ends do ring'
+
+
+def test_a_record_too_short_for_its_band_is_refused(layout, measured, geometry):
+    short = TimeHistory(measured.abscissa[:1500], np.asarray(measured.ordinate)[:, :1500],
+                        response_dof=list(measured.response_dof),
+                        ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    with pytest.raises(ValueError, match=r'the record is 1.46 s long and the filter takes 1 s '
+                                         r'to settle at each end, which leaves nothing to score'):
+        rc.rigid_check(short, geometry, BAND)
+    with pytest.raises(ValueError):   # an edge at the Nyquist frequency
+        rc.rigid_check(measured, geometry, (8.0, RATE / 2))
+
+
+def test_a_record_that_does_not_start_at_zero(layout, geometry):
+    check = rc.rigid_check(layout.history(start=100.0), geometry, BAND)
+    assert check.comparison.abscissa[0] == 100.0
+    assert check.comparison.start == pytest.approx(101.0, abs=1 / RATE)
+    assert not any(one.off for one in check.channels)
+
+
+def test_a_table_test_says_it_hardly_turns_and_does_not_judge_faint_channels(layout, geometry):
+    """One drive along X with no rocking: the scores say little of where a sensor is, and a
+    channel across the drive reads mostly what the structure does besides."""
+    check = rc.rigid_check(layout.table_test(0), geometry, BAND)
+    assert check.rotation < rc.TURNS_LITTLE
+    assert check.notes[-1].startswith('the structure hardly turns in the band: rotation is ')
+    assert check.notes[-1].endswith('say little of where it is')
+    faint = [one for one in check.channels if one.reason]
+    assert faint and all(one.level < rc.FAINT and one.trac is not None for one in faint)
+    assert all('too little to judge it by' in one.reason for one in faint)
+    assert not any(one.off for one in check.channels), 'the geometry is the true one'
+    lowest = min(check.scored, key=lambda one: one.trac)
+    assert lowest.trac < rc.TRAC_LOW and lowest.reason, 'a faint channel does score low'
+
+
+def test_channels_the_geometry_does_not_hold_are_left_out_by_name(layout, measured):
+    some = layout.geometry(nodes=layout.nodes[:9])
+    check = rc.rigid_check(measured, some, BAND)
+    assert [one.dof for one in check.channels] == [d for d in layout.dofs if d[:3] not in
+                                                   ('100', '110')]
+    assert check.notes == ('100X+, 110Y+ are left out: the geometry does not hold their nodes',)
+    other = Layout()
+    other.nodes = [node + 1 for node in other.nodes]
+    other.position = {node + 1: xyz for node, xyz in other.position.items()}
+    other.frame = {node + 1: frame for node, frame in other.frame.items()}
+    with pytest.raises(ValueError, match='none of the channels is at a node of the geometry'):
+        rc.rigid_check(measured, other.geometry(), BAND)
+
+
+def test_what_cannot_be_read_one_way_is_refused(layout, measured, geometry):
+    rows = np.asarray(measured.ordinate, dtype=float)
+    twice = TimeHistory(measured.abscissa, np.vstack([rows, rows[:1]]),
+                        response_dof=[*measured.response_dof, measured.response_dof[0]],
+                        ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    with pytest.raises(ValueError, match='10X\\+ has more than one record, each a capture of '
+                                         'its own: pick the records of one capture'):
+        rc.rigid_check(twice, geometry, BAND)
+    # the records picked are what is read: without the repeat it is one capture
+    assert len(rc.rigid_check(twice, geometry, BAND, records=range(24)).scored) == 24
+    mixed = TimeHistory(measured.abscissa, rows, response_dof=list(measured.response_dof),
+                        ordinate_dim=['acceleration'] * 23 + ['velocity'],
+                        ordinate_unit=['m/s**2'] * 23 + ['m/s'])
+    with pytest.raises(ValueError, match='a rigid motion is read in one quantity'):
+        rc.rigid_check(mixed, geometry, BAND)
+
+
+def test_too_few_channels_to_check_one_against_the_others():
+    six = Layout(kinds=('XYZ', 'XY', 'Z'))
+    with pytest.raises(ValueError, match='6 channels on the geometry read 6 rigid motions, '
+                                         'and each channel is checked against the others: at '
+                                         'least 7 are needed'):
+        rc.rigid_check(six.history(), six.geometry(), BAND)
+    # seven: six motions and one to spare, which only some of them share
+    seven = Layout(kinds=('XYZ', 'XYZ', 'X'))
+    check = rc.rigid_check(seven.history(), seven.geometry(), BAND)
+    alone = [one for one in check.channels if one.reason]
+    assert alone and all(one.reason == 'no other channel reads the motion it reads'
+                         and one.trac is None for one in alone)
+    assert len(check.scored) == 7 - len(alone)
+
+
+def test_sensors_in_a_line_read_five_motions():
+    """Sensors in a line do not see the rotation about it."""
+    line = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XYZ'))
+    for k, node in enumerate(line.nodes):
+        line.position[node] = np.array([0.1 * k, 0.0, 0.0])
+    check = rc.rigid_check(line.history(motions=(1.0, 0.8, 0.6, 0.0, 2.5, 2.0)),
+                           line.geometry(), BAND)
+    assert check.motions == 5
+    assert check.notes[0].startswith('the sensors read 5 of the six rigid motions')
+    assert len(check.scored) == 12 and not any(one.off for one in check.channels)
+
+
+def test_a_simulated_history_gives_a_simulated_comparison(layout, measured, geometry):
+    simulated = changed(measured, lambda rows: None)
+    simulated.source = 'SIM'
+    assert rc.rigid_check(simulated, geometry, BAND).comparison.source == 'SIM'
+    assert rc.rigid_check(measured, geometry, BAND).comparison.source is None
+
+
+def test_the_project_checks_a_history_and_adds_nothing(layout, measured, geometry):
+    project = Project()
+    project.add('Run', changed(measured, lambda rows: None))
+    with pytest.raises(ValueError, match='Run is on no geometry: name the geometry'):
+        project.rigid_body_check('Run', band=BAND)
+    project.add('Layout', geometry)
+    journal = list(project.journal)
+    check = project.rigid_body_check('Run', 'Layout', band=BAND)
+    assert len(check.scored) == 24 and not any(one.off for one in check.channels)
+    assert list(project) == ['Run', 'Layout'] and project.journal == journal
+    # the geometry the history is drawn on, when none is named
+    project.link('Run', 'Layout')
+    again = project.rigid_body_check('Run', band=BAND, records=range(12))
+    assert [one.dof for one in again.channels] == layout.dofs[:12]
+    with pytest.raises(TypeError, match='Layout is not a time history'):
+        project.rigid_body_check('Layout', 'Layout')
+    with pytest.raises(TypeError, match='Run is not a geometry'):
+        project.rigid_body_check('Run', 'Run')
