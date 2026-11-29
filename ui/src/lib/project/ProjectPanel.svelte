@@ -18,7 +18,6 @@
 
 	const p = $derived(app.project);
 	/** An unresolved reference whose drop waits on a second click. */
-	let confirming = $state<string | null>(null);
 	// one run record picked whose run folder is there: its folder's actions
 	const runFolder = $derived(runRecordFolder(p.summary?.objects ?? [], p.selection.objects));
 	const fraction = $derived(p.progress && p.progress.total > 0 ? p.progress.done / p.progress.total : null);
@@ -151,22 +150,14 @@
 				<ul class="objects" aria-label="Unresolved references" data-testid="project-unresolved">
 					{#each p.summary.unresolved as u (u.name)}
 						<li class="unresolved" data-testid="unresolved-{u.name}" title="Held in {u.path}">
-							{#if confirming === u.name}
-								<span class="oname">Drop {u.name}?</span>
-								<span class="row-actions shown">
-									<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => { confirming = null; void p.remove([u.name]); }}>Drop</button>
-									<button class="btn ghost sm" onclick={() => (confirming = null)}>Keep</button>
-								</span>
-							{:else}
-								<span class="oname">{u.name}</span>
-								<span class="badge">{u.reason}</span>
-								<span class="okind">{u.path.split(/[\\/]/).pop()}</span>
-								<span class="row-actions">
-									<button class="icon" data-testid="remove-{u.name}" title="Drop the reference to {u.name}" aria-label="Drop the reference to {u.name}" onclick={() => (confirming = u.name)} disabled={p.busy !== null}>
-										<Icon name="trash" size={12} />
-									</button>
-								</span>
-							{/if}
+							<span class="oname">{u.name}</span>
+							<span class="badge">{u.reason}</span>
+							<span class="okind">{u.path.split(/[\\/]/).pop()}</span>
+							<span class="row-actions">
+								<button class="icon" data-testid="remove-{u.name}" title="Drop the reference to {u.name}" aria-label="Drop the reference to {u.name}" onclick={() => void p.remove([u.name])} disabled={p.busy !== null}>
+									<Icon name="trash" size={12} />
+								</button>
+							</span>
 						</li>
 					{/each}
 				</ul>
@@ -377,8 +368,7 @@
 	}
 
 	.objects li:hover .row-actions,
-	.objects li:focus-within .row-actions,
-	.row-actions.shown {
+	.objects li:focus-within .row-actions {
 		opacity: 1;
 	}
 

@@ -1737,8 +1737,6 @@ export class ProjectState {
 	renamingPart = $state<{ name: string; index: number } | null>(null);
 	/** The sub-item being renamed in place: its object, what it is and its id (a mode's number, a channel's row), or null. */
 	renamingSub = $state<{ name: string; kind: SubName; id: number } | null>(null);
-	/** The selection whose removal waits on a second click or Enter (Delete arms it from the tree). */
-	confirming = $state(false);
 	/** The group being named from the action table: the member it is reached by, or null. */
 	namingGroup = $state<string | null>(null);
 	/** The path a browser is asking for in the top bar, and what it is for. */
@@ -1805,7 +1803,6 @@ export class ProjectState {
 		this.renaming = null;
 		this.renamingPart = null;
 		this.renamingSub = null;
-		this.confirming = false;
 		this.namingGroup = null;
 		this.units = null;
 		if (next.objects.length === 1) this.app.analyze.followSelection(next.objects[0]);
@@ -2288,13 +2285,13 @@ export class ProjectState {
 	}
 
 	/**
-	 * Remove what is selected, once confirmed: the picked sub-items when any are picked (a
-	 * co-selected object is context, not a target), else the objects.
+	 * Delete in the tree, on an object's row or a sub-item's: what is selected goes at once, with
+	 * nothing asked first, since the journal keeps what went. The picked sub-items go when any are
+	 * picked (a co-selected object is context, not a target), else the objects.
 	 */
 	async removeSelected(): Promise<boolean> {
 		const names = [...this.selection.objects];
 		const parts = this.pickedParts;
-		this.confirming = false;
 		if (this.selection.part) {
 			const gone = this.partDeletion;
 			if (!gone) return false;

@@ -169,23 +169,6 @@
 			<button class="link" onclick={() => (a.picking = null)}>Cancel</button>
 		</p>
 	{/if}
-	{#if p.confirming && picked.length}
-		{@const parts = Object.entries(p.pickedParts)}
-		{@const gone = p.partDeletion}
-		<div class="banner" data-testid="action-confirm">
-			{#if gone}
-				<span>Delete {gone.ids.length === 1 ? `${gone.words} ${gone.ids[0]}` : `${gone.ids.length} ${gone.words}s`} of {gone.name}?</span>
-				<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => p.removeSelected()}>Delete</button>
-			{:else if parts.length}
-				<span>Delete {p.partsSaid(p.pickedParts)}?</span>
-				<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => p.removeSelected()}>Delete</button>
-			{:else}
-				<span>Remove {one ?? `${picked.length} objects`}?</span>
-				<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => p.removeSelected()}>Remove</button>
-			{/if}
-			<button class="btn ghost sm" onclick={() => (p.confirming = false)}>Keep</button>
-		</div>
-	{/if}
 	{#if p.namingGroup && one}
 		<form class="banner" onsubmit={(e) => { e.preventDefault(); const text = groupName; p.namingGroup = null; void p.nameGroup(one, text); }}>
 			<input class="field" aria-label="Name for the group of {one}" data-testid="group-name" bind:value={groupName} use:focusField placeholder="Group name; blank removes it" onkeydown={(e) => e.key === 'Escape' && (p.namingGroup = null)} />
