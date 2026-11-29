@@ -117,6 +117,15 @@ const METERS: Record<string, number> = { m: 1, cm: 0.01, mm: 0.001, in: 0.0254, 
 export const AXIS_COLORS = [0xff0000, 0x00ff00, 0x0000ff] as const;
 export const AXIS_HEX = AXIS_COLORS.map((c) => `#${c.toString(16).padStart(6, '0')}`);
 
+/**
+ * Which of a gimbal's axes are offered in a mode: the ones its act names a param for. A sensor of
+ * one axis slides along that axis alone, so its gimbal is one arrow and no rings.
+ */
+export function gizmoAxes(gizmo: { slide: { values: Partial<Record<'x' | 'y' | 'z', string>> }; turn?: { values: Partial<Record<'x' | 'y' | 'z', string>> } }, mode: 'translate' | 'rotate'): Record<'x' | 'y' | 'z', boolean> {
+	const values = (mode === 'rotate' ? gizmo.turn?.values : gizmo.slide.values) ?? {};
+	return { x: !!values.x, y: !!values.y, z: !!values.z };
+}
+
 /** What a gimbal drag has done so far, for the bar under the view: the amount along or about one axis. */
 export function gizmoReading(mode: 'translate' | 'rotate', axis: string, amount: number, unit: string): string {
 	const about = axis.toUpperCase();

@@ -83,7 +83,7 @@
 	import { advance, movedNodes, NORMAL_SPEED, sampleAt, sampleCount, SPEEDS, writeFrame } from './motion';
 	import { alignedShape, followed, nodeTravel } from './shape';
 	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
-	import { gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
+	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
 	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber } from './format';
@@ -144,7 +144,9 @@
 		gizmoAnchor = anchor;
 		const tc = new TransformControls(camera, renderer.domElement);
 		tc.setSpace('local');
-		tc.setMode(gizmoMode);
+		// a gizmo with nothing to turn is arrows alone, whatever mode the last one was left in
+		tc.setMode(g.turn ? gizmoMode : 'translate');
+		offerAxes(tc);
 		tc.setTranslationSnap(gridStep(view.unit));
 		tc.setRotationSnap(DEGREE);
 		tc.attach(anchor);
@@ -170,15 +172,29 @@
 			if (tc.mode === 'translate') {
 				const d = anchor.position.clone().sub(new Vector3().fromArray(g.origin)).dot(new Vector3().fromArray(along));
 				if (Math.abs(d) < 1e-12) return;
-				ongizmo!({ op: g.slide.op, params: g.slide.params }, { ...g.slide.adds?.[axis], [g.slide.values[axis]]: d * (g.to_si ?? 1) });
-			} else {
+				const into = g.slide.values[axis];
+				if (!into) return void resetGizmo();
+				ongizmo!({ op: g.slide.op, params: g.slide.params }, { ...g.slide.adds?.[axis], [into]: d * (g.to_si ?? 1) });
+			} else if (g.turn) {
 				const degrees = ((tc as unknown as { rotationAngle: number }).rotationAngle * 180) / Math.PI;
 				if (Math.abs(degrees) < 1e-9) return;
-				ongizmo!({ op: g.turn.op, params: g.turn.params }, { ...g.turn.adds?.[axis], [g.turn.values[axis]]: degrees });
+				const into = g.turn.values[axis];
+				if (!into) return void resetGizmo();
+				ongizmo!({ op: g.turn.op, params: g.turn.params }, { ...g.turn.adds?.[axis], [into]: degrees });
 			}
 		});
 		scene.add(tc.getHelper());
 		handles = tc;
+	}
+
+	/** Only the arrows or rings the gizmo's act takes are drawn; the planes and the free handle go with an axis that is not. */
+	function offerAxes(tc: TransformControls) {
+		const g = view.gizmo;
+		if (!g) return;
+		const offered = gizmoAxes(g, tc.mode === 'rotate' ? 'rotate' : 'translate');
+		tc.showX = offered.x;
+		tc.showY = offered.y;
+		tc.showZ = offered.z;
 	}
 
 	/** A drag that said nothing to run (a plane or the free handle) goes back. */
@@ -195,6 +211,7 @@
 		gizmoMode = mode3;
 		lastGizmoMode = mode3;
 		handles?.setMode(mode3);
+		if (handles) offerAxes(handles);
 		dirty = true;
 	}
 
@@ -1975,9 +1992,13 @@
 
 	{#if view.gizmo && ongizmo}
 		<div class="pickbar gizmobar" data-testid="shape3d-gizmo" role="toolbar" aria-label="What the handles do">
-			<button class="btn sm" class:primary={gizmoMode === 'translate'} data-testid="gizmo-move" onclick={() => setGizmoMode('translate')}>Move</button>
-			<button class="btn sm" class:primary={gizmoMode === 'rotate'} data-testid="gizmo-turn" onclick={() => setGizmoMode('rotate')}>Turn</button>
-			<span class:num={!!gizmoSaid} data-testid="gizmo-said">{gizmoSaid ?? (gizmoMode === 'rotate' ? 'Drag a ring: whole degrees, or 15° steps with Shift' : 'Drag an arrow or a ring')}</span>
+			{#if view.gizmo.turn}
+				<button class="btn sm" class:primary={gizmoMode === 'translate'} data-testid="gizmo-move" onclick={() => setGizmoMode('translate')}>Move</button>
+				<button class="btn sm" class:primary={gizmoMode === 'rotate'} data-testid="gizmo-turn" onclick={() => setGizmoMode('rotate')}>Turn</button>
+				<span class:num={!!gizmoSaid} data-testid="gizmo-said">{gizmoSaid ?? (gizmoMode === 'rotate' ? 'Drag a ring: whole degrees, or 15° steps with Shift' : 'Drag an arrow or a ring')}</span>
+			{:else}
+				<span class:num={!!gizmoSaid} data-testid="gizmo-said">{gizmoSaid ?? 'Drag the arrow'}</span>
+			{/if}
 		</div>
 	{/if}
 
@@ -2287,6 +2308,10 @@
 		background: color-mix(in srgb, var(--bg-1) 88%, transparent);
 		border: 1px solid var(--line-1);
 		border-radius: var(--radius-md);
+	}
+	/* where the view takes a click as well, the handle's bar sits over the click's, not behind it */
+	.gizmobar:has(~ .pickbar) {
+		bottom: 62px;
 	}
 	.pickbar:has(.setting) {
 		/* Add mode's settings and hint wrap rather than run past the view */

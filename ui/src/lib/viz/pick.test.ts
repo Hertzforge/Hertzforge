@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { gizmoReading, gridStep, stillFramed, idList, markedBy, markedRun, markedShapes, nearestEdge, pickClicks, setTriangles, modelPlane, nearestNode, numbered, placedPoint, toggledSurface } from './pick';
+import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedRun, markedShapes, nearestEdge, pickClicks, setTriangles, modelPlane, nearestNode, numbered, placedPoint, toggledSurface } from './pick';
 
 describe('nearestNode', () => {
 	const screen = [0, 0, 10, 0, 100, 100];
@@ -158,5 +158,22 @@ describe('selecting elements in the view', () => {
 		expect(pickClicks(pick, {})).toEqual({ count: 4, hint: 'Click 4 nodes to make a quad4' });
 		expect(pickClicks(pick, { type: 'quad8' })).toEqual({ count: 8, hint: 'Click 8 nodes to make a quad8' });
 		expect(pickClicks({ count: 2, hint: 'h', params: {} }, { type: 'quad8' })).toEqual({ count: 2, hint: 'h' });
+	});
+});
+
+describe('the axes a gimbal offers', () => {
+	const slide = { values: { x: 'distance', y: 'distance', z: 'distance' } };
+	const turn = { values: { x: 'angle', y: 'angle', z: 'angle' } };
+
+	it('are the ones its act names a param for, in the mode it is in', () => {
+		expect(gizmoAxes({ slide, turn }, 'translate')).toEqual({ x: true, y: true, z: true });
+		expect(gizmoAxes({ slide, turn: { values: { z: 'angle' } } }, 'rotate')).toEqual({ x: false, y: false, z: true });
+	});
+
+	it('are one arrow and no ring for a sensor of one axis', () => {
+		// Brandon, 2026-11-29: a one-axis sensor is dragged along its detected axis, and no other way
+		const one = { slide: { values: { x: 'slide_by' } } };
+		expect(gizmoAxes(one, 'translate')).toEqual({ x: true, y: false, z: false });
+		expect(gizmoAxes(one, 'rotate')).toEqual({ x: false, y: false, z: false });
 	});
 });

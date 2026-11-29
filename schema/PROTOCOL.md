@@ -718,7 +718,9 @@ projects downloaded from hertzforge.com and opened like any other file.
 
 **Gizmos.** A `shape3d` with `gizmo` draws arrows and rings at `origin`, along the three `axes`.
 Letting go of one runs `slide` or `turn`: its `op` with its `params`, the amount in meters or degrees
-in the param `values` names for that axis, and what `adds` (optional) gives for that axis. `origin` is
+in the param `values` names for that axis, and what `adds` (optional) gives for that axis. An axis
+`values` does not name has no arrow or ring, and a gizmo with no `turn` is arrows alone: a sensor of
+one axis is slid by one arrow along it. `origin` is
 in the view's `unit`; `to_si` (optional) is what a length dragged is multiplied by to send it in meters. A `slide` with `"in_display":true` takes the length as dragged, in the view's unit, since its `op` takes it as a length typed in the display system; the view then has no `to_si`.
 
 **File Dialogs.** A browser never gives a page the path of a file it picks, and the service reads a

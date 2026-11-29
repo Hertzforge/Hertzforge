@@ -372,8 +372,8 @@ export interface MarkSet {
 export interface GizmoAct {
 	op: string;
 	params: Record<string, unknown>;
-	/** The param a drag along each axis goes in. */
-	values: Record<'x' | 'y' | 'z', string>;
+	/** The param a drag along each axis goes in. An axis it does not name has no arrow or ring. */
+	values: Partial<Record<'x' | 'y' | 'z', string>>;
 	/** What else each axis adds. */
 	adds?: Record<'x' | 'y' | 'z', Record<string, unknown>>;
 }
@@ -383,7 +383,8 @@ export interface Gizmo3D {
 	origin: [number, number, number];
 	axes: [number, number, number][];
 	slide: GizmoAct;
-	turn: GizmoAct;
+	/** Absent where nothing turns: the gizmo is arrows alone. */
+	turn?: GizmoAct;
 	/** A drag's length in the view's unit, to meters; absent where the service takes it in the view's unit. */
 	to_si?: number;
 }

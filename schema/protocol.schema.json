@@ -359,7 +359,7 @@
         "link": {"type": "string"},
         "note": {"type": "string"},
         "gizmo": {
-          "type": "object", "required": ["origin", "axes", "slide", "turn"],
+          "type": "object", "required": ["origin", "axes", "slide"],
           "properties": {
             "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
             "axes": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "minItems": 3, "maxItems": 3},
