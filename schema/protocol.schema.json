@@ -1633,7 +1633,8 @@
           "type": "object", "required": ["shock_plant", "sine_structure"], "additionalProperties": false,
           "properties": {
             "shock_plant": {"type": "array", "items": {"$ref": "#/$defs/simModel"}},
-            "sine_structure": {"type": "array", "items": {"$ref": "#/$defs/simModel"}}
+            "sine_structure": {"type": "array", "items": {"$ref": "#/$defs/simModel"}},
+            "twr_structure": {"type": "array", "items": {"$ref": "#/$defs/simModel"}}
           }
         }
       }
@@ -1650,7 +1651,8 @@
       "type": "object", "required": ["shock_plant", "sine_structure"], "additionalProperties": false,
       "properties": {
         "shock_plant": {"type": ["string", "null"], "minLength": 1},
-        "sine_structure": {"type": ["string", "null"], "minLength": 1}
+        "sine_structure": {"type": ["string", "null"], "minLength": 1},
+        "twr_structure": {"type": ["string", "null"], "minLength": 1}
       }
     },
     "niStation": {
@@ -1722,7 +1724,8 @@
           "type": ["object", "null"], "additionalProperties": false,
           "properties": {
             "shock_plant": {"type": ["string", "null"], "minLength": 1},
-            "sine_structure": {"type": ["string", "null"], "minLength": 1}
+            "sine_structure": {"type": ["string", "null"], "minLength": 1},
+            "twr_structure": {"type": ["string", "null"], "minLength": 1}
           }
         }
       },
@@ -2799,7 +2802,7 @@
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "minLength": 1},
-        "world": {"enum": ["single", "mimo", "shock_classical", "shock_srs", "sine", "twr", "shock_mimo", "sine_mimo"]},
+        "world": {"enum": ["single", "mimo", "shock_classical", "shock_srs", "sine", "twr", "shock_mimo", "sine_mimo", "twr_mimo"]},
         "targets": {"type": "array", "items": {"enum": ["waveform", "srs"]}},
         "default_for": {"type": "array", "items": {"enum": ["waveform", "srs"]}},
         "test_types": {"type": "array", "items": {"enum": ["sweep", "dwell", "stepped"]}},
@@ -2852,7 +2855,7 @@
     },
     "lawsListParams": {
       "type": "object", "additionalProperties": false,
-      "properties": {"world": {"enum": ["single", "mimo", "shock_classical", "shock_srs", "sine", "twr", "sine_mimo", null]}}
+      "properties": {"world": {"enum": ["single", "mimo", "shock_classical", "shock_srs", "sine", "twr", "sine_mimo", "twr_mimo", null]}}
     },
     "lawsListResult": {
       "type": "object", "required": ["laws", "problems"], "additionalProperties": false,

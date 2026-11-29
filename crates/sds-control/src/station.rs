@@ -59,16 +59,24 @@ pub enum Selection {
 }
 
 /// The simulator's models for the multiple-drive modules, set with the station
-/// (`station.select` with `simulator`) and read by MIMO Shock, MIMO Sine and MIMO
-/// Mixed when they configure and when they arm. `None` is "sized to the channel
-/// table": the module takes its standard model of the table's size.
+/// (`station.select` with `simulator`) and read by MIMO Shock, MIMO Sine, MIMO
+/// Mixed and MIMO TWR when they configure and when they arm. `None` is "sized to
+/// the channel table": the module takes its standard model of the table's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SimModels {
     /// MIMO Shock's plant by name.
     pub shock_plant: Option<String>,
     /// MIMO Sine's and MIMO Mixed's sine structure by name.
     pub sine_structure: Option<String>,
+    /// MIMO TWR's structure by name, one of [`TWR_STRUCTURES`]. Its own key:
+    /// MIMO TWR's set of structures is not MIMO Shock's.
+    pub twr_structure: Option<String>,
 }
+
+/// The simulator's MIMO TWR structures by name. None yet: until the simulator
+/// has them, `twr_structure` is accepted as null only, and neither the
+/// selection nor the station list names the key.
+pub const TWR_STRUCTURES: &[&str] = &[];
 
 impl SimModels {
     /// Read `simulator` from `station.select`'s params: absent or null members are
@@ -84,10 +92,12 @@ impl SimModels {
                 ))
             }
         };
-        if let Some(k) = m
-            .keys()
-            .find(|k| !matches!(k.as_str(), "shock_plant" | "sine_structure"))
-        {
+        if let Some(k) = m.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "shock_plant" | "sine_structure" | "twr_structure"
+            )
+        }) {
             return Err(MethodError::bad_params(
                 "simulator",
                 format!("\"simulator\" has no member \"{k}\"."),
@@ -97,6 +107,10 @@ impl SimModels {
             match m.get(key) {
                 None | Some(Value::Null) => Ok(None),
                 Some(Value::String(n)) if known.contains(&n.as_str()) => Ok(Some(n.clone())),
+                Some(Value::String(n)) if known.is_empty() => Err(MethodError::bad_params(
+                    &format!("simulator.{key}"),
+                    format!("The simulator has no model \"{n}\"; it has none of this kind yet."),
+                )),
                 Some(Value::String(n)) => Err(MethodError::bad_params(
                     &format!("simulator.{key}"),
                     format!(
@@ -116,12 +130,18 @@ impl SimModels {
                 "sine_structure",
                 &crate::mimo_sine::config::structure_names(),
             )?,
+            twr_structure: name("twr_structure", TWR_STRUCTURES)?,
         })
     }
 
     /// The models as the protocol states them.
+    /// `twr_structure` is named only when it is set.
     pub fn to_json(&self) -> Value {
-        json!({"shock_plant": self.shock_plant, "sine_structure": self.sine_structure})
+        let mut v = json!({"shock_plant": self.shock_plant, "sine_structure": self.sine_structure});
+        if let Some(t) = &self.twr_structure {
+            v["twr_structure"] = json!(t);
+        }
+        v
     }
 }
 
@@ -354,6 +374,8 @@ pub fn sim_model_list() -> Value {
             json!({"name": s.name(), "inputs": i, "drives": d})
         })
         .collect();
+    // MIMO TWR's structures (`twr_structure`) are listed, each with its table
+    // size, once the simulator has any; it has none yet.
     json!({"shock_plant": shock, "sine_structure": sine})
 }
 
@@ -1067,6 +1089,36 @@ mod tests {
             SimModels::from_params(Some(&json!({"shock_plant": null}))).unwrap(),
             SimModels::default()
         );
+    }
+
+    #[test]
+    fn mimo_twr_the_structure_key_is_accepted_as_null_and_refuses_a_name() {
+        let m = SimModels::from_params(Some(&json!({"twr_structure": null}))).unwrap();
+        assert_eq!(m, SimModels::default());
+        assert_eq!(
+            m.to_json(),
+            json!({"shock_plant": null, "sine_structure": null}),
+            "an unset key is not named"
+        );
+        for v in [
+            json!({"twr_structure": "twr-linear-4x4"}),
+            json!({"twr_structure": 4}),
+        ] {
+            let e = SimModels::from_params(Some(&v)).unwrap_err();
+            assert_eq!(e.reason, Some("bad_params"), "{v}");
+            assert_eq!(
+                e.detail.as_deref().map(|d| d["param"].clone()),
+                Some(json!("simulator.twr_structure")),
+                "{v}"
+            );
+        }
+        assert!(TWR_STRUCTURES.is_empty());
+        assert!(sim_model_list().get("twr_structure").is_none());
+        let set = SimModels {
+            twr_structure: Some("twr-linear-4x4".into()),
+            ..SimModels::default()
+        };
+        assert_eq!(set.to_json()["twr_structure"], "twr-linear-4x4");
     }
 
     #[test]
