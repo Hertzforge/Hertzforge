@@ -29,7 +29,7 @@ HIDDEN = frozenset(f'project.{name}' for name in (
     'shape_values', 'time_comparison',
     # typed into a table
     'set_entity', 'set_entity_cell', 'set_channel_cell', 'set_sensor', 'set_scan_set', 'describe_mode',
-    'set_time_comparison_pair', 'remove_time_comparison_pairs',
+    'set_time_comparison_pair', 'remove_time_comparison_pairs', 'delete_channels',
     # dragged on the plot
     'drag_averaging',
     'set_band_edge',
