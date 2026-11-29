@@ -36,6 +36,7 @@ from .waterfalls import unit_text
 # ---- channel tables ------------------------------------------------------------------
 
 TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_table')
+CHANNEL_IDS = Param('ids', 'Channels, as 1-3, 7', 'string', default='')
 ROW = Param('row', 'Row', 'integer', default=1, min=1, step=1)
 # every column, the controller's among them: a table converted to carry them
 # edits them as it does the others
@@ -92,9 +93,12 @@ def channel_table(project: Any, name: str, title: str | None = None,
                               for key in table.column_names]
     keys += [None] * (len(headers) - len(keys))
     kinds, choices = cell_widgets()
-    return v.table(title or name, headers, rows,
-                   edit=v.editing('project.set_channel_cell', {'table': name}, keys,
-                                  choices=choices, kinds=kinds))
+    edit = v.editing('project.set_channel_cell', {'table': name}, keys,
+                     choices=choices, kinds=kinds)
+    # the rows are the channels, so Delete takes rows, not cells: each by its number
+    edit['remove'] = {'op': 'project.delete_channels', 'params': {'table': name},
+                      'column': table.column_names.index('channel')}
+    return v.table(title or name, headers, rows, edit=edit)
 
 
 def add_controller_settings(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -196,6 +200,25 @@ def add_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     return [channel_table(project, name),
             v.reading(f'{name}: added {said}',
                       [v.row('Added', said, None, 'pass'), _rows_of(table)])]
+
+
+def delete_channels(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.delete_channels`: channels deleted from a channel table by
+    number (`Project.delete_channels`), as Delete does on the table's rows.
+    A number the table does not have is refused by name, and so is every
+    channel at once, since a table keeps one."""
+    name = params['table']
+    numbers = parse_id_runs(params['ids'], 'a channel number')
+    if not numbers:
+        raise refused('name the channels to delete, such as 1-3, 7')
+    try:
+        gone = project.delete_channels(name, numbers)
+    except (ValueError, TypeError) as error:
+        raise refused(str(error)) from None
+    said = f'channel{"" if len(gone) == 1 else "s"} {", ".join(str(n) for n in gone)}'
+    return [channel_table(project, name),
+            v.reading(f'{name}: deleted {said}',
+                      [v.row('Deleted', said, None, 'pass'), _rows_of(project[name])])]
 
 
 def _set_cell(project: Any, name: str, number: int, key: str, text: str) -> list[dict]:
@@ -901,6 +924,12 @@ OPERATIONS = (
         summary='Blank channels added at the end of a channel table, numbered on from its '
                 'highest, to type into.',
         params=(TABLE, COUNT), outputs=('table', 'reading'), run=add_channels, edits=True),
+    Operation(
+        id='project.delete_channels', title='Delete Channels', workspace='geometry',
+        summary='Channels deleted from a channel table by number, as Delete does on its '
+                'rows; a channel table keeps one channel.',
+        params=(TABLE, CHANNEL_IDS), outputs=('table', 'reading'), run=delete_channels,
+        edits=True),
     Operation(
         id='project.set_channel_cell', title='Set Channel Cell', workspace='geometry', everywhere=True,
         summary='One cell of a channel table typed over, by row and column; a value the '

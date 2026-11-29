@@ -5692,6 +5692,46 @@ class Project(dict):
             raise TypeError(f'{name!r} is not a channel table')
         return table.add_channels(count)
 
+    def delete_channels(self, source: Any, channels: Any) -> list[int]:
+        """Delete channels from a channel table, by channel number, as
+        Delete does on the table's rows or on its channels in the tree.
+
+        Parameters
+        ----------
+        source : str or ChannelTable
+            The channel table, by name or as the object itself.
+        channels : int or sequence of int
+            The numbers of the channels to delete, as the table's
+            Channel column gives them.
+
+        Returns
+        -------
+        list of int
+            The numbers deleted, in order.
+
+        Raises
+        ------
+        TypeError
+            If the object is not a channel table.
+        ValueError
+            If no channel is named, a number is not one of the table's
+            channels, or every channel would go: a channel table keeps
+            one, and the table itself is removed instead.
+        """
+        name = self.name_of(source)
+        table = self[name]
+        if not isinstance(table, ChannelTable):
+            raise TypeError(f'{name!r} is not a channel table')
+        numbers = sorted({int(n) for n in np.atleast_1d(channels)})
+        if not numbers:
+            raise ValueError('name the channels to delete')
+        held = {int(n): row for row, n in enumerate(table.frame['channel'])}
+        missing = [n for n in numbers if n not in held]
+        if missing:
+            raise ValueError(f'{name} has no channel {", ".join(str(n) for n in missing)}')
+        table.delete_channels([held[n] for n in numbers])
+        return numbers
+
     def set_view(self, source: Any, view: View | None = None) -> None:
         """Set the view a geometry opens on in 3-D, in the app, the report
         and every exported figure.
@@ -11881,7 +11921,7 @@ _JOURNALED_VERBS = (
     'element_shapes', 'plan_instrumentation', 'create_sensors', 'set_sensor', 'set_scan_set',
     'geometry_from_motion',
     'merge_coincident_nodes', 'align_meshes', 'new_geometry',
-    'new_channel_table', 'add_channels',
+    'new_channel_table', 'add_channels', 'delete_channels',
     'add_solid_block', 'add_solid_cylinder', 'add_solid_cone',
     'add_solid_sphere', 'add_solid_section', 'add_solid_plate', 'add_solid_disk',
     'add_solid_hole', 'combine_solids',
