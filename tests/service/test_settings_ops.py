@@ -238,8 +238,8 @@ def test_a_dead_a_constant_and_a_nan_record_each_say_what_they_are():
                                            kind='low-pass', high=100.0, record=3)
     assert spectrum['series'][0]['y'][0] == pytest.approx(2.5)
     notes = [row['value'] for row in reading['rows'] if row['label'] == 'Note']
-    assert len(notes) == 1 and notes[0].startswith(
-        "3Z+'s mean reads on the first lines above 0 Hz under the hann window (2.5 on the first")
+    assert notes == [("3Z+'s mean reads on the first lines above 0 Hz under the hann window: a "
+                      'peak there is the mean, and a high-pass takes it out')]
     # a record with no mean has no such note
     *_views, reading = run(project, 'project.set_filter', source='Run', kind='low-pass',
                            high=100.0, record=1)

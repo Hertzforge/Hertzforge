@@ -472,9 +472,11 @@ def filter_spectrum(name: str, history: Any, record: int, filtering: Any,
     # the lines just above: there it reads as a tone that is not in the record
     leveled = np.asarray(recorded.leveled[0], dtype=float)[lines]
     if before[0] > 0 and before[0] > 2.0 * leveled[0]:
+        # in words alone: a number said here would stay in SI while the plot beside it is
+        # drawn in the display units
         rows.append(v.row('Note', f"{label}'s mean reads on the first lines above 0 Hz under "
-                          f'the {recorded.window} window ({before[0]:.4g} on the first, '
-                          f'{leveled[0]:.4g} with the mean taken out)', None, 'warn'))
+                          f'the {recorded.window} window: a peak there is the mean, and a '
+                          'high-pass takes it out', None, 'warn'))
     gain = peak * 10.0 ** (decibels / 20.0)
     # the response and the filtered record are drawn down to a tenth of the record's own
     # floor: below it there is nothing of the record to read them against, and curves that
