@@ -2,12 +2,15 @@
 //! drives, conditioning, how strongly each control's cross paths compare with its own
 //! drive's path, and whether a law that corrects each drive from its own control alone
 //! contracts on each line. With `--speed`, time the jointed stepper on the largest
-//! structure over a long record.
+//! structure over a long record, and the simulator backend playing the same record
+//! frame by frame with the structure's noise.
 //!
 //! `cargo run --release -p hertzforge-hal-sim --example twr_structures [-- --speed]`
 
+use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable};
+use hertzforge_hal::{AcquisitionConfig, Backend};
 use hertzforge_hal_sim::plants::{TwrStructure, TWR_BAND_HZ, TWR_RATE_HZ};
-use hertzforge_hal_sim::{JointedPlant, MatrixStack, C64};
+use hertzforge_hal_sim::{JointedPlant, MatrixStack, SimConfig, C64};
 use hertzforge_sdm::linalg;
 use std::time::Instant;
 
@@ -197,6 +200,47 @@ fn speed() {
         p.modes.len(),
         el / sim_s,
         out.iter().map(|v| v.abs()).sum::<f64>()
+    );
+    let mut t = ChannelTable::new();
+    for k in 0..n_out + n_d {
+        let mut c = Channel::new(k as u32 + 1);
+        c.role = if k < n_out {
+            ChannelRole::Control
+        } else {
+            ChannelRole::Drive
+        };
+        c.range_max = 1e9;
+        t.channels.push(c);
+    }
+    let mut b = SimConfig::new()
+        .sample_rate_hz(fs)
+        .plant(s.build().model)
+        .noise_level(s.noise_level())
+        .seed(s.noise_seed())
+        .shared_clock(true)
+        .build();
+    b.open().unwrap();
+    b.configure(&t, &AcquisitionConfig::new(fs, 256)).unwrap();
+    b.arm().unwrap();
+    b.start().unwrap();
+    let mut frame = vec![0.0f32; n_d];
+    let mut buf = vec![0.0f32; n_out];
+    let mut got = vec![0.0f32; frames * n_out];
+    let t0 = Instant::now();
+    for k in 0..frames {
+        for (f, &d) in frame.iter_mut().zip(&drive[k * n_d..(k + 1) * n_d]) {
+            *f = d as f32;
+        }
+        b.write_drive(&frame).unwrap();
+        b.read_input(&mut buf).unwrap();
+        got[k * n_out..(k + 1) * n_out].copy_from_slice(&buf);
+    }
+    let el = t0.elapsed().as_secs_f64();
+    println!(
+        "backend {}: {frames} frames frame by frame with noise: {el:.3} s wall, {:.4} s per simulated second, checksum {:.6e}",
+        s.name(),
+        el / sim_s,
+        got.iter().map(|v| v.abs() as f64).sum::<f64>()
     );
 }
 
