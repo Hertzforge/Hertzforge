@@ -1478,6 +1478,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-mimo-twr-law-math"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-dsp",
+ "hertzforge-sdm",
+ "serde_json",
+]
+
+[[package]]
 name = "hertzforge-mixed"
 version = "0.1.30"
 dependencies = [

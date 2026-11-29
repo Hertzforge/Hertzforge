@@ -1,0 +1,124 @@
+//! `matrix`: the fixed-model regularized inverse iteration, the default law.
+//!
+//! ```text
+//! D_0     = s Z R                    s = 10^(start_scale_db / 20)
+//! D_{k+1} = D_k + g Z (R - Y_k)      on trusted lines inside the band
+//! ```
+//!
+//! `Z` is the per-line inverse by shape of [`crate::inverse`], with the
+//! control weights, and with an untrusted control's weight set to zero on
+//! that line (the mask across a matrix: a square line with one untrusted
+//! control is solved least-norm over the others). A line with no trusted
+//! control, and every line outside the band, keeps the drive in force. Then
+//! the growth clamps of [`crate::clamp`].
+//!
+//! With the model's eigenvalue `lambda = rho e^{j phi}` (structure over
+//! model) the error on a line falls as `|1 - g lambda|` per play, which is
+//! under 1 only for `0 < g < 2 cos(phi) / rho`: no gain converges where the
+//! model's phase is 90 degrees or more out (`mimo_twr_gain_limit_*`).
+
+use crate::clamp::GrowthLimits;
+use crate::inverse::{line_inverse, mat_vec, tikhonov_mu, Regularization};
+use crate::law::{check_gain, iterate_with, seed_with, Context, Prepared, RecordLaw, Step};
+use crate::model::Model;
+use crate::refusal::Refusal;
+use crate::C64;
+
+/// The law's id.
+pub const ID: &str = "matrix";
+
+/// `matrix`'s parameters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MatrixParams {
+    /// `g`, 0.05 to 1.
+    pub gain: f64,
+    /// Truncation or Tikhonov.
+    pub regularization: Regularization,
+    /// The first drive's back-off, -12 to 0 dB.
+    pub start_scale_db: f64,
+    /// The growth clamps.
+    pub limits: GrowthLimits,
+}
+
+impl Default for MatrixParams {
+    fn default() -> Self {
+        MatrixParams {
+            gain: 0.5,
+            regularization: Regularization::Tikhonov { floor: 0.05 },
+            start_scale_db: 0.0,
+            limits: GrowthLimits::default(),
+        }
+    }
+}
+
+/// `matrix` built for one setup.
+#[derive(Clone, Debug)]
+pub struct MatrixLaw {
+    p: Prepared,
+    params: MatrixParams,
+    mu: f64,
+}
+
+impl MatrixLaw {
+    /// Build the law, refusing a parameter, a model or a context by name.
+    pub fn new(model: &Model, ctx: &Context, params: MatrixParams) -> Result<Self, Refusal> {
+        check_gain(params.gain, params.start_scale_db)?;
+        params.regularization.check()?;
+        params.limits.check()?;
+        let p = Prepared::new(model, ctx)?;
+        let mu = tikhonov_mu(&p.grid, p.band_hz, &p.sqrt_w, params.regularization)?;
+        Ok(MatrixLaw { p, params, mu })
+    }
+
+    /// The step on one line: `Z x`, scaled by `scale`.
+    fn line(&self, h: &[C64], w: &[f64], x: &[C64], out: &mut [C64]) -> Result<bool, Refusal> {
+        let (n, m) = (self.p.n(), self.p.m());
+        let inv = line_inverse(h, n, m, w, self.params.regularization, self.mu)?;
+        mat_vec(&inv.z, m, n, x, out);
+        Ok(true)
+    }
+}
+
+impl RecordLaw for MatrixLaw {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn controls(&self) -> usize {
+        self.p.n()
+    }
+
+    fn drives(&self) -> usize {
+        self.p.m()
+    }
+
+    fn seed(&self, reference: &[f64]) -> Result<Step, Refusal> {
+        let scale = 10f64.powf(self.params.start_scale_db / 20.0);
+        seed_with(&self.p, reference, scale, &mut |_, h, w, r, d| {
+            self.line(h, w, r, d)
+        })
+    }
+
+    fn iterate(
+        &self,
+        reference: &[f64],
+        response: &[f64],
+        drive: &[f64],
+    ) -> Result<Step, Refusal> {
+        let g = self.params.gain;
+        iterate_with(
+            &self.p,
+            &self.params.limits,
+            reference,
+            response,
+            drive,
+            &mut |_, h, w, e, d| {
+                self.line(h, w, e, d)?;
+                for v in d.iter_mut() {
+                    *v *= g;
+                }
+                Ok(true)
+            },
+        )
+    }
+}
