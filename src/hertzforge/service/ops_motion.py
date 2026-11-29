@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from hertzforge.core.motion_geometry import AGREES, CLEAR, POOR_MISFIT
+from hertzforge.core.motion_geometry import AGREES, CLEAR, POOR_MISFIT, NotClear
 from hertzforge.drawing.viz.geometry import dof_arrow_solids
 
 from . import views as v
@@ -124,26 +124,44 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
     return view
 
 
-def _motions(title: str, motion: Any, chosen: bool) -> dict:
+def _motions(title: str, bands: Any, values: Any, count: int,
+             band: tuple[float, float] | None, label: str) -> dict:
     """The evidence the band rests on: the amplitude of the eight
-    strongest motions in each third-octave band, as densities relative to
-    the strongest, stepped across their bands, with the band read marked.
-    The band is not dragged: a drag stores a setting on the object, and
-    this band is the form's, kept with nothing.
+    strongest motions in each third-octave band (the singular values of
+    the band's spectra), as densities relative to the strongest, stepped
+    across their bands, with `band` marked as `label`. The band is not
+    dragged: a drag stores a setting on the object, and this band is the
+    form's, kept with nothing.
     Six stand above the rest where the structure moves as a rigid body,
-    and three where it only translates; the ones read are drawn as
+    and three where it only translates; the `count` read are drawn as
     measured."""
-    edges = np.asarray(motion.bands, dtype=float)
-    density = motion.values / np.sqrt(np.diff(edges))[:, None]
+    edges = np.asarray(bands, dtype=float)
+    density = np.asarray(values) / np.sqrt(np.diff(edges))[:, None]
     top = float(density.max()) or 1.0
     centers = np.sqrt(edges[:-1] * edges[1:])
-    lines = [v.series(f'Motion {k + 1}', 'measured' if k < motion.count else 'other', centers,
+    lines = [v.series(f'Motion {k + 1}', 'measured' if k < count else 'other', centers,
                       np.maximum(density[:, k] / top, FLOOR), 'steps', edges)
              for k in range(density.shape[1])]
-    low, high = motion.band
+    regions = [] if band is None else [v.region(band[0], band[1], 'span', label)]
     return v.spectrum(title, v.axis('Frequency', 'Hz', 'log'),
                       v.axis('Amplitude density, of the strongest', None, 'log'), lines,
-                      regions=[v.region(low, high, 'span', 'Band, chosen' if chosen else 'Band')])
+                      regions=regions)
+
+
+def _not_clear(title: str, error: NotClear) -> list[dict]:
+    """A preview that cannot place the sensors: the motions in each band, so the band where
+    a sixth one rises, if any, can be seen and typed, and why, with nothing made."""
+    label = 'Band, three stood clear' if error.count else 'Band judged'
+    said = str(error)
+    return [_motions(f'Motions of {title}', error.bands, error.values, error.count, error.band,
+                     label),
+            v.reading(f'Geometry from the motion of {title}', [
+                v.row('Sensors', said[0].upper() + said[1:], None, 'fail'),
+                v.row('Bands', 'the strongest motions of each third-octave band are drawn: six '
+                      f'that stand {CLEAR:g} times above the rest place the sensors, and a band '
+                      'typed in Band from and Band to is read there', None, 'info'),
+                v.row('Not created', 'nothing is made until the sensors can be placed', None,
+                      'info')])]
 
 
 def _turned_table(title: str, recovered: Any) -> dict:
@@ -277,11 +295,16 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['source']
     names = [name, *more_histories(params)]
     settings = _settings(params, project)
+    title = ', '.join(names)
     try:
         recovered = project.motion_sensors(*names, **settings)
+    except NotClear as error:
+        # the preview draws what the refusal was judged on; Apply has nothing to make
+        if params['keep']:
+            raise refused(str(error)) from None
+        return _not_clear(title, error)
     except (TypeError, ValueError) as error:
         raise refused(str(error)) from None
-    title = ', '.join(names)
     turned = recovered.turned_only
     model = (_behind(project, params['model'], recovered, settings['known'])
              if params['model'] else None)
@@ -307,7 +330,9 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     else:
         scene = f'Sensors of {title} as they are turned, set out on a grid'
     return [_scene(scene, recovered, model),
-            _motions(f'Motions of {title}', recovered.motion, settings['band'] is None),
+            _motions(f'Motions of {title}', recovered.motion.bands, recovered.motion.values,
+                     recovered.motion.count, recovered.motion.band,
+                     'Band, chosen' if settings['band'] is None else 'Band'),
             (_turned_table if turned else _table)(f'Sensors of {title}', recovered),
             v.reading(f'Geometry from the motion of {title}', readings)]
 

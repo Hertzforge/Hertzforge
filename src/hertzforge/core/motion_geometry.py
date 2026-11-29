@@ -99,6 +99,23 @@ AFTER_LINEAR = 6
 _UPPER = np.triu_indices(MOTIONS)
 
 
+class NotClear(ValueError):
+    """A refusal that the motions do not stand clear as they must, with
+    the evidence it was judged on, so it can be drawn: `bands` the
+    candidate bands' edges, Hz, `values` (bands, k) the amplitudes of the
+    strongest motions in each, largest first, `band` the band the message
+    names (None when it names none), and `count` how many motions did
+    stand clear and were looked into (three, or none)."""
+
+    def __init__(self, message: str, bands: np.ndarray, values: np.ndarray,
+                 band: tuple[float, float] | None = None, count: int = 0) -> None:
+        super().__init__(message)
+        self.bands: np.ndarray = bands
+        self.values: np.ndarray = values
+        self.band: tuple[float, float] | None = band
+        self.count: int = count
+
+
 @dataclass(frozen=True)
 class Channel:
     """One channel that reads a translation: its record's identity
@@ -469,7 +486,7 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     if given and clear_motions(judged) < MOTIONS:
         without_six = _too_few(judged, low, high, len(histories))
         if not _three_stand(judged):
-            raise ValueError(without_six)
+            raise NotClear(without_six, edges, values, (low, high))
         count = TRANSLATIONS
     notes = list(notes)
     basis = _at_zero(pool, low, high, lines, notes, count)
@@ -504,15 +521,18 @@ def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[
     counts = [clear_motions(row) for row in values]
     moving = next((k for k, count in enumerate(counts) if count), None)
     if moving is None:
-        raise ValueError('no motion stands clear of the noise in any band of the data'
-                         if counts else 'the record is too short to hold a band of lines; '
-                         'lengthen it or its frames')
+        if not counts:
+            raise ValueError('the record is too short to hold a band of lines; lengthen it or '
+                             'its frames')
+        raise NotClear('no motion stands clear of the noise in any band of the data', edges,
+                       values)
     start = counts[moving:moving + REACH + 1]
     if MOTIONS not in start:
         ratios = [row[MOTIONS - 1] / row[MOTIONS] if row[MOTIONS] > 0 else np.inf
                   for row in values[moving:moving + REACH + 1]]
         best = moving + int(np.argmax(ratios))
-        raise ValueError(_too_few(values[best], edges[best], edges[best + 1], histories))
+        raise NotClear(_too_few(values[best], edges[best], edges[best + 1], histories), edges,
+                       values, (float(edges[best]), float(edges[best + 1])))
     first = moving + start.index(MOTIONS)
     last = first
     while last + 1 < len(counts) and counts[last + 1] == MOTIONS:
@@ -1363,9 +1383,9 @@ def fit_directions(motion: Motion) -> Recovered:
     basis = motion.basis
     fit = _turned_fit(basis, groups)
     if fit is None:
-        raise ValueError(f'{motion.without_six} Three motions do stand clear, but the channels '
-                         'do not settle how the sensors are turned: they are along too few '
-                         'directions')
+        raise NotClear(f'{motion.without_six} Three motions do stand clear, but the channels '
+                       'do not settle how the sensors are turned: they are along too few '
+                       'directions', motion.bands, motion.values, motion.band, TRANSLATIONS)
     said: list[str] = []
     if fit.misfit > POOR_MISFIT:
         looked = _turns_looked_into(motion.channels, basis, groups, fit)
@@ -1373,9 +1393,10 @@ def fit_directions(motion: Motion) -> Recovered:
             fit, said = looked
     misfit = fit.misfit
     if misfit > NOT_TRANSLATIONS:
-        raise ValueError(f'{motion.without_six} Three motions do stand clear, but sensors that '
-                         f'only translate leave {misfit:.0%} of them unexplained, so they are '
-                         'not the three translations')
+        raise NotClear(f'{motion.without_six} Three motions do stand clear, but sensors that '
+                       f'only translate leave {misfit:.0%} of them unexplained, so they are '
+                       'not the three translations', motion.bands, motion.values, motion.band,
+                       TRANSLATIONS)
     frames = Rotation.from_rotvec(fit.turns.reshape(-1, 3)).as_matrix().transpose(0, 2, 1)
     bodies = [(frame, key, members) for frame, (key, members)
               in zip(frames, fit.groups.items(), strict=True) if isinstance(key, int)]

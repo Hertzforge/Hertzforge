@@ -482,8 +482,15 @@ def test_a_band_is_checked_where_it_is_given(layout, history):
                                          'lines are 1 Hz apart'):
         mg.rigid_motion([history], (3.2, 3.9), averagings=[FRAMES])
     # across the first mode the bending is a seventh motion as strong as the rest
-    with pytest.raises(ValueError, match='six rigid motions do not stand clear in 250 to 350 Hz'):
+    with pytest.raises(ValueError, match='six rigid motions do not stand clear in 250 to 350 Hz'
+                       ) as refused:
         mg.rigid_motion([history], (250.0, 350.0), averagings=[FRAMES])
+    # the refusal carries what it was judged on, so it can be drawn: every band's motions
+    # and the band it names, the same as a motion that was read
+    found = mg.rigid_motion([history], averagings=[FRAMES])
+    assert isinstance(refused.value, mg.NotClear) and refused.value.band == (250.0, 350.0)
+    assert refused.value.count == 0 and np.array_equal(refused.value.bands, found.bands)
+    assert np.allclose(refused.value.values, found.values)
     few = mg.rigid_motion([history], (20.0, 28.0), averagings=[FRAMES])
     assert few.lines == 8 and any('8 lines, too few' in note for note in few.notes)
     assert few.band == (20.0, 28.0)

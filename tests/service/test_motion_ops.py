@@ -208,7 +208,6 @@ def test_the_records_picked_and_more_histories_are_read(project, layout):
 
 @pytest.mark.parametrize('given, said', [
     ({'low': 80.0, 'high': 20.0}, 'from a lower frequency to a higher one'),
-    ({'low': 250.0, 'high': 350.0}, 'six rigid motions do not stand clear in 250 to 350 Hz'),
     ({'records': '1-6'}, '6 channels of translation; at least seven'),
     ({'span': 0.5, 'known': 'Some Nodes'}, 'not both'),
     ({'known': 'Some Nodes', 'mirror': True}, 'nothing for Mirror to choose'),
@@ -219,6 +218,40 @@ def test_what_cannot_be_read_is_refused_in_the_cores_words(project, given, said)
         with pytest.raises(ProtocolError, match=said):
             run(project, keep=keep, **given)
     assert list(project) == ['Run', 'Some Nodes'] and project.journal == journal
+
+
+def test_a_band_that_does_not_hold_six_draws_the_motions_and_why(project, validate):
+    """Refused, the preview still draws the motions of every band, the band judged marked,
+    so a band where six stand clear can be seen and typed; Apply makes nothing."""
+    journal = list(project.journal)
+    views = run(project, low=250.0, high=350.0)
+    wire_views(views, validate)
+    motions, reading = views
+    assert motions['view'] == 'spectrum' and motions['title'] == 'Motions of Run'
+    assert [line['role'] for line in motions['series']] == ['other'] * 8, 'none was read'
+    (band,) = motions['regions']
+    assert (band['x0'], band['x1'], band['label']) == (250.0, 350.0, 'Band judged')
+    said = reading['rows'][0]
+    assert said['status'] == 'fail'
+    assert said['value'].startswith('Six rigid motions do not stand clear in 250 to 350 Hz')
+    assert reading['rows'][-1]['label'] == 'Not created'
+    with pytest.raises(ProtocolError, match='six rigid motions do not stand clear in 250 to 350'):
+        run(project, keep=True, low=250.0, high=350.0)
+    assert list(project) == ['Run', 'Some Nodes'] and project.journal == journal
+
+
+def test_one_table_test_draws_the_band_its_refusal_names(table_project, validate):
+    """With the band left to be chosen, the band marked is the one the message names, where
+    the sixth motion came nearest to standing clear."""
+    views = run(table_project, source='Table X')
+    wire_views(views, validate)
+    motions, reading = views
+    (band,) = motions['regions']
+    said = reading['rows'][0]['value']
+    assert said.startswith(f"Six rigid motions do not stand clear in {band['x0']:.3g} to "
+                           f"{band['x1']:.3g} Hz")
+    assert said.endswith('Tests that shake it along other axes can be picked with this one.')
+    assert len(motions['series']) == 8 and band['label'] == 'Band judged'
 
 
 def _offered(project, names, records=None):
