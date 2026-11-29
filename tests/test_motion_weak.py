@@ -6,7 +6,8 @@ import dataclasses
 
 import numpy as np
 import pytest
-from test_motion_geometry import FRAMES, Layout
+from scipy.spatial.transform import Rotation
+from test_motion_geometry import FRAMES, Layout, _relabeled
 
 from hertzforge import Project
 from hertzforge.core import motion_geometry as mg
@@ -119,3 +120,86 @@ def test_the_project_places_table_tests_without_a_geometry_and_turns_them_with_o
     project.add('Layout', layout.geometry())
     turned = project.motion_sensors(*names, known='Layout')
     assert turned.turned_only and turned.agree == (24, 24) and not turned.unclear
+
+
+def test_the_misfit_is_what_the_layout_leaves_of_the_weighted_motions(layout, rocked):
+    """Worked out here from the sensors as they were placed: the share of the six motions,
+    each times its amplitude, that the lines of the layout do not span."""
+    found = mg.recover(rocked, averagings=[FRAMES] * 3, turned=False)
+    motion = found.motion
+    lines = []
+    for channel in motion.channels:
+        along = found.reads_along(channel)
+        lines.append(np.concatenate([along, np.cross(found.sensor(channel.node).position, along)]))
+    q, _r = np.linalg.qr(np.array(lines))
+    weighted = motion.six * (motion.weights / motion.weights[0])
+    left = weighted - q @ (q.T @ weighted)
+    assert found.misfit == pytest.approx(np.linalg.norm(left) / np.linalg.norm(weighted), rel=1e-6)
+    assert found.weak_rigid == pytest.approx(
+        1.0 - np.sum(left[:, 3:] ** 2) / np.sum(weighted[:, 3:] ** 2), rel=1e-6)
+    assert 0.0005 < found.misfit < 0.002
+
+
+def test_positions_are_found_with_the_directions_held(layout):
+    """`_refine_places` on exact rigid motion with every sensor turned as it is: the
+    positions it finds leave nothing, from any start."""
+    groups = mg._sensors_of(mg.motion_channels(layout.history())[0])
+    basis = np.linalg.svd(layout.lines(), full_matrices=False)[0]
+    turns = np.array([Rotation.from_matrix(layout.frame[node].T).as_rotvec() for node in groups])
+    start = np.random.default_rng(2).standard_normal((len(groups), 3))
+    poses = mg._refine_places(basis, groups, turns, start, 200)
+    assert np.array_equal(poses.reshape(-1, 6)[:, :3], turns)
+    assert np.linalg.norm(mg._left_over(basis, groups, poses)) < 1e-6
+
+
+def test_a_left_handed_sensor_and_a_channel_not_square_to_its_node_are_said(layout):
+    """What the three strongest motions say of the labels is kept where the sensors are
+    placed on six: a set of three axes that is left-handed as labeled, and a channel that
+    is not square to the others of its node, which is left out of its sensor."""
+    tests = layout.table_tests(rocking=0.03)
+    swapped = {'20X+': '20Y+', '20Y+': '20X+'}
+    found = mg.recover([_relabeled(one, swapped) for one in tests], averagings=[FRAMES] * 3,
+                       turned=False)
+    odd = found.sensor(20)
+    assert found.unclear and odd.note == 'left-handed as labeled' and odd.reversed == (2,)
+    assert [one.node for one in found.sensors if one.note] == [20]
+    assert any(note.startswith('sensor 20: its X, Y and Z are a left-handed set as labeled')
+               for note in found.notes)
+    crossed = {'40Z+': '90Z+', '90Z+': '40Z+'}
+    found = mg.recover([_relabeled(one, crossed) for one in tests], averagings=[FRAMES] * 3,
+                       turned=False)
+    assert found.left_out == ('40Z+',) and found.sensor(40).axes == (0, 1)
+    assert found.sensor(40).note == '40Z+ left out' and found.sensor(90).note == ''
+    assert any('40Z+ does not read at right angles to 40X+ and 40Y+' in note
+               for note in found.notes)
+    assert all(one.placed for one in found.sensors)
+
+
+@pytest.mark.parametrize(('kinds', 'relied'), [
+    # 24 channels hold 54 numbers in their weaker motions. Five of three axes, two of two
+    # and five of one are 27 positions, half of it: just enough
+    (('XYZ',) * 5 + ('XY', 'YZ') + ('X', 'Y', 'Z', 'X', 'Y'), True),
+    # four of each are 28: one too many
+    (('XYZ',) * 4 + ('XY', 'YZ', 'XZ', 'XY') + ('X', 'Y', 'Z', 'X'), False),
+])
+def test_the_weaker_motions_must_hold_twice_the_positions_fitted(kinds, relied):
+    """A sensor of two axes or more is three positions and one of one axis two, less the
+    four the motion cannot give (the shift and the size)."""
+    some = Layout(kinds=kinds)
+    tests = [some.table_test(axis, rocking=0.006, own=1.0) for axis in range(3)]
+    found = mg.recover(tests, averagings=[FRAMES] * 3, turned=False)
+    assert found.unclear and found.weak_rigid > mg.WEAK_RIGID
+    assert found.relied is relied
+    assert ('there are too few channels to tell' in found.notes[-1]) is not relied
+
+
+def test_channels_that_do_not_settle_the_directions_are_placed_and_say_so():
+    """Eight sensors of one axis, all along Z: the three strongest motions cannot say how
+    they are turned. They are placed all the same, and the note says neither the positions
+    nor the directions are settled."""
+    flat = Layout(kinds=('Z',) * 8)
+    flat.frame = {node: np.eye(3) for node in flat.nodes}
+    found = mg.recover(flat.table_tests(), averagings=[FRAMES] * 3, turned=False)
+    assert found.unclear and not found.relied and len(found.sensors) == 8
+    assert all(one.placed for one in found.sensors)
+    assert found.notes[-1].endswith('The channels do not settle the directions either')
