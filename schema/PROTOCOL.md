@@ -420,6 +420,11 @@ The color breaks are each row's own alarm and abort bands. The scale is lightnes
 bands read without hue, and hovering a cell reads its row, frequency and value. The service sends
 one column per pixel of the plot, each the line nearest the column's center.
 
+A heatmap with no `row_bands` holds values from 0 to 1, a coherence map from the analysis service
+(`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, and the shell
+draws each line across its own bin on a frequency axis it makes linear or log, colored on the same
+lightness-ordered scale from 0 to 1, a NaN left blank.
+
 **`sdm`** (a block of a spectral density matrix, such as MIMO Random's matrix grid)
 
 ```
@@ -834,9 +839,11 @@ object) and `component` (`magnitude`, `real`, `imag`
 or `phase` of complex data) and `line`, the frequency in Hz the stage's operating shape or envelope is
 read at (null for the loudest line), and `quantity`, the quantity a data object's stage draws when its
 records hold more than one (a `waterfall`'s `quantities` value; null, or one the object does not hold,
-draws the largest); `offers` says which of them the selection can take (`flat` for a
-data object, `complex` for complex frequency data). A frequency axis is made linear or log on the
-plot itself, as the stage's is. A
+draws the largest), and `coherence_reading` (`curves`, or `map`: a coherence or multiple
+coherence alone on the flat plot drawn as a `heatmap`, a row per record, as a report's coherence
+figure is); `offers` says which of them the selection can take (`flat` for a
+data object, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
+frequency axis is made linear or log on the plot itself, as the stage's is. A
 `shape3d` that reads at a line carries `cursor: "frequency"`, and its plot carries `link: "frequency"`,
 so the plot's cursor moves the line. A `waterfall` may say its opening `facing` (a coherence opens on
 the map, `top`). Data objects on one abscissa quantity (frequency, time) show together, on one stage or

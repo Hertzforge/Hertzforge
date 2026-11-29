@@ -525,7 +525,7 @@ export interface HeatmapView {
 	/** f32 [R, C], row-major. */
 	values: Float32Array;
 	value: { label: string; unit: string | null };
-	/** Each row's alarm and abort bands, `[below, above]` dB: the color breaks. */
+	/** Each row's alarm and abort bands, `[below, above]` dB: the color breaks. Empty for a coherence map, whose values run 0 to 1. */
 	row_bands: { alarm_db: [number, number]; abort_db: [number, number] }[];
 }
 
@@ -854,6 +854,8 @@ export interface Shown {
 		/** A sine specification or level set: its tones, and with both the Level Error reading. */
 		tones: string[];
 		sine_readings: boolean;
+		/** A coherence alone: read on the flat plot as curves or as a map. */
+		coherence_map: boolean;
 	};
 }
 
@@ -883,6 +885,8 @@ export interface ShowPrefs {
 	/** A sine specification or level set: the tone read, and the levels as curves or as error bars. */
 	tone: string | null;
 	sine_reading: 'curves' | 'bars';
+	/** A coherence alone on the flat plot: its curves, or the map, a row per channel. */
+	coherence_reading: 'curves' | 'map';
 	/** The quantity a data object's stage draws when it holds several; null for the largest. Not kept. */
 	quantity: string | null;
 	/** A MAC as 3-D bars (the default) or the flat grid. The shell's own; not sent. */

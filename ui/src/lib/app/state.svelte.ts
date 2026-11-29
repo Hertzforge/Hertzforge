@@ -339,6 +339,7 @@ class AnalyzeState {
 						table_view: this.prefs.table_view,
 						tone: this.prefs.tone,
 						sine_reading: this.prefs.sine_reading,
+						coherence_reading: this.prefs.coherence_reading,
 						quantity: this.prefs.quantity,
 						averaging: this.averagingDraft
 					}
@@ -1702,6 +1703,7 @@ function readPrefs(): ShowPrefs {
 		table_view: 'channels',
 		tone: null,
 		sine_reading: 'curves',
+		coherence_reading: 'curves',
 		quantity: null
 	};
 	try {
@@ -1714,6 +1716,7 @@ function readPrefs(): ShowPrefs {
 		if (kept.values_form && ['shapes', 'response', 'reference'].includes(kept.values_form)) prefs.values_form = kept.values_form;
 		if (kept.arrow_role && ['all', 'control', 'reference', 'response', 'monitor'].includes(kept.arrow_role)) prefs.arrow_role = kept.arrow_role;
 		if (kept.component && ['magnitude', 'real', 'imag', 'phase'].includes(kept.component)) prefs.component = kept.component;
+		if (kept.coherence_reading && ['curves', 'map'].includes(kept.coherence_reading)) prefs.coherence_reading = kept.coherence_reading;
 	} catch {
 		// nothing kept, or no storage
 	}

@@ -212,6 +212,12 @@
 									<button role="radio" aria-checked={a.prefs.sine_reading === 'bars'} class:on={a.prefs.sine_reading === 'bars'} data-testid="read-sine-bars" title="Each channel's signed RMS deviation from its tone across the sweep, in dB" onclick={() => a.prefs.sine_reading !== 'bars' && a.setPref('sine_reading', 'bars')}>Level Error</button>
 								</div>
 							{/if}
+							{#if offers.coherence_map && a.prefs.flat}
+								<div class="seg" role="radiogroup" aria-label="Curves or map">
+									<button role="radio" aria-checked={a.prefs.coherence_reading === 'curves'} class:on={a.prefs.coherence_reading === 'curves'} data-testid="read-coherence-curves" title="A curve per channel" onclick={() => a.prefs.coherence_reading !== 'curves' && a.setPref('coherence_reading', 'curves')}>Curves</button>
+									<button role="radio" aria-checked={a.prefs.coherence_reading === 'map'} class:on={a.prefs.coherence_reading === 'map'} data-testid="read-coherence-map" title="Frequency across, a row per channel, the coherence as color from 0 to 1" onclick={() => a.prefs.coherence_reading !== 'map' && a.setPref('coherence_reading', 'map')}>Map</button>
+								</div>
+							{/if}
 							{#if a.comparison && a.picks.length}
 								<button class="btn sm" data-testid="add-matches" title="Add the picked MAC squares to the matched modes for this pair of sets; created on first use" onclick={() => void a.addMatches()}>Add Matches</button>
 							{/if}

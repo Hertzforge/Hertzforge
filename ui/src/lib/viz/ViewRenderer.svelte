@@ -6,6 +6,7 @@
 	import type { ParamValues } from '$lib/forms/params';
 	import type { Region, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
 	import BarsPane from './BarsPane.svelte';
+	import CoherenceMapPane from './CoherenceMapPane.svelte';
 	import ImagePane from './ImagePane.svelte';
 	import MatrixPane from './MatrixPane.svelte';
 	import ReadingPane from './ReadingPane.svelte';
@@ -111,6 +112,8 @@
 	<ImagePane {view} {showTitle} />
 {:else if view.view === 'bars'}
 	<BarsPane {view} {showTitle} />
+{:else if view.view === 'heatmap' && !view.row_bands.length}
+	<CoherenceMapPane {view} {showTitle} {minHeight} {scaleOf} />
 {:else}
 	<p class="unknown" data-testid="view-unknown">This shell has no renderer for the view "{(view as { view: string }).view}".</p>
 {/if}
