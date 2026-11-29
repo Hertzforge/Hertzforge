@@ -24,6 +24,7 @@ pub fn world_name(w: LawWorld) -> &'static str {
         LawWorld::Twr => "twr",
         LawWorld::ShockMimo => "shock_mimo",
         LawWorld::SineMimo => "sine_mimo",
+        LawWorld::TwrMimo => "twr_mimo",
     }
 }
 
@@ -225,10 +226,12 @@ pub fn parse_world(params: &Map<String, Value>) -> Result<Option<LawWorld>, Meth
         Some("twr") => Ok(Some(LawWorld::Twr)),
         Some("shock_mimo") => Ok(Some(LawWorld::ShockMimo)),
         Some("sine_mimo") => Ok(Some(LawWorld::SineMimo)),
+        Some("twr_mimo") => Ok(Some(LawWorld::TwrMimo)),
         Some(_) => Err(MethodError::bad_params(
             "world",
             "\"world\" is \"single\", \"mimo\", \"shock_classical\", \"shock_srs\", \
-             \"sine\", \"twr\", \"shock_mimo\" or \"sine_mimo\", or absent for every world",
+             \"sine\", \"twr\", \"shock_mimo\", \"sine_mimo\" or \"twr_mimo\", or absent for every \
+             world",
         )),
     }
 }
@@ -322,6 +325,7 @@ pub fn classical_facts(e: &CatalogEntry) -> crate::shock::config::LawFacts {
             LawWorld::Twr => Err("TWR"),
             LawWorld::ShockMimo => Err("MIMO Shock"),
             LawWorld::SineMimo => Err("MIMO Sine"),
+            LawWorld::TwrMimo => Err("MIMO TWR"),
         },
         params: e.manifest.params.clone(),
     }
@@ -371,6 +375,7 @@ pub fn srs_facts(e: &CatalogEntry) -> crate::shock::config::LawFacts {
             LawWorld::Twr => Err("TWR"),
             LawWorld::ShockMimo => Err("MIMO Shock"),
             LawWorld::SineMimo => Err("MIMO Sine"),
+            LawWorld::TwrMimo => Err("MIMO TWR"),
         },
         params: e.manifest.params.clone(),
     }
@@ -421,6 +426,7 @@ pub fn sine_facts(e: &CatalogEntry) -> crate::sine::config::LawFacts {
             LawWorld::Twr => Err("TWR"),
             LawWorld::ShockMimo => Err("MIMO Shock"),
             LawWorld::SineMimo => Err("MIMO Sine"),
+            LawWorld::TwrMimo => Err("MIMO TWR"),
         },
         params: e.manifest.params.clone(),
         live: e.live.clone(),
@@ -461,6 +467,7 @@ pub fn twr_facts(e: &CatalogEntry) -> crate::shock::config::LawFacts {
             LawWorld::Twr => Ok(()),
             LawWorld::ShockMimo => Err("MIMO Shock"),
             LawWorld::SineMimo => Err("MIMO Sine"),
+            LawWorld::TwrMimo => Err("MIMO TWR"),
         },
         params: e.manifest.params.clone(),
     }
@@ -507,6 +514,7 @@ fn world_words(world: LawWorld) -> &'static str {
         LawWorld::Twr => "TWR",
         LawWorld::ShockMimo => "MIMO Shock",
         LawWorld::SineMimo => "MIMO Sine",
+        LawWorld::TwrMimo => "MIMO TWR",
     }
 }
 
@@ -618,6 +626,19 @@ mod mimo_shock_tests {
         p.insert("world".into(), json!("mimo_sine"));
         let e = parse_world(&p).unwrap_err();
         assert!(format!("{e:?}").contains("sine_mimo"), "{e:?}");
+    }
+
+    #[test]
+    fn mimo_twr_the_world_is_named_and_parsed() {
+        assert_eq!(world_name(LawWorld::TwrMimo), "twr_mimo");
+        assert_eq!(world_name(LawWorld::TwrMimo), LawWorld::TwrMimo.as_str());
+        assert_eq!(world_words(LawWorld::TwrMimo), "MIMO TWR");
+        let mut p = Map::new();
+        p.insert("world".into(), json!("twr_mimo"));
+        assert_eq!(parse_world(&p).unwrap(), Some(LawWorld::TwrMimo));
+        p.insert("world".into(), json!("mimo_twr"));
+        let e = parse_world(&p).unwrap_err();
+        assert!(format!("{e:?}").contains("twr_mimo"), "{e:?}");
     }
 
     #[test]

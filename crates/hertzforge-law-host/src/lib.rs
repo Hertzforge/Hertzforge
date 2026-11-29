@@ -72,6 +72,19 @@ mod mimo_bindings {
     });
 }
 
+/// The `twr-mimo` world, generated so the host knows a MIMO TWR law file when
+/// it sees one. Its law files are not run yet: [`LawHost::load_twr_mimo`]
+/// refuses them by name.
+mod twr_mimo_bindings {
+    wasmtime::component::bindgen!({
+        path: "../../wit/control-law",
+        world: "twr-mimo",
+        with: {
+            "hertzforge:control-law/types": crate::bindings::hertzforge::control_law::types,
+        },
+    });
+}
+
 mod convert;
 mod error;
 mod host;
@@ -142,3 +155,7 @@ pub const SINE_MIMO_WORLD: &str = "sine-mimo";
 pub const SINE_WORLD: &str = "sine-single";
 /// The world a time waveform replication law file implements.
 pub const TWR_WORLD: &str = "twr-single";
+/// The world a MIMO time waveform replication law file implements. This
+/// version of the host recognizes such a file and refuses to load it
+/// ([`LawHost::load_twr_mimo`]).
+pub const TWR_MIMO_WORLD: &str = "twr-mimo";

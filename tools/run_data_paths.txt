@@ -25,6 +25,7 @@ crates/hertzforge-shock-common      classical shock: pulse records, ladders and 
 crates/hertzforge-shock-host        the shock firer: its setup, pulses and run state
 crates/hertzforge-mimo-shock        multiple-drive shock: its setup, pulses and verdicts
 crates/hertzforge-mimo-sine         multiple-drive sine: its setup, run state and results
+crates/hertzforge-mimo-twr          multiple-drive waveform replication: its setup, run state and results
 crates/hertzforge-mimo-mixed        MIMO Mixed Mode: its parts, setup, run state, results and law calls
 crates/hertzforge-srs               SRS shock: its setup, pulses and results
 crates/hertzforge-twr               waveform replication: its reference, plays and results
@@ -83,6 +84,7 @@ schema/PROTOCOL.md#srs-shock        the SRS shock setup, run state and pulses
 schema/PROTOCOL.md#mimo-shock       the multiple-drive shock setup, run state and pulses
 schema/PROTOCOL.md#sine             the Sine setup and run state
 schema/PROTOCOL.md#mimo-sine        the multiple-drive sine setup, run state and results
+schema/PROTOCOL.md#mimo-twr         the multiple-drive waveform replication setup, run state and results
 schema/PROTOCOL.md#mimo-mixed-mode  the MIMO Mixed Mode setup, run state, results and law calls
 schema/PROTOCOL.md#mixed-mode       the Mixed Mode setup and run state
 schema/PROTOCOL.md#time-waveform-replication  the waveform replication reference, setup and plays

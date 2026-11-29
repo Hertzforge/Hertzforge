@@ -1478,6 +1478,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-mimo-twr"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-sdm",
+ "hertzforge-shock-common",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "hertzforge-mimo-twr-laws"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-mimo-twr",
+ "hertzforge-random-laws",
+]
+
+[[package]]
 name = "hertzforge-mixed"
 version = "0.1.30"
 dependencies = [
@@ -2081,6 +2099,13 @@ name = "law-fixture-srs-template"
 version = "0.1.30"
 dependencies = [
  "hertzforge-law-sdk",
+]
+
+[[package]]
+name = "law-fixture-twr-mimo-minimal"
+version = "0.1.30"
+dependencies = [
+ "wit-bindgen",
 ]
 
 [[package]]

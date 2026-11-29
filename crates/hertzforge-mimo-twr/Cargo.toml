@@ -1,0 +1,22 @@
+[package]
+name = "hertzforge-mimo-twr"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+
+# MIMO TWR: time waveform replication at several control channels with several
+# drives, one whole record at a time, the loop closed between plays. This
+# crate holds the contracts the run engine and the laws are written against:
+# the size limits, what a law is built with and sees on each call, the law
+# traits, their validation, the stored reference set, and the run engine's
+# public surface. It names no backend.
+[dependencies]
+# The complex values and matrix stacks the model travels in, and the
+# control-to-drive shape.
+hertzforge-sdm = { path = "../hertzforge-sdm" }
+# The law seam's reported value and descriptor, shared with single-output TWR
+# and the shock modules.
+hertzforge-shock-common = { path = "../hertzforge-shock-common" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

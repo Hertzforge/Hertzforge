@@ -1,0 +1,549 @@
+//! The run engine's public surface: the configuration a run is given, its
+//! states, the prediction and its hold, the report of each play with its
+//! verdict and readings, and the trips, each naming the channel at fault.
+//!
+//! The run functions are not built in this version: each answers
+//! [`EngineError::NotBuilt`] with the function's name. The types are what the
+//! service and the shell are written against; `schema/PROTOCOL.md` ("MIMO
+//! TWR") gives their wire names.
+
+use crate::law::{LawError, MimoTwrLawFactory};
+use crate::limits::DEFAULT_GATE_PCT;
+use crate::play::{ControlVerdict, PlayKind, PlayVerdict};
+use crate::reference::ReferenceSet;
+use crate::setup::{LimitBound, SetupError};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::sync::Arc;
+
+/// What a channel of the station's table does in the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelRole {
+    /// Controlled to its reference column.
+    Control,
+    /// Measured and recorded; read against its reference column if given
+    /// one, never controlled.
+    Monitor,
+    /// Watched against its bounds; trips the run.
+    Limit,
+    /// A drive output.
+    Drive,
+}
+
+impl ChannelRole {
+    /// The stable wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ChannelRole::Control => "control",
+            ChannelRole::Monitor => "monitor",
+            ChannelRole::Limit => "limit",
+            ChannelRole::Drive => "drive",
+        }
+    }
+}
+
+/// One channel's part in the run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChannelUse {
+    /// The channel's id in the station's table.
+    pub channel: String,
+    pub role: ChannelRole,
+    /// A control's weight in the law's sense of error (default 1).
+    pub weight: Option<f64>,
+    /// A control's gate, percent rms error about the mean (default the
+    /// run's).
+    pub gate_pct: Option<f64>,
+    /// A drive's ceiling at full level, volts peak.
+    pub ceiling_vpk: Option<f64>,
+    /// A limit channel's bounds.
+    pub limit: Option<LimitBound>,
+}
+
+/// One column of the reference set assigned to a control or a monitor, or to
+/// nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnAssignment {
+    /// The column's name in the set.
+    pub column: String,
+    /// The control or monitor channel it is the reference of; `None` for
+    /// nothing.
+    pub channel: Option<String>,
+}
+
+/// The reference set a run uses, by its SHA-256, and its columns' use.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReferenceSelection {
+    pub sha256: String,
+    pub columns: Vec<ColumnAssignment>,
+}
+
+/// What is done to every assigned column before arming.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Conditioning {
+    /// Remove each column's mean.
+    pub remove_mean: bool,
+    /// A high-pass's corner, Hz; `None` for none.
+    pub highpass_hz: Option<f64>,
+    /// Fix the ends so the column, its integral and its second integral all
+    /// start and end at rest.
+    pub fix_ends: bool,
+    /// The quiet lead-in and lead-out around the section, seconds; the
+    /// record is then padded to a power of two.
+    pub lead_in_s: f64,
+    pub lead_out_s: f64,
+}
+
+/// The identification before the run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdentificationSettings {
+    /// Points on the grid, a power of two up to
+    /// [`crate::limits::MAX_GRID_POINTS`]; `None` for the smallest giving a
+    /// spacing of 1 Hz or finer.
+    pub grid_points: Option<usize>,
+    /// The multiple coherence under which a control's line is not trusted.
+    pub coherence_floor: f64,
+    /// The level the steps rise to: a control's rms this far under its
+    /// reference's rms, dB.
+    pub level_db: f64,
+    /// The highest drive the steps may reach, volts rms.
+    pub max_drive_vrms: f64,
+}
+
+/// The prediction before the first play.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PredictionSettings {
+    /// For more controls than drives: judge each control against the
+    /// reachable reference rather than its reference, and say so on the
+    /// record. Off by default.
+    pub judge_reachable: bool,
+    /// Per control, the velocity and displacement the reference may ask for
+    /// at full level; `None` for no check.
+    pub peak_velocity: Option<f64>,
+    pub displacement_pkpk: Option<f64>,
+}
+
+/// How the ladder moves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LadderMode {
+    /// Each rung left on a pass.
+    Auto,
+    /// Each play and each rung on the operator's verb.
+    Manual,
+}
+
+/// The plays after full level passes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Repeats {
+    Once,
+    Count { count: u32 },
+    Duration { duration_s: f64 },
+}
+
+/// The level ladder and the repeats.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LadderSettings {
+    /// Rungs, dB, ascending to 0.
+    pub rungs_db: Vec<f64>,
+    pub mode: LadderMode,
+    /// The most plays at one rung.
+    pub max_plays_per_rung: u32,
+    pub repeats: Repeats,
+    /// Whether the law keeps correcting between repeats (off holds the
+    /// passed drive).
+    pub correct_between_repeats: bool,
+    /// Whether a repeat that misses the gate ends the run (off raises the
+    /// alarm and goes on under the abort bands).
+    pub end_on_repeat_miss: bool,
+}
+
+/// The law a run uses: a built-in's id or a law file's catalog id, with its
+/// declared parameters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LawChoice {
+    pub id: String,
+    pub params: serde_json::Value,
+}
+
+/// The gates and the envelope.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tolerances {
+    /// Every control's gate unless it has its own, percent.
+    pub gate_pct: f64,
+    /// The envelope's alarm and abort bands, a fraction of each control's
+    /// reference peak at the rung.
+    pub envelope_alarm_frac: f64,
+    pub envelope_abort_frac: f64,
+    /// Samples in a row outside the abort band that abort.
+    pub envelope_points_out: u32,
+}
+
+impl Default for Tolerances {
+    fn default() -> Self {
+        Tolerances {
+            gate_pct: DEFAULT_GATE_PCT,
+            envelope_alarm_frac: 0.25,
+            envelope_abort_frac: 0.5,
+            envelope_points_out: 1,
+        }
+    }
+}
+
+/// The guards on the drive the core applies to any law.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DriveLimits {
+    /// The most the drive's peak may rise from one call to the next, dB.
+    pub max_peak_rise_db: f64,
+    /// The most a line of the drive may rise from one call to the next, dB.
+    pub max_line_rise_db: f64,
+    /// The first drive's predicted response peak, at most this times the
+    /// first rung's reference peak.
+    pub first_drive_ratio: f64,
+    /// Plays in a row at one rung, each worse than the last, that end the
+    /// run.
+    pub divergence_plays: u32,
+    /// Unusable law calls in a row that end the run `law_fault`.
+    pub law_misses: u32,
+}
+
+/// A MIMO TWR run's configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MimoTwrConfig {
+    /// The run's name.
+    pub title: String,
+    /// The station's rate, Hz: always stated.
+    pub fs_hz: f64,
+    pub channels: Vec<ChannelUse>,
+    pub reference: ReferenceSelection,
+    pub conditioning: Conditioning,
+    pub identification: IdentificationSettings,
+    pub prediction: PredictionSettings,
+    pub ladder: LadderSettings,
+    pub law: LawChoice,
+    pub tolerances: Tolerances,
+    pub limits: DriveLimits,
+}
+
+/// The run's state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Unconfigured,
+    Configured,
+    /// A check before arming failed; arming needs an acknowledgement.
+    Blocked,
+    Armed,
+    Running,
+    Review,
+    Held,
+    Stopping,
+    Finished,
+}
+
+/// What the run is doing within its state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Idle,
+    FeasibilityBlocked,
+    Armed,
+    /// Identification.
+    Sysid,
+    /// The prediction is being formed from the model.
+    Predicting,
+    /// Identification did not reach its coherence: nothing drives until a
+    /// reset.
+    CoherenceHold,
+    /// A control's unreachable part is over its gate: nothing plays until
+    /// each such control has a choice.
+    PredictionHold,
+    /// The prediction is shown: nothing plays until the operator proceeds.
+    AwaitingReview,
+    /// A play on the ladder.
+    Iterating,
+    /// A repeat after full level passed.
+    Playing,
+    /// Between plays.
+    Waiting,
+    /// A rung that did not pass, held for a verb.
+    Holding,
+    Stopping,
+    Stopped,
+    Aborted,
+}
+
+/// The two ways past a prediction hold, per held control.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "choice", rename_all = "snake_case")]
+pub enum HoldChoice {
+    /// Judge the control against the part of its reference the drives can
+    /// reach.
+    JudgeReachable,
+    /// Widen the control's gate to `gate_pct`.
+    WidenTolerance { gate_pct: f64 },
+}
+
+/// One held control's answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HoldAnswer {
+    pub channel: String,
+    #[serde(flatten)]
+    pub choice: HoldChoice,
+}
+
+/// The prediction for one control.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ControlPrediction {
+    pub channel: String,
+    /// The part of the reference the drives cannot reach by the model,
+    /// percent of the reference's rms.
+    pub unreachable_pct: f64,
+    /// The control's gate, percent.
+    pub gate_pct: f64,
+    /// The unreachable part is over the gate: the control holds the run.
+    pub held: bool,
+    /// The velocity and displacement the reference asks for at full level;
+    /// `None` where the units do not allow it.
+    pub peak_velocity: Option<f64>,
+    pub displacement_pkpk: Option<f64>,
+}
+
+/// The prediction for one drive.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrivePrediction {
+    pub channel: String,
+    /// The predicted full-level drive, volts peak and rms.
+    pub peak_v: f64,
+    pub rms_v: f64,
+    /// Its ceiling, volts peak.
+    pub ceiling_v: f64,
+}
+
+/// The prediction before the first play, shown and recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Prediction {
+    pub controls: Vec<ControlPrediction>,
+    pub drives: Vec<DrivePrediction>,
+    /// The model's grid spacing, Hz, and its condition number by line.
+    pub grid_df_hz: f64,
+    pub condition: Vec<f64>,
+    /// Some control holds the run.
+    pub held: bool,
+}
+
+/// One channel's readings on a play, against its reference.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChannelReadings {
+    pub channel: String,
+    /// The core's judgement (a monitor's is shown, never judged).
+    #[serde(flatten)]
+    pub verdict: ControlVerdict,
+    /// The worst short-time rms of the channel against its reference's, dB.
+    pub short_time_rms_db: f64,
+    /// The correlation of the channel with its reference, about the means.
+    pub correlation: f64,
+}
+
+/// The readings of a play, shown and recorded, not judged unless the setup
+/// says so.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Readings {
+    /// Each control's, in control order.
+    pub controls: Vec<ChannelReadings>,
+    /// Each monitor's with a reference, in channel order.
+    pub monitors: Vec<ChannelReadings>,
+    /// The energy-weighted global rms error, percent.
+    pub global_rms_error_pct: f64,
+    /// The drives' opposition ratio, and the largest share of the drive one
+    /// shaker carried, percent.
+    pub opposition_ratio: f64,
+    pub max_drive_share_pct: f64,
+    /// The worst condition number in the band.
+    pub condition_max: f64,
+}
+
+/// One play's report.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayReport {
+    /// From 1.
+    pub play_index: u64,
+    pub kind: PlayKind,
+    pub rung_db: f64,
+    /// Plays at this rung, this one counted.
+    pub plays_at_rung: u32,
+    pub verdict: PlayVerdict,
+    pub readings: Readings,
+    /// A guard changed the law's drive before it played.
+    pub limited: bool,
+    /// The law's misses in a row after this play's call, and the last miss's
+    /// reason.
+    pub law_misses: u32,
+    pub law_fault: Option<String>,
+    /// What ended the play early, if anything did.
+    pub trip: Option<Trip>,
+}
+
+/// What tripped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TripKind {
+    /// A control left its abort band.
+    Envelope,
+    /// A limit channel's peak over its bound.
+    LimitPeak,
+    /// A limit channel's running rms over its bound.
+    LimitRms,
+    /// A drive over its ceiling.
+    DriveVpk,
+    /// An input overloaded.
+    InputOverload,
+    /// A channel's response was lost.
+    ResponseLost,
+    /// The play's alignment drifted past its limit.
+    Alignment,
+    /// Plays in a row at one rung, each worse.
+    Divergence,
+    /// A rung spent its plays without a pass.
+    NotConverged,
+    /// The law gave no usable drive too many times in a row.
+    LawFault,
+}
+
+impl TripKind {
+    /// The stable wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TripKind::Envelope => "envelope",
+            TripKind::LimitPeak => "limit_peak",
+            TripKind::LimitRms => "limit_rms",
+            TripKind::DriveVpk => "drive_vpk",
+            TripKind::InputOverload => "input_overload",
+            TripKind::ResponseLost => "response_lost",
+            TripKind::Alignment => "alignment",
+            TripKind::Divergence => "divergence",
+            TripKind::NotConverged => "not_converged",
+            TripKind::LawFault => "law_fault",
+        }
+    }
+}
+
+/// A trip, naming the channel at fault where one is.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trip {
+    pub kind: TripKind,
+    /// The channel's id in the station's table; `None` for a trip of the
+    /// whole run (divergence, not converged, law fault).
+    pub channel: Option<String>,
+    /// The value that tripped and its bound, in the channel's units.
+    pub value: f64,
+    pub bound: f64,
+    /// The record frame it tripped at, when found during a play.
+    pub at_frame: Option<usize>,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    Completed,
+    OperatorStop,
+    OperatorAbort,
+    SafeStop,
+    Aborted,
+    NotConverged,
+    LawFault,
+    Fault,
+}
+
+/// Why the engine refused.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EngineError {
+    /// The function is not built in this version.
+    NotBuilt(&'static str),
+    /// The law's setup was refused.
+    Setup(SetupError),
+    /// The law does not accept the run.
+    Law(LawError),
+}
+
+impl EngineError {
+    /// The stable name: `not_built`, or the broken rule's name.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            EngineError::NotBuilt(_) => "not_built",
+            EngineError::Setup(e) => e.rule.as_str(),
+            EngineError::Law(e) => e.rule.as_str(),
+        }
+    }
+}
+
+impl fmt::Display for EngineError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            EngineError::NotBuilt(what) => write!(
+                f,
+                "the MIMO TWR engine's {what} is not built in this version of the controller"
+            ),
+            EngineError::Setup(e) => write!(f, "the setup was refused: {e}"),
+            EngineError::Law(e) => write!(f, "the law does not accept the run: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+impl From<SetupError> for EngineError {
+    fn from(e: SetupError) -> Self {
+        EngineError::Setup(e)
+    }
+}
+
+impl From<LawError> for EngineError {
+    fn from(e: LawError) -> Self {
+        EngineError::Law(e)
+    }
+}
+
+/// A MIMO TWR run.
+pub struct MimoTwrEngine {
+    _private: (),
+}
+
+impl MimoTwrEngine {
+    /// A run of `config` over the stored `reference` under the law `law`
+    /// builds.
+    pub fn new(
+        _config: MimoTwrConfig,
+        _reference: Arc<ReferenceSet>,
+        _law: Arc<dyn MimoTwrLawFactory>,
+    ) -> Result<Self, EngineError> {
+        Err(EngineError::NotBuilt("run"))
+    }
+
+    /// The run's state and phase.
+    pub fn state(&self) -> (RunState, Phase) {
+        (RunState::Unconfigured, Phase::Idle)
+    }
+
+    /// Identify the structure on the grid, then form the prediction.
+    pub fn identify(&mut self) -> Result<&Prediction, EngineError> {
+        Err(EngineError::NotBuilt("identification"))
+    }
+
+    /// Answer a prediction hold: one answer per held control.
+    pub fn resolve_hold(&mut self, _answers: &[HoldAnswer]) -> Result<&Prediction, EngineError> {
+        Err(EngineError::NotBuilt("prediction hold"))
+    }
+
+    /// Play the next play and judge it.
+    pub fn play(&mut self) -> Result<&PlayReport, EngineError> {
+        Err(EngineError::NotBuilt("play"))
+    }
+
+    /// The reports of every play so far.
+    pub fn reports(&self) -> &[PlayReport] {
+        &[]
+    }
+}

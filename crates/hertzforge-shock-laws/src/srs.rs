@@ -138,7 +138,8 @@ pub fn resolve_srs(
             | LawWorld::Sine
             | LawWorld::Twr
             | LawWorld::ShockMimo
-            | LawWorld::SineMimo => Err(ChoiceError::WrongTestType {
+            | LawWorld::SineMimo
+            | LawWorld::TwrMimo => Err(ChoiceError::WrongTestType {
                 id: choice.id.clone(),
                 law_is_for: entry.world.test_type(),
             }),
