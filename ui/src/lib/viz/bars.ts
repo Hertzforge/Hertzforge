@@ -55,3 +55,16 @@ export function barText(view: BarsView, row: number, decimals = 2): string {
 	const note = view.notes?.[row];
 	return [`${view.labels[row]}: ${said}`, state ? `${state} its limit` : null, note].filter(Boolean).join(', ');
 }
+
+/**
+ * What the bars say in a line: how many of the rows that were judged are outside their limits.
+ * A row with no number and no state was not judged (a channel that could not be scored), and is
+ * counted as that, never as within limits.
+ */
+export function barsSummary(view: BarsView): string {
+	const judged = view.values.filter((value, row) => value !== null || view.states[row] !== null).length;
+	const out = view.states.filter((state) => state !== null).length;
+	const left = view.labels.length - judged;
+	const said = out === 0 ? `All ${judged} within limits` : `${out} of ${judged} outside limits`;
+	return left ? `${said}, ${left} not judged` : said;
+}

@@ -152,7 +152,7 @@
 				<div class="svviews" class:several={readViews.length > 1} class:lone={lonePlot(readViews)} style:--beside={Math.max(readViews.length - 1, 1)}>
 					{#each readViews as v, i (i)}
 						<div class="view {v.view}">
-							<ViewRenderer view={v} layout="strip" showTitle={v.view === 'spectrum' || v.view === 'table'} minHeight={240} scope="reading" onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag) void a.spanOnReading(drag, x0, x1); } : undefined}
+							<ViewRenderer view={v} layout="strip" showTitle={v.view === 'spectrum' || v.view === 'table'} minHeight={v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag) void a.spanOnReading(drag, x0, x1); } : undefined}
 								onspanmove={v.view === 'spectrum' && v.regions?.some((r) => r.drag?.live) ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag && a.reading) a.spanMovingOnReading(a.reading.views.indexOf(v), drag, x0, x1); } : undefined} onpick={v.view === 'shape3d' && v.pick ? (patch) => a.pickInReading(v.pick!, patch) : undefined} onhandle={(h, decibels) => a.pickInReading(h, { decibels })} ongizmo={(act, patch) => a.pickInReading(act, patch)}
 								onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editReadingCell(v.edit!, row, column, value) : undefined}
 								onnested={(edit, row, column, value) => a.editReadingCell(edit, row, column, value)}
@@ -596,6 +596,28 @@
 		.svviews.several:not(.panes) .view.shape3d {
 			grid-row: 1 / span var(--beside, 2);
 			min-height: 520px;
+		}
+
+		/* a plot the 3-D view was read from, with tables after it (the singular values under the sensors they placed): under the 3-D view at its width, where there is room to read it and drag on it, the tables down the right. In the narrow column it was a third legend */
+		.svviews.several:not(.panes) .view.shape3d:has(+ .view.spectrum + .view) {
+			grid-row: 1;
+			/* a set height: left to its content, the canvas keeps whatever height it was last drawn at */
+			height: 540px;
+		}
+
+		.svviews.several:not(.panes) .view.shape3d + .view.spectrum:has(+ .view) {
+			grid-column: 1;
+			grid-row: 2;
+		}
+
+		/* the table after the plot runs down the right beside both, so its length does not stretch the 3-D view and push the plot off the screen; what follows it takes the whole width under them */
+		.svviews.several:not(.panes) .view.shape3d + .view.spectrum + .view {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+		}
+
+		.svviews.several:not(.panes) .view.shape3d + .view.spectrum + .view ~ .view {
+			grid-column: 1 / -1;
 		}
 
 		/* the panes share the frame's height instead of growing past it: the 3-D pane down the left, the rest in rows beside it; without one, the rows share the height */
