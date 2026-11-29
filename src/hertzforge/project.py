@@ -2307,7 +2307,7 @@ class Project(dict):
             One or more time histories holding the same channels.
         band : tuple of (float, float), optional
             The band the rigid motion is read in, Hz. When omitted, the
-            lowest run of third-octave bands in which six motions stand
+            lowest run of bands of four spectral lines in which six motions stand
             clear of the seventh, or failing that three, or failing that
             the lowest the data moves in.
         records : mapping, optional

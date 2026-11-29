@@ -55,9 +55,12 @@ the fit leaves unexplained (green when all of it is explained, amber at 2.5 %, r
 beyond), with an arrow along each channel: X red, Y green and Z blue. A gray line runs through each sensor that has
 one axis.
 
-The plot under it shows the eight strongest motions in each third-octave band, as amplitude
-densities relative to the strongest. Where the structure moves as a rigid body, six of them stand
-above the other two. The band that was read is marked on the plot.
+The plot under it shows the eight largest singular values of the channels' spectra against
+frequency, each over a band of four spectral lines, relative to the largest. It is the mode
+indicator function of the response data. Where the structure moves as a rigid body, six of them
+stand above the other two, and the first elastic mode shows where they rise together. The band
+that was read is marked on the plot. Drag an edge of it, or the whole of it, to read another band:
+Band from and Band to take the new edges and the preview is drawn again.
 
 The table lists each sensor: its node, the axes it measures, its position, the percentage of its
 motion that is not explained, and a note where it has one axis or its DOFs look wrong. The reading beside it gives the band, the number of lines in it,
@@ -74,9 +77,9 @@ mirror image.
 
 ### The band
 
-When no band is set, it is the lowest run of third-octave bands in which the sixth strongest
-motion is at least five times the seventh. The run has to start within one octave of the lowest
-band in which anything stands clear of the noise. A band higher up in which six motions happen to
+When no band is set, it is chosen on those singular values: the lowest run of bands of four lines
+in which the sixth is at least five times the seventh. The run has to start within three bands of
+the lowest one in which anything stands clear of the noise. A band higher up in which six motions happen to
 stand clear among the elastic modes is not taken.
 
 Type the band's ends to set it, and press **Preview** to draw the result again. A band that is given
@@ -119,9 +122,10 @@ What the positions rest on is read from the three weaker motions themselves. A s
 shows only in the body's rotation, and in a test that mostly translates the structure the rotation
 is in those three. Where the layout fitted gives at least 98 % of them back as rigid motion, they
 are the body turning, and the positions rest on them. In a synthetic case of three table tests on
-a layout 0.6 m across, with rocking of its own at 0.6 % of the translation, the sixth motion stood
-4.5 times above the seventh, the weaker motions were 99.9 % rigid, and the sensors of two and
-three axes were placed to 5 mm at the median.
+a layout 0.6 m across, with rocking of its own at 0.3 % of the translation, the sixth motion stood
+3.3 times above the seventh, the weaker motions were more than 99.9 % rigid, and the sensors of two
+and three axes were placed to 10 mm at the median. The six motions are read in the lowest bands the
+data moves in, where the bending is least.
 
 Where the weaker motions are less than that, they are mostly what the structure does besides:
 bending in the band, or noise. A layout fitted to that is a guess. The reading says the positions
@@ -150,10 +154,11 @@ sensor's arrows at its node. With no such geometry the sensors are placed on the
 motions as above, their directions the same ones. One such test is one motion, and two tests are
 two; both are placed as a guess.
 
-The band is the lowest run of third-octave bands in which the third strongest motion is at least
+The band is the lowest run of bands of four lines in which the third strongest motion is at least
 five times the fourth. Tests with one drive each hold three motions at every frequency, the bending
 they drive included, so counting motions does not end the band below the first elastic mode. The
-band ends at the first third octave whose three motions are no longer the three it started with.
+band ends at the first band of four lines whose three motions are no longer the three it started
+with.
 
 A channel that does not read at right angles to the other channels of its node is not an axis of
 that sensor, whatever its DOF says. Left in, it spoils the fit of every sensor, so a fit that leaves

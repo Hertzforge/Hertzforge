@@ -88,16 +88,25 @@ def test_the_preview_draws_the_sensors_and_changes_nothing(project, validate):
     assert said['Not created'] == ('Apply adds the geometry', 'info')
 
 
-def test_the_motions_are_stepped_across_their_bands_with_the_band_marked(project):
+def test_the_singular_values_are_stepped_across_their_bands_with_the_band_to_drag(project):
     _scene, motions, _table, _reading = run(project)
     assert motions['x']['scale'] == 'log' and motions['y']['unit'] is None
-    assert [line['name'] for line in motions['series']] == [f'Motion {k}' for k in range(1, 9)]
+    assert motions['title'] == 'Singular values of Run'
+    assert motions['y']['label'] == 'Singular value, of the largest'
+    assert [line['name'] for line in motions['series']] == [f'Singular value {k}'
+                                                            for k in range(1, 9)]
     for line in motions['series']:
         assert line['shape'] == 'steps' and len(line['edges']) == len(line['y']) + 1
         assert (line['y'] > 0).all() and line['y'].max() <= 1.0
     assert max(line['y'].max() for line in motions['series']) == 1.0
     (band,) = motions['regions']
-    assert band['kind'] == 'span' and band['label'] == 'Band, chosen' and 'drag' not in band
+    assert band['kind'] == 'span' and band['label'] == 'Band, chosen'
+    # dragged on the plot, the band is the form's own Band from and Band to, previewed again
+    assert band['drag'] == {'op': 'project.geometry_from_motion', 'params': {}, 'low': 'low',
+                            'high': 'high'}
+    # each band is four lines of the spectra, 1 Hz apart here
+    edges = motions['series'][0]['edges']
+    assert edges[0] == 1.5 and np.allclose(np.diff(edges), 4.0)
     # typed, the band is the one set, and is said as set
     _scene, again, _table, reading = run(project, low=20.0, high=60.0)
     (band,) = again['regions']
@@ -229,7 +238,7 @@ def test_a_band_that_does_not_hold_six_places_the_sensors_and_says_it_is_a_guess
     views = run(project, low=250.0, high=350.0)
     wire_views(views, validate)
     _scene, motions, _table, reading = views
-    assert motions['view'] == 'spectrum' and motions['title'] == 'Motions of Run'
+    assert motions['view'] == 'spectrum' and motions['title'] == 'Singular values of Run'
     assert [line['role'] for line in motions['series']] == ['measured'] * 6 + ['other'] * 2
     (band,) = motions['regions']
     assert (band['x0'], band['x1'], band['label']) == (250.0, 350.0, 'Band')
@@ -301,7 +310,6 @@ def test_it_is_under_averaging_and_reads_the_frames_set_there(project, measured)
     are, so Infer Geometry is listed under Averaging. With several histories picked,
     Averaging is not offered, since it sets one history's frames, and Infer Geometry
     stands on its own."""
-    from hertzforge.core.motion_geometry import BAND_STEP
     from hertzforge.service.ops_settings import OPERATIONS as SETTINGS
 
     rows = _offered(project, ['Run'])
@@ -314,9 +322,10 @@ def test_it_is_under_averaging_and_reads_the_frames_set_there(project, measured)
             {'source': 'Run', 'frame_length': length, 'frames': 20},
             objects={name: projects.kind_of(obj) for name, obj in project.items()},
             verbs={name: projects.verbs_of(project, name) for name in project}))
-        # the lowest band holds two lines of the frames set
-        lowest = project.motion_sensors('Run').motion.bands[0]
-        assert lowest == pytest.approx(2.0 * rate / length / (BAND_STEP - 1.0))
+        # the bands are four lines of the frames set, from the second line up
+        bands = project.motion_sensors('Run').motion.bands
+        assert bands[0] == pytest.approx(1.5 * rate / length)
+        assert np.diff(bands) == pytest.approx(4.0 * rate / length)
     project.add('Second', TimeHistory(measured.abscissa, measured.ordinate,
                                       response_dof=list(measured.response_dof),
                                       ordinate_dim='acceleration', ordinate_unit='m/s**2'))
