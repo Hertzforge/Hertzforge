@@ -24,7 +24,7 @@
 //! by the same interpolator), added to `y_i` before the output's delay. A delay on every
 //! path into one output, or out of one drive, does not change how the paths compare with
 //! each other; a delayed path does, which is what a wave reaching one point late through
-//! another part of the structure is. A plant with none steps exactly as before they
+//! another part of the structure is. A structure with none steps exactly as before they
 //! existed. A mode's
 //! acceleration response is `s^2 / (s^2 + 2 zeta w s + w^2)` (the
 //! [`crate::ModeResponse::Acceleration`] shape); the `residual` is the structure's mass
@@ -772,7 +772,7 @@ impl JointedPlant {
         for (k, p) in self.delayed_paths.iter().enumerate() {
             if p.output >= self.n_inputs || p.drive >= self.n_drives {
                 return Err(format!(
-                    "delayed path {k} runs from drive {} to output {}; the plant is {} x {}",
+                    "delayed path {k} runs from drive {} to output {}; the structure is {} x {}",
                     p.drive, p.output, self.n_inputs, self.n_drives
                 ));
             }
