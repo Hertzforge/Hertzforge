@@ -245,6 +245,25 @@ A one-axis sensor whose node is in that geometry is slid along its axis to the p
 node. When no node is known, type the span between the two sensors the reading names to give the
 size. Select the geometry with the time histories in the tree, or choose it in the form.
 
+## Sliding a sensor of one axis
+
+A sensor with one axis reads the same wherever it sits along that axis, so the data gives the line
+it is on and never its place on the line. The 3-D view draws that line through it. With its node
+in the known geometry it is put at the point of the line nearest that node.
+
+Otherwise, in the frame of a known geometry, click in the 3-D view where the sensor sits: on the
+surface of a model drawn behind the sensors, or beside it. The one-axis sensor whose line passes
+nearest the place slides along its axis to the point of the line nearest it. Its row in the table
+then says it was slid, the reading lists the sensors slid, and **Apply** makes the geometry with
+them there. Click again to move it again. Without a known geometry the sensors are in a frame of
+their own, where a place means nothing, and no click is taken.
+
+From a script, `slides` gives the distance along each sensor's axis:
+
+```python
+project.geometry_from_motion('Run 1', known='Some Nodes', slides={90: 0.05, 100: -0.02})
+```
+
 ## A model behind the sensors
 
 When there is a model of the structure, choose it as **Model drawn behind the sensors** and the

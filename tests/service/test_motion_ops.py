@@ -63,7 +63,11 @@ def test_the_preview_draws_the_sensors_and_changes_nothing(project, validate):
     assert list(project) == ['Run', 'Some Nodes'] and project.journal == journal
     assert [param.name for param in OP.params] == ['source', 'low', 'high', 'known', 'span',
                                                    'mirror', 'model', 'records', 'more',
-                                                   'more_records', 'keep']
+                                                   'more_records', 'slides', 'x', 'y', 'z',
+                                                   'seen', 'keep']
+    # what a click in the 3-D view sets is kept with the form and not asked on it
+    assert [param.name for param in OP.params if param.in_view] == ['slides', 'x', 'y', 'z',
+                                                                    'seen']
     assert OP.commits == 'keep' and OP.opens_previewed
     # a point a sensor, an arrow a channel, and a line through each one-axis sensor
     assert scene['unit'] == 'undefined' and scene['nodes'].shape == (11, 3)
@@ -550,3 +554,61 @@ def test_a_model_is_drawn_behind_table_tests_only_with_the_geometry_that_holds_t
     # Apply makes the sensors' geometry, and nothing of the model is in it
     *_views, reading = run(table_project, known='Layout', model='Model', keep=True, **TABLE)
     assert list(table_project['Table X Sensors'].node_id) == list(SOME)
+
+
+# ---- a sensor of one axis slid to where it is clicked --------------------------------------
+
+
+def test_a_click_slides_the_nearest_one_axis_sensor_and_the_form_keeps_how_far(
+        project, layout, validate):
+    """In a known geometry's frame the 3-D view takes a click: the one-axis sensor whose line
+    passes nearest the place slides along its axis to it. What comes back holds how far, so
+    the form keeps it, and the form run again does not act on the click twice."""
+    views = run(project, known='Some Nodes')
+    wire_views(views, validate)
+    pick = views[0]['pick']
+    assert pick['op'] == OP.id and pick['target'] == 'point' and 'in_display' not in pick
+    assert pick['hint'] == ('Click where a one-axis sensor sits: the nearest slides along its '
+                            'axis to there')
+    assert pick['params']['keep'] is False and pick['params']['seen'] == 'none'
+    assert pick['params']['slides'] == '' and 'span' not in pick['params']
+    before = next(row for row in views[2]['rows'] if row[0] == '90')
+    assert before[-1] == 'anywhere along its Z'
+    x, y, z = (float(value) for value in layout.position[90])
+    journal = list(project.journal)
+    clicked = run(project, **{**pick['params'], 'x': x, 'y': y, 'z': z})
+    wire_views(clicked, validate)
+    assert project.journal == journal, 'a click previews'
+    after = next(row for row in clicked[2]['rows'] if row[0] == '90')
+    assert after[-1] == 'slid along its Z to where it was put'
+    assert np.linalg.norm(np.array(after[2:5], dtype=float) - layout.position[90]) < 2e-3
+    assert np.linalg.norm(np.array(before[2:5], dtype=float) - layout.position[90]) > 0.02
+    kept = clicked[0]['pick']['params']
+    assert kept['slides'].startswith('90: ') and kept['seen'] != 'none'
+    assert _rows(clicked[-1])['One-axis sensors'][0].endswith('Slid: 90')
+    # the form holds those params now: run again, the click is not acted on again
+    again = run(project, **{**kept, 'x': x, 'y': y, 'z': z})
+    assert again[0]['pick']['params']['slides'] == kept['slides']
+    assert next(row for row in again[2]['rows'] if row[0] == '90') == after
+    # and Apply makes the geometry with the sensor where it was slid to
+    made = run(project, **{**kept, 'x': x, 'y': y, 'z': z, 'keep': True})
+    assert _rows(made[-1])['Created'] == ('Run Sensors', 'pass')
+    geometry = project['Run Sensors']
+    where = dict(zip(geometry.node_id.tolist(), geometry.node_xyz, strict=True))
+    assert np.linalg.norm(where[90] - layout.position[90]) < 2e-3
+
+
+def test_a_place_already_seen_is_not_a_click_and_a_frame_of_its_own_takes_none(project, layout):
+    """The form's values hold the last place clicked: sent again with other settings they
+    slide nothing. With no geometry to set the frame, a place means nothing and no click is
+    taken."""
+    x, y, z = (float(value) for value in layout.position[90])
+    seen = f'{x:.9g}, {y:.9g}, {z:.9g}'
+    views = run(project, known='Some Nodes', x=x, y=y, z=z, seen=seen)
+    assert next(row for row in views[2]['rows'] if row[0] == '90')[-1] == 'anywhere along its Z'
+    assert views[0]['pick']['params']['slides'] == ''
+    assert 'pick' not in run(project)[0]
+    with pytest.raises(ProtocolError, match="'90 0.05' is not a node and how far it is slid"):
+        run(project, known='Some Nodes', slides='90 0.05')
+    typed = run(project, known='Some Nodes', slides='90: 0.05')
+    assert _rows(typed[-1])['One-axis sensors'][0].endswith('Slid: 90')

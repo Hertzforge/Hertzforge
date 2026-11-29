@@ -277,6 +277,9 @@ class Recovered:
     #: and whether the positions rest on them or are not to be relied on
     weak_rigid: float | None = None
     relied: bool = True
+    #: how far each one-axis sensor was slid along its axis from where the fit put it
+    #: (`slide`), by node, in the positions' unit
+    slid: Mapping[int, float] = field(default_factory=dict)
 
     def sensor(self, node: int) -> Sensor:
         """The sensor at `node`."""
@@ -1269,6 +1272,70 @@ def _slid(recovered: Recovered, toward: Mapping[int, np.ndarray] | np.ndarray) -
             one = replace(one, position=one.position + ((target - one.position) @ along) * along)
         sensors.append(one)
     return replace(recovered, sensors=tuple(sensors))
+
+
+def slide(recovered: Recovered, along: Mapping[int, float]) -> Recovered:
+    """One-axis sensors moved along their own axes.
+
+    Where a sensor of one axis sits along that axis is the one thing the
+    motion never gives: sliding it changes nothing it reads. `along` is
+    {node: distance}, in the positions' unit, along the direction the
+    sensor's channel reads, from where the sensor stands; the distances
+    add to any it was slid before (`Recovered.slid`).
+
+    Raises
+    ------
+    ValueError
+        If a node is not a sensor here, has more than one axis, whose
+        place the data gives, or has no position, or a distance is not a
+        finite number.
+    """
+    moved = {int(node): float(distance) for node, distance in along.items()}
+    known = {one.node: one for one in recovered.sensors}
+    for node, distance in moved.items():
+        one = known.get(node)
+        if one is None:
+            raise ValueError(f'node {node} is not one of the sensors')
+        if not one.slides:
+            raise ValueError(f'sensor {node} has {len(one.axes)} axes, and the data gives its '
+                             'place: only a sensor of one axis is slid along it')
+        if not one.placed:
+            raise ValueError(f'sensor {node} has no position to slide from')
+        if not np.isfinite(distance):
+            raise ValueError(f'the distance sensor {node} is slid by is not a number')
+    sensors = tuple(replace(one, position=one.position + moved[one.node]
+                            * one.reads_along(one.axes[0]))
+                    if one.node in moved else one for one in recovered.sensors)
+    slid = {**recovered.slid}
+    for node, distance in moved.items():
+        slid[node] = slid.get(node, 0.0) + distance
+    return replace(recovered, sensors=sensors, slid=slid)
+
+
+def nearest_slide(recovered: Recovered, point: Sequence[float]) -> tuple[int, float]:
+    """The one-axis sensor whose line passes nearest `point`, and how far
+    along its axis it is from there to the place on the line nearest the
+    point: what `slide` takes to put the sensor where it was pointed at.
+
+    Raises
+    ------
+    ValueError
+        If no sensor of one axis has a position.
+    """
+    where = np.asarray(point, dtype=float)
+    best: tuple[float, int, float] | None = None
+    for one in recovered.sensors:
+        if not (one.slides and one.placed):
+            continue
+        axis = one.reads_along(one.axes[0])
+        away = where - one.position
+        along = float(away @ axis)
+        off = float(np.linalg.norm(away - along * axis))
+        if best is None or off < best[0]:
+            best = (off, one.node, along)
+    if best is None:
+        raise ValueError('no sensor of one axis has a position to slide along its axis')
+    return best[1], best[2]
 
 
 def _span(sensors: Sequence[Sensor]) -> tuple[float, tuple[int, int] | None]:

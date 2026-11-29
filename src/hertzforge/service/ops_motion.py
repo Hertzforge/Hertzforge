@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 
-from hertzforge.core.motion_geometry import AGREES, CLEAR, POOR_MISFIT, NotClear
+from hertzforge.core.motion_geometry import AGREES, CLEAR, POOR_MISFIT, NotClear, nearest_slide
 from hertzforge.drawing.viz.geometry import dof_arrow_solids
 
 from . import views as v
@@ -30,6 +30,18 @@ MIRROR = Param('mirror', 'The other mirror image', 'boolean', default=False)
 MODEL = Param('model', 'Model drawn behind the sensors', 'enum', default='',
               options_from='objects:geometry')
 KEEP = Param('keep', 'Create the geometry', 'boolean', default=False)
+#: how far each one-axis sensor is slid along its axis, in meters, as '90: 0.05, 100: -0.02':
+#: set by clicking in the 3-D view where the sensor sits, and kept with the form
+SLIDES = Param('slides', 'One-axis sensors slid along their axes', 'string', default='',
+               in_view=True)
+#: the place last clicked in the 3-D view, in meters, and the one already acted on: a click
+#: is a place that is not the one seen, so the form run again does not act on it twice
+X = Param('x', 'Clicked X', 'number', default=0.0, in_view=True)
+Y = Param('y', 'Clicked Y', 'number', default=0.0, in_view=True)
+Z = Param('z', 'Clicked Z', 'number', default=0.0, in_view=True)
+SEEN = Param('seen', 'Place acted on', 'string', default='', in_view=True)
+#: what `seen` holds before any place was clicked
+NOT_YET = 'none'
 
 #: a one-axis sensor's line, which it may sit anywhere along (sRGB)
 SLIDE = (139, 148, 158)
@@ -48,7 +60,27 @@ def _settings(params: dict[str, Any], project: Any) -> dict[str, Any]:
     low, high = params['low'], params['high']
     return {'band': (low, high) if low or high else None, 'records': picks or None,
             'known': params['known'] or None, 'span': params['span'] or None,
-            'mirror': params['mirror']}
+            'mirror': params['mirror'], 'slides': _slides(params['slides']) or None}
+
+
+def _slides(text: str) -> dict[int, float]:
+    """{node: distance} from '90: 0.05, 100: -0.02', refused where a piece is not a node
+    and a number."""
+    out: dict[int, float] = {}
+    for piece in filter(None, (part.strip() for part in text.split(','))):
+        node, colon, distance = piece.partition(':')
+        try:
+            if not colon:
+                raise ValueError(piece)
+            out[int(node)] = float(distance)
+        except ValueError:
+            raise refused(f'{piece!r} is not a node and how far it is slid, as 90: 0.05') from None
+    return out
+
+
+def _clicked(params: dict[str, Any]) -> str:
+    """The place the params hold as clicked, as `seen` keeps it."""
+    return f"{params['x']:.9g}, {params['y']:.9g}, {params['z']:.9g}"
 
 
 def _behind(project: Any, name: str, recovered: Any, known: str | None) -> Any:
@@ -238,8 +270,9 @@ def _table(title: str, recovered: Any) -> dict:
     rows = []
     for one in recovered.sensors:
         axes = ' '.join('XYZ'[axis] for axis in one.axes)
-        note = '; '.join(filter(None, [f'anywhere along its {axes}' if one.slides else '',
-                                       one.note]))
+        note = '; '.join(filter(None, [
+            '' if not one.slides else f'slid along its {axes} to where it was put'
+            if one.node in recovered.slid else f'anywhere along its {axes}', one.note]))
         rows.append([str(one.node), axes, *(f'{value:.6g}' for value in one.position),
                      f'{100 * one.misfit:.2f}', note])
     return v.table(title, ['Node', 'Axes', f'X{unit}', f'Y{unit}', f'Z{unit}', 'Misfit [%]',
@@ -289,8 +322,13 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
                       else f'settled by {settings["known"]}', None,
                       'warn' if recovered.image_open else 'pass'))
     if any(one.slides for one in recovered.sensors):
+        slid = [str(one.node) for one in recovered.sensors if one.node in recovered.slid]
         rows.append(v.row('One-axis sensors', 'each is somewhere on the line drawn through it; '
-                          'its node in the known geometry places it', None, 'info'))
+                          'its node in the known geometry places it'
+                          + ('. Click in the 3-D view where one sits, on the model or beside '
+                             'it, and the nearest slides along its axis to there'
+                             if recovered.framed else '')
+                          + (f'. Slid: {", ".join(slid)}' if slid else ''), None, 'info'))
     return rows + v.notes(recovered.notes, 'warn')
 
 
@@ -311,6 +349,20 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     names = [name, *more_histories(params)]
     settings = _settings(params, project)
     title = ', '.join(names)
+    # a place clicked in the 3-D view that was not acted on yet: the one-axis sensor whose
+    # line passes nearest it slides along its axis to there, and the form keeps how far
+    clicked = _clicked(params)
+    if params['seen'] and clicked != params['seen']:
+        try:
+            node, along = nearest_slide(project.motion_sensors(*names, **settings),
+                                        (params['x'], params['y'], params['z']))
+        except (TypeError, ValueError) as error:
+            raise refused(str(error)) from None
+        slides = dict(settings['slides'] or {})
+        slides[node] = slides.get(node, 0.0) + along
+        settings['slides'] = slides
+        params = {**params, 'seen': clicked,
+                  'slides': ', '.join(f'{n}: {d:.9g}' for n, d in slides.items())}
     try:
         recovered = project.motion_sensors(*names, **settings)
     except NotClear as error:
@@ -344,7 +396,18 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
         scene = f'Sensors of {title} as they are turned, at their nodes in {settings["known"]}'
     else:
         scene = f'Sensors of {title} as they are turned, set out on a grid'
-    return [_scene(scene, recovered, model),
+    drawn = _scene(scene, recovered, model)
+    if recovered.framed and any(one.slides and one.placed for one in recovered.sensors):
+        # only in a known geometry's frame, where a place means something and a model can be
+        # drawn to click on; the params are the form's own, none of them a length
+        held = {key: params[key] for key in ('source', 'more', 'records', 'more_records', 'low',
+                                             'high', 'known', 'model', 'mirror', 'slides')}
+        drawn['pick'] = v.picking(
+            'project.geometry_from_motion',
+            {**held, 'keep': False, 'seen': params['seen'] or NOT_YET}, 'point',
+            'Click where a one-axis sensor sits: the nearest slides along its axis to there',
+            ids=[int(node) for node in drawn['node_ids']])
+    return [drawn,
             _motions(f'Singular values of {title}', recovered.motion.bands, recovered.motion.values,
                      # placed on six all the same, whichever way the band was read
                      6 if recovered.unclear else recovered.motion.count, recovered.motion.band,
@@ -376,10 +439,12 @@ summary='Where the sensors are and how they are turned, read from the data alone
                 'adds a geometry with a node and a coordinate system for each sensor. Tests on '
                 'a table that only translates hold three motions: with a geometry that holds '
                 'the nodes, the sensors are then turned and set at its positions, and it '
-                'shows which channels do not read the way it has them. A model in the '
+                'shows which channels do not read the way it has them. A sensor of one axis may '
+                'sit anywhere along that axis: in a known geometry\'s frame, click in the 3-D '
+                'view where it sits and it slides along its axis to there. A model in the '
                 'coordinates of that geometry can be drawn behind the sensors.',
         params=(_source('geometry_from_motion', 'Time history'), LOW, HIGH, KNOWN, SPAN, MIRROR,
-                MODEL, RECORDS, MORE, MORE_RECORDS, KEEP),
+                MODEL, RECORDS, MORE, MORE_RECORDS, SLIDES, X, Y, Z, SEEN, KEEP),
         outputs=('shape3d', 'spectrum', 'table', 'reading'),
         run=geometry_from_motion, edits_when=_kept, commits='keep', opens_previewed=True),
 )
