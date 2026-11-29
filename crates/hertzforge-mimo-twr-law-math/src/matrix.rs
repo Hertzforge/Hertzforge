@@ -99,12 +99,7 @@ impl RecordLaw for MatrixLaw {
         })
     }
 
-    fn iterate(
-        &self,
-        reference: &[f64],
-        response: &[f64],
-        drive: &[f64],
-    ) -> Result<Step, Refusal> {
+    fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
         let g = self.params.gain;
         iterate_with(
             &self.p,

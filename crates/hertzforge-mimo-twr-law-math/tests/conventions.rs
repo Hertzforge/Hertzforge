@@ -328,7 +328,10 @@ fn mimo_twr_gain_limit_under_90_degrees_converges_under_the_bound_only() {
         let a = gain_run(lambda, under, 250);
         let b = gain_run(lambda, over, 60);
         eprintln!("phase {deg} ratio {rho} bound {bound:.3}: gain {under} -> {a:.2e}, gain {over} -> {b:.2e}");
-        assert!(a < 1e-3, "gain {under} under the bound {bound} must converge: {a}");
+        assert!(
+            a < 1e-3,
+            "gain {under} under the bound {bound} must converge: {a}"
+        );
         assert!(b > 1.0, "gain {over} over the bound {bound} must not: {b}");
     }
 }
@@ -351,9 +354,7 @@ fn mimo_twr_mask_untrusted_control_and_out_of_band_lines_are_held() {
     let s = Structure::seeded(61, 2, 2, 2, 60.0, 250.0, 0.001);
     let mut model = s.model(fs / 64.0, 33);
     // Control 0 untrusted everywhere.
-    for k in 0..33 {
-        model.trusted[k] = false;
-    }
+    model.trusted[..33].fill(false);
     let band = (50.0, 300.0);
     let reference = reference_in_band(62, 2, nr, fs, (20.0, 400.0));
     let mut rng = Rng::new(63);
@@ -365,12 +366,14 @@ fn mimo_twr_mask_untrusted_control_and_out_of_band_lines_are_held() {
     }
     let laws: Vec<Box<dyn RecordLaw>> = vec![
         Box::new(MatrixLaw::new(&model, &ctx(fs, band, 2), MatrixParams::default()).unwrap()),
+        Box::new(GradientLaw::new(&model, &ctx(fs, band, 2), GradientParams::default()).unwrap()),
         Box::new(
-            GradientLaw::new(&model, &ctx(fs, band, 2), GradientParams::default()).unwrap(),
-        ),
-        Box::new(
-            PairedLaw::new(&model, &ctx(fs, band, 2), PairedParams::with_pairing(vec![0, 1]))
-                .unwrap(),
+            PairedLaw::new(
+                &model,
+                &ctx(fs, band, 2),
+                PairedParams::with_pairing(vec![0, 1]),
+            )
+            .unwrap(),
         ),
     ];
     let d_old = channels_rfft(&drive, 2, nr).unwrap();
@@ -449,7 +452,10 @@ fn mimo_twr_growth_clamp_per_line_and_on_the_peak() {
     for j in 0..2 {
         let p0 = peak(&d0[j * nr..(j + 1) * nr]);
         let p1 = peak(&st.drive[j * nr..(j + 1) * nr]);
-        assert!(p1 <= p0 * 10f64.powf(2.0 / 20.0) * (1.0 + 1e-9), "{p0} {p1}");
+        assert!(
+            p1 <= p0 * 10f64.powf(2.0 / 20.0) * (1.0 + 1e-9),
+            "{p0} {p1}"
+        );
         assert!(st.peak_scale[j] < 1.0);
     }
     // Shrinking is always allowed: an overshoot is corrected without a clamp.

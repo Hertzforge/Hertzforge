@@ -15,9 +15,7 @@
 //! is what it is there to show.
 
 use crate::clamp::GrowthLimits;
-use crate::law::{
-    check_gain, iterate_with, seed_with, Context, Prepared, RecordLaw, Shape, Step,
-};
+use crate::law::{check_gain, iterate_with, seed_with, Context, Prepared, RecordLaw, Shape, Step};
 use crate::model::Model;
 use crate::refusal::{in_range, Refusal};
 use crate::C64;
@@ -154,12 +152,7 @@ impl RecordLaw for PairedLaw {
         })
     }
 
-    fn iterate(
-        &self,
-        reference: &[f64],
-        response: &[f64],
-        drive: &[f64],
-    ) -> Result<Step, Refusal> {
+    fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
         let g = self.params.gain;
         iterate_with(
             &self.p,

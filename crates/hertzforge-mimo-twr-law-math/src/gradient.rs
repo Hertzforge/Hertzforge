@@ -75,10 +75,7 @@ impl GradientLaw {
         out: &mut [C64],
     ) -> Result<bool, Refusal> {
         let (n, m) = (self.p.n(), self.p.m());
-        let smax = singular_values(h, n, m, w)?
-            .first()
-            .copied()
-            .unwrap_or(0.0);
+        let smax = singular_values(h, n, m, w)?.first().copied().unwrap_or(0.0);
         if smax <= 0.0 {
             return Ok(false);
         }
@@ -112,12 +109,7 @@ impl RecordLaw for GradientLaw {
         })
     }
 
-    fn iterate(
-        &self,
-        reference: &[f64],
-        response: &[f64],
-        drive: &[f64],
-    ) -> Result<Step, Refusal> {
+    fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
         let g = self.params.gain;
         iterate_with(
             &self.p,

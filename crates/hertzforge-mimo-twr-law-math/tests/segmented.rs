@@ -190,12 +190,7 @@ fn one_call(b: &Bench, law: &dyn RecordLaw, plan: &SegmentPlan) -> (f64, f64, f6
 
 /// Reading 2: each control's error after `plays` plays, whole and
 /// segmented.
-fn loops(
-    b: &Bench,
-    law: &dyn RecordLaw,
-    plan: &SegmentPlan,
-    plays: usize,
-) -> (Vec<f64>, Vec<f64>) {
+fn loops(b: &Bench, law: &dyn RecordLaw, plan: &SegmentPlan, plays: usize) -> (Vec<f64>, Vec<f64>) {
     let mut dw = law.seed(&b.reference).unwrap().drive;
     let mut ds = seed_segmented(law, plan, &b.reference).unwrap().drive;
     for _ in 1..plays {

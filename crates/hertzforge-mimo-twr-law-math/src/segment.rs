@@ -112,10 +112,7 @@ impl SegmentPlan {
     pub fn split(&self, x: &[f64], channels: usize, s: usize) -> Result<Vec<f64>, Refusal> {
         self.check_records("records to split", x, channels)?;
         if s >= self.count() {
-            return Err(Refusal::Segment(format!(
-                "segment {s} of {}",
-                self.count()
-            )));
+            return Err(Refusal::Segment(format!("segment {s} of {}", self.count())));
         }
         let (n, l, a) = (self.record_len, self.segment_len, self.start(s));
         let mut out = Vec::with_capacity(channels * l);

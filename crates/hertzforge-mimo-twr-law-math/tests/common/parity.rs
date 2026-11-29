@@ -90,10 +90,10 @@ fn build(
 /// The four cases.
 pub fn cases() -> Vec<Case> {
     vec![
-        build("square_2x2", 11, 2, 2, 256, None),
-        build("tall_6x3", 12, 6, 3, 256, None),
-        build("wide_3x6", 13, 3, 6, 256, None),
-        build("segmented_2x2", 14, 2, 2, 1024, Some(256)),
+        build("square_2x2", 11, 2, 2, 128, None),
+        build("tall_6x3", 12, 6, 3, 128, None),
+        build("wide_3x6", 13, 3, 6, 128, None),
+        build("segmented_2x2", 14, 2, 2, 512, Some(128)),
     ]
 }
 

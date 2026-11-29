@@ -81,8 +81,7 @@ pub trait RecordLaw {
     fn seed(&self, reference: &[f64]) -> Result<Step, Refusal>;
     /// The next drive from the reference, the last play's response and the
     /// drive in force, all at full level.
-    fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64])
-        -> Result<Step, Refusal>;
+    fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal>;
 }
 
 /// The checked model, context and square roots of the weights.
@@ -166,7 +165,7 @@ impl Prepared {
 
 /// The record length of a flat buffer of `channels` channels.
 pub(crate) fn record_len(what: &'static str, x: &[f64], channels: usize) -> Result<usize, Refusal> {
-    if channels == 0 || x.len() % channels != 0 || !valid_len(x.len() / channels) {
+    if channels == 0 || !x.len().is_multiple_of(channels) || !valid_len(x.len() / channels) {
         return Err(Refusal::RecordLength { what, len: x.len() });
     }
     finite(what, x)?;

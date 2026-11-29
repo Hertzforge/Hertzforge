@@ -101,7 +101,12 @@ fn mimo_twr_refuses_parameters_by_name() {
 #[test]
 fn mimo_twr_refuses_weights_by_name() {
     let m = model(2, 2);
-    for w in [vec![1.0], vec![1.0, -1.0], vec![1.0, f64::NAN], vec![0.0, 0.0]] {
+    for w in [
+        vec![1.0],
+        vec![1.0, -1.0],
+        vec![1.0, f64::NAN],
+        vec![0.0, 0.0],
+    ] {
         let c = Context {
             weights: w.clone(),
             ..ctx(2)
@@ -121,8 +126,14 @@ fn mimo_twr_refuses_records_by_name() {
     assert_eq!(name(law.seed(&[0.0; 4])), "record_length");
     let d = vec![0.0; 2 * 256];
     assert_eq!(name(law.iterate(&r, &r, &d)), "accepted");
-    assert_eq!(name(law.iterate(&r, &vec![0.0; 2 * 128], &d)), "record_length");
-    assert_eq!(name(law.iterate(&r, &r, &vec![0.0; 2 * 128])), "record_length");
+    assert_eq!(
+        name(law.iterate(&r, &vec![0.0; 2 * 128], &d)),
+        "record_length"
+    );
+    assert_eq!(
+        name(law.iterate(&r, &r, &vec![0.0; 2 * 128])),
+        "record_length"
+    );
     assert_eq!(name(rfft(&[0.0; 3])), "record_length");
     assert_eq!(name(irfft(&[ZERO; 3], 8)), "record_length");
 }
@@ -176,7 +187,11 @@ fn mimo_twr_refuses_models_by_name() {
         m.response[k * 4] = ZERO;
     }
     assert_eq!(
-        name(PairedLaw::new(&m, &c, PairedParams::with_pairing(vec![0, 1]))),
+        name(PairedLaw::new(
+            &m,
+            &c,
+            PairedParams::with_pairing(vec![0, 1])
+        )),
         "model"
     );
 }
@@ -185,7 +200,12 @@ fn mimo_twr_refuses_models_by_name() {
 fn mimo_twr_refuses_bands_and_rates_by_name() {
     let m = model(2, 2);
     let d = MatrixParams::default();
-    for band in [(400.0, 20.0), (-1.0, 100.0), (20.0, 600.0), (f64::NAN, 100.0)] {
+    for band in [
+        (400.0, 20.0),
+        (-1.0, 100.0),
+        (20.0, 600.0),
+        (f64::NAN, 100.0),
+    ] {
         let c = Context {
             band_hz: band,
             ..ctx(2)
@@ -225,12 +245,20 @@ fn mimo_twr_paired_refuses_a_wide_setup_and_bad_pairings_by_name() {
     let tall = model(6, 3);
     let c = ctx(6);
     assert_eq!(
-        name(PairedLaw::new(&tall, &c, PairedParams::with_pairing(vec![0, 2, 4]))),
+        name(PairedLaw::new(
+            &tall,
+            &c,
+            PairedParams::with_pairing(vec![0, 2, 4])
+        )),
         "accepted"
     );
     for p in [vec![0, 2], vec![0, 2, 6], vec![0, 2, 2]] {
         assert_eq!(
-            name(PairedLaw::new(&tall, &c, PairedParams::with_pairing(p.clone()))),
+            name(PairedLaw::new(
+                &tall,
+                &c,
+                PairedParams::with_pairing(p.clone())
+            )),
             "pairing",
             "{p:?}"
         );
@@ -265,7 +293,10 @@ fn mimo_twr_refuses_segments_by_name() {
 fn mimo_twr_prediction_refuses_as_the_law_does() {
     let (m, c) = (model(2, 2), ctx(2));
     let r = vec![0.0; 2 * 256];
-    assert_eq!(name(predict(&m, &c, MatrixParams::default(), &r)), "accepted");
+    assert_eq!(
+        name(predict(&m, &c, MatrixParams::default(), &r)),
+        "accepted"
+    );
     assert_eq!(
         name(predict(&m, &c, MatrixParams::default(), &r[..300])),
         "record_length"

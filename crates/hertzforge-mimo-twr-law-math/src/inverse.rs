@@ -98,12 +98,7 @@ fn weighted(h: &[C64], n: usize, m: usize, sqrt_w: &[f64]) -> Vec<C64> {
 }
 
 /// The singular values of one weighted line, descending.
-pub fn singular_values(
-    h: &[C64],
-    n: usize,
-    m: usize,
-    sqrt_w: &[f64],
-) -> Result<Vec<f64>, Refusal> {
+pub fn singular_values(h: &[C64], n: usize, m: usize, sqrt_w: &[f64]) -> Result<Vec<f64>, Refusal> {
     let a = weighted(h, n, m, sqrt_w);
     let stack = MatrixStack::from_vec(1, n, m, a).map_err(|e| Refusal::Model(e.to_string()))?;
     Ok(svd(&stack).map_err(|e| Refusal::Model(e.to_string()))?.s)
