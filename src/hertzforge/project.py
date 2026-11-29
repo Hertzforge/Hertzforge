@@ -11673,8 +11673,6 @@ _VERB_APPLIES: tuple = (
     ('create_sensors', _has_measured_points),
     # sensors placed by the rigid motion they measured (Brandon, 2026-11-24)
     ('geometry_from_motion', _reads_rigid_motion),
-    # a geometry checked against the rigid motion its sensors measured
-    ('rigid_body_check', _reads_rigid_motion),
     # coincident nodes matter to connectivity, so a geometry of elements;
     # a sensor layout of bare nodes has none to tie
     ('merge_coincident_nodes', lambda p, o: (isinstance(o, Geometry)
