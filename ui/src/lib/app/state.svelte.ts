@@ -7,7 +7,7 @@
 import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
-import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
 import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
@@ -67,7 +67,7 @@ import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView,
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
 import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
-import { baseName, confirmFirst, desktopRunFiles, isProjectFile, printsInBrowser } from '$lib/project/files';
+import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { theme } from '$lib/theme/theme.svelte';
 import { readConfig, type ShellConfig } from './config';
@@ -1844,22 +1844,41 @@ export class ProjectState {
 	}
 
 	/**
-	 * Open or import each path, as a drop, a paste or File > Open gives them: the first project file
-	 * opens (replacing the project, after asking when that loses work), and everything else is
+	 * Open or import each path, as File > Open or the operating system gives them: the first project
+	 * file opens (replacing the project, after asking when that loses work), and everything else is
 	 * imported into it. Stops at the first refusal and says why.
 	 */
 	async openPaths(paths: string[]): Promise<void> {
-		const { opens, imports } = openingOrder(paths);
+		await this.openInOrder(openingOrder(paths));
+	}
+
+	/**
+	 * Open or import each path dropped on the window or pasted, as `openPaths` does, except that only
+	 * what `opensOnDrop` names opens: a data file is added to the project already open.
+	 */
+	async dropPaths(paths: string[]): Promise<void> {
+		const empty = this.empty;
+		await this.openInOrder(openingOrder(paths, (path) => opensOnDrop(path, empty)));
+	}
+
+	private async openInOrder({ opens, imports }: { opens: string | null; imports: string[] }): Promise<void> {
 		if (opens && !(await this.open(opens))) return;
 		await this.importPaths(imports);
 	}
 
+	/** Whether the project holds nothing yet: no file and no objects, so a file can open in its place. */
+	get empty(): boolean {
+		const s = this.summary;
+		return !s || (!s.file && s.objects.length === 0);
+	}
+
 	/**
-	 * Open or import each file a browser dropped, as `openPaths` takes paths: each is sent by its
+	 * Open or import each file a browser dropped, as `dropPaths` takes paths: each is sent by its
 	 * contents (`sendFile`) and the service reads its copy. Stops at the first refusal and says why.
 	 */
-	async openFiles(files: File[]): Promise<void> {
-		const opens = files.find((file) => isProjectFile(file.name)) ?? null;
+	async dropFiles(files: File[]): Promise<void> {
+		const empty = this.empty;
+		const opens = files.find((file) => opensOnDrop(file.name, empty)) ?? null;
 		if (opens) {
 			if (this.summary?.modified && !(await askToReplace(this.summary.title, opens.name))) return;
 			if (!(await this.received(opens, 'Opening', 'project.open'))) return;
@@ -1911,8 +1930,7 @@ export class ProjectState {
 	 * brought are selected in the tree. Resolves with their names; a refusal is passed on.
 	 */
 	async takeRun(path: string): Promise<string[]> {
-		const s = this.summary;
-		const fresh = !s || (!s.file && s.objects.length === 0);
+		const fresh = this.empty;
 		this.busy = `Opening ${baseName(path)}`;
 		this.progress = null;
 		this.error = null;
@@ -2148,7 +2166,7 @@ export class ProjectState {
 		// files copied elsewhere since: a copy here puts text on it and no file
 		const paths = await pastedFiles();
 		if (paths.length) {
-			await this.openPaths(paths);
+			await this.dropPaths(paths);
 			return true;
 		}
 		const ours = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));

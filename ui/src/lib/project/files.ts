@@ -37,9 +37,25 @@ export function isRunManifest(path: string): boolean {
  * order they came in: an import before it would go with the project it replaces, and a second project
  * file opened after it would replace the first.
  */
-export function openingOrder(paths: string[]): { opens: string | null; imports: string[] } {
-	const opens = paths.find(isProjectFile) ?? null;
+export function openingOrder(paths: string[], opensFile: (path: string) => boolean = isProjectFile): { opens: string | null; imports: string[] } {
+	const opens = paths.find(opensFile) ?? null;
 	return { opens, imports: paths.filter((path) => path !== opens) };
+}
+
+/** Project formats that are also how other programs write data (MATLAB and HDF5 files). */
+export const SHARED_SUFFIXES = ['.mat', '.h5', '.hdf5', '.escdf'];
+
+/**
+ * Whether a dropped or pasted file opens in place of the project rather than being imported into it.
+ * A Hertzforge project (`.hforge`, `.vdyn`) or a run's `run.json` opens, asking first when that
+ * loses work. A `.mat` or HDF5 file is as often another program's data as a saved project, so it is
+ * imported into a project that already holds something, as File > Import does, and opens only
+ * into an empty one.
+ */
+export function opensOnDrop(path: string, emptyProject: boolean): boolean {
+	if (!isProjectFile(path)) return false;
+	const lower = path.toLowerCase();
+	return emptyProject || !SHARED_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
 /** Whether the person will lose the unsaved changes in `title` to open `next`. */

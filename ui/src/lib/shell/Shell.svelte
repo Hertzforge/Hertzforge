@@ -31,11 +31,12 @@
 		app.start();
 		const stopMenu = listenForFileMenu((act) => void app.project.fileAct(act as 'new' | 'open' | 'import' | 'save' | 'save-as'));
 		const stopUpdates = listenForUpdateMenu();
-		// files dropped anywhere on the window open or import: by their paths in the desktop app,
-		// by their contents in a browser, which gives no path
+		// files dropped anywhere on the window are imported into the project, or open when
+		// `opensOnDrop` says so: by their paths in the desktop app, by their contents in a browser,
+		// which gives no path
 		const stopDrops = listenForDrops(
-			(paths) => void app.project.openPaths(paths),
-			(files) => void app.project.openFiles(files)
+			(paths) => void app.project.dropPaths(paths),
+			(files) => void app.project.dropFiles(files)
 		);
 		// files the app was asked to open (a double-clicked project, a run's run.json): opened
 		// once the analysis service has the project, as a drop opens them
