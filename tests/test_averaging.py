@@ -537,3 +537,32 @@ def test_the_window_parameter_survives_the_file(tmp_path):
         project.save(tmp_path / 'tukey.hforge'))
     assert back['Run'].averaging.window == 'tukey'
     assert back['Run'].averaging.window_parameter == 0.3
+
+
+def test_the_averaging_in_use_is_the_one_a_psd_is_computed_with():
+    """What the Averaging form opens on: a history's own averaging, else the
+    detector's frames for one capture, which Compute PSDs then stores, else
+    each capture whole. Asking stores nothing."""
+    from hertzforge import Project
+
+    project = Project()
+    project.add('One', noisy_tone(channels=2))
+    project.add('Held', noisy_tone(channels=2, seed=5))
+    two = noisy_tone(channels=2, seed=6)
+    project.add('Two', TimeHistory(abscissa=two.abscissa, ordinate=two.ordinate,
+                                   response_dof=['101X+', '101X+'],
+                                   ordinate_dim=['acceleration'] * 2))
+    held = Averaging(frame_length=512, overlap=0.5, window='hann', frames=20, start=0.5,
+                     start_set=True)
+    project['Held'].averaging = held
+    found = project.averaging_in_use('One')
+    assert found == project['One'].suggest_averaging() and found.frame_length != SAMPLES
+    assert project['One'].averaging is None, 'asking stores nothing'
+    psds = project.compute_psds('One')
+    assert project['One'].averaging == found, 'Compute PSDs stores the same frames'
+    assert project.averaging_in_use('Held') is held
+    assert project.averaging_in_use('Two') == Averaging.for_records(SAMPLES)
+    project.compute_psds('Two')
+    assert project['Two'].averaging is None, 'several captures are read whole'
+    with pytest.raises(TypeError, match='not a time history'):
+        project.averaging_in_use(psds)

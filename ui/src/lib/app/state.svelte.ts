@@ -578,10 +578,17 @@ class AnalyzeState {
 		}
 	}
 
-	/** The open form's row as the actions now give it: the fields it fills differently from before are filled. */
+	/**
+	 * The open form's row as the actions now give it: the fields it fills differently from before
+	 * are filled, so a value typed stays; and every field it fills when it reads another object,
+	 * so the Averaging form shows the frames of the history now picked and not a value typed for
+	 * the last one.
+	 */
 	private followRow(row: ActionRow): void {
 		const was = this.formRow?.id === row.id ? (this.formRow.fill ?? {}) : {};
-		const fill = Object.fromEntries(Object.entries(row.fill ?? {}).filter(([key, text]) => was[key] !== text));
+		const given = row.fill ?? {};
+		const moved = (this.op?.params ?? []).some((p) => p.options_from?.startsWith('objects:') && p.name in given && was[p.name] !== given[p.name]);
+		const fill = moved ? { ...given } : Object.fromEntries(Object.entries(given).filter(([key, text]) => was[key] !== text));
 		// a choice the row offers by name holds one of them: a record no longer picked gives way to the first that is
 		for (const [key, words] of Object.entries(row.labels ?? {})) {
 			const param = this.op?.params.find((p) => p.name === key);

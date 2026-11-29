@@ -279,6 +279,17 @@ def _renamed(value: Any, mapping: Mapping[str, str]) -> Any:
     return value
 
 
+def _detects_frames(history: Any) -> bool:
+    """Whether a history's frames are found by the detector before a spectrum
+    is read from it: one capture with no averaging set. Unset, it would be the
+    whole record as one frame under a rectangle, a periodogram with two
+    degrees of freedom at every line. Several captures are already their
+    averages, and a target is read whole."""
+    return (history.averaging is None
+            and not isinstance(history, TransientSpecification)
+            and max(history.records_per_channel.values(), default=0) <= 1)
+
+
 def _retarget_record(record: dict[str, Any], mapping: Mapping[str, str]) -> None:
     """Point a provenance record at renamed objects, in place."""
     if record.get('source') in mapping:
@@ -2249,10 +2260,7 @@ class Project(dict):
             raise ValueError(f'records are picked under {stray[0]}, which is not one of the '
                              'histories read')
         histories = [self[name] for name in names]
-        frames = [history.suggest_averaging()
-                  if history.averaging is None
-                  and max(history.records_per_channel.values(), default=0) <= 1 else None
-                  for history in histories]
+        frames = [self.averaging_in_use(name) for name in names]
         return names, histories, [picked.get(name) for name in names], frames
 
     def motion_sensors(self, *sources: Any, band: tuple[float, float] | None = None,
@@ -2627,17 +2635,10 @@ class Project(dict):
         """The history a density is computed from, its frames set first
         when it is one capture with none, by the detector `compute_frfs`
         and `compute_multiple_coherence` use, so a density does not depend
-        on which of them ran first. Unset, it would be the whole record as
-        one frame under a rectangle: a periodogram, two degrees of freedom
-        at every line. Several captures are already their averages, and a
-        target is read whole."""
-        from .core.data import TransientSpecification
-
+        on which of them ran first (`_detects_frames`)."""
         self._borrow_averaging(source)
         history = self[source]
-        if (history.averaging is None
-                and not isinstance(history, TransientSpecification)
-                and max(history.records_per_channel.values(), default=0) <= 1):
+        if _detects_frames(history):
             history.averaging = history.suggest_averaging()
         return history
 
@@ -2730,10 +2731,46 @@ class Project(dict):
         if source is None or source not in self:
             return
         recording = self[source]
-        if (recording.averaging is None
-                and max(recording.records_per_channel.values(), default=0) <= 1):
+        if _detects_frames(recording):
             recording.averaging = recording.suggest_averaging()
         self.follow_averaging(source)
+
+    def averaging_in_use(self, name: Any) -> Any:
+        """The averaging a time history's spectra are computed with as it
+        stands, without storing anything: its own when one is set, else, for
+        one capture, the frames the detector finds, as Compute PSDs would
+        store them (`suggest_averaging`), else each record whole as its own
+        frame. A history of transformed responses is framed as its
+        recording. What the Averaging form opens on.
+
+        Parameters
+        ----------
+        name : str or object
+            The time history, by name or as the object itself.
+
+        Returns
+        -------
+        Averaging
+
+        Raises
+        ------
+        TypeError
+            If the object is not a time history.
+        """
+        from .core.averaging import Averaging
+
+        name = self.name_of(name)
+        source = self.transformed_from(name)
+        if source is not None and source in self:
+            return self.averaging_in_use(source)
+        history = self[name]
+        if not isinstance(history, TimeHistory):
+            raise TypeError(f'{name} is not a time history')
+        if history.averaging is not None:
+            return history.averaging
+        if _detects_frames(history):
+            return history.suggest_averaging()
+        return Averaging.for_records(len(history.abscissa))
 
     def transformed_from(self, name: Any) -> str | None:
         """The recording a history of transformed responses
