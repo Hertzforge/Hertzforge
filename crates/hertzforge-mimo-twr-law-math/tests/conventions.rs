@@ -234,6 +234,43 @@ fn mimo_twr_tall_settled_error_equals_unreachable_part() {
 }
 
 #[test]
+fn mimo_twr_tall_weights_steer_the_least_squares() {
+    // A control weighted far above the others is fitted nearly exactly by
+    // the weighted least squares, and its part out of reach moves to the
+    // others; with equal weights it is not.
+    let (fs, nr) = (1024.0, 1024usize);
+    let s = Structure::seeded(31, 6, 3, 4, 40.0, 300.0, 0.002);
+    let model = s.model(fs / 256.0, 129);
+    let band = (20.0, 400.0);
+    let reference = reference_in_band(33, 6, nr, fs, band);
+    let even = predict(&model, &ctx(fs, band, 6), settle(), &reference).unwrap();
+    let mut c = ctx(fs, band, 6);
+    c.weights[5] = 1e4;
+    let steered = predict(&model, &c, settle(), &reference).unwrap();
+    eprintln!(
+        "equal weights {:?}\ncontrol 5 weighted 1e4 {:?}",
+        even.unreachable_pct, steered.unreachable_pct
+    );
+    assert!(even.unreachable_pct[5] > 10.0, "{:?}", even.unreachable_pct);
+    assert!(
+        steered.unreachable_pct[5] < 0.1,
+        "{:?}",
+        steered.unreachable_pct
+    );
+    // The law settles there too.
+    let law = MatrixLaw::new(&model, &c, settle()).unwrap();
+    let mut d = law.seed(&reference).unwrap().drive;
+    let one = C64::new(1.0, 0.0);
+    for _ in 0..100 {
+        let y = respond_as_model(&model, fs, &d, nr, one);
+        d = law.iterate(&reference, &y, &d).unwrap().drive;
+    }
+    let settled = error_pct(&reference, &respond_as_model(&model, fs, &d, nr, one), 6);
+    eprintln!("after 100 plays {settled:?}");
+    assert!(settled[5] < 0.1, "{settled:?}");
+}
+
+#[test]
 fn mimo_twr_wide_case_gives_the_least_norm_drive() {
     let (fs, nr) = (1024.0, 1024usize);
     let s = Structure::seeded(41, 3, 6, 4, 40.0, 300.0, 0.002);
