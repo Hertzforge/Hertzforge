@@ -41,10 +41,13 @@ package hertzforge:control-law@0.1.0;
 // - Segments. A record too long for one call is split (`segmenting` in the
 //   setup): the setup is sent once, and each seed or iterate is then one
 //   call per segment, in index order from 0, on the same law instance,
-//   before the next play. A segment's records are that segment's span of
-//   the record; the core joins the returned drive segments under a window
-//   that sums to one. A law sees each segment's measurement only in that
-//   segment's call.
+//   before the next play. A call's records are that segment's span of the
+//   record (the reference stays the setup's whole record; a law takes the
+//   same span of it); the core joins the returned drive segments under a
+//   window that sums to one. A law sees each segment's measurement only in
+//   that segment's call. Each segment's answer is checked and recorded as a
+//   call of its own; a miss on any segment is a miss of the whole, and the
+//   drive in force is held for the whole record.
 // - The core's word is final. Whatever a law returns, the core checks it
 //   before it is played: the drive's count and length, finite samples, the
 //   values, the model report, each drive's ceiling, the growth caps and
@@ -241,12 +244,9 @@ interface mimo-twr-types {
         plays-at-rung: u32,
         kind: play-kind,
         /// The segment this call covers, from 0; 0 when the record is not
-        /// split.
+        /// split. The call's span of the reference is the setup's reference
+        /// over the same samples.
         segment-index: u32,
-        /// This segment's span of the full-level reference, `controls *
-        /// segment-len` values, when the record is split; empty when it is
-        /// not (the whole reference is the setup's).
-        reference: list<f64>,
         /// The last play's control responses referred to full level, EU:
         /// `controls * len` values. Empty at the seed.
         response: list<f64>,
