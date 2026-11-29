@@ -2,6 +2,7 @@
 (`core.motion_geometry`), against layouts made here with numpy alone."""
 
 import itertools
+import re
 
 import numpy as np
 import pytest
@@ -72,12 +73,14 @@ class Layout:
         return TimeHistory(start + np.arange(count) / RATE, rows, response_dof=self.dofs,
                            ordinate_dim='acceleration', ordinate_unit='m/s**2')
 
-    def table_test(self, axis, rocking=0.0, seed=20, noise=1e-3, bending=1.0):
+    def table_test(self, axis, rocking=0.0, seed=20, noise=1e-3, bending=1.0, own=0.0):
         """A test on a table with one drive: it moves the body along
         `axis`, 0 to 2, with 3 % of motion across it, and turns it in
         step with that, so that the rotation's acceleration 0.3 m out is
-        `rocking` of the translation's. The drive bends the body in its
-        two modes as well, and noise is added."""
+        `rocking` of the translation's. The share `own` of the rocking,
+        in amplitude, is a random motion of its own and not in step with
+        the drive. The drive bends the body in its two modes as well, and
+        noise is added."""
         rng = np.random.default_rng(seed + axis)
         count = int(SECONDS * RATE)
         lines = self.lines()
@@ -87,8 +90,12 @@ class Layout:
         across = np.cross(along, rng.standard_normal(3))
         about = rng.standard_normal(3)
         motion = np.concatenate([along + 0.03 * across / np.linalg.norm(across),
-                                 rocking / 0.3 * about / np.linalg.norm(about)])
+                                 np.sqrt(1.0 - own ** 2) * rocking / 0.3
+                                 * about / np.linalg.norm(about)])
         spectrum = np.outer(lines @ motion, drive)
+        if own:
+            turning = np.fft.rfft(rng.standard_normal((3, count)), axis=1) / np.sqrt(3.0)
+            spectrum = spectrum + lines[:, 3:] @ (own * rocking / 0.3 * turning)
         for natural in (310.0, 420.0):
             shape = rng.standard_normal(len(lines))
             gain = -freq ** 2 / (natural ** 2 - freq ** 2 + 0.02j * natural * freq)
@@ -120,6 +127,32 @@ class Layout:
 
     def known(self, nodes):
         return {node: self.position[node] for node in nodes}
+
+    def apart(self, recovered):
+        """(worst angle between an axis as read and the truth, degrees, after the one turn
+        of them all that brings them nearest; median and worst position error of the
+        sensors of two axes or more, after the turn, the size, the shift and the image that
+        bring them nearest). Each on its own, so positions that are a guess do not spoil
+        the reading of the directions."""
+        read = np.array([one.reads_along(axis) for one in recovered.sensors for axis in one.axes])
+        true = np.array([self.frame[one.node][axis] for one in recovered.sensors
+                         for axis in one.axes])
+        u, _s, vt = np.linalg.svd(true.T @ read)
+        turn = u @ np.diag([1.0, 1.0, np.linalg.det(u @ vt)]) @ vt
+        angle = float(np.degrees(np.arccos(np.clip(np.sum((read @ turn.T) * true, axis=1),
+                                                   -1.0, 1.0))).max())
+        held = [one for one in recovered.sensors if not one.slides]
+        truth = np.array([self.position[one.node] for one in held])
+        truth = truth - truth.mean(axis=0)
+        best = None
+        for image in (1.0, -1.0):
+            found = image * np.array([one.position for one in held])
+            found = (found - found.mean(axis=0)) @ turn.T
+            off = np.linalg.norm(np.sum(found * truth) / np.sum(found * found) * found - truth,
+                                 axis=1)
+            if best is None or np.median(off) < best[0]:
+                best = (float(np.median(off)), float(off.max()))
+        return angle, best[0], best[1]
 
     def errors(self, recovered):
         """(worst position error of a sensor of two axes or more, worst
@@ -339,20 +372,21 @@ def test_what_cannot_place_the_sensors_is_refused(recovered, given, said):
 
 
 def test_tests_that_each_move_it_some_ways_are_pooled(layout):
-    """Three tests, each with the rigid motions about one axis: none places
-    the sensors, nor do two, and each refusal says how far the sixth motion
-    is from standing clear; together they do."""
+    """Three tests, each with the rigid motions about one axis: one does not
+    hold six clear motions, nor do two, and each says how far the sixth
+    motion is from standing clear, with the six strongest read all the
+    same; together they do."""
     along = [layout.history(motions=tuple(1.0 if k % 3 == axis else 0.0 for k in range(6)),
                             seed=7 + axis) for axis in range(3)]
-    for one in along:
-        with pytest.raises(ValueError, match=r'six rigid motions do not stand clear in [\d.]+ '
-                                             r'to [\d.]+ Hz: the sixth strongest motion is '
-                                             r'[\d.]+ times the seventh, and 5 times is needed'
-                                             r'.* can be picked with this one\.$'):
-            mg.rigid_motion([one], averagings=[FRAMES])
-    with pytest.raises(ValueError, match=r'six rigid motions do not stand clear .* to place '
-                                         r'the sensors\.$'):
-        mg.rigid_motion(along[:2], averagings=[FRAMES] * 2)
+    for some in (along[:1], along[1:2], along[:2]):
+        short = mg.rigid_motion(some, averagings=[FRAMES] * len(some))
+        assert re.fullmatch(r'six rigid motions do not stand clear in [\d.]+ to [\d.]+ Hz: the '
+                            r'sixth strongest motion is [\d.]+ times the seventh, and 5 times '
+                            r'is needed\.', short.without_six)
+        assert short.count == 6 and short.six is short.basis and short.weights.shape == (6,)
+        assert np.all(np.diff(short.weights) <= 0), 'strongest first'
+    whole = mg.rigid_motion(along, averagings=[FRAMES] * 3)
+    assert whole.without_six == '' and whole.six is None and whole.weights is None
     # translations alone, however many tests: the rotations are not in the data, and it is
     # read as three motions with why six were not
     slides = [layout.history(motions=(1.0, 0.8, 0.6, 0.0, 0.0, 0.0), seed=11 + k) for k in range(3)]
@@ -400,8 +434,10 @@ def test_noise_alone_has_no_clear_motion():
         noise = TimeHistory(np.arange(count) / RATE, rng.standard_normal((12, count)),
                             response_dof=dofs, ordinate_dim='acceleration',
                             ordinate_unit='m/s**2')
-        with pytest.raises(ValueError, match='no motion stands clear of the noise'):
-            mg.rigid_motion([noise], averagings=[noise.suggest_averaging()])
+        # it is read all the same, and the positions fitted to it are said to be a guess
+        found = mg.recover([noise], averagings=[noise.suggest_averaging()])
+        assert found.unclear.startswith('six rigid motions do not stand clear in ')
+        assert not found.relied and found.weak_rigid < mg.WEAK_RIGID
         pool = mg._Pool([noise], mg.motion_channels(noise)[0], [noise.suggest_averaging()])
         edges = mg._candidate_bands(pool)
         tripped += sum(mg.clear_motions(mg._amplitudes(pool.cospectrum(a, b))[0]) > 0
@@ -481,16 +517,13 @@ def test_a_band_is_checked_where_it_is_given(layout, history):
     with pytest.raises(ValueError, match=r'no line of the spectra lies in 3\.2 to 3\.9 Hz; the '
                                          'lines are 1 Hz apart'):
         mg.rigid_motion([history], (3.2, 3.9), averagings=[FRAMES])
-    # across the first mode the bending is a seventh motion as strong as the rest
-    with pytest.raises(ValueError, match='six rigid motions do not stand clear in 250 to 350 Hz'
-                       ) as refused:
-        mg.rigid_motion([history], (250.0, 350.0), averagings=[FRAMES])
-    # the refusal carries what it was judged on, so it can be drawn: every band's motions
-    # and the band it names, the same as a motion that was read
+    # across the first mode the bending is a seventh motion as strong as the rest: the band
+    # is read as it was given, and says six do not stand clear in it
+    across = mg.rigid_motion([history], (250.0, 350.0), averagings=[FRAMES])
+    assert across.band == (250.0, 350.0) and across.count == 6
+    assert across.without_six.startswith('six rigid motions do not stand clear in 250 to 350 Hz')
     found = mg.rigid_motion([history], averagings=[FRAMES])
-    assert isinstance(refused.value, mg.NotClear) and refused.value.band == (250.0, 350.0)
-    assert refused.value.count == 0 and np.array_equal(refused.value.bands, found.bands)
-    assert np.allclose(refused.value.values, found.values)
+    assert np.array_equal(across.bands, found.bands) and np.allclose(across.values, found.values)
     few = mg.rigid_motion([history], (20.0, 28.0), averagings=[FRAMES])
     assert few.lines == 8 and any('8 lines, too few' in note for note in few.notes)
     assert few.band == (20.0, 28.0)
@@ -783,10 +816,17 @@ def test_three_table_tests_turn_the_sensors_and_place_none(layout, turned):
     assert np.allclose(turned.sensor(10).frame, np.eye(3), atol=1e-9)
 
 
-def test_one_table_test_and_two_are_refused(layout, on_table):
+def test_one_table_test_and_two_are_placed_as_a_guess(layout, on_table):
+    """Fewer motions than a body has: the sensors are placed all the same, and the result
+    says the positions are a guess and why six motions were not read."""
     for some in (on_table[:1], on_table[:2]):
-        with pytest.raises(ValueError, match='six rigid motions do not stand clear'):
-            mg.recover(some, averagings=[FRAMES] * len(some))
+        found = mg.recover(some, averagings=[FRAMES] * len(some))
+        assert found.unclear.startswith('six rigid motions do not stand clear in ')
+        assert found.unclear.endswith('and 5 times is needed.')
+        assert not found.relied and not found.turned_only
+        assert all(one.placed for one in found.sensors)
+        assert any(note.startswith('the positions are a guess and not to be relied on')
+                   for note in found.notes)
 
 
 def test_a_test_that_turns_it_as_much_as_it_moves_it_is_not_read_as_translations(layout):
@@ -862,8 +902,10 @@ def test_a_band_that_is_given_is_read_as_three_motions_where_three_stand(layout,
     found = mg.recover(on_table, (10.0, 40.0), averagings=[FRAMES] * 3)
     assert found.turned_only and found.motion.band == (10.0, 40.0)
     assert max(mg.turn(found, frames=layout.frame).off.values()) < 0.25
-    with pytest.raises(ValueError, match='six rigid motions do not stand clear in 10 to 40 Hz'):
-        mg.recover(on_table[:2], (10.0, 40.0), averagings=[FRAMES] * 2)
+    # two tests do not hold three: the band is read as it was given, six motions at a guess
+    two = mg.recover(on_table[:2], (10.0, 40.0), averagings=[FRAMES] * 2)
+    assert two.unclear.startswith('six rigid motions do not stand clear in 10 to 40 Hz')
+    assert two.motion.band == (10.0, 40.0) and not two.relied and not two.turned_only
 
 
 def test_a_left_handed_sensor_on_the_table_is_named_and_drawn_as_it_reads(layout, on_table):
@@ -1022,21 +1064,19 @@ def test_turned_sensors_are_not_sized_moved_or_made_without_positions(layout, tu
 def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(layout, on_table):
     project = Project()
     names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
+    # with no geometry to place them, they are placed by the data all the same, as a guess
     bare = project.motion_sensors(*names)
-    assert bare.turned_only and not any(one.placed for one in bare.sensors) and not bare.off
+    assert not bare.turned_only and all(one.placed for one in bare.sensors) and not bare.off
+    assert bare.unclear and not bare.relied
     some = (10, 20, 30, 60, 90)
     project.add('Layout', layout.geometry(some))
     told = project.motion_sensors(*names, known='Layout')
     assert told.agree == (12, 12) and max(told.off.values()) < 0.25
     assert [one.node for one in told.sensors if one.placed] == list(some)
     before = list(project)
-    with pytest.raises(ValueError, match='turned and not placed: there is no layout for a span '
-                                         'to size'):
-        project.motion_sensors(*names, span=0.5)
-    with pytest.raises(ValueError, match='there is no layout for Mirror to reflect'):
+    with pytest.raises(ValueError, match='set at their nodes in the known geometry: there is '
+                                         'no layout for Mirror to reflect'):
         project.motion_sensors(*names, known='Layout', mirror=True)
-    with pytest.raises(ValueError, match='pick a geometry that holds the nodes'):
-        project.geometry_from_motion(*names)
     with pytest.raises(TypeError, match='Table X is not a geometry'):
         project.motion_sensors(*names, known='Table X')
     assert list(project) == before

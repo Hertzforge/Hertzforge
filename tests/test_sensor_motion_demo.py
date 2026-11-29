@@ -94,14 +94,16 @@ def test_the_geometry_made_draws_the_data_where_the_sensors_are(random_test):
 
 def test_single_axis_tests_place_the_sensors_only_together(axis_tests):
     """Three tests, each driving along one global axis, move the free BARC in
-    three rigid motions apiece. One is refused, two are refused, and the
-    three read together place the sensors as well as one test of all six."""
+    three rigid motions apiece. One or two are placed as a guess, which the
+    result says, and the three read together place the sensors as well as
+    one test of all six."""
     project = axis_tests
     names = list(sensor_motion.AXIS_TESTS)
     known = _some_nodes(project)
     for picked in ([names[0]], [names[1]], names[:2]):
-        with pytest.raises(ValueError, match='six rigid motions do not stand clear'):
-            project.motion_sensors(*picked, known=known)
+        guess = project.motion_sensors(*picked, known=known)
+        assert guess.unclear.startswith('six rigid motions do not stand clear')
+        assert not guess.relied
     found = project.motion_sensors(*names, known=known)
     assert _worst(project, found) < 0.25e-3 and _axes_off(project, found) < 0.25
 
