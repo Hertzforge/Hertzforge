@@ -768,3 +768,73 @@ fn mimo_twr_the_engine_types_have_their_wire_names() {
         config()
     );
 }
+
+/// The split has one source, the law math's plan: the largest setup (24
+/// controls, 12 drives, 8 limits, 1048576 frames) under the cap of 4194304 on
+/// (2 x controls + limits + 2 x drives) x segment frames gives the law math's
+/// 32768-frame plan, and the setup's split is that plan as stated.
+#[test]
+fn mimo_twr_the_largest_setup_is_split_by_the_law_maths_plan() {
+    use hertzforge_mimo_twr_law_math::segment::SegmentPlan;
+    let weight = 2 * MAX_CONTROLS + MAX_LIMITS + 2 * MAX_DRIVES;
+    assert_eq!(weight, 80);
+    let plan = Segmenting::law_file_plan(MAX_CONTROLS, MAX_LIMITS, MAX_DRIVES, MAX_RECORD_LEN)
+        .expect("a plan");
+    assert_eq!(
+        plan,
+        SegmentPlan::for_cap(MAX_RECORD_LEN, weight, LAW_FILE_SAMPLE_CAP).unwrap()
+    );
+    assert_eq!(
+        (plan.segment_len, plan.count(), plan.hop()),
+        (32_768, 63, 16_384)
+    );
+    let s = Segmenting::for_law_file(MAX_CONTROLS, MAX_LIMITS, MAX_DRIVES, MAX_RECORD_LEN).unwrap();
+    assert_eq!(Segmenting::from_plan(&plan), Some(s));
+    assert_eq!((s.segment_len, s.overlap, s.count), (32_768, 16_384, 63));
+    for i in 0..s.count {
+        assert_eq!(s.start(i), plan.start(i));
+    }
+    assert!(s.covers(MAX_RECORD_LEN));
+    // A record that fits one call is the plan of one segment, which the setup
+    // states as no split.
+    let one = Segmenting::law_file_plan(4, 0, 4, 1 << 16).unwrap();
+    assert_eq!(one.count(), 1);
+    assert_eq!(Segmenting::from_plan(&one), None);
+}
+
+/// The split the setup states through the law math's plan is the split the
+/// contracts computed on their own, on every size and record length a setup
+/// accepts.
+#[test]
+fn mimo_twr_the_split_is_unchanged_on_every_accepted_size() {
+    fn own(controls: usize, limits: usize, drives: usize, n: usize) -> Option<Segmenting> {
+        let per_frame = limits::law_file_frame_samples(controls, limits, drives).max(1);
+        if per_frame.saturating_mul(n) <= LAW_FILE_SAMPLE_CAP {
+            return None;
+        }
+        let most = LAW_FILE_SAMPLE_CAP / per_frame;
+        if most < 2 {
+            return None;
+        }
+        let segment_len = 1usize << (usize::BITS - 1 - most.leading_zeros());
+        Some(Segmenting {
+            segment_len,
+            overlap: segment_len / 2,
+            count: 2 * n / segment_len - 1,
+        })
+    }
+    let mut split = 0;
+    for c in 0..=MAX_CONTROLS {
+        for l in 0..=MAX_LIMITS {
+            for d in 0..=MAX_DRIVES {
+                for k in 1..=MAX_RECORD_LEN.trailing_zeros() {
+                    let n = 1usize << k;
+                    let s = Segmenting::for_law_file(c, l, d, n);
+                    assert_eq!(s, own(c, l, d, n), "{c} {l} {d} {n}");
+                    split += usize::from(s.is_some());
+                }
+            }
+        }
+    }
+    assert!(split > 0);
+}

@@ -1481,6 +1481,7 @@ dependencies = [
 name = "hertzforge-mimo-twr"
 version = "0.1.30"
 dependencies = [
+ "hertzforge-mimo-twr-law-math",
  "hertzforge-sdm",
  "hertzforge-shock-common",
  "serde",

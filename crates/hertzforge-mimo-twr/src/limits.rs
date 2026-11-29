@@ -1,6 +1,8 @@
 //! The size limits of the first version, and the split of a record too long
 //! for one law-file call.
 
+use hertzforge_mimo_twr_law_math::segment::SegmentPlan;
+
 /// The most control channels a run controls.
 pub const MAX_CONTROLS: usize = 24;
 
@@ -125,28 +127,45 @@ impl Segmenting {
     /// `drives` on a record of `record_len` frames (a power of two): `None`
     /// when one call of the whole record fits [`LAW_FILE_SAMPLE_CAP`];
     /// otherwise the longest power-of-two segment that fits, half of it
-    /// shared with each neighbour. `None` too when not even two frames fit.
+    /// shared with each neighbour ([`Segmenting::law_file_plan`] as stated).
+    /// `None` too when the law math has no plan for it.
     pub fn for_law_file(
         controls: usize,
         limits: usize,
         drives: usize,
         record_len: usize,
     ) -> Option<Segmenting> {
-        let per_frame = law_file_frame_samples(controls, limits, drives).max(1);
-        if per_frame.saturating_mul(record_len) <= LAW_FILE_SAMPLE_CAP {
-            return None;
-        }
-        let most = LAW_FILE_SAMPLE_CAP / per_frame;
-        if most < 2 {
-            return None;
-        }
-        // The largest power of two at most `most`.
-        let segment_len = 1usize << (usize::BITS - 1 - most.leading_zeros());
-        let overlap = segment_len / 2;
-        Some(Segmenting {
-            segment_len,
-            overlap,
-            count: 2 * record_len / segment_len - 1,
+        Self::law_file_plan(controls, limits, drives, record_len)
+            .as_ref()
+            .and_then(Self::from_plan)
+    }
+
+    /// The law math's plan for a law file of `controls`, `limits` and
+    /// `drives` on a record of `record_len` frames: the largest power-of-two
+    /// segment whose [`law_file_frame_samples`] x frames is within
+    /// [`LAW_FILE_SAMPLE_CAP`] (the whole record when it fits). `None` when
+    /// the law math refuses the sizes.
+    pub fn law_file_plan(
+        controls: usize,
+        limits: usize,
+        drives: usize,
+        record_len: usize,
+    ) -> Option<SegmentPlan> {
+        SegmentPlan::for_cap(
+            record_len,
+            law_file_frame_samples(controls, limits, drives),
+            LAW_FILE_SAMPLE_CAP,
+        )
+        .ok()
+    }
+
+    /// A plan of the law math as a setup states it: `None` for one segment
+    /// of the whole record (not split).
+    pub fn from_plan(plan: &SegmentPlan) -> Option<Segmenting> {
+        (plan.count() > 1).then(|| Segmenting {
+            segment_len: plan.segment_len,
+            overlap: plan.segment_len - plan.hop(),
+            count: plan.count(),
         })
     }
 }

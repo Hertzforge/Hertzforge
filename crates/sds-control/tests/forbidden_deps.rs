@@ -200,7 +200,8 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // MIMO TWR, reviewed 2026-11-29 with its contracts, before the wire reaches it:
     // the run contracts (`hertzforge-mimo-twr`, MIT, written here), whose
     // `[dependencies]` are `hertzforge-sdm`, `hertzforge-shock-common` (the law
-    // seam's value and descriptor), `serde` and `serde_json`; it names no backend.
+    // seam's value and descriptor), `hertzforge-mimo-twr-law-math` (the segment
+    // split, below), `serde` and `serde_json`; it names no backend.
     // The choice of its laws (`hertzforge-mimo-twr-laws`) depends on it and the law
     // catalog only, and is on LAW_CRATES.
     "hertzforge-mimo-twr",
