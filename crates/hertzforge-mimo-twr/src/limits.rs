@@ -1,0 +1,126 @@
+//! The size limits of the first version, and the split of a record too long
+//! for one law-file call.
+
+/// The most control channels a run controls.
+pub const MAX_CONTROLS: usize = 24;
+
+/// The most drives a run commands.
+pub const MAX_DRIVES: usize = 12;
+
+/// The most limit channels a run watches.
+pub const MAX_LIMITS: usize = 8;
+
+/// The most values a law may report on one call.
+pub const MAX_LAW_VALUES: usize = hertzforge_shock_common::law_guard::MAX_LAW_VALUES;
+
+/// The longest record, frames, on the padded grid: a power of two.
+pub const MAX_RECORD_LEN: usize = 1 << 20;
+
+/// The most samples a run with a built-in law holds per set of records:
+/// (controls + monitors with a reference + limit channels + drives) x frames.
+pub const BUILTIN_SAMPLE_CAP: usize = 16_777_216;
+
+/// The most samples one law-file call carries: (controls + limit channels +
+/// 2 x drives) x the frames of the call (the record, or one segment of it).
+pub const LAW_FILE_SAMPLE_CAP: usize = 4_194_304;
+
+/// The most points on the identification's grid: a power of two.
+pub const MAX_GRID_POINTS: usize = 16_384;
+
+/// The default level ladder, dB against full level.
+pub const DEFAULT_LADDER_DB: [f64; 5] = [-12.0, -9.0, -6.0, -3.0, 0.0];
+
+/// The most plays at one rung.
+pub const MAX_PLAYS_PER_RUNG: u32 = 8;
+
+/// The default gate on each control's rms error about the mean, percent of
+/// its reference's rms.
+pub const DEFAULT_GATE_PCT: f64 = 10.0;
+
+/// The default multiple-coherence floor under which a control's line is not
+/// trusted.
+pub const DEFAULT_COHERENCE_FLOOR: f64 = 0.8;
+
+/// The default identification level: a control's rms this far under its
+/// reference's rms, dB.
+pub const DEFAULT_IDENTIFICATION_LEVEL_DB: f64 = -20.0;
+
+/// The highest drive ceiling, volts peak.
+pub const MAX_DRIVE_VPK: f64 = 10.0;
+
+/// Samples a frame of a law-file call carries: every control's response and
+/// every limit channel's, the drive in force and the drive returned.
+pub fn law_file_frame_samples(controls: usize, limits: usize, drives: usize) -> usize {
+    controls + limits + 2 * drives
+}
+
+/// Samples a run with a built-in law holds per set of records.
+pub fn builtin_samples(
+    controls: usize,
+    monitors_with_reference: usize,
+    limits: usize,
+    drives: usize,
+    frames: usize,
+) -> usize {
+    (controls + monitors_with_reference + limits + drives).saturating_mul(frames)
+}
+
+/// How a record is split for a law file: the segment's length, the samples
+/// two neighbours share, and the count. Mirrors `segmenting` of
+/// `wit/control-law/twr-mimo.wit`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Segmenting {
+    pub segment_len: usize,
+    pub overlap: usize,
+    pub count: usize,
+}
+
+impl Segmenting {
+    /// The first sample of segment `index`.
+    pub fn start(&self, index: usize) -> usize {
+        index * (self.segment_len - self.overlap)
+    }
+
+    /// Whether the segments cover a record of `record_len` frames exactly:
+    /// one segment of the whole record without overlap, or two or more
+    /// segments, the last ending at the record's end.
+    pub fn covers(&self, record_len: usize) -> bool {
+        if self.count == 1 {
+            return self.segment_len == record_len && self.overlap == 0;
+        }
+        self.count >= 2
+            && self.segment_len.is_power_of_two()
+            && self.segment_len < record_len
+            && self.overlap < self.segment_len
+            && self.start(self.count - 1) + self.segment_len == record_len
+    }
+
+    /// The split the core makes for a law file of `controls`, `limits` and
+    /// `drives` on a record of `record_len` frames (a power of two): `None`
+    /// when one call of the whole record fits [`LAW_FILE_SAMPLE_CAP`];
+    /// otherwise the longest power-of-two segment that fits, half of it
+    /// shared with each neighbour. `None` too when not even two frames fit.
+    pub fn for_law_file(
+        controls: usize,
+        limits: usize,
+        drives: usize,
+        record_len: usize,
+    ) -> Option<Segmenting> {
+        let per_frame = law_file_frame_samples(controls, limits, drives).max(1);
+        if per_frame.saturating_mul(record_len) <= LAW_FILE_SAMPLE_CAP {
+            return None;
+        }
+        let most = LAW_FILE_SAMPLE_CAP / per_frame;
+        if most < 2 {
+            return None;
+        }
+        // The largest power of two at most `most`.
+        let segment_len = 1usize << (usize::BITS - 1 - most.leading_zeros());
+        let overlap = segment_len / 2;
+        Some(Segmenting {
+            segment_len,
+            overlap,
+            count: 2 * record_len / segment_len - 1,
+        })
+    }
+}

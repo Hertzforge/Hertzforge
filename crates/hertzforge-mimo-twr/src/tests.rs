@@ -1,0 +1,709 @@
+use crate::*;
+use hertzforge_sdm::{MatrixStack, C64};
+
+/// One change to a good value, for a table of refusals.
+type Edit<T> = Box<dyn Fn(&mut T)>;
+
+const N: usize = 1024;
+const LINES: usize = 9;
+
+fn setup() -> Setup {
+    let (nc, nd, nl) = (2, 2, 1);
+    let mut reference = vec![0.0; nc * N];
+    for c in 0..nc {
+        for n in 1..N - 1 {
+            reference[c * N + n] = ((n as f64) * 0.1 + c as f64).sin();
+        }
+    }
+    Setup {
+        controls: nc,
+        drives: nd,
+        limits: nl,
+        fs_hz: 1024.0,
+        record_len: N,
+        section_start: 128,
+        section_len: 768,
+        shape: MimoShape::Square,
+        band_lo_hz: 10.0,
+        band_hi_hz: 400.0,
+        drive_ceiling_v: vec![5.0; nd],
+        model: Model {
+            grid_df_hz: 64.0,
+            response: MatrixStack::identity(LINES, 2),
+            limit_response: MatrixStack::zeros(LINES, nl, nd),
+            coherence: vec![0.9; nc * LINES],
+            limit_coherence: vec![0.9; nl * LINES],
+            trusted: vec![true; nc * LINES],
+            condition: vec![1.0; LINES],
+        },
+        identification_level_db: Some(-20.0),
+        reference,
+        weights: vec![1.0; nc],
+        limit_bounds: vec![LimitBound {
+            peak: Some(3.0),
+            running_rms: None,
+            rms_window_s: 0.1,
+        }],
+        tolerance: Tolerance {
+            gate_pct: vec![10.0; nc],
+            envelope_alarm_frac: 0.25,
+            envelope_abort_frac: 0.5,
+        },
+        ladder_db: crate::limits::DEFAULT_LADDER_DB.to_vec(),
+        segmenting: None,
+    }
+}
+
+fn refused(s: &Setup) -> &'static str {
+    s.validate().unwrap_err().rule.as_str()
+}
+
+#[test]
+fn mimo_twr_the_sizes_are_the_first_versions() {
+    assert_eq!(MAX_CONTROLS, 24);
+    assert_eq!(MAX_DRIVES, 12);
+    assert_eq!(MAX_LIMITS, 8);
+    assert_eq!(MAX_RECORD_LEN, 1_048_576);
+    assert_eq!(BUILTIN_SAMPLE_CAP, 16_777_216);
+    assert_eq!(LAW_FILE_SAMPLE_CAP, 4_194_304);
+    assert_eq!(MAX_LAW_VALUES, 8);
+    assert_eq!(limits::law_file_frame_samples(24, 8, 12), 56);
+    assert_eq!(limits::builtin_samples(4, 1, 2, 4, 1 << 20), 11 << 20);
+}
+
+#[test]
+fn mimo_twr_a_record_too_long_for_one_call_is_split_in_half_overlapped_segments() {
+    // 4 x 4 with no limits: 12 a frame, the whole 262144-frame record does
+    // not fit; the longest power of two that does is 262144 / 2.
+    assert_eq!(Segmenting::for_law_file(4, 0, 4, 1 << 16), None);
+    let s = Segmenting::for_law_file(4, 0, 4, 1 << 19).unwrap();
+    assert_eq!((s.segment_len, s.overlap, s.count), (1 << 18, 1 << 17, 3));
+    assert!(s.covers(1 << 19));
+    // The largest frame: 56 a frame, 65536-frame segments.
+    let s = Segmenting::for_law_file(24, 8, 12, 1 << 20).unwrap();
+    assert_eq!((s.segment_len, s.overlap, s.count), (65_536, 32_768, 31));
+    assert!(s.covers(1 << 20));
+    assert!(56 * s.segment_len <= LAW_FILE_SAMPLE_CAP);
+    assert_eq!(s.start(30) + s.segment_len, 1 << 20);
+    // One segment of the whole record is the record not split.
+    let one = Segmenting {
+        segment_len: N,
+        overlap: 0,
+        count: 1,
+    };
+    assert!(one.covers(N));
+}
+
+#[test]
+fn mimo_twr_a_good_setup_is_accepted() {
+    setup().validate().unwrap();
+    let mut s = setup();
+    s.identification_level_db = None;
+    s.validate().unwrap();
+    s.segmenting = Some(Segmenting {
+        segment_len: 512,
+        overlap: 256,
+        count: 3,
+    });
+    s.validate().unwrap();
+    assert_eq!((s.call_len(), s.segment_count()), (512, 3));
+}
+
+#[test]
+fn mimo_twr_every_setup_refusal_is_named() {
+    let cases: Vec<(&str, Edit<Setup>)> = vec![
+        ("size_out_of_range", Box::new(|s| s.controls = 0)),
+        ("size_out_of_range", Box::new(|s| s.drives = 13)),
+        ("size_out_of_range", Box::new(|s| s.limits = 9)),
+        ("rate_invalid", Box::new(|s| s.fs_hz = 0.0)),
+        ("rate_invalid", Box::new(|s| s.fs_hz = f64::NAN)),
+        ("record_len_invalid", Box::new(|s| s.record_len = 1000)),
+        ("record_len_invalid", Box::new(|s| s.record_len = 1 << 21)),
+        ("section_invalid", Box::new(|s| s.section_len = 0)),
+        ("section_invalid", Box::new(|s| s.section_start = 900)),
+        ("band_invalid", Box::new(|s| s.band_hi_hz = 600.0)),
+        ("band_invalid", Box::new(|s| s.band_lo_hz = 400.0)),
+        (
+            "shape_mismatch",
+            Box::new(|s| s.shape = MimoShape::MoreControlsThanDrives),
+        ),
+        (
+            "wrong_length",
+            Box::new(|s| {
+                s.drive_ceiling_v.pop();
+            }),
+        ),
+        ("value_invalid", Box::new(|s| s.drive_ceiling_v[0] = -1.0)),
+        ("model_grid_invalid", Box::new(|s| s.model.grid_df_hz = 0.0)),
+        (
+            "model_grid_invalid",
+            Box::new(|s| s.model.grid_df_hz = 10.0),
+        ),
+        (
+            "wrong_length",
+            Box::new(|s| s.model.response = MatrixStack::identity(LINES, 3)),
+        ),
+        (
+            "wrong_length",
+            Box::new(|s| s.model.limit_response = MatrixStack::zeros(LINES, 2, 2)),
+        ),
+        (
+            "value_invalid",
+            Box::new(|s| s.model.response.set(1, 0, 1, C64::new(f64::NAN, 0.0))),
+        ),
+        ("wrong_length", Box::new(|s| s.model.coherence.clear())),
+        (
+            "wrong_length",
+            Box::new(|s| s.model.limit_coherence.clear()),
+        ),
+        ("value_invalid", Box::new(|s| s.model.coherence[3] = 1.5)),
+        (
+            "wrong_length",
+            Box::new(|s| s.model.trusted.truncate(LINES)),
+        ),
+        ("wrong_length", Box::new(|s| s.model.condition.clear())),
+        ("value_invalid", Box::new(|s| s.model.condition[2] = 0.5)),
+        (
+            "value_invalid",
+            Box::new(|s| s.identification_level_db = Some(f64::INFINITY)),
+        ),
+        ("wrong_length", Box::new(|s| s.reference.truncate(N))),
+        ("value_invalid", Box::new(|s| s.reference[7] = f64::NAN)),
+        ("wrong_length", Box::new(|s| s.weights = vec![1.0])),
+        ("value_invalid", Box::new(|s| s.weights[0] = -1.0)),
+        ("weights_invalid", Box::new(|s| s.weights = vec![0.0, 0.0])),
+        ("wrong_length", Box::new(|s| s.limit_bounds.clear())),
+        (
+            "value_invalid",
+            Box::new(|s| s.limit_bounds[0].peak = Some(0.0)),
+        ),
+        (
+            "value_invalid",
+            Box::new(|s| s.limit_bounds[0].rms_window_s = 0.0),
+        ),
+        (
+            "wrong_length",
+            Box::new(|s| s.tolerance.gate_pct = vec![10.0]),
+        ),
+        (
+            "tolerance_invalid",
+            Box::new(|s| s.tolerance.gate_pct[1] = 0.0),
+        ),
+        (
+            "tolerance_invalid",
+            Box::new(|s| s.tolerance.envelope_alarm_frac = 0.6),
+        ),
+        ("ladder_invalid", Box::new(|s| s.ladder_db.clear())),
+        (
+            "ladder_invalid",
+            Box::new(|s| s.ladder_db = vec![-6.0, -3.0]),
+        ),
+        (
+            "ladder_invalid",
+            Box::new(|s| s.ladder_db = vec![-3.0, -6.0, 0.0]),
+        ),
+        (
+            "segmenting_invalid",
+            Box::new(|s| {
+                s.segmenting = Some(Segmenting {
+                    segment_len: 512,
+                    overlap: 256,
+                    count: 2,
+                })
+            }),
+        ),
+        (
+            "segmenting_invalid",
+            Box::new(|s| {
+                s.segmenting = Some(Segmenting {
+                    segment_len: 1024,
+                    overlap: 256,
+                    count: 1,
+                })
+            }),
+        ),
+    ];
+    for (i, (rule, edit)) in cases.iter().enumerate() {
+        let mut s = setup();
+        edit(&mut s);
+        assert_eq!(refused(&s), *rule, "case {i}");
+    }
+}
+
+fn verdict(controls: usize) -> PlayVerdict {
+    PlayVerdict {
+        passed: false,
+        global_rms_error_pct: 20.0,
+        controls: vec![
+            ControlVerdict {
+                passed: false,
+                rms_error_pct: 20.0,
+                peak_error_pct: 30.0,
+                spectral_error_db: 1.0,
+            };
+            controls
+        ],
+    }
+}
+
+#[test]
+fn mimo_twr_every_input_refusal_is_named() {
+    let s = setup();
+    let (resp, lim, drv) = (vec![0.0; 2 * N], vec![0.0; N], vec![0.0; 2 * N]);
+    let v = verdict(2);
+    let play = PlayInputs {
+        play_index: 1,
+        rung_db: -12.0,
+        plays_at_rung: 1,
+        kind: PlayKind::Play,
+        segment_index: 0,
+        response: &resp,
+        limits: &lim,
+        drive_in_force: &drv,
+        limited: false,
+        verdict: Some(&v),
+    };
+    play.check(&s).unwrap();
+    let seed = PlayInputs {
+        play_index: 0,
+        plays_at_rung: 0,
+        kind: PlayKind::Seed,
+        response: &[],
+        limits: &[],
+        drive_in_force: &[],
+        verdict: None,
+        ..play
+    };
+    seed.check(&s).unwrap();
+
+    let name = |i: PlayInputs<'_>| i.check(&s).unwrap_err().as_str();
+    assert_eq!(
+        name(PlayInputs {
+            segment_index: 1,
+            ..play
+        }),
+        "segment_out_of_range"
+    );
+    assert_eq!(
+        name(PlayInputs {
+            response: &resp[..N],
+            ..play
+        }),
+        "wrong_length"
+    );
+    assert_eq!(
+        name(PlayInputs {
+            verdict: None,
+            ..play
+        }),
+        "kind_mismatch"
+    );
+    assert_eq!(
+        name(PlayInputs {
+            response: &resp,
+            ..seed
+        }),
+        "kind_mismatch"
+    );
+    let short = verdict(1);
+    assert_eq!(
+        name(PlayInputs {
+            verdict: Some(&short),
+            ..play
+        }),
+        "verdict_wrong_count"
+    );
+}
+
+#[test]
+fn mimo_twr_every_answer_refusal_is_named() {
+    let s = setup();
+    let declared = vec!["gain".to_string(), "step".to_string()];
+    let good = || {
+        let mut o = PlayOutputs::new(2, N);
+        o.values.push(LawValue::new("gain", 1.0));
+        o.model_report = Some(vec![ModelChange {
+            line: 3,
+            relative_change: 0.1,
+        }]);
+        o
+    };
+    check_outputs(&good(), &s, &declared).unwrap();
+
+    let cases: Vec<(&str, Edit<PlayOutputs>)> = vec![
+        ("wrong_length", Box::new(|o| o.drive.truncate(N))),
+        ("non_finite", Box::new(|o| o.drive[5] = f64::INFINITY)),
+        ("non_finite", Box::new(|o| o.values[0].value = f64::NAN)),
+        (
+            "too_many_values",
+            Box::new(|o| o.values = vec![LawValue::new("gain", 1.0); 9]),
+        ),
+        (
+            "undeclared_value",
+            Box::new(|o| o.values.push(LawValue::new("other", 1.0))),
+        ),
+        (
+            "repeated_value",
+            Box::new(|o| o.values.push(LawValue::new("gain", 2.0))),
+        ),
+        (
+            "bad_model_report",
+            Box::new(|o| o.model_report.as_mut().unwrap()[0].line = LINES),
+        ),
+        (
+            "bad_model_report",
+            Box::new(|o| {
+                o.model_report.as_mut().unwrap().push(ModelChange {
+                    line: 3,
+                    relative_change: 0.2,
+                })
+            }),
+        ),
+        (
+            "bad_model_report",
+            Box::new(|o| o.model_report.as_mut().unwrap()[0].relative_change = -0.1),
+        ),
+        (
+            "non_finite",
+            Box::new(|o| o.model_report.as_mut().unwrap()[0].relative_change = f64::NAN),
+        ),
+    ];
+    for (i, (rule, edit)) in cases.iter().enumerate() {
+        let mut o = good();
+        edit(&mut o);
+        assert_eq!(
+            check_outputs(&o, &s, &declared).unwrap_err().as_str(),
+            *rule,
+            "case {i}"
+        );
+    }
+    // A segmented call's drive is the segment's length.
+    let mut seg = setup();
+    seg.segmenting = Some(Segmenting {
+        segment_len: 512,
+        overlap: 256,
+        count: 3,
+    });
+    check_outputs(&PlayOutputs::new(2, 512), &seg, &declared).unwrap();
+    assert_eq!(
+        check_outputs(&PlayOutputs::new(2, N), &seg, &declared).unwrap_err(),
+        OutputRule::WrongLength
+    );
+    let mut o = good();
+    o.reset();
+    assert_eq!(o, PlayOutputs::new(2, N));
+}
+
+#[test]
+fn mimo_twr_the_fault_and_rule_names_are_stable() {
+    assert_eq!(LawFault::Failed("x".into()).reason(), "error");
+    assert_eq!(LawFault::Crashed("x".into()).reason(), "panicked");
+    assert_eq!(
+        LawFault::OverBudget {
+            took_s: 2.0,
+            budget_s: 1.0
+        }
+        .reason(),
+        "over_budget"
+    );
+    assert_eq!(LawFault::OverMemory.reason(), "over_memory");
+    assert_eq!(
+        LawFault::BadOutput(OutputRule::OverCeiling).reason(),
+        "over_ceiling"
+    );
+    for (r, n) in [
+        (OutputRule::PeakRise, "peak_rise"),
+        (OutputRule::BinRise, "bin_rise"),
+        (OutputRule::FirstDrive, "first_drive"),
+    ] {
+        assert_eq!(r.as_str(), n);
+        assert_eq!(serde_json::to_value(r).unwrap(), serde_json::json!(n));
+    }
+    assert_eq!(PlayKind::Repeat.as_str(), "repeat");
+    assert_eq!(BUILTIN_LAW_IDS, ["matrix", "gradient", "paired"]);
+    assert_eq!(DEFAULT_LAW_ID, BUILTIN_LAW_IDS[0]);
+}
+
+fn manifest() -> LawManifest {
+    LawManifest {
+        shapes: vec![MimoShape::Square, MimoShape::MoreControlsThanDrives],
+        changes_model: false,
+        max_record_len: 1 << 20,
+        segmented: true,
+        values: vec!["gain".into()],
+    }
+}
+
+#[test]
+fn mimo_twr_every_law_refusal_is_named() {
+    let s = setup();
+    check_law_accepts(&manifest(), &s, LawKind::Builtin).unwrap();
+    check_law_accepts(&manifest(), &s, LawKind::LawFile).unwrap();
+    let name =
+        |m: &LawManifest, s: &Setup, k| check_law_accepts(m, s, k).unwrap_err().rule.as_str();
+
+    let mut m = manifest();
+    m.shapes.clear();
+    assert_eq!(name(&m, &s, LawKind::Builtin), "manifest_invalid");
+    let mut m = manifest();
+    m.shapes.push(MimoShape::Square);
+    assert_eq!(name(&m, &s, LawKind::Builtin), "manifest_invalid");
+    let mut m = manifest();
+    m.values.push("gain".into());
+    assert_eq!(name(&m, &s, LawKind::Builtin), "manifest_invalid");
+    let mut m = manifest();
+    m.max_record_len = 0;
+    assert_eq!(name(&m, &s, LawKind::Builtin), "manifest_invalid");
+
+    let mut m = manifest();
+    m.shapes = vec![MimoShape::FewerControlsThanDrives];
+    assert_eq!(name(&m, &s, LawKind::Builtin), "law_shape_not_accepted");
+    let mut m = manifest();
+    m.max_record_len = 512;
+    assert_eq!(name(&m, &s, LawKind::Builtin), "law_record_too_long");
+
+    let mut split = setup();
+    split.segmenting = Some(Segmenting {
+        segment_len: 512,
+        overlap: 256,
+        count: 3,
+    });
+    let mut m = manifest();
+    m.segmented = false;
+    assert_eq!(
+        name(&m, &split, LawKind::LawFile),
+        "law_segmenting_not_accepted"
+    );
+    // A whole record a law file cannot carry in one call: 24 controls, 12
+    // drives, 8 limits over 131072 frames.
+    let mut big = setup();
+    big.record_len = 1 << 17;
+    big.controls = 24;
+    big.drives = 12;
+    big.limits = 8;
+    assert_eq!(
+        name(&manifest(), &big, LawKind::LawFile),
+        "law_file_over_cap"
+    );
+    check_law_accepts(&manifest(), &big, LawKind::Builtin).unwrap();
+}
+
+fn reference_set() -> ReferenceSet {
+    let col = |name: &str| ReferenceColumn {
+        name: name.into(),
+        units: "g".into(),
+        samples: (0..64)
+            .map(|n| {
+                if n == 0 || n == 63 {
+                    0.0
+                } else {
+                    (n as f64).sin()
+                }
+            })
+            .collect(),
+    };
+    ReferenceSet {
+        sha256: "ab".repeat(32),
+        fs_hz: 1024.0,
+        frames: 64,
+        columns: vec![col("front"), col("rear")],
+    }
+}
+
+#[test]
+fn mimo_twr_every_reference_set_refusal_is_named() {
+    reference_set().validate().unwrap();
+    assert_eq!(reference_set().column("rear").unwrap().units, "g");
+    let cases: Vec<(&str, Option<&str>, Edit<ReferenceSet>)> = vec![
+        (
+            "sha256_invalid",
+            None,
+            Box::new(|r| r.sha256 = "AB".repeat(32)),
+        ),
+        (
+            "sha256_invalid",
+            None,
+            Box::new(|r| {
+                r.sha256.pop();
+            }),
+        ),
+        ("rate_invalid", None, Box::new(|r| r.fs_hz = -1.0)),
+        ("length_invalid", None, Box::new(|r| r.frames = 1)),
+        (
+            "length_invalid",
+            None,
+            Box::new(|r| r.frames = (1 << 20) + 1),
+        ),
+        ("columns_invalid", None, Box::new(|r| r.columns.clear())),
+        (
+            "columns_invalid",
+            Some(""),
+            Box::new(|r| r.columns[0].name.clear()),
+        ),
+        (
+            "columns_invalid",
+            Some("front"),
+            Box::new(|r| r.columns[0].units.clear()),
+        ),
+        (
+            "columns_invalid",
+            Some("front"),
+            Box::new(|r| r.columns[1].name = "front".into()),
+        ),
+        (
+            "wrong_length",
+            Some("rear"),
+            Box::new(|r| r.columns[1].samples.truncate(10)),
+        ),
+        (
+            "non_finite",
+            Some("front"),
+            Box::new(|r| r.columns[0].samples[5] = f64::NAN),
+        ),
+        (
+            "ends_not_at_rest",
+            Some("rear"),
+            Box::new(|r| r.columns[1].samples[63] = 0.5),
+        ),
+        (
+            "ends_not_at_rest",
+            Some("front"),
+            Box::new(|r| r.columns[0].samples[0] = -0.5),
+        ),
+    ];
+    for (i, (rule, column, edit)) in cases.iter().enumerate() {
+        let mut r = reference_set();
+        edit(&mut r);
+        let e = r.validate().unwrap_err();
+        assert_eq!(e.rule.as_str(), *rule, "case {i}");
+        assert_eq!(e.column.as_deref(), *column, "case {i}");
+    }
+    // An all-zero column is at rest.
+    let mut r = reference_set();
+    r.columns[0].samples.fill(0.0);
+    r.validate().unwrap();
+}
+
+struct Silent;
+
+impl MimoTwrLawFactory for Silent {
+    fn build(&self, _setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
+        Err(LawFault::Failed("not used".into()))
+    }
+    fn describe(&self) -> LawDescriptor {
+        LawDescriptor {
+            id: "matrix".into(),
+            name: "matrix".into(),
+            version: "0".into(),
+            sha256: None,
+            params: serde_json::json!({}),
+        }
+    }
+    fn manifest(&self) -> LawManifest {
+        manifest()
+    }
+    fn kind(&self) -> LawKind {
+        LawKind::Builtin
+    }
+}
+
+fn config() -> MimoTwrConfig {
+    MimoTwrConfig {
+        title: String::new(),
+        fs_hz: 1024.0,
+        channels: vec![],
+        reference: ReferenceSelection {
+            sha256: "ab".repeat(32),
+            columns: vec![],
+        },
+        conditioning: Conditioning {
+            remove_mean: true,
+            highpass_hz: None,
+            fix_ends: true,
+            lead_in_s: 0.5,
+            lead_out_s: 0.5,
+        },
+        identification: IdentificationSettings {
+            grid_points: None,
+            coherence_floor: 0.8,
+            level_db: -20.0,
+            max_drive_vrms: 1.0,
+        },
+        prediction: PredictionSettings {
+            judge_reachable: false,
+            peak_velocity: None,
+            displacement_pkpk: None,
+        },
+        ladder: LadderSettings {
+            rungs_db: crate::limits::DEFAULT_LADDER_DB.to_vec(),
+            mode: LadderMode::Auto,
+            max_plays_per_rung: 8,
+            repeats: Repeats::Once,
+            correct_between_repeats: false,
+            end_on_repeat_miss: false,
+        },
+        law: LawChoice {
+            id: "matrix".into(),
+            params: serde_json::json!({}),
+        },
+        tolerances: Tolerances::default(),
+        limits: DriveLimits {
+            max_peak_rise_db: 10.0,
+            max_line_rise_db: 10.0,
+            first_drive_ratio: 1.0,
+            divergence_plays: 3,
+            law_misses: 3,
+        },
+    }
+}
+
+#[test]
+fn mimo_twr_the_engine_is_not_built_and_says_so() {
+    let e = match MimoTwrEngine::new(
+        config(),
+        std::sync::Arc::new(reference_set()),
+        std::sync::Arc::new(Silent),
+    ) {
+        Err(e) => e,
+        Ok(_) => panic!("the engine is not built"),
+    };
+    assert_eq!(e.reason(), "not_built");
+    assert!(e.to_string().contains("not built"), "{e}");
+}
+
+#[test]
+fn mimo_twr_the_engine_types_have_their_wire_names() {
+    use serde_json::json;
+    assert_eq!(serde_json::to_value(RunState::Held).unwrap(), json!("held"));
+    assert_eq!(
+        serde_json::to_value(Phase::PredictionHold).unwrap(),
+        json!("prediction_hold")
+    );
+    assert_eq!(
+        serde_json::to_value(HoldAnswer {
+            channel: "a1".into(),
+            choice: HoldChoice::WidenTolerance { gate_pct: 15.0 },
+        })
+        .unwrap(),
+        json!({"channel": "a1", "choice": "widen_tolerance", "gate_pct": 15.0})
+    );
+    assert_eq!(
+        serde_json::to_value(Repeats::Count { count: 3 }).unwrap(),
+        json!({"kind": "count", "count": 3})
+    );
+    assert_eq!(ChannelRole::Limit.as_str(), "limit");
+    assert_eq!(TripKind::LimitRms.as_str(), "limit_rms");
+    assert_eq!(
+        serde_json::to_value(TripKind::DriveVpk).unwrap(),
+        json!("drive_vpk")
+    );
+    assert_eq!(
+        serde_json::to_value(Outcome::LawFault).unwrap(),
+        json!("law_fault")
+    );
+    let round = serde_json::to_string(&config()).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MimoTwrConfig>(&round).unwrap(),
+        config()
+    );
+}
