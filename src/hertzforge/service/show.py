@@ -340,8 +340,11 @@ def averaging_drawn(project: Any, name: str, draft: dict[str, Any]
     except (TypeError, ValueError) as error:
         return None, f'averaging not drawn: {error}'
     most = averaging.most_frames(len(history.abscissa), rate)
+    # the line spacing is what the frame length is chosen for, and nothing else on the form
+    # says it before the averaging is stored
     said = (f'{averaging.frames} frame{"s" * (averaging.frames != 1)} of '
-            f'{averaging.frame_length / rate:g} s')
+            f'{averaging.frame_length / rate:g} s, lines {rate / averaging.frame_length:.4g} Hz '
+            'apart')
     if averaging.frames > most:
         said += f'; only {most} fit from {averaging.start:g} s'
     return averaging_regions(name, history, averaging), said

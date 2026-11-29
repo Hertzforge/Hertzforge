@@ -492,9 +492,12 @@
 		white-space: nowrap;
 	}
 
+	/* a note says what the plot is read with, such as the averaging's line spacing: it wraps in a
+	   narrow pane instead of losing its end */
 	.selected header .meta {
 		flex: 1;
 		min-width: 0;
+		white-space: normal;
 	}
 
 	.selected header .error {

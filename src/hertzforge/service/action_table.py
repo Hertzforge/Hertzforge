@@ -442,7 +442,8 @@ def _on_geometry(project: Any, name: str) -> bool:
 NESTS: dict[str, tuple[str, ...]] = {
     'project.set_averaging': ('project.detect_averaging', 'project.compute_psds',
                               'project.compute_cpsds', 'project.compute_frfs',
-                              'project.compute_multiple_coherence', 'project.compute_spectra'),
+                              'project.compute_multiple_coherence', 'project.compute_spectra',
+                              'project.geometry_from_motion'),
     'project.set_truncation': ('project.truncate_data',),
     'project.resample_reading': ('project.resample',),
     'project.shocks': ('project.detect_shocks', 'project.set_shock', 'project.remove_shock',

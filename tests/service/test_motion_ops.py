@@ -254,6 +254,35 @@ def test_several_histories_are_read_together_with_a_geometry_beside(project, mea
     assert _offered(project, ['Run', 'Second'])['project.rescale']['ready']
 
 
+def test_it_is_under_averaging_and_reads_the_frames_set_there(project, measured):
+    """The rigid motion is read in the frames a history's Averaging sets, as its PSDs
+    are, so Infer Geometry is listed under Averaging. With several histories picked,
+    Averaging is not offered, since it sets one history's frames, and Infer Geometry
+    stands on its own."""
+    from hertzforge.core.motion_geometry import BAND_STEP
+    from hertzforge.service.ops_settings import OPERATIONS as SETTINGS
+
+    rows = _offered(project, ['Run'])
+    assert rows['project.set_averaging']['ready']
+    assert rows[OP.id]['ready'] and rows[OP.id]['under'] == 'project.set_averaging'
+    (averaging,) = [op for op in SETTINGS if op.id == 'project.set_averaging']
+    rate = 1.0 / float(measured.abscissa[1] - measured.abscissa[0])
+    for length in (512, 2048):
+        averaging.run(project, averaging.resolve(
+            {'source': 'Run', 'frame_length': length, 'frames': 20},
+            objects={name: projects.kind_of(obj) for name, obj in project.items()},
+            verbs={name: projects.verbs_of(project, name) for name in project}))
+        # the lowest band holds two lines of the frames set
+        lowest = project.motion_sensors('Run').motion.bands[0]
+        assert lowest == pytest.approx(2.0 * rate / length / (BAND_STEP - 1.0))
+    project.add('Second', TimeHistory(measured.abscissa, measured.ordinate,
+                                      response_dof=list(measured.response_dof),
+                                      ordinate_dim='acceleration', ordinate_unit='m/s**2'))
+    together = _offered(project, ['Run', 'Second'])
+    assert 'project.set_averaging' not in together
+    assert together[OP.id]['ready'] and 'under' not in together[OP.id]
+
+
 def test_a_history_with_too_few_translations_says_why_not(project, measured):
     project.add('Few', TimeHistory(measured.abscissa, measured.ordinate[:6],
                                    response_dof=list(measured.response_dof[:6]),
