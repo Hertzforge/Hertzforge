@@ -534,7 +534,7 @@ def test_the_averaging_form_draws_its_frames_on_the_history(plate, validate):
         assert frames[1]['x0'] - frames[0]['x0'] == pytest.approx(512 / rate)
         assert span['x0'] == frames[0]['x0'] and span['x1'] == frames[-1]['x1']
         assert span['drag']['op'] == 'project.drag_averaging' and span['drag']['high'] == 'stop'
-        assert f'5 frames of {2048 / rate:g} s' in out['note']
+        assert f'5 frames of {2048 / rate:g} s, lines {rate / 2048:.4g} Hz apart' in out['note']
     # what was typed is drawn, not stored
     held = project[history].averaging
     assert held is None or (held.frame_length, held.frames) != (2048, 5)
