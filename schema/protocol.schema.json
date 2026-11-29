@@ -1143,7 +1143,7 @@
         "fills": {"type": "string"}
       }
     },
-    "testSetupModule": {"enum": ["random", "sine", "mixed", "classical_shock", "srs", "twr", "explorer", "recorder", "mimo_random", "mimo_shock", "mimo_sine", "playback", "modal_test", "mimo_mixed"]},
+    "testSetupModule": {"enum": ["random", "sine", "mixed", "classical_shock", "srs", "twr", "explorer", "recorder", "mimo_random", "mimo_shock", "mimo_sine", "playback", "modal_test", "mimo_mixed", "mimo_twr"]},
     "testSetup": {
       "type": "object", "required": ["module", "protocol", "config", "table", "title", "notes", "origin"],
       "properties": {
