@@ -186,6 +186,33 @@ class RigidCheck:
         return tuple(one for one in self.channels if one.trac is not None)
 
 
+def _spread(products: np.ndarray, rows: Sequence[int], shapes: np.ndarray
+            ) -> tuple[np.ndarray, np.ndarray]:
+    """Of each channel of a fit, what the fit of the others does not give of it as a share
+    of the channel's mean square, and whether the channel stands out.
+
+    `products` are the channels' summed products, `rows` the channels in the fit and
+    `shapes` (rows, motions) an orthonormal basis of the rigid shapes at them. With e what
+    the fit of every channel leaves of a channel and h its leverage, e² / (1 − h) is what
+    leaving the channel out takes off the fit's sum of squares, which the same noise makes
+    the same size at every channel, and e² / (1 − h)² is what the others do not give of it.
+    A channel stands out when the first is `STANDS_OUT` squared times the smaller of its
+    median over the channels and the mean square per channel to spare that the others
+    leave without it. A channel of which the others say nothing (`ALONE`) has a share of
+    zero and does not stand out."""
+    free = 1.0 - np.sum(shapes ** 2, axis=1)
+    rest = np.eye(len(rows)) - shapes @ shapes.T
+    inside = products[np.ix_(rows, rows)]
+    left = np.einsum('ij,jk,ik->i', rest, inside, rest)
+    told = free > ALONE
+    apart = np.where(told, left / np.maximum(free, ALONE), 0.0)
+    share = apart / np.maximum(free, ALONE) / np.diag(inside)
+    spare = len(rows) - shapes.shape[1] - 1
+    others = (left.sum() - apart) / spare if spare >= 1 else np.full(len(rows), np.inf)
+    against = np.minimum(np.median(apart[told]), others) if told.any() else others
+    return share, told & (apart > STANDS_OUT ** 2 * against)
+
+
 def _listed(dofs: Sequence[str]) -> str:
     return ', '.join(dofs[:4]) + ' and others' * (len(dofs) > 4)
 
@@ -315,25 +342,9 @@ def rigid_check(history: Any, geometry: Any,
     # everything a least-squares fit reads of them
     products = steady[moves] @ steady[moves].T
 
-    def spread(rows: Sequence[int], shapes: np.ndarray) -> tuple[np.ndarray, ...]:
-        """Of each channel of a fit: whether the others say anything of it, what they do
-        not give of it on the scale the same noise gives every channel, that as a share
-        of the channel by the fit of the others, and what it is measured against."""
-        free = 1.0 - np.sum(shapes ** 2, axis=1)
-        rest = np.eye(len(rows)) - shapes @ shapes.T
-        inside = products[np.ix_(rows, rows)]
-        left = np.einsum('ij,jk,ik->i', rest, inside, rest)
-        told = free > ALONE
-        # left / free is what leaving the channel out takes off the fit's sum of squares
-        apart = np.where(told, left / np.maximum(free, ALONE), 0.0)
-        share = apart / np.maximum(free, ALONE) / np.diag(inside)
-        spare = len(rows) - shapes.shape[1] - 1
-        others = (left.sum() - apart) / spare if spare >= 1 else np.full(len(rows), np.inf)
-        return told, apart, share, np.minimum(np.median(apart[told]), others)
-
     while len(kept) > motions + 1:
-        told, apart, share, against = spread(kept, basis)
-        stands = told & (share > LEFT) & (apart > STANDS_OUT ** 2 * against)
+        share, stands = _spread(products, kept, basis)
+        stands &= share > LEFT
         if not stands.any():
             break
         worst = int(np.argmax(np.where(stands, share, 0.0)))
@@ -390,18 +401,10 @@ def rigid_check(history: Any, geometry: Any,
     residuals = [float(np.sqrt(np.mean((traces[2 * pair][keep] - traces[2 * pair + 1][keep]) ** 2)
                                / np.mean(traces[2 * pair][keep] ** 2)))
                  for pair in range(len(judged))]
-    # whether each channel stands out: one in the fit as the fit was settled, one left out
-    # of it by what the fit does not give of it, against what the fit leaves of its own
-    told, apart, _share, against = spread(kept, basis)
-    spare = len(kept) - motions
-    floor = min(float(np.median(apart[told])), float(np.sum(apart * (1.0 - leverage))) / spare)
-    stands = {}
-    for pair, k in enumerate(judged):
-        if k in place:
-            stands[pair] = bool(apart[place[k]] > STANDS_OUT ** 2 * against[place[k]])
-        else:
-            missed = float(np.sum((traces[2 * pair][keep] - traces[2 * pair + 1][keep]) ** 2))
-            stands[pair] = missed > STANDS_OUT ** 2 * floor
+    # a channel left out of the fit was left out for standing out; one kept can still
+    # stand out where no more could be left out
+    _share, standing = _spread(products, kept, basis)
+    stands = {pair: k not in place or bool(standing[place[k]]) for pair, k in enumerate(judged)}
     given_here = np.array([np.sqrt(np.mean(traces[2 * pair + 1][keep] ** 2))
                            for pair in range(len(judged))])
     levels = given_here / given_here.max() if given_here.max() > 0 else given_here

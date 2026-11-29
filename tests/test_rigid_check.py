@@ -3,6 +3,7 @@
 
 import numpy as np
 import pytest
+from scipy.optimize import brentq
 from test_motion_geometry import RATE, Layout
 
 from hertzforge import Project
@@ -278,6 +279,11 @@ def test_too_few_channels_to_check_one_against_the_others():
         'cannot be told from the ones it pulls with it'),
         ('the other channels fix little of the motion read here, so the scores here rest on '
         'little: 10Z+, 20X+, 20Z+'))
+    # none can be left out of the fit: with six, no channel is checked against the others
+    spoiled = rc.rigid_check(changed(seven.history(), lambda rows: rows[1].__imul__(2.0),
+                                     response_dof=list(seven.dofs)), seven.geometry(), BAND)
+    assert all(one.fitted for one in spoiled.channels)
+    assert len(spoiled.scored) == len(check.scored)
 
 
 def test_sensors_in_a_line_read_five_motions():
@@ -417,3 +423,54 @@ def test_with_few_channels_to_spare_one_off_is_found_or_said_not_to_be_told():
                               'with it')
     # one is left out, and no more: seven are needed to check one against the others
     assert sum(not one.fitted for one in check.channels) == 1
+
+
+def deleted(data, lines):
+    """By fitting again without each channel: what the others do not give of it as a share
+    of its mean square, what leaving it out takes off the sum of squares, and what that is
+    measured against."""
+    count, motions = lines.shape
+    whole = np.sum((data - lines @ np.linalg.lstsq(lines, data, rcond=None)[0]) ** 2)
+    share, drops = [], []
+    for k in range(count):
+        others = [row for row in range(count) if row != k]
+        motion = np.linalg.lstsq(lines[others], data[others], rcond=None)[0]
+        drops.append(whole - np.sum((data[others] - lines[others] @ motion) ** 2))
+        share.append(np.sum((data[k] - lines[k] @ motion) ** 2) / np.sum(data[k] ** 2))
+    against = [min(np.median(drops), (whole - drop) / (count - motions - 1)) for drop in drops]
+    return np.array(share), np.array(drops), np.array(against)
+
+
+@pytest.mark.parametrize(('off', 'count'), [((0,), 11), ((0, 1, 2), 30)])
+def test_standing_out_is_nine_times_what_the_others_leave(off, count):
+    """`_spread` against fitting again without each channel. One channel off is measured
+    against what the others leave without it; three off alike against the median, since
+    what the others leave still holds two of them. Just under nine times it does not stand
+    out, and just over it does."""
+    rng = np.random.default_rng(3)
+    lines = rng.standard_normal((count, 6))
+    basis = np.linalg.svd(lines, full_matrices=False)[0]
+    rigid = lines @ rng.standard_normal((6, 400)) * 5.0
+    noise = rng.standard_normal((count, 400))
+    extra = rng.standard_normal((len(off), 400))
+
+    def made(size):
+        data = rigid + noise
+        data[list(off)] += size * extra
+        return data
+
+    def ratio(size):
+        _share, drops, against = deleted(made(size), lines)
+        return drops[0] / against[0]
+
+    which = {(0,): 'others', (0, 1, 2): 'median'}[off]
+    for times, stands in ((8.5, False), (9.5, True)):
+        data = made(brentq(lambda size, times=times: ratio(size) - times, 0.0, 50.0))
+        share, drops, against = deleted(data, lines)
+        assert drops[0] / against[0] == pytest.approx(times)
+        is_median = against[0] == np.median(drops)
+        assert is_median == (which == 'median'), 'the case does not read what it is for'
+        found_share, found = rc._spread(data @ data.T, list(range(count)), basis)
+        assert np.allclose(found_share, share)
+        assert bool(found[0]) is stands
+        assert found.tolist() == (drops > 9.0 * against).tolist()
