@@ -1,0 +1,133 @@
+//! The prediction before the first play, from the model alone.
+//!
+//! - **The first drive:** `matrix`'s seed with the parameters given.
+//! - **The reachable reference:** `H H+ R` per record line, with `H+` the
+//!   weighted Moore-Penrose inverse (every singular value above the
+//!   numerical-rank floor, no regularization), on lines in the band with a
+//!   trusted control, and zero elsewhere, since no law changes the drive
+//!   there. With the same weights and mask as `matrix`, this is where
+//!   `matrix` settles on a structure equal to its model
+//!   (`mimo_twr_tall_settled_error_equals_unreachable_part`).
+//! - **The unreachable part per control:** the rms about the mean of
+//!   `R - H H+ R` as a percentage of the rms about the mean of that
+//!   control's reference. Reference content outside the band counts as
+//!   unreachable.
+//! - **The first drive's peak** (absolute) **and rms** (about the mean) per
+//!   drive, at full level.
+//! - **The condition number by line:** the unweighted model's largest over
+//!   smallest singular value on every grid line (infinite where the smallest
+//!   is zero).
+
+use crate::inverse::{line_inverse, mat_vec, singular_values, Regularization};
+use crate::law::{record_len, Context, Prepared, RecordLaw};
+use crate::matrix::{MatrixLaw, MatrixParams};
+use crate::model::Model;
+use crate::refusal::Refusal;
+use crate::spectrum::{channels_irfft, channels_rfft, peak, rms_about_mean};
+use crate::C64;
+
+const ZERO: C64 = C64::new(0.0, 0.0);
+
+/// What the model says before the first play.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prediction {
+    /// The first drive at full level, flat, `drives x record_len`.
+    pub first_drive: Vec<f64>,
+    /// The reachable reference, flat, `controls x record_len`.
+    pub reachable: Vec<f64>,
+    /// Per control, the unreachable part as a percentage of its reference's
+    /// rms about the mean (0 for a control whose reference is flat).
+    pub unreachable_pct: Vec<f64>,
+    /// Per drive, the first drive's absolute peak at full level.
+    pub drive_peak: Vec<f64>,
+    /// Per drive, the first drive's rms about the mean at full level.
+    pub drive_rms: Vec<f64>,
+    /// Per grid line, the model's condition number.
+    pub condition: Vec<f64>,
+}
+
+/// The prediction for a reference (`controls x record_len`, full level).
+pub fn predict(
+    model: &Model,
+    ctx: &Context,
+    params: MatrixParams,
+    reference: &[f64],
+) -> Result<Prediction, Refusal> {
+    let law = MatrixLaw::new(model, ctx, params)?;
+    let p = Prepared::new(model, ctx)?;
+    let (n, m) = (p.n(), p.m());
+    let nr = record_len("reference", reference, n)?;
+    let first_drive = law.seed(reference)?.drive;
+    let lines = nr / 2 + 1;
+    let r = channels_rfft(reference, n, nr)?;
+    let mut reach = vec![ZERO; n * lines];
+    let mut h = vec![ZERO; n * m];
+    let mut w = vec![0.0; n];
+    let mut rv = vec![ZERO; n];
+    let mut dv = vec![ZERO; m];
+    let mut yv = vec![ZERO; n];
+    let exact = Regularization::Truncate {
+        condition_limit: f64::INFINITY,
+    };
+    for k in 0..lines {
+        let f = k as f64 * p.fs_hz / nr as f64;
+        if !p.in_band(f) || !p.line_weights(f, &mut w) {
+            continue;
+        }
+        p.grid.response_at(f, &mut h);
+        for c in 0..n {
+            rv[c] = r[c * lines + k];
+        }
+        let inv = line_inverse(&h, n, m, &w, exact, 0.0)?;
+        mat_vec(&inv.z, m, n, &rv, &mut dv);
+        mat_vec(&h, n, m, &dv, &mut yv);
+        for c in 0..n {
+            reach[c * lines + k] = yv[c];
+        }
+    }
+    drop(r);
+    let reachable = channels_irfft(&reach, n, nr)?;
+    drop(reach);
+    let unreachable_pct = (0..n)
+        .map(|c| {
+            let rc = &reference[c * nr..(c + 1) * nr];
+            let base = rms_about_mean(rc);
+            if base <= 0.0 {
+                return 0.0;
+            }
+            let diff: Vec<f64> = rc
+                .iter()
+                .zip(&reachable[c * nr..(c + 1) * nr])
+                .map(|(a, b)| a - b)
+                .collect();
+            100.0 * rms_about_mean(&diff) / base
+        })
+        .collect();
+    let drive_peak = (0..m)
+        .map(|j| peak(&first_drive[j * nr..(j + 1) * nr]))
+        .collect();
+    let drive_rms = (0..m)
+        .map(|j| rms_about_mean(&first_drive[j * nr..(j + 1) * nr]))
+        .collect();
+    let ones = vec![1.0; n];
+    let mut condition = Vec::with_capacity(p.grid.lines());
+    for k in 0..p.grid.lines() {
+        p.grid.response_on_grid(k, &mut h);
+        let s = singular_values(&h, n, m, &ones)?;
+        let smax = s.first().copied().unwrap_or(0.0);
+        let smin = s.last().copied().unwrap_or(0.0);
+        condition.push(if smin > 0.0 {
+            smax / smin
+        } else {
+            f64::INFINITY
+        });
+    }
+    Ok(Prediction {
+        first_drive,
+        reachable,
+        unreachable_pct,
+        drive_peak,
+        drive_rms,
+        condition,
+    })
+}
