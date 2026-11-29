@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Box3, Raycaster, Vector2, Vector3 } from 'three';
-import { SQUARE, StageCamera, isSquare, lookAtFace, turnView } from './projection';
+import { SQUARE, StageCamera, isSquare, lookAtFace, pointerRay, turnView } from './projection';
+import { STAGE, onStage } from './waterfall';
 import { TrackballControls } from './trackball';
 import { fitDistance } from './fit';
 import { CUBE_FACES, TURN_ARC, cubeFaceUnder, cubeLetters, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
@@ -29,6 +30,24 @@ describe('a 3-D view in parallel projection', () => {
 		const { cam } = camera();
 		expect((cam as unknown as { isOrthographicCamera: boolean }).isOrthographicCamera).toBe(true);
 		expect(cam.isPerspectiveCamera).toBe(false);
+	});
+
+	it('reads a pointer on the stage floor at the place drawn under it', () => {
+		// a handle dragged along the floor follows the pointer: the ray under where a floor point is
+		// drawn meets the floor at that point, anywhere in the picture and at any zoom
+		for (const zoom of [1, 6]) {
+			const { cam } = camera([3, -4, 2.5], [STAGE.x / 2, STAGE.y / 2, 0]);
+			cam.zoom = zoom;
+			cam.updateProjectionMatrix();
+			for (const point of [[0, 0, 0], [STAGE.x, 0, 0], [0.2 * STAGE.x, 0.5 * STAGE.y, 0], [0.9 * STAGE.x, -0.1, 0]]) {
+				const [x, y] = drawn(cam, point);
+				const { origin, direction } = pointerRay(cam, x, y);
+				const hit = onStage(origin.toArray(), direction.toArray());
+				expect(hit).not.toBeNull();
+				expect(hit![0]).toBeCloseTo(point[0], 9);
+				expect(hit![1]).toBeCloseTo(point[1], 9);
+			}
+		}
 	});
 
 	it('draws a length the same at any depth', () => {

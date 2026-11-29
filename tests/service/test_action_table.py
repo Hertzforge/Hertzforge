@@ -542,13 +542,26 @@ def test_sensors_says_a_table_names_no_sensor_model(rich):
     assert 'no sensor model' in _refusal(rich.project, found['id'], {'table': name})
 
 
-def test_apply_truncation_names_the_row_that_sets_a_span(rich):
+def test_truncation_is_one_action_that_opens_on_the_historys_own_span(rich):
+    """Set and applied in its one form, as a filter is: Apply Truncation is not a row. The
+    form opens on the span the history holds, or on its whole record when it has none, to the
+    last digit, so the span drawn on the plot starts at the record's ends and can be applied."""
     history = named(rich, 'time_history')
-    found = _offered(rich, history, 'Apply Truncation', 'project.truncate_data')
-    assert not found['ready'] and 'Truncation sets one' in found['reason']
-    assert 'Truncation sets one' in _refusal(rich.project, found['id'], {'source': history})
-    rich.project[history].truncation = (0.0, 0.01)
-    assert _offered(rich, history, 'Apply Truncation', 'project.truncate_data')['ready']
+    rows = {r['id']: r for r in table(rich, history)[0]['rows']}
+    assert 'project.truncate_data' not in rows
+    found = rows['project.set_truncation']
+    assert found['ready'] and found['live'] and 'under' not in found
+    held = rich.project[history]
+    first, last = float(held.abscissa[0]), float(held.abscissa[-1])
+    assert (float(found['fill']['start']), float(found['fill']['stop'])) == (first, last)
+    # what the row fills is a span the operation stores as it stands
+    typed = {'source': history, 'start': float(found['fill']['start']),
+             'stop': float(found['fill']['stop'])}
+    assert _refusal(rich.project, found['id'], typed) is None
+    held.truncation = type(held.suggest_truncation())(first + 0.25, last - 0.125)
+    found = _offered(rich, history, 'Truncation', 'project.set_truncation')
+    assert (float(found['fill']['start']), float(found['fill']['stop'])) \
+        == (first + 0.25, last - 0.125)
 
 
 def test_a_set_with_no_mass_unit_says_so_for_a_state_space_model(rich):
@@ -678,7 +691,8 @@ def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):
     assert rows['group.calculus']['kind'] == 'group'
     assert rows['project.integrate']['under'] == rows['project.differentiate']['under'] \
         == 'group.calculus'
-    assert rows['project.truncate_data']['under'] == 'project.set_truncation'
+    # so is a truncation
+    assert 'project.truncate_data' not in rows and 'under' not in rows['project.set_truncation']
     # the object's own acts are under a row that is not an action
     assert rows[OBJECT_GROUP]['kind'] == 'group'
     assert rows['self.rename']['under'] == OBJECT_GROUP
@@ -688,9 +702,10 @@ def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):
     assert len(children) == len(set(children)) and not set(children) & set(NESTS)
     assert not set(children) & set(OBJECT_ROWS)
     # a row whose setting cannot run stays where it was
-    loose = nested([{'id': 'project.set_truncation', 'verb': 'Truncation', 'kind': 'run',
+    assert NESTS['project.resample_reading'] == ('project.resample',)
+    loose = nested([{'id': 'project.resample_reading', 'verb': 'Resample View', 'kind': 'run',
                      'ready': False, 'reason': 'no'},
-                    {'id': 'project.truncate_data', 'verb': 'Apply Truncation', 'kind': 'run',
+                    {'id': 'project.resample', 'verb': 'Resample', 'kind': 'run',
                      'ready': True}])
     assert all('under' not in row for row in loose)
 

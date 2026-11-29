@@ -115,7 +115,8 @@ def spectrum(title: str, x: dict, y: dict, lines: Sequence[dict],
 def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', 'under'],
            label: str | None = None, drag: dict[str, Any] | None = None,
            window: Sequence[float] | None = None, level: int = 0, rows: int = 1,
-           snap: dict[str, float] | None = None) -> dict[str, Any]:
+           snap: dict[str, float] | None = None,
+           within: tuple[float, float] | None = None) -> dict[str, Any]:
     """A span of x behind a spectrum's curves: a `frame` averaged from, a
     `cut` left out, a `span` (its edges drawn, nothing shaded), or lines `over` or
     `under` an abort limit, shaded in the limit's color. With
@@ -126,7 +127,11 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
     `rows`, since frames that overlap cannot share one. A dragged span of frames
     carries `snap`: a frame's length (`frame`) and the step from one frame to the
     next (`hop`), in x, and the record's ends (`low`, `high`), so the plot can
-    draw the whole frames a drag would leave while it is still being dragged."""
+    draw the whole frames a drag would leave while it is still being dragged.
+    A dragged span that is what is kept of a record carries `within`, the
+    record's ends: the span stays between them while it is dragged, and the
+    `cut` regions drawn with it follow its edges, one from the low end to its
+    x0 and one from its x1 to the high end."""
     out: dict[str, Any] = {'x0': float(x0), 'x1': float(x1), 'kind': kind}
     if label:
         out['label'] = label
@@ -138,6 +143,8 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
         out['rows'] = int(rows)
     if snap is not None:
         out['snap'] = {key: float(value) for key, value in snap.items()}
+    if within is not None:
+        out['within'] = {'low': float(within[0]), 'high': float(within[1])}
     return out
 
 

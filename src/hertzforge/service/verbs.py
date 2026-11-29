@@ -219,6 +219,9 @@ UNOFFERED = frozenset({'project.add_solid_hole', 'project.place', 'project.reord
                        # (`project.set_filter` with `keep`); the verb stays for scripts
                        # and for a filtered history's recipe (Brandon, 2026-11-17)
                        'project.filter_data',
+                       # and a truncation in Truncation (`project.set_truncation` with
+                       # `keep`), where its span is dragged on the plot
+                       'project.truncate_data',
                        # an element is added in its family's Edit, by clicking its nodes
                        # in Add mode
                        'project.add_element'})

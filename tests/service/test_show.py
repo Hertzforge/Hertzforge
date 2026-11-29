@@ -506,13 +506,14 @@ def test_a_channel_table_on_a_geometry_is_the_geometry_with_arrows_by_role(plate
         shown(plate, geometry, table, prefs={'arrow_role': 'loud'})
 
 
-def test_a_histories_forms_with_no_apply_are_averaging_and_the_wavelet_it_draws(plate):
-    # Averaging stores each change as it is made; Wavelet changes nothing and is drawn again
+def test_a_histories_live_forms_are_averaging_truncation_and_the_wavelet_it_draws(plate):
+    # Averaging and Truncation store each change as it is made; Wavelet changes nothing and is
+    # drawn again
     history = named(plate, 'time_history')
     table = projects.actions(plate, {'objects': [history]})['table']
     rows = [row for column in table['columns'] for row in column['rows']]
     live = {row['id'] for row in rows if row.get('live')}
-    assert live == {'project.set_averaging', 'project.wavelet'}
+    assert live == {'project.set_averaging', 'project.set_truncation', 'project.wavelet'}
     assert {row['id'] for row in rows if row.get('shows')} == {'project.wavelet'}
 
 
@@ -609,6 +610,77 @@ def test_channels_picked_in_a_table_are_the_only_arrows_on_its_geometry(plate, v
     assert '2 DOF arrows (2 channels picked)' in some['note']
     assert some['offers']['arrow_roles'] == [], 'the pick is the choice'
     assert len(some['views']) == 1
+
+
+def test_the_truncation_form_draws_its_span_on_the_history(plate, validate):
+    project = plate.project
+    history = named(plate, 'time_history')
+    held = project[history]
+    first, last = float(held.abscissa[0]), float(held.abscissa[-1])
+    total = len(held.abscissa)
+    for flat, kind in ((False, 'waterfall'), (True, 'spectrum')):
+        # the form as it opens on a history with no span: the whole record, to drag in from
+        whole = shown(plate, history, prefs={'truncation': {}, 'flat': flat}, validate=validate)
+        (view,) = whole['views']
+        (span,) = view['regions']
+        assert view['view'] == kind and (span['kind'], span['x0'], span['x1']) == ('span', first, last)
+        assert whole['note'].startswith(f'the whole record, {first:g} to {last:g} s')
+        out = shown(plate, history, prefs={'truncation': {'start': 0.5, 'stop': 1.5}, 'flat': flat},
+                    validate=validate)
+        (view,) = out['views']
+        before, after, span = view['regions']
+        assert [(r['kind'], r['x0'], r['x1']) for r in (before, after, span)] == [
+            ('cut', first, 0.5), ('cut', 1.5, last), ('span', 0.5, 1.5)]
+        assert span['drag']['op'] == 'project.set_truncation'
+        assert span['drag']['params'] == {'source': history, 'record': 1, 'dragged': True}
+        assert (span['drag']['low'], span['drag']['high']) == ('start', 'stop')
+        assert span['within'] == {'low': first, 'high': last}
+        kept = round(held.sample_rate) + 1
+        assert out['note'] == (f'keeping 0.5 to 1.5 s: 1 s of {last - first:g} s, '
+                               f'{kept:,} of {total:,} samples')
+    # what was typed is drawn, not stored
+    assert held.truncation is None
+    # one field typed: the other is the record's end, or the span the history holds
+    assert [r['x0'] for r in shown(plate, history, prefs={'truncation': {'start': 2.0}})
+            ['views'][0]['regions']] == [first, 2.0]
+    from hertzforge.core.truncate import Truncation
+    held.truncation = Truncation(1.0, 3.0)
+    try:
+        regions = shown(plate, history, prefs={'truncation': {'start': 2.0}})['views'][0]['regions']
+        assert [(r['x0'], r['x1']) for r in regions] == [(first, 2.0), (3.0, last), (2.0, 3.0)]
+        # a span that cannot be: said, and nothing drawn
+        backward = shown(plate, history, prefs={'truncation': {'start': 5.0}})
+        assert 'truncation not drawn' in backward['note'] and 'runs forward' in backward['note']
+        assert 'regions' not in backward['views'][0]
+        outside = shown(plate, history, prefs={'truncation': {'stop': last + 1.0}})
+        assert 'truncation not drawn' in outside['note'] and 'not inside it' in outside['note']
+        assert 'regions' not in outside['views'][0]
+    finally:
+        held.truncation = None
+    # closed, the form draws nothing
+    assert 'regions' not in shown(plate, history)['views'][0]
+    for bad in ({'span': [0, 1]}, {'start': 'early'}, {'start': True}, [0.5, 1.5]):
+        with pytest.raises(ProtocolError, match='"truncation"'):
+            shown(plate, history, prefs={'truncation': bad})
+
+
+def test_the_span_alone_is_asked_for_without_the_plot(plate, validate):
+    history, geometry = named(plate, 'time_history'), named(plate, 'geometry')
+    draft = {'start': 0.5, 'stop': 1.5}
+    drawn = projects.truncation(plate, {'name': history, 'truncation': draft})
+    validate(drawn, 'truncationDrawn')
+    whole = shown(plate, history, prefs={'truncation': draft})
+    assert drawn['regions'] == whole['views'][0]['regions'], 'as the whole view draws them'
+    assert drawn['note'] == whole['note']
+    # with nothing typed, the whole record
+    (span,) = projects.truncation(plate, {'name': history})['regions']
+    assert span['kind'] == 'span' and span['x0'] == float(plate.project[history].abscissa[0])
+    refused = projects.truncation(plate, {'name': history, 'truncation': {'start': 9e9}})
+    assert refused['regions'] == [] and 'truncation not drawn' in refused['note']
+    with pytest.raises(ProtocolError, match='not a time history'):
+        projects.truncation(plate, {'name': geometry})
+    with pytest.raises(ProtocolError, match='"truncation" holds start and stop'):
+        projects.truncation(plate, {'name': history, 'truncation': {'span': 1}})
 
 
 def test_the_frames_alone_are_asked_for_without_the_plot(plate, validate):

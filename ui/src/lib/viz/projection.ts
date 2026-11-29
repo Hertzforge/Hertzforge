@@ -52,6 +52,18 @@ export class StageCamera extends PerspectiveCamera {
 }
 
 /**
+ * The ray under a place in the picture, `x` and `y` from -1 to 1: where it starts and which way it
+ * runs. The view is parallel, so every ray runs the way the camera looks and they differ in where
+ * they start; a ray drawn from the camera's own position through the place, as a perspective view's
+ * is, lands near the middle of the picture wherever the pointer is. It starts on the far side of
+ * the camera, behind everything the view draws.
+ */
+export function pointerRay(camera: StageCamera, x: number, y: number): { origin: Vector3; direction: Vector3 } {
+	camera.updateMatrixWorld();
+	return { origin: new Vector3(x, y, -1).unproject(camera), direction: camera.getWorldDirection(new Vector3()) };
+}
+
+/**
  * Turn a camera to look straight at a face of the model's axes: from the +X side for axis 0 and
  * sign 1, from below for axis 2 and sign -1. Looking at that face already, it turns to the
  * opposite one. What it looks at and how far it stands stay as they are. Z is up on screen from

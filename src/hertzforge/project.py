@@ -4615,12 +4615,12 @@ class Project(dict):
             record.setdefault('params', {}).update(start=data.start, stop=data.stop)
 
     def truncate_data(self, source: Any, *, records: Sequence[int] | None = None) -> str:
-        """Cut a time history to its truncation span (Apply Truncation in
-        the truncate view): every channel between start and stop, on the
+        """Cut a time history to its truncation span (Apply on the
+        Truncation form): every channel between start and stop, on the
         record's original clock.
 
-        The span is the history's `truncation`, set in the truncate
-        view. Unlike `filter_data`, there is no suggested value to fall
+        The span is the history's `truncation`, set on the Truncation
+        form or by dragging the span on the history's plot. Unlike `filter_data`, there is no suggested value to fall
         back on, because the only neutral span is the whole record and
         keeping all of it changes nothing. With no span set this raises
         ValueError.

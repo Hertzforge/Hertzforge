@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -813,6 +813,35 @@ def averaging(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str,
     return {'regions': regions or [], 'note': note}
 
 
+def truncation(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.truncation`: the regions that draw a truncation on a time history's
+    plot, without the plot (`show.truncation_drawn`): `truncation` holds what the
+    Truncation form holds, as `project.show`'s `prefs.truncation` does. The shell
+    asks this as the form is typed into and after a drag, so only the span and the
+    cut ends are drawn again."""
+    from hertzforge.core.data import TimeHistory
+
+    from . import show as showing
+
+    state = _open(state, 'project.truncation')
+    name = _name(params, 'name', 'project.truncation')
+    if not isinstance(state.project[name], TimeHistory):
+        raise bad_request(f'{name} is not a time history')
+    drawn = params.get('truncation') or {}
+    if not _numbers_of(drawn, showing.TRUNCATION_FIELDS):
+        raise bad_request('project.truncation "truncation" holds '
+                          + ' and '.join(showing.TRUNCATION_FIELDS) + ', each a number')
+    regions, note = showing.truncation_drawn(state.project, name, dict(drawn))
+    return {'regions': regions or [], 'note': note}
+
+
+def _numbers_of(held: Any, fields: Sequence[str]) -> bool:
+    """Whether `held` is an object of numbers under some of `fields` and nothing else."""
+    return isinstance(held, Mapping) and not set(held) - set(fields) and all(
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        for value in held.values())
+
+
 def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.show`: what a selection in the tree shows (`service.show`)."""
     from . import show as showing
@@ -855,6 +884,10 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
                                   and not set(drawn) - set(showing.AVERAGING_FIELDS)):
         raise bad_request('project.show "averaging" is null or holds '
                           + ', '.join(showing.AVERAGING_FIELDS))
+    cut = prefs.get('truncation')
+    if cut is not None and not _numbers_of(cut, showing.TRUNCATION_FIELDS):
+        raise bad_request('project.show "truncation" is null or holds '
+                          + ' and '.join(showing.TRUNCATION_FIELDS) + ', each a number')
     if prefs.get('drive') is not None and not isinstance(prefs['drive'], str):
         raise bad_request('project.show "drive" is a DOF or null')
     if 'arrow_role' in prefs and prefs['arrow_role'] not in VALUES_CHOICES:

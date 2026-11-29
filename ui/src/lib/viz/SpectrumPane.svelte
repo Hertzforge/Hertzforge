@@ -24,6 +24,7 @@
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
+	import { heldWithin, previewCuts, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
@@ -1114,6 +1115,13 @@
 			if (part === 'move') [left, right] = [a + d, b + d];
 			else if (part === 'low') left = Math.min(a + d, right - 2);
 			else right = Math.max(b + d, left + 2);
+			if (region.within) {
+				// kept on the record, with the ends it would cut drawn as it is dragged, and where it stands
+				const kept = heldWithin(region.within, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+				[left, right] = [plot.valToPos(kept.x0, 'x'), plot.valToPos(kept.x1, 'x')];
+				el.dataset.count = spanText(kept, view.x.unit);
+				drawRegions(previewCuts(shownRegions, region.within, kept), el);
+			}
 			el.style.left = `${left}px`;
 			el.style.width = `${right - left}px`;
 			if (region.snap) {
@@ -1135,6 +1143,12 @@
 		window.addEventListener('pointerup', up);
 	}
 
+	/** Whether the pointer is over one of a span's edges, where a press moves that edge alone. */
+	function nearEdge(e: PointerEvent, el: HTMLDivElement): boolean {
+		const box = el.getBoundingClientRect();
+		return Math.min(Math.abs(e.clientX - box.left), Math.abs(e.clientX - box.right)) <= EDGE_PX;
+	}
+
 	/** The span being dragged, kept on the plot apart from the regions drawn under it. */
 	let heldRegion: HTMLDivElement | null = null;
 
@@ -1150,6 +1164,8 @@
 		heldRegion = held;
 		regionEls = [];
 		drawnRegions = [];
+		// beside a kept span, what is cut is dimmed over the curves, so the plot shows what is kept
+		const veiled = list.some((r) => r.within);
 		list.forEach((r, k) => {
 			if (held && r.drag) return;
 			const el = document.createElement('div');
@@ -1167,6 +1183,11 @@
 				el.classList.add('drag');
 				el.addEventListener('mousedown', (e) => e.stopPropagation());
 				el.addEventListener('pointerdown', (e) => startSpan(e, k, el));
+				// an edge that moves alone says so under the pointer
+				if (r.drag.high) el.addEventListener('pointermove', (e) => el.classList.toggle('edge', e.buttons === 0 && nearEdge(e, el)));
+				plot!.over.appendChild(el);
+			} else if (veiled && r.kind === 'cut') {
+				el.classList.add('veil');
 				plot!.over.appendChild(el);
 			} else plot!.under.appendChild(el);
 			regionEls.push(el);
@@ -1941,6 +1962,11 @@
 		background: var(--region-cut);
 	}
 
+	/* the ends a kept span cuts, over the curves: they fade toward the plot's background */
+	.plot :global(.region.cut.veil) {
+		background: color-mix(in srgb, var(--bg-plot) 62%, transparent);
+	}
+
 	/* a line outside an abort limit, across its bin: red over, blue under */
 	.plot :global(.region.over) {
 		background: color-mix(in srgb, #d6453d 45%, transparent);
@@ -1960,7 +1986,7 @@
 		cursor: grab;
 	}
 
-	/* how many frames a drag would leave, said on the span while it is dragged */
+	/* how many frames a drag would leave, or where a kept span stands, said on the span while it is dragged */
 	.plot :global(.region.drag[data-count]::after) {
 		content: attr(data-count);
 		position: absolute;
@@ -1975,6 +2001,10 @@
 		background: color-mix(in srgb, var(--bg-1) 90%, transparent);
 		border: 1px solid var(--line-2);
 		border-radius: var(--radius-sm, 4px);
+	}
+
+	.plot :global(.region.drag.edge) {
+		cursor: ew-resize;
 	}
 
 	.plot :global(.region.drag:hover) {

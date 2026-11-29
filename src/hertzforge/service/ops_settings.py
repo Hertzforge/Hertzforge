@@ -1,10 +1,13 @@
 """A time history's analysis settings, set from the shell: its averaging,
 its filter and its truncation span, which Compute Spectra and Compute
-PSDs, the filtered history and Apply Truncation then read. Each is an
+PSDs, the filtered history and the truncated one then read. Each is an
 operation whose params open on the history's own settings (`setting`)
 and whose result draws the setting on one record, and reads back what was
-stored. Filter is set and applied in one: with `keep` it adds the filtered
-history and draws that.
+stored. Filter and Truncation are each set and applied in one: with `keep`
+they add the filtered or the truncated history and draw that. An averaging
+and a truncation are also drawn on the history's own plot while their form
+is open (`averaging_regions`, `truncation_regions`), where their span is
+dragged.
 """
 
 from __future__ import annotations
@@ -65,6 +68,12 @@ CUT_START = Param('start', 'Start', 'number', default=0.0, unit='s', step=0.1,
                   setting='truncation.start')
 CUT_STOP = Param('stop', 'Stop', 'number', default=1.0, unit='s', step=0.1,
                  setting='truncation.stop')
+CUT_KEEP = Param('keep', 'Add the truncated record (else the span is stored)', 'boolean',
+                 default=False)
+#: the edges are where a drag on the plot let go, not what the form holds: set from the
+#: view, and never asked for
+CUT_DRAGGED = Param('dragged', 'Edges from a drag on the plot', 'boolean', default=False,
+                    in_view=True)
 
 
 def settings_of(obj: Any) -> dict[str, dict[str, Any]]:
@@ -411,35 +420,106 @@ def set_filter(project: Any, params: dict[str, Any]) -> list[dict]:
             v.reading(f'Filter of {name}', rows)]
 
 
+def _ends(history: Any) -> tuple[float, float]:
+    """The times of a record's first and last samples."""
+    return float(history.abscissa[0]), float(history.abscissa[-1])
+
+
+def dragged_span(history: Any, start: float, stop: float) -> tuple[float, float]:
+    """A span let go on the plot, as a truncation takes it: each edge at the
+    time of the sample nearest it, so the span is inside the record and says
+    the samples it keeps, and at least two samples long. A pointer is let go
+    at a pixel, which is many samples wide and may lie past the record's end;
+    the time it reads to twelve figures is not one anyone chose."""
+    times = np.asarray(history.abscissa, dtype=float)
+    if times.size < 2:
+        raise refused('the record holds fewer than two samples, so there is no span to keep')
+
+    def nearest(at: float) -> int:
+        above = int(np.clip(np.searchsorted(times, at), 1, times.size - 1))
+        return above - 1 if at - times[above - 1] <= times[above] - at else above
+
+    low, high = nearest(float(start)), nearest(float(stop))
+    if high <= low:
+        high = min(low + 1, times.size - 1)
+        low = high - 1
+    return float(times[low]), float(times[high])
+
+
+def truncation_said(history: Any, truncation: Any) -> str:
+    """A truncation in words, with how much of the record it keeps."""
+    first, last = _ends(history)
+    times = np.asarray(history.abscissa, dtype=float)
+    kept = int(np.count_nonzero((times >= truncation.start) & (times <= truncation.stop)))
+    if truncation.start <= first and truncation.stop >= last:
+        return (f'the whole record, {first:g} to {last:g} s: drag an edge of the span, or '
+                'type a start or a stop')
+    return (f'{truncation.describe()}: {truncation.stop - truncation.start:g} s of '
+            f'{last - first:g} s, {kept:,} of {times.size:,} samples')
+
+
+def truncation_regions(name: str, history: Any, truncation: Any, record: int = 1) -> list[dict]:
+    """What draws a truncation on a history's plot: each end it cuts, shaded,
+    then the span it keeps, an edge dragged or the middle slid
+    (`project.set_truncation` with `dragged`). The span carries the record's
+    ends (`within`), so it stays on the record while it is dragged and the
+    cut ends follow it. `record` is the record a typed form's own trace is
+    drawn on, from 1, which the drag carries back."""
+    first, last = _ends(history)
+    start, stop = truncation.start, truncation.stop
+    regions = [v.region(a, b, 'cut', label) for a, b, label in (
+        (first, start, f'Cut, {first:g} to {start:g} s'),
+        (stop, last, f'Cut, {stop:g} to {last:g} s')) if b > a]
+    regions.append(v.region(
+        start, stop, 'span', 'Kept. Drag an edge, or the middle to slide it',
+        v.dragging('project.set_truncation', {'source': name, 'record': record, 'dragged': True},
+                   'start', 'stop'), within=(first, last)))
+    return regions
+
+
 def set_truncation(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.set_truncation`: the span Apply Truncation keeps, on the
-    record's own clock and inside it."""
+    """`project.set_truncation`: a time history's truncation, set and applied
+    in one place, as its filter is. The span is on the record's own clock and
+    inside it, and is stored on the history either way. Without `keep` the
+    picked record is drawn with the ends that would be cut shaded and the kept
+    span to drag; with it the truncated history is added
+    (`Project.truncate_data`), every channel cut at the same two times. A
+    span that keeps the whole record is refused then, since nothing would be
+    cut. With `dragged` the edges are where a drag on the plot let go, and
+    each is taken to the sample nearest it (`dragged_span`)."""
     from hertzforge.core.truncate import Truncation
 
     name = params['source']
     history = project[name]
-    first, last = float(history.abscissa[0]), float(history.abscissa[-1])
+    first, last = _ends(history)
     start, stop = params['start'], params['stop']
+    if params.get('dragged'):
+        start, stop = dragged_span(history, start, stop)
     if start < first or stop > last:
         raise refused(f'{name} runs from {first:g} s to {last:g} s; the span '
                       f'{start:g} to {stop:g} s is not inside it')
     record = _shown(history, name, params)
     try:
-        history.truncation = Truncation(start, stop)
+        truncation = Truncation(start, stop)
     except ValueError as error:
         raise refused(str(error)) from None
+    if params.get('keep') and start <= first and stop >= last:
+        raise refused(f'the span is the whole of {name}, so nothing would be cut: drag an '
+                      'edge of the span on the plot, or type a start or a stop')
+    history.truncation = truncation
     project.record_setting(name, 'truncation', history.truncation)
-    cut = [v.region(a, b, 'cut', label) for a, b, label in (
-        (first, start, f'Cut, {first:g} to {start:g} s'),
-        (stop, last, f'Cut, {stop:g} to {last:g} s')) if b > a]
-    # the kept span, its edges or the whole dragged
-    cut.append(v.region(start, stop, 'span', 'Drag an edge, or the middle to slide it',
-                        v.dragging('project.set_truncation',
-                                   {'source': name, 'record': record + 1}, 'start', 'stop')))
-    return [_trace(history, name, record, cut),
+    if params.get('keep'):
+        from .ops_project import _derived
+
+        return _derived(project, lambda: project.truncate_data(name))
+    times = np.asarray(history.abscissa, dtype=float)
+    kept = int(np.count_nonzero((times >= start) & (times <= stop)))
+    return [_trace(history, name, record, truncation_regions(name, history, truncation,
+                                                             record + 1)),
             v.reading(f'Truncation of {name}', [
         v.row('From', start, 's', 'info'), v.row('To', stop, 's', 'info'),
-        v.row('Kept', stop - start, 's', 'info')])]
+        v.row('Kept', stop - start, 's', 'info'),
+        v.row('Samples kept', f'{kept:,} of {times.size:,}', None, 'info')])]
 
 
 OPERATIONS = (
@@ -472,7 +552,9 @@ OPERATIONS = (
         commits='keep'),
     Operation(
         id='project.set_truncation', title='Truncation', workspace='signals', everywhere=True,
-        summary='The span of a time history Apply Truncation keeps.',
-        params=(HISTORY, CUT_START, CUT_STOP, SHOWN), outputs=('spectrum', 'reading'),
-        run=set_truncation, edits=True),
+        summary='A time history cut to a span of its record: drag the span\'s edges on the '
+                'plot, or type its start and stop, and Apply adds the truncated history.',
+        params=(HISTORY, CUT_START, CUT_STOP, SHOWN, CUT_DRAGGED, CUT_KEEP),
+        outputs=('spectrum', 'reading', 'waterfall'), run=set_truncation, edits=True,
+        commits='keep'),
 )

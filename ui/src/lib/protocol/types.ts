@@ -176,6 +176,8 @@ export interface Region {
 	rows?: number;
 	/** A dragged span of frames: a frame's length and the step between frames, in x, and the record's ends, to draw the whole frames a drag would leave while it is dragged. */
 	snap?: { frame: number; hop: number; low: number; high: number };
+	/** A dragged span that is what is kept of a record, with the record's ends: it stays between them while dragged, and the `cut` regions drawn with it follow its edges. */
+	within?: { low: number; high: number };
 	/** Present when the span is dragged: `op` runs with `params`, the new x0 as `low`, x1 as `high`. */
 	drag?: { op: string; params: Record<string, unknown>; low: string; high?: string };
 }

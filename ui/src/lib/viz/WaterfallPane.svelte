@@ -57,13 +57,14 @@
 		type Material
 	} from 'three';
 	import { TrackballControls } from './trackball';
-	import { SQUARE, StageCamera, isSquare, lookAtFace, turnView } from './projection';
+	import { SQUARE, StageCamera, isSquare, lookAtFace, pointerRay, turnView } from './projection';
 	import { cubeFaceUnder, drawViewCube, placeCubeLetters, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
 	import { AXIS_HEX } from './pick';
 	import type { ParamValues } from '$lib/forms/params';
 	import type { Role, WaterfallView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { draggedSpan, framesText, previewFrames, wallGlyph, windowBands, type DragPart } from './frames';
+	import { heldWithin, previewCuts, spanText } from './keptSpan';
 	import type { Region } from '$lib/protocol/types';
 	import { colormap, colormapGradient } from './colormap';
 	import { formatCount, formatNumber, formatTick, withUnit } from './format';
@@ -84,6 +85,7 @@
 		stageMap,
 		onStage,
 		regionHandles,
+		cutVeil,
 		regionMarks,
 		handleStrokes,
 		type HandlePart,
@@ -216,11 +218,13 @@
 	/** The regions' shading and edges, rebuilt on a scale change or as one is dragged. */
 	let regionFaces: Mesh | null = null;
 	let regionEdges: LineSegments | null = null;
+	/** The veil over each span the stage leaves out, which dims the curves inside it. */
+	let regionVeil: Mesh | null = null;
 	/** The handles a draggable region is moved by, one set of points for each part. */
 	let regionGrips: Points[] = [];
 	/** A region being dragged, with its edges as they stand. */
 	let draggingRegion: { k: number; x0: number; x1: number; part: DragPart } | null = null;
-	/** How many frames the span being dragged would leave, said over the stage; null when none is dragged. */
+	/** How many frames the span being dragged would leave, or where a kept span stands, said over the stage; null when none is dragged. */
 	let dragCount = $state<string | null>(null);
 	let frame: LineSegments | null = null;
 	let colorTexture: DataTexture;
@@ -377,14 +381,14 @@
 
 	/** Each region on the floor and the back wall, the one being dragged at its edges as they stand. */
 	function buildRegions() {
-		for (const old of [regionFaces, regionEdges, ...regionGrips]) {
+		for (const old of [regionFaces, regionEdges, regionVeil, ...regionGrips]) {
 			if (!old) continue;
 			scene.remove(old);
 			old.geometry.dispose();
 			(old.material as PointsMaterial).map?.dispose();
 			(old.material as Material).dispose();
 		}
-		regionFaces = regionEdges = null;
+		regionFaces = regionEdges = regionVeil = null;
 		regionGrips = [];
 		// while a span of frames is dragged, the whole frames it would leave are drawn in place of the ones before
 		let regions = shownRegions;
@@ -393,11 +397,16 @@
 			const kept = draggedSpan(dragged.snap, draggingRegion.part, dragged, draggingRegion.x0, draggingRegion.x1);
 			dragCount = framesText(kept.count);
 			regions = [...previewFrames(shownRegions, dragged.snap, kept), { ...dragged, x0: draggingRegion.x0, x1: draggingRegion.x1 }];
+		} else if (draggingRegion && dragged?.within) {
+			// a kept span dragged: the ends it would cut are drawn in place of the ones before, and it says where it stands
+			dragCount = spanText(draggingRegion, view.x.unit);
+			regions = [...previewCuts(shownRegions, dragged.within, draggingRegion).filter((r) => r !== dragged), { ...dragged, x0: draggingRegion.x0, x1: draggingRegion.x1 }];
 		} else dragCount = null;
 		if (!regions.length) return;
 		const faces: number[] = [];
 		const alphas: number[] = [];
 		const edges: number[] = [];
+		const veiled: number[] = [];
 		const flat = (triangles: number[], alpha: number) => {
 			faces.push(...triangles);
 			for (let v = 0; v < triangles.length / 3; v++) alphas.push(alpha);
@@ -429,6 +438,8 @@
 			}
 			// a span is its edges alone, as on the flat plot: shading it would wash out its frames
 			if (r.kind !== 'span') flat(m.faces, REGION_OPACITY);
+			// what is left out is dimmed where it stands, every record of it
+			if (r.kind === 'cut') veiled.push(...cutVeil(a, b));
 			edges.push(...m.edges);
 		});
 		const f = new BufferGeometry();
@@ -444,6 +455,15 @@
 		regionEdges = new LineSegments(e, new LineBasicMaterial({ color: new Color(cssVar('--blue-2')), transparent: true, opacity: 0.9, depthTest: false }));
 		regionEdges.renderOrder = 2;
 		scene.add(regionFaces, regionEdges);
+		if (veiled.length) {
+			const g = new BufferGeometry();
+			g.setAttribute('position', new BufferAttribute(new Float32Array(veiled), 3));
+			regionVeil = new Mesh(g, new MeshBasicMaterial({ color: new Color(cssVar('--bg-plot')), transparent: true, opacity: VEIL_OPACITY, side: DoubleSide, depthWrite: false }));
+			// after the curves, so the ones behind a face of it are dimmed by it, and before the
+			// span's edges and handles, which stay as bright as they were
+			regionVeil.renderOrder = 1;
+			scene.add(regionVeil);
+		}
 		const handles = onspan ? handlesNow() : [];
 		for (const part of ['low', 'move', 'high'] as const) {
 			const at = handles.filter((h) => h.part === part).flatMap((h) => h.at);
@@ -462,9 +482,8 @@
 	/** Where the pointer meets the stage: the abscissa there, and the depth it met at. */
 	function pointerOnStage(e: PointerEvent): { x: number; depth: number } | null {
 		const box = canvasHost.getBoundingClientRect();
-		const ndc = new Vector3(((e.clientX - box.left) / box.width) * 2 - 1, -((e.clientY - box.top) / box.height) * 2 + 1, 0.5).unproject(camera);
-		const dir = ndc.sub(camera.position).normalize();
-		const hit = onStage([camera.position.x, camera.position.y, camera.position.z], [dir.x, dir.y, dir.z]);
+		const { origin, direction: dir } = pointerRay(camera, ((e.clientX - box.left) / box.width) * 2 - 1, -((e.clientY - box.top) / box.height) * 2 + 1);
+		const hit = onStage([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z]);
 		if (!hit) return null;
 		return { x: unfraction(hit[0] / STAGE.x, xRange, logX), depth: hit[1] };
 	}
@@ -527,6 +546,8 @@
 				draggingRegion = { k, x0: r.x0 + d, x1: r.x1 + d, part };
 			} else if (part === 'low') draggingRegion = { k, x0: Math.min(now.x, r.x1), x1: r.x1, part };
 			else draggingRegion = { k, x0: r.x0, x1: Math.max(now.x, r.x0), part };
+			// a kept span stays on its record
+			if (r.within) draggingRegion = { k, part, ...heldWithin(r.within, part, r, draggingRegion.x0, draggingRegion.x1) };
 			buildRegions();
 		};
 		const up = () => {
@@ -547,6 +568,8 @@
 	/** How dark a region without a window is shaded, and a window's shape on the back wall. */
 	const REGION_OPACITY = 0.16;
 	const GLYPH_OPACITY = 0.3;
+	/** How far a span left out is dimmed toward the plot's background. */
+	const VEIL_OPACITY = 0.6;
 
 	/** How near a handle, in pixels, a press takes it, and how wide one is drawn. */
 	const HANDLE_PX = 14;
@@ -917,7 +940,7 @@
 		geometry.dispose();
 		frame?.geometry.dispose();
 		for (const grips of regionGrips) (grips.material as PointsMaterial).map?.dispose();
-		for (const mesh of [...marks.values(), regionFaces, regionEdges, ...regionGrips]) {
+		for (const mesh of [...marks.values(), regionFaces, regionEdges, regionVeil, ...regionGrips]) {
 			if (!mesh) continue;
 			mesh.geometry.dispose();
 			(mesh.material as Material).dispose();
@@ -1414,7 +1437,7 @@
 		text-align: center;
 	}
 
-	/* how many frames a drag would leave, said over the stage while it is dragged */
+	/* how many frames a drag would leave, or where a kept span stands, said over the stage while it is dragged */
 	.dragcount {
 		position: absolute;
 		top: 52px;
