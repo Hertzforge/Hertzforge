@@ -24,9 +24,9 @@ def history(layout):
 
 @pytest.fixture(scope='module')
 def rocked(layout):
-    """Three table tests whose rocking, 0.6 % of the translation 0.3 m out, is a motion of
-    its own: under the bending in the band, so six motions do not stand clear."""
-    return [layout.table_test(axis, rocking=0.006, own=1.0) for axis in range(3)]
+    """Three table tests whose rocking, 0.3 % of the translation 0.3 m out, is a motion of
+    its own: near the noise, so six motions do not stand clear."""
+    return [layout.table_test(axis, rocking=0.003, own=1.0) for axis in range(3)]
 
 
 def test_rocking_of_its_own_places_the_sensors_where_six_do_not_stand_clear(layout, rocked):
@@ -34,12 +34,15 @@ def test_rocking_of_its_own_places_the_sensors_where_six_do_not_stand_clear(layo
     layout gives them back as rigid motion, and the positions rest on them."""
     found = mg.recover(rocked, averagings=[FRAMES] * 3, turned=False)
     assert found.unclear.startswith('six rigid motions do not stand clear in ')
-    assert 'the sixth strongest motion is 4.5 times the seventh' in found.unclear
+    assert 'the sixth strongest motion is 3.3 times the seventh' in found.unclear
+    assert found.motion.band == pytest.approx((1.5, 17.5)), 'the lowest bands it moves in'
     assert found.relied and found.weak_rigid > 0.999 and not found.turned_only
     assert found.notes[-1].startswith('the sensors are placed on the six strongest motions '
-                                      'all the same. The three weaker ones are 99.')
+                                      'all the same. The three weaker ones are ')
+    assert found.notes[-1].endswith('% rigid motion of this layout, and the positions rest on '
+                                    'them')
     angle, median, worst = layout.apart(found)
-    assert angle < 2.0 and median < 0.006 and worst < 0.02, 'on a layout 0.6 m across'
+    assert angle < 0.5 and median < 0.012 and worst < 0.02, 'on a layout 0.6 m across'
     # a size and an image are given as to any layout that was placed
     sized = mg.place(found, span=1.2, length_unit='m')
     assert sized.length_unit == 'm' and sized.unclear == found.unclear and sized.relied
@@ -84,19 +87,24 @@ def test_too_few_channels_to_tell_leaves_the_positions_a_guess():
     assert 'there are too few channels to tell' in found.notes[-1]
 
 
-def test_weaker_rocking_still_is_a_guess_with_the_directions_of_the_strong_motions(layout):
-    """Rocking of its own at 0.3 %, under the bending: three motions stand clear and six
-    do not. With no geometry to place them, the sensors are placed on the six strongest,
-    and their directions rest on the three strongest of the six, which are put first."""
-    tests = [layout.table_test(axis, rocking=0.003, own=1.0) for axis in range(3)]
-    motion = mg.rigid_motion(tests, averagings=[FRAMES] * 3)
-    assert motion.count == 3 and motion.without_six and motion.six.shape == (24, 6)
+def test_the_six_motions_are_read_strongest_first_in_the_lowest_bands(layout):
+    """Where six do not stand clear they are read in the lowest bands the data moves in,
+    where the bending is least, and put in the order of their strength: the directions
+    rest on the first three."""
+    tests = layout.table_tests(rocking=0.03)
+    motion = mg.rigid_motion(tests, averagings=[FRAMES] * 3, turned=False)
+    assert motion.count == 6 and motion.without_six and motion.six is motion.basis
+    assert motion.band == pytest.approx((1.5, 17.5))
     assert np.all(np.diff(motion.weights) <= 0) and motion.weights[2] > 20 * motion.weights[3]
     assert np.allclose(motion.six.T @ motion.six, np.eye(6), atol=1e-9)
-    found = mg.recover(tests, averagings=[FRAMES] * 3, turned=False)
-    assert found.unclear and not found.relied and not found.turned_only
-    angle, median, _worst = layout.apart(found)
-    assert angle < 2.0 and median > 0.05
+    # read as turned, the same tests are three motions over the band they stay the same in
+    turned = mg.rigid_motion(tests, averagings=[FRAMES] * 3)
+    assert turned.count == 3 and turned.six is None and turned.band[1] > 40.0
+    # a band that is given is read the same two ways
+    given = mg.rigid_motion(tests, (10.0, 40.0), averagings=[FRAMES] * 3, turned=False)
+    assert given.count == 6 and given.band == (10.0, 40.0)
+    assert given.without_six.startswith('six rigid motions do not stand clear in 10 to 40 Hz')
+    assert mg.rigid_motion(tests, (10.0, 40.0), averagings=[FRAMES] * 3).count == 3
 
 
 def test_six_clear_motions_are_read_as_before_and_say_nothing_of_it(layout, history):
@@ -137,7 +145,7 @@ def test_the_misfit_is_what_the_layout_leaves_of_the_weighted_motions(layout, ro
     assert found.misfit == pytest.approx(np.linalg.norm(left) / np.linalg.norm(weighted), rel=1e-6)
     assert found.weak_rigid == pytest.approx(
         1.0 - np.sum(left[:, 3:] ** 2) / np.sum(weighted[:, 3:] ** 2), rel=1e-6)
-    assert 0.0005 < found.misfit < 0.002
+    assert 1e-5 < found.misfit < 0.002
 
 
 def test_positions_are_found_with_the_directions_held(layout):
@@ -186,7 +194,7 @@ def test_the_weaker_motions_must_hold_twice_the_positions_fitted(kinds, relied):
     """A sensor of two axes or more is three positions and one of one axis two, less the
     four the motion cannot give (the shift and the size)."""
     some = Layout(kinds=kinds)
-    tests = [some.table_test(axis, rocking=0.006, own=1.0) for axis in range(3)]
+    tests = [some.table_test(axis, rocking=0.003, own=1.0) for axis in range(3)]
     found = mg.recover(tests, averagings=[FRAMES] * 3, turned=False)
     assert found.unclear and found.weak_rigid > mg.WEAK_RIGID
     assert found.relied is relied

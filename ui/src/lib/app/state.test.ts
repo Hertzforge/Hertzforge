@@ -228,6 +228,47 @@ describe('a drag in a reading', () => {
 	});
 });
 
+describe('a span dragged on a preview', () => {
+	// Brandon, 2026-11-29: a limit the plot shows is set by dragging it on the plot.
+	const inferGeometry = {
+		id: 'project.geometry_from_motion',
+		title: 'Infer Geometry',
+		workspace: 'signals',
+		modules: ['signals'],
+		commits: 'keep',
+		opens_previewed: true,
+		outputs: ['spectrum', 'reading'],
+		params: [geometry, { name: 'low', label: 'Band from', type: 'number', default: 0 }, { name: 'high', label: 'Band to', type: 'number', default: 0 }, { name: 'keep', label: 'Create', type: 'boolean', default: false }]
+	} as unknown as OperationDescriptor;
+	const band = { op: inferGeometry.id, params: {}, low: 'low', high: 'high' };
+
+	async function opened() {
+		const made = make();
+		made.app.catalog = { operations: [addBlock, editSolid, inferGeometry] } as never;
+		await made.a.perform(row(inferGeometry), column);
+		await made.a.run(true);
+		return made;
+	}
+
+	it('sets the fields it names and previews again, without applying', async () => {
+		const { a, runs } = await opened();
+		const before = runs.length;
+		await a.spanOnReading(band, 12.5, 48);
+		expect(runs.length).toBe(before + 1);
+		expect(runs.at(-1)?.params).toMatchObject({ low: 12.5, high: 48, keep: false });
+		expect(a.currentValues).toMatchObject({ low: 12.5, high: 48 });
+		expect(a.reading?.title).toBe('Infer Geometry, preview');
+	});
+
+	it('of another operation than the one open runs nothing', async () => {
+		const { a, runs } = await opened();
+		const before = runs.length;
+		await a.spanOnReading({ ...band, op: 'project.set_truncation' }, 1, 2);
+		expect(runs.length).toBe(before);
+		expect(a.currentValues).toMatchObject({ low: 0, high: 0 });
+	});
+});
+
 describe('a form with a Preview button', () => {
 	// Brandon, 2026-11-11: a Mesh tickbox meant "the preview until ticked"; Apply should mean do it.
 	const meshSolids = {

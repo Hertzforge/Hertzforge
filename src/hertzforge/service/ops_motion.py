@@ -126,25 +126,28 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
 
 def _motions(title: str, bands: Any, values: Any, count: int,
              band: tuple[float, float] | None, label: str) -> dict:
-    """The evidence the band rests on: the amplitude of the eight
-    strongest motions in each third-octave band (the singular values of
-    the band's spectra), as densities relative to the strongest, stepped
-    across their bands, with `band` marked as `label`. The band is not
-    dragged: a drag stores a setting on the object, and this band is the
-    form's, kept with nothing.
-    Six stand above the rest where the structure moves as a rigid body,
-    and three where it only translates; the `count` read are drawn as
-    measured."""
+    """The evidence the band rests on: the eight largest singular values
+    of the channels' spectra in each band of a few lines, as the response
+    data's own mode indicator function, relative to the largest, each
+    drawn flat across its band, with `band` marked as `label`. Six stand
+    above the rest where the structure moves as a rigid body, three where
+    it only translates, and a mode shows where the first one rises; the
+    `count` read are drawn as measured.
+
+    The band is dragged on the plot, an edge or the whole of it: the
+    form's Band from and Band to take the new edges and the preview is
+    drawn again from them."""
     edges = np.asarray(bands, dtype=float)
     density = np.asarray(values) / np.sqrt(np.diff(edges))[:, None]
     top = float(density.max()) or 1.0
-    centers = np.sqrt(edges[:-1] * edges[1:])
-    lines = [v.series(f'Motion {k + 1}', 'measured' if k < count else 'other', centers,
+    centers = (edges[:-1] + edges[1:]) / 2.0
+    lines = [v.series(f'Singular value {k + 1}', 'measured' if k < count else 'other', centers,
                       np.maximum(density[:, k] / top, FLOOR), 'steps', edges)
              for k in range(density.shape[1])]
-    regions = [] if band is None else [v.region(band[0], band[1], 'span', label)]
+    drag = v.dragging('project.geometry_from_motion', {}, 'low', 'high')
+    regions = [] if band is None else [v.region(band[0], band[1], 'span', label, drag)]
     return v.spectrum(title, v.axis('Frequency', 'Hz', 'log'),
-                      v.axis('Amplitude density, of the strongest', None, 'log'), lines,
+                      v.axis('Singular value, of the largest', None, 'log'), lines,
                       regions=regions)
 
 
@@ -153,13 +156,14 @@ def _not_clear(title: str, error: NotClear) -> list[dict]:
     a sixth one rises, if any, can be seen and typed, and why, with nothing made."""
     label = 'Band, three stood clear' if error.count else 'Band judged'
     said = str(error)
-    return [_motions(f'Motions of {title}', error.bands, error.values, error.count, error.band,
+    return [_motions(f'Singular values of {title}', error.bands, error.values, error.count, error.band,
                      label),
             v.reading(f'Geometry from the motion of {title}', [
                 v.row('Sensors', said[0].upper() + said[1:], None, 'fail'),
-                v.row('Bands', 'the strongest motions of each third-octave band are drawn: six '
+                v.row('Bands', 'the singular values of the channels\' spectra are drawn: six '
                       f'that stand {CLEAR:g} times above the rest place the sensors, and a band '
-                      'typed in Band from and Band to is read there', None, 'info'),
+                      'dragged on the plot, or typed in Band from and Band to, is read there',
+                      None, 'info'),
                 v.row('Not created', 'nothing is made until the sensors can be placed', None,
                       'info')])]
 
@@ -294,8 +298,8 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.geometry_from_motion`: the sensors of one or several time
     histories, placed and turned by the rigid motion in their low band
     (`Project.motion_sensors`). The first view is the sensors where they
-    were placed, each channel an arrow; the second the motions in each
-    third-octave band, with the band read marked on it; then the sensors
+    were placed, each channel an arrow; the second the singular values of
+    the channels' spectra, with the band read marked on it to be dragged; then the sensors
     as a table and what was and was not settled.
     Where the data holds three translations and no rotation the sensors
     are turned and not placed, and the views say so: the table gives the
@@ -341,7 +345,7 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     else:
         scene = f'Sensors of {title} as they are turned, set out on a grid'
     return [_scene(scene, recovered, model),
-            _motions(f'Motions of {title}', recovered.motion.bands, recovered.motion.values,
+            _motions(f'Singular values of {title}', recovered.motion.bands, recovered.motion.values,
                      # placed on six all the same, whichever way the band was read
                      6 if recovered.unclear else recovered.motion.count, recovered.motion.band,
                      'Band, chosen' if settings['band'] is None else 'Band'),
@@ -365,7 +369,8 @@ summary='Where the sensors are and how they are turned, read from the data alone
                 'Where six motions do not stand clear the sensors are placed on the six '
                 'strongest all the same, and the reading says whether the positions are to be '
                 'relied on. The preview draws the '
-                'sensors and the motions in each third-octave band, the band read marked. The '
+                'sensors and the singular values of the channels\' spectra, the band read marked '
+                'on them to be dragged. The '
                 'data cannot give the size or tell the layout from its mirror image: a '
                 'geometry that holds some of the nodes gives both, or a span the size. Apply '
                 'adds a geometry with a node and a coordinate system for each sensor. Tests on '

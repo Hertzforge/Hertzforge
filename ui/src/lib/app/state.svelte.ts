@@ -775,6 +775,19 @@ class AnalyzeState {
 		await this.run();
 	}
 
+	/**
+	 * A span on a reading's plot let go at new edges (a band dragged on a preview): the form's fields
+	 * the span names take them, and the reading is drawn again from them. An operation that commits
+	 * is previewed, never applied, by a drag. A span of another operation than the one open is left.
+	 */
+	async spanOnReading(drag: { op: string; params: Record<string, unknown>; low: string; high?: string }, x0: number, x1: number): Promise<void> {
+		const op = this.op;
+		if (!op || !this.reading || drag.op !== op.id) return;
+		const patch = { ...drag.params, [drag.low]: x0, ...(drag.high ? { [drag.high]: x1 } : {}) } as ParamValues;
+		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
+		await this.run(!!op.commits);
+	}
+
 	private previewTimer: ReturnType<typeof setTimeout> | null = null;
 	private previewKey = '';
 	private previewSeq = 0;

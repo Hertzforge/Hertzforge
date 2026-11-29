@@ -74,8 +74,12 @@ TRANSLATIONS = 3
 QUANTITIES = ('acceleration', 'velocity', 'displacement')
 #: how far a motion must stand above the next, in amplitude, to be counted
 CLEAR = 5.0
-#: the candidate bands the default band is chosen among: third octaves
-BAND_STEP = 2.0 ** (1.0 / 3.0)
+#: the candidate bands the default band is chosen among: this many spectral lines each,
+#: the fewest a count of motions is steady on, so the singular values are read nearly
+#: line by line and the band can end close under the first mode
+BAND_LINES = 4
+#: and no more bands than this: they are widened to hold more lines where there would be
+MOST_BANDS = 256
 #: how many bands above the lowest that moves the rigid band may start
 REACH = 3
 #: the parts a band is cut into to take its subspace to zero frequency, and
@@ -166,8 +170,8 @@ class Motion:
     edges, Hz, and `values` (bands, k) the amplitudes of the strongest
     motions in each, largest first, the evidence the band was chosen on.
     `notes` say what was left out or could not be done, and `without_six`
-    why six motions do not stand clear, '' when they do. Then `six`
-    (channels, 6) are the six strongest motions of the band all the same,
+    why six motions do not stand clear, '' when they do. Where six were
+    read all the same, `six` (channels, 6) are those, strongest first,
     and `weights` their amplitudes, for the fit that places the sensors
     on them anyway (`fit_weak`)."""
 
@@ -434,17 +438,20 @@ def clear_motions(values: np.ndarray) -> int:
 
 
 def _candidate_bands(pool: _Pool) -> np.ndarray:
-    """Third-octave edges from the lowest band that holds two lines of
-    every history to half the lowest top line."""
-    edges = [2.0 * pool.spacing / (BAND_STEP - 1.0)]
-    while edges[-1] * BAND_STEP <= pool.top / 2:
-        edges.append(edges[-1] * BAND_STEP)
-    return np.array(edges)
+    """The edges of bands of `BAND_LINES` lines, of the history whose
+    lines are farthest apart, from its second line to half the lowest top
+    line; of more lines each where that would be more than `MOST_BANDS`
+    bands. An edge lies midway between two lines, so no line is on one."""
+    lowest = 1.5 * pool.spacing
+    span = pool.top / 2 - lowest
+    lines = max(BAND_LINES, int(np.ceil(span / pool.spacing / MOST_BANDS)))
+    width = lines * pool.spacing
+    return lowest + width * np.arange(max(int(np.floor(span / width)), 0) + 1)
 
 
 def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = None, *,
                  records: Sequence[Sequence[int] | None] | None = None,
-                 averagings: Sequence[Any] | None = None) -> Motion:
+                 averagings: Sequence[Any] | None = None, turned: bool = True) -> Motion:
     """The rigid motion in the low band of one or several time histories.
 
     Every history must hold the same channels (`motion_channels`); their
@@ -452,12 +459,15 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     way together give the motions none has alone. The frames are each
     history's own averaging, or `averagings` where given.
 
-    With no `band`, it is the lowest run of third-octave bands in which
-    six motions stand `CLEAR` times above the seventh: below it the
+    With no `band`, it is the lowest run of bands of `BAND_LINES`
+    spectral lines in which six motions stand `CLEAR` times above the
+    seventh, read from the singular values of the channels' spectra band
+    by band (`Motion.values`): below it the
     excitation has not started, and above it the structure bends. Where
-    there is no such run it is the one in which three stand clear of the
-    fourth and stay the same three, read as the three translations, and
-    failing that the lowest bands the data moves in, with six motions
+    there is no such run it is, with `turned`, the one in which three
+    stand clear of the fourth and stay the same three, read as the three
+    translations. Failing that, and without `turned`, it is the lowest
+    bands the data moves in, where the bending is least, with six motions
     read all the same and `Motion.without_six` saying they do not stand
     clear. A band that is given is read as it is, in the same three ways.
     The
@@ -502,7 +512,8 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
             band = _clear_band(edges, values, len(histories))
         except NotClear as six:
             translating = _translating_band(
-                edges, values, [vectors[:, :TRANSLATIONS] for _a, vectors in found])
+                edges, values, [vectors[:, :TRANSLATIONS] for _a, vectors in found]
+            ) if turned else None
             if translating is None:
                 band = _lowest_band(edges, values)
             else:
@@ -525,29 +536,26 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
         raise ValueError(f'{", ".join(still[:4])}{" and others" * (len(still) > 4)} '
                          f'do{"es" * (len(still) == 1)} not move in {low:g} to {high:g} Hz: a '
                          'dead channel cannot be placed; pick the records without it')
-    # a band the rule chose was judged third octave by third octave already. One that was
+    # a band the rule chose was judged a few lines at a time already. One that was
     # given is judged at its low end, where the bending the rest of it holds is least and
     # is taken out afterwards (`_at_zero`)
     parts = min(SUB_BANDS, lines // SUB_BAND_LINES)
     end = low + (high - low) / parts if parts >= 3 else high
     judged = _amplitudes(pool.cospectrum(low, end))[0]
     if count == MOTIONS and clear_motions(judged) < MOTIONS:
-        if given and _three_stand(judged):
+        if given and turned and _three_stand(judged):
             without_six, count = _too_few(judged, low, high, len(histories)), TRANSLATIONS
         else:
             without_six = _unclear(judged, low, high)
     notes = list(notes)
     basis = _at_zero(pool, low, high, lines, notes, count)
     six = weights = None
-    if without_six:
+    if without_six and count == MOTIONS:
         # the six motions taken to zero frequency span a subspace and are in no order in
         # it: they are put in the order of what the band holds of each, strongest first,
         # so the first three are the ones the directions rest on
-        within = basis if count == MOTIONS else _at_zero(pool, low, high, lines, [], MOTIONS)
-        weights, order = _amplitudes(within.T @ together @ within)
-        six = within @ order
-        if count == MOTIONS:
-            basis = six
+        weights, order = _amplitudes(basis.T @ together @ basis)
+        basis = six = basis @ order
     return Motion(tuple(channels), basis, (low, high), edges, values, lines, tuple(notes),
                   without_six, six, weights)
 
@@ -1785,12 +1793,11 @@ def recover(histories: Sequence[Any], band: tuple[float, float] | None = None, *
     Without `turned`, and wherever neither six nor three stand clear, the
     sensors are placed on the six strongest motions all the same
     (`fit_weak`), and the result says so (`Recovered.unclear`)."""
-    motion = rigid_motion(histories, band, records=records, averagings=averagings)
+    motion = rigid_motion(histories, band, records=records, averagings=averagings,
+                          turned=turned)
     if not motion.without_six:
         return fit_poses(motion, seed)
-    if turned and motion.count == TRANSLATIONS:
-        return fit_directions(motion)
-    return fit_weak(motion, seed)
+    return fit_directions(motion) if motion.count == TRANSLATIONS else fit_weak(motion, seed)
 
 
 def assemble(recovered: Recovered) -> Any:
