@@ -1,0 +1,532 @@
+/**
+ * MIMO TWR on the wire (schema/PROTOCOL.md, "MIMO TWR"): time waveform replication at several
+ * control channels with several drives, one whole record at a time, the loop closed between plays.
+ * The run's law is chosen from the control-law catalog's `twr_mimo` world. Where a part of the wire
+ * is TWR's or MIMO Shock's, the type is theirs. Draft: no `mimo_twr.*` method is served yet.
+ */
+import type {
+	ClockDomain,
+	DataSource,
+	LadderMode,
+	LogEntry,
+	ReportItem,
+	RunRecordRef,
+	StationRef,
+	View
+} from './types';
+import type { LawEntry, MimoShape } from './mimo';
+import type { ShockLawChoice } from './shock';
+import type { TwrLawRef, TwrOutcome, TwrRefusalReason, TwrSubscribeResult } from './twr';
+
+/** Event topics of MIMO TWR. */
+export const MIMO_TWR_TOPICS = {
+	state: 'mimo_twr.state',
+	log: 'mimo_twr.log',
+	live: 'mimo_twr.live',
+	data: 'mimo_twr.data'
+} as const;
+
+/** The law world MIMO TWR's laws are listed under. */
+export const MIMO_TWR_WORLD = 'twr_mimo';
+
+/** The built-in laws, the default first. */
+export const MIMO_TWR_BUILTIN_LAWS = ['matrix', 'gradient', 'paired'] as const;
+
+/** The law check a law file must have passed, at this version, to drive hardware. */
+export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 1';
+
+/** Refusals of the `mimo_twr.*` methods: TWR's, and the law's refusals of the run. */
+export type MimoTwrRefusalReason =
+	| TwrRefusalReason
+	| 'law_shape_not_accepted'
+	| 'law_record_too_long'
+	| 'law_segmenting_not_accepted'
+	| 'law_file_over_cap';
+
+/** A MIMO TWR law's catalog entry (PROTOCOL.md, "Control Laws"). */
+export type MimoTwrLawEntry = Omit<LawEntry, 'world' | 'shapes'> & {
+	world: typeof MIMO_TWR_WORLD;
+	shapes: MimoShape[];
+};
+
+// ---- References ----
+
+/** Why a reference set was refused. */
+export type MimoTwrReferenceRule =
+	| 'sha256_invalid'
+	| 'rate_invalid'
+	| 'length_invalid'
+	| 'columns_invalid'
+	| 'wrong_length'
+	| 'non_finite'
+	| 'ends_not_at_rest';
+
+export interface MimoTwrColumnAssignment {
+	/** The column's name in the set. */
+	column: string;
+	/** The control or monitor channel it is the reference of; null for nothing. */
+	channel: string | null;
+}
+
+export interface MimoTwrReferenceSelection {
+	sha256: string;
+	columns: MimoTwrColumnAssignment[];
+}
+
+// ---- Configuration ----
+
+export type MimoTwrChannelRole = 'control' | 'monitor' | 'limit' | 'drive';
+
+export interface MimoTwrLimitBound {
+	/** About the mean, in the channel's units; null for none. */
+	peak: number | null;
+	running_rms: number | null;
+	rms_window_s: number;
+}
+
+export interface MimoTwrChannel {
+	/** The channel table id. */
+	channel: string;
+	role: MimoTwrChannelRole;
+	/** A control's weight, 0 or more (default 1). */
+	weight?: number | null;
+	/** A control's own gate, percent. */
+	gate_pct?: number | null;
+	/** A drive's ceiling at full level, V pk. */
+	ceiling_vpk?: number | null;
+	/** A limit channel's bounds. */
+	limit?: MimoTwrLimitBound | null;
+}
+
+export interface MimoTwrConditioning {
+	remove_mean: boolean;
+	highpass_hz: number | null;
+	fix_ends: boolean;
+	lead_in_s: number;
+	lead_out_s: number;
+}
+
+export interface MimoTwrIdentification {
+	/** A power of two up to 16384; null for the smallest giving 1 Hz or finer. */
+	grid_points: number | null;
+	coherence_floor: number;
+	level_db: number;
+	max_drive_vrms: number;
+}
+
+export interface MimoTwrPredictionSettings {
+	judge_reachable: boolean;
+	peak_velocity: number | null;
+	displacement_pkpk: number | null;
+}
+
+export type MimoTwrRepeats =
+	| { kind: 'once' }
+	| { kind: 'count'; count: number }
+	| { kind: 'duration'; duration_s: number };
+
+export interface MimoTwrLadder {
+	rungs_db: number[];
+	mode: LadderMode;
+	max_plays_per_rung: number;
+	repeats: MimoTwrRepeats;
+	correct_between_repeats: boolean;
+	end_on_repeat_miss: boolean;
+}
+
+export interface MimoTwrTolerances {
+	gate_pct: number;
+	envelope_alarm_frac: number;
+	envelope_abort_frac: number;
+	envelope_points_out: number;
+}
+
+export interface MimoTwrLimits {
+	max_peak_rise_db: number;
+	max_line_rise_db: number;
+	first_drive_ratio: number;
+	divergence_plays: number;
+	law_misses: number;
+}
+
+export interface MimoTwrConfig {
+	title: string;
+	fs_hz: number;
+	channels: MimoTwrChannel[];
+	reference: MimoTwrReferenceSelection;
+	conditioning: MimoTwrConditioning;
+	identification: MimoTwrIdentification;
+	prediction: MimoTwrPredictionSettings;
+	ladder: MimoTwrLadder;
+	law: ShockLawChoice;
+	tolerances: MimoTwrTolerances;
+	limits: MimoTwrLimits;
+	operator?: string;
+	article?: unknown;
+	notes?: string;
+	specification?: unknown;
+	record?: { streams: boolean };
+	metadata?: Record<string, unknown>;
+}
+
+export interface MimoTwrConfigureParams {
+	config: MimoTwrConfig;
+	dry_run?: boolean;
+}
+
+export type MimoTwrReportItem = Omit<ReportItem, 'reason'> & { reason: string };
+
+export interface MimoTwrGrid {
+	fs_hz: number;
+	record_len: number;
+	df_hz: number;
+	record_s: number;
+	section_start: number;
+	section_len: number;
+	/** The station's own rate rather than the asked one. */
+	actual?: boolean;
+}
+
+export interface MimoTwrSegmenting {
+	segment_len: number;
+	overlap: number;
+	count: number;
+}
+
+export interface MimoTwrDerived {
+	grid: MimoTwrGrid;
+	grid_points: number;
+	grid_df_hz: number;
+	/** The segments a law file would be called in; null when one call takes the record. */
+	segmenting: MimoTwrSegmenting | null;
+	identification_s: number;
+}
+
+export interface MimoTwrConfigureResult {
+	state: MimoTwrState;
+	derived: MimoTwrDerived;
+	warnings: MimoTwrReportItem[];
+}
+
+export interface MimoTwrDryRunResult {
+	errors: MimoTwrReportItem[];
+	warnings: MimoTwrReportItem[];
+	derived: MimoTwrDerived | null;
+	views: View[];
+}
+
+export interface MimoTwrConfigResult {
+	run_id: string;
+	config: MimoTwrConfig;
+	derived: MimoTwrDerived;
+	views: View[];
+}
+
+export interface MimoTwrArmParams {
+	override_ack?: string;
+}
+
+export type MimoTwrLevelParams = { delta_db: number } | { rung: number };
+
+export interface MimoTwrLevelResult {
+	level_db: number;
+}
+
+// ---- The prediction and its hold ----
+
+export type MimoTwrHoldAnswer =
+	| { channel: string; choice: 'judge_reachable' }
+	| { channel: string; choice: 'widen_tolerance'; gate_pct: number };
+
+export interface MimoTwrResolveHoldParams {
+	answers: MimoTwrHoldAnswer[];
+}
+
+export interface MimoTwrControlPrediction {
+	channel: string;
+	unreachable_pct: number;
+	gate_pct: number;
+	held: boolean;
+	peak_velocity: number | null;
+	displacement_pkpk: number | null;
+}
+
+export interface MimoTwrDrivePrediction {
+	channel: string;
+	peak_v: number;
+	rms_v: number;
+	ceiling_v: number;
+}
+
+export interface MimoTwrPrediction {
+	held: boolean;
+	controls: MimoTwrControlPrediction[];
+	drives: MimoTwrDrivePrediction[];
+}
+
+// ---- Run state ----
+
+export type MimoTwrRunState =
+	| 'unconfigured'
+	| 'configured'
+	| 'blocked'
+	| 'armed'
+	| 'running'
+	| 'review'
+	| 'held'
+	| 'stopping'
+	| 'finished';
+
+export type MimoTwrPhase =
+	| 'idle'
+	| 'feasibility_blocked'
+	| 'armed'
+	| 'sysid'
+	| 'predicting'
+	| 'coherence_hold'
+	| 'prediction_hold'
+	| 'awaiting_review'
+	| 'iterating'
+	| 'playing'
+	| 'waiting'
+	| 'holding'
+	| 'stopping'
+	| 'stopped'
+	| 'aborted';
+
+export type MimoTwrOutcome = TwrOutcome;
+
+export type MimoTwrTripKind =
+	| 'envelope'
+	| 'limit_peak'
+	| 'limit_rms'
+	| 'drive_vpk'
+	| 'input_overload'
+	| 'response_lost'
+	| 'alignment'
+	| 'divergence'
+	| 'not_converged'
+	| 'law_fault';
+
+export interface MimoTwrTrip {
+	kind: MimoTwrTripKind;
+	/** The channel table id at fault; null for a trip of the whole run. */
+	channel: string | null;
+	value: number;
+	bound: number;
+	at_frame: number | null;
+	/** A `law_fault` trip's last miss. */
+	reason?: string;
+}
+
+export interface MimoTwrEnd {
+	outcome: MimoTwrOutcome;
+	trip: MimoTwrTrip | null;
+	message: string;
+	record?: RunRecordRef;
+}
+
+export interface MimoTwrPlaysCount {
+	done: number;
+	at_rung: number;
+	of_rung: number;
+	repeats: number;
+	of_repeats: number | null;
+}
+
+export interface MimoTwrIdentificationFacts {
+	grid_points: number;
+	grid_df_hz: number;
+	/** dB against full level; null when it could not be measured. */
+	level_db: number | null;
+	passed: boolean;
+	/** Per control, in control order. */
+	coherence_mean: number[];
+	trusted_frac: number[];
+	condition_max: number;
+}
+
+export interface MimoTwrState {
+	run_id: string | null;
+	state: MimoTwrRunState;
+	phase: MimoTwrPhase;
+	title: string;
+	source: DataSource;
+	station: StationRef;
+	grid: MimoTwrGrid | null;
+	clock: ClockDomain;
+	shape: MimoShape | null;
+	controls: number;
+	drives: number;
+	limits: number;
+	monitors: number;
+	mode: LadderMode;
+	levels_db: number[];
+	level_db: number | null;
+	rung: number | null;
+	plays: MimoTwrPlaysCount;
+	t_s: number;
+	alarm: boolean;
+	identification: MimoTwrIdentificationFacts | null;
+	prediction: MimoTwrPrediction | null;
+	segmenting: MimoTwrSegmenting | null;
+	last_play: MimoTwrPlayRow | null;
+	law: TwrLawRef | null;
+	end: MimoTwrEnd | null;
+}
+
+// ---- Plays ----
+
+export type MimoTwrPlayKind = 'play' | 'repeat';
+
+export interface MimoTwrChannelVerdict {
+	channel: string;
+	passed: boolean;
+	rms_error_pct: number;
+	peak_error_pct: number;
+	spectral_error_db: number;
+	short_time_rms_db: number;
+	correlation: number;
+}
+
+export interface MimoTwrPlayVerdict {
+	passed: boolean;
+	global_rms_error_pct: number;
+	controls: MimoTwrChannelVerdict[];
+}
+
+export interface MimoTwrReadings {
+	opposition_ratio: number;
+	max_drive_share_pct: number;
+	condition_max: number;
+}
+
+export interface MimoTwrLawCall {
+	used: boolean;
+	miss: string | null;
+	segments: number;
+	call_ms: number;
+	values: Record<string, number>;
+	model_changed_lines: number | null;
+}
+
+export interface MimoTwrPlayRow {
+	index: number;
+	kind: MimoTwrPlayKind;
+	rung_db: number;
+	rung: number;
+	plays_at_rung: number;
+	verdict: MimoTwrPlayVerdict;
+	monitors: MimoTwrChannelVerdict[];
+	readings: MimoTwrReadings;
+	limited: boolean;
+	drive_vpk: number[];
+	limit_peak: number[];
+	law: MimoTwrLawCall | null;
+	trip: MimoTwrTrip | null;
+	start_frame: number;
+	frames: number;
+	at_s: number;
+}
+
+export interface MimoTwrPlaysParams {
+	since?: number;
+}
+
+export interface MimoTwrPlaysResult {
+	plays: MimoTwrPlayRow[];
+	next: number;
+}
+
+export interface MimoTwrRecordParams {
+	index: number;
+	points?: number;
+}
+
+export interface MimoTwrRecordResult {
+	play: MimoTwrPlayRow;
+	views: View[];
+}
+
+export interface MimoTwrLogResult {
+	entries: LogEntry[];
+	next: number;
+}
+
+// ---- Display ----
+
+export type MimoTwrQuantity =
+	| 'reference'
+	| 'response'
+	| 'error'
+	| 'envelope'
+	| 'drive'
+	| 'limit'
+	| 'frf'
+	| 'coherence'
+	| 'condition'
+	| 'prediction'
+	| 'error_by_play'
+	| 'law'
+	| 'scope'
+	| 'readings'
+	| 'plays';
+
+/** The quantities drawn for one channel, which a plot names with `channel`. */
+export const MIMO_TWR_CHANNEL_QUANTITIES: readonly MimoTwrQuantity[] = [
+	'reference',
+	'response',
+	'error',
+	'envelope',
+	'drive',
+	'limit',
+	'frf',
+	'coherence',
+	'scope'
+];
+
+export interface MimoTwrSubscribePlot {
+	id: string;
+	quantity: MimoTwrQuantity;
+	/** A channel table id, for a per-channel quantity. */
+	channel?: string;
+	points?: number;
+}
+
+export type MimoTwrSubscribeParams = { rate_hz?: number; plots: MimoTwrSubscribePlot[] } | { default: true };
+
+export type MimoTwrSubscribeResult = Omit<TwrSubscribeResult, 'plots' | 'quantities'> & {
+	plots: MimoTwrSubscribePlot[] | null;
+	quantities: MimoTwrQuantity[];
+};
+
+export interface MimoTwrPlayInFlight {
+	index: number;
+	kind: MimoTwrPlayKind;
+	frames_done: number;
+	frames: number;
+}
+
+export interface MimoTwrLive {
+	run_id: string | null;
+	source: DataSource;
+	state: MimoTwrRunState;
+	phase: MimoTwrPhase;
+	mode: LadderMode;
+	t_s: number;
+	level_db: number | null;
+	rung: number | null;
+	plays: MimoTwrPlaysCount;
+	play: MimoTwrPlayInFlight | null;
+	last: MimoTwrPlayVerdict | null;
+	views: View[];
+}
+
+export interface MimoTwrDataPlot {
+	id: string;
+	quantity: MimoTwrQuantity;
+	channel?: string;
+	views: View[];
+}
+
+export type MimoTwrData = Omit<MimoTwrLive, 'views'> & { plots: MimoTwrDataPlot[] };

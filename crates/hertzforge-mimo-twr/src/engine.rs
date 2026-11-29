@@ -232,6 +232,8 @@ pub struct MimoTwrConfig {
 pub enum RunState {
     Unconfigured,
     Configured,
+    /// A check before arming failed; arming needs an acknowledgement.
+    Blocked,
     Armed,
     Running,
     Review,
@@ -245,6 +247,7 @@ pub enum RunState {
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Idle,
+    FeasibilityBlocked,
     Armed,
     /// Identification.
     Sysid,
