@@ -39,15 +39,20 @@ package hertzforge:control-law@0.1.0;
 //   the core wants corrected (`iterate`). Each call has a time budget the
 //   core sets; a call past it is not used.
 // - Segments. A record too long for one call is split (`segmenting` in the
-//   setup): the setup is sent once, and each seed or iterate is then one
-//   call per segment, in index order from 0, on the same law instance,
-//   before the next play. A call's records are that segment's span of the
-//   record (the reference stays the setup's whole record; a law takes the
-//   same span of it); the core joins the returned drive segments under a
-//   window that sums to one. A law sees each segment's measurement only in
-//   that segment's call. Each segment's answer is checked and recorded as a
-//   call of its own; a miss on any segment is a miss of the whole, and the
-//   drive in force is held for the whole record.
+//   setup): the setup is sent once and carries no record samples, and each
+//   seed or iterate is then one call per segment, in index order from 0, on
+//   the same law instance, before the next play. A call's records (the
+//   reference, the responses, the limit channels, the drive in force and the
+//   drive returned) are that segment's span of the record; a call of the
+//   whole record is the one-segment case of the same contract. The core
+//   joins the returned drive segments under a window that sums to one. A law
+//   sees each segment's reference and measurement only in that segment's
+//   call. Each segment's answer is checked and recorded as a call of its
+//   own; a miss on any segment is a miss of the whole, and the drive in
+//   force is held for the whole record. A law that changes its model sees a
+//   play one segment at a time, so under a segmented call it updates its
+//   model per segment or one play late, and is not required to match what
+//   it does on the whole record in one call.
 // - The core's word is final. Whatever a law returns, the core checks it
 //   before it is played: the drive's count and length, finite samples, the
 //   values, the model report, each drive's ceiling, the growth caps and
@@ -184,9 +189,6 @@ interface mimo-twr-types {
         /// over the reference's. A structure that changes with level was
         /// measured here. Not finite when the core could not measure it.
         identification-level-db: f64,
-        /// The full-level reference of every control on the record grid:
-        /// `controls * record-len` values, control after control, EU.
-        reference: list<f64>,
         /// Each control's weight in the law's sense of error, 0 or more, at
         /// least one above 0: one per control.
         weights: list<f64>,
@@ -245,9 +247,12 @@ interface mimo-twr-types {
         plays-at-rung: u32,
         kind: play-kind,
         /// The segment this call covers, from 0; 0 when the record is not
-        /// split. The call's span of the reference is the setup's reference
-        /// over the same samples.
+        /// split.
         segment-index: u32,
+        /// The full-level reference of every control over the call's span,
+        /// EU: `controls * len` values, control after control. Present at the
+        /// seed too.
+        reference: list<f64>,
         /// The last play's control responses referred to full level, EU:
         /// `controls * len` values. Empty at the seed.
         response: list<f64>,
@@ -297,7 +302,9 @@ interface mimo-twr-types {
         /// The shapes the law accepts. The controller refuses a setup of
         /// another shape. At least one, each at most once.
         shapes: list<twr-shape>,
-        /// Whether the law changes its model as the run goes.
+        /// Whether the law changes its model as the run goes. Under a
+        /// segmented call such a law updates its model per segment or one
+        /// play late, and is not required to match its whole-record form.
         changes-model: bool,
         /// The longest record the law accepts, samples. The controller
         /// refuses a longer one.

@@ -4,8 +4,9 @@
 //!
 //! Mirrors `mimo-twr-inputs` and `mimo-twr-outputs` of
 //! `wit/control-law/twr-mimo.wit`. A call covers the record, or one segment of
-//! it when the setup splits the record: its records are then that segment's
-//! span, and the law takes the same span of the setup's reference.
+//! it when the setup splits the record: its records, the reference among them,
+//! are then that segment's span. A call of the whole record is the one-segment
+//! case.
 
 use crate::limits::MAX_LAW_VALUES;
 use crate::setup::Setup;
@@ -74,6 +75,9 @@ pub struct PlayInputs<'a> {
     pub kind: PlayKind,
     /// The segment the call covers, from 0; 0 when the record is not split.
     pub segment_index: usize,
+    /// The full-level reference of every control over the call's span, EU:
+    /// `controls * len` values, at the seed too.
+    pub reference: &'a [f64],
     /// The last play's control responses referred to full level, EU:
     /// `controls * len` values, empty at the seed.
     pub response: &'a [f64],
@@ -98,6 +102,8 @@ pub enum InputRule {
     SegmentOutOfRange,
     /// A record is not its channels times the call's length.
     WrongLength,
+    /// The reference holds a value that is not finite.
+    NonFinite,
     /// A seed that carries a measurement or a verdict, or a play that
     /// carries none.
     KindMismatch,
@@ -111,6 +117,7 @@ impl InputRule {
         match self {
             InputRule::SegmentOutOfRange => "segment_out_of_range",
             InputRule::WrongLength => "wrong_length",
+            InputRule::NonFinite => "non_finite",
             InputRule::KindMismatch => "kind_mismatch",
             InputRule::VerdictWrongCount => "verdict_wrong_count",
         }
@@ -122,6 +129,13 @@ impl PlayInputs<'_> {
     pub fn check(&self, setup: &Setup) -> Result<(), InputRule> {
         if self.segment_index >= setup.segment_count() {
             return Err(InputRule::SegmentOutOfRange);
+        }
+        let len = setup.call_len();
+        if self.reference.len() != setup.controls * len {
+            return Err(InputRule::WrongLength);
+        }
+        if !self.reference.iter().all(|x| x.is_finite()) {
+            return Err(InputRule::NonFinite);
         }
         let seed = self.kind == PlayKind::Seed;
         if seed != self.verdict.is_none() {
@@ -136,7 +150,6 @@ impl PlayInputs<'_> {
             }
             return Ok(());
         }
-        let len = setup.call_len();
         if self.response.len() != setup.controls * len
             || self.limits.len() != setup.limits * len
             || self.drive_in_force.len() != setup.drives * len

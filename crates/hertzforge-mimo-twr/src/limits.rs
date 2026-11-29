@@ -20,8 +20,8 @@ pub const MAX_RECORD_LEN: usize = 1 << 20;
 /// (controls + monitors with a reference + limit channels + drives) x frames.
 pub const BUILTIN_SAMPLE_CAP: usize = 16_777_216;
 
-/// The most samples one law-file call carries: (controls + limit channels +
-/// 2 x drives) x the frames of the call (the record, or one segment of it).
+/// The most samples one law-file call carries: (2 x controls + limit channels
+/// + 2 x drives) x the frames of the call (the record, or one segment of it).
 pub const LAW_FILE_SAMPLE_CAP: usize = 4_194_304;
 
 /// The most points on the identification's grid: a power of two.
@@ -48,10 +48,36 @@ pub const DEFAULT_IDENTIFICATION_LEVEL_DB: f64 = -20.0;
 /// The highest drive ceiling, volts peak.
 pub const MAX_DRIVE_VPK: f64 = 10.0;
 
-/// Samples a frame of a law-file call carries: every control's response and
-/// every limit channel's, the drive in force and the drive returned.
+/// Samples a frame of a law-file call carries: every control's reference and
+/// response, every limit channel's response, the drive in force and the drive
+/// returned.
 pub fn law_file_frame_samples(controls: usize, limits: usize, drives: usize) -> usize {
-    controls + limits + 2 * drives
+    2 * controls + limits + 2 * drives
+}
+
+/// A law file's linear memory cap in the law host, bytes.
+pub const LAW_FILE_MEMORY_BYTES: usize = 256 << 20;
+
+/// The bytes a law file holds of what the core hands it, at its largest: the
+/// setup's model on `lines` lines (both responses, complex; both coherences;
+/// the trusted mask, one byte a flag; the condition numbers), and one call's
+/// records over `call_len` frames, the drive it returns included, as f64. The
+/// setup's short lists (ceilings, weights, bounds, gates, ladder) are under a
+/// kilobyte at the largest sizes and are not counted. The law's own working
+/// memory is on top of this.
+pub fn law_file_lowered_bytes(
+    controls: usize,
+    limits: usize,
+    drives: usize,
+    lines: usize,
+    call_len: usize,
+) -> usize {
+    let model = (controls + limits) * drives * lines * 16
+        + (controls + limits) * lines * 8
+        + controls * lines
+        + lines * 8;
+    let call = law_file_frame_samples(controls, limits, drives) * call_len * 8;
+    model + call
 }
 
 /// Samples a run with a built-in law holds per set of records.

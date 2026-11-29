@@ -34,7 +34,9 @@ pub const BUILTIN_LAW_IDS: [&str; 3] = ["matrix", "gradient", "paired"];
 pub struct LawManifest {
     /// The shapes the law accepts: at least one, each at most once.
     pub shapes: Vec<MimoShape>,
-    /// Whether the law changes its model as the run goes.
+    /// Whether the law changes its model as the run goes. Under a segmented
+    /// call such a law updates its model per segment or one play late, and is
+    /// not required to match its whole-record form.
     pub changes_model: bool,
     /// The longest record the law accepts, frames.
     pub max_record_len: usize,

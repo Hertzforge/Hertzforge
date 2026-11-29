@@ -102,9 +102,6 @@ pub struct Setup {
     /// The level the model was taken at, dB against full level; `None` when
     /// the core could not measure it.
     pub identification_level_db: Option<f64>,
-    /// The full-level reference of every control on the record grid,
-    /// `controls * record_len` values, EU.
-    pub reference: Vec<f64>,
     /// Each control's weight in the law's sense of error, 0 or more, at
     /// least one above 0.
     pub weights: Vec<f64>,
@@ -304,13 +301,6 @@ impl Setup {
                     "the identification's level is not finite",
                 ));
             }
-        }
-        want("the reference", self.reference.len(), nc * n)?;
-        if !self.reference.iter().all(|x| x.is_finite()) {
-            return Err(err(
-                SetupRule::ValueInvalid,
-                "the reference holds a value that is not finite",
-            ));
         }
         want("the weights", self.weights.len(), nc)?;
         if !self.weights.iter().all(|w| w.is_finite() && *w >= 0.0) {

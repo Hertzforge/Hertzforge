@@ -9,12 +9,6 @@ const LINES: usize = 9;
 
 fn setup() -> Setup {
     let (nc, nd, nl) = (2, 2, 1);
-    let mut reference = vec![0.0; nc * N];
-    for c in 0..nc {
-        for n in 1..N - 1 {
-            reference[c * N + n] = ((n as f64) * 0.1 + c as f64).sin();
-        }
-    }
     Setup {
         controls: nc,
         drives: nd,
@@ -37,7 +31,6 @@ fn setup() -> Setup {
             condition: vec![1.0; LINES],
         },
         identification_level_db: Some(-20.0),
-        reference,
         weights: vec![1.0; nc],
         limit_bounds: vec![LimitBound {
             peak: Some(3.0),
@@ -67,24 +60,28 @@ fn mimo_twr_the_sizes_are_the_first_versions() {
     assert_eq!(BUILTIN_SAMPLE_CAP, 16_777_216);
     assert_eq!(LAW_FILE_SAMPLE_CAP, 4_194_304);
     assert_eq!(MAX_LAW_VALUES, 8);
-    assert_eq!(limits::law_file_frame_samples(24, 8, 12), 56);
+    // Each control's reference and response, each limit channel, the drive
+    // in force and the drive returned.
+    assert_eq!(limits::law_file_frame_samples(24, 8, 12), 80);
     assert_eq!(limits::builtin_samples(4, 1, 2, 4, 1 << 20), 11 << 20);
 }
 
 #[test]
 fn mimo_twr_a_record_too_long_for_one_call_is_split_in_half_overlapped_segments() {
-    // 4 x 4 with no limits: 12 a frame, the whole 262144-frame record does
-    // not fit; the longest power of two that does is 262144 / 2.
+    // 4 x 4 with no limits: 16 a frame. A 65536-frame record fits one call;
+    // a 524288-frame record does not, and the longest power of two that fits
+    // is 262144.
     assert_eq!(Segmenting::for_law_file(4, 0, 4, 1 << 16), None);
     let s = Segmenting::for_law_file(4, 0, 4, 1 << 19).unwrap();
     assert_eq!((s.segment_len, s.overlap, s.count), (1 << 18, 1 << 17, 3));
     assert!(s.covers(1 << 19));
-    // The largest frame: 56 a frame, 65536-frame segments.
+    // The largest frame: 80 a frame, 32768-frame segments.
     let s = Segmenting::for_law_file(24, 8, 12, 1 << 20).unwrap();
-    assert_eq!((s.segment_len, s.overlap, s.count), (65_536, 32_768, 31));
+    assert_eq!((s.segment_len, s.overlap, s.count), (32_768, 16_384, 63));
     assert!(s.covers(1 << 20));
-    assert!(56 * s.segment_len <= LAW_FILE_SAMPLE_CAP);
-    assert_eq!(s.start(30) + s.segment_len, 1 << 20);
+    assert!(80 * s.segment_len <= LAW_FILE_SAMPLE_CAP);
+    assert!(80 * 2 * s.segment_len > LAW_FILE_SAMPLE_CAP);
+    assert_eq!(s.start(62) + s.segment_len, 1 << 20);
     // One segment of the whole record is the record not split.
     let one = Segmenting {
         segment_len: N,
@@ -92,6 +89,25 @@ fn mimo_twr_a_record_too_long_for_one_call_is_split_in_half_overlapped_segments(
         count: 1,
     };
     assert!(one.covers(N));
+}
+
+/// The largest setup a law file is given, 24 controls by 12 drives with 8
+/// limit channels on a 1048576-frame record, split into 32768-frame segments,
+/// with the finest model (16384 points, 8193 lines): the model is 52697376
+/// bytes and one call 20971520, 73668896 bytes (70.3 MiB) of the 256 MiB cap.
+/// With the reference held whole in the setup it was 201326592 bytes more.
+#[test]
+fn mimo_twr_the_largest_setup_fits_a_law_files_memory() {
+    let lines = limits::MAX_GRID_POINTS / 2 + 1;
+    let s = Segmenting::for_law_file(24, 8, 12, MAX_RECORD_LEN).unwrap();
+    let model = limits::law_file_lowered_bytes(24, 8, 12, lines, 0);
+    let total = limits::law_file_lowered_bytes(24, 8, 12, lines, s.segment_len);
+    assert_eq!(model, 52_697_376);
+    assert_eq!(total - model, 20_971_520);
+    assert_eq!(total, 73_668_896);
+    assert!(total < limits::LAW_FILE_MEMORY_BYTES / 3, "{total}");
+    // The whole reference resident beside it would have been 192 MiB.
+    assert_eq!(24 * MAX_RECORD_LEN * 8, 201_326_592);
 }
 
 #[test]
@@ -167,8 +183,6 @@ fn mimo_twr_every_setup_refusal_is_named() {
             "value_invalid",
             Box::new(|s| s.identification_level_db = Some(f64::INFINITY)),
         ),
-        ("wrong_length", Box::new(|s| s.reference.truncate(N))),
-        ("value_invalid", Box::new(|s| s.reference[7] = f64::NAN)),
         ("wrong_length", Box::new(|s| s.weights = vec![1.0])),
         ("value_invalid", Box::new(|s| s.weights[0] = -1.0)),
         ("weights_invalid", Box::new(|s| s.weights = vec![0.0, 0.0])),
@@ -250,6 +264,10 @@ fn verdict(controls: usize) -> PlayVerdict {
 fn mimo_twr_every_input_refusal_is_named() {
     let s = setup();
     let (resp, lim, drv) = (vec![0.0; 2 * N], vec![0.0; N], vec![0.0; 2 * N]);
+    let mut reference = vec![0.0; 2 * N];
+    for (i, r) in reference.iter_mut().enumerate() {
+        *r = (i as f64 * 0.1).sin();
+    }
     let v = verdict(2);
     let play = PlayInputs {
         play_index: 1,
@@ -257,6 +275,7 @@ fn mimo_twr_every_input_refusal_is_named() {
         plays_at_rung: 1,
         kind: PlayKind::Play,
         segment_index: 0,
+        reference: &reference,
         response: &resp,
         limits: &lim,
         drive_in_force: &drv,
@@ -304,6 +323,48 @@ fn mimo_twr_every_input_refusal_is_named() {
             ..seed
         }),
         "kind_mismatch"
+    );
+    assert_eq!(
+        name(PlayInputs {
+            reference: &reference[..N],
+            ..seed
+        }),
+        "wrong_length"
+    );
+    let mut bad = reference.clone();
+    bad[7] = f64::NAN;
+    assert_eq!(
+        name(PlayInputs {
+            reference: &bad,
+            ..play
+        }),
+        "non_finite"
+    );
+    // A segmented call carries the segment's span of every record.
+    let mut split = setup();
+    split.segmenting = Some(Segmenting {
+        segment_len: 512,
+        overlap: 256,
+        count: 3,
+    });
+    let span = PlayInputs {
+        segment_index: 2,
+        reference: &reference[..2 * 512],
+        response: &resp[..2 * 512],
+        limits: &lim[..512],
+        drive_in_force: &drv[..2 * 512],
+        ..play
+    };
+    span.check(&split).unwrap();
+    assert_eq!(
+        PlayInputs {
+            reference: &reference,
+            ..span
+        }
+        .check(&split)
+        .unwrap_err()
+        .as_str(),
+        "wrong_length"
     );
     let short = verdict(1);
     assert_eq!(
