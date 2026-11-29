@@ -6475,9 +6475,12 @@ control, a monitor or nothing (`reference.columns`); every control has a column,
 | `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB; the first drive's predicted response peak over the first rung's reference peak; `divergence_plays`; `law_misses` |
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Random's | The run's record; none changes how the run drives |
 
-A record a law file cannot carry in one call ((controls + limit channels + 2 x drives) x frames
-over 4194304) is split into segments for the law: the longest power of two that fits, half of it
-shared with each neighbour, the drive joined under a window that sums to one. A built-in law takes
+A law call carries the call's span of every record: each control's reference and response, each
+limit channel, the drive in force and the drive returned; the law's setup carries no record. A
+record a law file cannot carry in one call ((2 x controls + limit channels + 2 x drives) x frames
+over 4194304) is split into segments for the law: the longest power of two that fits (32768
+frames at 24 controls, 12 drives and 8 limit channels), half of it shared with each neighbour, the
+drive joined under a window that sums to one. A call of the whole record is the one-segment case. A built-in law takes
 the whole record within (controls + monitors with a reference + limit channels + drives) x frames
 at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
@@ -6504,8 +6507,10 @@ the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_n
   pass (every control at or under its gate), and a rung that spends `max_plays_per_rung` without
   one ends the run `not_converged`. In `manual` each play is `mimo_twr.iterate` (a correction play)
   or `mimo_twr.play` (the passed drive again), and each rung is `mimo_twr.level`.
-- Between plays the law is called once, or once per segment, in order, when the record is split.
-  A miss on any segment is a miss of the whole: the drive in force is played again, and
+- Between plays the law is called once, or once per segment, in order, when the record is split,
+  each call with its segment's span of the reference. A law that changes its model then updates it
+  per segment or one play late, and is not held to its whole-record form. A miss on any segment is
+  a miss of the whole: the drive in force is played again, and
   `law_misses` misses in a row end the run `law_fault`.
 - During every play, on each block as it arrives: each control against its envelope's abort band
   (`envelope`), each limit channel against its bounds (`limit_peak`, `limit_rms`), input overloads
