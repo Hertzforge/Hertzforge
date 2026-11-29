@@ -1095,3 +1095,62 @@ def test_a_node_in_a_cylindrical_system_is_placed_and_not_compared(layout, on_ta
     told = project.motion_sensors(*names, known='Layout')
     assert told.agree == (6, 6) and not any(dof.startswith('20') for dof in told.off)
     assert told.sensor(20).placed
+
+
+# ---- a sensor of one axis slid along it ----------------------------------------------------
+
+
+def test_a_one_axis_sensor_is_slid_along_its_axis_and_no_other(layout, recovered):
+    """Where it sits along its axis is the one thing the motion never gives, so it is slid
+    there: by a distance along the direction its channel reads, the distances adding up."""
+    placed = mg.place(recovered, known=layout.known(FOUR), length_unit='m')
+    once = mg.slide(placed, {90: 0.05})
+    before, after = placed.sensor(90), once.sensor(90)
+    assert np.allclose(after.position - before.position, 0.05 * before.reads_along(2))
+    assert np.array_equal(after.frame, before.frame) and once.slid == {90: 0.05}
+    assert all(np.array_equal(one.position, placed.sensor(one.node).position)
+               for one in once.sensors if one.node != 90)
+    twice = mg.slide(once, {90: -0.02, 100: 0.01})
+    assert twice.slid == {90: pytest.approx(0.03), 100: 0.01} and placed.slid == {}
+    assert np.allclose(twice.sensor(90).position - before.position, 0.03 * before.reads_along(2))
+    with pytest.raises(ValueError, match='node 999 is not one of the sensors'):
+        mg.slide(placed, {999: 0.1})
+    with pytest.raises(ValueError, match='sensor 10 has 3 axes, and the data gives its place'):
+        mg.slide(placed, {10: 0.1})
+    with pytest.raises(ValueError, match='the distance sensor 90 is slid by is not a number'):
+        mg.slide(placed, {90: float('nan')})
+
+
+def test_the_sensor_nearest_a_place_is_the_one_slid_to_it(layout, recovered):
+    """A place pointed at, as on the surface the gauge is mounted to: the one-axis sensor
+    whose line passes nearest is slid along its axis to the point of the line nearest it."""
+    placed = mg.place(recovered, known=layout.known(FOUR), length_unit='m')
+    for node in (90, 100, 110):
+        found, along = mg.nearest_slide(placed, layout.position[node])
+        assert found == node
+        put = mg.slide(placed, {found: along}).sensor(node)
+        assert np.linalg.norm(put.position - layout.position[node]) < 2e-3
+    # already there, it is not moved
+    again = mg.nearest_slide(mg.slide(placed, {90: mg.nearest_slide(placed, layout.position[90])[1]}),
+                             layout.position[90])
+    assert again[0] == 90 and again[1] == pytest.approx(0.0, abs=1e-9)
+    triads = Layout(kinds=('XYZ', 'XYZ', 'XYZ'))
+    with pytest.raises(ValueError, match='no sensor of one axis has a position'):
+        mg.nearest_slide(mg.recover([triads.history()], averagings=[FRAMES]), (0.0, 0.0, 0.0))
+
+
+def test_the_project_slides_one_axis_sensors_and_makes_the_geometry_with_them(layout, history):
+    project = Project()
+    project.add('Run', history)
+    project.add('Some Nodes', Geometry(node_id=list(FOUR),
+                                       node_xyz=[layout.position[node] for node in FOUR],
+                                       length_unit='m'))
+    plain = project.motion_sensors('Run', known='Some Nodes')
+    slid = project.motion_sensors('Run', known='Some Nodes', slides={90: 0.05})
+    assert slid.slid == {90: 0.05}
+    assert np.linalg.norm(slid.sensor(90).position - plain.sensor(90).position) == pytest.approx(0.05)
+    made = project.geometry_from_motion('Run', known='Some Nodes', slides={90: 0.05})
+    where = dict(zip(project[made].node_id.tolist(), project[made].node_xyz, strict=True))
+    assert np.allclose(where[90], slid.sensor(90).position)
+    with pytest.raises(ValueError, match='sensor 20 has 3 axes'):
+        project.motion_sensors('Run', known='Some Nodes', slides={20: 0.05})

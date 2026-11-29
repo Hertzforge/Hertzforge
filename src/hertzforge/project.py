@@ -2266,7 +2266,8 @@ class Project(dict):
     def motion_sensors(self, *sources: Any, band: tuple[float, float] | None = None,
                        records: Mapping[str, Sequence[int]] | None = None,
                        known: Any = None, span: float | None = None,
-                       mirror: bool = False) -> Any:
+                       mirror: bool = False,
+                       slides: Mapping[int, float] | None = None) -> Any:
         """Where the sensors of one or several time histories are and how
         they are turned, read from the rigid motion in their low band
         (`core.motion_geometry`). Nothing is added to the project.
@@ -2321,6 +2322,11 @@ class Project(dict):
             are farthest apart, in meters, for when no node is known.
         mirror : bool, default False
             Take the other mirror image.
+        slides : mapping of int to float, optional
+            How far to slide one-axis sensors along their own axes from
+            where they were put, {node: distance}, in the result's length
+            unit: the data never says where along its axis such a sensor
+            sits (`core.motion_geometry.slide`).
 
         Returns
         -------
@@ -2354,6 +2360,9 @@ class Project(dict):
             # not settle: the sensors are placed on the six strongest all the same
             recovered = motion_geometry.recover(histories, band, records=picked,
                                                 averagings=frames, turned=False)
+        def slid(found: Any) -> Any:
+            return motion_geometry.slide(found, slides) if slides else found
+
         if recovered.turned_only:
             if span is not None or mirror:
                 raise ValueError('the data holds three translations and no rotation, so the '
@@ -2361,28 +2370,30 @@ class Project(dict):
                                  'geometry: there is no layout for '
                                  + ('a span to size' if span is not None else 'Mirror to reflect'))
             if held is None:
-                return recovered
+                return slid(recovered)
             nodes = {one.node for one in recovered.sensors}
             points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
                       if int(node) in nodes}
             # a node in a cylindrical or spherical system has no direction here: placed, not compared
             axes = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
                     for node in points}
-            return motion_geometry.turn(
+            return slid(motion_geometry.turn(
                 recovered, positions=points, length_unit=held.length_unit,
                 frames={node: np.array(rows) for node, rows in axes.items()
-                        if all(row is not None for row in rows)})
+                        if all(row is not None for row in rows)}))
         if held is None:
-            return motion_geometry.place(recovered, span=span, mirror=mirror,
-                                         length_unit='m' if span is not None else None)
+            return slid(motion_geometry.place(recovered, span=span, mirror=mirror,
+                                              length_unit='m' if span is not None else None))
         points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
-        return motion_geometry.place(recovered, span=span, known=points, mirror=mirror,
-                                     length_unit=held.length_unit)
+        return slid(motion_geometry.place(recovered, span=span, known=points, mirror=mirror,
+                                          length_unit=held.length_unit))
 
     def geometry_from_motion(self, *sources: Any, band: tuple[float, float] | None = None,
                              records: Mapping[str, Sequence[int]] | None = None,
                              known: Any = None, span: float | None = None,
-                             mirror: bool = False, name: str | None = None) -> str:
+                             mirror: bool = False,
+                             slides: Mapping[int, float] | None = None,
+                             name: str | None = None) -> str:
         """Make a geometry of the sensors of one or several time
         histories, placed and turned by the rigid motion in their low
         band (Infer Geometry; `motion_sensors` reads them).
@@ -2414,6 +2425,9 @@ class Project(dict):
             The distance between the two farthest sensors, in meters.
         mirror : bool, default False
             Take the other mirror image.
+        slides : mapping of int to float, optional
+            How far to slide one-axis sensors along their axes, as
+            `motion_sensors` takes it.
         name : str, optional
             What to call the geometry; the first history's name with
             " Sensors" when omitted.
@@ -2435,7 +2449,7 @@ class Project(dict):
 
         names = list(dict.fromkeys(self.name_of(each) for each in sources))
         recovered = self.motion_sensors(*sources, band=band, records=records, known=known,
-                                        span=span, mirror=mirror)
+                                        span=span, mirror=mirror, slides=slides)
         added = self.add(name or f'{names[0]} Sensors', motion_geometry.assemble(recovered))
         try:
             self.link(*names, added)
