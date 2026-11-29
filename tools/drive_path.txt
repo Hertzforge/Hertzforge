@@ -68,6 +68,7 @@ crates/hertzforge-law-band-average-math  the band-average law's math, run by a b
 crates/hertzforge-shock-law-math    the classical, SRS and waveform shock law math
 crates/hertzforge-mimo-shock-law-math  the multiple-drive shock law math and its safe-gain checks
 crates/hertzforge-mimo-sine-law-math  the multiple-drive sine law math: the laws' steps, the loop-speed rule, the model the drive is carried along
+crates/hertzforge-mimo-twr-law-math  the multiple-drive waveform replication law math: the laws' steps, the growth clamps, the segment split
 laws/hinv                           a law file: computes a drive
 laws/mimo-band-average              a law file: computes a drive
 laws/mimo-broyden-congruence        a law file: computes a drive

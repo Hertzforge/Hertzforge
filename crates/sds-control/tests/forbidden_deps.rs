@@ -205,6 +205,10 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // catalog only, and is on LAW_CRATES.
     "hertzforge-mimo-twr",
     "hertzforge-mimo-twr-laws",
+    // The MIMO TWR laws' math (`hertzforge-mimo-twr-law-math`, on `hertzforge-dsp`
+    // and `hertzforge-sdm` alone, built for WebAssembly as the other law math is),
+    // reviewed 2026-11-29 with the laws it serves. Written here, so on LAW_CRATES.
+    "hertzforge-mimo-twr-law-math",
 ];
 
 /// Every controller crate the repository holds (`crates/hertzforge-*`), each reviewed for
@@ -355,7 +359,9 @@ const OWN_PACKAGES: &[&str] = &["sds-control"];
 /// the MIMO TWR set (2026-11-29), with its contracts: the choice of a law
 /// (`hertzforge-mimo-twr-laws`) and the `twr-mimo-minimal` host fixture, the
 /// smallest law file of the `twr-mimo` world, written against the world's own
-/// bindings.
+/// bindings, and its laws' math (`hertzforge-mimo-twr-law-math`): the model on its
+/// grid, the per-line inverse, the laws' steps, the growth clamps and the segment
+/// split.
 const LAW_CRATES: &[&str] = &[
     "hertzforge-law-band-average-math",
     "hertzforge-law-hinv",
@@ -394,6 +400,7 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-mimo-shock-laws",
     "hertzforge-mimo-sine-law-math",
     "hertzforge-mimo-sine-laws",
+    "hertzforge-mimo-twr-law-math",
     "hertzforge-mimo-twr-laws",
     "hertzforge-mixed-laws",
     "hertzforge-random-laws",
