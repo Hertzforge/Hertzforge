@@ -267,9 +267,11 @@ def _open_app() -> int:
     from hertzforge.service.server import shell_folder
 
     if shell_folder() is None:
+        # a fresh clone has neither the shell's packages nor its build, so both steps are named
         print("This install of hertzforge carries no interface. In a source checkout, build it "
-              "with `npm --prefix ui run build`; otherwise get the desktop app from "
-              "https://hertzforge.com. `hertzforge --help` lists the commands.")
+              "once with Node.js: `npm ci --prefix ui`, then `npm --prefix ui run build`. "
+              "The package from PyPI (`pip install hertzforge`) carries it built, and the "
+              "desktop app is at https://hertzforge.com. `hertzforge --help` lists the commands.")
         return 1
 
     print(f"Starting Hertzforge {__version__}...", flush=True)
