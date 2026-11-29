@@ -52,14 +52,18 @@ read.
   in. A channel with a leverage near 1 is predicted from little, and a note says so.
 
 A channel is said to be off when its TRAC is under 0.9, when its sTRAC is more than 0.1 from 1,
-or when more than a tenth of it is not given and that is more than three times the median
-channel's.
+or when more than a tenth of it is not given and it stands out from the other channels. It stands
+out when what the others do not give of it, in the channels' own unit, is three times what the
+fit leaves of the others. That second condition keeps noise from being called an error. With the
+same noise on every channel, the quieter channels are less like what the others give them, and
+none of them stands out from the rest.
 
 One channel that is far off pulls the fit of all the others, a reversed one enough that channels
-that read right are scored as wrong. So the fit is made again without the
-channel it leaves the most of, while that is more than a sensitivity a tenth off would leave,
-until the rest agree or half the channels are out. A channel left out is scored against the fit
-of those kept, and the table's In the fit column says which were kept.
+that read right are scored as wrong. So the fit is made again without a channel that stands out,
+the worst first, while one does and seven are kept. A channel left out is scored against the fit
+of those kept, and the table's In the fit column says which were kept. With only a channel or two
+more than the motions they read, the channels cannot say which of them is off, and a note says
+so.
 
 ## The reading
 

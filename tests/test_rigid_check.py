@@ -82,8 +82,8 @@ def test_a_wrong_sensitivity_and_a_reversed_polarity_are_found_and_only_they(
     rest = [one for one in check.channels if one.dof not in (layout.dofs[3], layout.dofs[7])]
     assert all(one.fitted for one in rest)
     assert max(abs(one.strac - 1.0) for one in rest) < 0.03
-    assert check.notes == ((f'{layout.dofs[3]}, {layout.dofs[7]} are left out of the fit that '
-                           'predicts the others, and scored against it'),)
+    assert check.notes == (('left out of the fit that predicts the others, and scored against '
+                           f'it: {layout.dofs[3]}, {layout.dofs[7]}'),)
 
 
 def test_each_channel_is_predicted_by_the_others_alone(layout, measured, geometry):
@@ -118,19 +118,23 @@ def test_a_sensor_in_the_wrong_place_stands_out(layout, measured):
 
 def test_dead_constant_and_nan_channels_are_named_and_not_scored(layout, measured, geometry):
     def spoil(rows):
+        rows *= 1e3     # dead is against the strongest channel, whatever the unit's size
         rows[0] = 0.0
         rows[1] = 3.0
         rows[2, 100] = np.nan
+        rows[4] *= 1e-7
 
     check = rc.rigid_check(changed(measured, spoil), geometry, BAND)
     scores = by_dof(check)
+    assert scores[layout.dofs[4]].reason == 'does not move in the band'
+    assert scores[layout.dofs[4]].trac is None
     assert scores[layout.dofs[0]].reason == 'does not move in the band'
     assert scores[layout.dofs[1]].reason == 'does not move in the band'
     assert scores[layout.dofs[2]].reason == 'holds a sample that is not a number'
     for dof in layout.dofs[:3]:
         assert scores[dof].trac is None and scores[dof].station is None
         assert not scores[dof].off and not scores[dof].fitted
-    assert len(check.scored) == 21 and not any(one.off for one in check.channels)
+    assert len(check.scored) == 20 and not any(one.off for one in check.channels)
     # not filtered, a constant channel is still one that does not move
     plain = by_dof(rc.rigid_check(changed(measured, spoil), geometry))
     assert plain[layout.dofs[1]].reason == plain[layout.dofs[0]].reason == 'does not move'
@@ -144,8 +148,18 @@ def test_the_ends_where_the_filter_settles_are_not_scored(layout, measured, geom
     ringing is not rigid: eight periods of the band's lower edge are left out at each end."""
     check = rc.rigid_check(measured, geometry, BAND)
     clock = measured.abscissa
-    assert check.comparison.start == pytest.approx(clock[0] + 1.0, abs=1 / RATE)
-    assert check.comparison.stop == pytest.approx(clock[-1] - 1.0, abs=1 / RATE)
+    # to the sample: the one a second in is scored, and the one a second from the end
+    assert check.comparison.start == clock[1024] == 1.0
+    assert check.comparison.stop == clock[-1025]
+    # either edge alone is a filter too, and settles by that edge
+    low_pass = rc.rigid_check(measured, geometry, (None, 60.0))
+    assert low_pass.band == (None, 60.0)
+    assert low_pass.comparison.start == pytest.approx(clock[0] + 8.0 / 60.0, abs=1 / RATE)
+    assert min(one.trac for one in low_pass.scored) > 0.99
+    assert rc.rigid_check(measured, geometry, (0.0, 60.0)).band == (None, 60.0)
+    high_pass = rc.rigid_check(measured, geometry, (20.0, None))
+    assert high_pass.comparison.start == pytest.approx(clock[0] + 0.4, abs=1 / RATE)
+    assert min(one.trac for one in high_pass.scored) < 0.5, 'the modes above are not rigid'
     # a band narrower than its lower edge settles by its width
     narrow = rc.rigid_check(measured, geometry, (20.0, 24.0))
     assert narrow.comparison.start == pytest.approx(clock[0] + 2.0, abs=1 / RATE)
@@ -164,6 +178,20 @@ def test_a_record_too_short_for_its_band_is_refused(layout, measured, geometry):
     with pytest.raises(ValueError, match=r'the record is 1.46 s long and the filter takes 1 s '
                                          r'to settle at each end, which leaves nothing to score'):
         rc.rigid_check(short, geometry, BAND)
+
+    def first(count, start=0.0):
+        return TimeHistory(start + measured.abscissa[:count],
+                           np.asarray(measured.ordinate)[:, :count],
+                           response_dof=list(measured.response_dof),
+                           ordinate_dim='acceleration', ordinate_unit='m/s**2')
+
+    # two samples are a stretch to score, and one is not
+    two = rc.rigid_check(first(2050), geometry, BAND)
+    assert (two.comparison.start, two.comparison.stop) == (1.0, 1025 / RATE)
+    with pytest.raises(ValueError, match='the record is 2 s long'):
+        rc.rigid_check(first(2049), geometry, BAND)
+    with pytest.raises(ValueError, match='the record is 1.46 s long'):
+        rc.rigid_check(first(1500, start=100.0), geometry, BAND)
     with pytest.raises(ValueError):   # an edge at the Nyquist frequency
         rc.rigid_check(measured, geometry, (8.0, RATE / 2))
 
@@ -195,7 +223,15 @@ def test_channels_the_geometry_does_not_hold_are_left_out_by_name(layout, measur
     check = rc.rigid_check(measured, some, BAND)
     assert [one.dof for one in check.channels] == [d for d in layout.dofs if d[:3] not in
                                                    ('100', '110')]
-    assert check.notes == ('100X+, 110Y+ are left out: the geometry does not hold their nodes',)
+    assert check.notes == ('not at a node of the geometry, and left out: 100X+, 110Y+',)
+    # four are named, and more are counted
+    four = rc.rigid_check(measured, layout.geometry(nodes=[n for n in layout.nodes
+                                                           if n not in (70, 100, 110)]), BAND)
+    assert four.notes[0] == ('not at a node of the geometry, and left out: 70Y+, 70Z+, 100X+, '
+                             '110Y+')
+    five = rc.rigid_check(measured, layout.geometry(nodes=layout.nodes[:7]), BAND)
+    assert five.notes[0] == ('not at a node of the geometry, and left out: 80X+, 80Z+, 90Z+, '
+                             '100X+ and others')
     other = Layout()
     other.nodes = [node + 1 for node in other.nodes]
     other.position = {node + 1: xyz for node, xyz in other.position.items()}
@@ -223,10 +259,13 @@ def test_what_cannot_be_read_one_way_is_refused(layout, measured, geometry):
 
 def test_too_few_channels_to_check_one_against_the_others():
     six = Layout(kinds=('XYZ', 'XY', 'Z'))
-    with pytest.raises(ValueError, match='6 channels on the geometry read 6 rigid motions, '
-                                         'and each channel is checked against the others: at '
-                                         'least 7 are needed'):
+    with pytest.raises(ValueError, match='6 channels on the geometry, reading 6 of the rigid '
+                                         'motions: each channel is checked against the others, '
+                                         'so at least 7 are needed'):
         rc.rigid_check(six.history(), six.geometry(), BAND)
+    with pytest.raises(ValueError, match='1 channel on the geometry, reading 1 of the rigid '
+                                         'motions: .* so at least 2 are needed'):
+        rc.rigid_check(six.history(), six.geometry(), BAND, records=[0])
     # seven: six motions and one to spare, which only some of them share
     seven = Layout(kinds=('XYZ', 'XYZ', 'X'))
     check = rc.rigid_check(seven.history(), seven.geometry(), BAND)
@@ -234,6 +273,11 @@ def test_too_few_channels_to_check_one_against_the_others():
     assert alone and all(one.reason == 'no other channel reads the motion it reads'
                          and one.trac is None for one in alone)
     assert len(check.scored) == 7 - len(alone)
+    assert check.notes == (
+        ('the 7 channels are only 1 more than the 6 rigid motions they read: one that is off '
+        'cannot be told from the ones it pulls with it'),
+        ('the other channels fix little of the motion read here, so the scores here rest on '
+        'little: 10Z+, 20X+, 20Z+'))
 
 
 def test_sensors_in_a_line_read_five_motions():
@@ -273,3 +317,103 @@ def test_the_project_checks_a_history_and_adds_nothing(layout, measured, geometr
         project.rigid_body_check('Layout', 'Layout')
     with pytest.raises(TypeError, match='Run is not a geometry'):
         project.rigid_body_check('Run', 'Run')
+
+
+def middled(layout):
+    """[d, (r - the middle of the sensors) x d] per channel."""
+    about = Layout()
+    middle = np.mean([layout.position[node] for node in layout.nodes], axis=0)
+    about.position = {node: layout.position[node] - middle for node in layout.nodes}
+    return about.lines()
+
+
+def test_the_rigid_part_and_the_rotation_are_what_a_fit_by_hand_gives(layout, geometry):
+    """Against a least-squares fit made here: the share of the channels' mean square the
+    six motions give back, and how much of that rigid motion at the sensors is rotation
+    about their middle."""
+    history = layout.history(noise=0.03, bending=0.0)
+    check = rc.rigid_check(history, geometry)
+    assert all(one.fitted for one in check.channels) and check.notes == ()
+    lines = middled(layout)
+    rows = np.asarray(history.ordinate, dtype=float)
+    motion = np.linalg.lstsq(lines, rows, rcond=None)[0]
+    given = lines @ motion
+    assert check.rigid == pytest.approx(1.0 - np.sum((rows - given) ** 2) / np.sum(rows ** 2),
+                                        rel=1e-9)
+    assert 0.99 < check.rigid < 0.9999, 'the noise is not rigid'
+    turning = lines[:, 3:] @ motion[3:]
+    assert check.rotation == pytest.approx(np.sqrt(np.sum(turning ** 2) / np.sum(given ** 2)),
+                                           rel=1e-9)
+    for k in (0, 13):
+        one = check.channels[k]
+        left = rows[k] - check.comparison.ordinate[2 * one.station + 1]
+        assert one.residual == pytest.approx(np.sqrt(np.mean(left ** 2) / np.mean(rows[k] ** 2)))
+        assert one.level == pytest.approx(
+            np.sqrt(np.mean(check.comparison.ordinate[2 * one.station + 1] ** 2))
+            / max(np.sqrt(np.mean(check.comparison.ordinate[2 * other.station + 1] ** 2))
+                  for other in check.channels))
+
+
+@pytest.mark.parametrize('seed', [1, 2, 3])
+def test_noise_on_every_channel_is_not_called_an_error(layout, geometry, seed):
+    """A tenth of the motion in noise on every channel: the quieter channels are less like
+    what the others give them, more than a tenth of several is not given, and none stands
+    out from the rest. No channel is said to be off, and none is left out of the fit."""
+    check = rc.rigid_check(layout.history(noise=0.1, bending=0.0, seed=seed), geometry)
+    assert max(one.residual for one in check.scored) > rc.NOT_GIVEN
+    assert not any(one.off for one in check.channels)
+    assert all(one.fitted for one in check.channels) and check.notes == ()
+
+
+def test_a_channel_is_left_out_of_the_fit_past_a_tenth_in_sensitivity(layout, geometry):
+    """What a channel a tenth high leaves is where the fit is made again without it: one
+    just past it is left out, and one just short of it is kept and not said."""
+    quiet = layout.history(bending=0.0)
+    for gain, kept in ((1.105, False), (1.08, True)):
+        check = rc.rigid_check(changed(quiet, lambda rows, gain=gain: rows[3].__imul__(gain)),
+                               geometry)
+        one = check.channels[3]
+        assert one.strac == pytest.approx(gain, abs=2e-3) and one.fitted is kept
+        assert bool(one.off) is not kept
+        assert [other.dof for other in check.channels if not other.fitted] == (
+            [] if kept else [one.dof])
+
+
+def test_five_channels_off_alike_are_each_found(layout, geometry):
+    """Several channels off by as much do not hide each other. What the others leave
+    without one of them still holds the other four, so each is measured against the
+    median channel, which they are not."""
+    off = (3, 9, 14, 17, 21)
+
+    def spoil(rows):
+        for k in off:
+            rows[k] *= 1.3
+
+    check = rc.rigid_check(changed(layout.history(bending=0.0), spoil), geometry)
+    wrong = [layout.dofs[k] for k in off]
+    assert [one.dof for one in check.channels if not one.fitted] == wrong
+    assert [one.dof for one in check.channels if one.off] == wrong
+    assert all(one.off == 'reads 1.30 times what the others give'
+               for one in check.channels if one.off)
+
+
+def test_with_few_channels_to_spare_one_off_is_found_or_said_not_to_be_told():
+    """Nine channels, three more than the motions: the one that is off is found, against
+    what the others leave without it. Eight, two more: which is off cannot be told, and a
+    note says so."""
+    nine = Layout(kinds=('XYZ', 'XYZ', 'XYZ'))
+    history = nine.history(bending=0.0)
+    check = rc.rigid_check(changed(history, lambda rows: rows[1].__imul__(1.5),
+                                   response_dof=list(nine.dofs)), nine.geometry())
+    assert [one.dof for one in check.channels if one.off] == [nine.dofs[1]]
+    assert not check.channels[1].fitted
+    assert not any(note.startswith('the 9 channels are only') for note in check.notes)
+    eight = Layout(kinds=('XYZ', 'XYZ', 'XY'))
+    history = eight.history(bending=0.0)
+    check = rc.rigid_check(changed(history, lambda rows: rows[1].__imul__(1.5),
+                                   response_dof=list(eight.dofs)), eight.geometry())
+    assert check.notes[0] == ('the 8 channels are only 2 more than the 6 rigid motions they '
+                              'read: one that is off cannot be told from the ones it pulls '
+                              'with it')
+    # one is left out, and no more: seven are needed to check one against the others
+    assert sum(not one.fitted for one in check.channels) == 1

@@ -37,18 +37,32 @@ fifth low, and −1 one whose polarity is reversed.
 
 One channel that is far off pulls the fit of all the others, a reversed
 one enough that channels that read right are scored as wrong. So the
-fit is made again without the channel it leaves the most of, while that
-is more than a sensitivity a tenth off would leave, until the rest agree
-or half the channels are out. A channel left out of the fit is scored
-against the fit of those kept, and `ChannelScore.fitted` says which were
-kept.
+fit is made again without such a channel, the worst first, while one
+stands out and enough are kept to check each against the others. A
+channel left out of the fit is scored against the fit of those kept, and
+`ChannelScore.fitted` says which were kept.
+
+A channel stands out when what the others do not give of it is both
+more than a set share of the channel itself and `STANDS_OUT` times what
+the fit leaves of the others, in the channels' own unit. The second is
+what keeps noise from being called an error: with the same noise on
+every channel, the quieter channels are less like what the others give
+them, and none of them stands out from the rest. What is compared is
+e² / (1 − h), what leaving the channel out takes off the fit's sum of
+squares, which the same noise makes the same size at every channel. It
+is measured against the smaller of its median over the channels and the
+mean square per channel to spare that the others leave without it: the
+first holds when several channels are off, and the second when there
+are few channels and one of them is.
 
 What the check cannot say. A sensor's position enters a channel's
 reading only through the body's rotation, so where the body hardly
 turns, a sensor in the wrong place scores as well as one in the right
 place (`RigidCheck.rotation` is how much it turns). A geometry fitted to
 the same data scores well on it for that reason alone when the data
-holds fewer than six motions. A channel that reads little of the rigid
+holds fewer than six motions. With only a channel or two more than the
+motions they read, the channels cannot say which of them is off, and a
+note says so. A channel that reads little of the rigid
 motion in the band, one across the only axis a test shook, is mostly
 what the structure does besides: it scores low without being wrong, and
 is not judged by its scores (`FAINT`).
@@ -73,12 +87,14 @@ from .transform import matrix_at
 TRAC_LOW = 0.9
 #: one whose sTRAC is further than this from one is said: a tenth in sensitivity
 GAIN_OFF = 0.1
-#: a channel that is not what the others give by this share of its own amplitude, and
-#: by `STANDS_OUT` times the median channel's, is said
-NOT_GIVEN = 0.1
+#: a channel stands out when what the others do not give of it is this many times what
+#: they do not give of the median channel
 STANDS_OUT = 3.0
-#: the fit is made again without the channel it leaves the most of while that is more
-#: than this share of the channel's mean square: what a sensitivity `GAIN_OFF` off leaves
+#: one that stands out, and is not what the others give by this share of its own
+#: amplitude, is said
+NOT_GIVEN = 0.1
+#: the fit is made again without one that stands out and that it leaves more than this
+#: share of the mean square of: what a sensitivity `GAIN_OFF` off leaves
 LEFT = (GAIN_OFF / (1.0 + GAIN_OFF)) ** 2
 #: a channel the others leave less than this share of to predict is not scored: no
 #: other channel reads the motion it reads
@@ -86,6 +102,9 @@ ALONE = 1e-6
 #: a channel the rigid motion gives less than this share of the strongest channel's is
 #: not judged: what it reads is mostly what the structure does besides
 FAINT = 0.1
+#: with fewer channels than this beyond the motions they read, one that is off cannot be
+#: told from the ones it pulls with it
+SPARE = 3
 #: a channel with more leverage than this is predicted from little
 LEANS = 0.9
 #: under this share of the rigid motion, the rotation says little of where a sensor is
@@ -124,7 +143,7 @@ class ChannelScore:
     reason: str = ''
 
 
-def _off(trac: float, strac: float, residual: float, median: float) -> str:
+def _off(trac: float, strac: float, residual: float, stands_out: bool) -> str:
     """What a channel's scores say is wrong with it."""
     if trac < TRAC_LOW:
         return 'does not move with the others'
@@ -133,7 +152,7 @@ def _off(trac: float, strac: float, residual: float, median: float) -> str:
                 else f'reversed, and reads {abs(strac):.2f} times what the others give')
     if abs(strac - 1.0) > GAIN_OFF:
         return f'reads {strac:.2f} times what the others give'
-    if residual > NOT_GIVEN and residual > STANDS_OUT * median:
+    if residual > NOT_GIVEN and stands_out:
         return f'{residual:.0%} of it is not what the others give'
     return ''
 
@@ -230,8 +249,7 @@ def rigid_check(history: Any, geometry: Any,
     if not channels:
         raise ValueError('none of the channels is at a node of the geometry')
     if away:
-        notes.append(f'{_listed(away)} {"is" if len(away) == 1 else "are"} left out: the '
-                     f'geometry does not hold {"its node" if len(away) == 1 else "their nodes"}')
+        notes.append(f'not at a node of the geometry, and left out: {_listed(away)}')
     index = {int(node): k for k, node in enumerate(np.asarray(geometry.node_id))}
     nodes = sorted({channel.node for channel in channels})
     middle = np.asarray(geometry.node_xyz, dtype=float)[[index[node] for node in nodes]].mean(axis=0)
@@ -283,25 +301,42 @@ def rigid_check(history: Any, geometry: Any,
     kept = list(range(len(used)))
     basis, singular, directions, motions = read(kept)
     if len(used) <= motions:
-        raise ValueError(f'{len(used)} channel{"s" * (len(used) != 1)} on the geometry read '
-                         f'{motions} rigid motion{"s" * (motions != 1)}, and each channel is '
-                         f'checked against the others: at least {motions + 1} are needed')
+        raise ValueError(f'{len(used)} channel{"s" * (len(used) != 1)} on the geometry, reading '
+                         f'{motions} of the rigid motions: each channel is checked against the '
+                         f'others, so at least {motions + 1} are needed')
     if motions < MOTIONS:
         notes.append(f'the sensors read {motions} of the six rigid motions: they are in a line, '
                      'or along too few directions, and the rest does not show at them')
+    if len(used) - motions < SPARE:
+        notes.append(f'the {len(used)} channels are only {len(used) - motions} more than the '
+                     f'{motions} rigid motions they read: one that is off cannot be told from '
+                     'the ones it pulls with it')
     # which channels the fit keeps is settled on the channels' mean products, which hold
     # everything a least-squares fit reads of them
     products = steady[moves] @ steady[moves].T
-    most_out = len(used) - max(motions + 1, (len(used) + 1) // 2)
-    for _ in range(most_out):
-        free = 1.0 - np.sum(basis ** 2, axis=1)
-        rest = np.eye(len(kept)) - basis @ basis.T
-        inside = products[np.ix_(kept, kept)]
+
+    def spread(rows: Sequence[int], shapes: np.ndarray) -> tuple[np.ndarray, ...]:
+        """Of each channel of a fit: whether the others say anything of it, what they do
+        not give of it on the scale the same noise gives every channel, that as a share
+        of the channel by the fit of the others, and what it is measured against."""
+        free = 1.0 - np.sum(shapes ** 2, axis=1)
+        rest = np.eye(len(rows)) - shapes @ shapes.T
+        inside = products[np.ix_(rows, rows)]
         left = np.einsum('ij,jk,ik->i', rest, inside, rest)
-        share = np.where(free > ALONE, left / np.maximum(free, ALONE) ** 2, 0.0) / np.diag(inside)
-        worst = int(np.argmax(share))
-        if share[worst] <= LEFT:
+        told = free > ALONE
+        # left / free is what leaving the channel out takes off the fit's sum of squares
+        apart = np.where(told, left / np.maximum(free, ALONE), 0.0)
+        share = apart / np.maximum(free, ALONE) / np.diag(inside)
+        spare = len(rows) - shapes.shape[1] - 1
+        others = (left.sum() - apart) / spare if spare >= 1 else np.full(len(rows), np.inf)
+        return told, apart, share, np.minimum(np.median(apart[told]), others)
+
+    while len(kept) > motions + 1:
+        told, apart, share, against = spread(kept, basis)
+        stands = told & (share > LEFT) & (apart > STANDS_OUT ** 2 * against)
+        if not stands.any():
             break
+        worst = int(np.argmax(np.where(stands, share, 0.0)))
         without = kept[:worst] + kept[worst + 1:]
         again = read(without)
         if again[3] < motions:
@@ -311,8 +346,8 @@ def rigid_check(history: Any, geometry: Any,
     out = [k for k in range(len(used)) if k not in kept]
     if out:
         dofs = [channels[used[k]].dof for k in out]
-        notes.append(f'{_listed(dofs)} {"is" if len(out) == 1 else "are"} left out of the fit '
-                     'that predicts the others, and scored against it')
+        notes.append('left out of the fit that predicts the others, and scored against it: '
+                     + _listed(dofs))
 
     coordinates = (directions.T / singular) @ (basis.T @ values[kept])
     place = {k: row for row, k in enumerate(kept)}
@@ -355,8 +390,18 @@ def rigid_check(history: Any, geometry: Any,
     residuals = [float(np.sqrt(np.mean((traces[2 * pair][keep] - traces[2 * pair + 1][keep]) ** 2)
                                / np.mean(traces[2 * pair][keep] ** 2)))
                  for pair in range(len(judged))]
-    median = float(np.median([residual for residual, row in zip(residuals, scored, strict=True)
-                              if row['trac'] is not None] or [0.0]))
+    # whether each channel stands out: one in the fit as the fit was settled, one left out
+    # of it by what the fit does not give of it, against what the fit leaves of its own
+    told, apart, _share, against = spread(kept, basis)
+    spare = len(kept) - motions
+    floor = min(float(np.median(apart[told])), float(np.sum(apart * (1.0 - leverage))) / spare)
+    stands = {}
+    for pair, k in enumerate(judged):
+        if k in place:
+            stands[pair] = bool(apart[place[k]] > STANDS_OUT ** 2 * against[place[k]])
+        else:
+            missed = float(np.sum((traces[2 * pair][keep] - traces[2 * pair + 1][keep]) ** 2))
+            stands[pair] = missed > STANDS_OUT ** 2 * floor
     given_here = np.array([np.sqrt(np.mean(traces[2 * pair + 1][keep] ** 2))
                            for pair in range(len(judged))])
     levels = given_here / given_here.max() if given_here.max() > 0 else given_here
@@ -379,15 +424,14 @@ def rigid_check(history: Any, geometry: Any,
         made.append(ChannelScore(
             channel.dof, row['trac'], row['strac'], row['correlation'], residuals[pair], level,
             lever.get(k), pair, k in lever,
-            '' if faint else _off(row['trac'], row['strac'], residuals[pair], median),
+            '' if faint else _off(row['trac'], row['strac'], residuals[pair], stands[pair]),
             f'the rigid motion gives it {level:.0%} of what it gives the strongest channel: '
             'too little to judge it by' if faint else ''))
     leaning = [one.dof for one in made
                if one.trac is not None and one.leverage is not None and one.leverage > LEANS]
     if leaning:
-        notes.append(f'{_listed(leaning)}: the other channels fix little of the motion '
-                     f'{"it reads" if len(leaning) == 1 else "they read"}, so '
-                     f'{"its" if len(leaning) == 1 else "their"} scores rest on little')
+        notes.append('the other channels fix little of the motion read here, so the scores '
+                     f'here rest on little: {_listed(leaning)}')
     if rotation < TURNS_LITTLE:
         notes.append(f'the structure hardly turns{in_band}: rotation is {rotation:.1%} of its '
                      'rigid motion at the sensors. The scores check how each sensor is turned '
