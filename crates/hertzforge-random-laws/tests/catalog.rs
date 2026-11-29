@@ -804,3 +804,97 @@ fn mimo_sine_the_world_is_named_and_lists_no_law_without_a_file() {
     assert!(cat.entries_for(LawWorld::SineMimo).is_empty());
     assert!(cat.sine_mimo_law(&id).is_none());
 }
+
+#[test]
+fn mimo_twr_the_world_is_named_and_its_law_files_are_refused_by_name() {
+    assert_eq!(LawWorld::TwrMimo.as_str(), "twr_mimo");
+    assert_eq!(LawWorld::TwrMimo.test_type(), "MIMO TWR");
+    let scratch = Scratch::new("catalog-twr-mimo");
+    let mut cat = open(scratch.path());
+    assert!(cat.entries_for(LawWorld::TwrMimo).is_empty());
+    // A MIMO TWR law file cannot be loaded yet: it is refused naming its
+    // world, and nothing is copied in.
+    match cat.import(&law_file("law_fixture_twr_mimo_minimal")) {
+        Err(e @ CatalogError::NotALaw { .. }) => {
+            assert!(e.to_string().contains("MIMO TWR"), "{e}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(wasm_files(cat.laws_dir()).is_empty());
+    // The built-in ids of this world are not the single-output catalog's.
+    for id in ["matrix", "gradient", "paired"] {
+        assert!(
+            cat.entry(id).is_none_or(|e| e.world != LawWorld::TwrMimo),
+            "{id}"
+        );
+    }
+    assert!(cat.entries_for(LawWorld::TwrMimo).is_empty());
+}
+
+/// A MIMO TWR file is cleared for hardware only by a passing record of its own
+/// check in force, from the world's first day: a record of another world's
+/// check does not clear it.
+#[test]
+fn mimo_twr_a_record_clears_a_file_only_at_its_check_in_force() {
+    assert_eq!(
+        hertzforge_random_laws::TWR_MIMO_CHECK_VERSION,
+        "mimo-twr-check 1"
+    );
+    assert_eq!(
+        hertzforge_random_laws::check_version_in_force(LawWorld::TwrMimo),
+        Some("mimo-twr-check 1")
+    );
+    assert_eq!(
+        hertzforge_random_laws::check_version_in_force(LawWorld::SineMimo),
+        None
+    );
+    let scratch = Scratch::new("catalog-twr-mimo-check");
+    let mut cat = open(scratch.path());
+    // No MIMO TWR file loads yet, so the gate is shown an entry of this world
+    // made from a file that does.
+    let file = cat.import(&law_file("law_fixture_twr_template")).unwrap();
+    let as_twr_mimo = |cat: &LawCatalog| {
+        let mut e = cat.entry(&file.id).unwrap();
+        e.world = LawWorld::TwrMimo;
+        e
+    };
+    assert_eq!(
+        may_arm_on_hardware(&as_twr_mimo(&cat)),
+        Err(ArmRefusal::Unchecked)
+    );
+    let case = CheckCase {
+        name: "square".into(),
+        passed: true,
+        detail: String::new(),
+    };
+    for old in [
+        hertzforge_random_laws::TWR_CHECK_VERSION,
+        "mimo-twr-check 0",
+    ] {
+        let rec = CheckRecord::new(
+            file.id.clone(),
+            old,
+            "2026-11-29T17:00:00Z",
+            vec![case.clone()],
+        );
+        cat.record_check(&rec).unwrap();
+        match may_arm_on_hardware(&as_twr_mimo(&cat)) {
+            Err(ArmRefusal::CheckOutdated {
+                tool_version,
+                current,
+            }) => {
+                assert_eq!(tool_version, old);
+                assert_eq!(current, "mimo-twr-check 1");
+            }
+            other => panic!("{old}: {other:?}"),
+        }
+    }
+    let now = CheckRecord::new(
+        file.id.clone(),
+        hertzforge_random_laws::TWR_MIMO_CHECK_VERSION,
+        "2026-11-29T18:00:00Z",
+        vec![case],
+    );
+    cat.record_check(&now).unwrap();
+    assert_eq!(may_arm_on_hardware(&as_twr_mimo(&cat)), Ok(()));
+}

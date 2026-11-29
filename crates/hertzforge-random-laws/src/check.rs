@@ -230,6 +230,27 @@ pub enum ArmRefusal {
 /// rules changes this, and a file checked before must be checked again.
 pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 
+/// The version of the MIMO TWR law check in force, held from the world's
+/// first day: a MIMO TWR law file is cleared for hardware only by a record of
+/// this check.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 1";
+
+/// The check version a world's records are held to, or `None` for a world
+/// whose records are not held to their version yet.
+pub fn check_version_in_force(world: LawWorld) -> Option<&'static str> {
+    match world {
+        LawWorld::Twr => Some(TWR_CHECK_VERSION),
+        LawWorld::TwrMimo => Some(TWR_MIMO_CHECK_VERSION),
+        LawWorld::Single
+        | LawWorld::Mimo
+        | LawWorld::ShockClassical
+        | LawWorld::ShockSrs
+        | LawWorld::Sine
+        | LawWorld::ShockMimo
+        | LawWorld::SineMimo => None,
+    }
+}
+
 impl fmt::Display for ArmRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -290,13 +311,16 @@ pub fn may_arm_on_hardware(entry: &CatalogEntry) -> Result<(), ArmRefusal> {
                     record.law_sha256
                 )));
             }
-            // A TWR record clears a file only at the check in force. The
-            // other worlds' records are not held to their version yet.
-            if entry.world == LawWorld::Twr && record.tool_version != TWR_CHECK_VERSION {
-                return Err(ArmRefusal::CheckOutdated {
-                    tool_version: record.tool_version.clone(),
-                    current: TWR_CHECK_VERSION.into(),
-                });
+            // A TWR or MIMO TWR record clears a file only at the check in
+            // force. The other worlds' records are not held to their version
+            // yet.
+            if let Some(current) = check_version_in_force(entry.world) {
+                if record.tool_version != current {
+                    return Err(ArmRefusal::CheckOutdated {
+                        tool_version: record.tool_version.clone(),
+                        current: current.into(),
+                    });
+                }
             }
             if record.passed {
                 Ok(())

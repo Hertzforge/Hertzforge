@@ -143,14 +143,15 @@ interface mimo-twr-types {
 
     /// How a record too long for one call is split.
     record segmenting {
-        /// Samples in every segment: a power of two, less than `record-len`.
+        /// Samples in every segment: a power of two, less than `record-len`
+        /// (or `record-len` itself when `count` is 1).
         segment-len: u32,
         /// Samples two neighbouring segments share: less than `segment-len`
-        /// (half of it as the core splits).
+        /// (half of it as the core splits; 0 when `count` is 1).
         overlap: u32,
-        /// Segments in the record, 2 or more. Segment `i` covers samples
-        /// `i * (segment-len - overlap)` to that plus `segment-len`; the last
-        /// ends at `record-len`.
+        /// Segments in the record: 1 when it is not split, else 2 or more.
+        /// Segment `i` covers samples `i * (segment-len - overlap)` to that
+        /// plus `segment-len`; the last ends at `record-len`.
         count: u32,
     }
 
@@ -194,8 +195,8 @@ interface mimo-twr-types {
         tolerance: twr-tolerance,
         /// The level ladder, dB, ascending, ending at 0.
         ladder-db: list<f64>,
-        /// How the record is split into segments, absent when each call
-        /// covers the whole record.
+        /// How the record is split into segments, absent (or one segment)
+        /// when each call covers the whole record.
         segmenting: option<segmenting>,
     }
 

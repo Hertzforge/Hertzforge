@@ -74,11 +74,16 @@ pub enum LawWorld {
     /// world; it has no built-in law yet, so a catalog without such a file
     /// lists none.
     SineMimo,
+    /// MIMO TWR (`twr-mimo`): time waveform replication at several controls
+    /// with several drives. Its built-in laws are resolved by
+    /// `hertzforge-mimo-twr-laws`, never by this catalog; a law file of this
+    /// world cannot be loaded yet, so the catalog lists none.
+    TwrMimo,
 }
 
 impl LawWorld {
     /// The stable wire name: `single`, `mimo`, `shock_classical`,
-    /// `shock_srs`, `sine`, `twr`, `shock_mimo` or `sine_mimo`.
+    /// `shock_srs`, `sine`, `twr`, `shock_mimo`, `sine_mimo` or `twr_mimo`.
     pub fn as_str(self) -> &'static str {
         match self {
             LawWorld::Single => "single",
@@ -89,12 +94,13 @@ impl LawWorld {
             LawWorld::Twr => "twr",
             LawWorld::ShockMimo => "shock_mimo",
             LawWorld::SineMimo => "sine_mimo",
+            LawWorld::TwrMimo => "twr_mimo",
         }
     }
 
     /// The test type, in words, for a refusal: "single-output Random",
     /// "multiple-output Random", "classical shock", "SRS shock", "Sine", "TWR",
-    /// "MIMO Shock" or "MIMO Sine".
+    /// "MIMO Shock", "MIMO Sine" or "MIMO TWR".
     pub fn test_type(self) -> &'static str {
         match self {
             LawWorld::Single => "single-output Random",
@@ -105,6 +111,7 @@ impl LawWorld {
             LawWorld::Twr => "TWR",
             LawWorld::ShockMimo => "MIMO Shock",
             LawWorld::SineMimo => "MIMO Sine",
+            LawWorld::TwrMimo => "MIMO TWR",
         }
     }
 }
@@ -603,6 +610,9 @@ impl LawCatalog {
             LawWorld::Twr => self.twr_entries(),
             LawWorld::ShockMimo => self.shock_mimo_entries(),
             LawWorld::SineMimo => self.sine_mimo_entries(),
+            // No law file of this world loads yet, and its built-in laws are
+            // listed by its own laws crate.
+            LawWorld::TwrMimo => Vec::new(),
         }
     }
 

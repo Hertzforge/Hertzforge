@@ -60,7 +60,8 @@ pub use catalog::{
     TWR_BUILTIN_ID,
 };
 pub use check::{
-    may_arm_on_hardware, ArmRefusal, CheckCase, CheckRecord, CHECK_FORMAT, TWR_CHECK_VERSION,
+    check_version_in_force, may_arm_on_hardware, ArmRefusal, CheckCase, CheckRecord, CHECK_FORMAT,
+    TWR_CHECK_VERSION, TWR_MIMO_CHECK_VERSION,
 };
 pub use choice::{ChoiceError, LawChoice};
 pub use hertzforge_mimo_laws::BuiltinMimo;
