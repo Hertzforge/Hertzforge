@@ -6418,7 +6418,7 @@ shared with other worlds). An imported law without a passed check for its exact 
 check in force (`mimo-twr-check 1`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
 says which check replaced it. The simulator takes any law. The simulator's structure is chosen
-with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's plant is.
+with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is.
 
 ### MIMO TWR References
 
