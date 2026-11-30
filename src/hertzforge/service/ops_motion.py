@@ -168,7 +168,7 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
 def _motions(title: str, bands: Any, values: Any, count: int,
              band: tuple[float, float] | None, label: str) -> dict:
     """The evidence the band rests on: the eight largest singular values
-    of the channels' spectra in each band of a few lines, as the response
+    of the channels' spectra in each narrow band, as the response
     data's own mode indicator function, relative to the largest, each
     drawn flat across its band, with `band` marked as `label`. Six stand
     above the rest where the structure moves as a rigid body, three where

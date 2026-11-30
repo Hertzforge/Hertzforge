@@ -56,8 +56,12 @@ beyond), with an arrow along each channel: X red, Y green and Z blue. A gray lin
 one axis.
 
 The plot under it shows the eight largest singular values of the channels' spectra against
-frequency, each over a band of four spectral lines, relative to the largest. It is the mode
-indicator function of the response data. Where the structure moves as a rigid body, six of them
+frequency, relative to the largest. It is the mode indicator function of the response data. Each
+value is read over a narrow band: the fewest spectral lines that hold 160 spectra, counting every
+frame of the history's averaging, which is the fewest a count of motions is steady on. With 46
+frames a band is four lines, with 160 frames or more it is one line, and a record read as one
+frame has bands of 160 lines. The width follows from the frames and not from the sample rate; only
+past 2048 bands are they made wider. Where the structure moves as a rigid body, six of them
 stand above the other two, and the first elastic mode shows where they rise together. The band
 that was read is marked on the plot. Drag an edge of it, or the whole of it, to read another band:
 Band from and Band to take the new edges and the preview is drawn again.
@@ -77,8 +81,8 @@ mirror image.
 
 ### The band
 
-When no band is set, it is chosen on those singular values: the lowest run of bands of four lines
-in which the sixth is at least five times the seventh. The run has to start within three bands of
+When no band is set, it is chosen on those singular values: the lowest run of bands in which the
+sixth is at least five times the seventh. The run has to start within three bands of
 the lowest one in which anything stands clear of the noise. A band higher up in which six motions happen to
 stand clear among the elastic modes is not taken.
 
@@ -154,11 +158,10 @@ sensor's arrows at its node. With no such geometry the sensors are placed on the
 motions as above, their directions the same ones. One such test is one motion, and two tests are
 two; both are placed as a guess.
 
-The band is the lowest run of bands of four lines in which the third strongest motion is at least
-five times the fourth. Tests with one drive each hold three motions at every frequency, the bending
+The band is the lowest run of bands in which the third strongest motion is at least five times the
+fourth. Tests with one drive each hold three motions at every frequency, the bending
 they drive included, so counting motions does not end the band below the first elastic mode. The
-band ends at the first band of four lines whose three motions are no longer the three it started
-with.
+band ends at the first band whose three motions are no longer the three it started with.
 
 A channel that does not read at right angles to the other channels of its node is not an axis of
 that sensor, whatever its DOF says. Left in, it spoils the fit of every sensor, so a fit that leaves
