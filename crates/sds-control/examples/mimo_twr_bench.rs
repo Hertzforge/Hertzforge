@@ -1353,8 +1353,9 @@ async fn w7(b: &mut Bench) {
 /// W8: a law file arms only when checked.
 async fn w8(b: &mut Bench) {
     let what = "on NI a law file that has not passed its check is refused at arm \
-                (law_not_checked) before anything is driven; once its check passes it arms and \
-                completes (on the simulator it arms unchecked and completes)";
+                (law_not_checked) before anything is driven; its check passes, then it arms and \
+                completes (on the simulator, which arms a law file unchecked, the check is run \
+                and must pass before it arms)";
     b.require("W8", what);
     let Some(p) = law_file("hertzforge_law_twr_mimo_matrix") else {
         b.row(
@@ -1403,17 +1404,17 @@ async fn w8(b: &mut Bench) {
         ok &= refused == "law_not_checked" && plays == 0;
         b.zero().await;
         let _ = b.c.call("mimo_twr.clear", json!({})).await;
-        let r = b.c.call("laws.check", json!({"id": id})).await;
-        match r.get("error") {
-            Some(e) => {
-                words.push(format!("laws.check refused: {}", e["reason"]));
-                ok = false;
-            }
-            None if r["result"]["report"]["passed"] == true => words.push("checked, passed".into()),
-            None => {
-                words.push("checked, did not pass".into());
-                ok = false;
-            }
+    }
+    let r = b.c.call("laws.check", json!({"id": id})).await;
+    match r.get("error") {
+        Some(e) => {
+            words.push(format!("laws.check refused: {}", e["reason"]));
+            ok = false;
+        }
+        None if r["result"]["report"]["passed"] == true => words.push("checked, passed".into()),
+        None => {
+            words.push("checked, did not pass".into());
+            ok = false;
         }
     }
     let end = if ok { b.run(&cfg).await } else { Value::Null };
