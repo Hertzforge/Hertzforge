@@ -14,7 +14,7 @@ import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { MimoTwrStore } from './mtwrStore.svelte';
 import { endWords } from './mtwrWords';
-import { setInputRole } from './mtwrSetup';
+import { fromMtwrConfig, mtwrSectionOf, setInputRole } from './mtwrSetup';
 
 const until = async (cond: () => boolean, ms = 10000) => {
 	const t0 = Date.now();
@@ -80,6 +80,20 @@ describe('the MIMO TWR store', () => {
 		expect(mt.refusal?.message).toBe('Column rear_z holds a value that is not a finite number at frame 1204.');
 		expect(await mt.importReference('relative/path')).toBe(false);
 		expect(mt.refusal?.reason).toBe('bad_params');
+	});
+
+	it("sends the run record's operator and article, as MIMO Shock's and TWR's do, and reads them back", async () => {
+		const { mt } = await screen();
+		await withReference(mt);
+		expect(mtwrSectionOf('operator')).toBe('channels');
+		expect(mtwrSectionOf('article')).toBe('channels');
+		mt.setup.record = { operator: 'J. Operator', article: 'Bracket', notes: '', document: 'Test Method 516', clause: '4.2', streams: true };
+		await apply(mt);
+		expect(mt.served?.config?.operator).toBe('J. Operator');
+		expect(mt.served?.config?.article).toBe('Bracket');
+		expect(mt.served?.config?.specification).toEqual({ document: 'Test Method 516', clause: '4.2' });
+		const back = fromMtwrConfig(mt.served!.config!).record;
+		expect([back.operator, back.article]).toEqual(['J. Operator', 'Bracket']);
 	});
 
 	it('runs a square setup: identification, the prediction, the ladder with falling errors, a pass and its repeats', async () => {

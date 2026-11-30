@@ -21,10 +21,11 @@
 //    drives 5 to 8, the simulator's linear 4 by 4 plate.
 // 1. MIMO TWR is chosen in the chooser and takes control. Configure: the simulator's MIMO TWR
 //    structure is picked from its list (the linear 4 by 4) and put in use with the station.
-//    Channels: each drive's ceiling. Reference: the set imported by its path, its rate and length
-//    stated. Ladder: two rungs, -6 and 0 dB.
+//    Channels: each drive's ceiling, the run record's operator and article. Reference: the set
+//    imported by its path, its rate and length stated. Ladder: two rungs, -6 and 0 dB.
 // 2. Start identifies; the review shows the prediction; Proceed; the run climbs and completes.
-// 3. The run folder is complete and simulated and names the structure; Open in Analysis opens the
+// 3. The run folder is complete and simulated, names the structure with its own parameters, keeps
+//    the operator and the article, and ends at the time on the station; Open in Analysis opens the
 //    project with the objects docs/run-folder.md says a MIMO TWR run saves.
 // 4. Back in Acquire, with that project open: Save Setup puts the setup into the project; the
 //    rungs are changed; Open Setup gives the saved rungs back; Open Setup From Run gives the
@@ -55,6 +56,7 @@ const DATA_ROOT = flag('--data') ? path.resolve(flag('--data')) : fs.mkdtempSync
 fs.mkdirSync(DATA_ROOT, { recursive: true });
 const STRUCTURE = 'twr-linear-4x4';
 const SETUP_NAME = 'Plate replication';
+const RECORD = { operator: 'Bench operator', article: 'Four-shaker plate' };
 const OBJECTS = ['Channel Table', 'Specification', 'identification_frf', 'identification_coherence', 'Run Record'];
 /** The streams, one record per shot: the identification's probe and estimate, then each play from 1. */
 const SHOTS_OF = (plays) => ['inputs', 'drives'].flatMap((s) => [`${s} probe`, `${s} estimate`, ...Array.from({ length: plays }, (_, k) => `${s} play ${k + 1}`)]);
@@ -293,6 +295,9 @@ try {
 	await until(a, 'the drives', async (p) => (await p.locator('[data-testid^="mtwr-drive-ceiling-"]').count()) === 4, 20_000);
 	check('the run has 4 controls and 4 drives from the table', (await a.locator('[data-testid^="mtwr-weight-"]').count()) === 4);
 	for (let i = 0; i < 4; i++) await fill(a, `[data-testid="mtwr-drive-ceiling-${i}"]`, 10);
+	check('the setup offers the run record\'s operator and article', (await tid(a, 'rec-operator').isVisible()) && (await tid(a, 'rec-article').isVisible()));
+	await fill(a, '[data-testid="rec-operator"]', RECORD.operator);
+	await fill(a, '[data-testid="rec-article"]', RECORD.article);
 	await shot(a, 'channels');
 	await section(a, 'reference');
 	await tid(a, 'mtwr-ref-path').fill(REF_DIR);
@@ -327,6 +332,12 @@ try {
 	const manifest = JSON.parse(fs.readFileSync(path.join(folder, 'run.json'), 'utf8'));
 	check('run.json says the run is complete and simulated', manifest.complete === true && manifest.source === 'SIM' && manifest.test === 'mimo_twr', JSON.stringify({ complete: manifest.complete, source: manifest.source, test: manifest.test }));
 	check('run.json names the structure', manifest.sim?.structure === STRUCTURE, JSON.stringify(manifest.sim));
+	check('run.json keeps the operator and the article', manifest.operator === RECORD.operator && manifest.article === RECORD.article, JSON.stringify({ operator: manifest.operator, article: manifest.article }));
+	const sp = manifest.sim?.parameters ?? {};
+	check("run.json states the structure's parameters, not the resonator bank's", sp.full_level_g_rms > 0 && sp.drives === 4 && !('resonances' in sp) && !('feedthrough' in sp), JSON.stringify(sp));
+	const ended = JSON.parse(fs.readFileSync(path.join(folder, 'end.json'), 'utf8'));
+	const onStation = ended.station_frames / 8192;
+	check("the end's time is the time on the station", Math.abs(ended.end.at_s - onStation) < 1e-3 && ended.end.at_s > 10, `${ended.end.at_s} s, ${onStation} s on the station, ${ended.summary?.elapsed_s} s of wall time`);
 	await tid(a, 'act-open-analysis').click();
 	await until(a, 'the project tree in Analysis', async (p) => tid(p, 'project-tree').isVisible(), 180_000);
 	await a.waitForTimeout(800);
