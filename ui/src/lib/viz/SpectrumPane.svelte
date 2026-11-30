@@ -1133,6 +1133,11 @@
 				el.dataset.count = spanText(now(), view.x.unit, region.drag?.only);
 				if (region.within) drawRegions(previewCuts(shownRegions, region.within, kept), el);
 			}
+			if (region.grid) {
+				// the edges stop midway between lines, where the band will be read
+				const on = settled(region, part, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+				[left, right] = [plot.valToPos(on.x0, 'x'), plot.valToPos(on.x1, 'x')];
+			}
 			el.style.left = `${left}px`;
 			el.style.width = `${right - left}px`;
 			if (onspanmove) {

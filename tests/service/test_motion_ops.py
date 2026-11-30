@@ -115,11 +115,15 @@ def test_the_singular_values_are_stepped_across_their_bands_with_the_band_to_dra
     lines = int(np.ceil(BAND_SPECTRA / frames))
     edges = motions['series'][0]['edges']
     assert lines == 5 and edges[0] == 1.5 and np.allclose(np.diff(edges), float(lines))
-    # typed, the band is the one set, and is said as set
-    _scene, again, _table, reading = run(project, low=20.0, high=60.0)
+    # dragged, an edge stops only midway between two lines
+    assert band['grid'] == {'origin': 0.5, 'step': 1.0}
+    # typed, the band is read on the lines it holds, its edges midway between them, and the
+    # reading says so
+    _scene, again, _table, reading = run(project, low=20.3, high=60.0)
     (band,) = again['regions']
-    assert (band['x0'], band['x1'], band['label']) == (20.0, 60.0, 'Band')
-    assert _rows(reading)['Band'] == ('20 to 60 Hz', 'info')
+    assert (band['x0'], band['x1'], band['label']) == (20.5, 59.5, 'Band')
+    said = ('20.5 to 59.5 Hz, each edge midway between two lines 1 Hz apart', 'info')
+    assert _rows(reading)['Band'] == said
 
 
 def test_a_sensor_is_colored_by_what_the_fit_leaves_of_its_motion(project):
@@ -249,11 +253,11 @@ def test_a_band_that_does_not_hold_six_places_the_sensors_and_says_it_is_a_guess
     assert motions['view'] == 'spectrum' and motions['title'] == 'Singular values of Run'
     assert [line['role'] for line in motions['series']] == ['measured'] * 6 + ['other'] * 2
     (band,) = motions['regions']
-    assert (band['x0'], band['x1'], band['label']) == (250.0, 350.0, 'Band')
+    assert (band['x0'], band['x1'], band['label']) == (249.5, 349.5, 'Band')
     said = _rows(reading)
     assert said['Six motions'][1] == 'warn'
-    assert said['Six motions'][0].startswith('Six rigid motions do not stand clear in 250 to '
-                                             '350 Hz: the sixth strongest motion is ')
+    assert said['Six motions'][0].startswith('Six rigid motions do not stand clear in 249.5 to '
+                                             '349.5 Hz: the sixth strongest motion is ')
     assert said['Six motions'][0].endswith('and 5 times is needed. The sensors are placed on '
                                            'the six strongest all the same')
     assert said['Positions'] == (('a guess, not to be relied on: the notes say why. Rigid Check '
@@ -274,7 +278,7 @@ def test_one_table_test_is_placed_as_a_guess_in_the_band_it_names(table_project,
     (band,) = motions['regions']
     said = _rows(reading)
     assert said['Six motions'][0].startswith(
-        f"Six rigid motions do not stand clear in {band['x0']:.3g} to {band['x1']:.3g} Hz")
+        f"Six rigid motions do not stand clear in {band['x0']:.4g} to {band['x1']:.4g} Hz")
     assert said['Band'][0].endswith('the lowest the data moves in')
     assert said['Positions'][1] == 'warn' and band['label'] == 'Band, chosen'
     assert len(motions['series']) == 8

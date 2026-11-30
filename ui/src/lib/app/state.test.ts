@@ -266,6 +266,15 @@ describe('a span dragged on a preview', () => {
 		expect(runs.at(-1)?.params).toMatchObject({ low: 1.5, high: 60.85 });
 	});
 
+	it('keeps an edge on a grid of lines between the same two lines', async () => {
+		const { a, runs } = await opened();
+		// lines 1/30 Hz apart: four figures would send 1235 Hz, more than fourteen lines higher
+		await a.spanOnReading(band, 1.5, 1234.5166666666667, { origin: 1 / 60, step: 1 / 30 });
+		const high = runs.at(-1)?.params?.high as number;
+		expect(Math.abs(high - 1234.5166666666667)).toBeLessThan(1 / 120);
+		expect(high).toBe(1234.52);
+	});
+
 	it('of another operation than the one open runs nothing', async () => {
 		const { a, runs } = await opened();
 		const before = runs.length;

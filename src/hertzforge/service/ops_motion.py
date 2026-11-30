@@ -166,7 +166,7 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
 
 
 def _motions(title: str, bands: Any, values: Any, count: int,
-             band: tuple[float, float] | None, label: str) -> dict:
+             band: tuple[float, float] | None, label: str, spacing: float) -> dict:
     """The evidence the band rests on: the eight largest singular values
     of the channels' spectra in each narrow band, as the response
     data's own mode indicator function, relative to the largest, each
@@ -177,7 +177,9 @@ def _motions(title: str, bands: Any, values: Any, count: int,
 
     The band is dragged on the plot, an edge or the whole of it: the
     form's Band from and Band to take the new edges and the preview is
-    drawn again from them."""
+    drawn again from them. An edge stops only midway between two lines
+    `spacing` apart, where the band's edges are taken
+    (`motion_geometry.line_edges`), so the band drawn is the lines read."""
     edges = np.asarray(bands, dtype=float)
     density = np.asarray(values) / np.sqrt(np.diff(edges))[:, None]
     top = float(density.max()) or 1.0
@@ -186,7 +188,8 @@ def _motions(title: str, bands: Any, values: Any, count: int,
                       np.maximum(density[:, k] / top, FLOOR), 'steps', edges)
              for k in range(density.shape[1])]
     drag = v.dragging('project.geometry_from_motion', {}, 'low', 'high')
-    regions = [] if band is None else [v.region(band[0], band[1], 'span', label, drag)]
+    grid = (spacing / 2, spacing) if spacing > 0 else None
+    regions = [] if band is None else [v.region(band[0], band[1], 'span', label, drag, grid=grid)]
     return v.spectrum(title, v.axis('Frequency', 'Hz', 'log'),
                       v.axis('Singular value, of the largest', None, 'log'), lines,
                       regions=regions)
@@ -198,7 +201,7 @@ def _not_clear(title: str, error: NotClear) -> list[dict]:
     label = 'Band, three stood clear' if error.count else 'Band judged'
     said = str(error)
     return [_motions(f'Singular values of {title}', error.bands, error.values, error.count, error.band,
-                     label),
+                     label, error.spacing),
             v.reading(f'Geometry from the motion of {title}', [
                 v.row('Sensors', said[0].upper() + said[1:], None, 'fail'),
                 v.row('Bands', 'the singular values of the channels\' spectra are drawn: six '
@@ -245,7 +248,8 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
             v.row('Band', f'{low:.4g} to {high:.4g} Hz'
-                  + ('' if settings['band'] else ', the lowest in which three motions stand '
+                  + (_between_lines(motion.spacing) if settings['band'] else
+                     ', the lowest in which three motions stand '
                      f'{CLEAR:g} times above the fourth and stay the same three'), None, 'info'),
             v.row('Lines in the band', str(motion.lines), None, 'info'),
             # what is left is the shear a rotation in step with the table gives a sensor's
@@ -288,6 +292,11 @@ def _table(title: str, recovered: Any) -> dict:
                            'Note'], rows)
 
 
+def _between_lines(spacing: float) -> str:
+    """Where a band given is read: its edges are taken midway between lines."""
+    return f', each edge midway between two lines {spacing:.4g} Hz apart'
+
+
 def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> list[dict]:
     motion = recovered.motion
     counts = [sum(len(one.axes) == axes for one in recovered.sensors) for axes in (3, 2, 1)]
@@ -300,7 +309,8 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
             v.row('Band', f'{low:.4g} to {high:.4g} Hz'
-                  + ('' if settings['band'] else ', the lowest the data moves in'
+                  + (_between_lines(motion.spacing) if settings['band'] else
+                     ', the lowest the data moves in'
                      if recovered.unclear else ', the lowest in which six motions stand '
                      f'{CLEAR:g} times above the seventh'), None, 'info'),
             v.row('Lines in the band', str(motion.lines), None, 'info'),
@@ -439,7 +449,8 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
             _motions(f'Singular values of {title}', recovered.motion.bands, recovered.motion.values,
                      # placed on six all the same, whichever way the band was read
                      6 if recovered.unclear else recovered.motion.count, recovered.motion.band,
-                     'Band, chosen' if settings['band'] is None else 'Band'),
+                     'Band, chosen' if settings['band'] is None else 'Band',
+                     recovered.motion.spacing),
             (_turned_table if turned else _table)(f'Sensors of {title}', recovered),
             v.reading(f'Geometry from the motion of {title}', readings)]
 

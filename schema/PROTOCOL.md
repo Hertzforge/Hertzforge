@@ -101,7 +101,11 @@ plot moves with it (a shock window, held in the gap from where the window before
 where the next one opens). A drag with `"only":"low"` or `"only":"high"` moves that edge alone: the
 other edge stays, the span does not slide, and only that edge's param is sent (a low-pass filter's
 pass band has a high edge to drag and no low one). A region with `figures` has a dragged edge
-sent rounded to that many significant figures, then held inside `within`. A span of another
+sent rounded to that many significant figures, then held inside `within`. A region with
+`"grid":{"origin","step"}` has a dragged edge stop only at `origin + k*step`, k = 0, 1, ..., as it
+is dragged and as it is sent: the points midway between spectral lines, for a band read on whole
+lines (Infer Geometry's band). An edge goes to the grid point just below the first line at or above
+it, the lines lying midway between grid points, and a span is at least one step wide. A span of another
 operation than the one whose reading it is drawn on (a shock window on the Shocks reading, moved
 by `project.set_shock`) is run the same way when it is let go; on the reading of an operation
 with `commits`, which may be its preview, it is left. A drag with
