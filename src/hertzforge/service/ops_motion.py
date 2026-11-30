@@ -451,27 +451,11 @@ def _kept(params: dict[str, Any]) -> bool:
 OPERATIONS = (
     Operation(
         id='project.geometry_from_motion', title='Infer Geometry', workspace='signals',
-summary='Where the sensors are and how they are turned, read from the data alone. '
-                'Below its first elastic mode a structure moves as a rigid body, and each '
-                'channel reads that motion according to where its sensor is and which way it '
-                'points. The channels of one node are one sensor. All six rigid motions must '
-                'be in the data to place the sensors well: pick several histories of the same '
-                'sensors, each from a test that shook the structure another way, to pool them. '
-                'Where six motions do not stand clear the sensors are placed on the six '
-                'strongest all the same, and the reading says whether the positions are to be '
-                'relied on. The preview draws the '
-                'sensors and the singular values of the channels\' spectra, the band read marked '
-                'on them to be dragged. The '
-                'data cannot give the size or tell the layout from its mirror image: a '
-                'geometry that holds some of the nodes gives both, or a span the size. Apply '
-                'adds a geometry with a node and a coordinate system for each sensor. Tests on '
-                'a table that only translates hold three motions: with a geometry that holds '
-                'the nodes, the sensors are then turned and set at its positions, and it '
-                'shows which channels do not read the way it has them. A sensor of one axis may '
-                'sit anywhere along that axis: in a known geometry\'s frame, click in the 3-D '
-                'view where it sits and it slides along its axis to there, or drag the arrow '
-                'on it. A model in the '
-                'coordinates of that geometry can be drawn behind the sensors.',
+summary='Where the sensors are and how they are turned, read from the rigid motion in '
+                'the data. Pick several histories of the same sensors to read tests that shook '
+                'the structure different ways together. Drag the band on the singular values. '
+                'With a geometry that holds some of the nodes, click or drag the arrow in the '
+                '3-D view to slide a sensor of one axis along it.',
         params=(_source('geometry_from_motion', 'Time history'), LOW, HIGH, KNOWN, SPAN, MIRROR,
                 MODEL, RECORDS, MORE, MORE_RECORDS, SLIDES, X, Y, Z, SEEN, HANDLE, SLIDE_BY,
                 KEEP),

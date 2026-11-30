@@ -652,3 +652,15 @@ def test_the_arrow_on_a_one_axis_sensor_slides_it_and_no_other_way(project, layo
     assert clicked[0]['pick']['params']['slides'].startswith('90: 0.02, 100: ')
     # in a frame of the sensors' own there is nothing to drag
     assert 'gizmo' not in run(project)[0]
+
+
+def test_the_forms_open_on_a_few_lines_and_the_guides_hold_the_rest():
+    """A form's description is what is read before its fields: a few sentences, with what a
+    click and a drag do in it. The reasoning is in the guides."""
+    from hertzforge.service.ops_rigid_check import OPERATIONS as CHECK
+
+    for op in (OP, *CHECK):
+        assert len(op.summary) < 420, op.id
+        assert op.summary.count('. ') <= 4, op.id
+    assert 'Drag the band on the singular values' in OP.summary
+    assert 'click or drag the arrow' in OP.summary
