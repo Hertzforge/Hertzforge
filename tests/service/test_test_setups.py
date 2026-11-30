@@ -24,7 +24,7 @@ GOLDEN = Path(__file__).resolve().parents[2] / 'schema' / 'golden'
 RUNS = GOLDEN / 'runs'
 
 #: each module's configure request golden and its params' schema definition;
-#: a module whose params have no definition of their own (MIMO Sine) is
+#: a module whose params have no definition of their own (MIMO Sine, MIMO TWR) is
 #: checked as its whole configure request against the protocol
 REQUESTS = {'random': ('request_random_configure', 'randomConfigureParams'),
             'sine': ('request_sine_configure', 'sineConfigureParams'),
@@ -39,7 +39,8 @@ REQUESTS = {'random': ('request_random_configure', 'randomConfigureParams'),
             'mimo_sine': ('request_mimo_sine_configure', None),
             'playback': ('request_playback_configure', 'playbackConfigureParams'),
             'modal_test': ('request_modal_test_configure', 'modalTestConfigureParams'),
-            'mimo_mixed': ('request_mimo_mixed_configure', 'mimoMixedConfigureParams')}
+            'mimo_mixed': ('request_mimo_mixed_configure', 'mimoMixedConfigureParams'),
+            'mimo_twr': ('request_mimo_twr_configure', None)}
 
 #: the golden run folders, by the module each ran; a module that keeps several runs
 #: (Modal Test) keeps each in a folder of its own under the module's

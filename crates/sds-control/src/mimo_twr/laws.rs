@@ -143,29 +143,12 @@ fn shape_name(s: hertzforge_mimo_twr::MimoShape) -> &'static str {
 /// (`matrix`, the default, then `gradient` and `paired`), then the imported
 /// files, each with what the picker shows.
 pub fn list(cat: &LawCatalog) -> Vec<Value> {
-    let facts = mtl::all_facts(cat);
     mtl::facts::entries(cat)
         .iter()
         .map(|e| {
             let mut v = crate::laws::entry_json(&e.entry);
-            let f = facts.iter().find(|f| f.id == e.entry.id);
             if let Value::Object(m) = &mut v {
                 m.insert("shapes".into(), Value::from(e.shape_names()));
-                m.insert("changes_model".into(), Value::from(e.changes_model));
-                m.insert("max_record_len".into(), Value::from(e.max_record_len));
-                m.insert("segmented".into(), Value::from(e.segmented));
-                m.insert(
-                    "limits".into(),
-                    f.and_then(|f| f.limits).map_or(Value::Null, Value::from),
-                );
-                m.insert(
-                    "simulator_only".into(),
-                    Value::from(f.is_some_and(|f| f.simulator_only)),
-                );
-                m.insert(
-                    "default".into(),
-                    Value::from(e.entry.builtin && e.entry.id == mtl::default_law()),
-                );
             }
             v
         })

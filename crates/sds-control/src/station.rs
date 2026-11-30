@@ -386,8 +386,7 @@ pub fn sim_model_list() -> Value {
         .iter()
         .map(|s| {
             let (i, d) = s.dims();
-            json!({"name": s.name(), "inputs": i, "drives": d, "controls": s.n_controls(),
-                   "limits": s.limit_outputs().len(), "rate_hz": s.rate_hz()})
+            json!({"name": s.name(), "inputs": i, "drives": d})
         })
         .collect();
     json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})
