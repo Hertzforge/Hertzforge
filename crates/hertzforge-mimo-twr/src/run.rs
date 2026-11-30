@@ -566,6 +566,13 @@ impl MimoTwrEngine {
         self.setup.as_ref()
     }
 
+    /// The reachable reference at full level, `controls * record_len`, once
+    /// identification has run: what a control judged against its reachable
+    /// reference is judged against.
+    pub fn reachable_reference(&self) -> Option<&[f64]> {
+        self.reachable.as_deref()
+    }
+
     /// The reference at full level, `controls * record_len`, as played.
     pub fn reference_full(&self) -> &[f64] {
         &self.ref_full
@@ -1322,8 +1329,8 @@ impl MimoTwrEngine {
                 let note = (untrusted > 0).then(|| {
                     format!(
                         "{untrusted} of the band's {} lines are not trusted for this control: \
-                         {nj:.1} % of its reference is there and its reachable reference \
-                         there is zero; {u:.1} % is unreachable on the trusted lines, \
+                         {nj:.1} % of its reference is there, which the identification \
+                         cannot see; {u:.1} % is unreachable on the trusted lines, \
                          {total:.1} % in all",
                         hi + 1 - lo
                     )

@@ -529,6 +529,18 @@ pub fn run_case(
     law_id: &str,
     factory: Arc<dyn MimoTwrLawFactory>,
 ) -> Result<(CaseRun, CaseMeasure), String> {
+    run_case_on_grid(spec, law_id, factory, None)
+}
+
+/// [`run_case`] with the identification's grid set to `grid_points` (`None`:
+/// the engine's default), for measuring the grid's effect on a case. The
+/// check itself runs every case at the default.
+pub fn run_case_on_grid(
+    spec: &CaseSpec,
+    law_id: &str,
+    factory: Arc<dyn MimoTwrLawFactory>,
+    grid_points: Option<usize>,
+) -> Result<(CaseRun, CaseMeasure), String> {
     let started = Instant::now();
     let s = structure(spec)?;
     let model = model(spec, s)?;
@@ -552,7 +564,8 @@ pub fn run_case(
         }
         _ => None,
     };
-    let cfg = config(spec, s, &r, law_id, limit_peak.unwrap_or(f64::MAX));
+    let mut cfg = config(spec, s, &r, law_id, limit_peak.unwrap_or(f64::MAX));
+    cfg.identification.grid_points = grid_points;
     let mut e = MimoTwrEngine::new(cfg, r, factory, whole)
         .map_err(|e| format!("the run could not be built: {e}"))?;
     let perturbation = match spec.perturbation {
@@ -984,4 +997,200 @@ mod tests {
         low.rung_db = -3.0;
         assert_eq!(band_spectral_error(&spec, &reference_full, &low), None);
     }
+
+    /// rms about the mean.
+    fn rms_about_mean(x: &[f64]) -> f64 {
+        let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+        (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len().max(1) as f64).sqrt()
+    }
+
+    /// Row 3 through the engine, as the check plays it (the tall 6 x 3, each
+    /// control judged against its reachable reference): every control's
+    /// error by play at full level and the run's end, and the law's fixed
+    /// point against the reachable reference. The fixed point is computed
+    /// per record line of the band from the model the law gets (interpolated
+    /// as the law interpolates it, with its mask) and the structure's own
+    /// small-signal response aligned to the model, `D = (Hm' W Hs)+ Hm' W R`
+    /// (the tall `matrix` law's settled drive, whatever its regularization),
+    /// and judged on the section about the mean as the engine judges. Against
+    /// a reachable reference that is zero on each control's untrusted lines
+    /// the fixed point was over the gate on three controls; against the
+    /// model's response held to the reference there it is under it.
+    #[test]
+    fn mimo_twr_the_tall_6x3_row_s_fixed_point_is_within_the_gate_of_its_reachable_reference() {
+        use hertzforge_mimo_twr::law_math::inverse::{line_inverse, Regularization};
+        use hertzforge_mimo_twr::law_math::model::ModelGrid;
+        let spec = MimoTwrCheckCase::Tall6x3.spec();
+        let s = structure(&spec).unwrap();
+        let m = model(&spec, s).unwrap();
+        let r = Arc::new(reference(&spec, s));
+        let factory = hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap();
+        let mut e = MimoTwrEngine::new(
+            config(&spec, s, &r, "matrix", f64::MAX),
+            r,
+            factory,
+            crate::mimo_twr::run::whole_call,
+        )
+        .unwrap();
+        e.arm(
+            Box::new(station(&spec, s, m.clone())),
+            table(s),
+            StationClass::HertzforgeSim,
+        )
+        .unwrap();
+        let p = e.identify().unwrap().clone();
+        let answers: Vec<HoldAnswer> = p
+            .controls
+            .iter()
+            .filter(|c| c.held)
+            .map(|c| HoldAnswer {
+                channel: c.channel.clone(),
+                choice: HoldChoice::JudgeReachable,
+            })
+            .collect();
+        if !answers.is_empty() {
+            e.resolve_hold(&answers).unwrap();
+        }
+        let end = e.run_to_end().unwrap();
+        for p in e.reports().iter().filter(|p| p.rung_db >= -1e-9) {
+            eprintln!(
+                "play {} at full level: {:.2?} %",
+                p.play_index,
+                p.verdict
+                    .controls
+                    .iter()
+                    .map(|c| c.rms_error_pct)
+                    .collect::<Vec<_>>()
+            );
+        }
+        eprintln!(
+            "row 3 ended {:?} ({}: {}) after {} plays",
+            end.outcome,
+            end.reason,
+            end.detail,
+            e.reports().len()
+        );
+
+        // The law's fixed point.
+        let setup = e.setup().unwrap().clone();
+        let (nc, nd, n, fs) = (setup.controls, setup.drives, setup.record_len, setup.fs_hz);
+        let lm = hertzforge_mimo_twr::law_math::Model {
+            df_hz: setup.model.grid_df_hz,
+            lines: setup.model.lines(),
+            controls: nc,
+            drives: nd,
+            response: setup.model.response.data().to_vec(),
+            trusted: setup.model.trusted.clone(),
+        };
+        let grid = ModelGrid::new(&lm).unwrap();
+        let PlantModel::Jointed(jp) = &m else {
+            panic!("jointed");
+        };
+        let true_at = |freqs: &[f64]| jp.frf_at_envelope(freqs, fs, &vec![0.0; jp.modes.len()]);
+        // The structure's response aligned to the model: the whole frames'
+        // delay that brings it closest on the trusted entries.
+        let probe: Vec<f64> = (1..setup.model.lines())
+            .step_by(7)
+            .map(|l| l as f64 * lm.df_hz)
+            .filter(|f| *f >= setup.band_lo_hz && *f <= setup.band_hi_hz)
+            .collect();
+        let ht = true_at(&probe);
+        let mut hm = vec![C64::new(0.0, 0.0); nc * nd];
+        let mismatch = |lag: f64| -> f64 {
+            let (mut num, mut den) = (0.0, 0.0);
+            let mut hm = vec![C64::new(0.0, 0.0); nc * nd];
+            for (l, &f) in probe.iter().enumerate() {
+                grid.response_at(f, &mut hm);
+                let turn = C64::from_polar(1.0, std::f64::consts::TAU * f * lag / fs);
+                for c in 0..nc {
+                    if !grid.trusted_at(f, c) {
+                        continue;
+                    }
+                    for d in 0..nd {
+                        num += (hm[c * nd + d] - ht.get(l, c, d) * turn).norm_sqr();
+                        den += hm[c * nd + d].norm_sqr();
+                    }
+                }
+            }
+            (num / den).sqrt()
+        };
+        let lag = (-256..=256)
+            .map(|l| l as f64)
+            .min_by(|a, b| mismatch(*a).total_cmp(&mismatch(*b)))
+            .unwrap();
+        let fit = mismatch(lag);
+        eprintln!("the model against the structure on trusted entries: {fit:.4} at {lag} frames");
+        assert!(
+            fit < 0.1,
+            "the structure's response does not line up with the model"
+        );
+        let reach = e.reachable_reference().unwrap().to_vec();
+        let full = e.reference_full().to_vec();
+        let spectra: Vec<Vec<C64>> = (0..nc).map(|c| rfft(&full[c * n..(c + 1) * n])).collect();
+        let lines: Vec<usize> = (0..=n / 2)
+            .filter(|&k| {
+                let f = k as f64 * fs / n as f64;
+                f >= setup.band_lo_hz && f <= setup.band_hi_hz
+            })
+            .collect();
+        let freqs: Vec<f64> = lines.iter().map(|&k| k as f64 * fs / n as f64).collect();
+        let hs = true_at(&freqs);
+        let mut y = vec![vec![C64::new(0.0, 0.0); n / 2 + 1]; nc];
+        let exact = Regularization::Truncate {
+            condition_limit: f64::INFINITY,
+        };
+        for (l, (&k, &f)) in lines.iter().zip(&freqs).enumerate() {
+            grid.response_at(f, &mut hm);
+            let w: Vec<f64> = (0..nc)
+                .map(|c| {
+                    if grid.trusted_at(f, c) {
+                        setup.weights[c]
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            if w.iter().all(|v| *v == 0.0) {
+                continue;
+            }
+            let turn = C64::from_polar(1.0, std::f64::consts::TAU * f * lag / fs);
+            let hsl: Vec<C64> = (0..nc * nd)
+                .map(|i| hs.get(l, i / nd, i % nd) * turn)
+                .collect();
+            // A = Hm' W Hs (drives x drives), b = Hm' W R.
+            let mut a = vec![C64::new(0.0, 0.0); nd * nd];
+            let mut b = vec![C64::new(0.0, 0.0); nd];
+            for c in 0..nc {
+                for i in 0..nd {
+                    let g = hm[c * nd + i].conj() * w[c];
+                    b[i] += g * spectra[c][k];
+                    for j in 0..nd {
+                        a[i * nd + j] += g * hsl[c * nd + j];
+                    }
+                }
+            }
+            let inv = line_inverse(&a, nd, nd, &vec![1.0; nd], exact, 0.0).unwrap();
+            let dv: Vec<C64> = (0..nd)
+                .map(|i| (0..nd).fold(C64::new(0.0, 0.0), |acc, j| acc + inv.z[i * nd + j] * b[j]))
+                .collect();
+            for (c, yc) in y.iter_mut().enumerate() {
+                yc[k] = (0..nd).fold(C64::new(0.0, 0.0), |acc, d| acc + hsl[c * nd + d] * dv[d]);
+            }
+        }
+        let (a, b) = (setup.section_start, setup.section_start + setup.section_len);
+        let fixed: Vec<f64> = (0..nc)
+            .map(|c| {
+                let yc = irfft(&y[c], n);
+                let rc = &reach[c * n..(c + 1) * n];
+                let diff: Vec<f64> = (a..b).map(|i| yc[i] - rc[i]).collect();
+                100.0 * rms_about_mean(&diff) / rms_about_mean(&rc[a..b])
+            })
+            .collect();
+        eprintln!("the law's fixed point against the reachable reference: {fixed:.2?} %");
+        for (c, v) in fixed.iter().enumerate() {
+            assert!(*v <= CHECK_GATE_PCT_FOR_TEST, "control {c}: {v:.2} %");
+        }
+    }
+
+    const CHECK_GATE_PCT_FOR_TEST: f64 = hertzforge_mimo_twr_laws::check::CHECK_GATE_PCT;
 }

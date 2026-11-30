@@ -43,11 +43,14 @@ is over its gate the run holds and asks you (see "The Prediction Hold"). A drive
 its ceiling refuses Proceed.
 
 On a frequency line where the identification does not trust a control, nothing is claimed about
-what the drives reach there: that control's reachable reference is zero on that line. Each control
-then has three numbers: the share of its reference on its untrusted lines, the part unreachable on
-the lines it trusts, and the total the reachable reference leaves out (the first two together). The
-hold and a widened gate go by the part unreachable on trusted lines; a widened control's envelope
-grows by that part only.
+the model's response for that control there. Where the law drives that line (some other control is
+trusted there), the control's reachable reference is the model's response to that drive, held to at
+most the reference's own magnitude on that line, so it can never outgrow the reference. Where no
+control is trusted, the law drives nothing and the reachable reference is zero. Each control then
+has three numbers: the share of its reference on its untrusted lines (what the identification
+cannot see), the part unreachable on the lines it trusts, and the total the reachable reference
+leaves out. The hold and a widened gate go by the part unreachable on trusted lines; a widened
+control's envelope grows by that part only.
 
 The prediction is the identification's own: on a structure that changes with level it is a
 prediction for the structure as identified, at low level.

@@ -415,13 +415,15 @@ pub struct ControlPrediction {
     pub unreachable_pct: f64,
     /// The untrusted share: the part of the reference on lines of the band
     /// where the model does not trust this control, percent of the
-    /// reference's rms. Nothing is claimed about what the drives reach
-    /// there: the reachable reference is zero on those lines.
+    /// reference's rms: what the identification cannot see. The reachable
+    /// reference there is the model's response to the drive the trusted
+    /// controls ask for, held to the reference's magnitude on each line, or
+    /// zero where no control is trusted.
     #[serde(default)]
     pub not_judged_pct: f64,
     /// The total the reachable reference leaves out, percent of the
-    /// reference's rms: `unreachable_pct` and `not_judged_pct` together
-    /// (their squares add).
+    /// reference's rms: the reference less the reachable reference over
+    /// every line.
     #[serde(default)]
     pub unreachable_total_pct: f64,
     /// The control's gate, percent.

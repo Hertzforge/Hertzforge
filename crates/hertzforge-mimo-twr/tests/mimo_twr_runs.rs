@@ -444,11 +444,13 @@ fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
     ended_cleanly(&e, &end);
 }
 
-/// Blocker 1 stays closed on the 24 x 12: with the reachable reference zero
-/// on each control's untrusted lines, no control's reachable reference
-/// outgrows its reference (the total it leaves out is at most 100 percent),
-/// the three numbers agree (the untrusted share and the part unreachable on
-/// trusted lines make the total), and the first play plays whole.
+/// Blocker 1 stays closed on the 24 x 12: with each control's reachable
+/// reference on its untrusted lines held to the reference's own magnitude
+/// there (zero where no control is trusted), no control's reachable
+/// reference outgrows its reference (the total it leaves out is under 100
+/// percent), the three numbers agree (the total is at least the part
+/// unreachable on trusted lines, and at most that with twice the untrusted
+/// share), and the first play plays whole.
 #[test]
 fn mimo_twr_on_the_24x12_no_reachable_reference_outgrows_its_reference() {
     let s = TwrStructure::Linear24x12;
@@ -466,10 +468,10 @@ fn mimo_twr_on_the_24x12_no_reachable_reference_outgrows_its_reference() {
             c.channel, c.unreachable_pct, c.not_judged_pct, c.unreachable_total_pct, c.held
         );
         let (t, u, all) = (c.unreachable_pct, c.not_judged_pct, c.unreachable_total_pct);
-        assert!(all <= 100.0 + 1e-9, "{c:?}");
-        assert!(t <= all + 1e-9 && u <= all + 1e-9, "{c:?}");
+        assert!(all < 100.0, "{c:?}");
+        assert!(t <= all + 1e-9, "{c:?}");
         assert!(
-            (all * all - (t * t + u * u)).abs() <= 1e-6 * all.max(1.0).powi(2),
+            all * all <= t * t + 4.0 * u * u + 1e-6 * all.max(1.0).powi(2),
             "{c:?}"
         );
         if u > 0.0 {

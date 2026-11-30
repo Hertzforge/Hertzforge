@@ -1,25 +1,34 @@
 //! The prediction before the first play, from the model alone.
 //!
 //! - **The first drive:** `matrix`'s seed with the parameters given.
-//! - **The reachable reference:** `H H+ R` per record line, with `H+` the
-//!   weighted Moore-Penrose inverse (every singular value above the
-//!   numerical-rank floor, no regularization), for each control trusted on
-//!   that line of the band; zero outside the band, since no law changes the
-//!   drive there. With the same weights and mask as `matrix`, this is where
-//!   `matrix` settles on a structure equal to its model
-//!   (`mimo_twr_tall_settled_error_equals_unreachable_part`).
+//! - **The reachable reference:** on each record line of the band where
+//!   the law drives (some control is trusted there), the model's response
+//!   at each control to the drive `H+ R` the trusted controls ask for, with
+//!   `H+` the weighted Moore-Penrose inverse (every singular value above the
+//!   numerical-rank floor, no regularization, the untrusted controls'
+//!   weights zero). A control untrusted on such a line takes the model's
+//!   response there too, its magnitude held to at most its reference's own
+//!   magnitude on that line, so it cannot be unbounded. Zero where no
+//!   control is trusted (the mask commands no drive there) and outside the
+//!   band (no law changes the drive there). With the same weights and mask
+//!   as `matrix`, this is where `matrix` settles on a structure equal to its
+//!   model (`mimo_twr_tall_settled_error_equals_unreachable_part`), save
+//!   where the hold on an untrusted control's magnitude bites.
 //! - **Untrusted lines:** on a line of the band where a control is
-//!   untrusted, nothing is claimed about what it can reach: its reachable
-//!   reference there is zero, and that line's content is counted per
-//!   control as the untrusted share, the rms about the mean of the
-//!   reference on those lines as a percentage of the reference's.
+//!   untrusted, nothing is claimed about the model's response there. The
+//!   untrusted share counts the reference's own content on those lines, the
+//!   rms about the mean of the reference there as a percentage of the
+//!   reference's, whatever the reachable reference is there: it is what the
+//!   identification could not see.
 //! - **The unreachable part per control,** each as a percentage of the rms
 //!   about the mean of that control's reference: on trusted lines, the rms
 //!   about the mean of `R - H H+ R` over every line but its untrusted ones
 //!   (reference content outside the band counts as unreachable); and the
 //!   total, the rms about the mean of `R` less the reachable reference over
-//!   every line, which is the trusted part and the untrusted share together
-//!   (their squares add).
+//!   every line. The total's square is the trusted part's square and the
+//!   square of the reference less the reachable reference on the untrusted
+//!   lines; that last equals the untrusted share where no control is trusted
+//!   and is at most twice it anywhere.
 //! - **The first drive's peak** (absolute) **and rms** (about the mean) per
 //!   drive, at full level.
 //! - **The condition number by line:** the unweighted model's largest over
@@ -52,12 +61,14 @@ pub struct Prediction {
     /// rms about the mean (0 for a control whose reference is flat).
     pub not_judged_pct: Vec<f64>,
     /// Per control, the whole of its reference the reachable reference
-    /// leaves out, as a percentage of its rms about the mean: the trusted
-    /// part and the untrusted share together (0 for a flat reference).
+    /// leaves out, as a percentage of its rms about the mean: the rms about
+    /// the mean of the reference less the reachable reference over every
+    /// line (0 for a flat reference).
     pub unreachable_total_pct: Vec<f64>,
-    /// The reference on each control's untrusted lines of the band, flat,
-    /// `controls x record_len`: the part of `reference - reachable` that is
-    /// not judged for reach.
+    /// The reference less the reachable reference on each control's
+    /// untrusted lines of the band, flat, `controls x record_len`: the part
+    /// of `reference - reachable` that is not judged for reach (the
+    /// reference itself where no control is trusted).
     pub untrusted: Vec<f64>,
     /// Per drive, the first drive's absolute peak at full level.
     pub drive_peak: Vec<f64>,
@@ -91,6 +102,10 @@ pub fn predict(
     let exact = Regularization::Truncate {
         condition_limit: f64::INFINITY,
     };
+    // Per control, the energy of the reference on its untrusted lines of
+    // the band, the mean's line left out (Parseval's sum, as `nr` times the
+    // record's sum of squares).
+    let mut share = vec![0.0f64; n];
     for k in 0..lines {
         let f = k as f64 * p.fs_hz / nr as f64;
         if !p.in_band(f) {
@@ -106,10 +121,23 @@ pub fn predict(
             mat_vec(&inv.z, m, n, &rv, &mut dv);
             mat_vec(&h, n, m, &dv, &mut yv);
         }
+        let twice = if k == 0 || 2 * k == nr { 1.0 } else { 2.0 };
         for c in 0..n {
             let i = c * lines + k;
             if any && w[c] > 0.0 {
                 reach[i] = yv[c];
+                continue;
+            }
+            if k > 0 {
+                share[c] += twice * r[i].norm_sqr();
+            }
+            if any {
+                // The model's response to the trusted controls' drive, its
+                // magnitude held to the reference's own on this line.
+                let (cap, a) = (r[i].norm(), yv[c].norm());
+                let y = if a > cap { yv[c] * (cap / a) } else { yv[c] };
+                reach[i] = y;
+                unjudged[i] = r[i] - y;
             } else {
                 unjudged[i] = r[i];
             }
@@ -152,7 +180,7 @@ pub fn predict(
             if base <= 0.0 {
                 return 0.0;
             }
-            100.0 * rms_about_mean(&unjudged[c * nr..(c + 1) * nr]) / base
+            100.0 * (share[c] / (nr as f64 * nr as f64)).sqrt() / base
         })
         .collect();
     let drive_peak = (0..m)
