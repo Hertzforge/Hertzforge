@@ -36,7 +36,8 @@
 //    run.
 // 6. A tall structure, 6 controls by 3 drives (the table set over the wire again while the screen
 //    has released control): Start identifies and the prediction holds before anything plays at a
-//    rung; each held control's gate is widened past its unreachable part (at most 100 %), the hold
+//    rung; each held control's card shows what is out of reach (its unreachable part and its untrusted
+//    share together, with the two beside it), its gate is widened past that (at most 100 %), the hold
 //    is resolved, the prediction states each widened gate, and the run completes.
 //
 // Screenshots (1,440 by 1,000): `mimo_twr_sim_<name>.png`.
@@ -470,6 +471,9 @@ try {
 	for (const ch of held) {
 		const line = await text(a, `mtwr-hold-${ch}`);
 		const un = Number(/([\d.]+) % of its rms out of reach/.exec(line)?.[1]);
+		// The card holds on the two parts together, the root of the sum of their squares, as the engine does.
+		const [, part, unseen] = /([\d.]+) % unreachable on the trusted lines and ([\d.]+) % the identification cannot see/.exec(line) ?? [];
+		check(`control ${ch}'s card shows what is out of reach with its two parts`, Number.isFinite(un) && Math.abs(Math.hypot(Number(part), Number(unseen)) - un) <= 0.01 * un + 0.002, line);
 		await tid(a, `mtwr-hold-${ch}-widen`).check();
 		const g = a.locator(`[data-testid="mtwr-hold-${ch}-gate"]`);
 		widened[ch] = Math.min(Math.ceil(un) + 10, 100);

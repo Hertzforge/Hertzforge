@@ -214,8 +214,9 @@ hardware only once its check has passed. The law reference is in
 ## The Prediction Hold
 
 When the part of a control's reference that is out of reach (unreachable on its trusted lines and
-its untrusted share, together) is over its gate, the run holds before anything plays at test level
-and lists each held control with the two parts, their total and its gate. Each needs one of two
+its untrusted share, together: the root of the sum of their squares) is over its gate, the run holds
+before anything plays at test level and lists each held control with that number, the two parts
+beside it, and its gate. Each needs one of two
 answers: **judge it against the reachable reference** (the part the drives can reach; the record
 says so), or **widen its gate** to over that total. **Resolve the Hold** sends every
 answer at once and is refused until every held control has one; the run then goes to review,

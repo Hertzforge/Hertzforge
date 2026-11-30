@@ -1,14 +1,15 @@
 <script lang="ts">
 	/**
-	 * The prediction hold: the run waits because no drive can reach part of some controls'
-	 * references. For each held control, its unreachable part against its gate, and the two choices:
-	 * judge it against the reference the drives can reach (said on the record), or widen its gate to
-	 * at least that part. Resolve sends every answer at once; New Run, Stop and Abort stay on the
-	 * card.
+	 * The prediction hold: the run waits because part of some controls' references is out of reach.
+	 * For each held control, what the engine holds on (the part unreachable on the trusted lines and
+	 * the part the identification cannot see, together) with the two parts beside it, against its
+	 * gate, and the two choices: judge it against the reference the drives can reach (said on the
+	 * record), or widen its gate over that number. Resolve sends every answer at once; New Run, Stop
+	 * and Abort stay on the card.
 	 */
 	import NumberField from '../NumberField.svelte';
 	import { formatNumber } from '$lib/viz/format';
-	import type { MimoTwrStore } from './mtwrStore.svelte';
+	import { outOfReachPct, widenedGateMin, type MimoTwrStore } from './mtwrStore.svelte';
 
 	interface Props {
 		mt: MimoTwrStore;
@@ -26,20 +27,20 @@
 		<svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="3.2" y="2.5" width="2.6" height="9" rx="0.8" fill="currentColor" /><rect x="8.2" y="2.5" width="2.6" height="9" rx="0.8" fill="currentColor" /></svg>
 		<strong>Holding: Part of a Reference Is Out of Reach</strong>
 	</p>
-	<p class="msg">No drive can reach part of {held.length === 1 ? 'one control' : `${held.length} controls`}' references. Choose for each; nothing plays until every one is answered.</p>
+	<p class="msg">Part of {held.length === 1 ? 'one control' : `${held.length} controls`}' references is out of reach: no drive can reach it, or the identification cannot see it. Choose for each; nothing plays until every one is answered.</p>
 	{#if !compact}
 		<ul>
 			{#each held as c (c.channel)}
 				{@const a = mt.holdChoices[c.channel]}
 				<li data-testid="mtwr-hold-{c.channel}">
 					<p class="who"><strong>Control {c.channel}</strong></p>
-					<p class="aq-small">{formatNumber(c.unreachable_pct, 3)} % of its rms out of reach; its gate is {formatNumber(c.gate_pct, 3)} %.</p>
+					<p class="aq-small" data-testid="mtwr-hold-{c.channel}-out">{formatNumber(outOfReachPct(c), 3)} % of its rms out of reach: {formatNumber(c.unreachable_pct, 3)} % unreachable on the trusted lines and {formatNumber(c.untrusted_pct, 3)} % the identification cannot see. Its gate is {formatNumber(c.gate_pct, 3)} %.</p>
 					<fieldset>
 						<legend class="sr">Control {c.channel}'s choice</legend>
 						<label><input type="radio" name="mtwr-hold-{c.channel}" checked={a?.choice === 'judge_reachable'} disabled={off} onchange={() => mt.choose(c.channel, 'judge_reachable')} data-testid="mtwr-hold-{c.channel}-reachable" /> Judge it against the reachable reference</label>
 						<label><input type="radio" name="mtwr-hold-{c.channel}" checked={a?.choice === 'widen_tolerance'} disabled={off} onchange={() => mt.choose(c.channel, 'widen_tolerance')} data-testid="mtwr-hold-{c.channel}-widen" /> Widen its gate</label>
 						{#if a?.choice === 'widen_tolerance'}
-							<NumberField compact id="mtwr-hold-gate-{c.channel}" label="Control {c.channel}'s widened gate" unit="%" step={1} min={Math.ceil(c.unreachable_pct)} max={100} value={a.gate_pct} onchange={(v) => mt.choose(c.channel, 'widen_tolerance', v ?? NaN)} disabled={off} testid="mtwr-hold-{c.channel}-gate" />
+							<NumberField compact id="mtwr-hold-gate-{c.channel}" label="Control {c.channel}'s widened gate" unit="%" step={1} min={widenedGateMin(c)} max={100} value={a.gate_pct} onchange={(v) => mt.choose(c.channel, 'widen_tolerance', v ?? NaN)} disabled={off} testid="mtwr-hold-{c.channel}-gate" />
 						{/if}
 					</fieldset>
 				</li>

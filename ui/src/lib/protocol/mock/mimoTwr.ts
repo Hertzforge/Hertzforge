@@ -531,7 +531,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			const gate = gateOf(r, ch);
 			// As the engine: the share on untrusted lines, and the two together (their squares add).
 			const untrusted = round(4.4 + 0.3 * i, 1);
-			return { channel: ch, unreachable_pct: unreachable, untrusted_pct: untrusted, unreachable_total_pct: round(Math.hypot(unreachable, untrusted), 2), gate_pct: gate, held: unreachable > gate, peak_velocity: peakV === null ? null : round(peakV * (0.4 + 0.05 * i), 3), displacement_pkpk: dispV === null ? null : round(dispV * (0.35 + 0.05 * i), 3), note: null };
+			return { channel: ch, unreachable_pct: unreachable, untrusted_pct: untrusted, unreachable_total_pct: round(Math.hypot(unreachable, untrusted), 2), gate_pct: gate, held: Math.hypot(unreachable, untrusted) > gate, peak_velocity: peakV === null ? null : round(peakV * (0.4 + 0.05 * i), 3), displacement_pkpk: dispV === null ? null : round(dispV * (0.35 + 0.05 * i), 3), note: null };
 		});
 		const drives = r.config.channels
 			.filter((x) => x.role === 'drive')
@@ -1085,8 +1085,10 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			for (const a of answers) {
 				const c = held.find((x) => x.channel === a.channel);
 				if (!c) refuse('bad_request', 'bad_params', `Control ${String(a.channel)} is not held.`, { param: 'answers', channel: a.channel });
-				if (a.choice === 'widen_tolerance' && !(typeof a.gate_pct === 'number' && a.gate_pct >= c.unreachable_pct && a.gate_pct <= 100))
-					refuse('bad_request', 'bad_params', `Control ${c.channel}'s widened gate is at least its unreachable part, ${c.unreachable_pct} %.`, { param: 'answers', channel: c.channel });
+				// As the engine: a widened gate is over the unreachable part and the untrusted share together.
+				const out = Math.hypot(c.unreachable_pct, c.untrusted_pct);
+				if (a.choice === 'widen_tolerance' && !(typeof a.gate_pct === 'number' && a.gate_pct > out && a.gate_pct <= 100))
+					refuse('bad_request', 'bad_params', `A gate of ${String(a.gate_pct)} % is not over ${c.channel}'s ${out.toFixed(1)} % out of reach (${c.unreachable_pct.toFixed(1)} % unreachable on the trusted lines, ${c.untrusted_pct.toFixed(1)} % the identification cannot see).`, { param: 'answers', channel: c.channel });
 				if (a.choice !== 'widen_tolerance' && a.choice !== 'judge_reachable') refuse('bad_request', 'bad_params', `Control ${c.channel}: choose judge_reachable or widen_tolerance.`, { param: 'answers', channel: c.channel });
 			}
 			const missing = held.find((c) => !answers.some((a) => a.channel === c.channel));

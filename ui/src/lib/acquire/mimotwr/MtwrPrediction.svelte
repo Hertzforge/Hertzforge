@@ -34,7 +34,7 @@
 			<h3>When a Control Cannot Be Reached</h3>
 			<p class="aq-lead aq-small">
 				{tall ? `This setup has more controls (${d.controls.length}) than drives (${d.drives.length}), so part of a reference may be out of reach of every drive.` : 'With as many drives as controls or more, every reference is usually within reach; the check is still made.'}
-				If a control's unreachable part is over its gate, the run holds and asks for each such control: judge it against the reference the drives can reach, or widen its gate to at least that part.
+				If what is out of reach for a control (the part the drives cannot reach on its trusted lines and the part the identification cannot see, together) is over its gate, the run holds and asks for each such control: judge it against the reference the drives can reach, or widen its gate over that part.
 			</p>
 			<label class="aq-switch">
 				<input type="checkbox" role="switch" aria-checked={p.judge_reachable} bind:checked={p.judge_reachable} disabled={locked} data-testid="mtwr-judge-reachable" />

@@ -46,7 +46,7 @@ import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mergeMtwrSetup, mtwrByKey, mtwrSectionOf, MTWR_SECTIONS, toMtwrConfig, useReference, type MtwrDraft, type MtwrSection } from './mtwrSetup';
 import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
-import { endWords, isPredictionHold, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS } from './mtwrWords';
+import { endWords, isPredictionHold, outOfReachPct, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS } from './mtwrWords';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_twr.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_twr.held.v1';
@@ -101,18 +101,26 @@ export interface HoldChoice {
 	gate_pct: number;
 }
 
+export { outOfReachPct };
+
+/** The least whole-percent gate over what is out of reach, the widened gate the card offers first. */
+export function widenedGateMin(c: { unreachable_pct: number; untrusted_pct: number }): number {
+	return Math.floor(outOfReachPct(c)) + 1;
+}
+
 /**
  * The answers to send for a prediction hold, or why they cannot go yet: every held control needs a
- * choice, and a widened gate is a number at least the control's unreachable part.
+ * choice, and a widened gate is a number over what is out of reach for the control.
  */
-export function holdAnswers(held: { channel: string; unreachable_pct: number }[], choices: Record<string, HoldChoice>): { answers: MimoTwrHoldAnswer[]; problem: string | null } {
+export function holdAnswers(held: { channel: string; unreachable_pct: number; untrusted_pct: number }[], choices: Record<string, HoldChoice>): { answers: MimoTwrHoldAnswer[]; problem: string | null } {
 	const answers: MimoTwrHoldAnswer[] = [];
 	for (const c of held) {
 		const a = choices[c.channel];
 		if (!a?.choice) return { answers: [], problem: `Choose for control ${c.channel}: judge it against the reachable reference, or widen its gate.` };
 		if (a.choice === 'judge_reachable') answers.push({ channel: c.channel, choice: 'judge_reachable' });
 		else {
-			if (!Number.isFinite(a.gate_pct) || a.gate_pct < c.unreachable_pct) return { answers: [], problem: `Control ${c.channel}'s widened gate is at least its unreachable part, ${c.unreachable_pct} %.` };
+			const out = outOfReachPct(c);
+			if (!Number.isFinite(a.gate_pct) || !(a.gate_pct > out)) return { answers: [], problem: `Control ${c.channel}'s widened gate must be over its ${Number(out.toFixed(1))} % out of reach.` };
 			if (a.gate_pct > 100) return { answers: [], problem: `Control ${c.channel}'s gate is at most 100 %.` };
 			answers.push({ channel: c.channel, choice: 'widen_tolerance', gate_pct: a.gate_pct });
 		}
@@ -311,8 +319,8 @@ export class MimoTwrStore {
 		return c.channels.filter((x) => x.role === 'limit').map((x) => ({ channel: x.channel, peak: x.limit?.peak ?? null, running_rms: x.limit?.running_rms ?? null }));
 	}
 
-	/** The held controls of a prediction hold, with their unreachable parts. */
-	get heldControls(): { channel: string; unreachable_pct: number; gate_pct: number }[] {
+	/** The held controls of a prediction hold, with the two parts of what is out of reach. */
+	get heldControls(): { channel: string; unreachable_pct: number; untrusted_pct: number; gate_pct: number }[] {
 		if (!isPredictionHold(this.status)) return [];
 		return (this.status?.prediction?.controls ?? []).filter((c) => c.held);
 	}
@@ -699,7 +707,7 @@ export class MimoTwrStore {
 	choose(channel: string, choice: HoldChoice['choice'], gatePct?: number) {
 		const was = this.holdChoices[channel];
 		const held = this.heldControls.find((c) => c.channel === channel);
-		this.holdChoices = { ...this.holdChoices, [channel]: { choice, gate_pct: gatePct ?? was?.gate_pct ?? Math.ceil(held?.unreachable_pct ?? 0) } };
+		this.holdChoices = { ...this.holdChoices, [channel]: { choice, gate_pct: gatePct ?? was?.gate_pct ?? (held ? widenedGateMin(held) : 0) } };
 	}
 
 	/** Send every held control's choice; the run goes on to review. */

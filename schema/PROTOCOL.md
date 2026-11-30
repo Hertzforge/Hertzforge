@@ -6537,7 +6537,7 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   gate; per drive, the predicted full-level peak and rms voltage against its ceiling; per control,
   the velocity and displacement the reference asks for; by line, the condition number.
 - **The prediction hold.** When a control's unreachable part (`unreachable_pct`) and its
-  untrusted share (`not_judged_pct`) together, the root of the sum of their squares, are over its
+  untrusted share (`untrusted_pct`) together, the root of the sum of their squares, are over its
   gate, the run holds
   before anything plays at test level (`held`, `prediction_hold`) with the numbers shown. Each held
   control needs one of two choices through `mimo_twr.resolve_hold`: `judge_reachable` (judge it
@@ -6606,9 +6606,11 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
 
 `structure` is the simulator structure the run is on (null on hardware); `prediction` gives per
 control three numbers, each percent of its reference's rms: `unreachable_pct`, the part the drives
-cannot reach on the lines the identification trusts for that control (the hold and a widened gate
-are judged on it); `untrusted_pct`, the part on the band's lines it does not trust, where the
-reachable reference is zero; and `unreachable_total_pct`, the two together (their squares add); `shape` is `square`,
+cannot reach on the lines the identification trusts for that control; `untrusted_pct`, the
+reference's own content on the band's lines it does not trust, what the identification cannot
+see; and `unreachable_total_pct`, all the reachable reference leaves out over every line. The hold
+and a widened gate are judged on the first two together, the root of the sum of their squares,
+which the shell's hold card shows with the two beside it; `shape` is `square`,
 `tall` (more controls than drives) or `wide` (more drives than controls). `progress` gives the
 frames the station has delivered of the play in flight, null between plays. `t_s` is the station
 time since arm, the frames the station has clocked over the rate, as TWR's is (null before the

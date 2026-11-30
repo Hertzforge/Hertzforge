@@ -11,9 +11,9 @@ import type { LawEntry } from '$lib/protocol/mimo';
 import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
 import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
-import { endWords, gateWords, ladderRungs, predictionCells, rungVerdict } from './mtwrWords';
+import { endWords, gateWords, holdWords, ladderRungs, predictionCells, rungVerdict } from './mtwrWords';
 import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
-import { holdAnswers } from './mtwrStore.svelte';
+import { holdAnswers, outOfReachPct, widenedGateMin } from './mtwrStore.svelte';
 
 function row(index: number, role: ChannelRow['role'], description = `${role} ${index}`): ChannelRow {
 	return { index, enabled: true, description, role, physical: null, units: role === 'drive' ? 'V' : 'g' } as unknown as ChannelRow;
@@ -170,16 +170,28 @@ describe('the MIMO TWR setup', () => {
 
 describe('the prediction hold', () => {
 	const held = [
-		{ channel: '2', unreachable_pct: 14.2 },
-		{ channel: '4', unreachable_pct: 22 }
+		{ channel: '2', unreachable_pct: 14.2, untrusted_pct: 0 },
+		{ channel: '4', unreachable_pct: 22, untrusted_pct: 0 }
 	];
 
 	it('waits for a choice on every held control', () => {
 		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 15 } }).problem).toBe('Choose for control 4: judge it against the reachable reference, or widen its gate.');
 	});
 
-	it('sends both choices, a widened gate only when it covers the unreachable part', () => {
-		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 0 }, '4': { choice: 'widen_tolerance', gate_pct: 20 } }).problem).toBe("Control 4's widened gate is at least its unreachable part, 22 %.");
+	it('holds on the unreachable part and the untrusted share together, as the engine does, and takes a widened gate only over that', () => {
+		// 1.5 % unreachable on the trusted lines and 13.2 % the identification cannot see: 13.28 % out of reach.
+		const c = { channel: '1', unreachable_pct: 1.5, untrusted_pct: 13.2 };
+		expect(outOfReachPct(c)).toBeCloseTo(13.285, 3);
+		expect(holdAnswers([c], { '1': { choice: 'widen_tolerance', gate_pct: 10 } }).problem).toBe("Control 1's widened gate must be over its 13.3 % out of reach.");
+		expect(holdAnswers([c], { '1': { choice: 'widen_tolerance', gate_pct: 14 } }).problem).toBeNull();
+		// a gate equal to what is out of reach is not over it, as the engine refuses it
+		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 0 }, '4': { choice: 'widen_tolerance', gate_pct: 22 } }).problem).toBe("Control 4's widened gate must be over its 22 % out of reach.");
+		expect(widenedGateMin(c)).toBe(14);
+		expect(widenedGateMin({ unreachable_pct: 22, untrusted_pct: 0 })).toBe(23);
+	});
+
+	it('sends both choices, a widened gate only when it is over what is out of reach', () => {
+		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 0 }, '4': { choice: 'widen_tolerance', gate_pct: 20 } }).problem).toBe("Control 4's widened gate must be over its 22 % out of reach.");
 		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 0 }, '4': { choice: 'widen_tolerance', gate_pct: 25 } })).toEqual({
 			answers: [
 				{ channel: '2', choice: 'judge_reachable' },
@@ -304,5 +316,11 @@ describe('the end and the verbs', () => {
 		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
 		expect(gateWords({ ...c, held: false, gate_pct: 94, choice: 'widen_tolerance' })).toEqual({ over: false, words: 'Gate widened to 94 %' });
 		expect(gateWords({ ...c, held: false, unreachable_pct: 2 })).toEqual({ over: false, words: 'Within' });
+	});
+
+	it('places a control against its gate by what is out of reach, the two parts together', () => {
+		const c = { channel: '1', unreachable_pct: 2, untrusted_pct: 9.9, unreachable_total_pct: 10.1, gate_pct: 10, held: false, peak_velocity: null, displacement_pkpk: null, note: null };
+		expect(gateWords(c)).toEqual({ over: true, words: 'Over: answered' });
+		expect(holdWords({ held: true, controls: [{ ...c, held: true }] } as never)).toBe('Part of the reference is out of reach at control 1, 10.1 % against a gate of 10 %. Choose for each: judge it against the part the drives can reach (said on the record), or widen its gate over that part.');
 	});
 });

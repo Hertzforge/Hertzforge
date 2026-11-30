@@ -12,7 +12,7 @@ import { createControlServer, type ControlServerOptions } from '$lib/protocol/mo
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
-import { MimoTwrStore } from './mtwrStore.svelte';
+import { MimoTwrStore, widenedGateMin } from './mtwrStore.svelte';
 import { endWords } from './mtwrWords';
 import { fromMtwrConfig, mtwrSectionOf, setInputRole } from './mtwrSetup';
 
@@ -129,8 +129,12 @@ describe('the MIMO TWR store', () => {
 		expect(mt.actions.reset.enabled).toBe(true);
 		mt.choose(held[0], 'judge_reachable');
 		mt.choose(held[1], 'widen_tolerance', 1);
-		expect(mt.own.resolve.reason).toMatch(/widened gate is at least its unreachable part/);
-		const need = Math.ceil(mt.heldControls[1].unreachable_pct);
+		expect(mt.own.resolve.reason).toMatch(/widened gate must be over its [\d.]+ % out of reach/);
+		// the gate the engine takes is over the two parts together, not the unreachable part alone
+		const c = mt.heldControls[1];
+		mt.choose(held[1], 'widen_tolerance', Math.ceil(c.unreachable_pct));
+		expect(mt.own.resolve.enabled).toBe(false);
+		const need = widenedGateMin(c);
 		mt.choose(held[1], 'widen_tolerance', need);
 		expect(await mt.resolveHold()).toBe(true);
 		expect(mt.status?.state).toBe('review');

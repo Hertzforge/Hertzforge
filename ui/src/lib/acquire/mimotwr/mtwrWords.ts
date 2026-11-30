@@ -97,13 +97,21 @@ export function heldControls(p: MimoTwrPrediction | null | undefined): string[] 
 	return (p?.controls ?? []).filter((c) => c.held).map((c) => c.channel);
 }
 
-/** The run holds for the operator's choice on every held control. */
+/**
+ * What the engine holds a control on: the part of its reference unreachable on the trusted lines
+ * and the untrusted share (what the identification cannot see) together, the root of the sum of
+ * their squares, percent of the reference's rms. A widened gate must be over it.
+ */
+export function outOfReachPct(c: { unreachable_pct: number; untrusted_pct: number }): number {
+	return Math.hypot(c.unreachable_pct, c.untrusted_pct);
+}
+
 /** A control's place against its gate in the prediction, and the hold's answer once given. */
 export function gateWords(c: MimoTwrControlPrediction): { over: boolean; words: string } {
 	if (c.held) return { over: true, words: 'Over: held' };
 	if (c.choice === 'judge_reachable') return { over: false, words: 'Judged on the reachable reference' };
 	if (c.choice === 'widen_tolerance') return { over: false, words: `Gate widened to ${formatNumber(c.gate_pct, 3)} %` };
-	return c.unreachable_pct > c.gate_pct ? { over: true, words: 'Over: answered' } : { over: false, words: 'Within' };
+	return outOfReachPct(c) > c.gate_pct ? { over: true, words: 'Over: answered' } : { over: false, words: 'Within' };
 }
 
 export function isPredictionHold(s: Pick<MimoTwrState, 'state' | 'phase'> | null | undefined): boolean {
@@ -114,8 +122,8 @@ export function isPredictionHold(s: Pick<MimoTwrState, 'state' | 'phase'> | null
 export function holdWords(p: MimoTwrPrediction | null | undefined): string {
 	const held = (p?.controls ?? []).filter((c) => c.held);
 	if (!held.length) return '';
-	const each = held.map((c) => `control ${c.channel}, ${formatNumber(c.unreachable_pct, 3)} % against a gate of ${formatNumber(c.gate_pct, 3)} %`);
-	return `No drive can reach part of the reference at ${each.join('; ')}. Choose for each: judge it against the part the drives can reach (said on the record), or widen its gate to at least that part.`;
+	const each = held.map((c) => `control ${c.channel}, ${formatNumber(outOfReachPct(c), 3)} % against a gate of ${formatNumber(c.gate_pct, 3)} %`);
+	return `Part of the reference is out of reach at ${each.join('; ')}. Choose for each: judge it against the part the drives can reach (said on the record), or widen its gate over that part.`;
 }
 
 /** The rung words: "Rung 2 of 5, -9 dB". */
