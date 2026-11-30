@@ -80,6 +80,43 @@ pub struct RungDrive {
     pub drive: Vec<f64>,
 }
 
+/// The play records the engine holds for its caller at most. A caller takes
+/// them between plays ([`crate::run::MimoTwrEngine::take_play_records`]);
+/// one not taken before the next play is dropped and counted, so the engine
+/// never holds every play.
+pub const PLAY_RECORDS_HELD: usize = 1;
+
+/// One play's measured records, for the run folder: what each control and
+/// each limit channel measured and what each drive played. A play the watch
+/// or the station ended before its record was whole has none (its inputs
+/// and drives are in the station's own streams up to the end).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlayRecord {
+    /// The play's index, from 1, as in its [`crate::engine::PlayReport`].
+    pub play_index: u64,
+    pub kind: crate::play::PlayKind,
+    /// The rung it played at, dB.
+    pub rung_db: f64,
+    /// The rate, Hz, and the frames of each record.
+    pub fs_hz: f64,
+    pub record_len: usize,
+    /// The pipeline lag the records were aligned by, frames.
+    pub lag_frames: usize,
+    /// The control channels' ids and their responses, `controls *
+    /// record_len`, aligned to the reference, as measured at the rung, in
+    /// the channels' units.
+    pub control_ids: Vec<String>,
+    pub controls: Vec<f64>,
+    /// The limit channels' ids and their responses, `limits * record_len`,
+    /// aligned as the controls, as measured.
+    pub limit_ids: Vec<String>,
+    pub limits: Vec<f64>,
+    /// The drives' ids and the drives as played at the rung, `drives *
+    /// record_len`, volts.
+    pub drive_ids: Vec<String>,
+    pub drives: Vec<f64>,
+}
+
 /// How the run ended.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RunEnd {

@@ -61,7 +61,8 @@ pub use play::{
     PlayInputs, PlayKind, PlayOutputs, PlayVerdict,
 };
 pub use record::{
-    IdentificationRecord, IdentificationStep, LagSource, LawRecord, RunEnd, RunRecord, RungDrive,
+    IdentificationRecord, IdentificationStep, LagSource, LawRecord, PlayRecord, RunEnd, RunRecord,
+    RungDrive, PLAY_RECORDS_HELD,
 };
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
 pub use run::{IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles, WholeCall};

@@ -36,7 +36,7 @@ use hertzforge_mimo_twr_law_math::spectrum::{channels_irfft, channels_rfft, peak
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::law::MimoShape;
 use hertzforge_sdm::C64;
-use hertzforge_shock_common::law_guard::{LawClock, MissCounter, MonotonicClock};
+use hertzforge_shock_common::law_guard::{LawClock, LawRecordRing, MissCounter, MonotonicClock};
 use hertzforge_shock_host::service::firer::{
     InputBlock, InputWatch, WatchEnd, WatchVerdict, DEFAULT_WATCH_BUDGET,
 };
@@ -182,6 +182,8 @@ pub struct MimoTwrEngine {
     handles: RunHandles,
     /// The seed's call, reported with the first play.
     pending_call: Option<LawCallReport>,
+    /// The last plays' measured records, for the caller to take.
+    play_records: LawRecordRing<PlayRecord>,
 }
 
 fn cfg_err(m: impl Into<String>) -> EngineError {
@@ -453,6 +455,7 @@ impl MimoTwrEngine {
                 stop: Arc::new(AtomicBool::new(false)),
             },
             pending_call: None,
+            play_records: LawRecordRing::new(PLAY_RECORDS_HELD),
         })
     }
 
@@ -482,6 +485,20 @@ impl MimoTwrEngine {
     /// The reports of every play so far.
     pub fn reports(&self) -> &[PlayReport] {
         &self.reports
+    }
+
+    /// Take the measured records of the plays since the last take, oldest
+    /// first: each play's control and limit responses and its drives, for
+    /// the run folder. Taken between plays; the engine holds at most
+    /// [`PLAY_RECORDS_HELD`], so one not taken before the next play is
+    /// dropped ([`Self::play_records_dropped`]).
+    pub fn take_play_records(&mut self) -> Vec<PlayRecord> {
+        self.play_records.drain()
+    }
+
+    /// Play records dropped, untaken, because a later play replaced them.
+    pub fn play_records_dropped(&self) -> u64 {
+        self.play_records.dropped()
     }
 
     /// How the run ended, once it has.
@@ -1717,6 +1734,22 @@ impl MimoTwrEngine {
             .iter()
             .flat_map(|c| aligned(&rows[c.slot], self.quiet, self.lag, n))
             .collect();
+        // The play's measured records for the caller, before any judgement
+        // after the play can end the run.
+        self.play_records.push(PlayRecord {
+            play_index,
+            kind,
+            rung_db,
+            fs_hz: self.config.fs_hz,
+            record_len: n,
+            lag_frames: self.lag,
+            control_ids: self.control_ids.clone(),
+            controls: resp.clone(),
+            limit_ids: self.limit_ids.clone(),
+            limits: lim.clone(),
+            drive_ids: self.drive_ids.clone(),
+            drives: at_rung.clone(),
+        });
         // The alignment check: the response against the model's prediction
         // of it at the lag in force.
         let predicted: Vec<f64> = self.model_response(&at_rung);
