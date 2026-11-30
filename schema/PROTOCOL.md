@@ -6429,7 +6429,9 @@ as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built
 shared with other worlds). An imported law without a passed check for its exact file, at the
 check in force (`mimo-twr-check 6`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
-says which check replaced it. The simulator takes any law. The simulator's structure is chosen
+says which check replaced it. The check runs a law file at its default parameters, and a passed
+record clears the file whatever `law.params` a setup gives: the values given are not checked, and
+the refusal's message says so. The simulator takes any law. The simulator's structure is chosen
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
 `station.list` names the structures under `models.twr_structure`. A run on the simulator with no
 structure chosen is refused `structure_not_chosen` at `mimo_twr.arm` (and `start`), naming the

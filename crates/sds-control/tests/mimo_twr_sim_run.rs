@@ -1322,6 +1322,15 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
     configure(&mut c, cfg.clone()).await;
     let e = c.refused("mimo_twr.arm", json!({})).await;
     assert_eq!(e["reason"], "law_not_checked", "{e}");
+    // The refusal says what a passed check covers: the file at its default
+    // parameters, not the values a setup gives.
+    assert!(
+        e["message"].as_str().is_some_and(|m| m.contains(
+            "A passed check covers the file at its default parameters, as the check runs it; \
+             the values a setup gives are not checked."
+        )),
+        "{e}"
+    );
     assert_eq!(
         e["detail"]["check_version"],
         hertzforge_mimo_twr_laws::TWR_MIMO_CHECK_VERSION,

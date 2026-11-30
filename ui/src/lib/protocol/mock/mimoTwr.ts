@@ -1009,7 +1009,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		if (st.source === 'HARDWARE' && r.law.builtin && SIMULATOR_ONLY_WHY[r.law.id])
 			refuse('refused', 'law_simulator_only', `The control law "${r.law.id}" runs on the simulator only: ${SIMULATOR_ONLY_WHY[r.law.id]}`, { law: r.law.id });
 		if (st.source === 'HARDWARE' && !r.law.check.hardware)
-			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
+			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator. A passed check covers the file at its default parameters, as the check runs it; the values a setup gives are not checked.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
 		const p = lawProblem(r.law, r.config, r.derived);
 		if (p) refuse('refused', p.reason, p.message, { law: r.law.id });
 		if (st.ref.kind === 'ni') {

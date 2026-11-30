@@ -274,7 +274,10 @@ card shows each rung's plays and verdict, with the rung in play marked.
 ## Imported Laws
 
 A law file of the `twr-mimo` world is imported with **Import Law** in the Control Law section; it
-runs on the simulator at once, and arms on hardware only once its check has passed. When one call
+runs on the simulator at once, and arms on hardware only once its check has passed. The check
+runs the file at its default parameters, and its passed record is tied to the file, not to
+parameters: a setup that gives other values arms on hardware on that record, and those values have
+not been checked. The arm's refusal says so too. When one call
 of a law file cannot carry the whole record, the record is passed to it in overlapping segments,
 one call each, and the section says how many: a law that does not accept a segmented call is
 refused for that record.
