@@ -1,0 +1,74 @@
+{
+  "name": "identification",
+  "kind": "identification",
+  "abscissa": {
+    "kind": "frequency",
+    "unit": "Hz",
+    "start": 0.0,
+    "step": 64.0
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ],
+    "references": [
+      "5",
+      "6",
+      "7",
+      "8"
+    ]
+  },
+  "description": "the identification's level and rule, its grid, and the condition number by line",
+  "facts": {
+    "level_rule": "first_rung_drive",
+    "level_db_setting": -20,
+    "level_db": -1.7197627010040066,
+    "probe_drive_vrms": 0.002,
+    "probe_control_level_db": [
+      -29.300314379930462,
+      -29.883965527826497,
+      -29.096471387440864,
+      -30.656598375590498
+    ],
+    "drive_vrms": [
+      0.03947143366125226,
+      0.047054415001948145,
+      0.05447478041978399,
+      0.05699720572887053
+    ],
+    "control_level_db": [
+      -2.169161823681879,
+      -2.136860152299654,
+      -0.891099846846116,
+      -1.6819289811883775
+    ],
+    "grid_points": 128,
+    "grid_df_hz": 64,
+    "blocks": 63,
+    "overlap": 0.5,
+    "coherence_floor": 0.1,
+    "trusted_pct": [
+      96.7741935483871,
+      96.7741935483871,
+      96.7741935483871,
+      96.7741935483871
+    ],
+    "probe_frames": 32768,
+    "frames": 4096,
+    "seconds": 6.5625
+  },
+  "arrays": [
+    {
+      "name": "condition",
+      "dtype": "f8",
+      "shape": [
+        65
+      ],
+      "unit": "",
+      "offset": 0
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "kind": "drives",
+  "fs_hz": 8192,
+  "channels": [
+    {
+      "index": 5,
+      "unit": "V",
+      "description": "Drive 1"
+    },
+    {
+      "index": 6,
+      "unit": "V",
+      "description": "Drive 2"
+    },
+    {
+      "index": 7,
+      "unit": "V",
+      "description": "Drive 3"
+    },
+    {
+      "index": 8,
+      "unit": "V",
+      "description": "Drive 4"
+    }
+  ],
+  "first_station_frame": 0,
+  "output_latency_frames": {
+    "frames": 4096,
+    "how": "declared"
+  },
+  "name": "drives",
+  "frames": 400,
+  "gaps": [],
+  "complete": true,
+  "fault": null,
+  "shots": [
+    {
+      "first_station_frame": 0,
+      "first_frame": 0,
+      "frames": 80,
+      "what": "identification",
+      "play": null,
+      "step": "probe",
+      "rung_db": null,
+      "pre_frames": 4224,
+      "station_frame": 4224,
+      "cut_from_frames": 41216
+    },
+    {
+      "first_station_frame": 41216,
+      "first_frame": 80,
+      "frames": 80,
+      "what": "identification",
+      "play": null,
+      "step": "estimate",
+      "rung_db": null,
+      "pre_frames": 4224,
+      "station_frame": 45440,
+      "cut_from_frames": 12544
+    },
+    {
+      "first_station_frame": 53760,
+      "first_frame": 160,
+      "frames": 80,
+      "what": "play",
+      "play": 0,
+      "rung_db": 0,
+      "pre_frames": 4224,
+      "station_frame": 57984,
+      "cut_from_frames": 12544
+    },
+    {
+      "first_station_frame": 66304,
+      "first_frame": 240,
+      "frames": 80,
+      "what": "play",
+      "play": 1,
+      "rung_db": 0,
+      "pre_frames": 4224,
+      "station_frame": 70528,
+      "cut_from_frames": 12544
+    },
+    {
+      "first_station_frame": 78848,
+      "first_frame": 320,
+      "frames": 80,
+      "what": "play",
+      "play": 2,
+      "rung_db": 0,
+      "pre_frames": 4224,
+      "station_frame": 83072,
+      "cut_from_frames": 12544
+    }
+  ],
+  "cut_from_frames": 91392
+}

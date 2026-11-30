@@ -1,0 +1,138 @@
+{
+  "name": "prediction",
+  "kind": "mimo_twr_prediction",
+  "abscissa": {
+    "kind": "frequency",
+    "unit": "Hz",
+    "start": 0.0,
+    "step": 64.0
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ],
+    "references": [
+      "5",
+      "6",
+      "7",
+      "8"
+    ]
+  },
+  "description": "the prediction before any play at test level: per control the part of its reference the drives cannot reach, percent of its rms, against its gate; per drive the full-level peak and rms voltage against its ceiling; the condition number by line",
+  "prediction": {
+    "held": false,
+    "grid_df_hz": 64,
+    "trusted_pct": 96.7741935483871,
+    "condition_max": 6.614775180935774,
+    "controls": [
+      {
+        "channel": "1",
+        "unreachable_pct": 0.06524532392012154,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.008978165478479213,
+        "displacement_pkpk": 9.679314662993232e-6,
+        "note": null
+      },
+      {
+        "channel": "2",
+        "unreachable_pct": 0.03281242578847388,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.008985950394052136,
+        "displacement_pkpk": 9.148559167483928e-6,
+        "note": null
+      },
+      {
+        "channel": "3",
+        "unreachable_pct": 0.047455411782328656,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.008994400975458026,
+        "displacement_pkpk": 9.327819214608253e-6,
+        "note": null
+      },
+      {
+        "channel": "4",
+        "unreachable_pct": 0.07636656893750544,
+        "gate_pct": 25,
+        "held": false,
+        "peak_velocity": 0.008983970296449824,
+        "displacement_pkpk": 9.847080979104696e-6,
+        "note": null
+      }
+    ],
+    "drives": [
+      {
+        "channel": "5",
+        "peak_v": 0.20166151078144579,
+        "rms_v": 0.06269391099336077,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      },
+      {
+        "channel": "6",
+        "peak_v": 0.3449613961363132,
+        "rms_v": 0.07313653203293623,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      },
+      {
+        "channel": "7",
+        "peak_v": 0.32843774618311106,
+        "rms_v": 0.09353746470123984,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      },
+      {
+        "channel": "8",
+        "peak_v": 0.4571279125800508,
+        "rms_v": 0.09842411746096398,
+        "ceiling_v": 10,
+        "over_ceiling": false
+      }
+    ]
+  },
+  "hold_answers": [],
+  "arrays": [
+    {
+      "name": "unreachable_pct",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "%",
+      "offset": 0
+    },
+    {
+      "name": "drive_peak_v",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "V",
+      "offset": 32
+    },
+    {
+      "name": "drive_rms_v",
+      "dtype": "f8",
+      "shape": [
+        4
+      ],
+      "unit": "V",
+      "offset": 64
+    },
+    {
+      "name": "condition",
+      "dtype": "f8",
+      "shape": [
+        65
+      ],
+      "unit": "",
+      "offset": 96
+    }
+  ]
+}

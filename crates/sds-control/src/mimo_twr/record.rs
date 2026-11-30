@@ -248,7 +248,7 @@ pub fn reference_results(reference_full: &[f64], names: &Names) -> Vec<Described
         "reference".to_owned(),
         d,
         vec![f64s(
-            "values",
+            "reference",
             vec![nc, n],
             names.unit(),
             reference_full.to_vec(),
@@ -262,7 +262,18 @@ pub fn identification_results(id: &IdentificationRecord, names: &Names) -> Vec<D
     let m: &Model = &id.model;
     let (lines, rows, cols) = m.response.dims();
     let mut out = Vec::new();
-    let frf: Vec<(f64, f64)> = m.response.data().iter().map(|c| (c.re, c.im)).collect();
+    // The engine holds the matrix line by line; the record holds it as the
+    // other modules do, response by reference by line.
+    let data = m.response.data();
+    let mut frf: Vec<(f64, f64)> = Vec::with_capacity(data.len());
+    for r in 0..rows {
+        for c in 0..cols {
+            for k in 0..lines {
+                let v = data[(k * rows + r) * cols + c];
+                frf.push((v.re, v.im));
+            }
+        }
+    }
     out.push((
         "identification_frf".to_owned(),
         described(
@@ -273,7 +284,7 @@ pub fn identification_results(id: &IdentificationRecord, names: &Names) -> Vec<D
         ),
         vec![ResultArray {
             name: "values".into(),
-            shape: vec![lines, rows, cols],
+            shape: vec![rows, cols, lines],
             unit: format!("{}/V", names.unit()),
             values: ArrayValues::C128(frf),
         }],
@@ -496,11 +507,28 @@ pub fn shot_label(
     quiet_frames: usize,
 ) -> Map<String, Value> {
     let mut m = Map::new();
-    m.insert("what".into(), Value::from(what));
+    // The identification's two records are its steps; a play's shot names
+    // its play counted from 0, as every module's shot does.
+    let step = match what {
+        "probe" => Some("probe"),
+        "identification" => Some("estimate"),
+        _ => None,
+    };
+    m.insert(
+        "what".into(),
+        Value::from(if step.is_some() {
+            "identification"
+        } else {
+            what
+        }),
+    );
     m.insert(
         "play".into(),
-        play.map_or(Value::Null, |p| Value::from(p.play_index)),
+        play.map_or(Value::Null, |p| Value::from(p.play_index.saturating_sub(1))),
     );
+    if let Some(s) = step {
+        m.insert("step".into(), Value::from(s));
+    }
     m.insert(
         "rung_db".into(),
         play.map_or(Value::Null, |p| num(p.rung_db)),
