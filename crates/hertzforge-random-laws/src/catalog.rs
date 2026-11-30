@@ -76,8 +76,8 @@ pub enum LawWorld {
     SineMimo,
     /// MIMO TWR (`twr-mimo`): time waveform replication at several controls
     /// with several drives. Its built-in laws are resolved by
-    /// `hertzforge-mimo-twr-laws`, never by this catalog; a law file of this
-    /// world cannot be loaded yet, so the catalog lists none.
+    /// `hertzforge-mimo-twr-laws`, never by this catalog; the catalog holds
+    /// the imported law files of this world.
     TwrMimo,
 }
 
@@ -610,9 +610,7 @@ impl LawCatalog {
             LawWorld::Twr => self.twr_entries(),
             LawWorld::ShockMimo => self.shock_mimo_entries(),
             LawWorld::SineMimo => self.sine_mimo_entries(),
-            // No law file of this world loads yet, and its built-in laws are
-            // listed by its own laws crate.
-            LawWorld::TwrMimo => Vec::new(),
+            LawWorld::TwrMimo => self.twr_mimo_entries(),
         }
     }
 
@@ -649,6 +647,26 @@ impl LawCatalog {
     pub fn sine_mimo_law(&self, id: &str) -> Option<&hertzforge_law_host::LoadedSineMimoLaw> {
         match self.imported_law(id).map(|i| &i.law) {
             Some(AnyLaw::SineMimo(l)) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// The imported MIMO TWR (`twr-mimo`) law files by name, version and
+    /// hash. The built-in MIMO TWR laws are listed with these by
+    /// `hertzforge-mimo-twr-laws`, which holds their declarations; no
+    /// `twr-mimo` built-in is in this catalog's lookup by id.
+    pub fn twr_mimo_entries(&self) -> Vec<CatalogEntry> {
+        self.imported
+            .iter()
+            .filter(|i| matches!(i.law, AnyLaw::TwrMimo(_)))
+            .map(imported_entry)
+            .collect()
+    }
+
+    /// The imported MIMO TWR law file with `id` (its SHA-256).
+    pub fn twr_mimo_law(&self, id: &str) -> Option<&hertzforge_law_host::LoadedTwrMimoLaw> {
+        match self.imported_law(id).map(|i| &i.law) {
+            Some(AnyLaw::TwrMimo(l)) => Some(l),
             _ => None,
         }
     }
@@ -822,6 +840,7 @@ fn imported_entry(i: &Imported) -> CatalogEntry {
         AnyLaw::Twr(l) => (l.manifest().clone(), LawWorld::Twr, None),
         AnyLaw::ShockMimo(l) => (l.manifest().law.clone(), LawWorld::ShockMimo, None),
         AnyLaw::SineMimo(l) => (l.manifest().law.clone(), LawWorld::SineMimo, None),
+        AnyLaw::TwrMimo(l) => (l.manifest().law.clone(), LawWorld::TwrMimo, None),
     };
     CatalogEntry {
         id: i.law.identity().sha256.clone(),

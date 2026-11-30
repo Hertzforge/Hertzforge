@@ -1,13 +1,13 @@
 //! The control-law host: loads a control law compiled to a WebAssembly
 //! component (the `random-single`, `random-mimo`, `shock-classical`,
-//! `shock-srs`, `sine-single`, `twr-single`, `shock-mimo` or `sine-mimo` world of
+//! `shock-srs`, `sine-single`, `twr-single`, `shock-mimo`, `sine-mimo` or `twr-mimo` world of
 //! `hertzforge:control-law@0.1.0`, in `wit/control-law/`) and runs it
 //! contained. [`LawHost::load`] loads a single-output Random law,
 //! [`LawHost::load_mimo`] a multiple-output one, [`LawHost::load_classical`] a
 //! classical shock law, [`LawHost::load_srs`] an SRS shock law,
 //! [`LawHost::load_sine`] a Sine law, [`LawHost::load_shock_mimo`] a MIMO Shock
-//! law, [`LawHost::load_sine_mimo`] a MIMO Sine law, and [`LawHost::load_any`]
-//! whichever the file is.
+//! law, [`LawHost::load_sine_mimo`] a MIMO Sine law, [`LawHost::load_twr_mimo`]
+//! a MIMO TWR law, and [`LawHost::load_any`] whichever the file is.
 //!
 //! # What the host guarantees
 //!
@@ -72,19 +72,6 @@ mod mimo_bindings {
     });
 }
 
-/// The `twr-mimo` world, generated so the host knows a MIMO TWR law file when
-/// it sees one. Its law files are not run yet: [`LawHost::load_twr_mimo`]
-/// refuses them by name.
-mod twr_mimo_bindings {
-    wasmtime::component::bindgen!({
-        path: "../../wit/control-law",
-        world: "twr-mimo",
-        with: {
-            "hertzforge:control-law/types": crate::bindings::hertzforge::control_law::types,
-        },
-    });
-}
-
 mod convert;
 mod error;
 mod host;
@@ -97,12 +84,13 @@ pub mod sine;
 pub mod sine_mimo;
 mod ticker;
 pub mod twr;
+pub mod twr_mimo;
 mod types;
 pub mod validate;
 
 pub use error::{
     ClassicalOutputRule, MimoOutputRule, ShockMimoOutputRule, SineMimoOutputRule, SineOutputRule,
-    SrsOutputRule, TwrOutputRule,
+    SrsOutputRule, TwrMimoOutputRule, TwrOutputRule,
 };
 pub use error::{LawError, OutputRule};
 pub use host::{law_file_sha256, AnyLaw, HostConfig, LawHost, LawInstance, LoadedLaw};
@@ -131,6 +119,7 @@ pub use twr::{
     LoadedTwrLaw, TwrInputs, TwrLawInstance, TwrOutputs, TwrPlayKind, TwrSetup, TwrVerdict,
     MAX_TWR_VALUES,
 };
+pub use twr_mimo::{LoadedTwrMimoLaw, TwrMimoLawInstance, TwrMimoManifest, MAX_TWR_MIMO_VALUES};
 pub use types::{
     Breakpoint, ChoiceSpec, CurveSpec, DiagnosticSpec, DiagnosticValue, GuestOutput, IntegerSpec,
     LawIdentity, LoopDiagnostics, LoopInputs, LoopOutputs, Manifest, NumberSpec, Param, ParamKind,
@@ -155,7 +144,6 @@ pub const SINE_MIMO_WORLD: &str = "sine-mimo";
 pub const SINE_WORLD: &str = "sine-single";
 /// The world a time waveform replication law file implements.
 pub const TWR_WORLD: &str = "twr-single";
-/// The world a MIMO time waveform replication law file implements. This
-/// version of the host recognizes such a file and refuses to load it
+/// The world a MIMO time waveform replication law file implements
 /// ([`LawHost::load_twr_mimo`]).
 pub const TWR_MIMO_WORLD: &str = "twr-mimo";

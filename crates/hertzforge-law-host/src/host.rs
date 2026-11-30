@@ -14,7 +14,7 @@ use crate::sine::{LoadedSineLaw, SineSinglePre};
 use crate::sine_mimo::{LoadedSineMimoLaw, SineMimoPre};
 use crate::ticker::Ticker;
 use crate::twr::{LoadedTwrLaw, TwrSinglePre};
-use crate::twr_mimo_bindings::TwrMimoPre;
+use crate::twr_mimo::{LoadedTwrMimoLaw, TwrMimoPre};
 use crate::types::{
     DiagnosticSpec, GuestOutput, LawIdentity, LoopInputs, LoopOutputs, Manifest, Param, Setup,
 };
@@ -77,15 +77,6 @@ impl HostConfig {
     }
 }
 
-/// The refusal of a MIMO TWR law file by this version of the host.
-fn twr_mimo_not_loadable() -> LawError {
-    LawError::NotALaw(format!(
-        "it is a MIMO TWR law (the {} world), which this version of the controller cannot \
-         load yet",
-        crate::TWR_MIMO_WORLD
-    ))
-}
-
 pub(crate) fn chain(e: &wasmtime::Error) -> String {
     e.chain()
         .map(|c| c.to_string())
@@ -137,6 +128,8 @@ pub enum AnyLaw {
     ShockMimo(LoadedShockMimoLaw),
     /// A MIMO Sine law (the `sine-mimo` world).
     SineMimo(LoadedSineMimoLaw),
+    /// A MIMO time waveform replication law (the `twr-mimo` world).
+    TwrMimo(LoadedTwrMimoLaw),
 }
 
 impl AnyLaw {
@@ -151,12 +144,13 @@ impl AnyLaw {
             AnyLaw::Twr(l) => l.identity(),
             AnyLaw::ShockMimo(l) => l.identity(),
             AnyLaw::SineMimo(l) => l.identity(),
+            AnyLaw::TwrMimo(l) => l.identity(),
         }
     }
 
     /// The world the file implements: `random-single`, `random-mimo`,
     /// `shock-classical`, `shock-srs`, `sine-single`, `twr-single`,
-    /// `shock-mimo` or `sine-mimo`.
+    /// `shock-mimo`, `sine-mimo` or `twr-mimo`.
     pub fn world(&self) -> &'static str {
         match self {
             AnyLaw::Single(_) => crate::WORLD,
@@ -167,6 +161,7 @@ impl AnyLaw {
             AnyLaw::Twr(_) => crate::TWR_WORLD,
             AnyLaw::ShockMimo(_) => crate::SHOCK_MIMO_WORLD,
             AnyLaw::SineMimo(_) => crate::SINE_MIMO_WORLD,
+            AnyLaw::TwrMimo(_) => crate::TWR_MIMO_WORLD,
         }
     }
 }
@@ -323,9 +318,8 @@ impl LawHost {
             Ok(c) => return LoadedSineMimoLaw::read(self, sha256, c).map(AnyLaw::SineMimo),
             Err(e) => chain(&e),
         };
-        // Tried last: a MIMO TWR law file is recognized and refused by name.
         match TwrMimoPre::new(pre) {
-            Ok(_) => Err(twr_mimo_not_loadable()),
+            Ok(c) => LoadedTwrMimoLaw::read(self, sha256, c).map(AnyLaw::TwrMimo),
             Err(e) => Err(LawError::NotALaw(format!(
                 "not a single-output law ({single_err}), not a multiple-output law ({mimo_err}), \
                  not a classical shock law ({classical_err}), not an SRS shock law ({srs_err}), \
@@ -337,14 +331,15 @@ impl LawHost {
         }
     }
 
-    /// Load a MIMO time waveform replication law file (the `twr-mimo`
-    /// world). This version of the host cannot run one: a file of that
-    /// world is refused with [`LawError::NotALaw`] saying so, and a file of
-    /// another world is refused as not a MIMO TWR law.
-    pub fn load_twr_mimo(&self, bytes: &[u8]) -> Result<std::convert::Infallible, LawError> {
-        let (_, pre) = self.compile(bytes)?;
+    /// Compile a MIMO time waveform replication law file and read its
+    /// manifest: as [`Self::load`], for the `twr-mimo` world. Fails with
+    /// [`LawError::NotALaw`] when the component is not a `twr-mimo` law, and
+    /// [`LawError::ManifestInvalid`] when the manifest breaks a rule
+    /// (including no shape, a shape twice, or more values than eight).
+    pub fn load_twr_mimo(&self, bytes: &[u8]) -> Result<LoadedTwrMimoLaw, LawError> {
+        let (sha256, pre) = self.compile(bytes)?;
         match TwrMimoPre::new(pre) {
-            Ok(_) => Err(twr_mimo_not_loadable()),
+            Ok(c) => LoadedTwrMimoLaw::read(self, sha256, c),
             Err(e) => Err(LawError::NotALaw(format!(
                 "not a MIMO TWR law (the twr-mimo world): {}",
                 chain(&e)

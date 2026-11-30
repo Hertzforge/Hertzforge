@@ -806,21 +806,31 @@ fn mimo_sine_the_world_is_named_and_lists_no_law_without_a_file() {
 }
 
 #[test]
-fn mimo_twr_the_world_is_named_and_its_law_files_are_refused_by_name() {
+fn mimo_twr_the_world_is_named_and_its_law_files_are_imported_by_path() {
     assert_eq!(LawWorld::TwrMimo.as_str(), "twr_mimo");
     assert_eq!(LawWorld::TwrMimo.test_type(), "MIMO TWR");
     let scratch = Scratch::new("catalog-twr-mimo");
     let mut cat = open(scratch.path());
     assert!(cat.entries_for(LawWorld::TwrMimo).is_empty());
-    // A MIMO TWR law file cannot be loaded yet: it is refused naming its
-    // world, and nothing is copied in.
-    match cat.import(&law_file("law_fixture_twr_mimo_minimal")) {
-        Err(e @ CatalogError::NotALaw { .. }) => {
-            assert!(e.to_string().contains("MIMO TWR"), "{e}");
-        }
-        other => panic!("{other:?}"),
-    }
-    assert!(wasm_files(cat.laws_dir()).is_empty());
+    // A MIMO TWR law file is imported by path, listed in its own world and
+    // found by its hash, unchecked.
+    let e = cat
+        .import(&law_file("law_fixture_twr_mimo_minimal"))
+        .unwrap();
+    assert_eq!(e.world, LawWorld::TwrMimo);
+    assert!(!e.builtin);
+    assert_eq!(e.check, CheckStatus::Unchecked);
+    assert_eq!(wasm_files(cat.laws_dir()).len(), 1);
+    let listed = cat.entries_for(LawWorld::TwrMimo);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, e.id);
+    assert_eq!(
+        cat.twr_mimo_law(&e.id).unwrap().manifest().law.name,
+        "silence"
+    );
+    // No other world lists it, and it is no other world's law.
+    assert!(cat.entries_for(LawWorld::SineMimo).is_empty());
+    assert!(cat.sine_mimo_law(&e.id).is_none());
     // The built-in ids of this world are not the single-output catalog's.
     for id in ["matrix", "gradient", "paired"] {
         assert!(
@@ -828,7 +838,10 @@ fn mimo_twr_the_world_is_named_and_its_law_files_are_refused_by_name() {
             "{id}"
         );
     }
-    assert!(cat.entries_for(LawWorld::TwrMimo).is_empty());
+    // A catalog opened again finds the stored file.
+    drop(cat);
+    let cat = open(scratch.path());
+    assert_eq!(cat.entries_for(LawWorld::TwrMimo).len(), 1);
 }
 
 /// A MIMO TWR file is cleared for hardware only by a passing record of its own

@@ -96,6 +96,9 @@ laws/shock-fdc                      a law file: computes a drive
 laws/shock-srs-ratio                a law file: computes a drive
 laws/sine-servo                     a law file: computes a drive
 laws/twr-correct                    a law file: computes a drive
+laws/twr-mimo-gradient              a law file: computes a drive
+laws/twr-mimo-matrix                a law file: computes a drive
+laws/twr-mimo-paired                a law file: computes a drive
 wit/control-law                     the interface between the controller and a law file
 
 # What the control math and the limits are built from

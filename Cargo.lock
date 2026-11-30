@@ -1270,6 +1270,7 @@ version = "0.1.30"
 dependencies = [
  "hertzforge-mimo-shock-law-math",
  "hertzforge-mimo-sine-law-math",
+ "hertzforge-mimo-twr-law-math",
  "hertzforge-sdm",
  "hertzforge-shock-law-math",
  "hertzforge-sine",
@@ -1306,6 +1307,27 @@ version = "0.1.30"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
+]
+
+[[package]]
+name = "hertzforge-law-twr-mimo-gradient"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-law-sdk",
+]
+
+[[package]]
+name = "hertzforge-law-twr-mimo-matrix"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-law-sdk",
+]
+
+[[package]]
+name = "hertzforge-law-twr-mimo-paired"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-law-sdk",
 ]
 
 [[package]]
@@ -2116,6 +2138,13 @@ name = "law-fixture-twr-mimo-minimal"
 version = "0.1.30"
 dependencies = [
  "wit-bindgen",
+]
+
+[[package]]
+name = "law-fixture-twr-mimo-misbehave"
+version = "0.1.30"
+dependencies = [
+ "hertzforge-law-sdk",
 ]
 
 [[package]]

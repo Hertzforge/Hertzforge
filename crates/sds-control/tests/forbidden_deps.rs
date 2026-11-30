@@ -362,7 +362,10 @@ const OWN_PACKAGES: &[&str] = &["sds-control"];
 /// smallest law file of the `twr-mimo` world, written against the world's own
 /// bindings, and its laws' math (`hertzforge-mimo-twr-law-math`): the model on its
 /// grid, the per-line inverse, the laws' steps, the growth clamps and the segment
-/// split.
+/// split. Its law files followed with the law plumbing (2026-11-29):
+/// `twr-mimo-matrix`, `twr-mimo-gradient` and `twr-mimo-paired` (the SDK over the
+/// same math; `paired` is the SDK template's own source) and the
+/// `twr-mimo-misbehave` host fixture.
 const LAW_CRATES: &[&str] = &[
     "hertzforge-law-band-average-math",
     "hertzforge-law-hinv",
@@ -395,6 +398,9 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-shock-srs-ratio",
     "hertzforge-law-sine-servo",
     "hertzforge-law-twr-correct",
+    "hertzforge-law-twr-mimo-gradient",
+    "hertzforge-law-twr-mimo-matrix",
+    "hertzforge-law-twr-mimo-paired",
     "hertzforge-mimo-laws",
     "hertzforge-mimo-shock-law-math",
     "hertzforge-mimo-mixed-laws",
@@ -423,6 +429,7 @@ const LAW_CRATES: &[&str] = &[
     "law-fixture-srs-misbehave",
     "law-fixture-srs-template",
     "law-fixture-twr-mimo-minimal",
+    "law-fixture-twr-mimo-misbehave",
     "law-fixture-twr-misbehave",
     "law-fixture-twr-template",
 ];
