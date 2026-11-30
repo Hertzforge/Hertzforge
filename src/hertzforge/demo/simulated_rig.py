@@ -10,7 +10,7 @@ strips clamped at both ends, a block at their mid-span), all on a soft
 suspension at its four mounts, so the six rigid-body modes sit between 1.8 and
 5 Hz. Six shakers drive it and twelve accelerometer channels control it.
 
-`benchmark_frame.json` beside this module is the set's own definition of that
+`simulated_rig.json` beside this module is the set's own definition of that
 structure, exported from the set's generator (code version 0.2): every beam's
 section, modulus, shear modulus, density and roll, every lumped mass and its
 rotary inertia, the suspension, the drives and the physical outputs, and the
@@ -43,7 +43,7 @@ The channel table is the problem's test, set up to run:
 
 The table names its control loop, 'MIMO Random', with those controls and
 drives. Built with the set's problem folder at hand (`project(problem=...)`),
-the project also holds the problem's reference, 'Benchmark Frame Reference':
+the project also holds the problem's reference, 'Simulated Rig Reference':
 the full spectral matrix the control channels are to reach, 20 to 2000 Hz on
 0.5 Hz lines, in g^2/Hz, the structure's motion in service. It carries no
 alarm or abort lines, since the set's tolerance is a line on the scorecard,
@@ -51,13 +51,13 @@ not a stop during a run. The downloadable example holds it. Test geometry nodes 
 set's files, so node 1013 is the set's node 13; the finite element model's
 nodes are the set's plus one.
 
-    from hertzforge.demo import benchmark_frame
+    from hertzforge.demo import simulated_rig
 
-    benchmark_frame.project(solved=True).save('benchmark-frame.hforge')
+    simulated_rig.project(solved=True).save('simulated-benchmark-rig.hforge')
 
 Run it directly to print the model and compare its modes with the set's:
 
-    python3 -m hertzforge.demo.benchmark_frame
+    python3 -m hertzforge.demo.simulated_rig
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ from hertzforge import View, fem
 from hertzforge.demo import color_groups
 
 #: the set's definition of the structure (see the module description)
-DATA = Path(__file__).with_name('benchmark_frame.json')
+DATA = Path(__file__).with_name('simulated_rig.json')
 #: every mode to this frequency, Hz: the set's 125, to 3981 Hz
 SOLVE_TO = 4000.0
 #: the test geometry's node numbers: this plus the node's number in the set
@@ -120,7 +120,7 @@ def build() -> Any:
     Geometry
     """
     data = definition()
-    model = fem.Model('Benchmark Frame', length_unit='m')
+    model = fem.Model('Simulated Rig', length_unit='m')
     for k, xyz in enumerate(data['nodes']):
         model.add_node(k + 1, *xyz)
     properties: dict[str, fem.GroupProperties] = {}
@@ -266,13 +266,13 @@ def project(solved: bool = False, problem: str | Path | None = None) -> Any:
     """A project to open in the app: the structure, its test geometry and
     channel table linked as the Basis group.
 
-        benchmark_frame.project(solved=True, problem='problems/frame-12x6-realistic_s00')
+        simulated_rig.project(solved=True, problem='problems/frame-12x6-realistic_s00')
 
     With `solved`, the modes are solved to `SOLVE_TO`, given the set's
     published damping mode by mode, and projected onto every channel's DOF
-    ('Benchmark Frame Modes @ Test DOFs', in the Basis group). With
+    ('Simulated Rig Modes @ Test DOFs', in the Basis group). With
     `problem`, the set's folder of this problem, the problem's reference is
-    added ('Benchmark Frame Reference', `reference`). Both together are the
+    added ('Simulated Rig Reference', `reference`). Both together are the
     example project the downloads page offers.
 
     Parameters
@@ -290,24 +290,24 @@ def project(solved: bool = False, problem: str | Path | None = None) -> Any:
     from hertzforge.project import Project
 
     model = build()
-    out = Project('Benchmark Frame')
-    out.add('Benchmark Frame', model)
+    out = Project('Simulated Benchmark Rig')
+    out.add('Simulated Rig', model)
     geometry, table = channels(model)
-    out.add('Benchmark Frame Test Geometry', geometry)
-    out.add('Benchmark Frame Channels', table)
-    out.set_basis('Benchmark Frame Test Geometry', 'Benchmark Frame Channels')
+    out.add('Simulated Rig Test Geometry', geometry)
+    out.add('Simulated Rig Channels', table)
+    out.set_basis('Simulated Rig Test Geometry', 'Simulated Rig Channels')
     if problem is not None:
-        out.add('Benchmark Frame Reference', reference(problem, table))
+        out.add('Simulated Rig Reference', reference(problem, table))
     if solved:
-        name = out.solve_modes('Benchmark Frame', maximum_frequency=SOLVE_TO)
+        name = out.solve_modes('Simulated Rig', maximum_frequency=SOLVE_TO)
         modes = out[name]
         published = definition()['modes']
         if len(modes.frequency) != len(published['zeta']):
             raise ValueError(f"{len(modes.frequency)} modes to {SOLVE_TO:g} Hz, where the set "
                              f"has {len(published['zeta'])}")
         modes.damping = np.asarray(published['zeta'], dtype=float)
-        out.project_onto_basis(name, onto='Benchmark Frame Channels',
-                               name='Benchmark Frame Modes @ Test DOFs')
+        out.project_onto_basis(name, onto='Simulated Rig Channels',
+                               name='Simulated Rig Modes @ Test DOFs')
     return out
 
 
