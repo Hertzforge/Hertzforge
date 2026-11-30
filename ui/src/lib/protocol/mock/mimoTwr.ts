@@ -88,7 +88,7 @@ const CALL_CAP = 4194304;
 const BUILTIN_CAP = 16777216;
 const MAX_FRAMES = 1 << 20;
 
-function refuse(code: 'refused' | 'bad_request', reason: string, message: string, detail?: Record<string, unknown>): never {
+function refuse(code: 'refused' | 'bad_request' | 'not_found', reason: string, message: string, detail?: Record<string, unknown>): never {
 	throw new MockError(code, message, reason as RefusalReason, detail);
 }
 
@@ -1171,9 +1171,18 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		'mimo_twr.record': (params) => {
 			const r = needRun();
 			const row = r.rows.find((x) => x.index === params.index);
-			if (!row || row.index < r.rows.length - 8) refuse('bad_request', 'bad_params', `No records are kept for play ${String(params.index)}.`, { param: 'index' });
+			if (!row) refuse('not_found', 'play_unknown', `No play ${String(params.index)} in this run.`);
 			const points = typeof params.points === 'number' ? params.points : 1024;
-			return { play: row, views: r.controls.flatMap((ch) => channelViews(r, 'response', ch, points)) };
+			// As the service: the last 8 plays' records are kept; an older play's row comes with no views.
+			if (row.index < r.rows.length - 8) return { play: row, views: [] };
+			return {
+				play: row,
+				views: [
+					...r.controls.flatMap((ch) => channelViews(r, 'response', ch, points)),
+					...r.limits.flatMap((ch) => channelViews(r, 'limit', ch, points)),
+					...r.drives.flatMap((ch) => channelViews(r, 'drive', ch, points))
+				]
+			};
 		},
 		'mimo_twr.report': () => ({ report: run ? { run_id: run.id, title: run.config.title, plays: run.rows.length, end: run.end } : null }),
 		'mimo_twr.subscribe': (params, conn) => {

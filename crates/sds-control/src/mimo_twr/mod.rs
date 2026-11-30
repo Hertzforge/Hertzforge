@@ -14,9 +14,10 @@ pub mod view;
 
 use crate::pulse::rails::{Jobs, Shared};
 use crate::random::run::LogEntry;
-use hertzforge_mimo_twr::RunHandles;
+use hertzforge_mimo_twr::{PlayRecord, RunHandles};
 use run::Cmd;
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use view::{MtState, MtView};
 
@@ -27,17 +28,52 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
+/// The most play records the service keeps for `mimo_twr.record` and the
+/// plots, newest first; fewer when they are long (see [`RECORDS_SAMPLES`]).
+pub const RECORDS_HELD: usize = 8;
+
+/// The most samples the kept play records may hold together (128 MB of
+/// `f64`); the newest record is always kept.
+pub const RECORDS_SAMPLES: usize = 16_777_216;
+
 /// What the service reads of a run without its thread: every play's row, the
-/// figures its display draws, and the engine's own stop and abort flags once
-/// it is built.
+/// figures its display draws, the last plays' measured records, the inputs
+/// the station last read (the scope), and the engine's own stop and abort
+/// flags once it is built.
 #[derive(Default)]
 pub struct RunData {
     rows: Mutex<Vec<Value>>,
     figures: Mutex<Arc<subscribe::Figures>>,
     handles: Mutex<Option<RunHandles>>,
+    /// The last plays' records by their row's index, oldest first.
+    records: Mutex<VecDeque<(u64, Arc<PlayRecord>)>>,
+    /// The inputs the station last read, every enabled input interleaved.
+    pub scope: crate::mimo_sine::time::Shared,
 }
 
 impl RunData {
+    /// Keep `rec`, the record of the play whose row is `index`, dropping the
+    /// oldest kept past [`RECORDS_HELD`] or [`RECORDS_SAMPLES`].
+    pub fn add_record(&self, index: u64, rec: Arc<PlayRecord>) {
+        let mut g = lock(&self.records);
+        g.push_back((index, rec));
+        let size = |r: &PlayRecord| r.controls.len() + r.limits.len() + r.drives.len();
+        while g.len() > 1
+            && (g.len() > RECORDS_HELD
+                || g.iter().map(|(_, r)| size(r)).sum::<usize>() > RECORDS_SAMPLES)
+        {
+            g.pop_front();
+        }
+    }
+
+    /// The record of the play whose row is `index`, while it is kept.
+    pub fn record(&self, index: u64) -> Option<Arc<PlayRecord>> {
+        lock(&self.records)
+            .iter()
+            .find(|(i, _)| *i == index)
+            .map(|(_, r)| r.clone())
+    }
+
     /// The display's figures as they stand.
     pub fn figures(&self) -> Arc<subscribe::Figures> {
         lock(&self.figures).clone()

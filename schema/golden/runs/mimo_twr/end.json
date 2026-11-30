@@ -8,7 +8,7 @@
     "at_s": 30.0
   },
   "at_unix": 1794240060.25,
-  "station_frames": 91392,
+  "station_frames": 173824,
   "summary": {
     "plays": 3,
     "repeats": 0,
@@ -16,7 +16,7 @@
     "level_db": 0.0,
     "law_calls": 3,
     "law_misses": 0,
-    "shots": 5
+    "shots": 7
   },
   "engine": {
     "config": {
@@ -191,19 +191,49 @@
         -29.096471387440864,
         -30.656598375590494
       ],
+      "steps": [
+        {
+          "drive_vrms": [
+            0.006324555320336759,
+            0.006324555320336759,
+            0.006324555320336759,
+            0.006324555320336759
+          ],
+          "control_level_db": [
+            -19.30474383250972,
+            -19.890596566910293,
+            -19.10182748220993,
+            -20.662178017293183
+          ]
+        },
+        {
+          "drive_vrms": [
+            0.02,
+            0.02,
+            0.02,
+            0.02
+          ],
+          "control_level_db": [
+            -9.30583576908888,
+            -9.8911618958932,
+            -9.102855754446258,
+            -10.663503786672564
+          ]
+        }
+      ],
       "drive_vrms": [
         0.03947143366125226,
-        0.047054415001948145,
-        0.05447478041978399,
+        0.04705441500194816,
+        0.054474780419784034,
         0.05699720572887053
       ],
       "control_level_db": [
-        -2.169161823681879,
-        -2.136860152299654,
-        -0.891099846846116,
-        -1.6819289811883775
+        -2.1690691794452905,
+        -2.137168485112423,
+        -0.8918581326964693,
+        -1.6822463551541365
       ],
-      "level_db": -1.7197627010040066,
+      "level_db": -1.7200855381020796,
       "grid_points": 128,
       "grid_df_hz": 64.0,
       "blocks": 63,
@@ -217,51 +247,55 @@
       ],
       "probe_frames": 32768,
       "frames": 4096,
-      "seconds": 6.5625
+      "seconds": 16.625
     },
     "prediction": {
       "controls": [
         {
           "channel": "1",
-          "unreachable_pct": 0.06524532392012154,
+          "unreachable_pct": 0.05405672699750336,
+          "not_judged_pct": 0.036535223548781144,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008978165478479213,
           "displacement_pkpk": 9.679314662993232e-6,
-          "note": null,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "2",
-          "unreachable_pct": 0.03281242578847388,
+          "unreachable_pct": 0.014376650575058408,
+          "not_judged_pct": 0.029495206464227926,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008985950394052136,
           "displacement_pkpk": 9.148559167483928e-6,
-          "note": null,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "3",
-          "unreachable_pct": 0.047455411782328656,
+          "unreachable_pct": 0.03457437181006881,
+          "not_judged_pct": 0.03250582903680755,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008994400975458026,
           "displacement_pkpk": 9.327819214608251e-6,
-          "note": null,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "4",
-          "unreachable_pct": 0.07636656893750544,
+          "unreachable_pct": 0.06516837208440127,
+          "not_judged_pct": 0.03981125633732502,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008983970296449824,
           "displacement_pkpk": 9.847080979104696e-6,
-          "note": null,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
           "kinematics_over": false,
           "choice": null
         }
@@ -269,29 +303,29 @@
       "drives": [
         {
           "channel": "5",
-          "peak_v": 0.2016615107814458,
-          "rms_v": 0.06269391099336077,
+          "peak_v": 0.201797472940004,
+          "rms_v": 0.06268595374172453,
           "ceiling_v": 10.0,
           "over_ceiling": false
         },
         {
           "channel": "6",
-          "peak_v": 0.3449613961363132,
-          "rms_v": 0.07313653203293623,
+          "peak_v": 0.3450749554252893,
+          "rms_v": 0.07316763186094034,
           "ceiling_v": 10.0,
           "over_ceiling": false
         },
         {
           "channel": "7",
-          "peak_v": 0.32843774618311106,
-          "rms_v": 0.09353746470123984,
+          "peak_v": 0.328516654443221,
+          "rms_v": 0.09354357783129684,
           "ceiling_v": 10.0,
           "over_ceiling": false
         },
         {
           "channel": "8",
-          "peak_v": 0.4571279125800508,
-          "rms_v": 0.09842411746096398,
+          "peak_v": 0.4570643148406913,
+          "rms_v": 0.09840841702113633,
           "ceiling_v": 10.0,
           "over_ceiling": false
         }
@@ -299,36 +333,36 @@
       "grid_df_hz": 64.0,
       "condition": [
         null,
-        2.538570947775109,
-        2.745950851200027,
-        1.9796530502513447,
-        2.179339402712417,
-        2.441555412149236,
-        2.5564537876171536,
-        2.6575808968928523,
-        2.485885418798575,
-        2.014417394561672,
-        2.346629612780578,
-        2.077410834151433,
-        2.115758358326499,
-        1.9365816076070388,
-        2.0222600647004816,
-        2.5788352890065935,
-        2.740493111957412,
-        3.749256917734801,
-        4.121512166950403,
-        3.231152673451085,
-        2.61567571358295,
-        2.2874530261336905,
-        2.1943210221795417,
-        3.2595477931959045,
-        4.026945816936023,
-        6.369523034380922,
-        6.614775180935774,
-        5.264493882357756,
-        4.173259897406298,
-        3.918791492703868,
-        3.5809533281668497,
+        2.5446160493610512,
+        2.748080100645014,
+        1.9787442915557252,
+        2.1788907850352612,
+        2.4403311573200774,
+        2.5564789781675175,
+        2.6584524897435244,
+        2.4854950791518404,
+        2.013998047083025,
+        2.3464541079226464,
+        2.077902514732303,
+        2.1165100751574815,
+        1.937656365491697,
+        2.022740820236451,
+        2.577380639709584,
+        2.74043904128279,
+        3.7475539768839186,
+        4.121806239201,
+        3.2329844584299474,
+        2.6159940299005795,
+        2.286506162943325,
+        2.1927404004405187,
+        3.256407386332777,
+        4.029172426386949,
+        6.371119463304011,
+        6.617703088012508,
+        5.2665939811898586,
+        4.174244253195783,
+        3.9188425374293585,
+        3.578671718136655,
         null,
         null,
         null,
@@ -376,31 +410,31 @@
         "plays_at_rung": 1,
         "verdict": {
           "passed": false,
-          "global_rms_error_pct": 23.039879034973083,
+          "global_rms_error_pct": 23.052040021370683,
           "controls": [
             {
               "passed": false,
-              "rms_error_pct": 35.35183432746024,
-              "peak_error_pct": 27.740189866227745,
-              "spectral_error_db": 28.14923188175205
+              "rms_error_pct": 35.384866169727616,
+              "peak_error_pct": 27.72488510466225,
+              "spectral_error_db": 28.330338741204528
             },
             {
               "passed": true,
-              "rms_error_pct": 12.251798849605512,
-              "peak_error_pct": 7.632018984165313,
-              "spectral_error_db": 32.1873960941334
+              "rms_error_pct": 12.256895885170008,
+              "peak_error_pct": 7.65864640344145,
+              "spectral_error_db": 32.232382499013276
             },
             {
               "passed": true,
-              "rms_error_pct": 22.27068091092811,
-              "peak_error_pct": 13.317640362843262,
-              "spectral_error_db": 29.1526314456075
+              "rms_error_pct": 22.25025715009952,
+              "peak_error_pct": 13.239693980645905,
+              "spectral_error_db": 28.909286715906767
             },
             {
               "passed": true,
-              "rms_error_pct": 15.083175346644849,
-              "peak_error_pct": 10.18992302718916,
-              "spectral_error_db": 27.43861438486077
+              "rms_error_pct": 15.106027645031146,
+              "peak_error_pct": 10.165074030071088,
+              "spectral_error_db": 27.593776822321544
             }
           ]
         },
@@ -409,44 +443,44 @@
             {
               "channel": "1",
               "passed": false,
-              "rms_error_pct": 35.35183432746024,
-              "peak_error_pct": 27.740189866227745,
-              "spectral_error_db": 28.14923188175205,
-              "short_time_rms_db": 0.3756126779464005,
-              "correlation": 0.9392551305881992
+              "rms_error_pct": 35.384866169727616,
+              "peak_error_pct": 27.72488510466225,
+              "spectral_error_db": 28.330338741204528,
+              "short_time_rms_db": 0.3785621656215216,
+              "correlation": 0.9391689240062348
             },
             {
               "channel": "2",
               "passed": true,
-              "rms_error_pct": 12.251798849605512,
-              "peak_error_pct": 7.632018984165313,
-              "spectral_error_db": 32.1873960941334,
-              "short_time_rms_db": -0.31324477067636547,
-              "correlation": 0.99284987993082
+              "rms_error_pct": 12.256895885170008,
+              "peak_error_pct": 7.65864640344145,
+              "spectral_error_db": 32.232382499013276,
+              "short_time_rms_db": -0.31142845714725476,
+              "correlation": 0.9928373240949316
             },
             {
               "channel": "3",
               "passed": true,
-              "rms_error_pct": 22.27068091092811,
-              "peak_error_pct": 13.317640362843262,
-              "spectral_error_db": 29.1526314456075,
-              "short_time_rms_db": -0.430163487135392,
-              "correlation": 0.9750837930336356
+              "rms_error_pct": 22.25025715009952,
+              "peak_error_pct": 13.239693980645905,
+              "spectral_error_db": 28.909286715906767,
+              "short_time_rms_db": -0.4309720241827546,
+              "correlation": 0.975131659266812
             },
             {
               "channel": "4",
               "passed": true,
-              "rms_error_pct": 15.083175346644849,
-              "peak_error_pct": 10.18992302718916,
-              "spectral_error_db": 27.43861438486077,
-              "short_time_rms_db": 0.1156449524205553,
-              "correlation": 0.9888286230874282
+              "rms_error_pct": 15.106027645031146,
+              "peak_error_pct": 10.165074030071088,
+              "spectral_error_db": 27.593776822321544,
+              "short_time_rms_db": 0.11375553517276468,
+              "correlation": 0.9887895569220116
             }
           ],
           "monitors": [],
-          "global_rms_error_pct": 23.039879034973083,
+          "global_rms_error_pct": 23.052040021370683,
           "opposition_ratio": 1.0,
-          "max_drive_share_pct": 34.95198394667346,
+          "max_drive_share_pct": 34.93880980104243,
           "condition_max": null
         },
         "limited": false,
@@ -457,7 +491,7 @@
           {
             "kind": "envelope",
             "channel": "1",
-            "value": 0.8641522678488233,
+            "value": 0.8646155857901434,
             "bound": 0.8605112428419137,
             "at_frame": 824
           }
@@ -498,31 +532,31 @@
         "plays_at_rung": 2,
         "verdict": {
           "passed": false,
-          "global_rms_error_pct": 18.96508451951585,
+          "global_rms_error_pct": 18.970064209180876,
           "controls": [
             {
               "passed": false,
-              "rms_error_pct": 28.573805518433932,
-              "peak_error_pct": 21.568802996947692,
-              "spectral_error_db": -14.860552045955483
+              "rms_error_pct": 28.59471027775076,
+              "peak_error_pct": 21.57346314394261,
+              "spectral_error_db": 14.888957335944667
             },
             {
               "passed": true,
-              "rms_error_pct": 10.135965520930208,
-              "peak_error_pct": 6.3044586638571705,
-              "spectral_error_db": 19.627681374643103
+              "rms_error_pct": 10.136228671453386,
+              "peak_error_pct": 6.315354807203459,
+              "spectral_error_db": 21.13963741191913
             },
             {
               "passed": true,
-              "rms_error_pct": 19.077024258440527,
-              "peak_error_pct": 11.249524831341548,
-              "spectral_error_db": 11.71918840237282
+              "rms_error_pct": 19.05446159915003,
+              "peak_error_pct": 11.230511095016745,
+              "spectral_error_db": 11.514836746048983
             },
             {
               "passed": true,
-              "rms_error_pct": 12.472559951875242,
-              "peak_error_pct": 8.325953137982838,
-              "spectral_error_db": -15.71103062969162
+              "rms_error_pct": 12.489207015946896,
+              "peak_error_pct": 8.35883112762678,
+              "spectral_error_db": -20.50605070016619
             }
           ]
         },
@@ -531,44 +565,44 @@
             {
               "channel": "1",
               "passed": false,
-              "rms_error_pct": 28.573805518433932,
-              "peak_error_pct": 21.568802996947692,
-              "spectral_error_db": -14.860552045955483,
-              "short_time_rms_db": -0.11146694654373736,
-              "correlation": 0.9588611476953396
+              "rms_error_pct": 28.59471027775076,
+              "peak_error_pct": 21.57346314394261,
+              "spectral_error_db": 14.888957335944667,
+              "short_time_rms_db": -0.10908718374972652,
+              "correlation": 0.9588077808556076
             },
             {
               "channel": "2",
               "passed": true,
-              "rms_error_pct": 10.135965520930208,
-              "peak_error_pct": 6.3044586638571705,
-              "spectral_error_db": 19.627681374643103,
-              "short_time_rms_db": -0.2659411902792492,
-              "correlation": 0.9951602552769476
+              "rms_error_pct": 10.136228671453386,
+              "peak_error_pct": 6.315354807203459,
+              "spectral_error_db": 21.13963741191913,
+              "short_time_rms_db": -0.26391579363368345,
+              "correlation": 0.995155597564372
             },
             {
               "channel": "3",
               "passed": true,
-              "rms_error_pct": 19.077024258440527,
-              "peak_error_pct": 11.249524831341548,
-              "spectral_error_db": 11.71918840237282,
-              "short_time_rms_db": -0.3968036914602351,
-              "correlation": 0.9819013145859364
+              "rms_error_pct": 19.05446159915003,
+              "peak_error_pct": 11.230511095016745,
+              "spectral_error_db": 11.514836746048983,
+              "short_time_rms_db": -0.39624172972035665,
+              "correlation": 0.981946992331298
             },
             {
               "channel": "4",
               "passed": true,
-              "rms_error_pct": 12.472559951875242,
-              "peak_error_pct": 8.325953137982838,
-              "spectral_error_db": -15.71103062969162,
-              "short_time_rms_db": 0.1377378919432675,
-              "correlation": 0.9924278258401052
+              "rms_error_pct": 12.489207015946896,
+              "peak_error_pct": 8.35883112762678,
+              "spectral_error_db": -20.50605070016619,
+              "short_time_rms_db": 0.13571298860758332,
+              "correlation": 0.9924026587317908
             }
           ],
           "monitors": [],
-          "global_rms_error_pct": 18.96508451951585,
-          "opposition_ratio": 1.0,
-          "max_drive_share_pct": 34.783981803776,
+          "global_rms_error_pct": 18.970064209180876,
+          "opposition_ratio": 0.9999999999999998,
+          "max_drive_share_pct": 34.77360652850721,
           "condition_max": null
         },
         "limited": false,
@@ -600,8 +634,8 @@
           "model_report": null,
           "law_flagged": false,
           "limited_by": [],
-          "peak_rise_db": 0.17152151139795396,
-          "line_rise_db": 0.7672141800496521
+          "peak_rise_db": 0.1724171074113168,
+          "line_rise_db": 0.7671849126462074
         },
         "lag_frames": 2
       },
@@ -612,31 +646,31 @@
         "plays_at_rung": 3,
         "verdict": {
           "passed": true,
-          "global_rms_error_pct": 15.74298411754368,
+          "global_rms_error_pct": 15.746422515588776,
           "controls": [
             {
               "passed": true,
-              "rms_error_pct": 23.349468086760965,
-              "peak_error_pct": 16.55555614094921,
-              "spectral_error_db": 15.89405102031296
+              "rms_error_pct": 23.365993978134743,
+              "peak_error_pct": 16.638852411738714,
+              "spectral_error_db": 16.081053728314213
             },
             {
               "passed": true,
-              "rms_error_pct": 8.400874831702767,
-              "peak_error_pct": 5.250980585768935,
-              "spectral_error_db": 18.577387136353664
+              "rms_error_pct": 8.403971800674308,
+              "peak_error_pct": 5.199044359957748,
+              "spectral_error_db": 18.671054822059176
             },
             {
               "passed": true,
-              "rms_error_pct": 16.364062941101995,
-              "peak_error_pct": 9.494294904850223,
-              "spectral_error_db": 13.538080744449829
+              "rms_error_pct": 16.34398335983898,
+              "peak_error_pct": 9.54356910441857,
+              "spectral_error_db": 13.496230465900066
             },
             {
               "passed": true,
-              "rms_error_pct": 10.383222425972995,
-              "peak_error_pct": 6.776684019654138,
-              "spectral_error_db": -16.83773578937774
+              "rms_error_pct": 10.396013927495856,
+              "peak_error_pct": 6.7639316427356,
+              "spectral_error_db": 11.256913189351778
             }
           ]
         },
@@ -645,44 +679,44 @@
             {
               "channel": "1",
               "passed": true,
-              "rms_error_pct": 23.349468086760965,
-              "peak_error_pct": 16.55555614094921,
-              "spectral_error_db": 15.89405102031296,
-              "short_time_rms_db": -0.2590642154265163,
-              "correlation": 0.9723580795214622
+              "rms_error_pct": 23.365993978134743,
+              "peak_error_pct": 16.638852411738714,
+              "spectral_error_db": 16.081053728314213,
+              "short_time_rms_db": -0.256989114295545,
+              "correlation": 0.9723184243100998
             },
             {
               "channel": "2",
               "passed": true,
-              "rms_error_pct": 8.400874831702767,
-              "peak_error_pct": 5.250980585768935,
-              "spectral_error_db": 18.577387136353664,
-              "short_time_rms_db": -0.22092183513813413,
-              "correlation": 0.99669839188689
+              "rms_error_pct": 8.403971800674308,
+              "peak_error_pct": 5.199044359957748,
+              "spectral_error_db": 18.671054822059176,
+              "short_time_rms_db": -0.21961176817743264,
+              "correlation": 0.9966927817312542
             },
             {
               "channel": "3",
               "passed": true,
-              "rms_error_pct": 16.364062941101995,
-              "peak_error_pct": 9.494294904850223,
-              "spectral_error_db": 13.538080744449829,
-              "short_time_rms_db": -0.35858684701428145,
-              "correlation": 0.986811676506928
+              "rms_error_pct": 16.34398335983898,
+              "peak_error_pct": 9.54356910441857,
+              "spectral_error_db": 13.496230465900066,
+              "short_time_rms_db": -0.3593221530024604,
+              "correlation": 0.9868465503264464
             },
             {
               "channel": "4",
               "passed": true,
-              "rms_error_pct": 10.383222425972995,
-              "peak_error_pct": 6.776684019654138,
-              "spectral_error_db": -16.83773578937774,
-              "short_time_rms_db": 0.14968362859520262,
-              "correlation": 0.9948070658382848
+              "rms_error_pct": 10.396013927495856,
+              "peak_error_pct": 6.7639316427356,
+              "spectral_error_db": 11.256913189351778,
+              "short_time_rms_db": 0.14800230217213406,
+              "correlation": 0.9947902930423492
             }
           ],
           "monitors": [],
-          "global_rms_error_pct": 15.74298411754368,
+          "global_rms_error_pct": 15.746422515588776,
           "opposition_ratio": 1.0,
-          "max_drive_share_pct": 34.39406305094248,
+          "max_drive_share_pct": 34.38560508687129,
           "condition_max": null
         },
         "limited": false,
@@ -714,8 +748,8 @@
           "model_report": null,
           "law_flagged": false,
           "limited_by": [],
-          "peak_rise_db": 0.7752751916120226,
-          "line_rise_db": 0.6447333884960169
+          "peak_rise_db": 0.7766176385440776,
+          "line_rise_db": 0.6456865608942164
         },
         "lag_frames": 2
       }
@@ -726,6 +760,15 @@
         "play_index": 3
       }
     ],
+    "check_perturbation": null,
+    "best_full_level": null,
+    "trips": [],
+    "end": {
+      "outcome": "completed",
+      "reason": "completed",
+      "detail": "full level passed",
+      "trip": null
+    },
     "law": {
       "descriptor": {
         "id": "matrix",
@@ -761,29 +804,22 @@
       },
       "check": null
     },
-    "trips": [],
-    "end": {
-      "outcome": "completed",
-      "reason": "completed",
-      "detail": "full level passed",
-      "trip": null
-    },
     "law_calls": null
   },
   "streams": {
     "inputs": {
-      "frames": 400,
+      "frames": 448,
       "drops": 0,
       "gaps": 0,
       "fault": null,
-      "cut_from_frames": 91392
+      "cut_from_frames": 173824
     },
     "drives": {
-      "frames": 400,
+      "frames": 448,
       "drops": 0,
       "gaps": 0,
       "fault": null,
-      "cut_from_frames": 91392
+      "cut_from_frames": 173824
     }
   }
 }

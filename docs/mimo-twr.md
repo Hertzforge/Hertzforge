@@ -257,7 +257,9 @@ manual mode, Stop and Abort. The level card holds the phase, the repeats, the id
 verdict in a line, the ladder, and what stopped the run. The pages hold the controls against their
 envelopes, each control's error by play, the drives against their ceilings, the limit channels
 against their bounds, every play's readings in a table that sorts, the identification with the
-prediction, and the law's reported values. Pass and miss differ by a mark and a word as well as by
+prediction, and the law's reported values. The time plots show the last play as measured; the
+service keeps the last eight plays' records (fewer when they are long), and the scope follows the
+play in flight. Pass and miss differ by a mark and a word as well as by
 color.
 
 ## What a Run Saves

@@ -213,16 +213,16 @@ fn in_flight_json(v: &MtView) -> Value {
     })
 }
 
-/// `mimo_twr.live`. Its `views` is empty: the engine keeps no samples of the
-/// play in flight for a scope.
-pub fn live_json(v: &MtView) -> Value {
+/// `mimo_twr.live` with its `views`: the first control's scope while a play
+/// is in flight, else none.
+pub fn live_json(v: &MtView, views: Vec<Value>) -> Value {
     json!({"run_id": v.run_id, "source": v.source, "state": v.state.name(), "phase": v.phase,
            "mode": v.mode, "t_s": v.t_s.map(num), "level_db": v.level_db.map(num),
            "rung": v.rung,
            "plays": plays_json(&v.plays),
            "play": in_flight_json(v),
            "last": v.last_play.as_ref().map_or(Value::Null, |p| p["verdict"].clone()),
-           "views": []})
+           "views": views})
 }
 
 fn readings_json(r: &hertzforge_mimo_twr::ChannelReadings) -> Value {
@@ -263,6 +263,23 @@ pub fn drive_peaks(drive_full: &[f64], drives: usize, rung_db: f64) -> Vec<f64> 
                 .iter()
                 .fold(0.0f64, |m, v| m.max(v.abs()))
                 * s
+        })
+        .collect()
+}
+
+/// Each of `count` channels' peak in `data` (`count * frames`): its largest
+/// magnitude, or about its mean when `about_mean`.
+pub fn record_peaks(data: &[f64], count: usize, about_mean: bool) -> Vec<f64> {
+    let n = data.len().checked_div(count).unwrap_or(0);
+    (0..count)
+        .map(|k| {
+            let x = &data[k * n..(k + 1) * n];
+            let m = if about_mean {
+                x.iter().sum::<f64>() / n.max(1) as f64
+            } else {
+                0.0
+            };
+            x.iter().fold(0.0f64, |a, v| a.max((v - m).abs()))
         })
         .collect()
 }

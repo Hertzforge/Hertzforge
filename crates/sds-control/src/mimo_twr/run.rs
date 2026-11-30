@@ -200,6 +200,9 @@ struct Actor {
     /// The law calls behind each drive: the segments a law file is called
     /// in, else 1.
     law_segments: usize,
+    /// The engine's count of play records dropped, as last put on the
+    /// timeline.
+    records_dropped: u64,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is
@@ -236,6 +239,7 @@ pub fn spawn(
             stopped_by: "the operator".into(),
             owed: 0,
             law_segments: 1,
+            records_dropped: 0,
         };
         a.run(rx);
     })
@@ -625,8 +629,15 @@ impl Actor {
             buffers,
         );
         self.shots = Arc::new(AtomicU64::new(0));
-        let backend = crate::srs::record::ShotRecording::wrap_send(
+        // The scope: every input the station reads, copied into a fixed ring
+        // under a lock the loop only tries (MIMO Sine's time tap).
+        let timed = crate::mimo_sine::time::TimeTap::wrap(
             built.backend,
+            self.data.scope.clone(),
+            rec::input_rows(&ctx.table).len(),
+        );
+        let backend = crate::srs::record::ShotRecording::wrap_send(
+            timed,
             inputs_tap,
             drives_tap,
             self.shared.station_frame.clone(),
@@ -1002,23 +1013,32 @@ impl Actor {
         ));
         self.publish();
         let drive_full = self.engine.as_ref().and_then(|e| e.record().last_drive);
+        let reports_before = self.engine.as_ref().map_or(0, |e| e.reports().len());
         let r = self.call("a play", |e| e.play().map(|p| p.play_index));
         self.view.progress = None;
         let Some(r) = r else {
             return;
         };
+        // The play's report, when it left one (a stop or an abort that cut
+        // it short leaves none), and its measured record, taken before the
+        // next play replaces it.
         let last = self
             .engine
             .as_ref()
+            .filter(|e| e.reports().len() > reports_before)
             .and_then(|e| e.reports().last().cloned());
-        self.name_shots("play", last.as_ref());
+        let record = self.take_play_record(last.as_ref());
+        self.name_shots(
+            if last.is_some() { "play" } else { "unjudged" },
+            last.as_ref(),
+        );
         if let Some(p) = &last {
             if r.as_ref().is_ok_and(|i| *i == p.play_index) || p.trip.is_some() {
                 let nd = self.view.drives;
                 let s = 10f64.powf(p.rung_db / 20.0);
-                // The drive in force before the play is the one it played; the
-                // first play's is the law's seed, made inside the play, and is
-                // known only when it passed its rung.
+                // The drive the play played: its record's, else the drive in
+                // force before it (the first play's is the law's seed, made
+                // inside the play, and is known then only when it passed).
                 let played = drive_full
                     .or_else(|| {
                         self.engine.as_ref().and_then(|e| {
@@ -1031,19 +1051,39 @@ impl Actor {
                     })
                     .filter(|d| nd > 0 && d.len() % nd == 0);
                 let facts = view::PlayFacts {
-                    drive_vpk: played
-                        .as_deref()
-                        .map_or_else(Vec::new, |d| view::drive_peaks(d, nd, p.rung_db)),
-                    limit_peak: vec![None; self.view.limits],
+                    drive_vpk: match &record {
+                        Some(rec) => view::record_peaks(&rec.drives, rec.drive_ids.len(), false)
+                            .into_iter()
+                            .collect(),
+                        None => played
+                            .as_deref()
+                            .map_or_else(Vec::new, |d| view::drive_peaks(d, nd, p.rung_db)),
+                    },
+                    limit_peak: match &record {
+                        Some(rec) => view::record_peaks(&rec.limits, rec.limit_ids.len(), true)
+                            .into_iter()
+                            .map(Some)
+                            .collect(),
+                        None => vec![None; self.view.limits],
+                    },
                     start_frame: (start != NO_FRAME).then_some(start),
                     frames: self.view.record_len,
                     fs_hz: self.view.fs_hz,
                     segments: self.law_segments,
                 };
-                if let Some(d) = played {
-                    self.data.update_figures(|f| {
-                        f.drive = Some(Arc::new(d.iter().map(|v| v * s).collect()));
-                    });
+                let drawn = match &record {
+                    Some(rec) => Some(Arc::new(rec.drives.clone())),
+                    None => played.map(|d| Arc::new(d.iter().map(|v| v * s).collect())),
+                };
+                let kept = record.clone();
+                self.data.update_figures(|f| {
+                    if drawn.is_some() {
+                        f.drive = drawn;
+                    }
+                    f.last = kept;
+                });
+                if let Some(rec) = record {
+                    self.data.add_record(p.play_index.saturating_sub(1), rec);
                 }
                 self.record_play(p, &facts);
             }
@@ -1058,6 +1098,33 @@ impl Actor {
             return;
         }
         self.publish();
+    }
+
+    /// Take the engine's play records; the one of `p`, if it left one. A
+    /// record the engine dropped because it was not taken before the next
+    /// play is put on the timeline.
+    fn take_play_record(
+        &mut self,
+        p: Option<&hertzforge_mimo_twr::PlayReport>,
+    ) -> Option<Arc<hertzforge_mimo_twr::PlayRecord>> {
+        let e = self.engine.as_mut()?;
+        let taken = e.take_play_records();
+        let dropped = e.play_records_dropped();
+        if let Some(words) = dropped_note(self.records_dropped, dropped) {
+            self.shared.add_log_data(
+                "record",
+                words,
+                Some(json!({"play_records_dropped": dropped,
+                            "new": dropped - self.records_dropped})),
+            );
+            self.records_dropped = dropped;
+        }
+        let p = p?;
+        taken
+            .into_iter()
+            .rev()
+            .find(|r| r.play_index == p.play_index)
+            .map(Arc::new)
     }
 
     fn end_on_error(&mut self, what: &str, e: &EngineError) {
@@ -1316,11 +1383,17 @@ impl Actor {
     fn name_shots(&mut self, what: &str, last: Option<&hertzforge_mimo_twr::PlayReport>) {
         let begun = self.shots.load(Ordering::Relaxed) as usize;
         let quiet = self.engine.as_ref().map_or(0, |e| e.record().quiet_frames);
+        // The identification plays its probe, a check play for each step up
+        // it took, then its estimate; one that did not finish has no estimate.
+        let checks = self
+            .engine
+            .as_ref()
+            .and_then(|e| e.record().identification.map(|i| i.steps.len()));
         if let Some(r) = self.record.as_ref() {
             while self.shots_named < begun {
                 let k = self.shots_named;
                 let label = if what == "identification" {
-                    mrec::shot_label(if k == 0 { "probe" } else { "identification" }, None, quiet)
+                    mrec::identification_shot_label(k, checks, quiet)
                 } else if k + 1 == begun {
                     mrec::shot_label(what, last, quiet)
                 } else {
@@ -1381,6 +1454,28 @@ impl Actor {
     }
 
     fn record_prediction(&self) {
+        // The display's envelope and gates follow the prediction and the
+        // hold's answers.
+        if let Some(e) = self.engine.as_ref() {
+            let env = envelope_of(e).map(Arc::new);
+            if env.is_none() && e.prediction().is_some() {
+                self.shared.add_log_data(
+                    "record",
+                    "the envelope could not be drawn: the reachable reference was not made as \
+                     the engine made it",
+                    Some(json!({"envelope": null})),
+                );
+            }
+            let gates: Option<Vec<f64>> = e
+                .prediction()
+                .map(|p| p.controls.iter().map(|c| c.gate_pct).collect());
+            self.data.update_figures(|f| {
+                f.envelope = env;
+                if let Some(g) = gates {
+                    f.gates = g;
+                }
+            });
+        }
         let (Some(r), Some(e)) = (self.record.as_ref(), self.engine.as_ref()) else {
             return;
         };
@@ -1537,7 +1632,159 @@ fn figures_of(
         reference_full: Arc::new(engine.reference_full().to_vec()),
         identification: None,
         drive: None,
+        monitor_refs: Arc::new(monitor_refs(&of(R::Monitor), engine)),
+        envelope: None,
+        limit_bounds: c
+            .channels
+            .iter()
+            .filter(|u| u.role == R::Limit)
+            .map(|u| {
+                u.limit.unwrap_or(hertzforge_mimo_twr::LimitBound {
+                    peak: None,
+                    running_rms: None,
+                    rms_window_s: 0.1,
+                })
+            })
+            .collect(),
+        input_slots: rec::input_rows(table)
+            .iter()
+            .enumerate()
+            .map(|(k, r)| (r.index.to_string(), k))
+            .collect(),
+        last: None,
     }
+}
+
+/// Each monitor's reference at full level, in `monitors`' order; empty for
+/// a monitor given none.
+pub fn monitor_refs(monitors: &[String], engine: &MimoTwrEngine) -> Vec<Vec<f64>> {
+    let given = engine.monitor_references_full();
+    monitors
+        .iter()
+        .map(|m| {
+            given
+                .iter()
+                .find(|(id, _)| *id == m.as_str())
+                .map_or_else(Vec::new, |(_, r)| r.to_vec())
+        })
+        .collect()
+}
+
+fn peak_about_mean(x: &[f64]) -> f64 {
+    let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+    x.iter().fold(0.0f64, |a, v| a.max((v - m).abs()))
+}
+
+/// The prediction's reachable reference, `controls * record_len` at full
+/// level, made as the engine makes it (the law-math prediction with the
+/// published linear law's defaults on the identification's model), and
+/// returned only when its unreachable parts agree with the engine's
+/// prediction to 1e-6 percent: the engine keeps its own copy private, and a
+/// figure drawn from a different one would show bands it does not watch.
+pub fn reachable_reference(engine: &MimoTwrEngine) -> Option<Vec<f64>> {
+    use hertzforge_mimo_twr_law_math as lm;
+    let er = engine.record();
+    let id = er.identification.as_ref()?;
+    let p = engine.prediction()?;
+    let m = &id.model;
+    let nc = p.controls.len();
+    let nd = p.drives.len();
+    let model = lm::Model {
+        df_hz: m.grid_df_hz,
+        lines: m.lines(),
+        controls: nc,
+        drives: nd,
+        response: m.response.data().to_vec(),
+        trusted: m.trusted.clone(),
+    };
+    let ctx = lm::Context {
+        fs_hz: er.config.fs_hz,
+        band_hz: (er.band_hz[0], er.band_hz[1]),
+        weights: er
+            .config
+            .channels
+            .iter()
+            .filter(|u| u.role == hertzforge_mimo_twr::ChannelRole::Control)
+            .map(|u| u.weight.unwrap_or(1.0))
+            .collect(),
+    };
+    let params = lm::matrix::MatrixParams {
+        gain: 0.25,
+        regularization: lm::inverse::Regularization::Tikhonov { floor: 0.01 },
+        ..lm::matrix::MatrixParams::default()
+    };
+    let q = lm::predict::predict(&model, &ctx, params, engine.reference_full()).ok()?;
+    let agrees = q.unreachable_pct.len() == nc
+        && q.unreachable_pct
+            .iter()
+            .zip(&p.controls)
+            .all(|(a, c)| (a - c.unreachable_pct).abs() <= 1e-6);
+    agrees.then_some(q.reachable)
+}
+
+/// The envelope each control is watched by, as the engine builds its watch:
+/// about the control's reference, or its reachable reference when it is
+/// judged against that; the bands a fraction of the target's peak about its
+/// mean, at most [`hertzforge_mimo_twr::limits::REACHABLE_BAND_FACTOR`] times
+/// the reference's; a widened control's bands grown at each frame by the
+/// absolute value of its unreachable part about that part's mean. `None`
+/// when a control's basis needs the reachable reference and it could not be
+/// made to agree with the engine's.
+pub fn envelope_of(engine: &MimoTwrEngine) -> Option<super::subscribe::EnvelopeFigures> {
+    use hertzforge_mimo_twr::HoldChoice;
+    let p = engine.prediction()?;
+    let er = engine.record();
+    let n = er.record_len;
+    let own = engine.reference_full();
+    let nc = p.controls.len();
+    if own.len() != nc * n {
+        return None;
+    }
+    let needs = p.controls.iter().any(|c| c.choice.is_some());
+    let reach = if needs {
+        Some(reachable_reference(engine)?)
+    } else {
+        None
+    };
+    let mut e = super::subscribe::EnvelopeFigures {
+        alarm_frac: er.config.tolerances.envelope_alarm_frac,
+        abort_frac: er.config.tolerances.envelope_abort_frac,
+        ..Default::default()
+    };
+    for (c, cp) in p.controls.iter().enumerate() {
+        let r = &own[c * n..(c + 1) * n];
+        let rr = reach.as_ref().map(|x| &x[c * n..(c + 1) * n]);
+        let (target, basis, grow) = match (cp.choice, rr) {
+            (Some(HoldChoice::JudgeReachable), Some(rr)) => (rr, "reachable", Vec::new()),
+            (Some(HoldChoice::WidenTolerance { .. }), Some(rr)) => {
+                let u: Vec<f64> = r.iter().zip(rr).map(|(a, b)| a - b).collect();
+                let m = u.iter().sum::<f64>() / n.max(1) as f64;
+                (r, "widened", u.iter().map(|v| (v - m).abs()).collect())
+            }
+            _ => (r, "reference", Vec::new()),
+        };
+        e.target_full.extend_from_slice(target);
+        e.peak_full.push(
+            peak_about_mean(target)
+                .min(hertzforge_mimo_twr::limits::REACHABLE_BAND_FACTOR * peak_about_mean(r)),
+        );
+        e.widening_full.push(grow);
+        e.basis.push(basis);
+    }
+    Some(e)
+}
+
+/// The timeline's words when the engine's count of dropped play records has
+/// risen from `seen` to `now`.
+pub fn dropped_note(seen: u64, now: u64) -> Option<String> {
+    (now > seen).then(|| {
+        let n = now - seen;
+        format!(
+            "{n} play record{} dropped before it was taken; its inputs and drives are in the \
+             streams",
+            if n == 1 { " was" } else { "s were" }
+        )
+    })
 }
 
 fn release_then_publish(
@@ -1565,5 +1812,18 @@ mod tests {
         });
         assert_eq!(free_at_publish, Some(true));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mimo_twr_a_dropped_play_record_is_put_on_the_timeline_once() {
+        assert_eq!(dropped_note(0, 0), None);
+        assert_eq!(dropped_note(2, 2), None);
+        assert_eq!(
+            dropped_note(0, 1).as_deref(),
+            Some("1 play record was dropped before it was taken; its inputs and drives are in the streams")
+        );
+        assert!(dropped_note(1, 3)
+            .unwrap()
+            .starts_with("2 play records were dropped"));
     }
 }

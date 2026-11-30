@@ -85,13 +85,17 @@ def test_each_mimo_twr_shot_is_a_record_of_its_length_unit_and_source(converted,
     plays = [s for s in shots if s['what'] == 'play']
     identification = [s for s in shots if s['what'] == 'identification']
     rows = _lines('results', 'plays.jsonl')
-    assert [s['step'] for s in identification] == ['probe', 'estimate']
+    # the probe, a check play for each step up the identification took, then its estimate
+    steps = _json('end.json')['engine']['identification']['steps']
+    want_steps = ['probe'] + [f'check {k + 1}' for k in range(len(steps))] + ['estimate']
+    assert len(steps) > 0
+    assert [s['step'] for s in identification] == want_steps
     # a play's shot names its play counted from 0, as its row does; the record's line
     # wrapping the row counts from 1
     assert [s['play'] for s in plays] == [r['row']['index'] for r in rows]
     assert [s['play'] for s in plays] == [r['play'] - 1 for r in rows]
     assert [s['rung_db'] for s in plays] == [r['row']['rung_db'] for r in rows]
-    assert len(shots) == 2 + len(rows)
+    assert len(shots) == len(want_steps) + len(rows)
     assert side['cut_from_frames'] > side['frames']
     assert all(s['cut_from_frames'] >= s['frames'] for s in shots)
     history = project[f'{stream} play']
@@ -109,7 +113,7 @@ def test_each_mimo_twr_shot_is_a_record_of_its_length_unit_and_source(converted,
             want = (span[:, c].astype(np.float64) * scale).astype(np.float32)
             assert np.array_equal(history.ordinate[c * len(plays) + k], want), (k, c)
     ident = project[f'{stream} identification']
-    assert ident.block == ['probe', 'estimate'] * width
+    assert ident.block == want_steps * width
 
 
 def test_the_reference_and_the_identification_are_analysis_objects(converted):
@@ -164,8 +168,8 @@ def test_the_mimo_twr_run_record_holds_the_setup_the_log_and_the_outcome(convert
     calls = _lines('results', 'law_calls.jsonl')
     assert [c['call']['call'] for c in calls] == ['seed', 'iterate', 'iterate']
     drives = record.arrays['drives']['values']
-    assert drives.shape == (1, 4, 80) and np.max(np.abs(drives)) > 0
-    assert record.arrays['last_drive']['values'].shape == (4, 80)
+    assert drives.shape == (1, 4, 64) and np.max(np.abs(drives)) > 0
+    assert record.arrays['last_drive']['values'].shape == (4, 64)
     assert record.arrays['prediction']['unreachable_pct'].shape == (4,)
     assert record.arrays['identification']['condition'].shape[0] == values_lines(record)
     end = _json('end.json')

@@ -34,7 +34,7 @@ use support::{options, serve, Client};
 const MOST_BYTES: usize = 100 * 1024;
 
 /// The frames each shot keeps in the golden folder.
-const CUT_FRAMES: u64 = 80;
+const CUT_FRAMES: u64 = 64;
 
 /// The wall time every normalized folder starts at.
 const START_UNIX: f64 = 1_794_240_000.25;

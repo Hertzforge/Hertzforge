@@ -501,6 +501,27 @@ pub fn drives_results(rungs: &[RungDrive], last: Option<&[f64]>, names: &Names) 
 }
 
 /// A shot of both streams.
+/// The label of the identification's shot `k`: the probe first, then a check
+/// play for each of its `checks` steps up (`check 1` on), then the estimate.
+/// With `checks` unknown (the identification did not finish) every shot
+/// after the probe is a check.
+pub fn identification_shot_label(
+    k: usize,
+    checks: Option<usize>,
+    quiet_frames: usize,
+) -> Map<String, Value> {
+    let estimate = checks.is_some_and(|n| k == n + 1);
+    let mut m = shot_label(
+        if k == 0 { "probe" } else { "identification" },
+        None,
+        quiet_frames,
+    );
+    if k > 0 && !estimate {
+        m.insert("step".into(), Value::from(format!("check {k}")));
+    }
+    m
+}
+
 pub fn shot_label(
     what: &str,
     play: Option<&PlayReport>,
@@ -533,6 +554,29 @@ pub fn shot_label(
         "rung_db".into(),
         play.map_or(Value::Null, |p| num(p.rung_db)),
     );
+    // As single-output TWR's shots: the play's kind, its level, how it
+    // ended, and the lag its response is aligned to the reference by.
+    if let Some(p) = play {
+        m.insert(
+            "kind".into(),
+            Value::from(match p.kind {
+                hertzforge_mimo_twr::PlayKind::Repeat => "repeat",
+                _ => "play",
+            }),
+        );
+        m.insert("level_db".into(), num(p.rung_db));
+        m.insert(
+            "outcome".into(),
+            Value::from(if p.trip.is_some() {
+                "tripped"
+            } else {
+                "judged"
+            }),
+        );
+        m.insert("lag_frames".into(), Value::from(p.lag_frames));
+    } else if what == "unjudged" {
+        m.insert("outcome".into(), Value::from("cancelled"));
+    }
     m.insert("pre_frames".into(), Value::from(quiet_frames));
     m
 }

@@ -419,7 +419,10 @@ async fn mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer() {
                     .iter()
                     .find(|c| c["channel"] == ch.as_str())
                     .unwrap();
-                assert_eq!(p["gate_pct"].as_f64().unwrap(), u + 10.0, "{p}");
+                // The answer crosses the wire as decimal text: equal to the
+                // gate asked for within the parse's last bit.
+                let g = p["gate_pct"].as_f64().unwrap();
+                assert!((g - (u + 10.0)).abs() <= 1e-9 * g.abs(), "{p}");
             }
         }
         c.ok("mimo_twr.proceed", json!({})).await;
@@ -430,21 +433,11 @@ async fn mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer() {
         assert!(!rows.is_empty());
         let outcome = end["end"]["outcome"].as_str().unwrap();
         if widen {
-            // A widened gate judges the control against its whole reference,
-            // which the envelope still watches: a control mostly out of reach
-            // may abort the run on its envelope, and the trip names it.
-            assert!(
-                ["completed", "not_converged", "aborted"].contains(&outcome),
-                "{end}"
-            );
-            if outcome == "aborted" {
-                let t = &end["end"]["trip"];
-                assert_eq!(t["kind"], "envelope", "{end}");
-                assert!(
-                    over.iter().any(|(c, _)| t["channel"] == c.as_str()),
-                    "{end}"
-                );
-            }
+            // A widened control is judged against its whole reference and its
+            // envelope grows by its unreachable part only (design amendment
+            // A-2), so the widened run ends at its gate with no trip.
+            assert_eq!(outcome, "completed", "{end}");
+            assert!(rows.iter().all(|r| r["trip"].is_null()), "{rows:?}");
         } else {
             // Judged against what the drives can reach, the watch follows it:
             // no trip.
@@ -759,7 +752,8 @@ async fn mimo_twr_a_subscribed_screen_gets_its_plots_in_place_of_the_live_frame(
     let conv = views_of(&plot(e, "conv"))[0].clone();
     assert_eq!(conv["series"].as_array().unwrap().len(), 2 * 4);
     assert!(!views_of(&plot(e, "law")).is_empty());
-    assert!(views_of(&plot(e, "resp")).is_empty());
+    // The last play's record draws the response.
+    assert!(!views_of(&plot(e, "resp")).is_empty());
     // A frame after every play, and none of the live frames once subscribed.
     let data_states: Vec<&Value> = c
         .of_topic("mimo_twr.data")
@@ -1013,4 +1007,123 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
         "{e}"
     );
     assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+}
+
+/// Every play leaves its measured record: the row says each drive's peak
+/// (the seed play's too) and each limit channel's peak, the plots of the
+/// last play's response, error, envelope and limit channel are drawn,
+/// `mimo_twr.record` gives the play's records as views, and each play's shot
+/// in the streams says its kind, level, outcome and lag, as TWR's do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_every_play_leaves_its_record_in_the_rows_the_plots_and_the_record_views() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::BaseArticle5x4;
+    let sha = controller(&mut c, s, 11).await;
+    let id = configure(&mut c, config(s, &sha)).await;
+    c.ok(
+        "mimo_twr.subscribe",
+        json!({"rate_hz": 2, "plots": [
+            {"id": "resp", "quantity": "response", "channel": "1", "points": 256},
+            {"id": "err", "quantity": "error", "channel": "1", "points": 256},
+            {"id": "env", "quantity": "envelope", "channel": "2", "points": 256},
+            {"id": "lim", "quantity": "limit", "points": 256},
+            {"id": "drv", "quantity": "drive", "points": 256},
+        ]}),
+    )
+    .await;
+    c.ok("mimo_twr.start", json!({})).await;
+    let r = wait_state(&mut c, &id, "review").await;
+    assert_eq!(r["prediction"]["held"], false, "{r}");
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    let rows = plays(&mut c).await;
+    print_plays(&rows);
+    assert!(!rows.is_empty(), "{end}");
+    let nd = s.dims().1;
+    for r in &rows {
+        let vpk = r["drive_vpk"].as_array().unwrap();
+        assert_eq!(vpk.len(), nd, "the play's drive peaks: {r}");
+        assert!(vpk.iter().all(|v| v.as_f64().unwrap() > 0.0), "{r}");
+        let lp = r["limit_peak"].as_array().unwrap();
+        assert_eq!(lp.len(), 1, "{r}");
+        assert!(
+            lp[0].as_f64().is_some_and(|x| x > 0.0),
+            "the limit peak: {r}"
+        );
+    }
+    assert_eq!(rows[0]["seed"], true);
+    let i = c
+        .wait_for("mimo_twr.data when finished", LONG, |e| {
+            e.topic() == "mimo_twr.data" && e.data()["state"] == "finished"
+        })
+        .await;
+    let e = &c.events[i];
+    let resp = views_of(&plot(e, "resp")).clone();
+    assert_eq!(resp.len(), 1, "{resp:?}");
+    let roles: Vec<&str> = resp[0]["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["measured", "reference"]);
+    assert_eq!(views_of(&plot(e, "err")).len(), 1);
+    let env = views_of(&plot(e, "env")).clone();
+    assert_eq!(env.len(), 1);
+    let roles: Vec<&str> = env[0]["series"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        roles,
+        ["measured", "tolerance", "tolerance", "abort", "abort"]
+    );
+    let lim = views_of(&plot(e, "lim")).clone();
+    assert_eq!(lim.len(), 1);
+    assert_eq!(lim[0]["series"].as_array().unwrap().len(), 3, "{}", lim[0]);
+    // The drive drawn is the last play's as played: its peak is the row's.
+    let drv = views_of(&plot(e, "drv"))[0].clone();
+    let peak = ["y", "y_min"]
+        .iter()
+        .flat_map(|k| drv["series"][0][*k]["values"].as_array().unwrap().clone())
+        .map(|v| v.as_f64().unwrap().abs())
+        .fold(0.0f64, f64::max);
+    let want = rows.last().unwrap()["drive_vpk"][0].as_f64().unwrap();
+    assert!(
+        (peak - want).abs() <= 1e-6 * want.max(1.0),
+        "{peak} against {want}"
+    );
+    // The last play's records as views: each control, the limit, each drive.
+    let last = rows.last().unwrap()["index"].clone();
+    let rec = c
+        .ok("mimo_twr.record", json!({"index": last, "points": 128}))
+        .await;
+    assert_eq!(
+        rec["views"].as_array().unwrap().len(),
+        s.n_controls() + 1 + nd,
+        "{}",
+        rec["play"]
+    );
+    // Each play's shot in the streams: its kind, level, outcome and lag.
+    let dir = folder(&end);
+    complete(&dir).await;
+    let st = read_json(&dir.join("streams").join("inputs").join("stream.json"));
+    let shots: Vec<&Value> = st["shots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["what"] == "play")
+        .collect();
+    assert_eq!(shots.len(), rows.len(), "{st}");
+    for (sh, r) in shots.iter().zip(&rows) {
+        assert_eq!(sh["play"], r["index"], "{sh}");
+        assert_eq!(sh["level_db"], r["rung_db"], "{sh}");
+        assert_eq!(sh["lag_frames"], r["lag_frames"], "{sh}");
+        assert_eq!(sh["outcome"], "judged", "{sh}");
+        assert_eq!(sh["kind"], r["kind"], "{sh}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

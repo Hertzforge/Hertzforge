@@ -244,6 +244,8 @@ fn figures() -> Figures {
             coherence_floor: 0.5,
         })),
         drive: Some(Arc::new(vec![0.0, 1.5, -1.0, 0.0, 0.0, -2.25, 1.25, 0.0])),
+        // No play's record is kept: the record's plots stay empty here.
+        ..Figures::default()
     }
 }
 
@@ -275,7 +277,7 @@ fn mimo_twr_golden_the_unconfigured_state_carries_every_member_of_a_run() {
 #[test]
 fn mimo_twr_golden_the_live_and_data_frames_are_the_service_frames() {
     let v = running_view();
-    let live = protocol::event("mimo_twr.live", 402, view::live_json(&v));
+    let live = protocol::event("mimo_twr.live", 402, view::live_json(&v, Vec::new()));
     show("event_mimo_twr_live", &live, &Arrays::new());
     let sub = subscribe::parse(
         read_json("request_mimo_twr_subscribe.json")["params"]
@@ -290,6 +292,7 @@ fn mimo_twr_golden_the_live_and_data_frames_are_the_service_frames() {
         view: &v,
         figures: &f,
         rows: &rows,
+        scope: None,
     };
     let mut a = Arrays::new();
     let data = protocol::event(

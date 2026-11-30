@@ -4,11 +4,9 @@
 //!
 //! A subscription narrows the display and nothing else. A plot is assembled
 //! only from what the run already keeps: the conditioned reference, the
-//! identification, the prediction, the drive the last play played and the play
-//! rows. The engine keeps no play's measured records once the play is judged,
-//! so the plots of a play's response (`response`, `error`, `envelope`, `limit`)
-//! and of the play in flight (`scope`) are empty until it does; the records are
-//! in the run's streams.
+//! identification, the prediction, the last plays' measured records (taken
+//! from the engine between plays), the play rows, and the inputs the station
+//! last read while a play is in flight.
 
 use super::view::MtView;
 use crate::codec::Arrays;
@@ -448,6 +446,45 @@ pub struct Figures {
     pub identification: Option<Arc<IdentFigures>>,
     /// The drive the last play played, `drives * record_len`, volts.
     pub drive: Option<Arc<Vec<f64>>>,
+    /// Each monitor's reference at full level as conditioned, in monitor
+    /// order; empty for a monitor given none.
+    pub monitor_refs: Arc<Vec<Vec<f64>>>,
+    /// What each control's envelope is drawn about, once the prediction has
+    /// been made (and any hold answered).
+    pub envelope: Option<Arc<EnvelopeFigures>>,
+    /// Each limit channel's bounds, in limit order.
+    pub limit_bounds: Vec<hertzforge_mimo_twr::LimitBound>,
+    /// Each input's place in the station's read, by its channel table id.
+    pub input_slots: BTreeMap<String, usize>,
+    /// The last play's measured record, while it is kept.
+    pub last: Option<Arc<hertzforge_mimo_twr::PlayRecord>>,
+}
+
+/// What each control's envelope is drawn about, at full level, as the engine
+/// watches it: the reference the control is judged against, the peak its
+/// bands are a fraction of, and for a control widened at the hold how far
+/// both bands grow at each frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EnvelopeFigures {
+    /// `controls * record_len`: each control's reference, or its reachable
+    /// reference when it is judged against that.
+    pub target_full: Vec<f64>,
+    /// Each control's envelope peak at full level, in its units.
+    pub peak_full: Vec<f64>,
+    /// Each control's growth of both bands at each frame at full level;
+    /// empty for none.
+    pub widening_full: Vec<Vec<f64>>,
+    pub alarm_frac: f64,
+    pub abort_frac: f64,
+    /// Each control's basis: `reference`, `reachable` or `widened`.
+    pub basis: Vec<&'static str>,
+}
+
+/// The inputs the station last read and the station frame after the last,
+/// for the scope of the play in flight.
+pub struct ScopeNow {
+    pub ring: crate::mimo_sine::time::Ring,
+    pub end_frame: u64,
 }
 
 impl Figures {
@@ -488,6 +525,8 @@ pub struct DataContext<'a> {
     pub view: &'a MtView,
     pub figures: &'a Figures,
     pub rows: &'a [Value],
+    /// The station's last inputs while a play is in flight, else `None`.
+    pub scope: Option<&'a ScopeNow>,
 }
 
 fn time_x() -> Axis {
@@ -536,6 +575,333 @@ fn reference_view(
         )],
         Some("time"),
     ))
+}
+
+/// A monitor's reference at the rung over the record.
+fn monitor_reference_view(
+    f: &Figures,
+    v: &MtView,
+    m: usize,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let col = f.monitor_refs.get(m).filter(|c| !c.is_empty())?;
+    let s = db(level_db(v));
+    let y: Vec<f64> = col.iter().map(|x| x * s).collect();
+    Some(views::spectrum(
+        arrays,
+        "Reference",
+        &time_x(),
+        &Axis::new("Reference", Some(f.unit(id)), Scale::Linear),
+        vec![time_series(
+            "Reference",
+            Role::Reference,
+            time_axis(0, y.len(), f.fs_hz),
+            &y,
+            points,
+        )],
+        Some("time"),
+    ))
+}
+
+/// Control `c`'s target at gain `s`: what it is judged against (its
+/// reference, or its reachable reference), and the series' name.
+fn target_at(f: &Figures, c: usize, n: usize, s: f64) -> Option<(Vec<f64>, &'static str)> {
+    let (src, name) = match &f.envelope {
+        Some(e) if e.target_full.len() >= (c + 1) * n => (
+            &e.target_full[..],
+            if e.basis.get(c) == Some(&"reachable") {
+                "Reachable reference"
+            } else {
+                "Reference"
+            },
+        ),
+        _ => (&f.reference_full[..], "Reference"),
+    };
+    src.get(c * n..(c + 1) * n)
+        .map(|x| (x.iter().map(|v| v * s).collect(), name))
+}
+
+/// The record of `id` among `ids` in `data` (`ids.len() * n`).
+fn slice_of<'a>(ids: &[String], data: &'a [f64], n: usize, id: &str) -> Option<&'a [f64]> {
+    let k = ids.iter().position(|x| x == id)?;
+    data.get(k * n..(k + 1) * n)
+}
+
+fn time_view(
+    f: &Figures,
+    title: &str,
+    id: &str,
+    series: Vec<Series>,
+    arrays: &mut Arrays,
+) -> Value {
+    views::spectrum(
+        arrays,
+        title,
+        &time_x(),
+        &Axis::new(title, Some(f.unit(id)), Scale::Linear),
+        series,
+        Some("time"),
+    )
+}
+
+/// **Response**: control `c`'s measured record in `rec` with its target at
+/// the play's rung.
+pub fn response_view(
+    f: &Figures,
+    rec: &hertzforge_mimo_twr::PlayRecord,
+    c: usize,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let n = rec.record_len;
+    let y = slice_of(&rec.control_ids, &rec.controls, n, id)?;
+    let (r, name) = target_at(f, c, n, db(rec.rung_db))?;
+    let t = || time_axis(0, n, rec.fs_hz);
+    Some(time_view(
+        f,
+        "Response",
+        id,
+        vec![
+            time_series("Response", Role::Measured, t(), y, points),
+            time_series(name, Role::Reference, t(), &r, points),
+        ],
+        arrays,
+    ))
+}
+
+/// **Error**: control `c`'s measured record less its target.
+pub fn error_view(
+    f: &Figures,
+    rec: &hertzforge_mimo_twr::PlayRecord,
+    c: usize,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let n = rec.record_len;
+    let y = slice_of(&rec.control_ids, &rec.controls, n, id)?;
+    let (r, _) = target_at(f, c, n, db(rec.rung_db))?;
+    let e: Vec<f64> = y.iter().zip(&r).map(|(a, b)| a - b).collect();
+    Some(time_view(
+        f,
+        "Error",
+        id,
+        vec![time_series(
+            "Error",
+            Role::Measured,
+            time_axis(0, n, rec.fs_hz),
+            &e,
+            points,
+        )],
+        arrays,
+    ))
+}
+
+/// Control `c`'s alarm and abort bands at gain `s`, about its target, each
+/// as (low, high): a fraction of its envelope peak, grown at each frame by
+/// its widening when it was widened at the hold.
+pub fn envelope_bands(
+    e: &EnvelopeFigures,
+    c: usize,
+    n: usize,
+    s: f64,
+) -> Option<[(Vec<f64>, Vec<f64>); 2]> {
+    let r = e.target_full.get(c * n..(c + 1) * n)?;
+    let pk = e.peak_full.get(c).copied()? * s;
+    let grow = e.widening_full.get(c).filter(|w| w.len() == n);
+    let band = |frac: f64| -> (Vec<f64>, Vec<f64>) {
+        (0..n)
+            .map(|i| {
+                let b = frac * pk + grow.map_or(0.0, |w| w[i] * s);
+                (r[i] * s - b, r[i] * s + b)
+            })
+            .unzip()
+    };
+    Some([band(e.alarm_frac), band(e.abort_frac)])
+}
+
+/// **Envelope**: control `c`'s measured record with its alarm and abort
+/// bands at the play's rung, as the watch judged it.
+pub fn envelope_view(
+    f: &Figures,
+    rec: &hertzforge_mimo_twr::PlayRecord,
+    c: usize,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let n = rec.record_len;
+    let y = slice_of(&rec.control_ids, &rec.controls, n, id)?;
+    let e = f.envelope.as_ref()?;
+    let [(alo, ahi), (blo, bhi)] = envelope_bands(e, c, n, db(rec.rung_db))?;
+    let t = || time_axis(0, n, rec.fs_hz);
+    Some(time_view(
+        f,
+        "Envelope",
+        id,
+        vec![
+            time_series("Response", Role::Measured, t(), y, points),
+            time_series("Alarm high", Role::Tolerance, t(), &ahi, points),
+            time_series("Alarm low", Role::Tolerance, t(), &alo, points),
+            time_series("Abort high", Role::Abort, t(), &bhi, points),
+            time_series("Abort low", Role::Abort, t(), &blo, points),
+        ],
+        arrays,
+    ))
+}
+
+/// The running rms about the mean over `w` frames, at each frame.
+fn running_rms(y: &[f64], w: usize) -> Vec<f64> {
+    let m = y.iter().sum::<f64>() / y.len().max(1) as f64;
+    let w = w.max(1);
+    let mut acc = 0.0;
+    y.iter()
+        .enumerate()
+        .map(|(i, v)| {
+            acc += (v - m) * (v - m);
+            if i >= w {
+                acc -= (y[i - w] - m) * (y[i - w] - m);
+            }
+            (acc.max(0.0) / (i + 1).min(w) as f64).sqrt()
+        })
+        .collect()
+}
+
+/// **Limit**: limit channel `l`'s measured record with its bounds: the peak
+/// bound about its mean, and its running rms against the rms bound.
+pub fn limit_view(
+    f: &Figures,
+    rec: &hertzforge_mimo_twr::PlayRecord,
+    l: usize,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let n = rec.record_len;
+    let y = slice_of(&rec.limit_ids, &rec.limits, n, id)?;
+    let t = || time_axis(0, n, rec.fs_hz);
+    let mut series = vec![time_series("Limit", Role::Measured, t(), y, points)];
+    if let Some(b) = f.limit_bounds.get(l) {
+        let m = y.iter().sum::<f64>() / n.max(1) as f64;
+        if let Some(p) = b.peak {
+            series.push(time_series(
+                "Peak bound high",
+                Role::Abort,
+                t(),
+                &vec![m + p; n],
+                points,
+            ));
+            series.push(time_series(
+                "Peak bound low",
+                Role::Abort,
+                t(),
+                &vec![m - p; n],
+                points,
+            ));
+        }
+        if let Some(r) = b.running_rms {
+            let w = (b.rms_window_s * rec.fs_hz).round() as usize;
+            series.push(time_series(
+                "Running rms",
+                Role::Other,
+                t(),
+                &running_rms(y, w),
+                points,
+            ));
+            series.push(time_series(
+                "Rms bound",
+                Role::Abort,
+                t(),
+                &vec![r; n],
+                points,
+            ));
+        }
+    }
+    Some(time_view(f, "Limit", id, series, arrays))
+}
+
+/// **Drive**: drive `id` as `rec` played it, volts.
+pub fn record_drive_view(
+    rec: &hertzforge_mimo_twr::PlayRecord,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let n = rec.record_len;
+    let y = slice_of(&rec.drive_ids, &rec.drives, n, id)?;
+    Some(views::spectrum(
+        arrays,
+        "Drive",
+        &time_x(),
+        &Axis::new("Drive", Some("V"), Scale::Linear),
+        vec![time_series(
+            "Drive",
+            Role::Drive,
+            time_axis(0, n, rec.fs_hz),
+            y,
+            points,
+        )],
+        Some("time"),
+    ))
+}
+
+/// **Scope**: control `id` as the station last read it during the play in
+/// flight, on the station's clock.
+fn scope_view(
+    f: &Figures,
+    sc: &ScopeNow,
+    id: &str,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Option<Value> {
+    let slot = *f.input_slots.get(id)?;
+    let y: Vec<f64> = sc
+        .ring
+        .last(slot, crate::mimo_sine::time::RING_FRAMES)
+        .into_iter()
+        .map(f64::from)
+        .collect();
+    if y.is_empty() || f.fs_hz <= 0.0 {
+        return None;
+    }
+    let first = sc.end_frame.saturating_sub(y.len() as u64) as i64;
+    Some(time_view(
+        f,
+        "Scope",
+        id,
+        vec![time_series(
+            "Scope",
+            Role::Measured,
+            time_axis(first, y.len(), f.fs_hz),
+            &y,
+            points,
+        )],
+        arrays,
+    ))
+}
+
+/// The views of `mimo_twr.record` for one play's record: each control's
+/// response, each limit channel, then each drive.
+pub fn record_views(
+    f: &Figures,
+    rec: &hertzforge_mimo_twr::PlayRecord,
+    points: Option<usize>,
+    arrays: &mut Arrays,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (c, id) in rec.control_ids.iter().enumerate() {
+        out.extend(response_view(f, rec, c, id, points, arrays));
+    }
+    for (l, id) in rec.limit_ids.iter().enumerate() {
+        out.extend(limit_view(f, rec, l, id, points, arrays));
+    }
+    for id in &rec.drive_ids {
+        out.extend(record_drive_view(rec, id, points, arrays));
+    }
+    out
 }
 
 fn drive_view(f: &Figures, d: usize, points: Option<usize>, arrays: &mut Arrays) -> Option<Value> {
@@ -907,8 +1273,10 @@ pub fn plays_view(rows: &[Value]) -> Value {
 /// `reference` until the run is configured, `drive` until a play has been
 /// played, `frf`, `coherence` and `condition` until identification has ended,
 /// `prediction` until the prediction is made, `error_by_play` and `law` until
-/// a play has been judged and the law called. `response`, `error`, `envelope`,
-/// `limit` and `scope` are empty: the engine keeps no play's measured records.
+/// a play has been judged and the law called. `response`, `error`, `envelope`
+/// and `limit` draw the last play's measured record once a play has left one
+/// (a play the watch or the station cut short leaves none), and `scope` the
+/// control as the station reads it while a play is in flight.
 pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<Value> {
     let f = ctx.figures;
     let v = ctx.view;
@@ -917,11 +1285,15 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
     match p.quantity {
         Quantity::Reference => match ch {
             Some((c, id, Takes::Control)) => one(reference_view(f, v, c, &id, p.points, arrays)),
+            Some((m, id, Takes::Measured)) => {
+                one(monitor_reference_view(f, v, m, &id, p.points, arrays))
+            }
             _ => Vec::new(),
         },
-        Quantity::Drive => match ch {
-            Some((d, _, _)) => one(drive_view(f, d, p.points, arrays)),
-            None => Vec::new(),
+        Quantity::Drive => match (ch, f.last.as_deref()) {
+            (Some((_, id, _)), Some(rec)) => one(record_drive_view(rec, &id, p.points, arrays)),
+            (Some((d, _, _)), None) => one(drive_view(f, d, p.points, arrays)),
+            (None, _) => Vec::new(),
         },
         Quantity::Frf => match ch {
             Some((k, id, _)) => frf_views(f, k, &id, arrays),
@@ -940,19 +1312,30 @@ pub fn plot_views(p: &Plot, ctx: &DataContext<'_>, arrays: &mut Arrays) -> Vec<V
             vec![readings_view(v, gate)]
         }
         Quantity::Plays => vec![plays_view(ctx.rows)],
-        // The engine keeps no play's measured records: the run's streams
-        // hold them.
-        Quantity::Response
-        | Quantity::Error
-        | Quantity::Envelope
-        | Quantity::Limit
-        | Quantity::Scope => Vec::new(),
+        Quantity::Response | Quantity::Error | Quantity::Envelope => {
+            match (ch, f.last.as_deref()) {
+                (Some((c, id, Takes::Control)), Some(rec)) => one(match p.quantity {
+                    Quantity::Response => response_view(f, rec, c, &id, p.points, arrays),
+                    Quantity::Error => error_view(f, rec, c, &id, p.points, arrays),
+                    _ => envelope_view(f, rec, c, &id, p.points, arrays),
+                }),
+                _ => Vec::new(),
+            }
+        }
+        Quantity::Limit => match (ch, f.last.as_deref()) {
+            (Some((l, id, _)), Some(rec)) => one(limit_view(f, rec, l, &id, p.points, arrays)),
+            _ => Vec::new(),
+        },
+        Quantity::Scope => match (ch, ctx.scope) {
+            (Some((_, id, _)), Some(sc)) => one(scope_view(f, sc, &id, p.points, arrays)),
+            _ => Vec::new(),
+        },
     }
 }
 
 /// The `mimo_twr.data` message data for `sub`: the live fields and each plot.
 pub fn data_json(ctx: &DataContext<'_>, sub: &Subscription, arrays: &mut Arrays) -> Value {
-    let mut m = match super::view::live_json(ctx.view) {
+    let mut m = match super::view::live_json(ctx.view, Vec::new()) {
         Value::Object(m) => m,
         _ => Map::new(),
     };
@@ -1046,5 +1429,27 @@ mod tests {
         assert_eq!(at("frf", Some("4")), Some((2, "4".into())));
         assert_eq!(at("envelope", Some("3")), None);
         assert_eq!(at("limit", None), Some((0, "4".into())));
+    }
+
+    #[test]
+    fn mimo_twr_the_envelope_grows_a_widened_control_by_its_unreachable_part_only() {
+        let e = EnvelopeFigures {
+            target_full: vec![0.0, 1.0, -1.0, 0.0, 0.0, 2.0, -2.0, 0.0],
+            peak_full: vec![1.0, 2.0],
+            widening_full: vec![Vec::new(), vec![0.0, 0.5, 0.25, 0.0]],
+            alarm_frac: 0.25,
+            abort_frac: 0.5,
+            basis: vec!["reference", "widened"],
+        };
+        let [(alo, ahi), (blo, bhi)] = envelope_bands(&e, 0, 4, 1.0).unwrap();
+        assert_eq!(ahi, vec![0.25, 1.25, -0.75, 0.25]);
+        assert_eq!(alo, vec![-0.25, 0.75, -1.25, -0.25]);
+        assert_eq!(bhi[1], 1.5);
+        assert_eq!(blo[1], 0.5);
+        // At half the level both the band and the growth halve.
+        let [(_, ahi), (_, bhi)] = envelope_bands(&e, 1, 4, 0.5).unwrap();
+        assert_eq!(ahi, vec![0.25, 1.5, -0.625, 0.25]);
+        assert_eq!(bhi, vec![0.5, 1.75, -0.375, 0.5]);
+        assert!(envelope_bands(&e, 2, 4, 1.0).is_none());
     }
 }

@@ -627,7 +627,7 @@ folder (`schema/golden/runs/mimo_twr/`) by
 
 | File | What |
 |---|---|
-| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each of the identification's two records (`what` `identification`, `step` `probe` and `estimate`) and one for each play (`play`, counted from 0, and its rung) (`kind` `inputs`) |
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each of the identification's records (`what` `identification`, `step` `probe`, then `check 1`, `check 2` and on for each step up it took, then `estimate`) and one for each play (`play`, counted from 0; `kind` `play` or `repeat`; its rung as `level_db`; `lag_frames`, the output lag it was aligned with; `outcome` `judged` or `tripped`, and `cancelled` for a play stopped before it was judged) (`kind` `inputs`) |
 | `streams/drives` | Every drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
 | `results/reference` | Each control's reference as conditioned, at full level, on the record's samples from its start (`kind` `transient_reference`) |
 | `results/identification_frf` | The identification's transfer function matrix, each drive to each control, on its grid (`kind` `frf`) |

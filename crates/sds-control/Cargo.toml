@@ -117,6 +117,7 @@ hertzforge-mimo-mixed-laws.workspace = true
 # holds the Sim only as a dev-dependency.
 hertzforge-mimo-twr = { path = "../hertzforge-mimo-twr" }
 hertzforge-mimo-twr-laws = { path = "../hertzforge-mimo-twr-laws" }
+hertzforge-mimo-twr-law-math = { path = "../hertzforge-mimo-twr-law-math" }
 serde_json.workspace = true
 # A TWR reference is kept in the data folder under the SHA-256 of its record (MIT
 # or Apache-2.0, as the reference reader already has it).

@@ -6366,10 +6366,12 @@ A plot of the last play is empty (`views` empty) until a play has been judged, `
 
 ## MIMO TWR
 
-The service answers every method below. The engine keeps no samples of a play once it is judged,
-so the views drawn from a play's records (`response`, `error`, `envelope`, `limit`, `scope`, and
-the views of `mimo_twr.record`) are empty, and so is `views` in `mimo_twr.live`; the rows, the
-identification, the prediction and the drive are drawn in full.
+The service answers every method below. Between plays it takes each play's record from the
+engine (every control, limit channel and drive over the whole record, at the play's rung, aligned
+by the play's output lag) and keeps the last 8 (fewer when they are long, the newest always); the
+views drawn from a play's records come from them. The engine holds one record; when a second play
+ends before the first was taken, the first is dropped, the timeline says so, and its inputs and
+drives are still in the streams.
 
 A MIMO TWR test replicates a time history at several control channels with several drives, one
 whole record at a time, the loop closed between plays. The service identifies the structure before
@@ -6613,7 +6615,9 @@ miss in `message`.
 
 Every judged play has a row, as TWR's: `index` counts the plays from 0, `mimo_twr.plays` returns
 the rows from `since`, and `mimo_twr.record` returns the row of `index` with its records as views
-(empty: the engine keeps no samples of a judged play). The screens number plays from 1.
+while the service keeps its record: each control's response with its reference, each limit
+channel with its bounds, then each drive as played, `points` (64 to 16384, default 1024) per
+series; empty once the record is no longer kept. The screens number plays from 1.
 
 ```
 {"index":4,"kind":"play","seed":false,"rung_db":-6,"rung":2,"plays_at_rung":1,
@@ -6642,8 +6646,8 @@ the rows from `since`, and `mimo_twr.record` returns the row of `index` with its
   shaker carried, percent, and the worst condition number in the band.
 - `limited` is true when a guard changed the law's drive before it played. `drive_vpk` is each
   drive's peak as played, V, in drive order (empty when the play's drive is not known: a seed play
-  that did not pass). `limit_peak` is each limit channel's peak in limit order, null until the
-  engine reports it.
+  that did not pass). `limit_peak` is each limit channel's peak about its mean in limit order,
+  from the play's record (null when the record was dropped).
 - `law` is the call behind the drive this play played: `call` what it was asked, `segments` the
   calls it took, `miss_segment` the segment a segmented call missed in, `model_changed_lines` the
   count of lines the law reported moving its model (null when it reported none), `law_flagged`
@@ -6659,7 +6663,8 @@ Event topics are TWR's under `mimo_twr.`: `mimo_twr.state` (text, on every chang
 judged play), `mimo_twr.log` (text), `mimo_twr.live` (binary, 5 times a second from arm until the
 run has finished: `{"run_id","source","state","phase","mode","t_s","level_db","rung","plays",
 "play","last","views"}`, `play` the play in flight `{"index","kind","frames_done","frames"}` or
-null, its `index` the row it will have, `last` the last play's `verdict`, `views` empty) and
+null, its `index` the row it will have, `last` the last play's `verdict`, `views` the first
+control's **Scope** while a play is in flight, else empty) and
 `mimo_twr.data` (binary, to one subscribed connection, in place of `mimo_twr.live`: at its
 `rate_hz` while a play is in flight; once when identification ends, once after the prediction,
 once after each play, and once when the run has finished). `mimo_twr.data` is the live frame
@@ -6675,7 +6680,7 @@ channel). `points` is for the time quantities only. `{"default":true}` brings th
 | `reference` | a control or monitor | one `spectrum` (x `Time` s) | **Reference**: the channel's reference at the rung over the record, its unit |
 | `response` | a control or monitor | one `spectrum` (time) | **Response**: the last play's response (`measured`) with its reference (`reference`) |
 | `error` | a control or monitor | one `spectrum` (time) | **Error**: the last play's response less its reference |
-| `envelope` | a control | one `spectrum` (time) | **Envelope**: the last play's response with the alarm (`tolerance`) and abort (`abort`) bands |
+| `envelope` | a control | one `spectrum` (time) | **Envelope**: the last play's response with the alarm (`tolerance`) and abort (`abort`) bands about the centre the play was watched against |
 | `drive` | a drive | one `spectrum` (time) | **Drive**: the last play's drive as played, V |
 | `limit` | a limit channel | one `spectrum` (time) | **Limit**: the last play's limit channel with its bounds |
 | `frf` | a control or limit channel | **Identification Gain**, **Identification Phase** (`spectrum`s, x `Frequency` Hz log) | `abs(H)` to each drive and its phase, on the identification grid |
@@ -6684,7 +6689,7 @@ channel). `points` is for the time quantities only. `{"default":true}` brings th
 | `prediction` | none | one `table` | The prediction's rows, held controls first |
 | `error_by_play` | none | one `spectrum` | **Convergence**: each control's rms error against the play index, with its gate |
 | `law` | none | **Law** (`spectrum`), **Law Values** (`reading`) | As TWR's |
-| `scope` | a control | one `spectrum` (time) | **Scope**: the channel during the play in flight (empty: the engine keeps no samples of the play in flight) |
+| `scope` | a control | one `spectrum` (time) | **Scope**: the channel as the station last read it during the play in flight (empty between plays) |
 | `readings` | none | one `reading` | The run's numbers |
 | `plays` | none | one `table` | The play rows |
 

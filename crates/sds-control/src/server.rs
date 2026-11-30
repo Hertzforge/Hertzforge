@@ -2327,6 +2327,7 @@ impl Service {
             "twr.reference.import" => self.twr_reference_import(params).await,
             "twr.reference.preview" => self.twr_reference_preview(params).await,
             "twr.record" => self.twr_record(params).await,
+            "mimo_twr.record" => self.mimo_twr_record(params).await,
             _ => self
                 .call_plain(conn, method, params)
                 .await
@@ -2510,7 +2511,6 @@ impl Service {
             "mimo_twr.state" => Ok(self.mimo_twr_state_now().await),
             "mimo_twr.log" => self.mimo_twr_log(params).await,
             "mimo_twr.plays" => self.mimo_twr_plays(params).await,
-            "mimo_twr.record" => self.mimo_twr_record(params).await,
             "mimo_twr.report" => Ok(self.mimo_twr_report().await),
             "sine.profile.import" => self.sine_profile_import(params).await,
             "sine.arm" => self.sine_arm(conn, params, false).await,

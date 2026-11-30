@@ -101,10 +101,12 @@ impl Service {
         let v = run.view();
         let figures = run.data.figures();
         let (rows, _) = run.data.rows_since(0);
+        let scope = scope_now(run, &v);
         let ctx = DataContext {
             view: &v,
             figures: &figures,
             rows: &rows,
+            scope: scope.as_ref(),
         };
         let mut arrays = Arrays::new();
         let data = subscribe::data_json(&ctx, sub, &mut arrays);
@@ -749,13 +751,14 @@ impl Service {
         Ok(json!({"plays": rows, "next": next}))
     }
 
-    /// `mimo_twr.record`: one play's row. The engine keeps no play's records
-    /// after it is judged, so `views` is empty; the records are in the run's
-    /// streams.
+    /// `mimo_twr.record`: one play's row, with its measured record as views
+    /// while the service keeps it (the last plays'; see
+    /// [`crate::mimo_twr::RECORDS_HELD`]), else none: every play's inputs and
+    /// drives are in the run's streams.
     pub(super) async fn mimo_twr_record(
         &self,
         params: &Map<String, Value>,
-    ) -> Result<Value, MethodError> {
+    ) -> Result<(Value, Arrays), MethodError> {
         let index = params.get("index").and_then(Value::as_u64).ok_or_else(|| {
             MethodError::bad_params("index", "\"index\" is a play, from its row's index")
         })?;
@@ -776,7 +779,36 @@ impl Service {
                     format!("No play {index} in this run."),
                 )
             })?;
-        Ok(json!({"play": row, "views": []}))
+        let points = match params.get("points") {
+            None | Some(Value::Null) => Some(subscribe::DEFAULT_POINTS),
+            Some(v) => match v.as_u64() {
+                Some(p)
+                    if (subscribe::MIN_POINTS as u64..=subscribe::MAX_POINTS as u64)
+                        .contains(&p) =>
+                {
+                    Some(p as usize)
+                }
+                _ => {
+                    return Err(MethodError::bad_params(
+                        "points",
+                        format!(
+                            "\"points\" is {} to {}.",
+                            subscribe::MIN_POINTS,
+                            subscribe::MAX_POINTS
+                        ),
+                    ))
+                }
+            },
+        };
+        let mut arrays = Arrays::new();
+        let views = match run
+            .as_ref()
+            .and_then(|r| r.data.record(index).map(|x| (r, x)))
+        {
+            Some((r, rec)) => subscribe::record_views(&r.data.figures(), &rec, points, &mut arrays),
+            None => Vec::new(),
+        };
+        Ok((json!({"play": row, "views": views}), arrays))
     }
 
     /// `mimo_twr.report`: the run's summary as its state and rows give it.
@@ -880,10 +912,9 @@ impl Service {
                     let seq = svc.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     // For the connections without a MIMO TWR subscription of
                     // their own; a subscribed one has its `mimo_twr.data`.
-                    match codec::encode(
-                        &protocol::event("mimo_twr.live", seq, view::live_json(&v)),
-                        &Arrays::new(),
-                    ) {
+                    let mut arrays = Arrays::new();
+                    let live = view::live_json(&v, live_scope(&run, &v, &mut arrays));
+                    match codec::encode(&protocol::event("mimo_twr.live", seq, live), &arrays) {
                         Ok(frame) => {
                             let _ = svc
                                 .events
@@ -965,6 +996,49 @@ fn sim_plan(
         .with_detail(json!({"structure": name, "rate_hz": s.rate_hz()})));
     }
     Ok(StationPlan::twr(s))
+}
+
+/// The station's last inputs while `v` has a play in flight.
+fn scope_now(run: &MtRun, v: &MtView) -> Option<subscribe::ScopeNow> {
+    v.progress?;
+    let ring = match run.data.scope.lock() {
+        Ok(g) => g.clone(),
+        Err(p) => p.into_inner().clone(),
+    };
+    let end = run
+        .shared
+        .station_frame
+        .load(std::sync::atomic::Ordering::Relaxed);
+    Some(subscribe::ScopeNow {
+        ring,
+        end_frame: if end == crate::random::run::NO_FRAME {
+            0
+        } else {
+            end
+        },
+    })
+}
+
+/// The live frame's views: the first control's scope while a play is in
+/// flight, as TWR's live frame carries its Scope.
+fn live_scope(run: &MtRun, v: &MtView, arrays: &mut Arrays) -> Vec<Value> {
+    let Some(sc) = scope_now(run, v) else {
+        return Vec::new();
+    };
+    let figures = run.data.figures();
+    let plot = subscribe::Plot {
+        id: "scope".into(),
+        quantity: subscribe::Quantity::Scope,
+        channel: None,
+        points: Some(subscribe::DEFAULT_POINTS),
+    };
+    let ctx = DataContext {
+        view: v,
+        figures: &figures,
+        rows: &[],
+        scope: Some(&sc),
+    };
+    subscribe::plot_views(&plot, &ctx, arrays)
 }
 
 fn since_param(params: &Map<String, Value>) -> Result<u64, MethodError> {

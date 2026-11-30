@@ -2,13 +2,13 @@
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
 {"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 8192 Hz, records of 4096 frames, 4 controls, 4 drives","data":{"class":"sim","fs_hz":8192.0,"record_len":4096,"controls":4,"drives":4,"source":"SIM"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification on 128 lines, about 6.6 s","data":{"action":"start","plan":{"grid_points":128,"probe_frames":32768,"frames":4096,"blocks":32,"quiet_frames":4224,"seconds":6.5625}}}
-{"seq":5,"at_unix":1794240005.25,"frame":53760,"kind":"state","text":"sysid to awaiting review","data":{"from":"sysid","to":"awaiting_review","state":"review"}}
-{"seq":6,"at_unix":1794240006.25,"frame":53760,"kind":"note","text":"identification passed; the prediction is shown for review","data":{"action":"identified"}}
-{"seq":7,"at_unix":1794240007.25,"frame":53760,"kind":"operator","text":"proceed: the first rung plays","data":{"action":"proceed"}}
-{"seq":8,"at_unix":1794240008.25,"frame":53760,"kind":"state","text":"awaiting review to iterating","data":{"from":"awaiting_review","to":"iterating","state":"running"}}
-{"seq":9,"at_unix":1794240009.25,"frame":66304,"kind":"play","text":"play 1 at 0 dB: not passed (23 % global rms error)","data":{"play":1,"rung_db":0,"passed":false,"trip":null,"alarms":[{"kind":"envelope","channel":"1","value":0.8641522678488233,"bound":0.8605112428419137,"at_frame":824}]}}
-{"seq":10,"at_unix":1794240010.25,"frame":78848,"kind":"play","text":"play 2 at 0 dB: not passed (19 % global rms error)","data":{"play":2,"rung_db":0,"passed":false,"trip":null,"alarms":[]}}
-{"seq":11,"at_unix":1794240011.25,"frame":91392,"kind":"play","text":"play 3 at 0 dB: passed (15.7 % global rms error)","data":{"play":3,"rung_db":0,"passed":true,"trip":null,"alarms":[]}}
-{"seq":12,"at_unix":1794240012.25,"frame":91392,"kind":"state","text":"iterating to stopped","data":{"from":"iterating","to":"stopped","state":"finished"}}
-{"seq":13,"at_unix":1794240013.25,"frame":91392,"kind":"state","text":"ended (completed): Full level passed.","data":{"outcome":"completed","by":null,"end":{"outcome":"completed","reason":"completed","message":"Full level passed.","trip":null,"at_s":30.0}}}
+{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification on 128 lines, about 31.7 s","data":{"action":"start","plan":{"grid_points":128,"probe_frames":32768,"frames":4096,"blocks":32,"quiet_frames":4224,"max_steps":5,"seconds":31.71875}}}
+{"seq":5,"at_unix":1794240005.25,"frame":136192,"kind":"state","text":"sysid to awaiting review","data":{"from":"sysid","to":"awaiting_review","state":"review"}}
+{"seq":6,"at_unix":1794240006.25,"frame":136192,"kind":"note","text":"identification passed; the prediction is shown for review","data":{"action":"identified"}}
+{"seq":7,"at_unix":1794240007.25,"frame":136192,"kind":"operator","text":"proceed: the first rung plays","data":{"action":"proceed"}}
+{"seq":8,"at_unix":1794240008.25,"frame":136192,"kind":"state","text":"awaiting review to iterating","data":{"from":"awaiting_review","to":"iterating","state":"running"}}
+{"seq":9,"at_unix":1794240009.25,"frame":148736,"kind":"play","text":"play 1 at 0 dB: not passed (23.1 % global rms error)","data":{"play":1,"rung_db":0,"passed":false,"trip":null,"alarms":[{"kind":"envelope","channel":"1","value":0.8646155857901434,"bound":0.8605112428419137,"at_frame":824}]}}
+{"seq":10,"at_unix":1794240010.25,"frame":161280,"kind":"play","text":"play 2 at 0 dB: not passed (19 % global rms error)","data":{"play":2,"rung_db":0,"passed":false,"trip":null,"alarms":[]}}
+{"seq":11,"at_unix":1794240011.25,"frame":173824,"kind":"play","text":"play 3 at 0 dB: passed (15.7 % global rms error)","data":{"play":3,"rung_db":0,"passed":true,"trip":null,"alarms":[]}}
+{"seq":12,"at_unix":1794240012.25,"frame":173824,"kind":"state","text":"iterating to stopped","data":{"from":"iterating","to":"stopped","state":"finished"}}
+{"seq":13,"at_unix":1794240013.25,"frame":173824,"kind":"state","text":"ended (completed): Full level passed.","data":{"outcome":"completed","by":null,"end":{"outcome":"completed","reason":"completed","message":"Full level passed.","trip":null,"at_s":30.0}}}

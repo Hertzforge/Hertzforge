@@ -23,7 +23,7 @@
       "dtype": "f8",
       "shape": [
         4,
-        80
+        64
       ],
       "unit": "g",
       "offset": 0

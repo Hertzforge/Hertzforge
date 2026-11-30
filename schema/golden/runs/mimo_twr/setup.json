@@ -108,7 +108,7 @@
     "grid_points": 128,
     "grid_df_hz": 64,
     "segmenting": null,
-    "identification_s": 2.5,
+    "identification_s": 10,
     "band_hz": [
       10,
       2000

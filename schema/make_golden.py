@@ -7164,7 +7164,7 @@ def main() -> None:
     # are written by the control service's own test)
     write('event_modal_test_live', *_modal_live_build())
 
-    # MIMO TWR: the live frame (no arrays; the engine keeps no samples of the play in flight)
+    # MIMO TWR: the live frame between plays (no arrays; the scope is drawn only during a play)
     # and a subscription's data (its golden run folder, schema/golden/runs/mimo_twr/, is
     # written by the control service's own test)
     write('event_mimo_twr_live', {'type': 'event', 'topic': 'mimo_twr.live', 'seq': 402,
