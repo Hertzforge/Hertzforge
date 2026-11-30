@@ -1,15 +1,17 @@
 //! What the service needs of the engine beyond a run to its end: each play's
 //! measured records handed over between plays, held to a bound; the
-//! operator's moves on the ladder; the monitors' references.
+//! operator's moves on the ladder; the monitors' references; the seams the
+//! law check changes a run through.
 
 mod common;
 
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
-    ChannelRole, ColumnAssignment, LadderMode, LevelRule, MimoTwrConfig, MimoTwrEngine, Outcome,
-    Phase, ReferenceColumn, RunState, RungRule,
+    ChannelRole, CheckPerturbation, ColumnAssignment, LadderMode, LevelRule, MimoTwrConfig,
+    MimoTwrEngine, Outcome, Phase, ReferenceColumn, RunState, RungRule,
 };
+use hertzforge_module_abi::StationClass;
 use std::sync::Arc;
 
 fn cfg_of(s: TwrStructure) -> MimoTwrConfig {
@@ -222,4 +224,138 @@ fn mimo_twr_a_monitor_given_a_reference_has_it_conditioned_as_a_control_s_is() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].0, m);
     assert_eq!(got[0].1, &e.reference_full()[..n]);
+}
+
+#[test]
+fn mimo_twr_the_check_s_model_error_reaches_the_law_and_not_the_engine_s_own_model() {
+    let s = TwrStructure::BaseArticle5x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = cfg_of(s);
+    let p = CheckPerturbation {
+        model_gain_db: 3.0,
+        play_delay_s: 0.0,
+    };
+    let mut e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
+    e.set_check_perturbation(p).unwrap();
+    e.arm(Box::new(station(s)), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+    e.identify().unwrap();
+    let _ = e.play();
+    let rec = e.record();
+    assert_eq!(rec.check_perturbation, Some(p));
+    let ident = rec.identification.unwrap().model;
+    let law = e.setup().expect("the law was built").model.clone();
+    let g = 10f64.powf(3.0 / 20.0);
+    for (got, was) in [
+        (law.response.data(), ident.response.data()),
+        (law.limit_response.data(), ident.limit_response.data()),
+    ] {
+        assert!(!was.is_empty());
+        for (a, b) in got.iter().zip(was) {
+            assert!((*a - *b * g).norm() <= 1e-12 * b.norm().max(1e-30));
+        }
+    }
+    assert_eq!(law.coherence, ident.coherence);
+}
+
+#[test]
+fn mimo_twr_the_check_s_delay_delays_every_play_s_drive_and_nothing_before() {
+    let s = TwrStructure::Linear4x4;
+    let n_delay = 4usize;
+    let run = |delay_s: f64| {
+        let r = reference(s, SECTION, 11);
+        // The envelope opened so the delayed play plays whole: a delay of
+        // four frames is far outside the default bands.
+        let mut cfg = cfg_of(s);
+        cfg.tolerances.envelope_alarm_frac = 50.0;
+        cfg.tolerances.envelope_abort_frac = 100.0;
+        let mut e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
+        e.set_check_perturbation(CheckPerturbation {
+            model_gain_db: 0.0,
+            play_delay_s: delay_s,
+        })
+        .unwrap();
+        e.arm(Box::new(station(s)), table(s), StationClass::HertzforgeSim)
+            .unwrap();
+        e.identify().unwrap();
+        let ident = e.record().identification.unwrap();
+        let _ = e.play();
+        let rec = e.take_play_records().pop();
+        (e, ident, rec)
+    };
+    let (_, plain_ident, plain) = run(0.0);
+    let (e, ident, delayed) = run(n_delay as f64 / s.rate_hz());
+    // Identification is the structure's own.
+    assert_eq!(ident.model, plain_ident.model);
+    let (plain, delayed) = (plain.unwrap(), delayed.expect("the delayed play's record"));
+    let n = plain.record_len;
+    let mut worst = 0.0f64;
+    let mut big = 0.0f64;
+    for d in 0..s.dims().1 {
+        for k in 0..n {
+            let want = plain.drives[d * n + (k + n - n_delay) % n];
+            worst = worst.max((delayed.drives[d * n + k] - want).abs());
+            big = big.max(want.abs());
+        }
+    }
+    assert!(worst <= 1e-9 * big, "{worst} against {big}");
+    eprintln!(
+        "delayed first play: {}; {:?}",
+        plays_line(&e),
+        e.end().map(|x| (&x.reason, &x.detail))
+    );
+}
+
+#[test]
+fn mimo_twr_a_run_changed_for_the_law_check_is_refused_on_a_hardware_station() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = cfg_of(s);
+    let new = || MimoTwrEngine::new(cfg.clone(), Arc::new(r.clone()), builtin("matrix"), whole);
+    let mut e = new().unwrap();
+    for bad in [
+        CheckPerturbation {
+            model_gain_db: f64::NAN,
+            play_delay_s: 0.0,
+        },
+        CheckPerturbation {
+            model_gain_db: 0.0,
+            play_delay_s: -1e-3,
+        },
+        CheckPerturbation {
+            model_gain_db: 0.0,
+            play_delay_s: 2.0 * LEAD_S,
+        },
+        CheckPerturbation {
+            model_gain_db: 40.0,
+            play_delay_s: 0.0,
+        },
+    ] {
+        let err = e.set_check_perturbation(bad).unwrap_err();
+        assert_eq!(err.reason(), "config_invalid", "{bad:?}: {err}");
+    }
+    let p = CheckPerturbation {
+        model_gain_db: 3.0,
+        play_delay_s: 0.0,
+    };
+    e.set_check_perturbation(p).unwrap();
+    let err = e
+        .arm(Box::new(station(s)), table(s), StationClass::NiReal)
+        .unwrap_err();
+    assert_eq!(err.reason(), "config_invalid", "{err}");
+    assert!(err.to_string().contains("simulator"), "{err}");
+    assert_eq!(e.state().0, RunState::Configured, "nothing was opened");
+    // The same run arms on the simulator, and once armed takes no change.
+    e.arm(Box::new(station(s)), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+    assert_eq!(
+        e.set_check_perturbation(p).unwrap_err().reason(),
+        "wrong_state"
+    );
+    // An unchanged run arms anywhere the station allows.
+    let mut plain = new().unwrap();
+    plain
+        .set_check_perturbation(CheckPerturbation::default())
+        .unwrap();
+    assert!(plain.record().check_perturbation.is_none());
 }

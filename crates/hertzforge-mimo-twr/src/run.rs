@@ -184,6 +184,8 @@ pub struct MimoTwrEngine {
     pending_call: Option<LawCallReport>,
     /// The last plays' measured records, for the caller to take.
     play_records: LawRecordRing<PlayRecord>,
+    /// What the law check changes in the run.
+    perturbation: CheckPerturbation,
 }
 
 fn cfg_err(m: impl Into<String>) -> EngineError {
@@ -456,7 +458,31 @@ impl MimoTwrEngine {
             },
             pending_call: None,
             play_records: LawRecordRing::new(PLAY_RECORDS_HELD),
+            perturbation: CheckPerturbation::default(),
         })
+    }
+
+    /// Change the run as the law check asks ([`CheckPerturbation`]), before
+    /// it is armed. Refused when a value is out of its range; a run so
+    /// changed is refused at its arm on a hardware station.
+    pub fn set_check_perturbation(&mut self, p: CheckPerturbation) -> Result<(), EngineError> {
+        if self.state != RunState::Configured {
+            return Err(self.wrong_state());
+        }
+        let g = p.model_gain_db;
+        if !(g.is_finite() && g.abs() <= MAX_CHECK_GAIN_DB) {
+            return Err(cfg_err(format!(
+                "the check's model gain {g} dB is not within {MAX_CHECK_GAIN_DB} dB of 0"
+            )));
+        }
+        let (d, out) = (p.play_delay_s, self.config.conditioning.lead_out_s);
+        if !(d.is_finite() && d >= 0.0 && d <= out) {
+            return Err(cfg_err(format!(
+                "the check's play delay {d} s is not from 0 to the lead-out's {out} s"
+            )));
+        }
+        self.perturbation = p;
+        Ok(())
     }
 
     /// Time law calls on `clock` instead of the monotonic clock.
@@ -565,6 +591,7 @@ impl MimoTwrEngine {
             trips: self.trips.clone(),
             end: self.end.clone(),
             law: self.law_record.clone(),
+            check_perturbation: (!self.perturbation.is_none()).then_some(self.perturbation),
         }
     }
 
@@ -667,6 +694,11 @@ impl MimoTwrEngine {
     ) -> Result<(), EngineError> {
         if self.state != RunState::Configured {
             return Err(self.wrong_state());
+        }
+        if station.is_hardware() && !self.perturbation.is_none() {
+            return Err(cfg_err(
+                "a run changed for the law check plays on the simulator only",
+            ));
         }
         self.check_table(&table)?;
         let firer = BackendPulseFirer::new(backend, table, station)
@@ -1365,6 +1397,20 @@ impl MimoTwrEngine {
                 None
             }
         };
+        // The law check's model error reaches the law's model only.
+        let mut model = model;
+        let g = self.perturbation.model_gain_db;
+        if g != 0.0 {
+            let g = db(g);
+            for v in model
+                .response
+                .data_mut()
+                .iter_mut()
+                .chain(model.limit_response.data_mut().iter_mut())
+            {
+                *v *= g;
+            }
+        }
         let t = &self.config.tolerances;
         let s = Setup {
             controls: nc,
@@ -1715,6 +1761,17 @@ impl MimoTwrEngine {
         let n = self.rec.record_len;
         let drive_full = self.drive.clone().expect("a play implies a drive");
         let at_rung: Vec<f64> = drive_full.iter().map(|v| v * s).collect();
+        // The law check's delay after identification: the drive the station
+        // plays, checked against the ceilings as any is, while the engine's
+        // model and checks keep the drive the law gave.
+        let played: std::borrow::Cow<'_, [f64]> = if self.perturbation.play_delay_s > 0.0 {
+            let frames = self.perturbation.play_delay_s * self.config.fs_hz;
+            std::borrow::Cow::Owned(
+                delayed(&at_rung, self.drive_ids.len(), n, frames).map_err(cfg_err)?,
+            )
+        } else {
+            std::borrow::Cow::Borrowed(&at_rung)
+        };
         let plan = self.watch_plan(Some(s));
         self.plays_at_rung += 1;
         let play_index = self.reports.len() as u64 + 1;
@@ -1726,7 +1783,7 @@ impl MimoTwrEngine {
             PlayKind::Play
         };
         let law_call = self.pending_call.take();
-        let (rows, alarms) = match self.fire(&at_rung, n, plan) {
+        let (rows, alarms) = match self.fire(&played, n, plan) {
             Ok(r) => r,
             Err(t) => {
                 let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
@@ -1760,7 +1817,7 @@ impl MimoTwrEngine {
             limit_ids: self.limit_ids.clone(),
             limits: lim.clone(),
             drive_ids: self.drive_ids.clone(),
-            drives: at_rung.clone(),
+            drives: played.into_owned(),
         });
         // The alignment check: the response against the model's prediction
         // of it at the lag in force.
@@ -2537,6 +2594,24 @@ pub(crate) fn step_up_check(
 /// reference's.
 pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
     peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
+}
+
+/// The largest model error the law check may set, dB.
+const MAX_CHECK_GAIN_DB: f64 = 20.0;
+
+/// `drive` (`drives * n`) delayed by `frames` (a fraction of a frame
+/// allowed), around the record: what runs off its end comes back at its
+/// start, so the delay is held to the lead-out.
+fn delayed(drive: &[f64], nd: usize, n: usize, frames: f64) -> Result<Vec<f64>, String> {
+    let lines = n / 2 + 1;
+    let mut spec = channels_rfft(drive, nd, n).map_err(|e| format!("{e:?}"))?;
+    for d in 0..nd {
+        for (k, v) in spec[d * lines..(d + 1) * lines].iter_mut().enumerate() {
+            let ph = -std::f64::consts::TAU * k as f64 * frames / n as f64;
+            *v *= C64::new(ph.cos(), ph.sin());
+        }
+    }
+    channels_irfft(&spec, nd, n).map_err(|e| format!("{e:?}"))
 }
 
 /// How far the measured response sits from the model's prediction of it,

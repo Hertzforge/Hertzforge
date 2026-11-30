@@ -169,4 +169,7 @@ pub struct RunRecord {
     pub trips: Vec<Trip>,
     pub end: Option<RunEnd>,
     pub law: Option<LawRecord>,
+    /// What the law check changed in the run, when it changed anything.
+    #[serde(default)]
+    pub check_perturbation: Option<crate::engine::CheckPerturbation>,
 }

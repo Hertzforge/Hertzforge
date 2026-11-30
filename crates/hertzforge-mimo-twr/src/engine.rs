@@ -287,6 +287,30 @@ pub struct DriveLimits {
     pub law_misses: u32,
 }
 
+/// What the law check changes in a run, beyond its structure and its
+/// station, where only the engine can make the change. The other cases'
+/// changes are the simulator's (its noise and its transport delay) or the
+/// run's own setup. A run with any change plays on the simulator only: it
+/// is refused on a hardware station, and its record says what was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct CheckPerturbation {
+    /// The model the law is built with, scaled on every path (the controls'
+    /// and the limit channels' responses), dB. The engine's own prediction
+    /// and guards keep the model as identified.
+    pub model_gain_db: f64,
+    /// Each play's drive delayed by this much on its way to the station, s:
+    /// a delay on every path after identification that the model does not
+    /// have. At least 0 and at most the conditioning's lead-out.
+    pub play_delay_s: f64,
+}
+
+impl CheckPerturbation {
+    /// Nothing is changed.
+    pub fn is_none(&self) -> bool {
+        self.model_gain_db == 0.0 && self.play_delay_s == 0.0
+    }
+}
+
 /// A MIMO TWR run's configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MimoTwrConfig {
