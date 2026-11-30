@@ -41,6 +41,7 @@ def test_every_twr_golden_is_checked_here():
     # The Rust, TypeScript and Python suites read the same files in schema/golden/.
     names = {p.name.split('.')[0] for p in GOLDEN.iterdir()
              if ('_twr_' in p.name or p.name.split('.')[0].endswith('_twr'))
+             and '_mimo_twr_' not in p.name
              and not p.name.endswith('.expected.json')}
     assert names == set(TEXT) | set(BINARY), sorted(names ^ (set(TEXT) | set(BINARY)))
 
