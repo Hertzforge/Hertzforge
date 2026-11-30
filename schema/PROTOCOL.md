@@ -6611,7 +6611,7 @@ is the run's folder from arm on, null before, as every run's state carries it.
 | `unconfigured`, `configured` | `idle` | No configuration; configured, nothing open |
 | `blocked` | `feasibility_blocked` | A check before arming failed; arming needs an acknowledgement |
 | `armed` | `armed` | Station open and gated; nothing driven yet |
-| `running` | `sysid`, `predicting`, `iterating`, `playing`, `waiting`, `holding` | Identification; the prediction; a correction play; a repeat after full level passed; between plays; a rung that did not pass, held for a verb |
+| `running` | `sysid`, `predicting`, `iterating`, `playing`, `waiting`, `holding` | Identification; the prediction; a correction play; a repeat after full level passed; between plays; in `manual`, a rung ready to leave (passed, or settled under `rung_rule`), held for a verb |
 | `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part is over its gate (nothing plays until `mimo_twr.resolve_hold`) |
 | `review` | `awaiting_review` | The prediction is shown; nothing plays until `mimo_twr.proceed` |
 | `stopping` | `stopping` | A stop or an abort is bringing the play in flight to rest |

@@ -38,7 +38,7 @@ export const MTWR_PHASE_WORDS: Record<MimoTwrPhase, string> = {
 	iterating: 'Playing a correction',
 	playing: 'Playing a repeat at full level',
 	waiting: 'Between plays',
-	holding: 'A rung did not pass, waiting for you',
+	holding: 'The rung is ready to leave, waiting for you',
 	stopping: 'Stopping after this play',
 	stopped: 'Stopped',
 	aborted: 'Aborted'

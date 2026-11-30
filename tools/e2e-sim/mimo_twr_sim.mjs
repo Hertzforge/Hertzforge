@@ -30,6 +30,14 @@
 // 4. Back in Acquire, with that project open: Save Setup puts the setup into the project; the
 //    rungs are changed; Open Setup gives the saved rungs back; Open Setup From Run gives the
 //    run's own rungs back.
+// 5. The manual ladder on the same plate (rungs -12, -6 and 0 dB): the operator iterates until the
+//    first rung passes, goes up a rung, then Rung Down takes the run back to the first rung between
+//    plays. The plots on the Controls, Errors and Drives pages are drawn, not empty. Stop ends the
+//    run.
+// 6. A tall structure, 6 controls by 3 drives (the table set over the wire again while the screen
+//    has released control): Start identifies and the prediction holds before anything plays at a
+//    rung; each held control's gate is widened past its unreachable part (at most 100 %), the hold
+//    is resolved, the prediction states each widened gate, and the run completes.
 //
 // Screenshots (1,440 by 1,000): `mimo_twr_sim_<name>.png`.
 
@@ -196,8 +204,11 @@ function writeReference(dir, fs_hz, nCols) {
 	return { frames: N, sha };
 }
 
-/** The channel table over the wire: four controls, then four drives, the simulator's 4 by 4. */
-async function setTable(url) {
+/**
+ * The channel table over the wire: `nc` controls, then `nd` drives, on the simulator (with its MIMO
+ * TWR structure when `structure` is given).
+ */
+async function setTable(url, nc = 4, nd = 4, structure = null) {
 	const ws = new WebSocket(url);
 	const replies = new Map();
 	let next = 1;
@@ -217,15 +228,16 @@ async function setTable(url) {
 			ws.send(JSON.stringify({ type: 'request', id, method, params }));
 		});
 	await call('session.claim', { name: 'Table' });
-	await call('station.select', { kind: 'sim' });
+	await call('station.select', structure ? { kind: 'sim', simulator: { twr_structure: structure } } : { kind: 'sim' });
 	const { revision } = await call('channels.get');
 	const row = (index, role) => ({
-		index, enabled: true, description: role === 'drive' ? `Shaker ${index - 4}` : `Plate ${index}`, role, physical: null,
+		index, enabled: true, description: role === 'drive' ? `Shaker ${index - nc}` : `Plate ${index}`, role, physical: null,
 		interface: 'single_ended', iepe_bias_v: null, units: role === 'drive' ? 'V' : 'g', sensitivity_mv_per_eu: 1000,
 		range_max: role === 'drive' ? 10 : 1000, polarity: 'positive', control_group: null,
 		abort: { accel_g: null, velocity_ips: null, displacement_mil: null }
 	});
-	await call('channels.set', { revision, channels: [1, 2, 3, 4].map((i) => row(i, 'control')).concat([5, 6, 7, 8].map((i) => row(i, 'drive'))) });
+	const ids = (from, n) => Array.from({ length: n }, (_, k) => from + k);
+	await call('channels.set', { revision, channels: ids(1, nc).map((i) => row(i, 'control')).concat(ids(nc + 1, nd).map((i) => row(i, 'drive'))) });
 	await call('session.release');
 	ws.close();
 }
@@ -242,6 +254,8 @@ async function offerCard(context) {
 // ---- the reference set and the services ---------------------------------------------------------
 const REF_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-mtwr-ref-'));
 const REF = writeReference(REF_DIR, 8192, 4);
+const TALL_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hertzforge-mtwr-ref-'));
+const TALL = writeReference(TALL_DIR, 8192, 6);
 let exe = flag('--exe');
 if (!exe) {
 	console.log('building the control service (release)');
@@ -378,6 +392,101 @@ try {
 	await until(a, 'the run\'s rungs', async () => (await rungs()) === '-6,0', 20_000);
 	check('Open Setup From Run gives the run\'s setup back', true, await text(a, 'setup-origin'));
 	await shot(a, 'setup_from_run');
+
+	// ---- 5. the manual ladder: up after a pass, then Rung Down between plays ---------------------
+	const ownOn = async (p, id) => (await tid(p, id).count()) > 0 && (await attr(p, id, 'aria-disabled')) === 'false';
+	await fill(a, '[data-testid="mtwr-rungs"]', '-12, -6, 0');
+	await tid(a, 'mtwr-mode').selectOption('manual');
+	await until(a, 'the manual setup checked clean', async (p) => (await attr(p, 'mtwr-ready', 'data-ready')) === 'true', 60_000);
+	await tid(a, 'proceed-to-run').click();
+	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step', 30_000);
+	await tid(a, 'act-start').click();
+	await until(a, 'the review', async (p) => (await runState(p)) === 'review', 300_000);
+	await tid(a, 'review-proceed').click();
+	await until(a, 'the manual run running', async (p) => (await runState(p)) === 'running', 60_000);
+	let wentUp = false;
+	for (let k = 0; k < 8 && !wentUp; k++) {
+		await until(a, 'the play judged', async (p) => (await runState(p)) !== 'running' || (await ownOn(p, 'act-iterate')), 120_000);
+		if ((await runState(a)) !== 'running') break;
+		if (await ownOn(a, 'act-rung_up')) {
+			await tid(a, 'act-rung_up').click();
+			wentUp = true;
+		} else await tid(a, 'act-iterate').click();
+	}
+	if (wentUp) await until(a, 'the second rung', async (p) => /^Rung 2 of 3/.test(await text(p, 'run-rung')), 20_000);
+	check('the first rung passes and the operator goes up a rung', wentUp, `${await runState(a)}; ${await text(a, 'run-rung')}`);
+	await until(a, 'Rung Down offered', async (p) => ownOn(p, 'act-rung_down'), 20_000);
+	await shot(a, 'manual_second_rung');
+	await tid(a, 'act-rung_down').click();
+	await until(a, 'the first rung again', async (p) => /^Rung 1 of 3/.test(await text(p, 'run-rung')), 20_000);
+	check('Rung Down takes the run back to the first rung between plays', /^Rung 1 of 3, -12 dB/.test(await text(a, 'run-rung')), await text(a, 'run-rung'));
+	check('Rung Down is not offered at the first rung', (await attr(a, 'act-rung_down', 'aria-disabled')) === 'true');
+	const plotsDrawn = async (p) =>
+		p.locator('[data-testid="page-view"] [data-testid="plot-body"]').evaluateAll((els) =>
+			els.map((e) => ({ q: e.dataset.quantity, drawn: !e.querySelector('p.empty') && e.querySelectorAll('[data-testid="plot-pane"], .tables > *').length > 0 }))
+		);
+	const drawnOn = [];
+	for (const name of ['Controls', 'Errors', 'Drives']) {
+		await a.locator('[data-testid="page-tabs"]').getByRole('tab', { name, exact: true }).click();
+		await until(a, `the ${name} plots drawn`, async (p) => (await plotsDrawn(p)).every((x) => x.drawn), 30_000).catch(() => {});
+		for (const x of await plotsDrawn(a)) drawnOn.push(`${name}/${x.q}:${x.drawn ? 'drawn' : 'empty'}`);
+	}
+	check("the run's plots are drawn, not empty", drawnOn.length >= 3 && drawnOn.every((x) => x.endsWith(':drawn')), drawnOn.join(', '));
+	await a.locator('[data-testid="page-tabs"]').getByRole('tab', { name: 'Controls', exact: true }).click();
+	await shot(a, 'manual_rung_down');
+	await tid(a, 'act-stop').click();
+	await until(a, 'the stop', async (p) => (await runState(p)) === 'finished', 120_000);
+	const stopped = await attr(a, 'run-end', 'data-outcome');
+	check('Stop ends the manual run under its own outcome', stopped === 'operator_stop', `${stopped}: ${await text(a, 'run-end')}`);
+
+	// ---- 6. a tall structure: held before any rung plays, each gate widened -----------------------
+	await tid(a, 'act-reset').click().catch(() => {});
+	await tid(a, 'release').click();
+	await until(a, 'control released', async (p) => (await attr(p, 'session-role', 'data-role')) !== 'controller', 20_000);
+	await setTable(`ws://127.0.0.1:${controlPort}/`, 6, 3, 'twr-tall-6x3');
+	await tid(a, 'claim').click();
+	await until(a, 'control again', async (p) => (await attr(p, 'session-role', 'data-role')) === 'controller', 20_000);
+	await section(a, 'channels');
+	await until(a, 'the three drives', async (p) => (await p.locator('[data-testid^="mtwr-drive-ceiling-"]').count()) === 3, 30_000);
+	check('the run has 6 controls and 3 drives from the table', (await a.locator('[data-testid^="mtwr-weight-"]').count()) === 6);
+	for (let i = 0; i < 3; i++) await fill(a, `[data-testid="mtwr-drive-ceiling-${i}"]`, 10);
+	await section(a, 'reference');
+	await tid(a, 'mtwr-ref-path').fill(TALL_DIR);
+	await tid(a, 'mtwr-ref-import').click();
+	await until(a, 'the tall set imported', async (p) => (await text(p, 'mtwr-ref-facts')).includes(TALL.sha.slice(0, 12)), 30_000);
+	await section(a, 'ladder');
+	await fill(a, '[data-testid="mtwr-rungs"]', '-6, 0');
+	await tid(a, 'mtwr-mode').selectOption('auto');
+	await until(a, 'the tall setup checked clean', async (p) => (await attr(p, 'mtwr-ready', 'data-ready')) === 'true', 60_000);
+	await tid(a, 'proceed-to-run').click();
+	await until(a, 'the setup applied', async (p) => (await attr(p, 'flow-run', 'aria-current')) === 'step', 30_000);
+	await tid(a, 'act-start').click();
+	await until(a, 'the prediction', async (p) => ['review', 'held'].includes(await runState(p)), 300_000);
+	check('the tall structure is held by its prediction before any rung plays', (await runState(a)) === 'held' && /^0,/.test(await text(a, 'run-plays')), `${await runState(a)}; plays ${await text(a, 'run-plays')}`);
+	const held = await a.locator('[data-testid^="mtwr-hold-"][data-testid$="-widen"]').evaluateAll((els) => els.map((e) => e.dataset.testid.replace('mtwr-hold-', '').replace('-widen', '')));
+	check('the hold names the controls out of reach', held.length >= 1, held.join(', '));
+	await shot(a, 'tall_held');
+	const widened = {};
+	for (const ch of held) {
+		const line = await text(a, `mtwr-hold-${ch}`);
+		const un = Number(/([\d.]+) % of its rms out of reach/.exec(line)?.[1]);
+		await tid(a, `mtwr-hold-${ch}-widen`).check();
+		const g = a.locator(`[data-testid="mtwr-hold-${ch}-gate"]`);
+		widened[ch] = Math.min(Math.ceil(un) + 10, 100);
+		await g.fill(String(widened[ch]));
+		await g.blur();
+	}
+	await until(a, 'Resolve offered', async (p) => (await attr(p, 'mtwr-hold-resolve', 'aria-disabled')) === 'false', 20_000);
+	await tid(a, 'mtwr-hold-resolve').click();
+	await until(a, 'the review', async (p) => (await runState(p)) === 'review', 60_000);
+	const said = await Promise.all(held.map(async (ch) => [ch, await text(a, `mtwr-pred-answer-${ch}`).catch(() => '')]));
+	check('the prediction states each widened gate', said.every(([ch, w]) => w.includes(`Gate widened to ${widened[ch]} %`)), said.map(([ch, w]) => `${ch}: ${w}`).join('; '));
+	await shot(a, 'tall_widened');
+	await tid(a, 'review-proceed').click();
+	await until(a, 'the tall run finished', async (p) => (await runState(p)) === 'finished', 600_000);
+	const tallEnd = await attr(a, 'run-end', 'data-outcome');
+	check('the tall run completes under its widened gates', tallEnd === 'completed', `${tallEnd}: ${await text(a, 'run-end')}`);
+	await shot(a, 'tall_finished');
 } catch (err) {
 	failed = err;
 	console.error(err);
@@ -386,6 +495,7 @@ try {
 	await browser.close();
 	stopAll();
 	fs.rmSync(REF_DIR, { recursive: true, force: true });
+	fs.rmSync(TALL_DIR, { recursive: true, force: true });
 }
 const passed = results.filter((r) => r.ok).length;
 console.log(`\n${passed} of ${results.length} checks passed${failed ? `; stopped: ${failed.message}` : ''}.`);
