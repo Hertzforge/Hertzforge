@@ -133,5 +133,5 @@ def test_the_level_params_take_one_rung_step_or_a_rung(validate):
     for ok in ({'delta_db': 1}, {'delta_db': -1}, {'rung': 0}):
         validate(ok, 'mimoTwrLevelParams')
     for bad in ({'delta_db': 2}, {'rung': -1}, {'delta_db': 1, 'rung': 1}, {}):
-        with pytest.raises(Exception):
+        with pytest.raises(jsonschema.ValidationError):
             validate(bad, 'mimoTwrLevelParams')
