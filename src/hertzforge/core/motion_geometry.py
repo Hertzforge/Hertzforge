@@ -697,9 +697,40 @@ def _symmetric(upper: np.ndarray) -> np.ndarray:
     return out + np.triu(out, 1).T
 
 
+def _conditions(basis: np.ndarray, sensors: Mapping[int, list]) -> tuple[np.ndarray, np.ndarray]:
+    """The linear conditions of `_linear_start`, a row for every pair of
+    channels of one sensor, and what each equals."""
+    rows, ones = [], []
+    for members in sensors.values():
+        for i, (ri, _ai, _si) in enumerate(members):
+            for rj, _aj, _sj in members[i:]:
+                rows.append(_row_of(basis[ri], basis[rj]))
+                ones.append(1.0 if ri == rj else 0.0)
+    return np.array(rows), np.array(ones)
+
+
+def _settles(sensors: Mapping[int, list]) -> bool:
+    """Whether the linear conditions of these sensors settle their lines:
+    whether, on a layout of the same sensors that is exactly rigid, they
+    leave nothing unsettled but G2.
+
+    The conditions of one sensor are not independent of the others', so
+    their count does not say it: three tri-axial sensors give eighteen
+    that settle fifteen numbers, four give twenty-four that settle
+    eighteen, and five settle the twenty there are. On measured motion
+    the ones that settle nothing do not show as zeros, only as singular
+    values as small as the noise, so they are counted here on a layout
+    with none: the same sensors at places and turns drawn once."""
+    count = 1 + max(row for members in sensors.values() for row, _axis, _sign in members)
+    drawn = np.random.default_rng(0).standard_normal(6 * len(sensors))
+    conditions = _conditions(_lines(drawn, sensors, count), sensors)[0]
+    singular = np.linalg.svd(conditions, compute_uv=False)
+    return int(np.count_nonzero(singular > 1e-9 * singular[0])) >= len(_UPPER[0]) - 1
+
+
 def _linear_start(basis: np.ndarray, sensors: Mapping[int, list]) -> np.ndarray | None:
     """The lines [d, r x d] of every channel from the linear conditions,
-    or None when the sensors give too few to settle them.
+    or None when the sensors give too few to settle them (`_settles`).
 
     With lines = basis M, the conditions on a pair of rows of one sensor
     are linear in two symmetric matrices: G1 = M J1 M' (d_i . d_j, one for
@@ -709,15 +740,9 @@ def _linear_start(basis: np.ndarray, sensors: Mapping[int, list]) -> np.ndarray 
     leaves it of rank three, since d has three components. M follows from
     the two up to a rigid move, a scale and the mirror image.
     """
-    rows, ones = [], []
-    for members in sensors.values():
-        for i, (ri, _ai, _si) in enumerate(members):
-            for rj, _aj, _sj in members[i:]:
-                rows.append(_row_of(basis[ri], basis[rj]))
-                ones.append(1.0 if ri == rj else 0.0)
-    if len(rows) < len(_UPPER[0]):
+    conditions, target = _conditions(basis, sensors)
+    if len(conditions) < len(_UPPER[0]) or not _settles(sensors):
         return None
-    conditions, target = np.array(rows), np.array(ones)
     _u, singular, vt = np.linalg.svd(conditions)
     if singular[-2] < 1e-9 * singular[0]:
         return None
@@ -948,11 +973,10 @@ def _looked_into(basis: np.ndarray, groups: Mapping[int, list], poses: np.ndarra
                  for inner, inner_members in (
                      [((key, axis), [(row, axis, sign)]) for row, axis, sign in members]
                      if key == worst else [(key, members)])}
-        # Released, four sensors of three axes leave exactly as many linear conditions as
-        # unknowns, so the linear start is set by the noise and the refine from it can settle
-        # in a minimum near POOR_MISFIT that depends on the last digits of the data. The lines
-        # of a partial fit say nothing about the released channels: that minimum once called
-        # every axis of a sound sensor wrong. A random start is kept only when it fits: while
+        # The refine from a release's linear start can settle in a minimum near POOR_MISFIT.
+        # The lines of a partial fit say nothing about the released channels: such a minimum
+        # once called every axis of a sound sensor wrong. A random start is kept only when it
+        # fits: while
         # another sensor is still wrong, random starts find layouts that fit the rest better
         # than the linear start and point the next release at a sound sensor.
         fit = _started(basis, trial, None)
@@ -1049,7 +1073,9 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     The channels of one node are one sensor: its axes at right angles
     and its lines through one point. The fit starts from the linear
     conditions (`_linear_start`) where the sensors give enough of them,
-    about twenty, and is taken unless it leaves more than `POOR_MISFIT`
+    twenty that are independent (`_settles`: five tri-axial sensors, or
+    three and two of two axes), and is taken unless it leaves more than
+    `POOR_MISFIT`
     of the motion unexplained. A poor one is looked into for DOFs labeled
     wrong (`_looked_into`), and what is found is in the notes: a sensor
     whose axes are a left-handed set, and a channel that does not measure
@@ -1060,8 +1086,8 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     Without a linear start, or when a poor fit is not explained by its
     labels, the fit is started from random poses, `STARTS` times or
     `AFTER_LINEAR`, stopping at the first that leaves under
-    `GOOD_MISFIT`, and the best is taken; three tri-axial sensors alone
-    are placed this way. Every start is run, not only until some agree:
+    `GOOD_MISFIT`, and the best is taken; three or four tri-axial sensors
+    alone are placed this way. Every start is run, not only until some agree:
     a wrong layout that fits partly is found from more starts than the
     right one.
 

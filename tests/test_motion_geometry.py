@@ -664,10 +664,66 @@ def test_labels_that_leave_a_layout_that_fits_are_not_found(layout, history, cha
     assert _places_off(layout, found) < 2e-3
 
 
+def _sensors(three, two, one):
+    """Groups as `_sensors_of` gives them, for sensors of three, two and
+    one axis."""
+    out, row = {}, 0
+    for node, axes in enumerate([3] * three + [2] * two + [1] * one, start=1):
+        out[node] = [(row + axis, axis, 1.0) for axis in range(axes)]
+        row += axes
+    return out
+
+
+@pytest.mark.parametrize('three, two, one, settled', [
+    (3, 0, 0, False), (4, 0, 0, False), (5, 0, 0, True),      # 15, 18 and 20 of 18, 24 and 30
+    (3, 1, 0, False), (3, 1, 1, False), (3, 2, 0, True),      # 18, 19 and 20 of 21, 22 and 24
+    (4, 0, 1, False), (4, 0, 2, True), (4, 1, 0, True),
+    (2, 3, 0, True), (2, 2, 2, False), (0, 7, 0, True), (0, 6, 1, False),
+])
+def test_the_linear_start_counts_the_conditions_that_are_independent(three, two, one, settled):
+    """Sensors of three axes settle 6, 11, 15, 18 and 20 numbers for one to
+    five of them, one of two axes three more and one of one axis one more:
+    twenty are needed, and the count of conditions does not say whether
+    they are there."""
+    sensors = _sensors(three, two, one)
+    assert mg._settles(sensors) is settled
+    # on exact motion a start is given where they settle, and it is the layout
+    count = 3 * three + 2 * two + one
+    lines = mg._lines(np.random.default_rng(5).standard_normal(6 * len(sensors)), sensors, count)
+    basis = np.linalg.qr(lines)[0]
+    start = mg._linear_start(basis, sensors)
+    assert (start is not None) is settled
+    if settled:
+        poses = mg._poses_from(start, sensors)
+        assert np.linalg.norm(mg._left_over(basis, sensors, poses)) < 1e-6
+
+
+def test_sensors_short_of_independent_conditions_get_no_start_from_measured_motion():
+    """Three tri-axial sensors and one of two axes give twenty-one
+    conditions that settle eighteen numbers. On measured motion the three
+    that settle nothing are not zeros: they are singular values as small
+    as the noise, and a start taken from them is set by the last digits
+    of the data. There is none, and the fit from random starts is the
+    same from any basis of the motion."""
+    from dataclasses import replace
+
+    from scipy.stats import special_ortho_group
+
+    layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XY'), seed=2)
+    motion = mg.rigid_motion([layout.history()], averagings=[FRAMES])
+    sensors = mg._sensors_of(motion.channels)
+    singular = np.linalg.svd(mg._conditions(motion.basis, sensors)[0], compute_uv=False)
+    assert len(singular) == 21 and singular[-3] < 1e-3 * singular[0] < singular[-4]
+    assert mg._linear_start(motion.basis, sensors) is None
+    misfits = [mg.fit_poses(replace(motion, basis=motion.basis @ special_ortho_group.rvs(
+        mg.MOTIONS, random_state=seed))).misfit for seed in range(8)]
+    assert max(misfits) < mg.GOOD_MISFIT, misfits
+
+
 def test_too_few_sensors_to_look_into_a_poor_fit_say_only_that_it_is_poor():
-    """Three tri-axial sensors and one of two axes give just the conditions a
-    linear start needs. With one sensor released there are too few, so its
-    wrong label is not named: the fit is said to be poor."""
+    """Three tri-axial sensors and one of two axes have no linear start, so
+    a poor fit of them is not looked into and a wrong label is not named:
+    the fit is said to be poor."""
     layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XY'), seed=2)
     measured = layout.history()
     assert mg.recover([measured], averagings=[FRAMES]).misfit < 0.01
