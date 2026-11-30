@@ -1,6 +1,6 @@
 """Write the example projects hertzforge.com offers for download.
 
-Nine `.hforge` files, each built by this package alone: the free plate
+Ten `.hforge` files, each built by this package alone: the free plate
 of `hertzforge.demo` with its 30 lowest normal modes (six of them
 rigid), the Frame-Wing as `frame_wing.project`
 builds it (the frame, each wing alone and the frame with each wing,
@@ -23,6 +23,14 @@ the BARC with the random specification made from it
 specification on the MIMO Random engine (`rc-plate-random-test`), and a
 burst random modal test of the RC plate with an accelerometer at every
 drive (`rc-plate-modal-test`). No other program made any of their numbers.
+
+The simulated benchmark rig (`benchmark-frame`, 2026-11-30) is the Open
+Benchmark Set's structure `frame-12x6-realistic_s00` as
+`benchmark_frame.project` builds it from the set's own definition: beams,
+lumped masses and suspension, its 125 modes to 4000 Hz with the set's
+damping, and a channel table set up as the problem's test (six drives,
+twelve control channels, twelve held-out gauge channels, twelve component tip
+channels). It takes about a second.
 
     python scripts/make_examples.py OUT_DIR [--only NAME ...]
 
@@ -265,6 +273,11 @@ def rc_plate_modal_test() -> Any:
     return project
 
 
+def benchmark_frame() -> Any:
+    from hertzforge.demo import benchmark_frame
+    return benchmark_frame.project(solved=True)
+
+
 def plate_random_run() -> Any:
     import hertzforge as hz
 
@@ -292,6 +305,7 @@ EXAMPLES: dict[str, Callable[[], Any]] = {
     'barc-random-specification': barc_random_specification,
     'rc-plate-random-test': rc_plate_random_test,
     'rc-plate-modal-test': rc_plate_modal_test,
+    'benchmark-frame': benchmark_frame,
     'plate-random-run': plate_random_run,
     'plate-modal-run': plate_modal_run,
 }
