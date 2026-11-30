@@ -311,14 +311,33 @@ fn mimo_twr_a_reference_the_identification_cannot_see_holds_the_run_with_its_sha
         );
     }
     // A gate over the trusted part alone, but not over the two together, is
-    // refused.
-    let low = HoldAnswer {
-        channel: over[0].channel.clone(),
-        choice: HoldChoice::WidenTolerance {
-            gate_pct: 0.5 * (over[0].unreachable_pct + over[0].out_of_reach_pct()),
-        },
-    };
-    assert_eq!(e.resolve_hold(&[low]).unwrap_err().reason(), "hold_answer");
+    // refused, for that reason: every held control is answered, each other
+    // one with a gate that is taken, so nothing else can refuse the answers.
+    let low_gate = 0.5 * (over[0].unreachable_pct + over[0].out_of_reach_pct());
+    assert!(low_gate > over[0].unreachable_pct && low_gate < over[0].out_of_reach_pct());
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .enumerate()
+        .map(|(k, c)| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: if k == 0 {
+                    low_gate
+                } else {
+                    c.out_of_reach_pct() + 0.5
+                },
+            },
+        })
+        .collect();
+    let err = e.resolve_hold(&answers).unwrap_err();
+    assert_eq!(err.reason(), "hold_answer", "{err}");
+    let words = err.to_string();
+    assert!(
+        words.contains(&format!("is not over {}'s", over[0].channel))
+            && words.contains("out of reach"),
+        "{words}"
+    );
+    assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
     // A gate over the two together is taken.
     let answers: Vec<HoldAnswer> = over
         .iter()
