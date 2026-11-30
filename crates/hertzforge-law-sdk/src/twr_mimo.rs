@@ -133,10 +133,6 @@ fn shape_from_wit(s: wit::TwrShape) -> Shape {
     }
 }
 
-fn c64(c: &wit::Complex) -> C64 {
-    C64::new(c.re, c.im)
-}
-
 fn wit_c(c: &C64) -> wit::Complex {
     wit::Complex { re: c.re, im: c.im }
 }
@@ -386,8 +382,12 @@ pub const PEAK_SCALE: &str = "peak_scale";
 // ---------------------------------------------------------------------------
 // The interface's flat records to plain values and back
 
-fn flat(m: &wit::MatrixStack) -> Vec<C64> {
-    m.data.iter().map(c64).collect()
+/// A stack's data as plain complex values, in place: the interface's
+/// complex record and `C64` are both two `f64`, so the collect reuses the
+/// lifted list's allocation and a law never holds the model twice while it
+/// is converted.
+fn into_flat(m: wit::MatrixStack) -> Vec<C64> {
+    m.data.into_iter().map(|c| C64::new(c.re, c.im)).collect()
 }
 
 fn stack(lines: usize, rows: usize, cols: usize, data: &[C64]) -> wit::MatrixStack {
@@ -440,7 +440,8 @@ pub fn setup_from_wit(s: wit::MimoTwrSetup) -> Result<Setup, String> {
         lines,
         controls: n,
         drives: m,
-        response: flat(&s.model.response),
+        // Moved, not copied: the lifted stack's memory becomes the model's.
+        response: into_flat(s.model.response),
         trusted: s.model.trusted,
     };
     Ok(Setup {
@@ -455,7 +456,7 @@ pub fn setup_from_wit(s: wit::MimoTwrSetup) -> Result<Setup, String> {
         band_hz: (s.band_lo_hz, s.band_hi_hz),
         drive_ceiling_v: s.drive_ceiling_v,
         model,
-        limit_response: flat(&s.model.limit_response),
+        limit_response: into_flat(s.model.limit_response),
         coherence: s.model.coherence,
         limit_coherence: s.model.limit_coherence,
         condition: s.model.condition,

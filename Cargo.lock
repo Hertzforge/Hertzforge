@@ -1523,8 +1523,14 @@ dependencies = [
 name = "hertzforge-mimo-twr-laws"
 version = "0.1.30"
 dependencies = [
+ "hertzforge-law-host",
+ "hertzforge-law-sdk",
  "hertzforge-mimo-twr",
+ "hertzforge-mimo-twr-law-math",
  "hertzforge-random-laws",
+ "hertzforge-sdm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

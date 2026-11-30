@@ -119,7 +119,7 @@ impl TwrMimoLaw for Paired {
                  j; `spread` pairs drive j with control j x controls / drives, spreading the \
                  drives over the controls of a tall setup. The same on a square setup.",
                 &["in_order", "spread"],
-                "in_order",
+                "spread",
             )
             .number(
                 "start_scale_db",

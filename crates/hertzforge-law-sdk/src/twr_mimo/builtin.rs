@@ -11,7 +11,8 @@
 //! [`GradientParams::default`] and [`PairedParams::with_pairing`]. Two knobs
 //! have no default in the law math and are set here: the condition limit
 //! used when truncation is chosen (1000) and the pairing of `paired`
-//! (`in_order`).
+//! (`spread`, the pairing the law math's own parity vectors use; on a square
+//! setup it is drive j with control j).
 
 use super::{
     math, Context, GrowthLimits, Inputs, ManifestBuilder, MimoTwrManifest, Model, Outputs,
@@ -285,7 +286,7 @@ pub const PAIRED: LawDecl = LawDecl {
                    drives over the controls of a tall setup. The same on a square setup.",
             knob: Knob::Choice {
                 options: &PAIRINGS,
-                default: "in_order",
+                default: "spread",
             },
         },
         START_SCALE,

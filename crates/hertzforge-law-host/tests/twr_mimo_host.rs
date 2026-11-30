@@ -224,8 +224,11 @@ fn mimo_twr_a_law_file_runs_its_seed_and_iterate() {
     let law = host().load_twr_mimo(&law_bytes(MISBEHAVE)).unwrap();
     let s = setup(2, 2, 64, None);
     let mut i = law.instantiate(&s, &mode("ok"), BUDGET).unwrap();
+    let built = i.memory_bytes();
+    assert!(built > 0 && built <= HostConfig::default().memory_limit_bytes);
     let seed = i.seed(&seed_inputs(&s, 0), BUDGET).unwrap();
     assert_eq!(seed.drive, vec![0.2; 2 * 64]);
+    assert!(i.memory_bytes() >= built, "a memory only grows");
     let next = i.iterate(&play_inputs(&s, 0), BUDGET).unwrap();
     assert_eq!(next.drive, vec![0.2; 2 * 64]);
     assert_eq!(next.values[0].key, "calls");

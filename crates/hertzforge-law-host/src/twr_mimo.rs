@@ -730,6 +730,13 @@ impl TwrMimoLawInstance {
         self.sandbox.output()
     }
 
+    /// The linear memory the law holds, bytes: the most it has held since
+    /// it was instantiated, since a memory only grows. The cap is the host's
+    /// `memory_limit_bytes`.
+    pub fn memory_bytes(&self) -> usize {
+        self.sandbox.memory_bytes()
+    }
+
     /// The first drive (one call per segment when the record is split).
     pub fn seed(
         &mut self,
