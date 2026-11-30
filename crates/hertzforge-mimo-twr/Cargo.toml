@@ -9,8 +9,10 @@ publish = false
 # drives, one whole record at a time, the loop closed between plays. This
 # crate holds the contracts the run engine and the laws are written against:
 # the size limits, what a law is built with and sees on each call, the law
-# traits, their validation, the stored reference set, and the run engine's
-# public surface. It names no backend.
+# traits, their validation, the stored reference set, and the run engine:
+# identification, the prediction and its hold, the plays under the watch,
+# the law's guards and the ladder. It names no backend: the station comes in
+# as a `Backend` the caller built.
 [dependencies]
 # The complex values and matrix stacks the model travels in, and the
 # control-to-drive shape.
@@ -21,5 +23,25 @@ hertzforge-shock-common = { path = "../hertzforge-shock-common" }
 # The segment split of a record too long for one law-file call: its law
 # math's plan is the one source of the split.
 hertzforge-mimo-twr-law-math = { path = "../hertzforge-mimo-twr-law-math" }
+# The station seam the run opens (`Backend`, the input overload fraction),
+# the channel table it is armed with, and the station class of the arm gate.
+hertzforge-hal = { path = "../hertzforge-hal" }
+hertzforge-channel-table = { path = "../hertzforge-channel-table" }
+hertzforge-module-abi = { path = "../hertzforge-module-abi" }
+# The pulse firer: each play is one whole record fired on the pulse rails
+# under the watch (`fire_rows_watched`).
+hertzforge-shock-host = { path = "../hertzforge-shock-host" }
+# The spectral estimator identification reuses (`SdmEstimator`) and the lag
+# search's correlation (`lag_scores`).
+hertzforge-mimo-random = { path = "../hertzforge-mimo-random" }
+# The reference's high-pass and the kinematics' integrals.
+hertzforge-dsp = { path = "../hertzforge-dsp" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+[dev-dependencies]
+# The simulator's waveform replication structures, by name.
+hertzforge-hal-sim = { path = "../hertzforge-hal-sim" }
+# The built-in laws and the law files the integration tests run.
+hertzforge-mimo-twr-laws = { path = "../hertzforge-mimo-twr-laws" }
+hertzforge-law-host = { path = "../hertzforge-law-host" }

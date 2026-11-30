@@ -2,19 +2,16 @@
 //! states, the prediction and its hold, the report of each play with its
 //! verdict and readings, and the trips, each naming the channel at fault.
 //!
-//! The run functions are not built in this version: each answers
-//! [`EngineError::NotBuilt`] with the function's name. The types are what the
-//! service and the shell are written against; `schema/PROTOCOL.md` ("MIMO
-//! TWR") gives their wire names.
+//! The engine itself is [`crate::run::MimoTwrEngine`]. The types are what
+//! the service and the shell are written against; `schema/PROTOCOL.md`
+//! ("MIMO TWR") gives their wire names.
 
-use crate::law::{LawError, MimoTwrLawFactory};
-use crate::limits::DEFAULT_GATE_PCT;
+use crate::law::LawError;
+use crate::limits::{DEFAULT_GATE_PCT, DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE};
 use crate::play::{ControlVerdict, PlayKind, PlayVerdict};
-use crate::reference::ReferenceSet;
 use crate::setup::{LimitBound, SetupError};
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::sync::Arc;
 
 /// What a channel of the station's table does in the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +91,65 @@ pub struct Conditioning {
     pub lead_out_s: f64,
 }
 
+/// How identification's level is chosen. The default is
+/// [`crate::limits::DEFAULT_LEVEL_RULE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LevelRule {
+    /// The design's rule: every drive at one level, the level at which the
+    /// first control to get there sits [`IdentificationSettings::level_db`]
+    /// under its reference's rms (by the probe, which is linear in level).
+    UnderReference,
+    /// The drive the first rung would use: each drive at the rms of the
+    /// first drive the prediction gives from the probe's model, scaled to
+    /// the first rung.
+    FirstRungDrive,
+}
+
+impl LevelRule {
+    /// The stable wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LevelRule::UnderReference => "under_reference",
+            LevelRule::FirstRungDrive => "first_rung_drive",
+        }
+    }
+}
+
+fn default_level_rule() -> LevelRule {
+    DEFAULT_LEVEL_RULE
+}
+
+/// How a rung of the ladder is left. The default is
+/// [`crate::limits::DEFAULT_RUNG_RULE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RungRule {
+    /// The design's rule: on a pass only (every control inside its gate);
+    /// a rung that spends its plays without one ends the run
+    /// `not_converged`.
+    OnPass,
+    /// On a pass, or once the worst control's error has stopped falling
+    /// ([`crate::limits::SETTLED_IMPROVEMENT_FRACTION`]) or the rung's plays
+    /// are spent, with no guard on the last play: the lower rungs are an
+    /// approach and only full level is judged.
+    WhenSettled,
+}
+
+impl RungRule {
+    /// The stable wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RungRule::OnPass => "on_pass",
+            RungRule::WhenSettled => "when_settled",
+        }
+    }
+}
+
+fn default_rung_rule() -> RungRule {
+    DEFAULT_RUNG_RULE
+}
+
 /// The identification before the run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IdentificationSettings {
@@ -103,11 +159,14 @@ pub struct IdentificationSettings {
     pub grid_points: Option<usize>,
     /// The multiple coherence under which a control's line is not trusted.
     pub coherence_floor: f64,
-    /// The level the steps rise to: a control's rms this far under its
-    /// reference's rms, dB.
+    /// Under [`LevelRule::UnderReference`], a control's rms this far under
+    /// its reference's rms, dB.
     pub level_db: f64,
-    /// The highest drive the steps may reach, volts rms.
+    /// The highest drive identification may use, volts rms.
     pub max_drive_vrms: f64,
+    /// How the level is chosen.
+    #[serde(default = "default_level_rule")]
+    pub level_rule: LevelRule,
 }
 
 /// The prediction before the first play.
@@ -157,6 +216,9 @@ pub struct LadderSettings {
     /// Whether a repeat that misses the gate ends the run (off raises the
     /// alarm and goes on under the abort bands).
     pub end_on_repeat_miss: bool,
+    /// How a rung is left.
+    #[serde(default = "default_rung_rule")]
+    pub rung_rule: RungRule,
 }
 
 /// The law a run uses: a built-in's id or a law file's catalog id, with its
@@ -224,6 +286,10 @@ pub struct MimoTwrConfig {
     pub law: LawChoice,
     pub tolerances: Tolerances,
     pub limits: DriveLimits,
+    /// The band the law corrects in and the verdict's spectral error reads,
+    /// Hz. `None`: from the conditioning's high-pass (or 0) to `fs / 2.56`.
+    #[serde(default)]
+    pub band_hz: Option<[f64; 2]>,
 }
 
 /// The run's state.
@@ -308,6 +374,15 @@ pub struct ControlPrediction {
     /// `None` where the units do not allow it.
     pub peak_velocity: Option<f64>,
     pub displacement_pkpk: Option<f64>,
+    /// Why the number reads as it does where it needs saying: over 100 when
+    /// lines the model does not trust count as unreachable.
+    pub note: Option<String>,
+    /// The velocity or displacement asked for is over the limit entered:
+    /// the run holds and no hold choice clears it.
+    pub kinematics_over: bool,
+    /// How the control is judged once a hold is answered: `None` until one
+    /// is.
+    pub choice: Option<HoldChoice>,
 }
 
 /// The prediction for one drive.
@@ -319,6 +394,9 @@ pub struct DrivePrediction {
     pub rms_v: f64,
     /// Its ceiling, volts peak.
     pub ceiling_v: f64,
+    /// The predicted peak is over the ceiling (the first drive is then
+    /// refused at the seed's guard).
+    pub over_ceiling: bool,
 }
 
 /// The prediction before the first play, shown and recorded.
@@ -331,6 +409,8 @@ pub struct Prediction {
     pub condition: Vec<f64>,
     /// Some control holds the run.
     pub held: bool,
+    /// The share of the band's lines with every control trusted, percent.
+    pub trusted_pct: f64,
 }
 
 /// One channel's readings on a play, against its reference.
@@ -383,6 +463,42 @@ pub struct PlayReport {
     pub law_fault: Option<String>,
     /// What ended the play early, if anything did.
     pub trip: Option<Trip>,
+    /// The alarms the play raised (an envelope alarm, an input near its
+    /// range), each with its channel, frame and value: shown, never ending
+    /// the play.
+    pub alarms: Vec<Trip>,
+    /// The law call after this play: its diagnostics.
+    pub law_call: Option<LawCallReport>,
+    /// The pipeline lag the play was aligned by, frames.
+    pub lag_frames: usize,
+}
+
+/// One law call's diagnostics, for the run record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LawCallReport {
+    /// `seed` or `iterate`.
+    pub call: String,
+    /// Seconds it took on the law clock, and its budget.
+    pub took_s: f64,
+    pub budget_s: f64,
+    /// Whether the answer was used; the miss's reason when it was not.
+    pub used: bool,
+    pub miss: Option<String>,
+    /// The segment that missed, when the call was split.
+    pub miss_segment: Option<usize>,
+    /// The values the law reported, each segment's in order.
+    pub values: Vec<crate::law::LawValue>,
+    /// The model report, when the law gave one (the first segment's).
+    pub model_report: Option<Vec<crate::play::ModelChange>>,
+    /// The law's own fault flag (shown, never relied on).
+    pub law_flagged: bool,
+    /// Which of the controller's limits changed the answer: `line_rise`,
+    /// `peak_rise`.
+    pub limited_by: Vec<String>,
+    /// The candidate's peak rise and largest line rise against the drive in
+    /// force, dB.
+    pub peak_rise_db: Option<f64>,
+    pub line_rise_db: Option<f64>,
 }
 
 /// What tripped.
@@ -462,6 +578,14 @@ pub enum Outcome {
 pub enum EngineError {
     /// The function is not built in this version.
     NotBuilt(&'static str),
+    /// The configuration, the reference or the channel table was refused.
+    Config(String),
+    /// The call does not fit the run's state.
+    WrongState(RunState, Phase),
+    /// The station refused or failed.
+    Station(String),
+    /// A hold answer was refused.
+    Hold(String),
     /// The law's setup was refused.
     Setup(SetupError),
     /// The law does not accept the run.
@@ -473,6 +597,10 @@ impl EngineError {
     pub fn reason(&self) -> &'static str {
         match self {
             EngineError::NotBuilt(_) => "not_built",
+            EngineError::Config(_) => "config_invalid",
+            EngineError::WrongState(..) => "wrong_state",
+            EngineError::Station(_) => "station",
+            EngineError::Hold(_) => "hold_answer",
             EngineError::Setup(e) => e.rule.as_str(),
             EngineError::Law(e) => e.rule.as_str(),
         }
@@ -486,6 +614,10 @@ impl fmt::Display for EngineError {
                 f,
                 "the MIMO TWR engine's {what} is not built in this version of the controller"
             ),
+            EngineError::Config(m) => write!(f, "the run's setup was refused: {m}"),
+            EngineError::WrongState(s, p) => write!(f, "not possible in state {s:?}, {p:?}"),
+            EngineError::Station(m) => write!(f, "the station: {m}"),
+            EngineError::Hold(m) => write!(f, "the hold answer was refused: {m}"),
             EngineError::Setup(e) => write!(f, "the setup was refused: {e}"),
             EngineError::Law(e) => write!(f, "the law does not accept the run: {e}"),
         }
@@ -503,47 +635,5 @@ impl From<SetupError> for EngineError {
 impl From<LawError> for EngineError {
     fn from(e: LawError) -> Self {
         EngineError::Law(e)
-    }
-}
-
-/// A MIMO TWR run.
-pub struct MimoTwrEngine {
-    _private: (),
-}
-
-impl MimoTwrEngine {
-    /// A run of `config` over the stored `reference` under the law `law`
-    /// builds.
-    pub fn new(
-        _config: MimoTwrConfig,
-        _reference: Arc<ReferenceSet>,
-        _law: Arc<dyn MimoTwrLawFactory>,
-    ) -> Result<Self, EngineError> {
-        Err(EngineError::NotBuilt("run"))
-    }
-
-    /// The run's state and phase.
-    pub fn state(&self) -> (RunState, Phase) {
-        (RunState::Unconfigured, Phase::Idle)
-    }
-
-    /// Identify the structure on the grid, then form the prediction.
-    pub fn identify(&mut self) -> Result<&Prediction, EngineError> {
-        Err(EngineError::NotBuilt("identification"))
-    }
-
-    /// Answer a prediction hold: one answer per held control.
-    pub fn resolve_hold(&mut self, _answers: &[HoldAnswer]) -> Result<&Prediction, EngineError> {
-        Err(EngineError::NotBuilt("prediction hold"))
-    }
-
-    /// Play the next play and judge it.
-    pub fn play(&mut self) -> Result<&PlayReport, EngineError> {
-        Err(EngineError::NotBuilt("play"))
-    }
-
-    /// The reports of every play so far.
-    pub fn reports(&self) -> &[PlayReport] {
-        &[]
     }
 }

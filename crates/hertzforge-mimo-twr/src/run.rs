@@ -1,0 +1,2055 @@
+//! The run engine: identify, predict, hold if a control cannot be reached,
+//! play each rung of the ladder under the watch, call the law between plays,
+//! guard every play and every law call, judge, repeat, and report.
+//!
+//! The engine is driven by its caller one step at a time: [`MimoTwrEngine::arm`],
+//! [`MimoTwrEngine::identify`], [`MimoTwrEngine::resolve_hold`] when held,
+//! then [`MimoTwrEngine::play`] until the run ends (or
+//! [`MimoTwrEngine::run_to_end`]). A play in progress is aborted through the
+//! flag of [`MimoTwrEngine::handles`]; between plays [`MimoTwrEngine::stop`]
+//! and [`MimoTwrEngine::abort`] end the run. At every end the station is
+//! stopped and released before the run says it is finished (D20), and a
+//! dropped engine takes every drive to zero at once.
+
+use crate::condition::{condition, kinematics, Conditioned};
+use crate::engine::*;
+use crate::ident::{
+    aligned, band_lines, excitation, grid_points, measure_lag, model_of, rms_about_mean, Identified,
+};
+use crate::judge::{
+    condition_max, drive_readings, play_verdict, projection, readings, readings_of, Judged,
+};
+use crate::law::{check_law_accepts, LawKind, MimoTwrLaw, MimoTwrLawFactory};
+use crate::limits::*;
+use crate::play::{LawFault, OutputRule, PlayInputs, PlayKind, PlayOutputs, PlayVerdict};
+use crate::record::*;
+use crate::reference::ReferenceSet;
+use crate::setup::{LimitBound, Model, Setup, Tolerance};
+use crate::shot::{FirerShot, ShotPath, StationFacts};
+use crate::watch::{BlockJudge, WatchPlan, WatchedControl, WatchedInput, WatchedLimit};
+use hertzforge_channel_table::{ChannelRole as TableRole, ChannelTable};
+use hertzforge_hal::Backend;
+use hertzforge_mimo_random::estimate::lag_scores;
+use hertzforge_mimo_twr_law_math::clamp::{clamp_line, clamp_peak};
+use hertzforge_mimo_twr_law_math::matrix::MatrixParams;
+use hertzforge_mimo_twr_law_math::spectrum::{channels_irfft, channels_rfft, peak};
+use hertzforge_module_abi::StationClass;
+use hertzforge_sdm::law::MimoShape;
+use hertzforge_sdm::C64;
+use hertzforge_shock_common::law_guard::{LawClock, MissCounter, MonotonicClock};
+use hertzforge_shock_host::service::firer::{
+    InputBlock, InputWatch, WatchEnd, WatchVerdict, DEFAULT_WATCH_BUDGET,
+};
+use hertzforge_shock_host::BackendPulseFirer;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A whole-record law call: the laws crate's `call_whole` (it splits the
+/// call into segments when the setup has them, checks each answer by name
+/// and joins the drive), passed in by the caller because the laws crate is
+/// built on this one. The joined drive and each segment's answer, or the
+/// segment that missed and why.
+pub type WholeCall = fn(
+    &mut dyn MimoTwrLaw,
+    &Setup,
+    &[String],
+    &PlayInputs<'_>,
+) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)>;
+
+/// The flags a caller raises from another thread.
+#[derive(Debug, Clone)]
+pub struct RunHandles {
+    /// Abort: the play in progress is stopped by its watch at the next block
+    /// and every drive taken to zero at once; the run ends.
+    pub abort: Arc<AtomicBool>,
+    /// Stop: the play in progress plays to its end (the record ends at
+    /// rest), then the station is parked and the run ends.
+    pub stop: Arc<AtomicBool>,
+}
+
+/// What the run publishes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RunEvent {
+    /// The run is finished: published after the station is released.
+    Finished(Outcome),
+}
+
+/// Where the run's events go.
+pub type Publisher = Box<dyn FnMut(&RunEvent) + Send>;
+
+/// What identification will take, known before it starts.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct IdentificationPlan {
+    pub grid_points: usize,
+    pub probe_frames: usize,
+    pub frames: usize,
+    pub blocks: usize,
+    pub quiet_frames: usize,
+    /// The station's time for both records and their quiet frames, seconds.
+    pub seconds: f64,
+}
+
+#[derive(Debug, Clone)]
+struct Chan {
+    id: String,
+    slot: usize,
+    range: f64,
+    units: String,
+}
+
+struct WatchLog {
+    trip: Option<Trip>,
+    alarms: Vec<Trip>,
+}
+
+/// A MIMO TWR run.
+pub struct MimoTwrEngine {
+    config: MimoTwrConfig,
+    reference: Arc<ReferenceSet>,
+    factory: Arc<dyn MimoTwrLawFactory>,
+    whole: WholeCall,
+    clock: Arc<dyn LawClock>,
+    publisher: Option<Publisher>,
+    state: RunState,
+    phase: Phase,
+    band: (f64, f64),
+    rec: Conditioned,
+    ref_full: Vec<f64>,
+    monitor_ref: Vec<Option<Vec<f64>>>,
+    units: Vec<String>,
+    gates: Vec<f64>,
+    weights: Vec<f64>,
+    ceilings: Vec<f64>,
+    control_ids: Vec<String>,
+    monitor_ids: Vec<String>,
+    limit_ids: Vec<String>,
+    limit_bounds: Vec<LimitBound>,
+    drive_ids: Vec<String>,
+    controls: Vec<Chan>,
+    monitors: Vec<Chan>,
+    limits: Vec<Chan>,
+    inputs: Vec<Chan>,
+    shot: Option<Box<dyn ShotPath>>,
+    station: Option<StationFacts>,
+    quiet: usize,
+    lag: usize,
+    lag_source: LagSource,
+    ident: Option<IdentificationRecord>,
+    model: Option<Model>,
+    proj: Option<hertzforge_sdm::MatrixStack>,
+    prediction: Option<Prediction>,
+    reachable: Option<Vec<f64>>,
+    hold_answers: Vec<HoldAnswer>,
+    setup: Option<Setup>,
+    law: Option<Box<dyn MimoTwrLaw + Send>>,
+    law_record: Option<LawRecord>,
+    declared: Vec<String>,
+    drive: Option<Vec<f64>>,
+    response: Vec<f64>,
+    limit_response: Vec<f64>,
+    verdict: Option<PlayVerdict>,
+    limited: bool,
+    misses: MissCounter,
+    rung: usize,
+    plays_at_rung: u32,
+    errors_at_rung: Vec<f64>,
+    repeats_done: u32,
+    repeat_s: f64,
+    reports: Vec<PlayReport>,
+    rung_drives: Vec<RungDrive>,
+    trips: Vec<Trip>,
+    end: Option<RunEnd>,
+    handles: RunHandles,
+    /// The seed's call, reported with the first play.
+    pending_call: Option<LawCallReport>,
+}
+
+fn cfg_err(m: impl Into<String>) -> EngineError {
+    EngineError::Config(m.into())
+}
+
+fn db(x: f64) -> f64 {
+    10f64.powf(x / 20.0)
+}
+
+impl MimoTwrEngine {
+    /// A run of `config` over the stored `reference`, under the law `law`
+    /// builds, its whole-record calls made by `whole`. The configuration and
+    /// the reference are checked as typed values and the reference
+    /// conditioned; nothing is opened.
+    pub fn new(
+        config: MimoTwrConfig,
+        reference: Arc<ReferenceSet>,
+        law: Arc<dyn MimoTwrLawFactory>,
+        whole: WholeCall,
+    ) -> Result<Self, EngineError> {
+        reference
+            .validate()
+            .map_err(|e| cfg_err(format!("the reference: {}", e.message)))?;
+        if reference.sha256 != config.reference.sha256 {
+            return Err(cfg_err("the reference is not the one the setup names"));
+        }
+        let fs = config.fs_hz;
+        if !(fs.is_finite() && fs > 0.0) || (reference.fs_hz - fs).abs() > 1e-9 * fs {
+            return Err(cfg_err(format!(
+                "the rate is {fs} Hz and the reference's {} Hz; they must be one stated rate",
+                reference.fs_hz
+            )));
+        }
+        let of = |role| {
+            config
+                .channels
+                .iter()
+                .filter(move |c| c.role == role)
+                .collect::<Vec<_>>()
+        };
+        let (cs, ms, ls, ds) = (
+            of(ChannelRole::Control),
+            of(ChannelRole::Monitor),
+            of(ChannelRole::Limit),
+            of(ChannelRole::Drive),
+        );
+        if cs.is_empty() || cs.len() > MAX_CONTROLS {
+            return Err(cfg_err(format!(
+                "{} controls; 1 to {MAX_CONTROLS}",
+                cs.len()
+            )));
+        }
+        if ds.is_empty() || ds.len() > MAX_DRIVES {
+            return Err(cfg_err(format!("{} drives; 1 to {MAX_DRIVES}", ds.len())));
+        }
+        if ls.len() > MAX_LIMITS {
+            return Err(cfg_err(format!(
+                "{} limit channels; at most {MAX_LIMITS}",
+                ls.len()
+            )));
+        }
+        let mut ids: Vec<&str> = config.channels.iter().map(|c| c.channel.as_str()).collect();
+        ids.sort_unstable();
+        if ids.windows(2).any(|w| w[0] == w[1]) {
+            return Err(cfg_err("a channel is used twice"));
+        }
+        let column_of = |id: &str| {
+            config
+                .reference
+                .columns
+                .iter()
+                .find(|a| a.channel.as_deref() == Some(id))
+                .map(|a| a.column.clone())
+        };
+        let mut cols: Vec<&[f64]> = Vec::new();
+        let mut units = Vec::new();
+        for c in &cs {
+            let name = column_of(&c.channel)
+                .ok_or_else(|| cfg_err(format!("control {} has no reference column", c.channel)))?;
+            let col = reference
+                .column(&name)
+                .ok_or_else(|| cfg_err(format!("column {name} is not in the reference")))?;
+            cols.push(&col.samples);
+            units.push(col.units.clone());
+        }
+        let mut monitor_cols = Vec::new();
+        for m in &ms {
+            if let Some(name) = column_of(&m.channel) {
+                let col = reference
+                    .column(&name)
+                    .ok_or_else(|| cfg_err(format!("column {name} is not in the reference")))?;
+                monitor_cols.push(Some(cols.len()));
+                cols.push(&col.samples);
+            } else {
+                monitor_cols.push(None);
+            }
+        }
+        let rec = condition(&cols, fs, &config.conditioning).map_err(cfg_err)?;
+        if rec.record_len > MAX_RECORD_LEN {
+            return Err(cfg_err(format!(
+                "the record is {} frames; at most {MAX_RECORD_LEN}",
+                rec.record_len
+            )));
+        }
+        let n = rec.record_len;
+        let nc = cs.len();
+        let ref_full = rec.samples[..nc * n].to_vec();
+        let monitor_ref = monitor_cols
+            .iter()
+            .map(|k| k.map(|k| rec.samples[k * n..(k + 1) * n].to_vec()))
+            .collect();
+        let t = &config.tolerances;
+        let gates: Vec<f64> = cs
+            .iter()
+            .map(|c| c.gate_pct.unwrap_or(t.gate_pct))
+            .collect();
+        let weights: Vec<f64> = cs.iter().map(|c| c.weight.unwrap_or(1.0)).collect();
+        let ceilings: Vec<f64> = ds
+            .iter()
+            .map(|d| d.ceiling_vpk.unwrap_or(MAX_DRIVE_VPK))
+            .collect();
+        if ceilings
+            .iter()
+            .any(|v| !(v.is_finite() && *v > 0.0 && *v <= MAX_DRIVE_VPK))
+        {
+            return Err(cfg_err(format!(
+                "a drive ceiling is not above 0 and at most {MAX_DRIVE_VPK} V"
+            )));
+        }
+        if !(t.envelope_alarm_frac > 0.0 && t.envelope_alarm_frac <= t.envelope_abort_frac)
+            || gates.iter().any(|g| !(g.is_finite() && *g > 0.0))
+        {
+            return Err(cfg_err(
+                "a gate or an envelope band is not above 0, or the alarm is over the abort",
+            ));
+        }
+        let limit_bounds: Vec<LimitBound> = ls
+            .iter()
+            .map(|l| {
+                l.limit
+                    .ok_or_else(|| cfg_err(format!("limit channel {} has no bounds", l.channel)))
+            })
+            .collect::<Result<_, _>>()?;
+        let lad = &config.ladder;
+        if lad.max_plays_per_rung == 0 || lad.max_plays_per_rung > MAX_PLAYS_PER_RUNG {
+            return Err(cfg_err(format!("plays per rung 1 to {MAX_PLAYS_PER_RUNG}")));
+        }
+        let r = &lad.rungs_db;
+        if r.is_empty()
+            || r.iter().any(|x| !(x.is_finite() && *x <= 0.0))
+            || r.windows(2).any(|w| w[1] <= w[0])
+            || *r.last().unwrap_or(&1.0) != 0.0
+        {
+            return Err(cfg_err("the ladder is not ascending to 0 dB"));
+        }
+        let id = &config.identification;
+        if !(id.max_drive_vrms.is_finite() && id.max_drive_vrms > 0.0)
+            || !(0.0..1.0).contains(&id.coherence_floor)
+            || !id.level_db.is_finite()
+        {
+            return Err(cfg_err(
+                "the identification's drive, coherence floor or level is not valid",
+            ));
+        }
+        grid_points(id.grid_points, fs).map_err(cfg_err)?;
+        let band = match config.band_hz {
+            Some([lo, hi]) if lo >= 0.0 && lo < hi && hi <= fs / 2.0 => (lo, hi),
+            Some([lo, hi]) => {
+                return Err(cfg_err(format!(
+                    "the band {lo} to {hi} Hz is not inside the rate's"
+                )))
+            }
+            None => (config.conditioning.highpass_hz.unwrap_or(0.0), fs / 2.56),
+        };
+        let misses = MissCounter::new(config.limits.law_misses.max(1));
+        Ok(MimoTwrEngine {
+            control_ids: cs.iter().map(|c| c.channel.clone()).collect(),
+            monitor_ids: ms.iter().map(|c| c.channel.clone()).collect(),
+            limit_ids: ls.iter().map(|c| c.channel.clone()).collect(),
+            drive_ids: ds.iter().map(|c| c.channel.clone()).collect(),
+            config,
+            reference,
+            factory: law,
+            whole,
+            clock: Arc::new(MonotonicClock::new()),
+            publisher: None,
+            state: RunState::Configured,
+            phase: Phase::Idle,
+            band,
+            rec,
+            ref_full,
+            monitor_ref,
+            units,
+            gates,
+            weights,
+            ceilings,
+            limit_bounds,
+            controls: Vec::new(),
+            monitors: Vec::new(),
+            limits: Vec::new(),
+            inputs: Vec::new(),
+            shot: None,
+            station: None,
+            quiet: 0,
+            lag: 0,
+            lag_source: LagSource::Derived,
+            ident: None,
+            model: None,
+            proj: None,
+            prediction: None,
+            reachable: None,
+            hold_answers: Vec::new(),
+            setup: None,
+            law: None,
+            law_record: None,
+            declared: Vec::new(),
+            drive: None,
+            response: Vec::new(),
+            limit_response: Vec::new(),
+            verdict: None,
+            limited: false,
+            misses,
+            rung: 0,
+            plays_at_rung: 0,
+            errors_at_rung: Vec::new(),
+            repeats_done: 0,
+            repeat_s: 0.0,
+            reports: Vec::new(),
+            rung_drives: Vec::new(),
+            trips: Vec::new(),
+            end: None,
+            handles: RunHandles {
+                abort: Arc::new(AtomicBool::new(false)),
+                stop: Arc::new(AtomicBool::new(false)),
+            },
+            pending_call: None,
+        })
+    }
+
+    /// Time law calls on `clock` instead of the monotonic clock.
+    pub fn with_clock(mut self, clock: Arc<dyn LawClock>) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    /// Publish the run's events to `f` (the end, after the station is
+    /// released).
+    pub fn with_publisher(mut self, f: Publisher) -> Self {
+        self.publisher = Some(f);
+        self
+    }
+
+    /// The run's state and phase.
+    pub fn state(&self) -> (RunState, Phase) {
+        (self.state, self.phase)
+    }
+
+    /// The flags another thread raises to abort or stop.
+    pub fn handles(&self) -> RunHandles {
+        self.handles.clone()
+    }
+
+    /// The reports of every play so far.
+    pub fn reports(&self) -> &[PlayReport] {
+        &self.reports
+    }
+
+    /// How the run ended, once it has.
+    pub fn end(&self) -> Option<&RunEnd> {
+        self.end.as_ref()
+    }
+
+    /// The prediction, once identification has run.
+    pub fn prediction(&self) -> Option<&Prediction> {
+        self.prediction.as_ref()
+    }
+
+    /// The setup the law was built with, once it was.
+    pub fn setup(&self) -> Option<&Setup> {
+        self.setup.as_ref()
+    }
+
+    /// The reference at full level, `controls * record_len`, as played.
+    pub fn reference_full(&self) -> &[f64] {
+        &self.ref_full
+    }
+
+    /// Record the law check's result with the law (the caller's, from the
+    /// laws crate's check).
+    pub fn set_law_check(&mut self, check: serde_json::Value) {
+        if let Some(l) = self.law_record.as_mut() {
+            l.check = Some(check);
+        }
+    }
+
+    /// Everything the run record needs, as it stands.
+    pub fn record(&self) -> RunRecord {
+        RunRecord {
+            config: self.config.clone(),
+            reference_sha256: self.reference.sha256.clone(),
+            record_len: self.rec.record_len,
+            section_start: self.rec.section_start,
+            section_len: self.rec.section_len,
+            fs_hz: self.config.fs_hz,
+            band_hz: [self.band.0, self.band.1],
+            station: self.station,
+            quiet_frames: self.quiet,
+            lag_frames: self.lag,
+            lag_source: self.lag_source,
+            identification: self.ident.clone(),
+            prediction: self.prediction.clone(),
+            hold_answers: self.hold_answers.clone(),
+            plays: self.reports.clone(),
+            rung_drives: self.rung_drives.clone(),
+            last_drive: self.drive.clone(),
+            trips: self.trips.clone(),
+            end: self.end.clone(),
+            law: self.law_record.clone(),
+        }
+    }
+
+    fn wrong_state(&self) -> EngineError {
+        EngineError::WrongState(self.state, self.phase)
+    }
+
+    /// Check `table` against the run's channels (a run's channel id is the
+    /// table row's index, in decimal) and find each one's input slot and
+    /// range. Drives must be the table's enabled drive rows, in order.
+    fn check_table(&mut self, table: &ChannelTable) -> Result<(), EngineError> {
+        let enabled: Vec<_> = table.channels.iter().filter(|c| c.enabled).collect();
+        let inputs: Vec<_> = enabled
+            .iter()
+            .filter(|c| c.role != TableRole::Drive)
+            .collect();
+        let drive_rows: Vec<String> = enabled
+            .iter()
+            .filter(|c| c.role == TableRole::Drive)
+            .map(|c| c.index.to_string())
+            .collect();
+        if drive_rows != self.drive_ids {
+            return Err(cfg_err(format!(
+                "the table's drive rows {drive_rows:?} are not the run's drives {:?} in order",
+                self.drive_ids
+            )));
+        }
+        let find = |id: &str, roles: &[TableRole]| -> Result<Chan, EngineError> {
+            let slot = inputs
+                .iter()
+                .position(|c| c.index.to_string() == id)
+                .ok_or_else(|| {
+                    cfg_err(format!("channel {id} is not an enabled input of the table"))
+                })?;
+            let c = inputs[slot];
+            if !roles.contains(&c.role) {
+                return Err(cfg_err(format!(
+                    "channel {id} is a {:?} row of the table",
+                    c.role
+                )));
+            }
+            if !(c.range_max.is_finite() && c.range_max > 0.0) {
+                return Err(cfg_err(format!("channel {id} has no range in the table")));
+            }
+            Ok(Chan {
+                id: id.to_string(),
+                slot,
+                range: c.range_max,
+                units: c.units.name(),
+            })
+        };
+        let measure = [TableRole::Control, TableRole::Monitor];
+        self.controls = self
+            .control_ids
+            .iter()
+            .map(|id| find(id, &[TableRole::Control]))
+            .collect::<Result<_, _>>()?;
+        self.monitors = self
+            .monitor_ids
+            .iter()
+            .map(|id| find(id, &measure))
+            .collect::<Result<_, _>>()?;
+        self.limits = self
+            .limit_ids
+            .iter()
+            .map(|id| find(id, &measure))
+            .collect::<Result<_, _>>()?;
+        self.inputs = inputs
+            .iter()
+            .enumerate()
+            .map(|(slot, c)| Chan {
+                id: c.index.to_string(),
+                slot,
+                range: if c.range_max.is_finite() && c.range_max > 0.0 {
+                    c.range_max
+                } else {
+                    f64::INFINITY
+                },
+                units: c.units.name(),
+            })
+            .collect();
+        for (c, u) in self.controls.iter().zip(&self.units) {
+            if !c.units.is_empty() && !u.is_empty() && c.units != *u {
+                return Err(cfg_err(format!(
+                    "control {} reads {} and its reference is in {u}",
+                    c.id, c.units
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Open the station `backend` with `table` at the configured rate and
+    /// pass the arm gate for `station`. Nothing is driven.
+    pub fn arm(
+        &mut self,
+        backend: Box<dyn Backend + Send>,
+        table: ChannelTable,
+        station: StationClass,
+    ) -> Result<(), EngineError> {
+        if self.state != RunState::Configured {
+            return Err(self.wrong_state());
+        }
+        self.check_table(&table)?;
+        let firer = BackendPulseFirer::new(backend, table, station)
+            .map_err(|e| EngineError::Station(e.to_string()))?;
+        self.arm_on(Box::new(FirerShot::new(firer)))
+    }
+
+    /// Arm on a fire path of the caller's, with the table it plays.
+    pub fn arm_with(
+        &mut self,
+        shot: Box<dyn ShotPath>,
+        table: &ChannelTable,
+    ) -> Result<(), EngineError> {
+        if self.state != RunState::Configured {
+            return Err(self.wrong_state());
+        }
+        self.check_table(table)?;
+        self.arm_on(shot)
+    }
+
+    fn arm_on(&mut self, mut shot: Box<dyn ShotPath>) -> Result<(), EngineError> {
+        let facts = shot.arm(self.config.fs_hz).map_err(EngineError::Station)?;
+        let fs = self.config.fs_hz;
+        if (facts.fs_hz - fs).abs() > 1e-9 * fs {
+            let _ = shot.stop();
+            return Err(EngineError::Station(format!(
+                "the station runs at {} Hz, not the stated {fs} Hz",
+                facts.fs_hz
+            )));
+        }
+        if let Err(e) = shot.watch_budget(DEFAULT_WATCH_BUDGET) {
+            let _ = shot.stop();
+            return Err(EngineError::Station(e));
+        }
+        self.quiet = (facts.derived_lag_frames + facts.block_frames).max(MIN_QUIET_FRAMES);
+        shot.set_quiet_frames(self.quiet);
+        self.lag = facts.derived_lag_frames;
+        self.lag_source = LagSource::Derived;
+        self.station = Some(facts);
+        self.shot = Some(shot);
+        self.state = RunState::Armed;
+        self.phase = Phase::Armed;
+        Ok(())
+    }
+
+    /// What identification will take: the grid, the frames of the probe and
+    /// of the identification, and the station's time for both.
+    pub fn identification_plan(&self) -> Result<IdentificationPlan, EngineError> {
+        let fs = self.config.fs_hz;
+        let nfft = grid_points(self.config.identification.grid_points, fs).map_err(cfg_err)?;
+        let quiet = if self.quiet > 0 {
+            self.quiet
+        } else {
+            MIN_QUIET_FRAMES
+        };
+        let nd = self.drive_ids.len();
+        let blocks = (IDENTIFICATION_BLOCKS_PER_DRIVE * nd).max(IDENTIFICATION_MIN_BLOCKS);
+        let step = ((1.0 - IDENTIFICATION_OVERLAP) * nfft as f64).round() as usize;
+        let frames = (nfft + (blocks - 1) * step).next_power_of_two();
+        let probe_frames = (PROBE_BLOCKS * nfft).max(4 * quiet).next_power_of_two();
+        Ok(IdentificationPlan {
+            grid_points: nfft,
+            probe_frames,
+            frames,
+            blocks,
+            quiet_frames: quiet,
+            seconds: (probe_frames + frames + 4 * quiet) as f64 / fs,
+        })
+    }
+
+    fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
+        let t = &self.config.tolerances;
+        let n = self.rec.record_len;
+        let controls = match scale {
+            Some(s) => self
+                .controls
+                .iter()
+                .enumerate()
+                .map(|(c, ch)| {
+                    let r: Vec<f64> = self.ref_full[c * n..(c + 1) * n]
+                        .iter()
+                        .map(|v| v * s)
+                        .collect();
+                    let m = r.iter().sum::<f64>() / n as f64;
+                    let pk = r.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
+                    WatchedControl {
+                        channel: ch.id.clone(),
+                        slot: ch.slot,
+                        reference: r,
+                        alarm_band: t.envelope_alarm_frac * pk,
+                        abort_band: t.envelope_abort_frac * pk,
+                    }
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        WatchPlan {
+            fs_hz: self.config.fs_hz,
+            record_len: n,
+            controls,
+            limits: self
+                .limits
+                .iter()
+                .zip(&self.limit_bounds)
+                .map(|(l, b)| WatchedLimit {
+                    channel: l.id.clone(),
+                    slot: l.slot,
+                    bound: *b,
+                })
+                .collect(),
+            inputs: self
+                .inputs
+                .iter()
+                .map(|i| WatchedInput {
+                    channel: i.id.clone(),
+                    slot: i.slot,
+                    range: i.range,
+                })
+                .collect(),
+            points_out: t.envelope_points_out,
+            judge_reference: scale.is_some(),
+        }
+    }
+
+    /// Fire `drive` (`drives * len`, at the station's level) under the watch
+    /// of `plan`. The rows, or the trip that ended the play (the run is then
+    /// ended by the caller).
+    fn fire(
+        &mut self,
+        drive: &[f64],
+        len: usize,
+        plan: WatchPlan,
+    ) -> Result<(Vec<Vec<f64>>, Vec<Trip>), Trip> {
+        let nd = self.drive_ids.len();
+        // The drive against its ceiling before anything plays.
+        for (d, ceil) in self.ceilings.iter().enumerate() {
+            let p = peak(&drive[d * len..(d + 1) * len]);
+            if p > *ceil {
+                return Err(Trip {
+                    kind: TripKind::DriveVpk,
+                    channel: Some(self.drive_ids[d].clone()),
+                    value: p,
+                    bound: *ceil,
+                    at_frame: None,
+                });
+            }
+        }
+        let mut inter = vec![0.0; nd * len];
+        for d in 0..nd {
+            for k in 0..len {
+                inter[k * nd + d] = drive[d * len + k];
+            }
+        }
+        let log = Arc::new(Mutex::new(WatchLog {
+            trip: None,
+            alarms: Vec::new(),
+        }));
+        let (l2, abort) = (Arc::clone(&log), Arc::clone(&self.handles.abort));
+        let mut judge = BlockJudge::new(plan);
+        let watch = InputWatch::new(self.lag, move |b: &InputBlock<'_>| {
+            if abort.load(Ordering::SeqCst) {
+                return WatchVerdict::Stop("operator abort".into());
+            }
+            let t = judge.judge(b.first_frame(), b.frames(), |s| b.row(s));
+            let mut g = l2.lock().unwrap_or_else(|p| p.into_inner());
+            if judge.alarms.len() > g.alarms.len() {
+                let new = judge.alarms[g.alarms.len()..].to_vec();
+                g.alarms.extend(new);
+            }
+            match t {
+                Some(t) => {
+                    let why = format!(
+                        "{} on {}",
+                        t.kind.as_str(),
+                        t.channel.clone().unwrap_or_default()
+                    );
+                    g.trip = Some(t);
+                    WatchVerdict::Stop(why)
+                }
+                None => WatchVerdict::Continue,
+            }
+        });
+        let shot = self.shot.as_mut().expect("a play implies an armed station");
+        let budget = shot
+            .watch_budget(DEFAULT_WATCH_BUDGET)
+            .unwrap_or(DEFAULT_WATCH_BUDGET);
+        let res = shot.fire(
+            &inter,
+            nd,
+            Some(&self.handles.abort),
+            watch.with_budget(budget),
+        );
+        let g = log.lock().unwrap_or_else(|p| p.into_inner());
+        let alarms = g.alarms.clone();
+        let station_trip = |detail: String| {
+            Trip {
+                kind: TripKind::ResponseLost,
+                channel: None,
+                value: f64::NAN,
+                bound: f64::NAN,
+                at_frame: None,
+            }
+            .with_detail(detail)
+        };
+        match res {
+            Err(e) => Err(station_trip(e)),
+            Ok(shot) => match shot.end {
+                WatchEnd::Played => Ok((shot.rows.rows, alarms)),
+                WatchEnd::Stopped {
+                    at_frame, reason, ..
+                } => match g.trip.clone() {
+                    Some(t) => Err(t),
+                    None if reason == "operator abort" => Err(Trip::operator(at_frame)),
+                    None => Err(station_trip(reason)),
+                },
+                WatchEnd::Late { at_frame, .. } | WatchEnd::Failed { at_frame, .. } => {
+                    let _ = at_frame;
+                    Err(station_trip(format!(
+                        "the watch ended the play: {:?}",
+                        shot.end
+                    )))
+                }
+            },
+        }
+    }
+
+    /// Identify the structure on the grid, then form the prediction. The
+    /// probe measures the pipeline lag and gives the level rule what it
+    /// needs; the identification plays independent random on every drive.
+    pub fn identify(&mut self) -> Result<&Prediction, EngineError> {
+        if self.state != RunState::Armed {
+            return Err(self.wrong_state());
+        }
+        self.state = RunState::Running;
+        self.phase = Phase::Sysid;
+        let plan = self.identification_plan()?;
+        let id = self.config.identification.clone();
+        let fs = self.config.fs_hz;
+        let nd = self.drive_ids.len();
+        let (nc, nl) = (self.controls.len(), self.limits.len());
+        let nfft = plan.grid_points;
+        let band = band_lines(nfft, fs, self.band.0, self.band.1);
+        // The probe.
+        let probe_v = (id.max_drive_vrms * db(PROBE_LEVEL_DB))
+            .min(self.ceilings.iter().fold(f64::INFINITY, |a, c| a.min(*c)) / EXCITATION_CREST);
+        let pl = plan.probe_frames;
+        let probe = excitation(pl, fs, self.band, &vec![probe_v; nd], 0x5eed);
+        let flat: Vec<f64> = probe.concat();
+        let rows = match self.fire(&flat, pl, self.watch_plan(None)) {
+            Ok((rows, _)) => rows,
+            Err(t) => return Err(self.trip_end(t)),
+        };
+        let resp_rows: Vec<&[f64]> = self
+            .controls
+            .iter()
+            .chain(&self.limits)
+            .map(|c| rows[c.slot].as_slice())
+            .collect();
+        let probe_refs: Vec<&[f64]> = probe.iter().map(|d| d.as_slice()).collect();
+        match measure_lag(&resp_rows, &probe_refs, self.quiet, self.quiet) {
+            Some(l) => {
+                self.lag = l;
+                self.lag_source = LagSource::Measured;
+            }
+            None => self.lag_source = LagSource::DerivedNoPeak,
+        }
+        let resp: Vec<Vec<f64>> = resp_rows
+            .iter()
+            .map(|r| aligned(r, self.quiet, self.lag, pl))
+            .collect();
+        let n = self.rec.record_len;
+        let ref_rms: Vec<f64> = (0..nc)
+            .map(|c| rms_about_mean(&self.ref_full[c * n..(c + 1) * n]))
+            .collect();
+        let first_rung = self.config.ladder.rungs_db[0];
+        let crest_cap = |d: usize| (self.ceilings[d] / EXCITATION_CREST).min(id.max_drive_vrms);
+        let drive_vrms: Vec<f64> = match id.level_rule {
+            LevelRule::UnderReference => {
+                let s = (0..nc)
+                    .map(|c| {
+                        let pr = rms_about_mean(&resp[c]);
+                        if pr > 0.0 {
+                            ref_rms[c] * db(id.level_db) / pr
+                        } else {
+                            f64::INFINITY
+                        }
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                let s = if s.is_finite() { s } else { 1.0 };
+                (0..nd).map(|d| (probe_v * s).min(crest_cap(d))).collect()
+            }
+            LevelRule::FirstRungDrive => {
+                let rr: Vec<&[f64]> = resp.iter().map(|r| r.as_slice()).collect();
+                let pm = model_of(
+                    &rr,
+                    nc,
+                    &probe_refs,
+                    fs,
+                    nfft,
+                    IDENTIFICATION_OVERLAP,
+                    band,
+                    id.coherence_floor,
+                )
+                .map_err(cfg_err)?;
+                let p = self.law_math_prediction(&pm.model, nc, nd)?;
+                (0..nd)
+                    .map(|d| {
+                        (p.drive_rms[d] * db(first_rung))
+                            .max(probe_v)
+                            .min(crest_cap(d))
+                    })
+                    .collect()
+            }
+        };
+        // The identification.
+        let len = plan.frames;
+        let ex = excitation(len, fs, self.band, &drive_vrms, 0x1d3a);
+        let rows = match self.fire(&ex.concat(), len, self.watch_plan(None)) {
+            Ok((rows, _)) => rows,
+            Err(t) => return Err(self.trip_end(t)),
+        };
+        let resp: Vec<Vec<f64>> = self
+            .controls
+            .iter()
+            .chain(&self.limits)
+            .map(|c| aligned(&rows[c.slot], self.quiet, self.lag, len))
+            .collect();
+        let rr: Vec<&[f64]> = resp.iter().map(|r| r.as_slice()).collect();
+        let dr: Vec<&[f64]> = ex.iter().map(|d| d.as_slice()).collect();
+        self.phase = Phase::Predicting;
+        let Identified {
+            model,
+            blocks,
+            trusted_share,
+        } = model_of(
+            &rr,
+            nc,
+            &dr,
+            fs,
+            nfft,
+            IDENTIFICATION_OVERLAP,
+            band,
+            id.coherence_floor,
+        )
+        .map_err(cfg_err)?;
+        let control_level_db: Vec<f64> = (0..nc)
+            .map(|c| 20.0 * (rms_about_mean(&resp[c]) / ref_rms[c]).log10())
+            .collect();
+        let level_db = control_level_db.iter().sum::<f64>() / nc as f64;
+        self.ident = Some(IdentificationRecord {
+            level_rule: id.level_rule,
+            level_db_setting: id.level_db,
+            probe_drive_vrms: probe_v,
+            drive_vrms,
+            control_level_db,
+            level_db,
+            grid_points: nfft,
+            grid_df_hz: fs / nfft as f64,
+            blocks,
+            overlap: IDENTIFICATION_OVERLAP,
+            coherence_floor: id.coherence_floor,
+            trusted_pct: trusted_share.iter().map(|s| 100.0 * s).collect(),
+            probe_frames: pl,
+            frames: len,
+            seconds: plan.seconds,
+            model: model.clone(),
+        });
+        let _ = nl;
+        self.proj = projection(&model);
+        self.model = Some(model);
+        if trusted_share.iter().any(|s| *s < MIN_TRUSTED_SHARE) {
+            self.state = RunState::Held;
+            self.phase = Phase::CoherenceHold;
+        }
+        let p = self.form_prediction()?;
+        self.prediction = Some(p);
+        if self.phase != Phase::CoherenceHold {
+            let held = self.prediction.as_ref().map(|p| p.held).unwrap_or(false);
+            self.state = if held {
+                RunState::Held
+            } else {
+                RunState::Review
+            };
+            self.phase = if held {
+                Phase::PredictionHold
+            } else {
+                Phase::AwaitingReview
+            };
+        }
+        Ok(self.prediction.as_ref().expect("formed above"))
+    }
+
+    fn law_math_prediction(
+        &self,
+        model: &Model,
+        nc: usize,
+        nd: usize,
+    ) -> Result<hertzforge_mimo_twr_law_math::predict::Prediction, EngineError> {
+        let m = hertzforge_mimo_twr_law_math::Model {
+            df_hz: model.grid_df_hz,
+            lines: model.lines(),
+            controls: nc,
+            drives: nd,
+            response: model.response.data().to_vec(),
+            trusted: model.trusted.clone(),
+        };
+        let ctx = hertzforge_mimo_twr_law_math::Context {
+            fs_hz: self.config.fs_hz,
+            band_hz: self.band,
+            weights: self.weights.clone(),
+        };
+        hertzforge_mimo_twr_law_math::predict::predict(
+            &m,
+            &ctx,
+            MatrixParams::default(),
+            &self.ref_full,
+        )
+        .map_err(|r| cfg_err(format!("the prediction was refused: {r}")))
+    }
+
+    fn form_prediction(&mut self) -> Result<Prediction, EngineError> {
+        let model = self.model.clone().expect("identified");
+        let (nc, nd) = (self.controls.len(), self.drive_ids.len());
+        let p = self.law_math_prediction(&model, nc, nd)?;
+        let n = self.rec.record_len;
+        let lines = model.lines();
+        let (lo, hi) = band_lines((lines - 1) * 2, self.config.fs_hz, self.band.0, self.band.1);
+        let all_trusted = (lo..=hi)
+            .filter(|&k| (0..nc).all(|c| model.trusted[c * lines + k]))
+            .count();
+        let trusted_pct = 100.0 * all_trusted as f64 / (hi + 1 - lo) as f64;
+        let ps = &self.config.prediction;
+        let mut held = false;
+        let controls = (0..nc)
+            .map(|c| {
+                let u = p.unreachable_pct[c];
+                let r = &self.ref_full[c * n..(c + 1) * n];
+                let kin = kinematics(r, &self.units[c], self.config.fs_hz, self.band.0.max(1.0));
+                let kinematics_over = match kin {
+                    Some((v, d)) => {
+                        ps.peak_velocity.map(|l| v > l).unwrap_or(false)
+                            || ps.displacement_pkpk.map(|l| d > l).unwrap_or(false)
+                    }
+                    None => false,
+                };
+                let untrusted = (lo..=hi).filter(|&k| !model.trusted[c * lines + k]).count();
+                let note = (u > 100.0).then(|| {
+                    format!(
+                        "over 100 % as computed: {untrusted} of the band's {} lines are not trusted \
+                         and count as unreachable",
+                        hi + 1 - lo
+                    )
+                });
+                let over = u > self.gates[c] && !ps.judge_reachable;
+                let h = over || kinematics_over;
+                held |= h;
+                ControlPrediction {
+                    channel: self.control_ids[c].clone(),
+                    unreachable_pct: u,
+                    gate_pct: self.gates[c],
+                    held: h,
+                    peak_velocity: kin.map(|k| k.0),
+                    displacement_pkpk: kin.map(|k| k.1),
+                    note,
+                    kinematics_over,
+                    choice: ps.judge_reachable.then_some(HoldChoice::JudgeReachable),
+                }
+            })
+            .collect();
+        let drives = (0..nd)
+            .map(|d| DrivePrediction {
+                channel: self.drive_ids[d].clone(),
+                peak_v: p.drive_peak[d],
+                rms_v: p.drive_rms[d],
+                ceiling_v: self.ceilings[d],
+                over_ceiling: p.drive_peak[d] > self.ceilings[d],
+            })
+            .collect();
+        self.reachable = Some(p.reachable.clone());
+        Ok(Prediction {
+            controls,
+            drives,
+            grid_df_hz: model.grid_df_hz,
+            condition: p.condition,
+            held,
+            trusted_pct,
+        })
+    }
+
+    /// Answer a prediction hold: one answer per held control. A widened gate
+    /// must be over the control's unreachable part; a control held for its
+    /// velocity or displacement cannot be answered here.
+    pub fn resolve_hold(&mut self, answers: &[HoldAnswer]) -> Result<&Prediction, EngineError> {
+        if self.phase != Phase::PredictionHold {
+            return Err(self.wrong_state());
+        }
+        let mut p = self.prediction.clone().expect("held implies a prediction");
+        for a in answers {
+            let c = p
+                .controls
+                .iter()
+                .position(|c| c.channel == a.channel)
+                .ok_or_else(|| EngineError::Hold(format!("{} is not a control", a.channel)))?;
+            let cp = &mut p.controls[c];
+            if !cp.held {
+                return Err(EngineError::Hold(format!("{} is not held", a.channel)));
+            }
+            if cp.kinematics_over {
+                return Err(EngineError::Hold(format!(
+                    "{} asks for more velocity or displacement than the limit entered",
+                    a.channel
+                )));
+            }
+            if let HoldChoice::WidenTolerance { gate_pct } = a.choice {
+                if !(gate_pct.is_finite() && gate_pct > cp.unreachable_pct) {
+                    return Err(EngineError::Hold(format!(
+                        "a gate of {gate_pct} % is not over {}'s unreachable {:.1} %",
+                        a.channel, cp.unreachable_pct
+                    )));
+                }
+                self.gates[c] = gate_pct;
+                cp.gate_pct = gate_pct;
+            }
+            cp.choice = Some(a.choice);
+            cp.held = false;
+        }
+        if p.controls.iter().any(|c| c.held) {
+            return Err(EngineError::Hold("a held control has no answer".into()));
+        }
+        p.held = false;
+        self.hold_answers.extend_from_slice(answers);
+        self.prediction = Some(p);
+        self.state = RunState::Review;
+        self.phase = Phase::AwaitingReview;
+        Ok(self.prediction.as_ref().expect("set above"))
+    }
+
+    fn judges_reachable(&self, c: usize) -> bool {
+        self.prediction
+            .as_ref()
+            .and_then(|p| p.controls[c].choice)
+            .map(|ch| ch == HoldChoice::JudgeReachable)
+            .unwrap_or(false)
+    }
+
+    fn build_setup(&self) -> Result<Setup, EngineError> {
+        let model = self.model.clone().expect("identified");
+        let (nc, nd, nl) = (self.controls.len(), self.drive_ids.len(), self.limits.len());
+        let n = self.rec.record_len;
+        let kind = self.factory.kind();
+        let segmenting = match kind {
+            LawKind::LawFile => Segmenting::for_law_file(nc, nl, nd, n),
+            LawKind::Builtin => {
+                let monitors = self.monitor_ref.iter().filter(|m| m.is_some()).count();
+                if builtin_samples(nc, monitors, nl, nd, n) > BUILTIN_SAMPLE_CAP {
+                    return Err(cfg_err("the record is over the built-in laws' sample cap"));
+                }
+                None
+            }
+        };
+        let t = &self.config.tolerances;
+        let s = Setup {
+            controls: nc,
+            drives: nd,
+            limits: nl,
+            fs_hz: self.config.fs_hz,
+            record_len: n,
+            section_start: self.rec.section_start,
+            section_len: self.rec.section_len,
+            shape: MimoShape::of(nc, nd),
+            band_lo_hz: self.band.0,
+            band_hi_hz: self.band.1,
+            drive_ceiling_v: self.ceilings.clone(),
+            model,
+            identification_level_db: self
+                .ident
+                .as_ref()
+                .map(|i| i.level_db)
+                .filter(|l| l.is_finite()),
+            weights: self.weights.clone(),
+            limit_bounds: self.limit_bounds.clone(),
+            tolerance: Tolerance {
+                gate_pct: self.gates.clone(),
+                envelope_alarm_frac: t.envelope_alarm_frac,
+                envelope_abort_frac: t.envelope_abort_frac,
+            },
+            ladder_db: self.config.ladder.rungs_db.clone(),
+            segmenting,
+        };
+        s.validate()?;
+        check_law_accepts(&self.factory.manifest(), &s, kind)?;
+        Ok(s)
+    }
+
+    fn budget_s(&self) -> f64 {
+        let record_s = self.rec.record_len as f64 / self.config.fs_hz;
+        LAW_BUDGET_FRACTION * record_s.max(MIN_BUDGET_BASIS_S)
+    }
+
+    /// The model's response to `drive` (`drives * len`, full level), each
+    /// record line on its nearest grid line, `controls * len`.
+    fn model_response(&self, drive: &[f64]) -> Vec<f64> {
+        let model = self.model.as_ref().expect("identified");
+        let (nc, nd) = (self.controls.len(), self.drive_ids.len());
+        let n = drive.len() / nd;
+        let Ok(ds) = channels_rfft(drive, nd, n) else {
+            return vec![0.0; nc * n];
+        };
+        let lines = n / 2 + 1;
+        let mut ys = vec![C64::new(0.0, 0.0); nc * lines];
+        let df = self.config.fs_hz / n as f64;
+        for k in 0..lines {
+            let g = ((k as f64 * df / model.grid_df_hz).round() as usize).min(model.lines() - 1);
+            for c in 0..nc {
+                let mut s = C64::new(0.0, 0.0);
+                for d in 0..nd {
+                    s += model.response.get(g, c, d) * ds[d * lines + k];
+                }
+                ys[c * lines + k] = s;
+            }
+        }
+        channels_irfft(&ys, nc, n).unwrap_or_else(|_| vec![0.0; nc * n])
+    }
+
+    /// Call the law once for the whole record, timed and contained, then
+    /// apply the controller's limits to the answer. The candidate drive at
+    /// full level, or the miss; the call's diagnostics either way.
+    fn call_law(
+        &mut self,
+        kind: PlayKind,
+        budget_s: f64,
+    ) -> (Result<Vec<f64>, LawFault>, LawCallReport) {
+        let setup = self.setup.clone().expect("a law implies a setup");
+        let mut law = self.law.take().expect("a law to call");
+        let n = self.rec.record_len;
+        let empty: Vec<f64> = Vec::new();
+        let last = self.reports.last();
+        let inputs = PlayInputs {
+            play_index: last.map(|r| r.play_index).unwrap_or(0),
+            rung_db: last
+                .map(|r| r.rung_db)
+                .unwrap_or(self.config.ladder.rungs_db[0]),
+            plays_at_rung: last.map(|r| r.plays_at_rung).unwrap_or(0),
+            kind,
+            segment_index: 0,
+            reference: &self.ref_full,
+            response: if kind == PlayKind::Seed {
+                &empty
+            } else {
+                &self.response
+            },
+            limits: if kind == PlayKind::Seed {
+                &empty
+            } else {
+                &self.limit_response
+            },
+            drive_in_force: self.drive.as_deref().unwrap_or(&empty),
+            limited: self.limited,
+            verdict: self.verdict.as_ref().filter(|_| kind != PlayKind::Seed),
+        };
+        let t0 = self.clock.now_s();
+        let whole = self.whole;
+        let declared = self.declared.clone();
+        let r = catch_unwind(AssertUnwindSafe(|| {
+            whole(
+                law.as_mut() as &mut dyn MimoTwrLaw,
+                &setup,
+                &declared,
+                &inputs,
+            )
+        }));
+        let took_s = (self.clock.now_s() - t0).max(0.0);
+        self.law = Some(law);
+        let mut report = LawCallReport {
+            call: if kind == PlayKind::Seed {
+                "seed"
+            } else {
+                "iterate"
+            }
+            .into(),
+            took_s,
+            budget_s,
+            used: false,
+            miss: None,
+            miss_segment: None,
+            values: Vec::new(),
+            model_report: None,
+            law_flagged: false,
+            limited_by: Vec::new(),
+            peak_rise_db: None,
+            line_rise_db: None,
+        };
+        let r = match r {
+            Err(p) => Err((0, LawFault::Crashed(panic_text(p)))),
+            Ok(Ok((drive, segs))) => {
+                report.values = segs.iter().flat_map(|s| s.values.clone()).collect();
+                report.model_report = segs.first().and_then(|s| s.model_report.clone());
+                report.law_flagged = segs.iter().any(|s| s.fault);
+                if took_s > budget_s {
+                    Err((0, LawFault::OverBudget { took_s, budget_s }))
+                } else {
+                    Ok(drive)
+                }
+            }
+            Ok(Err(m)) => Err(m),
+        };
+        let r = r.and_then(|cand| {
+            self.guard_answer(kind, cand, n, &mut report)
+                .map_err(|f| (0, f))
+        });
+        match r {
+            Ok(d) => {
+                report.used = true;
+                (Ok(d), report)
+            }
+            Err((seg, f)) => {
+                report.miss = Some(f.reason().to_string());
+                report.miss_segment = setup.segmenting.map(|_| seg);
+                (Err(f), report)
+            }
+        }
+    }
+
+    /// The controller's limits on an answer at full level: the line and
+    /// peak growth caps against the drive in force (applied, and the drive
+    /// marked limited), the first drive's bound on the seed, and every
+    /// drive's ceiling (refused).
+    fn guard_answer(
+        &mut self,
+        kind: PlayKind,
+        mut cand: Vec<f64>,
+        n: usize,
+        rep: &mut LawCallReport,
+    ) -> Result<Vec<f64>, LawFault> {
+        let nd = self.drive_ids.len();
+        let lim = self.config.limits.clone();
+        self.limited = false;
+        if let Some(old) = self.drive.clone() {
+            let (Ok(os), Ok(mut cs)) = (channels_rfft(&old, nd, n), channels_rfft(&cand, nd, n))
+            else {
+                return Err(LawFault::BadOutput(OutputRule::WrongLength));
+            };
+            let lines = n / 2 + 1;
+            let line = |s: &[C64], k: usize| (0..nd).map(|d| s[d * lines + k]).collect::<Vec<_>>();
+            let norm = |v: &[C64]| v.iter().map(|x| x.norm_sqr()).sum::<f64>().sqrt();
+            let top = (0..lines)
+                .map(|k| norm(&line(&os, k)))
+                .fold(0.0f64, f64::max);
+            let base = top * db(-LINE_RISE_FLOOR_DB);
+            let mut worst = f64::NEG_INFINITY;
+            let mut clamped = false;
+            for k in 0..lines {
+                let o = line(&os, k);
+                let mut c = line(&cs, k);
+                let (no, nn) = (norm(&o).max(base), norm(&c));
+                if no > 0.0 && nn > 0.0 {
+                    worst = worst.max(20.0 * (nn / no).log10());
+                }
+                if clamp_line(&o, &mut c, lim.max_line_rise_db, base) {
+                    clamped = true;
+                    for d in 0..nd {
+                        cs[d * lines + k] = c[d];
+                    }
+                }
+            }
+            rep.line_rise_db = worst.is_finite().then_some(worst);
+            if clamped {
+                cand = channels_irfft(&cs, nd, n)
+                    .map_err(|_| LawFault::BadOutput(OutputRule::WrongLength))?;
+                rep.limited_by.push("line_rise".into());
+            }
+            let mut worst_pk = f64::NEG_INFINITY;
+            let mut pk_clamped = false;
+            for d in 0..nd {
+                let (o, c) = (&old[d * n..(d + 1) * n], &mut cand[d * n..(d + 1) * n]);
+                let (po, pc) = (peak(o), peak(c));
+                if po > 0.0 && pc > 0.0 {
+                    worst_pk = worst_pk.max(20.0 * (pc / po).log10());
+                }
+                if clamp_peak(o, c, lim.max_peak_rise_db) < 1.0 {
+                    pk_clamped = true;
+                }
+            }
+            rep.peak_rise_db = worst_pk.is_finite().then_some(worst_pk);
+            if pk_clamped {
+                rep.limited_by.push("peak_rise".into());
+            }
+            self.limited = clamped || pk_clamped;
+        } else if kind == PlayKind::Seed {
+            let y = self.model_response(&cand);
+            let nc = self.controls.len();
+            for c in 0..nc {
+                let r = &self.ref_full[c * n..(c + 1) * n];
+                let pr = peak_about_mean(r);
+                let py = peak_about_mean(&y[c * n..(c + 1) * n]);
+                if pr > 0.0 && py > lim.first_drive_ratio * pr {
+                    return Err(LawFault::BadOutput(OutputRule::FirstDrive));
+                }
+            }
+        }
+        for d in 0..nd {
+            if peak(&cand[d * n..(d + 1) * n]) > self.ceilings[d] {
+                return Err(LawFault::BadOutput(OutputRule::OverCeiling));
+            }
+        }
+        Ok(cand)
+    }
+
+    /// Build the law and take its first drive (the first solve, with its own
+    /// budget).
+    fn start(&mut self) -> Result<(), EngineError> {
+        let setup = match self.build_setup() {
+            Ok(s) => s,
+            Err(e) => {
+                self.finish(Outcome::LawFault, "law_fault", e.to_string(), None);
+                return Err(e);
+            }
+        };
+        let law = catch_unwind(AssertUnwindSafe(|| self.factory.build(&setup)));
+        let law = match law {
+            Ok(Ok(l)) => l,
+            Ok(Err(f)) => {
+                self.finish(
+                    Outcome::LawFault,
+                    "law_fault",
+                    format!("the law could not be built: {f}"),
+                    None,
+                );
+                return Ok(());
+            }
+            Err(p) => {
+                self.finish(
+                    Outcome::LawFault,
+                    "law_fault",
+                    format!("the law panicked at build: {}", panic_text(p)),
+                    None,
+                );
+                return Ok(());
+            }
+        };
+        self.declared = self.factory.manifest().values;
+        self.law_record = Some(LawRecord {
+            descriptor: self.factory.describe(),
+            kind: self.factory.kind(),
+            manifest: self.factory.manifest(),
+            check: None,
+        });
+        self.law = Some(law);
+        self.setup = Some(setup);
+        let budget = self.budget_s() * FIRST_SOLVE_BUDGET_FACTOR;
+        let (r, rep) = self.call_law(PlayKind::Seed, budget);
+        match r {
+            Ok(d) => {
+                self.drive = Some(d);
+                self.pending_call = Some(rep);
+                self.state = RunState::Running;
+                self.phase = Phase::Iterating;
+            }
+            Err(f) => {
+                let t = Trip {
+                    kind: TripKind::LawFault,
+                    channel: None,
+                    value: 1.0,
+                    bound: 1.0,
+                    at_frame: None,
+                };
+                self.trips.push(t.clone());
+                self.finish(
+                    Outcome::LawFault,
+                    "law_fault",
+                    format!("the first drive was refused: {f}"),
+                    Some(t),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Play the next play and judge it; the report. From the review after
+    /// identification the law is built and seeded first.
+    pub fn play(&mut self) -> Result<&PlayReport, EngineError> {
+        if self.phase == Phase::AwaitingReview {
+            self.start()?;
+        }
+        if !matches!(
+            self.phase,
+            Phase::Iterating | Phase::Playing | Phase::Holding
+        ) {
+            return Err(self.wrong_state());
+        }
+        if self.handles.abort.load(Ordering::SeqCst) {
+            self.abort()?;
+            return Err(self.wrong_state());
+        }
+        if self.handles.stop.load(Ordering::SeqCst) {
+            self.stop()?;
+            return Err(self.wrong_state());
+        }
+        let repeat = self.phase == Phase::Playing;
+        let rungs = self.config.ladder.rungs_db.clone();
+        let rung_db = if repeat { 0.0 } else { rungs[self.rung] };
+        let s = db(rung_db);
+        let n = self.rec.record_len;
+        let drive_full = self.drive.clone().expect("a play implies a drive");
+        let at_rung: Vec<f64> = drive_full.iter().map(|v| v * s).collect();
+        let plan = self.watch_plan(Some(s));
+        self.plays_at_rung += 1;
+        let play_index = self.reports.len() as u64 + 1;
+        let kind = if repeat {
+            PlayKind::Repeat
+        } else if play_index == 1 {
+            PlayKind::Seed
+        } else {
+            PlayKind::Play
+        };
+        let law_call = self.pending_call.take();
+        let (rows, alarms) = match self.fire(&at_rung, n, plan) {
+            Ok(r) => r,
+            Err(t) => {
+                let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
+                self.reports.push(report);
+                let _ = self.trip_end(t);
+                return Ok(self.reports.last().expect("pushed"));
+            }
+        };
+        let nc = self.controls.len();
+        let resp: Vec<f64> = self
+            .controls
+            .iter()
+            .flat_map(|c| aligned(&rows[c.slot], self.quiet, self.lag, n))
+            .collect();
+        let lim: Vec<f64> = self
+            .limits
+            .iter()
+            .flat_map(|c| aligned(&rows[c.slot], self.quiet, self.lag, n))
+            .collect();
+        // The alignment check: the response against the model's prediction
+        // of it at the lag in force.
+        let predicted: Vec<f64> = self.model_response(&at_rung);
+        if let Some(dev) = alignment_deviation(&resp, &predicted, nc, n) {
+            if dev > ALIGNMENT_FRAMES {
+                let t = Trip {
+                    kind: TripKind::Alignment,
+                    channel: None,
+                    value: dev as f64,
+                    bound: ALIGNMENT_FRAMES as f64,
+                    at_frame: None,
+                };
+                let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
+                self.reports.push(report);
+                let _ = self.trip_end(t);
+                return Ok(self.reports.last().expect("pushed"));
+            }
+        }
+        // Judge.
+        let (a, b) = (
+            self.rec.section_start,
+            self.rec.section_start + self.rec.section_len,
+        );
+        let fs = self.config.fs_hz;
+        let reach = self.reachable.clone();
+        let mut controls = Vec::with_capacity(nc);
+        let mut targets: Vec<Vec<f64>> = Vec::with_capacity(nc);
+        for c in 0..nc {
+            let target: Vec<f64> = match (&reach, self.judges_reachable(c)) {
+                (Some(r), true) => r[c * n..(c + 1) * n].to_vec(),
+                _ => self.ref_full[c * n..(c + 1) * n].to_vec(),
+            };
+            let t: Vec<f64> = target[a..b].iter().map(|v| v * s).collect();
+            controls.push(readings_of(
+                &Judged {
+                    channel: &self.control_ids[c],
+                    target: &t,
+                    response: &resp[c * n + a..c * n + b],
+                    gate_pct: self.gates[c],
+                },
+                fs,
+                self.band,
+            ));
+            targets.push(t);
+        }
+        let monitors: Vec<ChannelReadings> = self
+            .monitors
+            .iter()
+            .zip(&self.monitor_ref)
+            .zip(&self.monitor_ids)
+            .filter_map(|((m, r), id)| {
+                let r = r.as_ref()?;
+                let t: Vec<f64> = r[a..b].iter().map(|v| v * s).collect();
+                let y = aligned(&rows[m.slot], self.quiet, self.lag, n);
+                Some(readings_of(
+                    &Judged {
+                        channel: id,
+                        target: &t,
+                        response: &y[a..b],
+                        gate_pct: self.config.tolerances.gate_pct,
+                    },
+                    fs,
+                    self.band,
+                ))
+            })
+            .collect();
+        let tr: Vec<&[f64]> = targets.iter().map(|t| t.as_slice()).collect();
+        let yr: Vec<&[f64]> = (0..nc).map(|c| &resp[c * n + a..c * n + b]).collect();
+        let verdict = play_verdict(&controls, &tr, &yr);
+        let model = self.model.as_ref().expect("identified");
+        let rd = readings(
+            controls,
+            monitors,
+            verdict.global_rms_error_pct,
+            drive_readings(
+                &drive_full,
+                self.drive_ids.len(),
+                self.proj.as_ref(),
+                model.grid_df_hz,
+                fs,
+                self.band,
+            ),
+            condition_max(model, self.band),
+        );
+        self.response = resp.iter().map(|v| v / s).collect();
+        self.limit_response = lim.iter().map(|v| v / s).collect();
+        self.verdict = Some(verdict.clone());
+        let mut report = PlayReport {
+            play_index,
+            kind,
+            rung_db,
+            plays_at_rung: self.plays_at_rung,
+            verdict: verdict.clone(),
+            readings: rd,
+            limited: self.limited,
+            law_misses: self.misses.in_a_row(),
+            law_fault: None,
+            trip: None,
+            alarms,
+            law_call,
+            lag_frames: self.lag,
+        };
+        // After the play: the divergence stop.
+        if !repeat {
+            self.errors_at_rung.push(verdict.global_rms_error_pct);
+            let k = self.config.limits.divergence_plays as usize;
+            let e = &self.errors_at_rung;
+            if k > 0 && e.len() > k && e[e.len() - k - 1..].windows(2).all(|w| w[1] > w[0]) {
+                let t = Trip {
+                    kind: TripKind::Divergence,
+                    channel: None,
+                    value: verdict.global_rms_error_pct,
+                    bound: e[e.len() - k - 1],
+                    at_frame: None,
+                };
+                report.trip = Some(t.clone());
+                self.reports.push(report);
+                let _ = self.trip_end(t);
+                return Ok(self.reports.last().expect("pushed"));
+            }
+        }
+        self.reports.push(report);
+        self.after_play(repeat, rung_db, &verdict, &drive_full, n);
+        Ok(self.reports.last().expect("pushed"))
+    }
+
+    /// The ladder's decision after a judged play, then the law's call for
+    /// the next one.
+    fn after_play(
+        &mut self,
+        repeat: bool,
+        rung_db: f64,
+        verdict: &PlayVerdict,
+        drive_full: &[f64],
+        n: usize,
+    ) {
+        let lad = self.config.ladder.clone();
+        let play_index = self.reports.len() as u64;
+        let record_s = n as f64 / self.config.fs_hz;
+        let mut correct = true;
+        if repeat {
+            self.repeats_done += 1;
+            self.repeat_s += record_s;
+            if !verdict.passed {
+                if lad.end_on_repeat_miss {
+                    self.finish(
+                        Outcome::SafeStop,
+                        "repeat_missed_gate",
+                        "a repeat missed its gate".into(),
+                        None,
+                    );
+                    return;
+                }
+                self.push_alarm_repeat();
+            }
+            let done = match lad.repeats {
+                Repeats::Once => true,
+                Repeats::Count { count } => self.repeats_done >= count,
+                Repeats::Duration { duration_s } => self.repeat_s >= duration_s,
+            };
+            if done {
+                self.finish(
+                    Outcome::Completed,
+                    "completed",
+                    "full level passed and the repeats are played".into(),
+                    None,
+                );
+                return;
+            }
+            correct = lad.correct_between_repeats;
+        } else {
+            let full = rung_db == 0.0;
+            let p = self.plays_at_rung;
+            let last_guarded = self
+                .reports
+                .last()
+                .and_then(|r| r.law_call.as_ref())
+                .map(|c| !c.used || !c.limited_by.is_empty())
+                .unwrap_or(false);
+            let settled = {
+                let e: Vec<f64> = self
+                    .reports
+                    .iter()
+                    .rev()
+                    .take(p as usize)
+                    .map(|r| {
+                        r.verdict
+                            .controls
+                            .iter()
+                            .fold(0.0f64, |m, c| m.max(c.rms_error_pct))
+                    })
+                    .collect();
+                e.len() >= 2 && (e[1] - e[0]) < SETTLED_IMPROVEMENT_FRACTION * e[1]
+            };
+            let advance = if verdict.passed {
+                true
+            } else if full {
+                false
+            } else {
+                lad.rung_rule == RungRule::WhenSettled
+                    && !last_guarded
+                    && (settled || p >= lad.max_plays_per_rung)
+            };
+            if advance {
+                if verdict.passed || !full {
+                    self.rung_drives.push(RungDrive {
+                        rung_db,
+                        play_index,
+                        drive: drive_full.to_vec(),
+                    });
+                }
+                if lad.mode == LadderMode::Manual && !full {
+                    self.phase = Phase::Holding;
+                } else if full {
+                    if lad.repeats == Repeats::Once {
+                        self.finish(
+                            Outcome::Completed,
+                            "completed",
+                            "full level passed".into(),
+                            None,
+                        );
+                        return;
+                    }
+                    self.phase = Phase::Playing;
+                    correct = lad.correct_between_repeats;
+                } else {
+                    self.next_rung();
+                }
+            } else if p >= lad.max_plays_per_rung {
+                let t = Trip {
+                    kind: TripKind::NotConverged,
+                    channel: None,
+                    value: verdict.global_rms_error_pct,
+                    bound: f64::NAN,
+                    at_frame: None,
+                };
+                self.trips.push(t.clone());
+                self.finish(
+                    Outcome::NotConverged,
+                    "not_converged",
+                    format!("{p} plays at {rung_db} dB without a pass"),
+                    Some(t),
+                );
+                return;
+            }
+        }
+        if self.state == RunState::Finished {
+            return;
+        }
+        if self.handles.stop.load(Ordering::SeqCst) {
+            let _ = self.stop();
+            return;
+        }
+        if !correct {
+            return;
+        }
+        let budget = self.budget_s();
+        let (r, rep) = self.call_law(PlayKind::Play, budget);
+        let missed = r.is_err();
+        if let Some(last) = self.reports.last_mut() {
+            last.law_call = Some(rep.clone());
+        }
+        match r {
+            Ok(d) => {
+                self.misses.used();
+                self.drive = Some(d);
+            }
+            Err(f) => {
+                let tripped = self.misses.miss();
+                if let Some(last) = self.reports.last_mut() {
+                    last.law_misses = self.misses.in_a_row();
+                    last.law_fault = Some(f.reason().to_string());
+                }
+                if tripped {
+                    let t = Trip {
+                        kind: TripKind::LawFault,
+                        channel: None,
+                        value: self.misses.in_a_row() as f64,
+                        bound: self.misses.limit() as f64,
+                        at_frame: None,
+                    };
+                    self.trips.push(t.clone());
+                    self.finish(
+                        Outcome::LawFault,
+                        "law_fault",
+                        format!(
+                            "the law missed {} calls in a row: {f}",
+                            self.misses.in_a_row()
+                        ),
+                        Some(t),
+                    );
+                }
+            }
+        }
+        let _ = missed;
+    }
+
+    fn push_alarm_repeat(&mut self) {
+        if let Some(r) = self.reports.last_mut() {
+            r.alarms.push(Trip {
+                kind: TripKind::NotConverged,
+                channel: None,
+                value: r.verdict.global_rms_error_pct,
+                bound: f64::NAN,
+                at_frame: None,
+            });
+        }
+    }
+
+    fn next_rung(&mut self) {
+        self.rung += 1;
+        self.plays_at_rung = 0;
+        self.errors_at_rung.clear();
+        self.phase = Phase::Iterating;
+    }
+
+    /// Manual ladder: go up to the next rung after a pass.
+    pub fn advance(&mut self) -> Result<(), EngineError> {
+        if self.phase != Phase::Holding {
+            return Err(self.wrong_state());
+        }
+        self.next_rung();
+        Ok(())
+    }
+
+    /// Play until the run ends; how it ended.
+    pub fn run_to_end(&mut self) -> Result<RunEnd, EngineError> {
+        while self.state != RunState::Finished {
+            match self.phase {
+                Phase::AwaitingReview | Phase::Iterating | Phase::Playing => {
+                    self.play()?;
+                }
+                Phase::Holding => self.advance()?,
+                _ => return Err(self.wrong_state()),
+            }
+        }
+        Ok(self.end.clone().expect("finished implies an end"))
+    }
+
+    fn tripped_report(
+        &self,
+        play_index: u64,
+        kind: PlayKind,
+        rung_db: f64,
+        t: Trip,
+        law_call: Option<LawCallReport>,
+    ) -> PlayReport {
+        PlayReport {
+            play_index,
+            kind,
+            rung_db,
+            plays_at_rung: self.plays_at_rung,
+            verdict: PlayVerdict {
+                passed: false,
+                global_rms_error_pct: f64::NAN,
+                controls: Vec::new(),
+            },
+            readings: readings(
+                Vec::new(),
+                Vec::new(),
+                f64::NAN,
+                (f64::NAN, f64::NAN),
+                f64::NAN,
+            ),
+            limited: self.limited,
+            law_misses: self.misses.in_a_row(),
+            law_fault: None,
+            trip: Some(t),
+            alarms: Vec::new(),
+            law_call,
+            lag_frames: self.lag,
+        }
+    }
+
+    /// End the run on a trip: an operator abort, a station failure, or the
+    /// guard's own trip. The station was already taken to zero by the
+    /// firer's emergency stop when the watch ended the play.
+    fn trip_end(&mut self, t: Trip) -> EngineError {
+        self.trips.push(t.clone());
+        let (outcome, reason) = match t.kind {
+            TripKind::LawFault => (Outcome::LawFault, "law_fault"),
+            TripKind::Alignment | TripKind::Divergence => (Outcome::SafeStop, t.kind.as_str()),
+            _ if t.is_operator() => (Outcome::OperatorAbort, "operator"),
+            _ if t.channel.is_none() && t.value.is_nan() => (Outcome::Fault, "station"),
+            _ => (Outcome::Aborted, t.kind.as_str()),
+        };
+        let detail = match &t.channel {
+            Some(c) => format!(
+                "{} on channel {c}: {} against {}",
+                t.kind.as_str(),
+                t.value,
+                t.bound
+            ),
+            None => format!("{}: {} against {}", t.kind.as_str(), t.value, t.bound),
+        };
+        let urgent = matches!(
+            outcome,
+            Outcome::Aborted | Outcome::OperatorAbort | Outcome::Fault
+        );
+        if urgent {
+            if let Some(mut shot) = self.shot.take() {
+                let _ = shot.emergency_stop();
+            }
+        }
+        self.finish(outcome, reason, detail, Some(t.clone()));
+        EngineError::Station(format!("the run ended: {}", t.kind.as_str()))
+    }
+
+    /// End the run: stop and release the station, then record the end and
+    /// publish it (D20: released before finished).
+    fn finish(&mut self, outcome: Outcome, reason: &str, detail: String, trip: Option<Trip>) {
+        if let Some(mut shot) = self.shot.take() {
+            let _ = shot.stop();
+        }
+        self.end = Some(RunEnd {
+            outcome,
+            reason: reason.into(),
+            detail,
+            trip,
+        });
+        self.state = RunState::Finished;
+        self.phase = match outcome {
+            Outcome::Aborted | Outcome::OperatorAbort | Outcome::Fault => Phase::Aborted,
+            _ => Phase::Stopped,
+        };
+        if let Some(p) = self.publisher.as_mut() {
+            p(&RunEvent::Finished(outcome));
+        }
+    }
+
+    /// End the run between plays: the station is parked and released.
+    pub fn stop(&mut self) -> Result<(), EngineError> {
+        if matches!(self.state, RunState::Finished | RunState::Unconfigured) {
+            return Err(self.wrong_state());
+        }
+        self.finish(
+            Outcome::OperatorStop,
+            "operator",
+            "stopped by the operator".into(),
+            None,
+        );
+        Ok(())
+    }
+
+    /// Take every drive to zero at once and end the run.
+    pub fn abort(&mut self) -> Result<(), EngineError> {
+        if matches!(self.state, RunState::Finished | RunState::Unconfigured) {
+            return Err(self.wrong_state());
+        }
+        if let Some(mut shot) = self.shot.take() {
+            let _ = shot.emergency_stop();
+        }
+        self.finish(
+            Outcome::OperatorAbort,
+            "operator",
+            "aborted by the operator".into(),
+            None,
+        );
+        Ok(())
+    }
+}
+
+impl Drop for MimoTwrEngine {
+    /// A dropped engine (its controller gone) takes every drive to zero at
+    /// once.
+    fn drop(&mut self) {
+        if let Some(mut shot) = self.shot.take() {
+            let _ = shot.emergency_stop();
+        }
+    }
+}
+
+impl Trip {
+    fn operator(at_frame: i64) -> Trip {
+        Trip {
+            kind: TripKind::Envelope,
+            channel: Some(OPERATOR.into()),
+            value: f64::NAN,
+            bound: f64::NAN,
+            at_frame: Some(at_frame.max(0) as usize),
+        }
+    }
+
+    fn is_operator(&self) -> bool {
+        self.channel.as_deref() == Some(OPERATOR)
+    }
+
+    fn with_detail(self, _detail: String) -> Trip {
+        self
+    }
+}
+
+const OPERATOR: &str = "operator";
+
+fn peak_about_mean(x: &[f64]) -> f64 {
+    let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+    x.iter().fold(0.0f64, |a, v| a.max((v - m).abs()))
+}
+
+fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = p.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = p.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "a panic with no message".into()
+    }
+}
+
+/// How far the measured response sits from the model's prediction of it,
+/// frames: the lag of the summed correlation's peak within
+/// [`ALIGNMENT_SEARCH_FRAMES`] either side of zero. `None` when the record
+/// is too short or nothing correlates.
+fn alignment_deviation(measured: &[f64], predicted: &[f64], nc: usize, n: usize) -> Option<usize> {
+    let s = ALIGNMENT_SEARCH_FRAMES;
+    if n <= 4 * s {
+        return None;
+    }
+    let w = n - 2 * s;
+    let mut total = vec![0.0; 2 * s + 1];
+    for c in 0..nc {
+        let y = &measured[c * n + s..c * n + s + w];
+        let p = &predicted[c * n..c * n + w + 2 * s];
+        for (t, v) in total.iter_mut().zip(lag_scores(&[y], p, 2 * s)) {
+            *t += v;
+        }
+    }
+    let (best, score) = total
+        .iter()
+        .enumerate()
+        .fold((0, 0.0), |b, (i, &v)| if v > b.1 { (i, v) } else { b });
+    (score > 0.0).then(|| best.abs_diff(s))
+}

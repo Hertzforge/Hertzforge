@@ -1503,9 +1503,18 @@ dependencies = [
 name = "hertzforge-mimo-twr"
 version = "0.1.30"
 dependencies = [
+ "hertzforge-channel-table",
+ "hertzforge-dsp",
+ "hertzforge-hal",
+ "hertzforge-hal-sim",
+ "hertzforge-law-host",
+ "hertzforge-mimo-random",
  "hertzforge-mimo-twr-law-math",
+ "hertzforge-mimo-twr-laws",
+ "hertzforge-module-abi",
  "hertzforge-sdm",
  "hertzforge-shock-common",
+ "hertzforge-shock-host",
  "serde",
  "serde_json",
 ]

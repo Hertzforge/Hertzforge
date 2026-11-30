@@ -1,6 +1,7 @@
 //! The size limits of the first version, and the split of a record too long
 //! for one law-file call.
 
+use crate::engine::{LevelRule, RungRule};
 use hertzforge_mimo_twr_law_math::segment::SegmentPlan;
 
 /// The most control channels a run controls.
@@ -49,6 +50,93 @@ pub const DEFAULT_IDENTIFICATION_LEVEL_DB: f64 = -20.0;
 
 /// The highest drive ceiling, volts peak.
 pub const MAX_DRIVE_VPK: f64 = 10.0;
+
+/// **The identification level's rule when the setup does not name one.** The
+/// owner's decision, not settled: [`LevelRule::UnderReference`] is the
+/// design's rule (D4); [`LevelRule::FirstRungDrive`] is the one a tuning
+/// study found much closer on structures that change with level. This is
+/// the one place the default is set.
+pub const DEFAULT_LEVEL_RULE: LevelRule = LevelRule::UnderReference;
+
+/// **How a rung is left when the setup does not say.** The owner's decision,
+/// not settled: [`RungRule::OnPass`] is the design's rule (D9);
+/// [`RungRule::WhenSettled`] treats the lower rungs as an approach. This is
+/// the one place the default is set.
+pub const DEFAULT_RUNG_RULE: RungRule = RungRule::OnPass;
+
+/// [`RungRule::WhenSettled`]: a lower rung is left once the worst control's
+/// rms error improved by less than this fraction of itself from the play
+/// before to the last play (at least two plays made at the rung, and no
+/// guard changed or refused the drive on the last).
+pub const SETTLED_IMPROVEMENT_FRACTION: f64 = 0.05;
+
+/// The probe before identification plays every drive this far under the
+/// identification's highest drive, dB. It measures the pipeline lag and
+/// gives each level rule what it needs.
+pub const PROBE_LEVEL_DB: f64 = -20.0;
+
+/// The probe's length in grid blocks.
+pub const PROBE_BLOCKS: usize = 16;
+
+/// Identification's averages: this many grid blocks per drive, and never
+/// fewer than [`IDENTIFICATION_MIN_BLOCKS`].
+pub const IDENTIFICATION_BLOCKS_PER_DRIVE: usize = 8;
+/// See [`IDENTIFICATION_BLOCKS_PER_DRIVE`].
+pub const IDENTIFICATION_MIN_BLOCKS: usize = 32;
+
+/// The overlap of identification's averages.
+pub const IDENTIFICATION_OVERLAP: f64 = 0.5;
+
+/// The excitation's crest allowance: a random drive's peak is taken as this
+/// many times its rms when its level is held under a drive's ceiling.
+pub const EXCITATION_CREST: f64 = 4.0;
+
+/// A control is identified when at least this share of its lines in the band
+/// is trusted; under it the run holds (`coherence_hold`).
+pub const MIN_TRUSTED_SHARE: f64 = 0.5;
+
+/// The quiet frames before and after every record are at least the derived
+/// pipeline lag and one block, and never fewer than this.
+pub const MIN_QUIET_FRAMES: usize = 2048;
+
+/// Input overload: a sample at this fraction of its channel's range raises
+/// the alarm; at [`hertzforge_hal::INPUT_OVERLOAD_FRACTION`] the play stops.
+pub const INPUT_OVERLOAD_ALARM_FRACTION: f64 = 0.9;
+
+/// Loss of response: over a window of this length, seconds, where the
+/// reference's rms is at least [`RESPONSE_LOSS_ACTIVE_FRACTION`] of its whole
+/// rms, a control whose rms is under [`RESPONSE_LOSS_FRACTION`] of the
+/// reference's in that window has lost its response.
+pub const RESPONSE_LOSS_WINDOW_S: f64 = 0.25;
+/// See [`RESPONSE_LOSS_WINDOW_S`].
+pub const RESPONSE_LOSS_ACTIVE_FRACTION: f64 = 0.1;
+/// See [`RESPONSE_LOSS_WINDOW_S`] (-40 dB).
+pub const RESPONSE_LOSS_FRACTION: f64 = 0.01;
+
+/// The alignment check: the measured response matches the model's prediction
+/// of it at the lag in force to within this many frames, or the play trips
+/// `alignment` (single-output TWR's default).
+pub const ALIGNMENT_FRAMES: usize = 1;
+
+/// The search either side of the lag in force for the alignment check,
+/// frames.
+pub const ALIGNMENT_SEARCH_FRAMES: usize = 16;
+
+/// A law call's budget: this fraction of the record's length in seconds, the
+/// record taken as at least [`MIN_BUDGET_BASIS_S`] (single-output TWR's).
+pub const LAW_BUDGET_FRACTION: f64 = 0.25;
+/// See [`LAW_BUDGET_FRACTION`].
+pub const MIN_BUDGET_BASIS_S: f64 = 4.0;
+/// The first solve's budget, a multiple of a call's: the seed is the call
+/// that builds what the later ones reuse.
+pub const FIRST_SOLVE_BUDGET_FACTOR: f64 = 4.0;
+
+/// Short-time rms: windows of this length, seconds.
+pub const SHORT_TIME_RMS_WINDOW_S: f64 = 0.1;
+
+/// The drive's peak rise is counted against the drive in force only above
+/// this floor, dB under the largest line.
+pub const LINE_RISE_FLOOR_DB: f64 = 40.0;
 
 /// Samples a frame of a law-file call carries: every control's reference and
 /// response, every limit channel's response, the drive in force and the drive

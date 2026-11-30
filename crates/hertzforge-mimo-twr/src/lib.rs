@@ -18,40 +18,53 @@
 //! - [`law`]: the manifest, the check that a law accepts a run, and the law
 //!   traits ([`MimoTwrLaw`], [`MimoTwrLawFactory`]).
 //! - [`reference`]: the stored reference set ([`ReferenceSet`]).
-//! - [`engine`]: the run engine's public surface. Its run functions are not
-//!   built in this version and answer [`EngineError::NotBuilt`].
+//! - [`engine`]: the run's configuration, states, reports and errors.
+//! - [`run`]: the run engine ([`MimoTwrEngine`]): identification, the
+//!   prediction and its hold, the ladder and its plays under the watch, the
+//!   guards, the verdict and the readings. Its parts: [`condition`],
+//!   [`ident`], [`watch`], [`judge`], [`shot`] and [`record`].
 //!
 //! The law file world is `wit/control-law/twr-mimo.wit`; its records mirror
 //! these types field for field.
 
+pub mod condition;
 pub mod engine;
+pub mod ident;
+pub mod judge;
 pub mod law;
 pub mod limits;
 pub mod play;
+pub mod record;
 pub mod reference;
+pub mod run;
 pub mod setup;
+pub mod shot;
+pub mod watch;
 
 pub use engine::{
     ChannelReadings, ChannelRole, ChannelUse, ColumnAssignment, Conditioning, ControlPrediction,
     DriveLimits, DrivePrediction, EngineError, HoldAnswer, HoldChoice, IdentificationSettings,
-    LadderMode, LadderSettings, LawChoice, MimoTwrConfig, MimoTwrEngine, Outcome, Phase,
+    LadderMode, LadderSettings, LawCallReport, LawChoice, LevelRule, MimoTwrConfig, Outcome, Phase,
     PlayReport, Prediction, PredictionSettings, Readings, ReferenceSelection, Repeats, RunState,
-    Tolerances, Trip, TripKind,
+    RungRule, Tolerances, Trip, TripKind,
 };
 pub use law::{
     check_law_accepts, LawDescriptor, LawError, LawKind, LawManifest, LawRule, LawValue,
     MimoTwrLaw, MimoTwrLawFactory, BUILTIN_LAW_IDS, DEFAULT_LAW_ID,
 };
 pub use limits::{
-    Segmenting, BUILTIN_SAMPLE_CAP, LAW_FILE_SAMPLE_CAP, MAX_CONTROLS, MAX_DRIVES, MAX_LAW_VALUES,
-    MAX_LIMITS, MAX_RECORD_LEN,
+    Segmenting, BUILTIN_SAMPLE_CAP, DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE, LAW_FILE_SAMPLE_CAP,
+    MAX_CONTROLS, MAX_DRIVES, MAX_LAW_VALUES, MAX_LIMITS, MAX_RECORD_LEN,
 };
 pub use play::{
     check_outputs, drive_len_rule, ControlVerdict, InputRule, LawFault, ModelChange, OutputRule,
     PlayInputs, PlayKind, PlayOutputs, PlayVerdict,
 };
+pub use record::{IdentificationRecord, LagSource, LawRecord, RunEnd, RunRecord, RungDrive};
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
+pub use run::{IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles, WholeCall};
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};
+pub use shot::{FirerShot, ShotPath, StationFacts};
 
 pub use hertzforge_sdm::law::MimoShape;
 

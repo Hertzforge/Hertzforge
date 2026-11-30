@@ -727,6 +727,7 @@ fn config() -> MimoTwrConfig {
             coherence_floor: 0.8,
             level_db: -20.0,
             max_drive_vrms: 1.0,
+            level_rule: crate::limits::DEFAULT_LEVEL_RULE,
         },
         prediction: PredictionSettings {
             judge_reachable: false,
@@ -740,6 +741,7 @@ fn config() -> MimoTwrConfig {
             repeats: Repeats::Once,
             correct_between_repeats: false,
             end_on_repeat_miss: false,
+            rung_rule: crate::limits::DEFAULT_RUNG_RULE,
         },
         law: LawChoice {
             id: "matrix".into(),
@@ -753,21 +755,34 @@ fn config() -> MimoTwrConfig {
             divergence_plays: 3,
             law_misses: 3,
         },
+        band_hz: None,
     }
 }
 
+fn no_whole_call(
+    _: &mut dyn MimoTwrLaw,
+    _: &Setup,
+    _: &[String],
+    _: &PlayInputs<'_>,
+) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)> {
+    Err((0, LawFault::Failed("not used".into())))
+}
+
 #[test]
-fn mimo_twr_the_engine_is_not_built_and_says_so() {
+fn mimo_twr_the_engine_refuses_a_setup_it_cannot_run_by_name() {
+    let mut c = config();
+    c.reference.sha256 = reference_set().sha256;
     let e = match MimoTwrEngine::new(
-        config(),
+        c,
         std::sync::Arc::new(reference_set()),
         std::sync::Arc::new(Silent),
+        no_whole_call,
     ) {
         Err(e) => e,
-        Ok(_) => panic!("the engine is not built"),
+        Ok(_) => panic!("a setup with no channels was taken"),
     };
-    assert_eq!(e.reason(), "not_built");
-    assert!(e.to_string().contains("not built"), "{e}");
+    assert_eq!(e.reason(), "config_invalid");
+    assert!(e.to_string().contains("0 controls"), "{e}");
 }
 
 #[test]
