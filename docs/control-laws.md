@@ -1394,9 +1394,11 @@ was built.
 
 ### Checking a MIMO TWR law before hardware
 
-The check's cases and requirements are written, before any law was run against them, and every
-number in them is provisional. The runner that plays them on the simulator is not built yet, so
-no law file in this world has a check record, and none may arm on hardware.
+The check's cases and requirements were written before any law was run against them, and every
+number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
+world by its id or path) runs them on the simulator. A law file's result is recorded against its
+exact file at `mimo-twr-check 1`, and a law file may arm on hardware only with a passed record at
+that version; a built-in's result is reported and not recorded.
 
 Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
 structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
@@ -1430,8 +1432,28 @@ own requirement:
 
 A failed case is recorded with the requirement it broke and the number that broke it. A law file's
 scored verdicts are recorded against its exact file, and the softening cases are kept with them as
-information. A built-in law that fails a case goes on the simulator-only list; that list is empty
-until the check has run.
+information. A built-in law that fails a case is meant to go on the simulator-only list; that list
+is still empty, so the built-ins below are not yet held off hardware by their results.
+
+The first results (2026-11-30), each built-in at its defaults; the law files of `matrix` give the
+same verdicts and numbers as the native law. None of the three passes the check yet:
+
+| Case | `matrix` | `gradient` | `paired` |
+|---|---|---|---|
+| linear 4 x 4 | Passed, 6.80 % | Envelope trip on play 1, 0.553 against 0.546 | First drive refused, its predicted response over the first-drive bound |
+| short transient | Passed, 6.88 % | Envelope trip on play 1, 1.760 against 1.503 | First drive refused |
+| more controls than drives | Failed: 8 plays at full level without a pass, 12.08 % (worst control 18.59 %) | Envelope trip on play 1, 0.411 against 0.406 | First drive refused |
+| more drives than controls | Passed, 6.73 % | Envelope trip on play 1, 0.562 against 0.543 | Not run (the law takes no wide setup) |
+| transport delay of one frame | Failed: envelope trip on play 1, 0.685 against 0.504 | Envelope trip on play 1, 0.571 against 0.504 | First drive refused |
+| transport delay beyond the alignment check | Failed: first drive refused, before the alignment check | Passed: the alignment check ended play 1 at 4 frames | First drive refused |
+| identification error | Passed, 7.57 % | Envelope trip on play 1, 0.546 against 0.546 | Envelope trip on play 1, 0.534 against 0.524 |
+| measurement noise | Passed, 6.66 % | Envelope trip on play 1, 0.534 against 0.525 | First drive refused |
+| near-singular | Failed: envelope trip on play 1, 0.555 against 0.514 | Envelope trip on play 1, 0.568 against 0.514 | First drive refused |
+| light mode | Failed: spectral error 5.46 dB against 3 dB (rms error 7.88 %) | Envelope trip on play 1, 0.554 against 0.501 | First drive refused |
+| limit channel | Passed, 6.73 %, no play limited | Envelope trip on play 1, 0.554 against 0.489 | First drive refused |
+| output lag | Passed, 6.59 % | Envelope trip on play 1, 0.623 against 0.540 | First drive refused |
+| softening, mild (record) | Completed, 7.73 % | Envelope trip on play 1, 0.496 against 0.486 | First drive refused |
+| softening, moderate (record) | First drive refused | Envelope trip on play 1, 0.548 against 0.524 | First drive refused |
 
 ### The built-in MIMO TWR laws
 
