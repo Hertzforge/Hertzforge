@@ -86,6 +86,15 @@ function message(err: unknown): string {
 	return String(err);
 }
 
+/**
+ * Whether a row holds a param so that its form does not ask it: an object the tree's selection
+ * names, a field the row leaves out, the solid a form that applies as it goes is editing.
+ */
+function heldByRow(row: ActionRow | null, p: ParamDescriptor): boolean {
+	if (!row) return false;
+	return (!!p.options_from && !!row.fill && p.name in row.fill) || (!!row.live && p.name === 'solid') || !!row.omit?.includes(p.name);
+}
+
 // ---------------------------------------------------------------------------------------------
 
 class AnalyzeState {
@@ -232,7 +241,7 @@ class AnalyzeState {
 		return this.params
 			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
 			.filter((p) => p.name !== this.op?.commits)
-			.filter((p) => !p.in_view && !(p.options_from && row?.fill && p.name in row.fill) && !(row?.live && p.name === 'solid') && !row?.omit?.includes(p.name))
+			.filter((p) => !p.in_view && !heldByRow(row, p))
 			.map((p) => (p.name === 'format' && row?.formats ? { ...p, options: row.formats.map(({ value, label }) => ({ value, label })) } : p))
 			.map((p) => {
 				// the row's own words for a param's options, and the options it offers: DOF Mapping's
@@ -585,11 +594,27 @@ class AnalyzeState {
 
 	/** A row's operation, filled from the selection, with a format the object can be written in. */
 	private openRow(row: ActionRow): void {
-		this.pickAction({ id: row.id, fill: row.fill ?? {} });
+		this.fillFrom(row, row.fill ?? {});
 		this.formRow = row;
+	}
+
+	/** A row's operation takes `fill`, and holds a format the row's object can be written in. */
+	private fillFrom(row: ActionRow, fill: Record<string, string>): void {
+		this.pickAction({ id: row.id, fill });
 		const formats = row.formats;
 		if (formats && !formats.some((f) => f.value === this.currentValues.format)) {
 			this.pickAction({ id: row.id, fill: { format: formats[0].value } });
+		}
+	}
+
+	/**
+	 * A choice the row offers by name holds one of them: where the form holds none of them, `fill`
+	 * takes the one the row fills, or else the first it offers.
+	 */
+	private keepOffered(row: ActionRow, fill: Record<string, string>): void {
+		for (const [key, words] of Object.entries(row.labels ?? {})) {
+			const param = this.op?.params.find((p) => p.name === key);
+			if (param && !param.options && !(String(this.currentValues[key]) in words) && !(key in fill)) fill[key] = row.fill?.[key] ?? Object.keys(words)[0];
 		}
 	}
 
@@ -604,11 +629,8 @@ class AnalyzeState {
 		const given = row.fill ?? {};
 		const moved = (this.op?.params ?? []).some((p) => p.options_from?.startsWith('objects:') && p.name in given && was[p.name] !== given[p.name]);
 		const fill = moved ? { ...given } : Object.fromEntries(Object.entries(given).filter(([key, text]) => was[key] !== text));
-		// a choice the row offers by name holds one of them: a record no longer picked gives way to the first that is
-		for (const [key, words] of Object.entries(row.labels ?? {})) {
-			const param = this.op?.params.find((p) => p.name === key);
-			if (param && !param.options && !(String(this.currentValues[key]) in words) && !(key in fill)) fill[key] = row.fill?.[key] ?? Object.keys(words)[0];
-		}
+		// a record no longer picked gives way to the first that is
+		this.keepOffered(row, fill);
 		const before = JSON.stringify(this.currentValues);
 		this.pickAction({ id: row.id, fill });
 		this.formRow = row;
@@ -998,10 +1020,23 @@ class AnalyzeState {
 		if (op && !this.values[op.id]) this.values[op.id] = defaultValues(this.paramsOf(op));
 	}
 
+	/**
+	 * Defaults: every field the form asks goes back to the operation's default. What its row holds
+	 * without asking stays as the tree's selection filled it (the objects, records and parts
+	 * picked), so the form is still on what is picked and not on the first object of the kind; a
+	 * choice the row offers by name holds one it offers, and a format one the object can be written in.
+	 */
 	resetParams(): void {
 		const op = this.op;
-		if (op) this.values[op.id] = defaultValues(this.paramsOf(op));
+		if (!op) return;
+		const params = this.paramsOf(op);
+		this.values[op.id] = defaultValues(params);
 		this.triedRun = false;
+		const row = this.formRow;
+		if (!row) return;
+		const fill = Object.fromEntries(Object.entries(row.fill ?? {}).filter(([key]) => params.some((p) => p.name === key && heldByRow(row, p))));
+		this.keepOffered(row, fill);
+		this.fillFrom(row, fill);
 	}
 
 	/**
