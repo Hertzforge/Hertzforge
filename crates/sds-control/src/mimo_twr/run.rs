@@ -34,6 +34,7 @@ use hertzforge_mimo_twr::{
     EngineError, HoldAnswer, LadderMode, LawFault, MimoTwrEngine, MimoTwrLaw, Outcome, Phase,
     PlayInputs, PlayOutputs, RunState, Setup,
 };
+use hertzforge_module_abi::StationClass;
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,6 +73,9 @@ pub struct ArmContext {
     pub reference: Arc<hertzforge_mimo_twr::ReferenceSet>,
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The station class the law gate read; the class found at arm must be
+    /// the same.
+    pub gate_class: StationClass,
 }
 
 /// A request to the run thread.
@@ -134,6 +138,27 @@ pub struct RunPlan {
 
 pub fn refuse(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
+}
+
+/// The class that drives is the class the law gate read: a station that
+/// changed between the two (simulated devices found real at arm) could
+/// otherwise arm a law the gate passed for the other class. Refused
+/// `station_changed`.
+pub fn same_station_class(gate: StationClass, armed: StationClass) -> Result<(), MethodError> {
+    if gate == armed {
+        return Ok(());
+    }
+    let (g, a) = (
+        crate::station::class_name(gate),
+        crate::station::class_name(armed),
+    );
+    Err(refuse(
+        "station_changed",
+        format!(
+            "The station changed after the law was gated: it was {g} and is {a} at arm. Select the station again."
+        ),
+    )
+    .with_detail(json!({"gated": g, "armed": a})))
 }
 
 pub fn wrong_state(v: &MtView, verb: &str) -> MethodError {
@@ -898,6 +923,7 @@ impl Actor {
         )
         .map_err(|e| refuse("arm_refused", format!("The run could not be built: {e}.")))?;
         let built = crate::station::build(&ctx.station, &*ctx.scanner)?;
+        same_station_class(ctx.gate_class, built.station)?;
         let hardware = built.station.is_hardware();
         let lock = if hardware {
             Some(
@@ -2137,6 +2163,31 @@ fn release_then_publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A station class found at arm other than the one the law gate read
+    /// refuses the arm by name, saying both; the same class arms.
+    #[test]
+    fn mimo_twr_a_station_class_changed_between_the_law_gate_and_arm_refuses_the_arm() {
+        use StationClass as C;
+        let all = [C::HertzforgeSim, C::NiSimulated, C::NiReal];
+        for gate in all {
+            for armed in all {
+                let r = same_station_class(gate, armed);
+                if gate == armed {
+                    assert!(r.is_ok(), "{gate:?} at both");
+                    continue;
+                }
+                let e = r.unwrap_err();
+                assert_eq!(e.reason, Some("station_changed"), "{gate:?} then {armed:?}");
+                let detail = e.detail.as_deref().cloned().unwrap_or_default();
+                for (key, c) in [("gated", gate), ("armed", armed)] {
+                    let name = crate::station::class_name(c);
+                    assert_eq!(detail[key], name, "{gate:?} then {armed:?}: {detail}");
+                    assert!(e.message.contains(name), "{}", e.message);
+                }
+            }
+        }
+    }
 
     #[test]
     fn mimo_twr_the_lock_is_free_when_the_end_is_published() {

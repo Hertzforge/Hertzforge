@@ -6438,7 +6438,8 @@ structures.
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
 configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator
 only, on a hardware station), `law_not_checked` (a law file with no passed record of the check in
-force; the built-in `matrix` arms as a built-in), `drive_vpk` (`start` when the prediction puts a drive over its
+force; the built-in `matrix` arms as a built-in), `station_changed` (`arm` when the station class found at arm is not the one the law gate read;
+`detail` gives `gated` and `armed`), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
 the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
 rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
