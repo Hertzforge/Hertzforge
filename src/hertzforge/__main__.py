@@ -252,7 +252,9 @@ def _announce(url: str, opener: Callable[[str], bool]) -> None:
 
 def _open_app() -> int:
     """`hertzforge` with no command: the analysis service started with the
-    shell's built pages, and the interface opened in the default browser. It
+    shell's built pages, and the interface opened in the default browser. In
+    a source checkout whose shell was built before its sources last changed,
+    one line says so and names the command that builds it again. It
     stops `CLOSED_S` seconds after its last browser tab closes; the project
     lives on the tab's connection, so nothing is kept for a tab opened later.
     Where no browser opens (over SSH, on a server) the address is printed to
@@ -264,9 +266,10 @@ def _open_app() -> int:
     import webbrowser
 
     from hertzforge.service.__main__ import _serve
-    from hertzforge.service.server import shell_folder
+    from hertzforge.service.server import shell_folder, shell_stale
 
-    if shell_folder() is None:
+    folder = shell_folder()
+    if folder is None:
         # a fresh clone has neither the shell's packages nor its build, so both steps are named
         print("This install of hertzforge carries no interface. In a source checkout, build it "
               "once with Node.js: `npm ci --prefix ui`, then `npm --prefix ui run build`. "
@@ -275,6 +278,10 @@ def _open_app() -> int:
         return 1
 
     print(f"Starting Hertzforge {__version__}...", flush=True)
+    # a source checkout runs its Python as it stands and its shell from the last build
+    stale = shell_stale(folder)
+    if stale is not None:
+        print(stale, flush=True)
     logging.basicConfig(level=logging.WARNING, stream=sys.stderr,
                         format="%(asctime)s %(name)s %(levelname)s %(message)s")
     port = APP_PORT if _free(APP_PORT) else 0
