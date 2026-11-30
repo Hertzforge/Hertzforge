@@ -1546,7 +1546,11 @@ Its limit: it assumes the structure responds at test level as it did during the 
 identification. On a structure that changes with level it corrects toward the identified structure,
 not the one under test, and a resonance that has moved can be over- or under-driven. Where the
 identification is poorly conditioned the regularization limits the correction, so those
-frequencies may not reach the reference.
+frequencies may not reach the reference. With more controls than drives, judged against the
+reachable reference, its margin to the gate is small: on the check's tall 6 by 3 structure the
+worst control lands on either side of the 10 percent gate depending on the run's noise seed (with
+four seeds, 2 passed on the default grid and 1 on a grid of half its spacing). The check's tall
+case runs one seed, which passes at 8.97 percent.
 
 **`gradient`** (every shape). After each play it steps the drive along the model's adjoint of the
 weighted error, scaled on each line by one over the square of that line's largest singular value,
