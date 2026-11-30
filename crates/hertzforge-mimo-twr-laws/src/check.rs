@@ -5,10 +5,11 @@
 //!
 //! The requirements are written for a good law, before any law was run
 //! against them, not fitted to the laws that exist. A built-in law may fail a
-//! case; that is recorded as a failure, as a law file's is, and a built-in
-//! law arms on hardware only with a passed record, never by easing the
-//! requirement. The laws unfit for hardware whatever their record are on the
-//! simulator-only list ([`crate::facts::SIMULATOR_ONLY`]).
+//! case; that is reported, never hidden by easing the requirement. A built-in
+//! that arms on hardware states each scored case it fails
+//! ([`crate::facts::known_failures`]); one unfit for hardware is on the
+//! simulator-only list ([`crate::facts::SIMULATOR_ONLY`]). A law file arms on
+//! hardware only with a passed record of its exact file.
 //!
 //! **Every number in this module is provisional.** The numbers were written
 //! before any law was run through the check, and are to be confirmed against

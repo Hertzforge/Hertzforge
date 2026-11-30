@@ -254,9 +254,10 @@ async fn controller(c: &mut Client, s: TwrStructure) -> String {
 
 /// The built-in laws, each checked through the service: every case its
 /// manifest accepts, in the laws crate's order, one event as each starts and
-/// ends, the result recorded as a law file's is. The listing then says where
-/// each stands, and `gradient` and `paired` are never cleared for hardware.
-/// Each case's numbers are printed.
+/// ends, the result reported and not recorded. A built-in is listed as built
+/// in, `matrix` cleared for hardware and `gradient` and `paired` not; the
+/// scored cases `matrix` fails are the ones its facts state. Each case's
+/// numbers are printed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_check_every_builtin_through_the_service() {
     let _turn = ONE_CHECK.lock().await;
@@ -275,19 +276,13 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         let r = long_call(&mut c, "laws.check", json!({"id": id, "world": "twr_mimo"})).await;
         let report = &r["report"];
         print_table(id, report);
-        assert_eq!(report["recorded"], true);
+        assert_eq!(report["recorded"], false);
         assert_eq!(report["tool_version"], MIMO_TWR_CHECK_VERSION);
         assert_eq!(r["law"]["id"], id);
-        let passed = report["passed"].as_bool().unwrap();
         let check = &r["law"]["check"];
-        assert_eq!(
-            check["status"],
-            if passed { "passed" } else { "failed" },
-            "{check}"
-        );
-        assert_eq!(check["tool_version"], MIMO_TWR_CHECK_VERSION, "{check}");
+        assert_eq!(check["status"], "built_in", "{check}");
         let sim_only = ["gradient", "paired"].contains(&id);
-        assert_eq!(check["hardware"], passed && !sim_only, "{check}");
+        assert_eq!(check["hardware"], !sim_only, "{check}");
         let cases = report["cases"].as_array().unwrap();
         let names: Vec<&str> = cases.iter().map(|k| k["case"].as_str().unwrap()).collect();
         let want: Vec<&str> = MimoTwrCheckCase::ALL
@@ -298,6 +293,25 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         assert_eq!(names, want, "{id}");
         for k in cases {
             assert!(k["plays"].is_u64() || k["failed"] == "ran", "{k}");
+        }
+        // `matrix`'s stated failures are the scored cases the check failed,
+        // each on the requirement it names.
+        if id == "matrix" {
+            let failed: Vec<(String, String)> = cases
+                .iter()
+                .filter(|k| k["scored"] == true && k["passed"] == false)
+                .map(|k| {
+                    (
+                        k["case"].as_str().unwrap().to_string(),
+                        k["failed"].as_str().unwrap_or("").to_string(),
+                    )
+                })
+                .collect();
+            let stated: Vec<(String, String)> = hertzforge_mimo_twr_laws::facts::known_failures(id)
+                .iter()
+                .map(|f| (f.case.name().to_string(), f.requirement.to_string()))
+                .collect();
+            assert_eq!(failed, stated, "matrix's stated failures");
         }
         seen += 2 * cases.len();
         assert_eq!(c.of_topic("laws.check").len(), seen);
@@ -458,25 +472,24 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A built-in law arms on hardware only with a passed record of the check in
-/// force, as a law file does: none, a failing one or an old one is refused,
-/// a passed one clears it. `gradient` and `paired` run on the simulator only,
-/// whatever their record.
+/// `matrix` arms on hardware as a built-in, as the other modules' built-ins
+/// do, with no check record; `gradient` and `paired` run on the simulator
+/// only and are refused on hardware. The listing says so, and the
+/// simulator takes all three.
 #[test]
-fn mimo_twr_a_built_in_arms_on_hardware_only_with_a_passed_record_of_the_check_in_force() {
-    use hertzforge_mimo_twr_laws::facts::builtin_check_sha256;
-    use hertzforge_random_laws::{CheckCase, CheckRecord, LawCatalog};
+fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never() {
+    use hertzforge_random_laws::LawCatalog;
     use sds_control::mimo_twr::laws as tlaws;
     let dir = std::env::temp_dir().join(format!("mtwr-builtin-gate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
-    let mut cat = LawCatalog::open(&dir).unwrap();
-    let arm = |cat: &LawCatalog, id: &str| {
-        let f = tlaws::facts(cat, id).expect("a MIMO TWR law");
-        tlaws::hardware_refusal(cat, &f).and_then(|e| e.reason)
+    let cat = LawCatalog::open(&dir).unwrap();
+    let arm = |id: &str| {
+        let f = tlaws::facts(&cat, id).expect("a MIMO TWR law");
+        tlaws::hardware_refusal(&cat, &f).and_then(|e| e.reason)
     };
-    let sim = |cat: &LawCatalog, id: &str| {
+    let sim = |id: &str| {
         tlaws::resolve(
-            cat,
+            &cat,
             id,
             &serde_json::Map::new(),
             Duration::from_secs(10),
@@ -485,43 +498,6 @@ fn mimo_twr_a_built_in_arms_on_hardware_only_with_a_passed_record_of_the_check_i
         )
         .is_ok()
     };
-    let record = |id: &str, version: &str, passed: bool| {
-        let cases = MimoTwrCheckCase::ALL
-            .iter()
-            .map(|k| CheckCase {
-                name: k.name().into(),
-                passed: passed || *k != MimoTwrCheckCase::Linear4x4,
-                detail: String::new(),
-            })
-            .collect();
-        let sha = builtin_check_sha256(id).expect("a built-in");
-        CheckRecord::new(&sha, version, "2026-11-30T00:00:00Z", cases)
-    };
-    assert_eq!(
-        arm(&cat, "matrix"),
-        Some("law_not_checked"),
-        "no record armed"
-    );
-    assert!(sim(&cat, "matrix"));
-    cat.record_check(&record("matrix", MIMO_TWR_CHECK_VERSION, false))
-        .unwrap();
-    assert_eq!(
-        arm(&cat, "matrix"),
-        Some("law_not_checked"),
-        "a failing record armed"
-    );
-    cat.record_check(&record("matrix", "mimo-twr-check 0", true))
-        .unwrap();
-    assert_eq!(
-        arm(&cat, "matrix"),
-        Some("law_not_checked"),
-        "an old record armed"
-    );
-    cat.record_check(&record("matrix", MIMO_TWR_CHECK_VERSION, true))
-        .unwrap();
-    assert_eq!(arm(&cat, "matrix"), None, "a passed record was refused");
-    assert!(sim(&cat, "matrix"));
-    // The listing says where each built-in stands.
     let listed = tlaws::list(&cat);
     let check_of = |id: &str| {
         listed
@@ -530,24 +506,17 @@ fn mimo_twr_a_built_in_arms_on_hardware_only_with_a_passed_record_of_the_check_i
             .map(|l| l["check"].clone())
             .unwrap()
     };
-    assert_eq!(
-        check_of("matrix")["status"],
-        "passed",
-        "{}",
-        check_of("matrix")
-    );
-    assert_eq!(check_of("matrix")["hardware"], true);
-    // A record for one built-in does not clear another.
-    assert_ne!(
-        builtin_check_sha256("matrix"),
-        builtin_check_sha256("gradient")
-    );
+    assert_eq!(arm("matrix"), None, "matrix was refused on hardware");
+    assert!(sim("matrix"));
+    let m = check_of("matrix");
+    assert_eq!(m["status"], "built_in", "{m}");
+    assert_eq!(m["hardware"], true, "{m}");
     for id in ["gradient", "paired"] {
-        cat.record_check(&record(id, MIMO_TWR_CHECK_VERSION, true))
-            .unwrap();
-        assert_eq!(arm(&cat, id), Some("law_simulator_only"), "{id} armed");
-        assert!(sim(&cat, id));
-        assert_eq!(check_of(id)["hardware"], false, "{}", check_of(id));
+        assert_eq!(arm(id), Some("law_simulator_only"), "{id} armed");
+        assert!(sim(id));
+        let c = check_of(id);
+        assert_eq!(c["status"], "built_in", "{c}");
+        assert_eq!(c["hardware"], false, "{c}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

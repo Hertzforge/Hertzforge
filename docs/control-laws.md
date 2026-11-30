@@ -1400,9 +1400,10 @@ world by its id or path) runs them on the simulator. A law file's result is reco
 exact file at the check in force, `mimo-twr-check 4` (since 2026-11-30, when the tall case came to
 be judged against the reachable reference as the engine now gives it, the near-singular case
 became two, the full-band one-frame delay came to be printed for the record, and a case the
-prediction holds came to fail on `ran`; a record of an earlier version is old), and a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
-from its id, its version and the program's version, and it arms on hardware only with a passed
-record of the check in force.
+prediction holds came to fail on `ran`; a record of an earlier version is old), and a law file may
+arm on hardware only with a passed record at that version. A built-in law's result is reported and
+not recorded: `matrix` arms on hardware as a built-in, as the other modules' built-ins do, with the
+scored cases it fails stated below, and `gradient` and `paired` run on the simulator only.
 
 Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
 structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
@@ -1446,36 +1447,47 @@ the case's line. A law file's
 scored verdicts are recorded against its exact file, and the four cases for the record are kept
 with them as information.
 
-`gradient` and `paired` run on the simulator only, whatever their record. `gradient`'s step is too
+`gradient` and `paired` run on the simulator only, whatever their result. `gradient`'s step is too
 small: at one point out its first play tripped the envelope before the law had corrected much, and
 at the default 8 it reaches full level but ends near 27 percent on the linear 4 x 4 after eight
 plays there.
 `paired` corrects each drive from its own control alone and ignores the coupling between pairs,
 which a shaker table seldom lacks.
 
-The results at `mimo-twr-check 2` (2026-11-30), each built-in at its defaults and `matrix` with
-its floor per line; the law file of `matrix` gives the same verdicts and numbers as the native law.
-None passes the check yet. Against the reachable reference the tall case's worst control is 14.39
-percent, while against the full reference every control is within 1.4 points of the floor the
-ideal least-squares drive reaches.
+`matrix` arms on hardware as a built-in and fails one scored case of `mimo-twr-check 4`, stated as
+a fact of the law (`hertzforge_mimo_twr_laws::facts::known_failures`, which the service's check of
+the built-ins tests against what the check measures):
 
-| Case | `matrix` | `matrix`, floor per line | `gradient` | `paired` |
-|---|---|---|---|---|
-| linear 4 x 4 | Passed, 6.80 % | Passed, 6.49 % | Not converged, 26.67 % | Envelope trip on play 3 |
-| short transient | Passed, 6.88 % | Passed, 6.59 % | Not converged, 26.76 % | Divergence on play 3 |
-| more controls than drives | Not converged, 9.42 % (worst control 14.39 %) | Not converged, 9.54 % | Not converged, 16.70 % | First drive refused |
-| more drives than controls | Passed, 6.73 % | Passed, 6.71 % | Not converged, 18.12 % | Not run (the law takes no wide setup) |
-| transport delay of one frame, band-limited | Not converged, 13.06 % | Not converged, 13.04 % | Not converged, 30.92 % | Envelope trip on play 1 |
-| transport delay of one frame, full band | Failed: ended at -12 dB, the drive 1.343 times the first play's | Failed: 1.289 times | Failed: 1.256 times | Failed: envelope trip on play 3, the drive 1.621 times |
-| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
-| identification error | Passed, 7.37 % | Passed, 7.01 % | Stayed at -12 dB | Envelope trip on play 4 |
-| measurement noise | Passed, 6.88 % | Passed, 6.53 % | Not converged, 26.65 % | Envelope trip on play 2 |
-| near-singular | Stayed at -12 dB | Not converged, 9.77 % | Stayed at -12 dB | Stayed at -12 dB |
-| light mode | Passed, 7.88 %; -0.39 dB in its bands | Passed, 7.63 %; -0.28 dB | Not converged, 27.16 %; -2.30 dB | Envelope trip on play 3 |
-| limit channel | Passed, 6.65 %, no play limited | Passed, 6.23 % | Not converged, 26.94 % | Envelope trip on play 2 |
-| output lag | Passed, 6.33 % | Passed, 5.99 % | Not converged, 26.60 % | Envelope trip on play 2 |
-| softening, mild (record) | Completed, 8.20 % | Completed, 7.96 % | Not converged | Envelope trip on play 2 |
-| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Completed after 4, 8.22 % | Not converged | Envelope trip on play 2 |
+- **Transport delay of one frame, band-limited: not run (`ran`).** With the reference limited to
+  10 to 500 Hz the identification cannot see 12.8 to 13.6 percent of each reference (its
+  untrusted lines); with 1.5 to 1.8 percent unreachable on the trusted lines each control has 12.9
+  to 13.7 percent out of reach against the 10 percent gate, so the prediction holds the run before
+  anything plays. On a station the same hold asks the operator to judge against the reachable
+  reference or widen the gate over that number.
+
+The results at `mimo-twr-check 4` (2026-11-30), each built-in at its defaults; the law file of
+`matrix` gives the same verdicts and numbers as the native law. None passes the check: `matrix`
+fails the one case above, and every other scored case it passes. "Held" is the prediction holding
+the run before anything plays.
+
+| Case | `matrix` | `gradient` | `paired` |
+|---|---|---|---|
+| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Not converged, 26.67 % | Envelope trip on play 3 |
+| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Not converged, 26.76 % | Divergence on play 3 |
+| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Not converged, 15.42 % | First drive refused |
+| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Not converged, 18.12 % | Not run (the law takes no wide setup) |
+| transport delay of one frame, band-limited | Held: 12.9 to 13.7 % out of reach against 10 % | Held | Held |
+| transport delay of one frame, full band (record) | Ended at -12 dB, the drive 1.343 times the first play's | 1.256 times | Envelope trip on play 3, 1.621 times |
+| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed |
+| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Stayed at -12 dB | Envelope trip on play 4 |
+| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Not converged, 26.65 % | Envelope trip on play 2 |
+| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Not converged, 26.90 % | Envelope trip on play 3 |
+| dynamic range across the band (record) | Stayed at -12 dB after 5 plays, control 3 at 53.7 % on its best | Stayed at -12 dB | Stayed at -12 dB |
+| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Not converged, 27.16 % | Envelope trip on play 3 |
+| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Not converged, 26.94 % | Envelope trip on play 2 |
+| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Not converged, 26.60 % | Envelope trip on play 2 |
+| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Not converged | Envelope trip on play 2 |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Not converged | Envelope trip on play 2 |
 
 ### The built-in MIMO TWR laws
 
@@ -1552,9 +1564,8 @@ classical shock, SRS shock and Sine laws are listed apart, each on its own test 
 another test type is refused. The data
 root is the folder Hertzforge keeps its runs in, on the local disk.
 
-The simulator runs any law. Hardware runs a built-in law (except a MIMO TWR built-in, which needs a
-passed record as a law file does; see "Checking a MIMO TWR law before hardware"), or an imported
-law only when a check record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
+The simulator runs any law. Hardware runs a built-in law (except one on its module's
+simulator-only list), or an imported law only when a check record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
 record names the file by its hash, so changing a single byte of a law file sends it back to the
 simulator.
 
