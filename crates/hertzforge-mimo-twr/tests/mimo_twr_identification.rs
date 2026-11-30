@@ -257,3 +257,19 @@ fn mimo_twr_identification_rises_from_the_probe_in_bounded_checked_steps() {
         }
     }
 }
+
+/// The count the tests share (`first_play`'s) survives a test that fails
+/// while it holds the lock: that test still fails, and the next caller is
+/// answered, where before every later caller failed on the poisoned lock.
+#[test]
+fn mimo_twr_a_test_that_fails_inside_the_shared_count_does_not_fail_the_others() {
+    let key = "mimo_twr_a_count_whose_first_compute_fails".to_string();
+    let failed = std::thread::spawn({
+        let key = key.clone();
+        move || once_per_key(key, || panic!("a dry identification ended late"))
+    })
+    .join();
+    assert!(failed.is_err(), "the failure is not hidden");
+    assert_eq!(once_per_key(key.clone(), || 7), 7);
+    assert_eq!(once_per_key(key, || 8), 7);
+}
