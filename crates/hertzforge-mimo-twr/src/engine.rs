@@ -166,7 +166,8 @@ pub struct IdentificationSettings {
     /// The multiple coherence under which a control's line is not trusted.
     pub coherence_floor: f64,
     /// Under [`LevelRule::UnderReference`], a control's rms this far under
-    /// its reference's rms, dB.
+    /// its reference's rms, dB. At most the first rung's level: a setup
+    /// over it is refused.
     pub level_db: f64,
     /// The highest drive identification may use, volts rms.
     pub max_drive_vrms: f64,
@@ -259,7 +260,9 @@ impl Default for Tolerances {
     }
 }
 
-/// The guards on the drive the core applies to any law.
+/// The guards on the drive the core applies to any law. Each rise and the
+/// ratio must be finite and above 0, and each count at least 1: a setup
+/// otherwise is refused, naming the field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveLimits {
     /// The most the drive's peak may rise from one call to the next, dB.

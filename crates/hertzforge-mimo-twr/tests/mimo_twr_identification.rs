@@ -93,3 +93,68 @@ fn mimo_twr_the_time_identification_takes_is_known_before_it_starts_and_the_lag_
         id.trusted_pct
     );
 }
+
+fn refusal(
+    cfg: hertzforge_mimo_twr::MimoTwrConfig,
+    r: hertzforge_mimo_twr::ReferenceSet,
+) -> String {
+    match MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole) {
+        Err(e) => {
+            assert_eq!(e.reason(), "config_invalid", "{e}");
+            e.to_string()
+        }
+        Ok(_) => "taken".into(),
+    }
+}
+
+/// The identification level is bounded by the first rung: the reviewer's
+/// 0 dB setting, which identified Linear 4x4 at full level, and a -6 dB
+/// setting over the first rung of -12 dB are refused by name before
+/// anything plays; the first rung itself is taken.
+#[test]
+fn mimo_twr_an_identification_level_over_the_first_rung_is_refused_by_name() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    for level in [0.0, -6.0, -11.9] {
+        let mut cfg = config(s, &r, "matrix");
+        cfg.identification.level_rule = LevelRule::UnderReference;
+        cfg.identification.level_db = level;
+        let m = refusal(cfg, r.clone());
+        assert!(m.contains("level_db"), "{level} dB: {m}");
+    }
+    let mut cfg = config(s, &r, "matrix");
+    cfg.identification.level_db = -12.0;
+    assert!(MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).is_ok());
+}
+
+/// Every drive limit not finite, or not above 0, is refused by its name: a
+/// NaN or a negative there would make the answer guard's comparisons false
+/// and turn the guard off.
+#[test]
+fn mimo_twr_a_drive_limit_not_finite_or_not_positive_is_refused_by_name() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    type Set = fn(&mut hertzforge_mimo_twr::DriveLimits, f64);
+    let fields: [(&str, Set); 3] = [
+        ("max_peak_rise_db", |l, v| l.max_peak_rise_db = v),
+        ("max_line_rise_db", |l, v| l.max_line_rise_db = v),
+        ("first_drive_ratio", |l, v| l.first_drive_ratio = v),
+    ];
+    for (name, set) in fields {
+        for v in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            let mut cfg = config(s, &r, "matrix");
+            set(&mut cfg.limits, v);
+            let m = refusal(cfg, r.clone());
+            assert!(m.contains(name), "{name} = {v}: {m}");
+        }
+    }
+    for (name, n) in [("divergence_plays", 0u32), ("law_misses", 0)] {
+        let mut cfg = config(s, &r, "matrix");
+        match name {
+            "divergence_plays" => cfg.limits.divergence_plays = n,
+            _ => cfg.limits.law_misses = n,
+        }
+        let m = refusal(cfg, r.clone());
+        assert!(m.contains(name), "{name} = {n}: {m}");
+    }
+}

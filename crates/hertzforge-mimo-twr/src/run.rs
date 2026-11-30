@@ -342,6 +342,34 @@ impl MimoTwrEngine {
                 "the identification's drive, coherence floor or level is not valid",
             ));
         }
+        // Under either level rule, identification plays no control over the
+        // first rung's level.
+        if id.level_db > r[0] {
+            return Err(cfg_err(format!(
+                "identification level_db {} dB is over the first rung's {} dB",
+                id.level_db, r[0]
+            )));
+        }
+        let lim = &config.limits;
+        for (name, v) in [
+            ("max_peak_rise_db", lim.max_peak_rise_db),
+            ("max_line_rise_db", lim.max_line_rise_db),
+            ("first_drive_ratio", lim.first_drive_ratio),
+        ] {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(cfg_err(format!(
+                    "drive limit {name} is {v}, not a finite value above 0"
+                )));
+            }
+        }
+        for (name, v) in [
+            ("divergence_plays", lim.divergence_plays),
+            ("law_misses", lim.law_misses),
+        ] {
+            if v == 0 {
+                return Err(cfg_err(format!("drive limit {name} is 0, not at least 1")));
+            }
+        }
         grid_points(id.grid_points, fs).map_err(cfg_err)?;
         let band = match config.band_hz {
             Some([lo, hi]) if lo >= 0.0 && lo < hi && hi <= fs / 2.0 => (lo, hi),
