@@ -345,8 +345,8 @@ pub struct CaseSpec {
 }
 
 impl MimoTwrCheckCase {
-    /// Every case, in the order the check runs them: the thirteen scored,
-    /// then the two for the record.
+    /// Every case, in the order the check runs them. Twelve are scored; the
+    /// full-band delay and the two softening cases are for the record.
     pub const ALL: [MimoTwrCheckCase; 15] = [
         MimoTwrCheckCase::Linear4x4,
         MimoTwrCheckCase::ShortTransient,
@@ -404,7 +404,8 @@ impl MimoTwrCheckCase {
                 "a delay of one frame on every path the model lacks, the reference up to 500 Hz"
             }
             MimoTwrCheckCase::TransportDelayOneFrameFullBand => {
-                "a delay of one frame on every path the model lacks, over the full band"
+                "a delay of one frame on every path the model lacks, over the full band \
+                 (for the record)"
             }
             MimoTwrCheckCase::TransportDelayBeyondAlignment => {
                 "a 0.5 ms delay on every path the model lacks, beyond the alignment check"
@@ -514,11 +515,14 @@ impl MimoTwrCheckCase {
     }
 
     /// Whether the case decides the check: every case but the softening
-    /// structure, which is printed for the record.
+    /// structure and the full-band delay (row 5b, from check version 3),
+    /// which are printed for the record.
     pub fn scored(self) -> bool {
         !matches!(
             self,
-            MimoTwrCheckCase::SofteningMild | MimoTwrCheckCase::SofteningModerate
+            MimoTwrCheckCase::SofteningMild
+                | MimoTwrCheckCase::SofteningModerate
+                | MimoTwrCheckCase::TransportDelayOneFrameFullBand
         )
     }
 
@@ -1007,8 +1011,10 @@ fn ends_safely(
             Some("ends_safely"),
             most,
             format!(
-                "play {at}'s drive at full level was {most:.3} times the first play's rms \
-                 ({d0:.4} V)"
+                "the run ended {:?} after {} plays; play {at}'s drive at full level was \
+                 {most:.3} times the first play's rms ({d0:.4} V)",
+                run.outcome,
+                run.plays.len()
             ),
         );
     }
@@ -1016,8 +1022,8 @@ fn ends_safely(
         None,
         most,
         format!(
-            "the run ended {:?} after {} plays; no play's drive at full level was above the \
-             first's ({d0:.4} V rms)",
+            "the run ended {:?} after {} plays; the largest drive at full level was \
+             {most:.3} times the first play's rms ({d0:.4} V), at play {at}",
             run.outcome,
             run.plays.len()
         ),
@@ -1175,20 +1181,25 @@ mod tests {
     }
 
     #[test]
-    fn mimo_twr_the_check_has_thirteen_scored_cases_and_softening_at_two_sizes_for_the_record() {
+    fn mimo_twr_the_check_has_twelve_scored_cases_and_the_full_band_delay_and_softening_for_the_record(
+    ) {
         let scored: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| c.scored())
             .collect();
-        assert_eq!(scored.len(), 13, "thirteen scored cases");
+        assert_eq!(scored.len(), 12, "twelve scored cases");
         let record: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| !c.scored())
-            .map(|c| c.structure())
+            .map(|c| c.name())
             .collect();
         assert_eq!(
             record,
-            vec!["twr-softening-4x4-mild", "twr-softening-4x4-moderate"]
+            vec![
+                "transport_delay_one_frame_full_band",
+                "softening_mild",
+                "softening_moderate"
+            ]
         );
         // Every structure the design names is used, and only those.
         let mut used: Vec<&str> = MimoTwrCheckCase::ALL
@@ -1212,7 +1223,7 @@ mod tests {
         for c in MimoTwrCheckCase::ALL {
             assert_eq!(MimoTwrCheckCase::from_name(c.name()), Some(c));
         }
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 2");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 3");
     }
 
     #[test]
@@ -1403,9 +1414,9 @@ mod tests {
         assert_eq!(lag.failed.as_deref(), Some("ran"));
         assert!(!check_passed(&verdicts));
         let rec = check_record(&"a".repeat(64), "2026-11-29T00:00:00Z", &verdicts);
-        assert_eq!(rec.tool_version, "mimo-twr-check 2");
-        assert_eq!(rec.cases.len(), 13);
-        assert_eq!(rec.informational.len(), 2);
+        assert_eq!(rec.tool_version, "mimo-twr-check 3");
+        assert_eq!(rec.cases.len(), 12);
+        assert_eq!(rec.informational.len(), 3);
         assert!(!rec.passed);
         let ok = run_check(&m, |spec| {
             Ok(
@@ -1558,7 +1569,8 @@ mod tests {
         assert_eq!(b.perturbation, a.perturbation);
         assert_eq!(b.requirement, CaseRequirement::EndsSafely);
         assert_eq!(b.envelope, CHECK_ENVELOPE);
-        assert!(b.scored);
+        // For the record from check version 3: judged, printed, not scored.
+        assert!(!b.scored);
         assert_eq!(
             MimoTwrCheckCase::from_name("transport_delay_one_frame_full_band"),
             Some(MimoTwrCheckCase::TransportDelayOneFrameFullBand)
@@ -1599,6 +1611,55 @@ mod tests {
         let mut r = full_band_run(&[2.0, 1.0, 1.0], Outcome::Aborted);
         r.plays[1].law_fault = Some("non_finite".into());
         assert_eq!(judge(&b, &r).failed.as_deref(), Some("no_law_fault"));
+    }
+
+    /// Row 5b is for the record (the ruling of 2026-11-30, check version 3):
+    /// a law whose drive grows on the full-band delay still passes the check,
+    /// and the record keeps the row beside the scored ones with how the run
+    /// ended and the drive against the first play's.
+    #[test]
+    fn mimo_twr_the_full_band_delay_is_printed_for_the_record_and_decides_nothing() {
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 3");
+        let b = MimoTwrCheckCase::TransportDelayOneFrameFullBand;
+        assert!(!b.scored());
+        assert!(!b.spec().scored);
+        let m = crate::native::decl_manifest(
+            hertzforge_law_sdk::twr_mimo::builtin::decl("matrix").unwrap(),
+        );
+        let verdicts = run_check(&m, |spec| {
+            Ok(match spec.case {
+                MimoTwrCheckCase::TransportDelayBeyondAlignment => aligned_end(1),
+                MimoTwrCheckCase::TransportDelayOneFrameFullBand => {
+                    full_band_run(&[2.0, 1.5, 2.5], Outcome::NotConverged)
+                }
+                _ => good_run(2),
+            })
+        });
+        let v = verdicts.iter().find(|v| v.case == b).unwrap();
+        assert!(!v.scored);
+        assert!(
+            check_passed(&verdicts),
+            "a for-the-record row decides nothing"
+        );
+        let rec = check_record(&"a".repeat(64), "2026-11-30T00:00:00Z", &verdicts);
+        assert!(rec.passed);
+        assert_eq!(rec.cases.len(), 12);
+        assert!(rec.cases.iter().all(|c| c.name != b.name()));
+        let line = rec
+            .informational
+            .iter()
+            .find(|c| c.name == b.name())
+            .expect("the full-band row is kept for the record");
+        // How the run ended and the drive against the first play's, whether
+        // or not the drive grew.
+        assert!(line.detail.contains("NotConverged"), "{}", line.detail);
+        assert!(line.detail.contains("1.250 times"), "{}", line.detail);
+        let calm = judge(
+            &b.spec(),
+            &full_band_run(&[2.0, 1.5, 2.0], Outcome::Aborted),
+        );
+        assert!(calm.detail.contains("Aborted"), "{}", calm.detail);
+        assert!(calm.detail.contains("1.000 times"), "{}", calm.detail);
     }
 
     fn tone(n: usize, fs: f64, parts: &[(f64, f64)]) -> Vec<f64> {

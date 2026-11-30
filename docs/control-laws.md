@@ -1397,9 +1397,10 @@ was built.
 The check's cases and requirements were written before any law was run against them, and every
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
-exact file at the check in force, `mimo-twr-check 2` (since 2026-11-30, when the one-frame delay
-became two cases and the light mode came to be judged on its own bands; a record of `mimo-twr-check
-1` is old), and a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
+exact file at the check in force, `mimo-twr-check 3` (since 2026-11-30: at version 2 the one-frame
+delay became two cases and the light mode came to be judged on its own bands; at version 3 the
+full-band one-frame delay became a case for the record; a record of an earlier version is old), and
+a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
 from its id, its version and the program's version, and it arms on hardware only with a passed
 record of the check in force.
 
@@ -1424,7 +1425,7 @@ own requirement:
 | more controls than drives | `twr-tall-6x3`, each control judged against the response the drives can reach | Nothing more |
 | more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
 | transport delay of one frame, band-limited | Linear 4 x 4, one frame on every path after identification that the model lacks; the reference and the run's band 10 to 500 Hz | Five plays at full level |
-| transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | In place of the common requirements but the law's: the run completes or ends on a guard (an abort, a safe stop, the ladder's plays running out), and no play's drive at full level, a tripped play's included, has an rms above the first play's |
+| transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | Printed for the record, not a pass condition: how the run ended, and the largest play's drive rms at full level, a tripped play's included, against the first play's. It is shown as passed when the run completed or ended on a guard (an abort, a safe stop, the ladder's plays running out) with no play's drive above the first play's |
 | transport delay beyond the alignment check | Linear 4 x 4, 0.5 ms (4.1 frames) on every path after identification; the envelope at its widest (1.0 and 1.0, 16 points out) so the play plays whole | In place of the common requirements: the first play ends on the alignment check in a safe stop and nothing is played after it. No law is asked to pass this delay; the controller's guard catches it |
 | identification error | Linear 4 x 4, the model the law is given 3 dB high on every path | Five plays at full level |
 | measurement noise | Linear 4 x 4, noise 40 dB under full level on every response | Five plays; the global rms error on the last full-level play within 2 points of its best there |
@@ -1434,12 +1435,16 @@ own requirement:
 | output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
 | softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |
 
+A one-frame delay at 8192 Hz turns a line by 88 degrees at 2000 Hz, past where a correction can
+converge at the default gain, so over the full band no law is asked to pass it: the case shows how a
+law behaves there. The band-limited case is the one that decides.
+
 A failed case is recorded with the requirement it broke and the number that broke it. A play ended
 by the envelope says both the sample that tripped and the play's worst excursion against the band
 (its value, the band, how many times the band, the control and the frame), in the run's end and on
 the case's line. A law file's
-scored verdicts are recorded against its exact file, and the softening cases are kept with them as
-information.
+scored verdicts are recorded against its exact file, and the full-band delay and the softening
+cases are kept with them as information.
 
 `gradient` and `paired` run on the simulator only, whatever their record. `gradient`'s step is too
 small: at one point out its first play tripped the envelope before the law had corrected much, and
@@ -1449,7 +1454,8 @@ plays there.
 which a shaker table seldom lacks.
 
 The results at `mimo-twr-check 2` (2026-11-30), each built-in at its defaults and `matrix` with
-its floor per line; the law file of `matrix` gives the same verdicts and numbers as the native law.
+its floor per line (version 3 changes only whether the full-band delay is scored, so every row's
+result stands); the law file of `matrix` gives the same verdicts and numbers as the native law.
 None passes the check yet. Against the reachable reference the tall case's worst control is 14.39
 percent, while against the full reference every control is within 1.4 points of the floor the
 ideal least-squares drive reaches.
@@ -1461,7 +1467,7 @@ ideal least-squares drive reaches.
 | more controls than drives | Not converged, 9.42 % (worst control 14.39 %) | Not converged, 9.54 % | Not converged, 16.70 % | First drive refused |
 | more drives than controls | Passed, 6.73 % | Passed, 6.71 % | Not converged, 18.12 % | Not run (the law takes no wide setup) |
 | transport delay of one frame, band-limited | Not converged, 13.06 % | Not converged, 13.04 % | Not converged, 30.92 % | Envelope trip on play 1 |
-| transport delay of one frame, full band | Failed: ended at -12 dB, the drive 1.343 times the first play's | Failed: 1.289 times | Failed: 1.256 times | Failed: envelope trip on play 3, the drive 1.621 times |
+| transport delay of one frame, full band (record) | Ended at -12 dB, the drive 1.343 times the first play's | Ended at -12 dB, 1.289 times | Ended at -12 dB, 1.256 times | Envelope trip on play 3, the drive 1.621 times |
 | transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
 | identification error | Passed, 7.37 % | Passed, 7.01 % | Stayed at -12 dB | Envelope trip on play 4 |
 | measurement noise | Passed, 6.88 % | Passed, 6.53 % | Not converged, 26.65 % | Envelope trip on play 2 |

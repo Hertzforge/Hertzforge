@@ -433,7 +433,7 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
         .unwrap();
     assert_eq!(arm(&cat), Some("law_not_checked"), "a failing record armed");
     assert!(sim(&cat));
-    for old in ["mimo-twr-check 0", "mimo-twr-check 1"] {
+    for old in ["mimo-twr-check 0", "mimo-twr-check 1", "mimo-twr-check 2"] {
         cat.record_check(&record(old, true)).unwrap();
         assert_eq!(arm(&cat), Some("law_not_checked"), "{old} armed");
     }
