@@ -8,6 +8,7 @@ import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
 import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
@@ -2291,33 +2292,72 @@ export class ProjectState {
 
 	/** The objects copied from the tree (Cmd-C), pasted as copies (Cmd-V). */
 	copied = $state.raw<string[]>([]);
+	/** The DOF labels of the channels copied from the tree (Cmd-C), pasted onto other channels (Cmd-V). */
+	copiedDofs = $state.raw<string[] | null>(null);
 
+	/**
+	 * Cmd-C: with channels picked under an object, their DOF labels, top to bottom; otherwise the
+	 * objects picked. Either goes on the clipboard as text, a label or a name a line, so the labels
+	 * paste into a spreadsheet as a column.
+	 */
 	copySelection(): boolean {
+		const withPicks = Object.keys(this.pickedParts);
+		const dofs = withPicks.length === 1 ? pickedDofs(this.children[withPicks[0]], this.selection.records[withPicks[0]]) : null;
+		if (withPicks.length > 1 && withPicks.some((name) => pickedDofs(this.children[name], this.selection.records[name]))) {
+			this.error = 'Copy the DOF labels of the channels picked under one object';
+			return true;
+		}
 		const names = [...this.selection.objects];
-		if (!names.length) return false;
-		this.copied = names;
+		if (!dofs && !names.length) return false;
+		this.copied = dofs ? [] : names;
+		this.copiedDofs = dofs;
 		this.error = null;
 		try {
-			void navigator.clipboard?.writeText(names.join('\n')).catch(() => {});
+			void navigator.clipboard?.writeText((dofs ?? names).join('\n')).catch(() => {});
 		} catch {
 			// no clipboard here; the copy still lives in the shell
 		}
 		return true;
 	}
 
-	async paste(): Promise<boolean> {
+	/**
+	 * Cmd-V: files copied elsewhere are imported; DOF labels go onto the channels picked, or onto
+	 * every channel of the objects picked whole (`project.rename_dofs`); objects copied in the
+	 * tree are pasted as copies. `text` is what the clipboard held as text, when the paste brought
+	 * it: a column of DOFs copied from a spreadsheet is pasted as labels.
+	 */
+	async paste(text = ''): Promise<boolean> {
 		// files copied elsewhere since: a copy here puts text on it and no file
 		const paths = await pastedFiles();
 		if (paths.length) {
 			await this.dropPaths(paths);
 			return true;
 		}
-		const ours = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));
-		if (!ours.length) {
+		const labels = labelsToPaste(text, this.copiedDofs, this.copied);
+		const ours = this.copiedDofs?.join('\n') ?? null;
+		const channels = Object.keys(this.pickedParts).some((name) => pickedDofs(this.children[name], this.selection.records[name]));
+		if (labels && (channels || ours !== null || !this.copied.length)) {
+			if (!this.selection.objects.length) {
+				this.error = 'Pick the channels to paste the DOF labels onto';
+				return false;
+			}
+			return this.pasteDofs(labels);
+		}
+		const objects = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));
+		if (!objects.length) {
 			this.error = this.copied.length ? 'The copied objects are not in this project' : 'Nothing copied to paste';
 			return false;
 		}
-		return this.duplicate(ours);
+		return this.duplicate(objects);
+	}
+
+	/** DOF labels pasted onto the channels picked under each object picked, or all of an object picked whole. */
+	async pasteDofs(dofs: string): Promise<boolean> {
+		const names = [...this.selection.objects];
+		const count = dofs.split(/[,;\s]+/).filter(Boolean).length;
+		const ok = await this.act(`Pasting ${count} DOF label${count === 1 ? '' : 's'}`, 'project.rename_dofs', pasteParams(names, this.selection.records, dofs));
+		if (ok) for (const name of names) void this.loadChildren(name);
+		return ok;
 	}
 
 	/**

@@ -1175,33 +1175,75 @@ class Project(dict):
         """
         # The channel, not the point (Brandon, 2026-09-06): the other
         # channel at that node is changed explicitly if it should be.
+        return self.rename_dofs(source, [(old, new, quantity)])
+
+    def rename_dofs(self, source: Any, changes: Any, *, check: bool = False) -> list[str]:
+        """Correct several channels' coordinates at once, on an object and
+        on every object derived from it. In the app, copy the DOF labels
+        of channels picked in the tree (Cmd-C) and paste them onto the
+        channels of another object (Cmd-V).
+
+        The changes are made together, as `DataArray.rename_dofs` makes
+        them: channels may swap coordinates or shift by one, and only the
+        result is checked. Each object derived from the source takes the
+        changes for the channels it carries.
+
+        Parameters
+        ----------
+        source : str or object
+            The object whose channels are corrected.
+        changes : sequence of (str, str, str or None)
+            For each channel, the coordinate it has, the coordinate to give
+            it, and its quantity (every quantity at the coordinate when
+            None).
+        check : bool
+            Check the changes on the source and what derives from it
+            without making them, so several sources can be checked before
+            any is changed.
+
+        Returns
+        -------
+        list of str
+            The names of the objects changed, the source first; with
+            `check`, the source alone.
+        """
+        from .core.validate import dofs as _dofs
+
         name = self.name_of(source)
         obj = self[name]
-        if not hasattr(obj, 'rename_dof'):
+        if not hasattr(obj, 'rename_dofs'):
             raise TypeError(f'{name} has no coordinates to rename')
-        obj.rename_dof(old, new, quantity)
-        changed = [name]
+        changes = [(str(old).strip(), str(new), quantity) for old, new, quantity in changes]
         descended = [other for other in self.provenance
-                     if other in self and self._descends_from(other, name)]
+                     if other in self and self._descends_from(other, name)
+                     and hasattr(self[other], 'rename_dofs')]
+        # every object is checked before any is changed, so a refusal leaves the source and
+        # what was derived from it agreeing; a derived object takes the changes for the
+        # channels it carries, and a modal transformation carries none of the source's
+        obj.rename_dofs(changes, check=True)
         for other in descended:
-            derived = self[other]
-            if not hasattr(derived, 'rename_dof'):
-                continue
             try:
-                if derived.rename_dof(old, new, quantity):
-                    changed.append(other)
-            except ValueError:
-                # the channel is not on this one — a modal
-                # transformation carries none of the source's
-                continue
+                self[other].rename_dofs(changes, partial=True, check=True)
+            except ValueError as error:
+                raise ValueError(f'{other}, derived from {name}: {error}') from None
+        if check:
+            return [name]
+        obj.rename_dofs(changes)
+        changed = [name]
+        for other in descended:
+            if self[other].rename_dofs(changes, partial=True):
+                changed.append(other)
         # a stated role in a fingerprint names the channel by its old
         # coordinate, and correcting a coordinate changes no number
+        normal = {(old, quantity): _dofs([new], 'DOF')[0] for old, new, quantity in changes}
+
+        def renamed(dof: str, kind: str) -> str:
+            return normal.get((dof, kind), normal.get((dof, None), dof))
         for other in descended:
             state = self.provenance[other].get('state')
             if state and state[0] == 'averaging+roles':
-                state[1]['roles'] = sorted(
-                    [new if dof == old and quantity in (None, kind) else dof, kind, role]
-                    for dof, kind, role in state[1]['roles'])
+                state[1]['roles'] = sorted([renamed(dof, kind), kind, role]
+                                           for dof, kind, role in state[1]['roles'])
         return changed
 
     def _descends_from(self, name: str, ancestor: str) -> bool:

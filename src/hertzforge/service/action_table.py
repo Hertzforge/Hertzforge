@@ -444,6 +444,9 @@ NESTS: dict[str, tuple[str, ...]] = {
                               'project.compute_multiple_coherence', 'project.compute_spectra',
                               'project.geometry_from_motion'),
     'project.resample_reading': ('project.resample',),
+    # the labels copied from one object's channels pasted onto another's: under the rename
+    # of one DOF, which it does for many at once
+    'project.rename_dof': ('project.rename_dofs',),
     'project.shocks': ('project.detect_shocks', 'project.set_shock', 'project.remove_shock',
                        'project.pulse_check', 'project.compute_srs'),
     'project.time_statistics': ('project.kurtosis', 'project.amplitude_spectrum',
@@ -660,7 +663,7 @@ def _sets_row(project: Any, op: Operation, names: list[str],
 #: previewed, and Apply makes a copy of each with the same settings, into a group of their own
 #: (`Project.filter_histories`, `Project.rescale_histories`)
 SEVERAL_HISTORIES = frozenset({'project.set_filter', 'project.rescale',
-                               'project.geometry_from_motion'})
+                               'project.geometry_from_motion', 'project.rename_dofs'})
 #: of those, the ones that read their histories together and take one geometry beside
 #: them, as the param named: the nodes already placed (`Project.motion_sensors`)
 GEOMETRY_BESIDE = {'project.geometry_from_motion': 'known'}
