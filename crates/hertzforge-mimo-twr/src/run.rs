@@ -672,13 +672,13 @@ impl MimoTwrEngine {
                 .map(|(c, ch)| {
                     // What the control is judged against: its reference, or
                     // its reachable reference when the hold was answered so.
+                    let own = &self.ref_full[c * n..(c + 1) * n];
                     let target = match (&self.reachable, self.judges_reachable(c)) {
                         (Some(r), true) => &r[c * n..(c + 1) * n],
-                        _ => &self.ref_full[c * n..(c + 1) * n],
+                        _ => own,
                     };
                     let r: Vec<f64> = target.iter().map(|v| v * s).collect();
-                    let m = r.iter().sum::<f64>() / n as f64;
-                    let pk = r.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
+                    let pk = envelope_peak(target, own) * s;
                     WatchedControl {
                         channel: ch.id.clone(),
                         slot: ch.slot,
@@ -1073,10 +1073,11 @@ impl MimoTwrEngine {
                     None => false,
                 };
                 let untrusted = (lo..=hi).filter(|&k| !model.trusted[c * lines + k]).count();
-                let note = (u > 100.0).then(|| {
+                let nj = p.not_judged_pct[c];
+                let note = (untrusted > 0).then(|| {
                     format!(
-                        "over 100 % as computed: {untrusted} of the band's {} lines are not trusted \
-                         and count as unreachable",
+                        "{untrusted} of the band's {} lines are not trusted for this control: \
+                         {nj:.1} % of its reference is there and is not judged for reach",
                         hi + 1 - lo
                     )
                 });
@@ -1086,6 +1087,7 @@ impl MimoTwrEngine {
                 ControlPrediction {
                     channel: self.control_ids[c].clone(),
                     unreachable_pct: u,
+                    not_judged_pct: nj,
                     gate_pct: self.gates[c],
                     held: h,
                     peak_velocity: kin.map(|k| k.0),
@@ -2090,6 +2092,13 @@ fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
 /// frames: the lag of the summed correlation's peak within
 /// [`ALIGNMENT_SEARCH_FRAMES`] either side of zero. `None` when the record
 /// is too short or nothing correlates.
+/// The peak about the mean the envelope of a control is built on: its
+/// target's, never more than [`REACHABLE_BAND_FACTOR`] times its own
+/// reference's.
+pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
+    peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
+}
+
 fn alignment_deviation(measured: &[f64], predicted: &[f64], nc: usize, n: usize) -> Option<usize> {
     let s = ALIGNMENT_SEARCH_FRAMES;
     if n <= 4 * s {

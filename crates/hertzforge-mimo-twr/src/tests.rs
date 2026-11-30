@@ -945,3 +945,15 @@ fn mimo_twr_the_owners_defaults_are_the_first_rung_level_and_leaving_a_settled_r
     assert_eq!(c.identification.level_rule, LevelRule::UnderReference);
     assert_eq!(c.ladder.rung_rule, RungRule::OnPass);
 }
+
+#[test]
+fn mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference() {
+    use crate::limits::REACHABLE_BAND_FACTOR;
+    use crate::run::envelope_peak;
+    let reference: Vec<f64> = (0..64).map(|k| (k as f64 * 0.3).sin()).collect();
+    let wide: Vec<f64> = reference.iter().map(|v| 6.75 * v).collect();
+    let narrow: Vec<f64> = reference.iter().map(|v| 0.5 * v).collect();
+    let own = envelope_peak(&reference, &reference);
+    assert!(envelope_peak(&wide, &reference) <= REACHABLE_BAND_FACTOR * own);
+    assert_eq!(envelope_peak(&narrow, &reference), 0.5 * own);
+}

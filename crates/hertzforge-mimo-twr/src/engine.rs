@@ -366,6 +366,12 @@ pub struct ControlPrediction {
     /// The part of the reference the drives cannot reach by the model,
     /// percent of the reference's rms.
     pub unreachable_pct: f64,
+    /// The part of the reference on lines of the band where the model does
+    /// not trust this control, percent of the reference's rms: nothing is
+    /// claimed about what the drives reach there, and it is not in
+    /// `unreachable_pct`.
+    #[serde(default)]
+    pub not_judged_pct: f64,
     /// The control's gate, percent.
     pub gate_pct: f64,
     /// The unreachable part is over the gate: the control holds the run.
@@ -374,8 +380,8 @@ pub struct ControlPrediction {
     /// `None` where the units do not allow it.
     pub peak_velocity: Option<f64>,
     pub displacement_pkpk: Option<f64>,
-    /// Why the number reads as it does where it needs saying: over 100 when
-    /// lines the model does not trust count as unreachable.
+    /// Why the numbers read as they do where it needs saying: how many of
+    /// the band's lines the model does not trust for this control.
     pub note: Option<String>,
     /// The velocity or displacement asked for is over the limit entered:
     /// the run holds and no hold choice clears it.

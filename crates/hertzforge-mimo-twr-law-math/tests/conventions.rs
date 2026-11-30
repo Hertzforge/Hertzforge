@@ -513,3 +513,49 @@ fn mimo_twr_growth_clamp_per_line_and_on_the_peak() {
 fn peak(x: &[f64]) -> f64 {
     x.iter().fold(0.0f64, |m, v| m.max(v.abs()))
 }
+
+#[test]
+fn mimo_twr_an_untrusted_line_is_not_judged_and_the_reachable_reference_is_the_reference_there() {
+    // Control 0 of a tall 6x3 untrusted on grid lines 20 to 40 (80 to 160
+    // Hz): nothing is claimed about what it can reach there.
+    let (fs, nr) = (1024.0, 1024usize);
+    let s = Structure::seeded(31, 6, 3, 4, 40.0, 300.0, 0.002);
+    let mut model = s.model(fs / 256.0, 129);
+    model.trusted[20..=40].fill(false);
+    let band = (20.0, 400.0);
+    let reference = reference_in_band(34, 6, nr, fs, band);
+    let pred = predict(&model, &ctx(fs, band, 6), settle(), &reference).unwrap();
+    eprintln!(
+        "unreachable {:?}\nnot judged {:?}",
+        pred.unreachable_pct, pred.not_judged_pct
+    );
+    let lines = nr / 2 + 1;
+    let r = channels_rfft(&reference, 6, nr).unwrap();
+    let y = channels_rfft(&pred.reachable, 6, nr).unwrap();
+    let mut seen = 0;
+    for k in 0..lines {
+        let f = k as f64 * fs / nr as f64;
+        if f > 84.0 && f < 156.0 {
+            seen += 1;
+            let d = (y[k] - r[k]).norm();
+            assert!(d <= 1e-9 * r[k].norm().max(1.0), "line {k}: {d}");
+        }
+    }
+    assert!(seen > 0);
+    assert!(pred.not_judged_pct[0] > 1.0, "{:?}", pred.not_judged_pct);
+    assert!(pred.not_judged_pct[1..].iter().all(|v| *v == 0.0));
+
+    for c in 0..6 {
+        assert!(
+            pred.unreachable_pct[c] <= 100.0,
+            "{:?}",
+            pred.unreachable_pct
+        );
+        let rr = rms(&reference[c * nr..(c + 1) * nr]);
+        let ry = rms(&pred.reachable[c * nr..(c + 1) * nr]);
+        assert!(
+            ry <= 2.0 * rr,
+            "control {c}: reachable rms {ry} against {rr}"
+        );
+    }
+}

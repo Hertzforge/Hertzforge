@@ -12,7 +12,7 @@ use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
     HoldAnswer, HoldChoice, LevelRule, MimoTwrConfig, MimoTwrEngine, Outcome, Phase, PlayKind,
-    Repeats, RunEnd, RunState, RungRule,
+    Repeats, RunEnd, RunState, RungRule, TripKind,
 };
 use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
 use std::sync::Arc;
@@ -220,7 +220,9 @@ fn mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on
     // The watch follows what a control is judged against: no envelope trip
     // on a control judged against its reachable reference.
     assert!(
-        e.reports().iter().all(|r| r.trip.is_none()),
+        e.reports()
+            .iter()
+            .all(|r| r.trip.as_ref().map(|t| t.kind) != Some(TripKind::Envelope)),
         "{}",
         plays_line(&e)
     );
@@ -394,6 +396,13 @@ fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
     ));
     let mut e = armed(s, cfg, r, file);
     let p = e.identify().unwrap().clone();
+    for c in &p.controls {
+        eprintln!(
+            "{}: unreachable {:.1} %, not judged {:.1} %, held {}",
+            c.channel, c.unreachable_pct, c.not_judged_pct, c.held
+        );
+        assert!(c.unreachable_pct <= 100.0, "{c:?}");
+    }
     if p.held {
         let answers: Vec<HoldAnswer> = p
             .controls
@@ -418,5 +427,8 @@ fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
     let call = first.law_call.as_ref().unwrap();
     assert_eq!((call.call.as_str(), call.used), ("seed", true));
     assert!(call.miss.is_none());
+    // The first play is judged against a target the model stands behind:
+    // it gets through.
+    assert!(first.trip.is_none(), "{:?}", first.trip);
     ended_cleanly(&e, &end);
 }

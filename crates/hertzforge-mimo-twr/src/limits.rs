@@ -263,3 +263,8 @@ impl Segmenting {
         })
     }
 }
+
+/// The widest a control's envelope may be when it is judged against its
+/// reachable reference, as a multiple of the envelope its own reference
+/// gives: a reachable target can narrow the band, never widen it.
+pub const REACHABLE_BAND_FACTOR: f64 = 1.0;
