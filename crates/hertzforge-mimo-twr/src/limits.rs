@@ -67,11 +67,47 @@ pub const DEFAULT_LEVEL_RULE: LevelRule = LevelRule::FirstRungDrive;
 /// one place the default is set.
 pub const DEFAULT_RUNG_RULE: RungRule = RungRule::WhenSettled;
 
-/// [`RungRule::WhenSettled`]: a lower rung is left once the worst control's
-/// rms error improved by less than this fraction of itself from the play
-/// before to the last play (at least two plays made at the rung, and no
-/// guard changed or refused the drive on the last).
+/// [`RungRule::WhenSettled`]: a lower rung is left on a plateau, when the
+/// worst control's rms error on the last play is within this fraction
+/// (relative) of the best seen at the rung, or improved on it by less than
+/// this fraction. A rise of more than this fraction from one play to the
+/// next is growth; a smaller one is the plateau's own scatter.
 pub const SETTLED_IMPROVEMENT_FRACTION: f64 = 0.05;
+
+/// [`RungRule::WhenSettled`]: the fewest plays at a rung before its plateau
+/// may be left.
+pub const PLATEAU_MIN_PLAYS: u32 = 2;
+
+/// A run whose worst control's error has grown on this many plays in a row
+/// at one rung ends there as diverged.
+pub const DIVERGED_RISES: usize = 2;
+
+/// A run ends as diverged when the worst control's error after a play is
+/// more than this times the best at its rung (the rung's first play sets
+/// that best). A rung's first play is not compared with the rung before: on
+/// a structure that changes with level it is often well over the rung
+/// before's best on runs that go on to complete.
+pub const DIVERGED_FACTOR: f64 = 1.5;
+
+/// A rung below full level may be left, by the rung rule or by the
+/// operator's jump up, only when every control's rms error on the rung's
+/// best play is at most this many times its tolerance (its gate): 50 % at
+/// the default 10 %. A rung on a plateau above it ends the run as not
+/// converged there. Only full level is judged against the tolerance itself.
+///
+/// Basis, provisional until the screen's data confirms it: on the four
+/// tuning structures of the testbed no completed run left a rung above
+/// 49.4 % (288 rungs left, 11 % of them above 30 %), while 91 % of the
+/// rungs left by runs on a shaped reference that then diverged were above
+/// 50 %. Without it a law whose error grows only at rung changes climbs to
+/// full level with nothing but the envelope to stop it.
+pub const RUNG_LEAVE_MAX_TOLERANCES: f64 = 5.0;
+
+/// The widest envelope abort band a setup may enter, a fraction of each
+/// control's reference peak: the envelope is the one guard on a law whose
+/// error grows only at rung changes, so it cannot be set out of the way.
+/// The alarm band is at most the abort band.
+pub const MAX_ENVELOPE_ABORT_FRAC: f64 = 1.0;
 
 /// The probe before identification plays every drive this far under the
 /// identification's highest drive, dB. It measures the pipeline lag and
@@ -92,9 +128,23 @@ pub const IDENTIFICATION_MIN_BLOCKS: usize = 32;
 /// The overlap of identification's averages.
 pub const IDENTIFICATION_OVERLAP: f64 = 0.5;
 
-/// The excitation's crest allowance: a random drive's peak is taken as this
-/// many times its rms when its level is held under a drive's ceiling.
-pub const EXCITATION_CREST: f64 = 4.0;
+/// An excitation's measured peak is held at or under this share of its
+/// drive's ceiling. The peak is measured on the record actually generated,
+/// not taken from a crest allowance: a Gaussian record's crest is not
+/// bounded (Linear 4x4's identification read 4.96).
+pub const EXCITATION_PEAK_MARGIN: f64 = 0.9;
+
+/// Identification rises from the probe to its level in steps of at most
+/// this, dB, each a probe-length check play under the watch. After each the
+/// control levels are measured again and the identification level backed
+/// off if a control would pass the rule's level.
+pub const IDENTIFICATION_STEP_DB: f64 = 10.0;
+
+/// The most check plays identification takes: the probe is
+/// [`PROBE_LEVEL_DB`] under the highest identification drive, so this many
+/// steps of [`IDENTIFICATION_STEP_DB`] and the identification itself cover
+/// the whole rise.
+pub const IDENTIFICATION_MAX_STEPS: usize = 5;
 
 /// A control is identified when at least this share of its lines in the band
 /// is trusted; under it the run holds (`coherence_hold`).
@@ -263,3 +313,8 @@ impl Segmenting {
         })
     }
 }
+
+/// The widest a control's envelope may be when it is judged against its
+/// reachable reference, as a multiple of the envelope its own reference
+/// gives: a reachable target can narrow the band, never widen it.
+pub const REACHABLE_BAND_FACTOR: f64 = 1.0;

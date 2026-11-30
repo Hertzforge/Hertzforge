@@ -945,3 +945,392 @@ fn mimo_twr_the_owners_defaults_are_the_first_rung_level_and_leaving_a_settled_r
     assert_eq!(c.identification.level_rule, LevelRule::UnderReference);
     assert_eq!(c.ladder.rung_rule, RungRule::OnPass);
 }
+
+/// A reachable target 6.75 times its reference's peak gives the envelope
+/// of the reference's own peak, not more: asserted against the peak
+/// itself, so any factor over 1 fails it.
+#[test]
+fn mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference() {
+    use crate::run::envelope_peak;
+    let reference: Vec<f64> = (0..64).map(|k| (k as f64 * 0.3).sin()).collect();
+    let wide: Vec<f64> = reference.iter().map(|v| 6.75 * v).collect();
+    let narrow: Vec<f64> = reference.iter().map(|v| 0.5 * v).collect();
+    let m = reference.iter().sum::<f64>() / reference.len() as f64;
+    let own = reference.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
+    assert!(own > 0.9, "{own}");
+    assert_eq!(envelope_peak(&reference, &reference), own);
+    assert_eq!(envelope_peak(&wide, &reference), own);
+    assert_eq!(envelope_peak(&narrow, &reference), 0.5 * own);
+}
+
+#[test]
+fn mimo_twr_a_lower_rung_is_left_only_on_a_plateau_and_growth_ends_the_run() {
+    use crate::run::{rung_step, RungStep};
+    let ws = RungRule::WhenSettled;
+    let step = |w: &[f64], last: bool| rung_step(ws, w, false, false, last);
+    // The reviewer's case: 24.4 % then 55.5 % at -9 dB is growth, not a
+    // plateau.
+    assert!(
+        matches!(step(&[24.4, 55.5], false), RungStep::Diverged { error, .. } if error == 55.5)
+    );
+    // Two rises in a row, each under the factor, end the run too.
+    assert!(matches!(
+        step(&[10.0, 11.0, 12.5], false),
+        RungStep::Diverged { .. }
+    ));
+    // One play is not a plateau; two within 5 % are.
+    assert_eq!(step(&[10.0], false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 10.3], false), RungStep::Leave);
+    assert_eq!(step(&[10.0, 9.7], false), RungStep::Leave);
+    // Still improving by more than 5 % a play: stay, and at the last
+    // allowed play leave if the last is the best.
+    assert_eq!(step(&[10.0, 8.0], false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 8.0], true), RungStep::Leave);
+    // One bad play then a recovery: no end.
+    assert_eq!(step(&[10.0, 12.0], false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 12.0, 10.2], false), RungStep::Leave);
+    // A guard on the last play holds the rung; OnPass leaves on a pass only.
+    assert_eq!(
+        rung_step(ws, &[10.0, 10.1], false, true, false),
+        RungStep::Stay
+    );
+    assert_eq!(
+        rung_step(RungRule::OnPass, &[10.0, 10.1], false, false, false),
+        RungStep::Stay
+    );
+    assert_eq!(
+        rung_step(RungRule::OnPass, &[10.0, 10.1], true, false, false),
+        RungStep::Leave
+    );
+    assert_eq!(
+        rung_step(RungRule::OnPass, &[10.0, 9.0], false, false, true),
+        RungStep::Spent
+    );
+}
+
+/// The step up's ceiling check, through the check the ladder calls before
+/// it leaves a rung (`leave_check`, from `after_play` on the rule's step
+/// and so before the operator's jump up), with the rung's errors inside
+/// their bound: a drive carried up over a ceiling is refused, naming the
+/// drive. Through the engine it cannot be reached, since every drive the
+/// law gives is refused over its ceiling at full level before it is in
+/// force; this is the check behind that one.
+#[test]
+fn mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling() {
+    use crate::run::{leave_check, LeaveRefused};
+    let n = 8;
+    let within = [5.0, 5.0];
+    let gates = [10.0, 10.0];
+    let mut d = vec![0.5; 2 * n];
+    assert_eq!(
+        leave_check(&within, &gates, &d, n, &[1.0, 1.0], -6.0),
+        Ok(())
+    );
+    // Over the ceiling at full level, though under it at the next rung.
+    d[n + 3] = 1.5;
+    match leave_check(&within, &gates, &d, n, &[1.0, 1.0], -6.0) {
+        Err(LeaveRefused::Ceiling(e)) => assert!(e.contains("drive 1"), "{e}"),
+        other => panic!("a drive over its ceiling was carried up: {other:?}"),
+    }
+    // A non-finite sample is over every ceiling.
+    d[n + 3] = f64::NAN;
+    assert!(matches!(
+        leave_check(&within, &gates, &d, n, &[1.0, 1.0], -12.0),
+        Err(LeaveRefused::Ceiling(_))
+    ));
+}
+
+#[test]
+fn mimo_twr_a_drive_sample_that_is_not_finite_is_over_every_ceiling() {
+    use crate::run::checked_peak;
+    assert_eq!(checked_peak(&[0.5, -2.0, 1.0]), 2.0);
+    assert_eq!(checked_peak(&[0.5, f64::NAN, 1.0]), f64::INFINITY);
+    assert_eq!(checked_peak(&[f64::NEG_INFINITY]), f64::INFINITY);
+}
+
+/// A station path that records whether anything was fired.
+struct Recorded {
+    fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::shot::ShotPath for Recorded {
+    fn arm(&mut self, fs_hz: f64) -> Result<crate::shot::StationFacts, String> {
+        Ok(crate::shot::StationFacts {
+            fs_hz,
+            block_frames: 128,
+            cover_frames: Some(4096),
+            derived_lag_frames: 0,
+        })
+    }
+    fn set_quiet_frames(&mut self, _frames: usize) {}
+    fn watch_budget(&self, requested: std::time::Duration) -> Result<std::time::Duration, String> {
+        Ok(requested)
+    }
+    fn fire(
+        &mut self,
+        _drive: &[f64],
+        _n_drive: usize,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+        _watch: hertzforge_shock_host::service::firer::InputWatch,
+    ) -> Result<hertzforge_shock_host::service::firer::WatchedShot, String> {
+        self.fired.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err("the test station plays nothing".into())
+    }
+    fn stop(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn emergency_stop(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// A setup of two controls and two drives, each drive's ceiling 1 V, and
+/// its reference.
+fn config_2x2() -> (MimoTwrConfig, ReferenceSet) {
+    let mut c = config();
+    let reference = reference_set();
+    c.reference.sha256 = reference.sha256.clone();
+    let use_ = |id: &str, role: ChannelRole, ceiling: Option<f64>| ChannelUse {
+        channel: id.into(),
+        role,
+        weight: None,
+        gate_pct: None,
+        ceiling_vpk: ceiling,
+        limit: None,
+    };
+    c.channels = vec![
+        use_("0", ChannelRole::Control, None),
+        use_("1", ChannelRole::Control, None),
+        use_("2", ChannelRole::Drive, Some(1.0)),
+        use_("3", ChannelRole::Drive, Some(1.0)),
+    ];
+    c.reference.columns = vec![
+        ColumnAssignment {
+            column: "front".into(),
+            channel: Some("0".into()),
+        },
+        ColumnAssignment {
+            column: "rear".into(),
+            channel: Some("1".into()),
+        },
+    ];
+    (c, reference)
+}
+
+/// An engine of two controls and two drives, each drive's ceiling 1 V,
+/// armed on a station path that records whether it fired.
+fn armed_on_record() -> (MimoTwrEngine, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use hertzforge_channel_table::{Channel, ChannelRole as TableRole, ChannelTable};
+    let (c, reference) = config_2x2();
+    let mut e = MimoTwrEngine::new(
+        c,
+        std::sync::Arc::new(reference),
+        std::sync::Arc::new(Silent),
+        no_whole_call,
+    )
+    .unwrap();
+    let mut t = ChannelTable::new();
+    for (i, role) in [
+        TableRole::Control,
+        TableRole::Control,
+        TableRole::Drive,
+        TableRole::Drive,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut ch = Channel::new(i as u32);
+        ch.role = role;
+        t.channels.push(ch);
+    }
+    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    e.arm_with(
+        Box::new(Recorded {
+            fired: std::sync::Arc::clone(&fired),
+        }),
+        &t,
+    )
+    .unwrap();
+    (e, fired)
+}
+
+#[test]
+fn mimo_twr_a_drive_over_its_ceiling_or_not_finite_never_reaches_the_station() {
+    let len = 256;
+    for (bad, what) in [(1.5, "over"), (f64::NAN, "not finite")] {
+        let (mut e, fired) = armed_on_record();
+        let mut drive = vec![0.25; 2 * len];
+        drive[len + 7] = bad;
+        let plan = e.watch_plan(None);
+        let t = e.fire(&drive, len, plan).unwrap_err();
+        assert_eq!(t.kind, TripKind::DriveVpk, "{what}");
+        assert_eq!(t.channel.as_deref(), Some("3"), "{what}");
+        assert!(!fired.load(std::sync::atomic::Ordering::SeqCst), "{what}");
+        // Under the ceiling, the drive is fired.
+        let (mut e, fired) = armed_on_record();
+        let plan = e.watch_plan(None);
+        let _ = e.fire(&vec![0.25; 2 * len], len, plan);
+        assert!(fired.load(std::sync::atomic::Ordering::SeqCst));
+    }
+}
+
+/// Measurement noise on a flat error can rise two plays in a row; a rise
+/// counts toward the rises that end a run only when it is over the plateau
+/// fraction, 5 % play over play. A flat error with noise-sized wobble (each
+/// rise 2 to 6 %, never two over 5 % in a row) is never ended as diverged
+/// on any play: under the plateau rule its second play is a plateau, and
+/// under the pass rule it plays on to its last allowed play.
+#[test]
+fn mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence() {
+    use crate::run::{rung_step, RungStep};
+    let wobble = [10.0, 10.3, 10.6, 10.4, 10.7, 10.95, 10.5, 10.8];
+    for rule in [RungRule::WhenSettled, RungRule::OnPass] {
+        for k in 1..=wobble.len() {
+            let last = k == wobble.len();
+            let got = rung_step(rule, &wobble[..k], false, false, last);
+            assert!(
+                !matches!(got, RungStep::Diverged { .. }),
+                "{rule:?}, play {k}: {got:?}"
+            );
+            match rule {
+                // The engine leaves on the first plateau, the second play.
+                RungRule::WhenSettled if k == 2 => assert_eq!(got, RungStep::Leave),
+                RungRule::OnPass if last => assert_eq!(got, RungStep::Spent),
+                RungRule::OnPass => assert_eq!(got, RungStep::Stay, "play {k}"),
+                _ => {}
+            }
+        }
+    }
+    // A rise over the fraction still counts: two of them in a row end it.
+    assert!(matches!(
+        rung_step(RungRule::OnPass, &[10.0, 10.6, 11.2], false, false, false),
+        RungStep::Diverged { .. }
+    ));
+}
+
+/// Divergence is judged inside a rung only: a rung's first play sets that
+/// rung's best and is not compared with the rung before, so a first play 3
+/// times the rung before's best does not end the run by itself (on a
+/// structure that changes with level, runs that complete often step up so).
+/// The factor and the rises then act within the new rung.
+#[test]
+fn mimo_twr_a_rungs_first_play_is_not_compared_with_the_rung_before() {
+    use crate::run::{rung_step, RungStep};
+    for rule in [RungRule::WhenSettled, RungRule::OnPass] {
+        let step = |w: &[f64]| rung_step(rule, w, false, false, false);
+        // The rung before's best was 10 %: a first play at 30 % goes on.
+        assert_eq!(step(&[30.0]), RungStep::Stay, "{rule:?}");
+        // Within the rung, over 1.5 times its own best ends the run.
+        assert_eq!(
+            step(&[30.0, 46.0]),
+            RungStep::Diverged {
+                error: 46.0,
+                bound: 45.0
+            },
+            "{rule:?}"
+        );
+        // Two rises in a row within the rung, each over 5 %, end it.
+        assert!(
+            matches!(step(&[30.0, 32.0, 34.0]), RungStep::Diverged { .. }),
+            "{rule:?}"
+        );
+    }
+}
+
+/// A widened control's bands grow at each frame by the absolute value of
+/// its unreachable part (its reference less its reachable reference), taken
+/// about that part's mean as every envelope is.
+#[test]
+fn mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean() {
+    use crate::run::unreachable_widening;
+    let reference = [1.0, -2.0, 3.0, 0.5];
+    let reachable = [0.5, -1.0, 1.0, 0.5];
+    // Unreachable part 0.5, -1.0, 2.0, 0.0; its mean 0.375.
+    let w = unreachable_widening(&reference, &reachable);
+    let want = [0.125, 1.375, 1.625, 0.375];
+    for (g, x) in w.iter().zip(want) {
+        assert!((g - x).abs() < 1e-12, "{w:?}");
+    }
+    // A reachable reference that is the reference: no growth.
+    assert!(unreachable_widening(&reference, &reference)
+        .iter()
+        .all(|v| *v == 0.0));
+}
+
+/// The envelope is the one guard on a law whose error grows only at rung
+/// changes, so a setup may not set it out of the way: an abort band over
+/// [`MAX_ENVELOPE_ABORT_FRAC`] of the reference's peak is refused by name,
+/// as is an alarm band over the abort band (single-output TWR's rule) and a
+/// band that is not a number above 0. The widest accepted is 1.0 for both.
+#[test]
+fn mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name() {
+    use crate::limits::MAX_ENVELOPE_ABORT_FRAC;
+    assert_eq!(MAX_ENVELOPE_ABORT_FRAC, 1.0);
+    let built = |alarm: f64, abort: f64| {
+        let (mut c, reference) = config_2x2();
+        c.tolerances.envelope_alarm_frac = alarm;
+        c.tolerances.envelope_abort_frac = abort;
+        MimoTwrEngine::new(
+            c,
+            std::sync::Arc::new(reference),
+            std::sync::Arc::new(Silent),
+            no_whole_call,
+        )
+        .map(|_| ())
+    };
+    assert!(built(1.0, 1.0).is_ok());
+    assert!(built(0.25, 0.5).is_ok());
+    for (alarm, abort, says) in [
+        (0.5, 1.0001, "abort fraction"),
+        (50.0, 100.0, "abort fraction"),
+        (0.25, f64::INFINITY, "abort fraction"),
+        (0.6, 0.5, "alarm fraction"),
+        (0.25, f64::NAN, "abort fraction"),
+        (0.0, 0.5, "alarm fraction"),
+    ] {
+        let e = built(alarm, abort).unwrap_err();
+        assert_eq!(e.reason(), "config_invalid", "{alarm} {abort}");
+        assert!(e.to_string().contains(says), "{alarm} {abort}: {e}");
+    }
+}
+
+/// A rung below full level is left only when every control's error on its
+/// best play is at most [`RUNG_LEAVE_MAX_TOLERANCES`] times its own gate
+/// (50 % at the default 10 %), a value that is not a number counting as
+/// over; the bound is first, the drive's ceiling check after it.
+#[test]
+fn mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances() {
+    use crate::limits::RUNG_LEAVE_MAX_TOLERANCES;
+    use crate::run::{leave_check, LeaveRefused};
+    assert_eq!(RUNG_LEAVE_MAX_TOLERANCES, 5.0);
+    let n = 8;
+    let d = vec![0.5; 2 * n];
+    let ok = |e: &[f64], g: &[f64]| leave_check(e, g, &d, n, &[1.0, 1.0], -6.0);
+    assert_eq!(ok(&[12.0, 50.0], &[10.0, 10.0]), Ok(()));
+    assert_eq!(
+        ok(&[12.0, 50.1], &[10.0, 10.0]),
+        Err(LeaveRefused::OverBound {
+            control: 1,
+            error: 50.1,
+            bound: 50.0
+        })
+    );
+    // Each control against its own gate: a widened gate of 99 % leaves at
+    // 89 %, while 55 % on a control at 10 % does not.
+    assert_eq!(ok(&[89.0, 20.0], &[99.0, 10.0]), Ok(()));
+    assert!(matches!(
+        ok(&[89.0, 55.0], &[99.0, 10.0]),
+        Err(LeaveRefused::OverBound { control: 1, .. })
+    ));
+    assert!(matches!(
+        ok(&[f64::NAN, 5.0], &[10.0, 10.0]),
+        Err(LeaveRefused::OverBound { control: 0, .. })
+    ));
+    // Over the bound and over a ceiling: the bound is named.
+    let mut hot = d.clone();
+    hot[3] = 1.5;
+    assert!(matches!(
+        leave_check(&[60.0, 5.0], &[10.0, 10.0], &hot, n, &[1.0, 1.0], -6.0),
+        Err(LeaveRefused::OverBound { .. })
+    ));
+}

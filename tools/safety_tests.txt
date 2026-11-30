@@ -73,6 +73,14 @@ hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_first
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_over_its_ceiling_is_refused_and_never_played  drive-ceiling  a MIMO TWR drive over its ceiling is refused and never played
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_rise  drive-ceiling  a MIMO TWR drive is held to its rise from one play to the next
 hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_neither_level_rule_plays_the_structure_over_the_first_rung_before_the_run  drive-ceiling  MIMO TWR identification never plays the structure over the first rung
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling  drive-ceiling  a MIMO TWR step up over a drive ceiling is refused
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_drive_sample_that_is_not_finite_is_over_every_ceiling  drive-ceiling  a MIMO TWR drive sample that is not finite is over every ceiling
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_drive_over_its_ceiling_or_not_finite_never_reaches_the_station  drive-ceiling  a MIMO TWR drive over its ceiling or not finite never reaches the station
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_non_finite_drive_sample_is_refused_by_the_engine_whatever_the_call_path  drive-ceiling  a MIMO TWR drive sample that is not finite is refused by the engine
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_an_identification_level_over_the_first_rung_is_refused_by_name  drive-ceiling  a MIMO TWR identification level over the first rung is refused
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_a_drive_ceiling_near_the_identification_level_still_identifies_under_it  drive-ceiling  MIMO TWR identification holds each excitation's measured peak under its ceiling
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_identification_rises_from_the_probe_in_bounded_checked_steps  drive-ceiling  MIMO TWR identification rises from the probe in bounded, checked steps
+hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_manual_ladder_goes_down_to_any_rung_and_up_only_as_the_automatic_step_does  drive-ceiling  a MIMO TWR operator jump up goes only where the automatic step would
 
 # ------------------------------------------------------------------ drive abort
 hertzforge-random       tests/service_acceptance.rs            acceptance_i_drive_vrms_abort                             drive-abort    a Random drive past its RMS abort ends the run
@@ -148,6 +156,9 @@ hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_an
 hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_control_outside_its_abort_band_ends_the_run_and_ramps_out  abort-to-zero  a multiple-drive sine control abort ends at zero drive
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_envelope_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames  abort-to-zero  a MIMO TWR envelope abort takes every drive to zero inside the stated frames
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames  abort-to-zero  a MIMO TWR operator abort takes every drive to zero inside the stated frames
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_trip_in_the_last_blocks_of_a_play_gets_its_one_emergency_stop  abort-to-zero  a MIMO TWR trip on a play's last blocks gets its one emergency stop
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_abort_seen_by_the_watch_alone_stops_hard_first  abort-to-zero  a MIMO TWR operator abort through the watch alone stops hard
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_abort_seen_by_the_cancel_alone_parks_then_stops_hard  abort-to-zero  a MIMO TWR operator abort through the cancel alone ends in an emergency stop
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_stop_mid_play_ends_two_drives_at_zero_within_the_stated_frames  abort-to-zero  a watch stop mid-play ends two drives at zero within the stated frames
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_stop_mid_play_ends_twelve_drives_at_zero_within_the_stated_frames  abort-to-zero  a watch stop mid-play ends twelve drives at zero within the stated frames
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_stop_in_the_committed_part_before_streaming_still_ends_at_zero  abort-to-zero  a watch stop before streaming still ends every drive at zero
@@ -271,6 +282,7 @@ hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_the_rot
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_law_over_its_budget_misses_and_the_first_solve_has_its_own  law-guard  a MIMO TWR law over its budget misses, and three misses end the run
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_law_that_traps_or_answers_wrongly_misses_by_name_and_ends_the_run  law-guard  a MIMO TWR law that traps or answers non-finite misses and ends the run
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_wrong_drive_count_is_refused_by_its_own_name  law-guard  a MIMO TWR answer with the wrong drive count is refused
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_a_drive_limit_not_finite_or_not_positive_is_refused_by_name  law-guard  a MIMO TWR drive limit that would turn a law guard off is refused
 
 # --------------------------------------------------------------------- envelope
 hertzforge-breakpoints  src/tests.rs                           envelope_low_breach_detected                              envelope       a response under its envelope is caught
@@ -304,6 +316,14 @@ hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_contro
 hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_trips_the_envelope_after_its_points_out_and_names_the_control  envelope  the MIMO TWR watch trips the envelope after its points out
 hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_trips_a_limit_channel_on_its_peak_and_its_running_rms  envelope  the MIMO TWR watch trips a limit channel on its peak and running rms
 hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_trips_a_control_whose_response_is_lost  envelope  the MIMO TWR watch trips a control whose response is lost
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference  envelope  a MIMO TWR reachable target never widens the envelope past its reference's
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_tripped_plays_report_keeps_its_alarms  envelope  a tripped MIMO TWR play's report keeps its alarms
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_limit_channels_running_rms_trips_the_run_by_name  envelope  a MIMO TWR limit channel past its running rms ends the run
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_grows_a_widened_controls_bands_sample_by_sample  envelope  the MIMO TWR watch grows a widened control's bands frame by frame and trips past them
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean  envelope  a widened MIMO TWR control's bands grow by its unreachable part and no more
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control  envelope  a widened MIMO TWR control is watched about its full reference with its unreachable part allowed
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, or an alarm over the abort, is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits
@@ -353,6 +373,16 @@ hertzforge-mimo-shock-law-math tests/requirements.rs          mimo_shock_r2b_wat
 hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_drive_growing_past_the_caps_is_capped_and_trips_divergence  divergence  a multiple-drive sine drive growing past its caps trips divergence
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence  divergence  a MIMO TWR run whose error keeps growing is stopped
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run  divergence  a MIMO TWR response that no longer lines up with the model stops the run
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_lower_rung_is_left_only_on_a_plateau_and_growth_ends_the_run  divergence  a MIMO TWR lower rung is left only on a plateau, and growth ends the run
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence  divergence  noise on a flat MIMO TWR error does not end the run as diverged
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts  divergence  a MIMO TWR drive rising every play ends as diverged where the growth starts
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive  divergence  a MIMO TWR rung is left on a plateau from its best play's drive
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run  divergence  one bad MIMO TWR play then a recovery does not end the run
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive  divergence  a flat MIMO TWR error at full level plays to its limit and keeps its best drive
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rungs_first_play_is_not_compared_with_the_rung_before  divergence  MIMO TWR divergence is judged inside a rung, from the rung's own first play
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances  divergence  a MIMO TWR rung is left only from a best play within five tolerances
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_an_error_doubling_at_each_rung_stops_at_the_first_rung_over_the_leave_bound  divergence  a MIMO TWR error that grows only at rung changes stops at the first rung over the bound
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_an_error_growing_1_3_times_a_rung_bypasses_no_guard  divergence  a MIMO TWR error growing at each rung under the bound bypasses no guard
 
 # -------------------------------------------------------------------- overload
 hertzforge-hal          src/lib.rs                             an_input_overloads_at_98_percent_of_its_own_range         overload       an input overloads at 98 percent of its range
@@ -498,8 +528,11 @@ sds-control             tests/table_restored.rs                kept_table_a_dama
 sds-control             src/table.rs                           channel_table_arm_numbers_are_unchanged_by_the_optional_members  checked-input  a kept and applied table arms with the same numbers
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_the_engine_refuses_a_setup_it_cannot_run_by_name  arm-gate  a MIMO TWR setup the engine cannot run is refused by name
 hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on  arm-gate  a MIMO TWR run whose controls cannot all be reached is held before the first play
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_station_with_no_declared_output_cover_is_refused_before_anything_plays  arm-gate  a MIMO TWR station with no declared output cover is refused before anything plays
+hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_run_changed_for_the_law_check_is_refused_on_a_hardware_station  arm-gate  a MIMO TWR run changed for the law check never arms on a hardware station
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_lag_that_leaves_record_frames_unjudged_is_refused_by_name  arm-gate  a play watch lag that leaves frames unjudged is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without_one  arm-gate  a watched fire on a station with no output cover is refused
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_with_no_output_cover_is_refused_by_the_firer_and_plays_nothing  arm-gate  the firer refuses a watched fire on a station that declares no output cover
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_fire_after_a_watch_stop_is_refused_until_the_firer_is_armed_again  arm-gate  a fire after a watch stop is refused until the firer is armed again
 
 # -------------------------------------------------------------- checked input

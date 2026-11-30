@@ -3,15 +3,20 @@
 //! - **The first drive:** `matrix`'s seed with the parameters given.
 //! - **The reachable reference:** `H H+ R` per record line, with `H+` the
 //!   weighted Moore-Penrose inverse (every singular value above the
-//!   numerical-rank floor, no regularization), on lines in the band with a
-//!   trusted control, and zero elsewhere, since no law changes the drive
-//!   there. With the same weights and mask as `matrix`, this is where
+//!   numerical-rank floor, no regularization), for each control trusted on
+//!   that line of the band; zero outside the band, since no law changes the
+//!   drive there. With the same weights and mask as `matrix`, this is where
 //!   `matrix` settles on a structure equal to its model
 //!   (`mimo_twr_tall_settled_error_equals_unreachable_part`).
+//! - **Not judged:** on a line of the band where a control is untrusted,
+//!   nothing is claimed about what it can reach: its reachable reference
+//!   there is its reference itself, and that line's content is counted per
+//!   control as not judged, the rms about the mean of the reference on
+//!   those lines as a percentage of the reference's.
 //! - **The unreachable part per control:** the rms about the mean of
 //!   `R - H H+ R` as a percentage of the rms about the mean of that
 //!   control's reference. Reference content outside the band counts as
-//!   unreachable.
+//!   unreachable; content on its untrusted lines does not.
 //! - **The first drive's peak** (absolute) **and rms** (about the mean) per
 //!   drive, at full level.
 //! - **The condition number by line:** the unweighted model's largest over
@@ -38,6 +43,10 @@ pub struct Prediction {
     /// Per control, the unreachable part as a percentage of its reference's
     /// rms about the mean (0 for a control whose reference is flat).
     pub unreachable_pct: Vec<f64>,
+    /// Per control, the part of its reference on lines of the band where it
+    /// is untrusted, as a percentage of its reference's rms about the mean
+    /// (0 for a control whose reference is flat).
+    pub not_judged_pct: Vec<f64>,
     /// Per drive, the first drive's absolute peak at full level.
     pub drive_peak: Vec<f64>,
     /// Per drive, the first drive's rms about the mean at full level.
@@ -61,6 +70,7 @@ pub fn predict(
     let lines = nr / 2 + 1;
     let r = channels_rfft(reference, n, nr)?;
     let mut reach = vec![ZERO; n * lines];
+    let mut unjudged = vec![ZERO; n * lines];
     let mut h = vec![ZERO; n * m];
     let mut w = vec![0.0; n];
     let mut rv = vec![ZERO; n];
@@ -71,21 +81,31 @@ pub fn predict(
     };
     for k in 0..lines {
         let f = k as f64 * p.fs_hz / nr as f64;
-        if !p.in_band(f) || !p.line_weights(f, &mut w) {
+        if !p.in_band(f) {
             continue;
         }
-        p.grid.response_at(f, &mut h);
-        for c in 0..n {
-            rv[c] = r[c * lines + k];
+        let any = p.line_weights(f, &mut w);
+        if any {
+            p.grid.response_at(f, &mut h);
+            for c in 0..n {
+                rv[c] = r[c * lines + k];
+            }
+            let inv = line_inverse(&h, n, m, &w, exact, 0.0)?;
+            mat_vec(&inv.z, m, n, &rv, &mut dv);
+            mat_vec(&h, n, m, &dv, &mut yv);
         }
-        let inv = line_inverse(&h, n, m, &w, exact, 0.0)?;
-        mat_vec(&inv.z, m, n, &rv, &mut dv);
-        mat_vec(&h, n, m, &dv, &mut yv);
         for c in 0..n {
-            reach[c * lines + k] = yv[c];
+            let i = c * lines + k;
+            if any && w[c] > 0.0 {
+                reach[i] = yv[c];
+            } else {
+                reach[i] = r[i];
+                unjudged[i] = r[i];
+            }
         }
     }
     drop(r);
+    let unjudged = channels_irfft(&unjudged, n, nr)?;
     let reachable = channels_irfft(&reach, n, nr)?;
     drop(reach);
     let unreachable_pct = (0..n)
@@ -103,6 +123,16 @@ pub fn predict(
             100.0 * rms_about_mean(&diff) / base
         })
         .collect();
+    let not_judged_pct = (0..n)
+        .map(|c| {
+            let base = rms_about_mean(&reference[c * nr..(c + 1) * nr]);
+            if base <= 0.0 {
+                return 0.0;
+            }
+            100.0 * rms_about_mean(&unjudged[c * nr..(c + 1) * nr]) / base
+        })
+        .collect();
+    drop(unjudged);
     let drive_peak = (0..m)
         .map(|j| peak(&first_drive[j * nr..(j + 1) * nr]))
         .collect();
@@ -126,6 +156,7 @@ pub fn predict(
         first_drive,
         reachable,
         unreachable_pct,
+        not_judged_pct,
         drive_peak,
         drive_rms,
         condition,

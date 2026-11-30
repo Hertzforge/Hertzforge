@@ -36,7 +36,8 @@ pub struct StationLog {
     pub closes: usize,
     /// Frames read since the current start.
     pub frames_read: usize,
-    reads: usize,
+    /// Reads since the current start.
+    pub reads: usize,
     /// At each emergency stop: the start it came in and the frames read in
     /// it so far.
     pub at_emergency_stop: Vec<(usize, usize)>,
@@ -47,6 +48,8 @@ pub struct StationLog {
     /// The largest drive sample written in each start, volts (index 0 the
     /// first start).
     pub peak_written: Vec<f32>,
+    /// Drive samples written that were not finite.
+    pub non_finite_written: usize,
     /// The inputs held back by a delay.
     delayed: VecDeque<f32>,
     /// What happened, in order: `start`, `stop`, `emergency_stop`, `close`.
@@ -59,6 +62,8 @@ pub struct Station {
     pub log: Arc<Mutex<StationLog>>,
     fault: Option<(usize, usize, Fault)>,
     flag: Option<Arc<AtomicBool>>,
+    /// The station declares no output buffer contract.
+    no_cover: bool,
 }
 
 impl Station {
@@ -68,6 +73,7 @@ impl Station {
             log: Arc::new(Mutex::new(StationLog::default())),
             fault: None,
             flag: None,
+            no_cover: false,
         }
     }
 
@@ -80,11 +86,21 @@ impl Station {
         self.flag = Some(flag);
         self
     }
+
+    /// A station that declares no output cover.
+    pub fn without_cover(mut self) -> Self {
+        self.no_cover = true;
+        self
+    }
 }
 
 impl Backend for Station {
     fn caps(&self) -> Caps {
-        self.sim.lock().unwrap().caps()
+        let mut c = self.sim.lock().unwrap().caps();
+        if self.no_cover {
+            c.output_buffer = None;
+        }
+        c
     }
     fn open(&mut self) -> Result<(), HalError> {
         self.sim.lock().unwrap().open()
@@ -170,6 +186,7 @@ impl Backend for Station {
         if l.stopped_hard {
             l.written_after_emergency_stop += n;
         }
+        l.non_finite_written += drive.iter().filter(|v| !v.is_finite()).count();
         let pk = drive.iter().fold(0.0f32, |m, v| m.max(v.abs()));
         if let Some(p) = l.peak_written.last_mut() {
             *p = p.max(pk);

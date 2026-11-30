@@ -42,11 +42,11 @@ pub mod shot;
 pub mod watch;
 
 pub use engine::{
-    ChannelReadings, ChannelRole, ChannelUse, ColumnAssignment, Conditioning, ControlPrediction,
-    DriveLimits, DrivePrediction, EngineError, HoldAnswer, HoldChoice, IdentificationSettings,
-    LadderMode, LadderSettings, LawCallReport, LawChoice, LevelRule, MimoTwrConfig, Outcome, Phase,
-    PlayReport, Prediction, PredictionSettings, Readings, ReferenceSelection, Repeats, RunState,
-    RungRule, Tolerances, Trip, TripKind,
+    ChannelReadings, ChannelRole, ChannelUse, CheckPerturbation, ColumnAssignment, Conditioning,
+    ControlPrediction, DriveLimits, DrivePrediction, EngineError, HoldAnswer, HoldChoice,
+    IdentificationSettings, LadderMode, LadderSettings, LawCallReport, LawChoice, LevelRule,
+    MimoTwrConfig, Outcome, Phase, PlayReport, Prediction, PredictionSettings, Readings,
+    ReferenceSelection, Repeats, RunState, RungRule, Tolerances, Trip, TripKind,
 };
 pub use law::{
     check_law_accepts, LawDescriptor, LawError, LawKind, LawManifest, LawRule, LawValue,
@@ -60,7 +60,10 @@ pub use play::{
     check_outputs, drive_len_rule, ControlVerdict, InputRule, LawFault, ModelChange, OutputRule,
     PlayInputs, PlayKind, PlayOutputs, PlayVerdict,
 };
-pub use record::{IdentificationRecord, LagSource, LawRecord, RunEnd, RunRecord, RungDrive};
+pub use record::{
+    IdentificationRecord, IdentificationStep, LagSource, LawRecord, PlayRecord, RunEnd, RunRecord,
+    RungDrive, PLAY_RECORDS_HELD,
+};
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
 pub use run::{IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles, WholeCall};
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};

@@ -36,7 +36,7 @@ use hertzforge_mimo_twr_law_math::spectrum::{channels_irfft, channels_rfft, peak
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::law::MimoShape;
 use hertzforge_sdm::C64;
-use hertzforge_shock_common::law_guard::{LawClock, MissCounter, MonotonicClock};
+use hertzforge_shock_common::law_guard::{LawClock, LawRecordRing, MissCounter, MonotonicClock};
 use hertzforge_shock_host::service::firer::{
     InputBlock, InputWatch, WatchEnd, WatchVerdict, DEFAULT_WATCH_BUDGET,
 };
@@ -86,7 +86,11 @@ pub struct IdentificationPlan {
     pub frames: usize,
     pub blocks: usize,
     pub quiet_frames: usize,
-    /// The station's time for both records and their quiet frames, seconds.
+    /// The most check plays between the probe and the identification, each
+    /// of `probe_frames`.
+    pub max_steps: usize,
+    /// The station's time at most: the probe, every check play, the
+    /// identification and their quiet frames, seconds.
     pub seconds: f64,
 }
 
@@ -153,7 +157,17 @@ pub struct MimoTwrEngine {
     misses: MissCounter,
     rung: usize,
     plays_at_rung: u32,
-    errors_at_rung: Vec<f64>,
+    /// The worst control's error on each play at the rung.
+    rung_worst: Vec<f64>,
+    /// The rung's best play so far: its worst control's error, its index,
+    /// its drive at full level and each control's error.
+    rung_best: Option<(f64, u64, Vec<f64>, Vec<f64>)>,
+    /// The ladder's step after the last play, decided when it was judged.
+    pending_step: Option<RungStep>,
+    /// A run ended at full level without a pass: its best play there.
+    best_full_level: Option<RungDrive>,
+    /// The last fire's alarms, for a play that trips after them.
+    last_alarms: Vec<Trip>,
     repeats_done: u32,
     repeat_s: f64,
     reports: Vec<PlayReport>,
@@ -168,6 +182,10 @@ pub struct MimoTwrEngine {
     handles: RunHandles,
     /// The seed's call, reported with the first play.
     pending_call: Option<LawCallReport>,
+    /// The last plays' measured records, for the caller to take.
+    play_records: LawRecordRing<PlayRecord>,
+    /// What the law check changes in the run.
+    perturbation: CheckPerturbation,
 }
 
 fn cfg_err(m: impl Into<String>) -> EngineError {
@@ -298,12 +316,23 @@ impl MimoTwrEngine {
                 "a drive ceiling is not above 0 and at most {MAX_DRIVE_VPK} V"
             )));
         }
-        if !(t.envelope_alarm_frac > 0.0 && t.envelope_alarm_frac <= t.envelope_abort_frac)
-            || gates.iter().any(|g| !(g.is_finite() && *g > 0.0))
-        {
-            return Err(cfg_err(
-                "a gate or an envelope band is not above 0, or the alarm is over the abort",
-            ));
+        if gates.iter().any(|g| !(g.is_finite() && *g > 0.0)) {
+            return Err(cfg_err("a gate is not a number above 0"));
+        }
+        // The envelope is the one guard on a law whose error grows only at
+        // rung changes: its abort band has a widest, and the alarm comes
+        // first (single-output TWR's rule).
+        if !(t.envelope_abort_frac > 0.0 && t.envelope_abort_frac <= MAX_ENVELOPE_ABORT_FRAC) {
+            return Err(cfg_err(format!(
+                "the envelope abort fraction {} is not above 0 and at most {MAX_ENVELOPE_ABORT_FRAC}",
+                t.envelope_abort_frac
+            )));
+        }
+        if !(t.envelope_alarm_frac > 0.0 && t.envelope_alarm_frac <= t.envelope_abort_frac) {
+            return Err(cfg_err(format!(
+                "the envelope alarm fraction {} is not above 0 and at most the abort fraction {}",
+                t.envelope_alarm_frac, t.envelope_abort_frac
+            )));
         }
         let limit_bounds: Vec<LimitBound> = ls
             .iter()
@@ -332,6 +361,34 @@ impl MimoTwrEngine {
             return Err(cfg_err(
                 "the identification's drive, coherence floor or level is not valid",
             ));
+        }
+        // Under either level rule, identification plays no control over the
+        // first rung's level.
+        if id.level_db > r[0] {
+            return Err(cfg_err(format!(
+                "identification level_db {} dB is over the first rung's {} dB",
+                id.level_db, r[0]
+            )));
+        }
+        let lim = &config.limits;
+        for (name, v) in [
+            ("max_peak_rise_db", lim.max_peak_rise_db),
+            ("max_line_rise_db", lim.max_line_rise_db),
+            ("first_drive_ratio", lim.first_drive_ratio),
+        ] {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(cfg_err(format!(
+                    "drive limit {name} is {v}, not a finite value above 0"
+                )));
+            }
+        }
+        for (name, v) in [
+            ("divergence_plays", lim.divergence_plays),
+            ("law_misses", lim.law_misses),
+        ] {
+            if v == 0 {
+                return Err(cfg_err(format!("drive limit {name} is 0, not at least 1")));
+            }
         }
         grid_points(id.grid_points, fs).map_err(cfg_err)?;
         let band = match config.band_hz {
@@ -393,7 +450,11 @@ impl MimoTwrEngine {
             misses,
             rung: 0,
             plays_at_rung: 0,
-            errors_at_rung: Vec::new(),
+            rung_worst: Vec::new(),
+            rung_best: None,
+            pending_step: None,
+            best_full_level: None,
+            last_alarms: Vec::new(),
             repeats_done: 0,
             repeat_s: 0.0,
             reports: Vec::new(),
@@ -407,7 +468,32 @@ impl MimoTwrEngine {
                 stop: Arc::new(AtomicBool::new(false)),
             },
             pending_call: None,
+            play_records: LawRecordRing::new(PLAY_RECORDS_HELD),
+            perturbation: CheckPerturbation::default(),
         })
+    }
+
+    /// Change the run as the law check asks ([`CheckPerturbation`]), before
+    /// it is armed. Refused when a value is out of its range; a run so
+    /// changed is refused at its arm on a hardware station.
+    pub fn set_check_perturbation(&mut self, p: CheckPerturbation) -> Result<(), EngineError> {
+        if self.state != RunState::Configured {
+            return Err(self.wrong_state());
+        }
+        let g = p.model_gain_db;
+        if !(g.is_finite() && g.abs() <= MAX_CHECK_GAIN_DB) {
+            return Err(cfg_err(format!(
+                "the check's model gain {g} dB is not within {MAX_CHECK_GAIN_DB} dB of 0"
+            )));
+        }
+        let (d, out) = (p.play_delay_s, self.config.conditioning.lead_out_s);
+        if !(d.is_finite() && d >= 0.0 && d <= out) {
+            return Err(cfg_err(format!(
+                "the check's play delay {d} s is not from 0 to the lead-out's {out} s"
+            )));
+        }
+        self.perturbation = p;
+        Ok(())
     }
 
     /// Time law calls on `clock` instead of the monotonic clock.
@@ -438,6 +524,20 @@ impl MimoTwrEngine {
         &self.reports
     }
 
+    /// Take the measured records of the plays since the last take, oldest
+    /// first: each play's control and limit responses and its drives, for
+    /// the run folder. Taken between plays; the engine holds at most
+    /// [`PLAY_RECORDS_HELD`], so one not taken before the next play is
+    /// dropped ([`Self::play_records_dropped`]).
+    pub fn take_play_records(&mut self) -> Vec<PlayRecord> {
+        self.play_records.drain()
+    }
+
+    /// Play records dropped, untaken, because a later play replaced them.
+    pub fn play_records_dropped(&self) -> u64 {
+        self.play_records.dropped()
+    }
+
     /// How the run ended, once it has.
     pub fn end(&self) -> Option<&RunEnd> {
         self.end.as_ref()
@@ -456,6 +556,18 @@ impl MimoTwrEngine {
     /// The reference at full level, `controls * record_len`, as played.
     pub fn reference_full(&self) -> &[f64] {
         &self.ref_full
+    }
+
+    /// Each monitor's reference, conditioned as the controls' are and at
+    /// full level, `record_len` frames, for the monitors that were given
+    /// one, in channel order: what the monitor's readings are taken
+    /// against, scaled to the rung as a control's are.
+    pub fn monitor_references_full(&self) -> Vec<(&str, &[f64])> {
+        self.monitor_ids
+            .iter()
+            .zip(&self.monitor_ref)
+            .filter_map(|(id, r)| Some((id.as_str(), r.as_deref()?)))
+            .collect()
     }
 
     /// Record the law check's result with the law (the caller's, from the
@@ -486,9 +598,11 @@ impl MimoTwrEngine {
             plays: self.reports.clone(),
             rung_drives: self.rung_drives.clone(),
             last_drive: self.drive.clone(),
+            best_full_level: self.best_full_level.clone(),
             trips: self.trips.clone(),
             end: self.end.clone(),
             law: self.law_record.clone(),
+            check_perturbation: (!self.perturbation.is_none()).then_some(self.perturbation),
         }
     }
 
@@ -592,6 +706,11 @@ impl MimoTwrEngine {
         if self.state != RunState::Configured {
             return Err(self.wrong_state());
         }
+        if station.is_hardware() && !self.perturbation.is_none() {
+            return Err(cfg_err(
+                "a run changed for the law check plays on the simulator only",
+            ));
+        }
         self.check_table(&table)?;
         let firer = BackendPulseFirer::new(backend, table, station)
             .map_err(|e| EngineError::Station(e.to_string()))?;
@@ -657,11 +776,18 @@ impl MimoTwrEngine {
             frames,
             blocks,
             quiet_frames: quiet,
-            seconds: (probe_frames + frames + 4 * quiet) as f64 / fs,
+            max_steps: IDENTIFICATION_MAX_STEPS,
+            seconds: identification_seconds(
+                probe_frames,
+                frames,
+                quiet,
+                IDENTIFICATION_MAX_STEPS,
+                fs,
+            ),
         })
     }
 
-    fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
+    pub(crate) fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
         let t = &self.config.tolerances;
         let n = self.rec.record_len;
         let controls = match scale {
@@ -672,19 +798,29 @@ impl MimoTwrEngine {
                 .map(|(c, ch)| {
                     // What the control is judged against: its reference, or
                     // its reachable reference when the hold was answered so.
+                    let own = &self.ref_full[c * n..(c + 1) * n];
                     let target = match (&self.reachable, self.judges_reachable(c)) {
                         (Some(r), true) => &r[c * n..(c + 1) * n],
-                        _ => &self.ref_full[c * n..(c + 1) * n],
+                        _ => own,
                     };
                     let r: Vec<f64> = target.iter().map(|v| v * s).collect();
-                    let m = r.iter().sum::<f64>() / n as f64;
-                    let pk = r.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
+                    let pk = envelope_peak(target, own) * s;
+                    // A widened control: about its full reference, both
+                    // bands grown at each frame by its unreachable part.
+                    let widening = match (&self.reachable, self.widened(c)) {
+                        (Some(rr), true) => unreachable_widening(own, &rr[c * n..(c + 1) * n])
+                            .into_iter()
+                            .map(|v| v * s)
+                            .collect(),
+                        _ => Vec::new(),
+                    };
                     WatchedControl {
                         channel: ch.id.clone(),
                         slot: ch.slot,
                         reference: r,
                         alarm_band: t.envelope_alarm_frac * pk,
                         abort_band: t.envelope_abort_frac * pk,
+                        widening,
                     }
                 })
                 .collect(),
@@ -721,16 +857,33 @@ impl MimoTwrEngine {
     /// Fire `drive` (`drives * len`, at the station's level) under the watch
     /// of `plan`. The rows, or the trip that ended the play (the run is then
     /// ended by the caller).
-    fn fire(
+    ///
+    /// # What an operator abort costs
+    ///
+    /// The abort flag is seen two ways, whichever is first: by the watch on
+    /// its next input block, which ends the play through the firer's
+    /// emergency stop; and by the firer's cancel, checked before each
+    /// write, which parks the station and returns, after which the engine
+    /// takes its own emergency stop. The cancel usually wins. That is
+    /// single-output TWR's order. On a real station the cancel path costs
+    /// the controlled stop's taper first (250 ms on an NI station,
+    /// `CONTROLLED_STOP_RAMP_MS`) and the emergency stop's after it (25 ms,
+    /// `ABORT_RAMP_MS`); the watch path costs the emergency taper alone. On
+    /// the simulator both ramps are the same, so the tests tell the paths
+    /// apart by the order of the station's calls. Neither was measured on
+    /// hardware.
+    pub(crate) fn fire(
         &mut self,
         drive: &[f64],
         len: usize,
         plan: WatchPlan,
     ) -> Result<(Vec<Vec<f64>>, Vec<Trip>), Trip> {
+        self.last_alarms.clear();
         let nd = self.drive_ids.len();
-        // The drive against its ceiling before anything plays.
+        // The drive against its ceiling before anything plays; a sample that
+        // is not finite is over every ceiling.
         for (d, ceil) in self.ceilings.iter().enumerate() {
-            let p = peak(&drive[d * len..(d + 1) * len]);
+            let p = checked_peak(&drive[d * len..(d + 1) * len]);
             if p > *ceil {
                 return Err(Trip {
                     kind: TripKind::DriveVpk,
@@ -788,6 +941,7 @@ impl MimoTwrEngine {
         );
         let g = log.lock().unwrap_or_else(|p| p.into_inner());
         let alarms = g.alarms.clone();
+        self.last_alarms = alarms.clone();
         let aborted = self.handles.abort.load(Ordering::SeqCst);
         let mut station_detail = None;
         let mut station_trip = |detail: String| {
@@ -800,7 +954,10 @@ impl MimoTwrEngine {
                 at_frame: None,
             }
         };
-        self.cut_short = matches!(&res, Ok(shot) if !matches!(shot.end, WatchEnd::Played));
+        // Whether the firer itself cut the play short (and took its emergency
+        // stop): a trip judged on the last blocks, after the record was
+        // whole, was not, and gets the engine's.
+        self.cut_short = matches!(&res, Ok(shot) if shot.end.cut_short());
         let out = match res {
             // An operator's abort ends the play through the watch or the
             // fire's cancel, whichever is first.
@@ -854,11 +1011,35 @@ impl MimoTwrEngine {
         let (nc, nl) = (self.controls.len(), self.limits.len());
         let nfft = plan.grid_points;
         let band = band_lines(nfft, fs, self.band.0, self.band.1);
-        // The probe.
-        let probe_v = (id.max_drive_vrms * db(PROBE_LEVEL_DB))
-            .min(self.ceilings.iter().fold(f64::INFINITY, |a, c| a.min(*c)) / EXCITATION_CREST);
+        // Each excitation is generated at 1 V rms and scaled on its own
+        // measured peak: no drive's peak passes its ceiling's margin.
         let pl = plan.probe_frames;
-        let probe = excitation(pl, fs, self.band, &vec![probe_v; nd], 0x5eed);
+        let len = plan.frames;
+        let unit_probe = excitation(pl, fs, self.band, &vec![1.0; nd], 0x5eed);
+        let unit_ex = excitation(len, fs, self.band, &vec![1.0; nd], 0x1d3a);
+        let room = |d: usize, unit: &[Vec<f64>]| {
+            let p = checked_peak(&unit[d]);
+            if p > 0.0 {
+                EXCITATION_PEAK_MARGIN * self.ceilings[d] / p
+            } else {
+                f64::INFINITY
+            }
+        };
+        let cap: Vec<f64> = (0..nd)
+            .map(|d| {
+                room(d, &unit_probe)
+                    .min(room(d, &unit_ex))
+                    .min(id.max_drive_vrms)
+            })
+            .collect();
+        // The probe.
+        let probe_v = cap
+            .iter()
+            .fold(id.max_drive_vrms * db(PROBE_LEVEL_DB), |a, c| a.min(*c));
+        let probe: Vec<Vec<f64>> = unit_probe
+            .iter()
+            .map(|r| r.iter().map(|x| x * probe_v).collect())
+            .collect();
         let flat: Vec<f64> = probe.concat();
         let rows = match self.fire(&flat, pl, self.watch_plan(None)) {
             Ok((rows, _)) => rows,
@@ -890,8 +1071,13 @@ impl MimoTwrEngine {
             .map(|c| 20.0 * (rms_about_mean(&resp[c]) / ref_rms[c]).log10())
             .collect();
         let first_rung = self.config.ladder.rungs_db[0];
-        let crest_cap = |d: usize| (self.ceilings[d] / EXCITATION_CREST).min(id.max_drive_vrms);
-        let drive_vrms: Vec<f64> = match id.level_rule {
+        // The rule's aim, never over the first rung (the setup refuses a
+        // level over it).
+        let aim = match id.level_rule {
+            LevelRule::UnderReference => id.level_db,
+            LevelRule::FirstRungDrive => first_rung,
+        };
+        let mut target: Vec<f64> = match id.level_rule {
             LevelRule::UnderReference => {
                 let s = (0..nc)
                     .map(|c| {
@@ -904,7 +1090,7 @@ impl MimoTwrEngine {
                     })
                     .fold(f64::INFINITY, f64::min);
                 let s = if s.is_finite() { s } else { 1.0 };
-                (0..nd).map(|d| (probe_v * s).min(crest_cap(d))).collect()
+                (0..nd).map(|d| (probe_v * s).min(cap[d])).collect()
             }
             LevelRule::FirstRungDrive => {
                 let rr: Vec<&[f64]> = resp.iter().map(|r| r.as_slice()).collect();
@@ -920,29 +1106,70 @@ impl MimoTwrEngine {
                 )
                 .map_err(cfg_err)?;
                 let p = self.law_math_prediction(&pm.model, nc, nd)?;
-                let v: Vec<f64> = (0..nd)
-                    .map(|d| (p.drive_rms[d] * db(first_rung)).min(crest_cap(d)))
-                    .collect();
-                // The first drive's rms played as flat random is not its
-                // spectrum: through the resonances it can read well over
-                // the first rung. The probe is linear in level, so no
-                // control is let past the first rung's level by it.
-                let k = v.iter().fold(0.0f64, |m, x| m.max(x / probe_v));
-                let worst = probe_control_level_db
-                    .iter()
-                    .fold(f64::NEG_INFINITY, |m, l| m.max(*l))
-                    + 20.0 * k.log10();
-                let back = if worst > first_rung {
-                    db(first_rung - worst)
-                } else {
-                    1.0
-                };
-                v.iter().map(|x| x * back).collect()
+                (0..nd)
+                    .map(|d| (p.drive_rms[d] * db(first_rung)).min(cap[d]))
+                    .collect()
             }
         };
+        // The way up: from the last level checked, the identification's
+        // level is predicted linearly (the first drive's rms played as flat
+        // random is not its spectrum, so through the resonances it can read
+        // well over the first rung) and backed off when a control would pass
+        // the aim; while it is more than a step away, a probe-length check
+        // play is taken one step up, under the watch.
+        let step = db(IDENTIFICATION_STEP_DB);
+        let rise = |t: &[f64], a: &[f64]| t.iter().zip(a).fold(0.0f64, |m, (t, a)| m.max(t / a));
+        let mut at = vec![probe_v; nd];
+        let mut at_db = probe_control_level_db.clone();
+        let mut steps: Vec<IdentificationStep> = Vec::new();
+        loop {
+            let worst = at_db.iter().fold(f64::NEG_INFINITY, |m, l| m.max(*l))
+                + 20.0 * rise(&target, &at).log10();
+            if worst > aim {
+                let back = db(aim - worst);
+                target.iter_mut().for_each(|v| *v *= back);
+            }
+            if rise(&target, &at) <= step {
+                break;
+            }
+            if steps.len() == IDENTIFICATION_MAX_STEPS {
+                // Never more than a step over the last level checked.
+                for (t, a) in target.iter_mut().zip(&at) {
+                    *t = t.min(a * step);
+                }
+                break;
+            }
+            let next: Vec<f64> = target
+                .iter()
+                .zip(&at)
+                .map(|(t, a)| t.min(a * step))
+                .collect();
+            let rows = match self.fire(&at_levels(&unit_probe, &next), pl, self.watch_plan(None)) {
+                Ok((rows, _)) => rows,
+                Err(t) => return Err(self.trip_end(t)),
+            };
+            at_db = self
+                .controls
+                .iter()
+                .enumerate()
+                .map(|(c, ch)| {
+                    let r = aligned(&rows[ch.slot], self.quiet, self.lag, pl);
+                    20.0 * (rms_about_mean(&r) / ref_rms[c]).log10()
+                })
+                .collect();
+            at = next;
+            steps.push(IdentificationStep {
+                drive_vrms: at.clone(),
+                control_level_db: at_db.clone(),
+            });
+        }
+        let drive_vrms = target;
         // The identification.
-        let len = plan.frames;
-        let ex = excitation(len, fs, self.band, &drive_vrms, 0x1d3a);
+        let ex: Vec<Vec<f64>> = unit_ex
+            .iter()
+            .zip(&drive_vrms)
+            .map(|(r, k)| r.iter().map(|x| x * k).collect())
+            .collect();
         let rows = match self.fire(&ex.concat(), len, self.watch_plan(None)) {
             Ok((rows, _)) => rows,
             Err(t) => return Err(self.trip_end(t)),
@@ -975,11 +1202,13 @@ impl MimoTwrEngine {
             .map(|c| 20.0 * (rms_about_mean(&resp[c]) / ref_rms[c]).log10())
             .collect();
         let level_db = control_level_db.iter().sum::<f64>() / nc as f64;
+        let nsteps = steps.len();
         self.ident = Some(IdentificationRecord {
             level_rule: id.level_rule,
             level_db_setting: id.level_db,
             probe_drive_vrms: probe_v,
             probe_control_level_db,
+            steps,
             drive_vrms,
             control_level_db,
             level_db,
@@ -991,7 +1220,7 @@ impl MimoTwrEngine {
             trusted_pct: trusted_share.iter().map(|s| 100.0 * s).collect(),
             probe_frames: pl,
             frames: len,
-            seconds: plan.seconds,
+            seconds: identification_seconds(pl, len, plan.quiet_frames, nsteps, fs),
             model: model.clone(),
         });
         let _ = nl;
@@ -1073,10 +1302,11 @@ impl MimoTwrEngine {
                     None => false,
                 };
                 let untrusted = (lo..=hi).filter(|&k| !model.trusted[c * lines + k]).count();
-                let note = (u > 100.0).then(|| {
+                let nj = p.not_judged_pct[c];
+                let note = (untrusted > 0).then(|| {
                     format!(
-                        "over 100 % as computed: {untrusted} of the band's {} lines are not trusted \
-                         and count as unreachable",
+                        "{untrusted} of the band's {} lines are not trusted for this control: \
+                         {nj:.1} % of its reference is there and is not judged for reach",
                         hi + 1 - lo
                     )
                 });
@@ -1086,6 +1316,7 @@ impl MimoTwrEngine {
                 ControlPrediction {
                     channel: self.control_ids[c].clone(),
                     unreachable_pct: u,
+                    not_judged_pct: nj,
                     gate_pct: self.gates[c],
                     held: h,
                     peak_velocity: kin.map(|k| k.0),
@@ -1172,6 +1403,14 @@ impl MimoTwrEngine {
             .unwrap_or(false)
     }
 
+    /// Whether control `c`'s tolerance was widened at the hold.
+    fn widened(&self, c: usize) -> bool {
+        self.prediction
+            .as_ref()
+            .and_then(|p| p.controls[c].choice)
+            .is_some_and(|ch| matches!(ch, HoldChoice::WidenTolerance { .. }))
+    }
+
     fn build_setup(&self) -> Result<Setup, EngineError> {
         let model = self.model.clone().expect("identified");
         let (nc, nd, nl) = (self.controls.len(), self.drive_ids.len(), self.limits.len());
@@ -1187,6 +1426,20 @@ impl MimoTwrEngine {
                 None
             }
         };
+        // The law check's model error reaches the law's model only.
+        let mut model = model;
+        let g = self.perturbation.model_gain_db;
+        if g != 0.0 {
+            let g = db(g);
+            for v in model
+                .response
+                .data_mut()
+                .iter_mut()
+                .chain(model.limit_response.data_mut().iter_mut())
+            {
+                *v *= g;
+            }
+        }
         let t = &self.config.tolerances;
         let s = Setup {
             controls: nc,
@@ -1364,6 +1617,11 @@ impl MimoTwrEngine {
         let nd = self.drive_ids.len();
         let lim = self.config.limits.clone();
         self.limited = false;
+        // The engine's own check, whatever the call path checked: every
+        // guard below compares, and a NaN passes every comparison.
+        if cand.iter().any(|v| !v.is_finite()) {
+            return Err(LawFault::BadOutput(OutputRule::NonFinite));
+        }
         if let Some(old) = self.drive.clone() {
             let (Ok(os), Ok(mut cs)) = (channels_rfft(&old, nd, n), channels_rfft(&cand, nd, n))
             else {
@@ -1532,6 +1790,17 @@ impl MimoTwrEngine {
         let n = self.rec.record_len;
         let drive_full = self.drive.clone().expect("a play implies a drive");
         let at_rung: Vec<f64> = drive_full.iter().map(|v| v * s).collect();
+        // The law check's delay after identification: the drive the station
+        // plays, checked against the ceilings as any is, while the engine's
+        // model and checks keep the drive the law gave.
+        let played: std::borrow::Cow<'_, [f64]> = if self.perturbation.play_delay_s > 0.0 {
+            let frames = self.perturbation.play_delay_s * self.config.fs_hz;
+            std::borrow::Cow::Owned(
+                delayed(&at_rung, self.drive_ids.len(), n, frames).map_err(cfg_err)?,
+            )
+        } else {
+            std::borrow::Cow::Borrowed(&at_rung)
+        };
         let plan = self.watch_plan(Some(s));
         self.plays_at_rung += 1;
         let play_index = self.reports.len() as u64 + 1;
@@ -1543,7 +1812,7 @@ impl MimoTwrEngine {
             PlayKind::Play
         };
         let law_call = self.pending_call.take();
-        let (rows, alarms) = match self.fire(&at_rung, n, plan) {
+        let (rows, alarms) = match self.fire(&played, n, plan) {
             Ok(r) => r,
             Err(t) => {
                 let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
@@ -1563,6 +1832,22 @@ impl MimoTwrEngine {
             .iter()
             .flat_map(|c| aligned(&rows[c.slot], self.quiet, self.lag, n))
             .collect();
+        // The play's measured records for the caller, before any judgement
+        // after the play can end the run.
+        self.play_records.push(PlayRecord {
+            play_index,
+            kind,
+            rung_db,
+            fs_hz: self.config.fs_hz,
+            record_len: n,
+            lag_frames: self.lag,
+            control_ids: self.control_ids.clone(),
+            controls: resp.clone(),
+            limit_ids: self.limit_ids.clone(),
+            limits: lim.clone(),
+            drive_ids: self.drive_ids.clone(),
+            drives: played.into_owned(),
+        });
         // The alignment check: the response against the model's prediction
         // of it at the lag in force.
         let predicted: Vec<f64> = self.model_response(&at_rung);
@@ -1650,6 +1935,10 @@ impl MimoTwrEngine {
         self.response = resp.iter().map(|v| v / s).collect();
         self.limit_response = lim.iter().map(|v| v / s).collect();
         self.verdict = Some(verdict.clone());
+        let guarded = law_call
+            .as_ref()
+            .map(|c| !c.used || !c.limited_by.is_empty())
+            .unwrap_or(false);
         let mut report = PlayReport {
             play_index,
             kind,
@@ -1665,16 +1954,49 @@ impl MimoTwrEngine {
             law_call,
             lag_frames: self.lag,
         };
-        // After the play: the divergence stop.
+        // After the play: the divergence stops.
         if !repeat {
-            self.errors_at_rung.push(verdict.global_rms_error_pct);
-            let k = self.config.limits.divergence_plays as usize;
-            let e = &self.errors_at_rung;
-            if k > 0 && e.len() > k && e[e.len() - k - 1..].windows(2).all(|w| w[1] > w[0]) {
+            let w = verdict
+                .controls
+                .iter()
+                .fold(0.0f64, |m, c| m.max(c.rms_error_pct));
+            self.rung_worst.push(w);
+            if self.rung_best.as_ref().is_none_or(|b| w < b.0) {
+                let errors = verdict.controls.iter().map(|c| c.rms_error_pct).collect();
+                self.rung_best = Some((w, play_index, drive_full.clone(), errors));
+            }
+            let step = rung_step(
+                self.config.ladder.rung_rule,
+                &self.rung_worst,
+                verdict.passed,
+                guarded,
+                self.plays_at_rung >= self.config.ladder.max_plays_per_rung,
+            );
+            self.pending_step = Some(step);
+            if let RungStep::Diverged { error, bound } = step {
                 let t = Trip {
                     kind: TripKind::Divergence,
                     channel: None,
-                    value: verdict.global_rms_error_pct,
+                    value: error,
+                    bound,
+                    at_frame: None,
+                };
+                report.trip = Some(t.clone());
+                self.reports.push(report);
+                let _ = self.trip_end(t);
+                return Ok(self.reports.last().expect("pushed"));
+            }
+            // The setup's count, on the worst control's error: a rise counts
+            // only when it is over the plateau fraction, so noise on a flat
+            // error is not growth.
+            let k = self.config.limits.divergence_plays as usize;
+            let e = &self.rung_worst;
+            let f = 1.0 + SETTLED_IMPROVEMENT_FRACTION;
+            if k > 0 && e.len() > k && e[e.len() - k - 1..].windows(2).all(|w| w[1] > w[0] * f) {
+                let t = Trip {
+                    kind: TripKind::Divergence,
+                    channel: None,
+                    value: w,
                     bound: e[e.len() - k - 1],
                     at_frame: None,
                 };
@@ -1736,62 +2058,100 @@ impl MimoTwrEngine {
         } else {
             let full = rung_db == 0.0;
             let p = self.plays_at_rung;
-            let last_guarded = self
-                .reports
-                .last()
-                .and_then(|r| r.law_call.as_ref())
-                .map(|c| !c.used || !c.limited_by.is_empty())
-                .unwrap_or(false);
-            let settled = {
-                let e: Vec<f64> = self
-                    .reports
-                    .iter()
-                    .rev()
-                    .take(p as usize)
-                    .map(|r| {
-                        r.verdict
-                            .controls
-                            .iter()
-                            .fold(0.0f64, |m, c| m.max(c.rms_error_pct))
-                    })
-                    .collect();
-                e.len() >= 2 && (e[1] - e[0]) < SETTLED_IMPROVEMENT_FRACTION * e[1]
-            };
-            let advance = if verdict.passed {
-                true
-            } else if full {
-                false
-            } else {
-                lad.rung_rule == RungRule::WhenSettled
-                    && !last_guarded
-                    && (settled || p >= lad.max_plays_per_rung)
-            };
-            if advance {
-                if verdict.passed || !full {
-                    self.rung_drives.push(RungDrive {
-                        rung_db,
-                        play_index,
-                        drive: drive_full.to_vec(),
-                    });
+            let step = self.pending_step.take().unwrap_or(RungStep::Stay);
+            if full && verdict.passed {
+                self.rung_drives.push(RungDrive {
+                    rung_db,
+                    play_index,
+                    drive: drive_full.to_vec(),
+                });
+                if lad.repeats == Repeats::Once {
+                    self.finish(
+                        Outcome::Completed,
+                        "completed",
+                        "full level passed".into(),
+                        None,
+                    );
+                    return;
                 }
-                if lad.mode == LadderMode::Manual && !full {
-                    self.phase = Phase::Holding;
-                } else if full {
-                    if lad.repeats == Repeats::Once {
+                self.phase = Phase::Playing;
+                correct = lad.correct_between_repeats;
+            } else if !full && step == RungStep::Leave {
+                // Up from the rung's best play: its errors within the bound
+                // for leaving a rung, and its drive checked against the
+                // ceilings at full level and at the next rung, first.
+                let (_, best_play, best, errors) =
+                    self.rung_best.clone().expect("a play was judged");
+                let next_db = lad.rungs_db[self.rung + 1];
+                match leave_check(&errors, &self.gates, &best, n, &self.ceilings, next_db) {
+                    Ok(()) => {}
+                    Err(LeaveRefused::OverBound {
+                        control,
+                        error,
+                        bound,
+                    }) => {
+                        let t = Trip {
+                            kind: TripKind::NotConverged,
+                            channel: Some(self.control_ids[control].clone()),
+                            value: error,
+                            bound,
+                            at_frame: None,
+                        };
+                        self.trips.push(t.clone());
                         self.finish(
-                            Outcome::Completed,
-                            "completed",
-                            "full level passed".into(),
-                            None,
+                            Outcome::NotConverged,
+                            "not_converged",
+                            format!(
+                                "the rung at {rung_db} dB is not left: control {}'s error on its \
+                                 best play (play {best_play}) is {error:.1} %, over the {bound:.1} % \
+                                 a rung may be left at, {RUNG_LEAVE_MAX_TOLERANCES} times the {} % \
+                                 tolerance",
+                                self.control_ids[control], self.gates[control]
+                            ),
+                            Some(t),
                         );
                         return;
                     }
-                    self.phase = Phase::Playing;
-                    correct = lad.correct_between_repeats;
+                    Err(LeaveRefused::Ceiling(why)) => {
+                        let t = Trip {
+                            kind: TripKind::DriveVpk,
+                            channel: None,
+                            value: f64::NAN,
+                            bound: f64::NAN,
+                            at_frame: None,
+                        };
+                        self.trips.push(t.clone());
+                        self.finish(Outcome::SafeStop, "drive_vpk", why, Some(t));
+                        return;
+                    }
+                }
+                self.rung_drives.push(RungDrive {
+                    rung_db,
+                    play_index: best_play,
+                    drive: best.clone(),
+                });
+                // The best play the last: the law corrects it as ever. An
+                // earlier one: its drive is played as it was.
+                if best_play != play_index {
+                    self.drive = Some(best);
+                    correct = false;
+                }
+                if lad.mode == LadderMode::Manual {
+                    self.phase = Phase::Holding;
                 } else {
                     self.next_rung();
                 }
-            } else if p >= lad.max_plays_per_rung {
+            } else if (full && p >= lad.max_plays_per_rung) || step == RungStep::Spent {
+                if full {
+                    // Not passed: the best full-level play's drive is kept.
+                    if let Some((_, best_play, best, _)) = self.rung_best.clone() {
+                        self.best_full_level = Some(RungDrive {
+                            rung_db,
+                            play_index: best_play,
+                            drive: best,
+                        });
+                    }
+                }
                 let t = Trip {
                     kind: TripKind::NotConverged,
                     channel: None,
@@ -1873,7 +2233,8 @@ impl MimoTwrEngine {
     fn next_rung(&mut self) {
         self.rung += 1;
         self.plays_at_rung = 0;
-        self.errors_at_rung.clear();
+        self.rung_best = None;
+        self.rung_worst.clear();
         self.phase = Phase::Iterating;
     }
 
@@ -1884,6 +2245,89 @@ impl MimoTwrEngine {
         }
         self.next_rung();
         Ok(())
+    }
+
+    /// The rung the next play plays at, dB (full level in the repeats).
+    pub fn next_rung_db(&self) -> f64 {
+        if self.phase == Phase::Playing {
+            0.0
+        } else {
+            self.config.ladder.rungs_db[self.rung]
+        }
+    }
+
+    /// One rung down, between plays, in either ladder mode: the next play
+    /// is at the rung below with the drive in force, and that rung starts
+    /// afresh (its plays, its best and its divergence history). Refused at
+    /// the lowest rung.
+    pub fn rung_down(&mut self) -> Result<(), EngineError> {
+        self.between_plays()?;
+        if self.rung == 0 {
+            return Err(EngineError::Ladder(format!(
+                "{} dB is the lowest rung",
+                self.config.ladder.rungs_db[0]
+            )));
+        }
+        self.enter_rung(self.rung - 1);
+        Ok(())
+    }
+
+    /// Move to the rung at `rung_db`, between plays. Down: to any lower
+    /// rung, as [`Self::rung_down`]. Up: only what the automatic step
+    /// allows, so only to the next rung and only once the rung in force has
+    /// been left by its rule with the drive carried up checked against the
+    /// ceilings (the manual ladder's hold), as [`Self::advance`]. A jump of
+    /// more than one rung up, or up from a rung not yet left, is refused.
+    pub fn jump_to_rung(&mut self, rung_db: f64) -> Result<(), EngineError> {
+        self.between_plays()?;
+        let rungs = &self.config.ladder.rungs_db;
+        let i = rungs
+            .iter()
+            .position(|r| (r - rung_db).abs() <= 1e-9)
+            .ok_or_else(|| {
+                EngineError::Ladder(format!("{rung_db} dB is not a rung of {rungs:?}"))
+            })?;
+        let now = rungs[self.rung];
+        if i < self.rung {
+            self.enter_rung(i);
+            return Ok(());
+        }
+        if i == self.rung {
+            return Err(EngineError::Ladder(format!("the run is at {now} dB")));
+        }
+        if i > self.rung + 1 {
+            return Err(EngineError::Ladder(format!(
+                "a jump up goes one rung at a time, as the automatic step does: the next is {} dB",
+                rungs[self.rung + 1]
+            )));
+        }
+        if self.phase != Phase::Holding {
+            return Err(EngineError::Ladder(format!(
+                "the rung at {now} dB has not been left by its rule"
+            )));
+        }
+        self.advance()
+    }
+
+    /// Between plays of a run on the ladder (not in its repeats).
+    fn between_plays(&self) -> Result<(), EngineError> {
+        if self.state != RunState::Running
+            || !matches!(self.phase, Phase::Iterating | Phase::Holding)
+        {
+            return Err(self.wrong_state());
+        }
+        Ok(())
+    }
+
+    /// Start rung `i` afresh: its plays, its best and its divergence
+    /// history.
+    fn enter_rung(&mut self, i: usize) {
+        self.rung = i;
+        self.plays_at_rung = 0;
+        self.rung_best = None;
+        self.rung_worst.clear();
+        self.pending_step = None;
+        self.phase = Phase::Iterating;
     }
 
     /// Play until the run ends; how it ended.
@@ -1935,7 +2379,7 @@ impl MimoTwrEngine {
             law_misses: self.misses.in_a_row(),
             law_fault: None,
             trip: Some(t),
-            alarms: Vec::new(),
+            alarms: self.last_alarms.clone(),
             law_call,
             lag_frames: self.lag,
         }
@@ -1954,6 +2398,12 @@ impl MimoTwrEngine {
             _ => (Outcome::Aborted, t.kind.as_str()),
         };
         let detail = match &t.channel {
+            _ if t.kind == TripKind::Divergence => format!(
+                "divergence: the worst control's error is {:.1} % at {} dB, against {:.1} %",
+                t.value,
+                self.config.ladder.rungs_db[self.rung.min(self.config.ladder.rungs_db.len() - 1)],
+                t.bound
+            ),
             _ if t.kind == TripKind::Operator => "aborted by the operator".to_string(),
             _ if t.kind == TripKind::Station => self
                 .station_detail
@@ -2084,6 +2534,201 @@ fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
     } else {
         "a panic with no message".into()
     }
+}
+
+/// What the ladder does after a play, from the worst control's error on
+/// each play at the rung (`worst`, the last play last; the rung's first
+/// play sets its best), whether the play passed or a guard acted on it, and
+/// whether it was the rung's last allowed play. Divergence is judged inside
+/// the rung only: a rung's first play is not compared with the rung before.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RungStep {
+    /// Stay and play again.
+    Stay,
+    /// Leave the rung, from the drive of its best play.
+    Leave,
+    /// The rung's plays are spent without a pass or a plateau.
+    Spent,
+    /// The error grows: end the run here, at this error against this bound.
+    Diverged { error: f64, bound: f64 },
+}
+
+pub(crate) fn rung_step(
+    rule: RungRule,
+    worst: &[f64],
+    passed: bool,
+    guarded: bool,
+    last_allowed: bool,
+) -> RungStep {
+    let Some(&e) = worst.last() else {
+        return RungStep::Stay;
+    };
+    let best = worst.iter().cloned().fold(f64::INFINITY, f64::min);
+    let grew = |a: f64, b: f64| b > a * (1.0 + SETTLED_IMPROVEMENT_FRACTION);
+    let k = worst.len();
+    if k > DIVERGED_RISES
+        && worst[k - DIVERGED_RISES - 1..]
+            .windows(2)
+            .all(|w| grew(w[0], w[1]))
+    {
+        return RungStep::Diverged {
+            error: e,
+            bound: worst[k - DIVERGED_RISES - 1],
+        };
+    }
+    if e > DIVERGED_FACTOR * best {
+        return RungStep::Diverged {
+            error: e,
+            bound: DIVERGED_FACTOR * best,
+        };
+    }
+    if passed {
+        return RungStep::Leave;
+    }
+    if rule == RungRule::WhenSettled && !guarded {
+        let prior = worst[..k - 1].iter().cloned().fold(f64::INFINITY, f64::min);
+        let f = SETTLED_IMPROVEMENT_FRACTION;
+        let plateau =
+            k as u32 >= PLATEAU_MIN_PLAYS && e > (1.0 - f) * prior && e <= (1.0 + f) * prior;
+        if plateau || (last_allowed && e <= best) {
+            return RungStep::Leave;
+        }
+    }
+    if last_allowed {
+        RungStep::Spent
+    } else {
+        RungStep::Stay
+    }
+}
+
+/// The station's time for the probe, `steps` check plays of the probe's
+/// length and the identification, each with its quiet frames before and
+/// after, seconds.
+fn identification_seconds(probe: usize, frames: usize, quiet: usize, steps: usize, fs: f64) -> f64 {
+    ((1 + steps) * probe + frames + 2 * quiet * (2 + steps)) as f64 / fs
+}
+
+/// `unit` (one row per drive, at 1 V rms) with each row times its level.
+fn at_levels(unit: &[Vec<f64>], vrms: &[f64]) -> Vec<f64> {
+    unit.iter()
+        .zip(vrms)
+        .flat_map(|(r, k)| r.iter().map(move |x| x * k))
+        .collect()
+}
+
+/// The absolute peak of `x`, infinite when a sample is not finite.
+pub(crate) fn checked_peak(x: &[f64]) -> f64 {
+    x.iter().fold(0.0f64, |m, v| {
+        if v.is_finite() {
+            m.max(v.abs())
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
+/// Before a step up: the drive carried up (`drives x n`, full level) under
+/// each ceiling at full level and at the next rung.
+pub(crate) fn step_up_check(
+    drive: &[f64],
+    n: usize,
+    ceilings: &[f64],
+    next_db: f64,
+) -> Result<(), String> {
+    for (d, c) in ceilings.iter().enumerate() {
+        let pk = checked_peak(&drive[d * n..(d + 1) * n]);
+        if pk > *c {
+            return Err(format!(
+                "the drive carried up would be {pk} V at full level on drive {d}, over its {c} V ceiling"
+            ));
+        }
+        if pk * db(next_db) > *c {
+            return Err(format!(
+                "the drive carried up would be over drive {d}'s {c} V ceiling at {next_db} dB"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Why a rung below full level may not be left.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LeaveRefused {
+    /// Control `control`'s error on the rung's best play, percent, is over
+    /// `bound`, [`RUNG_LEAVE_MAX_TOLERANCES`] times its gate.
+    OverBound {
+        control: usize,
+        error: f64,
+        bound: f64,
+    },
+    /// The drive carried up is over a ceiling ([`step_up_check`]).
+    Ceiling(String),
+}
+
+/// Before a rung below full level is left, by its rule or by the operator's
+/// jump up (which goes only from a rung this passed): every control's rms
+/// error on the rung's best play (`best_errors`, percent, control order) at
+/// most [`RUNG_LEAVE_MAX_TOLERANCES`] times its gate, a value that is not a
+/// number counting as over; then the drive carried up (`drive`, `drives x
+/// n`, full level) under every ceiling at full level and at `next_db`.
+pub(crate) fn leave_check(
+    best_errors: &[f64],
+    gates: &[f64],
+    drive: &[f64],
+    n: usize,
+    ceilings: &[f64],
+    next_db: f64,
+) -> Result<(), LeaveRefused> {
+    for (control, (&error, gate)) in best_errors.iter().zip(gates).enumerate() {
+        let bound = RUNG_LEAVE_MAX_TOLERANCES * gate;
+        if error.is_nan() || error > bound {
+            return Err(LeaveRefused::OverBound {
+                control,
+                error,
+                bound,
+            });
+        }
+    }
+    step_up_check(drive, n, ceilings, next_db).map_err(LeaveRefused::Ceiling)
+}
+
+/// The peak about the mean the envelope of a control is built on: its
+/// target's, never more than [`REACHABLE_BAND_FACTOR`] times its own
+/// reference's.
+pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
+    peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
+}
+
+/// How far a widened control's envelope bands grow at each frame, at full
+/// level: the absolute value of its unreachable part (its reference less
+/// its reachable reference, the prediction's), about that part's mean as
+/// the watch judges every control about the mean.
+pub(crate) fn unreachable_widening(reference: &[f64], reachable: &[f64]) -> Vec<f64> {
+    let u: Vec<f64> = reference
+        .iter()
+        .zip(reachable)
+        .map(|(a, b)| a - b)
+        .collect();
+    let m = u.iter().sum::<f64>() / u.len().max(1) as f64;
+    u.iter().map(|v| (v - m).abs()).collect()
+}
+
+/// The largest model error the law check may set, dB.
+const MAX_CHECK_GAIN_DB: f64 = 20.0;
+
+/// `drive` (`drives * n`) delayed by `frames` (a fraction of a frame
+/// allowed), around the record: what runs off its end comes back at its
+/// start, so the delay is held to the lead-out.
+fn delayed(drive: &[f64], nd: usize, n: usize, frames: f64) -> Result<Vec<f64>, String> {
+    let lines = n / 2 + 1;
+    let mut spec = channels_rfft(drive, nd, n).map_err(|e| format!("{e:?}"))?;
+    for d in 0..nd {
+        for (k, v) in spec[d * lines..(d + 1) * lines].iter_mut().enumerate() {
+            let ph = -std::f64::consts::TAU * k as f64 * frames / n as f64;
+            *v *= C64::new(ph.cos(), ph.sin());
+        }
+    }
+    channels_irfft(&spec, nd, n).map_err(|e| format!("{e:?}"))
 }
 
 /// How far the measured response sits from the model's prediction of it,

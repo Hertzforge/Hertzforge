@@ -300,3 +300,44 @@ pub fn law_file(name: &str) -> Vec<u8> {
     }
     panic!("{file} is not built: run `bash scripts/build_laws.sh`");
 }
+
+/// The station start the first play is under `cfg` on `s`: after the probe,
+/// identification's check plays and the identification. The simulator is
+/// deterministic, so a dry identification on a station of its own counts
+/// them, once per structure and identification setup in a test binary.
+pub fn first_play(s: TwrStructure, cfg: &MimoTwrConfig) -> usize {
+    let key = serde_json::to_string(&(
+        s.name(),
+        &cfg.channels,
+        &cfg.identification,
+        &cfg.ladder.rungs_db,
+    ))
+    .unwrap();
+    once_per_key(key, || {
+        let mut e = armed(s, cfg.clone(), reference(s, SECTION, 11), builtin("matrix"));
+        e.identify().expect("the dry identification");
+        played_before_runs(&e) + 1
+    })
+}
+
+/// `compute`'s answer for `key`, computed once per test binary. A
+/// `compute` that panics (a dry identification whose watch ran late under
+/// load) fails the test that called it, as it should, and leaves no answer;
+/// the lock it held is taken back by the next caller, so one failure does
+/// not fail every later test that asks.
+pub fn once_per_key(key: String, compute: impl FnOnce() -> usize) -> usize {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock, PoisonError};
+    static SEEN: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    let mut seen = SEEN
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    *seen.entry(key).or_insert_with(compute)
+}
+
+/// The starts before the run's first play: the probe, each check play and
+/// the identification.
+pub fn played_before_runs(e: &MimoTwrEngine) -> usize {
+    2 + e.record().identification.expect("identified").steps.len()
+}

@@ -129,10 +129,22 @@ pub enum RungRule {
     /// a rung that spends its plays without one ends the run
     /// `not_converged`.
     OnPass,
-    /// On a pass, or once the worst control's error has stopped falling
-    /// ([`crate::limits::SETTLED_IMPROVEMENT_FRACTION`]) or the rung's plays
-    /// are spent, with no guard on the last play: the lower rungs are an
-    /// approach and only full level is judged.
+    /// On a pass, or on a plateau: at least
+    /// [`crate::limits::PLATEAU_MIN_PLAYS`] plays at the rung and the worst
+    /// control's error on the last within
+    /// [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] of the rung's best,
+    /// with no guard on the last play; or, at the rung's last allowed play,
+    /// still improving, when the last is the best. The next rung starts
+    /// from the drive of the rung's best play. The lower rungs are an
+    /// approach and only full level is judged: there a plateau over the
+    /// gate plays on to the rung's last allowed play and ends the run
+    /// `not_converged`, keeping the best full-level play's drive. Under
+    /// either rule, growth ends the run as diverged where it starts
+    /// ([`crate::limits::DIVERGED_RISES`] rises in a row, each over
+    /// [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] play over play, so
+    /// noise on a flat error does not count; or
+    /// [`crate::limits::DIVERGED_FACTOR`] times the rung's best), judged
+    /// inside a rung only.
     WhenSettled,
 }
 
@@ -160,7 +172,8 @@ pub struct IdentificationSettings {
     /// The multiple coherence under which a control's line is not trusted.
     pub coherence_floor: f64,
     /// Under [`LevelRule::UnderReference`], a control's rms this far under
-    /// its reference's rms, dB.
+    /// its reference's rms, dB. At most the first rung's level: a setup
+    /// over it is refused.
     pub level_db: f64,
     /// The highest drive identification may use, volts rms.
     pub max_drive_vrms: f64,
@@ -253,7 +266,9 @@ impl Default for Tolerances {
     }
 }
 
-/// The guards on the drive the core applies to any law.
+/// The guards on the drive the core applies to any law. Each rise and the
+/// ratio must be finite and above 0, and each count at least 1: a setup
+/// otherwise is refused, naming the field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveLimits {
     /// The most the drive's peak may rise from one call to the next, dB.
@@ -263,11 +278,37 @@ pub struct DriveLimits {
     /// The first drive's predicted response peak, at most this times the
     /// first rung's reference peak.
     pub first_drive_ratio: f64,
-    /// Plays in a row at one rung, each worse than the last, that end the
-    /// run.
+    /// Plays in a row at one rung, each with the worst control's error more
+    /// than [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] over the play
+    /// before, that end the run (a smaller rise is noise on a flat error,
+    /// not growth).
     pub divergence_plays: u32,
     /// Unusable law calls in a row that end the run `law_fault`.
     pub law_misses: u32,
+}
+
+/// What the law check changes in a run, beyond its structure and its
+/// station, where only the engine can make the change. The other cases'
+/// changes are the simulator's (its noise and its transport delay) or the
+/// run's own setup. A run with any change plays on the simulator only: it
+/// is refused on a hardware station, and its record says what was changed.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct CheckPerturbation {
+    /// The model the law is built with, scaled on every path (the controls'
+    /// and the limit channels' responses), dB. The engine's own prediction
+    /// and guards keep the model as identified.
+    pub model_gain_db: f64,
+    /// Each play's drive delayed by this much on its way to the station, s:
+    /// a delay on every path after identification that the model does not
+    /// have. At least 0 and at most the conditioning's lead-out.
+    pub play_delay_s: f64,
+}
+
+impl CheckPerturbation {
+    /// Nothing is changed.
+    pub fn is_none(&self) -> bool {
+        self.model_gain_db == 0.0 && self.play_delay_s == 0.0
+    }
 }
 
 /// A MIMO TWR run's configuration.
@@ -366,6 +407,12 @@ pub struct ControlPrediction {
     /// The part of the reference the drives cannot reach by the model,
     /// percent of the reference's rms.
     pub unreachable_pct: f64,
+    /// The part of the reference on lines of the band where the model does
+    /// not trust this control, percent of the reference's rms: nothing is
+    /// claimed about what the drives reach there, and it is not in
+    /// `unreachable_pct`.
+    #[serde(default)]
+    pub not_judged_pct: f64,
     /// The control's gate, percent.
     pub gate_pct: f64,
     /// The unreachable part is over the gate: the control holds the run.
@@ -374,8 +421,8 @@ pub struct ControlPrediction {
     /// `None` where the units do not allow it.
     pub peak_velocity: Option<f64>,
     pub displacement_pkpk: Option<f64>,
-    /// Why the number reads as it does where it needs saying: over 100 when
-    /// lines the model does not trust count as unreachable.
+    /// Why the numbers read as they do where it needs saying: how many of
+    /// the band's lines the model does not trust for this control.
     pub note: Option<String>,
     /// The velocity or displacement asked for is over the limit entered:
     /// the run holds and no hold choice clears it.
@@ -597,6 +644,8 @@ pub enum EngineError {
     Setup(SetupError),
     /// The law does not accept the run.
     Law(LawError),
+    /// An operator's move on the ladder was refused.
+    Ladder(String),
 }
 
 impl EngineError {
@@ -610,6 +659,7 @@ impl EngineError {
             EngineError::Hold(_) => "hold_answer",
             EngineError::Setup(e) => e.rule.as_str(),
             EngineError::Law(e) => e.rule.as_str(),
+            EngineError::Ladder(_) => "ladder_move",
         }
     }
 }
@@ -627,6 +677,7 @@ impl fmt::Display for EngineError {
             EngineError::Hold(m) => write!(f, "the hold answer was refused: {m}"),
             EngineError::Setup(e) => write!(f, "the setup was refused: {e}"),
             EngineError::Law(e) => write!(f, "the law does not accept the run: {e}"),
+            EngineError::Ladder(m) => write!(f, "the ladder move was refused: {m}"),
         }
     }
 }
