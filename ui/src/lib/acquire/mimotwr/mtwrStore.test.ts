@@ -271,6 +271,17 @@ describe('the MIMO TWR store', () => {
 		expect(mt.counts.law.errors).toBe(1);
 	});
 
+	it('lists matrix with growth limits of 120, 120 and 40 dB by default, and gradient and paired with 6, 6 and 40', async () => {
+		const { mt } = await screen();
+		const limits = (id: string) => {
+			const law = (mt.laws ?? []).find((l) => l.id === id)!;
+			const p = (key: string) => law.params.find((x) => x.key === key) as { default: number; max: number };
+			return [p('max_db_per_play'), p('max_peak_db_per_play'), p('growth_floor_db')].map((x) => [x.default, x.max]);
+		};
+		expect(limits('matrix')).toEqual([[120, 120], [120, 120], [40, 120]]);
+		for (const id of ['gradient', 'paired']) expect(limits(id)).toEqual([[6, 9], [6, 12], [40, 120]]);
+	});
+
 	it('arms the built-in matrix on hardware, and keeps gradient and paired on the simulator, saying why', async () => {
 		const { client, acq, mt } = await screen({ niReal: true });
 		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });

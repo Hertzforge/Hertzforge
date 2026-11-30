@@ -19,9 +19,9 @@ use crate::C64;
 /// The clamps' settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GrowthLimits {
-    /// Largest growth of a line's drive norm per play, dB (1 to 9).
+    /// Largest growth of a line's drive norm per play, dB (1 to 120).
     pub max_db_per_play: f64,
-    /// Largest growth of a drive's peak per play, dB (1 to 12).
+    /// Largest growth of a drive's peak per play, dB (1 to 120).
     pub max_peak_db_per_play: f64,
     /// How far under the drive's largest line a line may always grow to, dB.
     pub floor_db: f64,
@@ -40,8 +40,15 @@ impl Default for GrowthLimits {
 impl GrowthLimits {
     /// Refuse a value outside its range.
     pub fn check(&self) -> Result<(), Refusal> {
-        in_range("max_db_per_play", self.max_db_per_play, 1.0, 9.0)?;
-        in_range("max_peak_db_per_play", self.max_peak_db_per_play, 1.0, 12.0)?;
+        // Up to 120 dB, where the clamp no longer binds: `matrix` defaults
+        // there, the values its tuning study and screen ran with.
+        in_range("max_db_per_play", self.max_db_per_play, 1.0, 120.0)?;
+        in_range(
+            "max_peak_db_per_play",
+            self.max_peak_db_per_play,
+            1.0,
+            120.0,
+        )?;
         in_range("floor_db", self.floor_db, 10.0, 120.0)
     }
 }

@@ -109,6 +109,9 @@ const START = { key: 'start_scale_db', label: 'First drive scale', help: "The fi
 const LINE = { key: 'max_db_per_play', label: 'Line growth limit', help: "The most a line's drive may grow in one play, dB, across the drives together.", kind: 'number', unit: 'dB', min: 1, max: 9, step: 0.5, default: 6 } as const;
 const PEAK = { key: 'max_peak_db_per_play', label: 'Peak growth limit', help: "The most each drive's peak may grow in one play, dB.", kind: 'number', unit: 'dB', min: 1, max: 12, step: 0.5, default: 6 } as const;
 const FLOOR = { key: 'growth_floor_db', label: 'Growth floor', help: "How far under the drive's largest line a line may always grow to, dB, so a line the mask has just admitted is not held at zero.", kind: 'number', unit: 'dB', min: 10, max: 120, step: 1, default: 40 } as const;
+/** `matrix`'s growth limits as the laws crate declares them: 120 dB a line and a peak, where neither binds, and a 40 dB floor. */
+const MATRIX_LINE = { ...LINE, max: 120, default: 120 } as const;
+const MATRIX_PEAK = { ...PEAK, max: 120, default: 120 } as const;
 const VALUES: MimoTwrLawEntry['diagnostics'] = [
 	{ key: 'corrected_lines', label: 'Lines corrected', unit: '', help: 'Record lines the law changed on this call.', layout: null },
 	{ key: 'clamped_lines', label: 'Lines clamped', unit: '', help: 'Record lines whose growth hit the line growth limit on this call.', layout: null },
@@ -162,8 +165,8 @@ const BUILTINS: MimoTwrLawEntry[] = [
 			{ key: 'floor_relative_to', label: 'Floor relative to', help: "With `tikhonov`, what the floor is a fraction of: `band`, the band's largest singular value, one mu on every line; or `line`, each line's own largest, so a weak line is regularized relative to itself.", kind: 'choice', options: ['band', 'line'], default: 'band' },
 			{ key: 'condition_limit', label: 'Condition limit', help: 'With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10000.', kind: 'number', unit: '', min: 10, max: 10000, step: 10, default: 1000 },
 			START,
-			LINE,
-			PEAK,
+			MATRIX_LINE,
+			MATRIX_PEAK,
 			FLOOR
 		] as MimoTwrLawEntry['params'],
 		'This law assumes the structure responds at test level as it did during the low-level identification. On a structure that changes with level it corrects toward the identified structure, not the one under test, and a resonance that has moved can be over- or under-driven. Where the identification is poorly conditioned the regularization limits the correction, so those frequencies may not reach the reference.'

@@ -1470,7 +1470,8 @@ the built-ins tests against what the check measures):
   anything plays. On a station the same hold asks the operator to judge against the reachable
   reference or widen the gate over that number.
 
-The results at `mimo-twr-check 4` (2026-11-30, the same cases as version 5), each built-in at its defaults; the law file of
+The results at `mimo-twr-check 5` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40 dB; at
+version 4 with 6, 6 and 40 every number was the same, the limits never binding), each built-in at its defaults; the law file of
 `matrix` gives the same verdicts and numbers as the native law. None passes the check: `matrix`
 fails the one case above, and every other scored case it passes. "Held" is the prediction holding
 the run before anything plays.
@@ -1502,8 +1503,11 @@ Each runs natively and as a law file (`laws/twr-mimo-matrix`, `laws/twr-mimo-gra
 seven segments) the law file gives the native law's drive within 2e-15 V, and both forms give the
 law math's stored parity vectors within rounding. Each corrects only on the lines in the band where
 a control is trusted, and none changes its model. Every default is the law math's own, except the
-two the law math does not state: `matrix`'s condition limit (1000) and `paired`'s pairing
-(`spread`).
+two the law math does not state, `matrix`'s condition limit (1000) and `paired`'s pairing
+(`spread`), and `matrix`'s growth limits, which default to the values its tuning study and screen
+ran with (120 dB a line, 120 dB a peak, a 40 dB floor). With those, what bounds `matrix`'s drive
+from play to play is the controller's own drive guards (each play's peak and line rise), which
+every law meets the same way.
 
 All three share these parameters:
 
@@ -1511,8 +1515,8 @@ All three share these parameters:
 |---|---|
 | `gain` | The share of each play's correction applied to the next drive, 0.05 to 1 (default 0.25 for `matrix`, 0.5 for the others). Lower is slower and more forgiving of an identification error |
 | `start_scale_db` | The first drive's back-off from the model's inverse of the reference, -12 to 0 dB (default 0) |
-| `max_db_per_play` | The most a line's drive may grow in one play, across the drives together, 1 to 9 dB (default 6) |
-| `max_peak_db_per_play` | The most each drive's peak may grow in one play, 1 to 12 dB (default 6) |
+| `max_db_per_play` | The most a line's drive may grow in one play, across the drives together: for `matrix` 1 to 120 dB (default 120, where it does not bind), for the others 1 to 9 dB (default 6) |
+| `max_peak_db_per_play` | The most each drive's peak may grow in one play: for `matrix` 1 to 120 dB (default 120, where it does not bind), for the others 1 to 12 dB (default 6) |
 | `growth_floor_db` | How far under the drive's largest line a line may always grow to, 10 to 120 dB (default 40), so a line just admitted is not held at zero |
 
 Each reports `corrected_lines` (the record lines it changed on this call), `clamped_lines` (the

@@ -69,7 +69,14 @@ fn mimo_twr_refuses_parameters_by_name() {
         },
         MatrixParams {
             limits: GrowthLimits {
-                max_db_per_play: 12.0,
+                max_db_per_play: 121.0,
+                ..GrowthLimits::default()
+            },
+            ..d
+        },
+        MatrixParams {
+            limits: GrowthLimits {
+                max_peak_db_per_play: 121.0,
                 ..GrowthLimits::default()
             },
             ..d

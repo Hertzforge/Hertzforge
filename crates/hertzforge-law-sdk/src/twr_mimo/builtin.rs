@@ -156,6 +156,35 @@ const GROWTH_FLOOR: ParamDecl = ParamDecl {
     knob: number(10.0, 120.0, 1.0, 40.0, "dB"),
 };
 
+/// `matrix`'s growth limits by default: 120 dB a line, 120 dB a peak (where
+/// neither binds) and a 40 dB floor, the values its tuning study and screen
+/// ran with (the owner's ruling, 2026-11-30). The engine's own drive guards
+/// still bound every play. `gradient` and `paired` keep the law math's 6, 6
+/// and 40.
+pub const MATRIX_GROWTH_LIMITS: GrowthLimits = GrowthLimits {
+    max_db_per_play: 120.0,
+    max_peak_db_per_play: 120.0,
+    floor_db: 40.0,
+};
+const MATRIX_LINE_GROWTH: ParamDecl = ParamDecl {
+    knob: number(1.0, 120.0, 0.5, MATRIX_GROWTH_LIMITS.max_db_per_play, "dB"),
+    ..MAX_LINE_GROWTH
+};
+const MATRIX_PEAK_GROWTH: ParamDecl = ParamDecl {
+    knob: number(
+        1.0,
+        120.0,
+        0.5,
+        MATRIX_GROWTH_LIMITS.max_peak_db_per_play,
+        "dB",
+    ),
+    ..MAX_PEAK_GROWTH
+};
+const MATRIX_GROWTH_FLOOR: ParamDecl = ParamDecl {
+    knob: number(10.0, 120.0, 1.0, MATRIX_GROWTH_LIMITS.floor_db, "dB"),
+    ..GROWTH_FLOOR
+};
+
 const CORRECTED: ValueDecl = ValueDecl {
     key: CORRECTED_LINES,
     label: "Lines corrected",
@@ -237,9 +266,9 @@ pub const MATRIX: LawDecl = LawDecl {
             knob: number(10.0, 10_000.0, 10.0, DEFAULT_CONDITION_LIMIT, ""),
         },
         START_SCALE,
-        MAX_LINE_GROWTH,
-        MAX_PEAK_GROWTH,
-        GROWTH_FLOOR,
+        MATRIX_LINE_GROWTH,
+        MATRIX_PEAK_GROWTH,
+        MATRIX_GROWTH_FLOOR,
     ],
     values: &VALUES,
 };
@@ -579,14 +608,15 @@ mod tests {
 
     #[test]
     fn mimo_twr_the_declared_defaults_are_the_owners_for_matrix_and_the_law_maths_otherwise() {
-        // `matrix` declares the owner's gain and floor (2026-11-29), the
-        // law math's defaults otherwise.
+        // `matrix` declares the owner's gain and floor (2026-11-29) and
+        // growth limits (2026-11-30), the law math's defaults otherwise.
         match config("matrix", &defaults(&MATRIX)).unwrap() {
             Config::Matrix(p) => assert_eq!(
                 p,
                 MatrixParams {
                     gain: 0.25,
                     regularization: Regularization::Tikhonov { floor: 0.01 },
+                    limits: MATRIX_GROWTH_LIMITS,
                     ..MatrixParams::default()
                 }
             ),
@@ -602,6 +632,37 @@ mod tests {
             }
             c => panic!("{c:?}"),
         }
+    }
+
+    /// The owner's ruling of 2026-11-30: `matrix`'s growth limits default to
+    /// the values the tuning study and the screen ran with, 120 dB a line,
+    /// 120 dB a peak and a 40 dB floor, and are accepted by the law math;
+    /// `gradient` and `paired` keep 6, 6 and 40.
+    #[test]
+    fn mimo_twr_matrix_declares_the_owners_growth_limits_and_the_others_keep_theirs() {
+        let at = |d: &LawDecl| match config(d.id, &defaults(d)).unwrap() {
+            Config::Matrix(p) => p.limits,
+            Config::Gradient(p) => p.limits,
+            Config::Paired(p) => p.limits,
+        };
+        let m = at(&MATRIX);
+        assert_eq!(
+            (m.max_db_per_play, m.max_peak_db_per_play, m.floor_db),
+            (120.0, 120.0, 40.0)
+        );
+        assert!(m.check().is_ok());
+        for d in [&GRADIENT, &PAIRED] {
+            assert_eq!(at(d), GrowthLimits::default(), "{}", d.id);
+        }
+        let math = GrowthLimits::default();
+        assert_eq!(
+            (
+                math.max_db_per_play,
+                math.max_peak_db_per_play,
+                math.floor_db
+            ),
+            (6.0, 6.0, 40.0)
+        );
     }
 
     #[test]

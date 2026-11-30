@@ -52,10 +52,11 @@ pub struct KnownFailure {
 }
 
 /// The scored check cases `matrix` fails at its defaults, as the check at
-/// `mimo-twr-check 4` ran them (version 5 has the same cases) on the simulator (2026-11-30; the law file
-/// gives the same). The cases are written for a good law; these are where
-/// the built-in falls short of one. `matrix` arms on hardware as a built-in
-/// with these stated; `gradient` and `paired` run on the simulator only
+/// `mimo-twr-check 5` ran them on the simulator with its growth limits at
+/// 120, 120 and 40 dB (2026-11-30; the law file gives the same, and so did
+/// version 4 at 6, 6 and 40, which never bound). The cases are written for
+/// a good law; these are where the built-in falls short of one. `matrix`
+/// arms on hardware as a built-in with these stated; `gradient` and `paired` run on the simulator only
 /// ([`SIMULATOR_ONLY`]) and have none listed here. Empty for any other id.
 pub fn known_failures(id: &str) -> Vec<KnownFailure> {
     match id {

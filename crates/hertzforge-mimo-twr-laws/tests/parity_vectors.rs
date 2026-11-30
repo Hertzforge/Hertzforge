@@ -179,18 +179,21 @@ fn mimo_twr_both_forms_of_each_law_give_the_law_maths_parity_vectors() {
             // The vectors pair drive j with control j x controls / drives:
             // `spread`, the default.
             // The vectors are the law math's at its own defaults; `matrix`'s
-            // declared defaults (gain 0.25, Tikhonov 0.01) differ, so its
-            // gain and floor are stated. `matrix_line` is `matrix` with the
-            // floor relative to each line's own largest singular value.
+            // declared defaults (gain 0.25, Tikhonov 0.01, growth limits of
+            // 120 and 120 dB) differ, so its gain, floor and growth limits
+            // are stated. `matrix_line` is `matrix` with the floor relative
+            // to each line's own largest singular value.
+            let math = [
+                number("gain", 0.5),
+                number("floor", 0.05),
+                number("max_db_per_play", 6.0),
+                number("max_peak_db_per_play", 6.0),
+            ];
             let (id, params): (&str, Vec<Param>) = match key {
-                "matrix" => ("matrix", vec![number("gain", 0.5), number("floor", 0.05)]),
+                "matrix" => ("matrix", math.to_vec()),
                 "matrix_line" => (
                     "matrix",
-                    vec![
-                        number("gain", 0.5),
-                        number("floor", 0.05),
-                        choice("floor_relative_to", "line"),
-                    ],
+                    [math.to_vec(), vec![choice("floor_relative_to", "line")]].concat(),
                 ),
                 _ => (key, Vec::new()),
             };

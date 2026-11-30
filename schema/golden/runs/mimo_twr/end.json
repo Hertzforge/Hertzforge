@@ -789,8 +789,8 @@
           "floor_relative_to": "band",
           "condition_limit": 1000.0,
           "start_scale_db": 0.0,
-          "max_db_per_play": 6.0,
-          "max_peak_db_per_play": 6.0,
+          "max_db_per_play": 120.0,
+          "max_peak_db_per_play": 120.0,
           "growth_floor_db": 40.0
         }
       },
