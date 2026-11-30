@@ -387,7 +387,17 @@ fn mimo_twr_the_paired_law_file_refuses_a_wide_setup_by_its_manifest() {
     let mut i = law.instantiate(&s, &[], BUDGET).unwrap();
     let out = i.seed(&seed_inputs(&s, 0), BUDGET).unwrap();
     assert_eq!(out.drive.len(), 2 * 64);
-    assert_eq!(out.values.len(), 3);
+    // the four counts the built-ins report, dropped_lines the last
+    let keys: Vec<&str> = out.values.iter().map(|v| v.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "corrected_lines",
+            "clamped_lines",
+            "peak_scale",
+            "dropped_lines"
+        ]
+    );
 }
 
 #[test]
