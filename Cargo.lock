@@ -2776,6 +2776,8 @@ dependencies = [
  "hertzforge-mimo-shock-laws",
  "hertzforge-mimo-sine",
  "hertzforge-mimo-sine-laws",
+ "hertzforge-mimo-twr",
+ "hertzforge-mimo-twr-laws",
  "hertzforge-mixed",
  "hertzforge-mixed-laws",
  "hertzforge-modal-test",

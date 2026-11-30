@@ -109,6 +109,14 @@ hertzforge-mimo-sine-laws = { path = "../hertzforge-mimo-sine-laws" }
 # backend it is handed, and holds the Sim only as a dev-dependency.
 hertzforge-mimo-mixed = { workspace = true, features = ["service"] }
 hertzforge-mimo-mixed-laws.workspace = true
+# MIMO TWR (src/mimo_twr/): the run engine the run thread drives (handed the
+# station at arm), the stored reference set's checks, and the law choice
+# (built-ins, law files, the catalog's entries) with the law check's cases.
+# On the reviewed list (tests/forbidden_deps.rs) since the contracts package:
+# each reaches hardware only through the station backend it is handed, and
+# holds the Sim only as a dev-dependency.
+hertzforge-mimo-twr = { path = "../hertzforge-mimo-twr" }
+hertzforge-mimo-twr-laws = { path = "../hertzforge-mimo-twr-laws" }
 serde_json.workspace = true
 # A TWR reference is kept in the data folder under the SHA-256 of its record (MIT
 # or Apache-2.0, as the reference reader already has it).

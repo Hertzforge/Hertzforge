@@ -382,9 +382,15 @@ pub fn sim_model_list() -> Value {
             json!({"name": s.name(), "inputs": i, "drives": d})
         })
         .collect();
-    // MIMO TWR's structures (`twr_structure`, [`twr_structure_names`]) are not
-    // listed until MIMO TWR is offered, so the station list stays as it was.
-    json!({"shock_plant": shock, "sine_structure": sine})
+    let twr: Vec<Value> = SimTwrStructure::ALL
+        .iter()
+        .map(|s| {
+            let (i, d) = s.dims();
+            json!({"name": s.name(), "inputs": i, "drives": d, "controls": s.n_controls(),
+                   "limits": s.limit_outputs().len(), "rate_hz": s.rate_hz()})
+        })
+        .collect();
+    json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})
 }
 
 /// The protocol name of a station class.
@@ -599,6 +605,10 @@ impl StationPlan {
     }
 }
 
+/// The output a MIMO TWR simulator station declares it keeps queued ahead of
+/// the play, frames: the cover the engine's watched play needs.
+pub const TWR_SIM_COVER_FRAMES: u32 = 4096;
+
 /// The simulator a run arms on: the one place its plant, noise and seed are set.
 pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> SimPlantSpec {
     // A waveform replication structure states its own noise, seed and clock, and
@@ -609,6 +619,9 @@ pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> S
             sample_rate_hz: fs_hz,
             max_input_channels: n_out as u32,
             max_output_channels: outputs.unwrap_or(n_d as u32),
+            // The watched play is refused on a station that declares no output
+            // it keeps queued ahead of the play.
+            output_lookahead_frames: Some(TWR_SIM_COVER_FRAMES),
             ..SimPlantSpec::twr_structure(*structure)
         };
     }
@@ -1159,7 +1172,11 @@ mod tests {
             st.select_sim(m);
             assert_eq!(st.list(), before.list());
         }
-        assert!(sim_model_list().get("twr_structure").is_none());
+        // MIMO TWR is offered: the station list names every structure.
+        assert_eq!(
+            sim_model_list()["twr_structure"].as_array().map(Vec::len),
+            Some(SimTwrStructure::ALL.len())
+        );
         let id = sim_identity(&sim_spec(8192.0, None, None));
         assert_eq!(id["model"], "resonator_bank");
         assert!(id.get("structure").is_none());

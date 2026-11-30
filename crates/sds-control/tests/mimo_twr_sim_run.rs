@@ -1,0 +1,650 @@
+//! MIMO TWR end to end on the simulator's waveform replication structures,
+//! through the wire, on the MIMO TWR engine: the reference set imported, the
+//! run configured and armed on the structure the station names, identification,
+//! the prediction and its hold, the ladder to full level, repeats, every way a
+//! run ends, and the run's record.
+
+mod support;
+
+use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_station::StationBuildError;
+use sds_control::server::{Service, ServiceOptions};
+use sds_control::station::FixedScanner;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use support::{options, serve, Client};
+
+const LONG: Duration = Duration::from_secs(300);
+/// The record's section, frames: 1.5 s at the structures' 8192 Hz.
+const SECTION: usize = 12_288;
+
+fn no_driver() -> FixedScanner {
+    FixedScanner(Err(StationBuildError::NiDriverUnavailable(
+        "not installed on this test host".into(),
+    )))
+}
+
+fn opts(timeout: Duration) -> ServiceOptions {
+    options(no_driver(), 0.0, timeout, Duration::from_secs(5))
+}
+
+fn row(index: usize, role: &str) -> Value {
+    let units = if role == "drive" { "V" } else { "g" };
+    json!({
+        "index": index, "enabled": true, "description": role,
+        "role": role, "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+        "units": units, "sensitivity_mv_per_eu": 1000,
+        "range_max": if role == "drive" { 10 } else { 1000 }, "polarity": "positive",
+        "control_group": null,
+        "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null}
+    })
+}
+
+/// Band-limited random over the structure's band at its full level, a sum of
+/// sines at random phases, faded in and out so it starts and ends at rest.
+fn random(s: TwrStructure, seed: u64) -> Vec<f64> {
+    let fs = s.rate_hz();
+    let (lo, hi) = s.band_hz();
+    let mut st = seed.max(1);
+    let mut next = move || {
+        st ^= st << 13;
+        st ^= st >> 7;
+        st ^= st << 17;
+        (st >> 11) as f64 / (1u64 << 53) as f64
+    };
+    let tones: Vec<(f64, f64)> = (0..160)
+        .map(|k| {
+            (
+                lo + (hi - lo) * (k as f64 + 0.5) / 160.0,
+                std::f64::consts::TAU * next(),
+            )
+        })
+        .collect();
+    let mut x: Vec<f64> = (0..SECTION)
+        .map(|i| {
+            let t = i as f64 / fs;
+            tones
+                .iter()
+                .map(|(f, p)| (std::f64::consts::TAU * f * t + p).sin())
+                .sum()
+        })
+        .collect();
+    let fade = (0.05 * fs) as usize;
+    for i in 0..fade {
+        let w = 0.5 - 0.5 * (std::f64::consts::PI * i as f64 / fade as f64).cos();
+        x[i] *= w;
+        x[SECTION - 1 - i] *= w;
+    }
+    x[0] = 0.0;
+    x[SECTION - 1] = 0.0;
+    let m = x.iter().sum::<f64>() / SECTION as f64;
+    let r = (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / SECTION as f64).sqrt();
+    let rms = s.full_level_g_rms();
+    x.iter().map(|v| (v - m) * rms / r).collect()
+}
+
+/// Write a reference set for every control of `s` into a folder of its own.
+fn reference_folder(s: TwrStructure, seed: u64) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "mimo_twr_ref_{}_{n}_{}_{seed}",
+        std::process::id(),
+        s.name()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cols: Vec<(String, Vec<f64>)> = (0..s.n_controls())
+        .map(|c| (format!("c{c}"), random(s, seed + 7919 * c as u64)))
+        .collect();
+    let refs: Vec<(&str, &str, &[f64])> = cols
+        .iter()
+        .map(|(n, v)| (n.as_str(), "g", v.as_slice()))
+        .collect();
+    sds_control::mimo_twr::reference::write(&dir, s.rate_hz(), &refs).unwrap();
+    dir
+}
+
+/// Claim control, select the simulator with `s`, set its table (controls,
+/// then its limit responses as monitor rows, then the drives, from 1) and
+/// import a reference for it; the set's SHA-256.
+async fn controller(c: &mut Client, s: TwrStructure, seed: u64) -> String {
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok(
+        "station.select",
+        json!({"kind": "sim", "simulator": {"twr_structure": s.name()}}),
+    )
+    .await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let (no, nd) = s.dims();
+    let rows: Vec<Value> = (0..no)
+        .map(|i| {
+            row(
+                i + 1,
+                if i < s.n_controls() {
+                    "control"
+                } else {
+                    "monitor"
+                },
+            )
+        })
+        .chain((0..nd).map(|d| row(no + d + 1, "drive")))
+        .collect();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    let dir = reference_folder(s, seed);
+    let r = c
+        .ok(
+            "mimo_twr.reference.import",
+            json!({"path": dir.display().to_string()}),
+        )
+        .await;
+    let _ = std::fs::remove_dir_all(&dir);
+    r["reference"]["sha256"].as_str().unwrap().to_owned()
+}
+
+/// A run of `s` on the reference `sha`, every setting at the protocol's
+/// defaults but a quicker ladder.
+fn config(s: TwrStructure, sha: &str) -> Value {
+    let (no, nd) = s.dims();
+    let nc = s.n_controls();
+    let mut channels: Vec<Value> = (0..nc)
+        .map(|c| json!({"channel": (c + 1).to_string(), "role": "control"}))
+        .collect();
+    for l in s.limit_outputs() {
+        channels.push(json!({"channel": (l + 1).to_string(), "role": "limit",
+                             "limit": {"peak": 1000.0, "running_rms": null, "rms_window_s": 0.1}}));
+    }
+    for d in 0..nd {
+        channels.push(json!({"channel": (no + d + 1).to_string(), "role": "drive",
+                             "ceiling_vpk": 10}));
+    }
+    json!({
+        "title": format!("Replication on {}", s.name()),
+        "fs_hz": s.rate_hz(),
+        "channels": channels,
+        "reference": {"sha256": sha, "columns": (0..nc).map(|c| json!({
+            "column": format!("c{c}"), "channel": (c + 1).to_string()})).collect::<Vec<_>>()},
+        "conditioning": {"remove_mean": true, "highpass_hz": 5.0, "fix_ends": true,
+                         "lead_in_s": 0.25, "lead_out_s": 0.25},
+        "identification": {"max_drive_vrms": 2.0},
+        "ladder": {"rungs_db": [-6, 0]},
+        "limits": {"max_peak_rise_db": 6.0, "first_drive_ratio": 2.0},
+        "band_hz": [s.band_hz().0, s.band_hz().1],
+        "operator": "Test Operator",
+        "notes": "wire test",
+    })
+}
+
+async fn configure(c: &mut Client, cfg: Value) -> Value {
+    c.ok("mimo_twr.configure", json!({"config": cfg})).await["state"]["run_id"].clone()
+}
+
+async fn wait_state(c: &mut Client, id: &Value, state: &str) -> Value {
+    let i = c
+        .wait_for(&format!("mimo_twr.state {state}"), LONG, |e| {
+            e.topic() == "mimo_twr.state" && &e.data()["run_id"] == id && e.data()["state"] == state
+        })
+        .await;
+    c.events[i].data().clone()
+}
+
+async fn plays(c: &mut Client) -> Vec<Value> {
+    c.ok("mimo_twr.plays", json!({})).await["plays"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn print_plays(rows: &[Value]) {
+    for r in rows {
+        eprintln!(
+            "play {} {} at {} dB: passed {} global {} trip {}",
+            r["index"],
+            r["kind"],
+            r["rung_db"],
+            r["verdict"]["passed"],
+            r["verdict"]["global_rms_error_pct"],
+            r["trip"]
+        );
+    }
+}
+
+fn folder(end: &Value) -> PathBuf {
+    PathBuf::from(end["record"]["folder"].as_str().expect("a record folder"))
+}
+
+fn read_json(p: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display())))
+        .unwrap()
+}
+
+/// Wait until the record has finished writing (`run.json` says `complete`).
+async fn complete(dir: &Path) -> Value {
+    for _ in 0..200 {
+        if let Ok(b) = std::fs::read(dir.join("run.json")) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&b) {
+                if v["complete"] == true {
+                    return v;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the record at {} did not complete", dir.display());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_linear_4x4_run_reaches_a_full_level_pass_and_a_finished_record() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let id = configure(&mut c, config(s, &sha)).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    let review = wait_state(&mut c, &id, "review").await;
+    assert_eq!(review["phase"], "awaiting_review", "{review}");
+    assert_eq!(review["identification"]["passed"], true, "{review}");
+    assert_eq!(review["prediction"]["held"], false, "{review}");
+    assert_eq!(review["source"], "SIM");
+    assert_eq!(review["structure"], s.name());
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    let rows = plays(&mut c).await;
+    print_plays(&rows);
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let last = rows.last().unwrap();
+    assert_eq!(last["rung_db"], 0, "{last}");
+    assert_eq!(last["verdict"]["passed"], true, "{last}");
+    assert_eq!(end["plays"]["done"], rows.len());
+    // The record: the setup as accepted, the source as the station states it,
+    // every play, the identification, the prediction and the drives.
+    let dir = folder(&end);
+    let run = complete(&dir).await;
+    assert_eq!(run["test"], "mimo_twr");
+    assert_eq!(run["source"], "SIM");
+    assert_eq!(run["sim"]["structure"], s.name(), "{run}");
+    assert_eq!(run["operator"], "Test Operator");
+    let setup = read_json(&dir.join("setup.json"));
+    assert_eq!(setup["config"]["reference"]["sha256"], sha.as_str());
+    assert_eq!(setup["config"]["ladder"]["rungs_db"], json!([-6, 0]));
+    assert_eq!(setup["reference"]["sha256"], sha.as_str());
+    assert_eq!(
+        setup["derived"]["grid"]["record_len"],
+        end["grid"]["record_len"]
+    );
+    for r in [
+        "reference",
+        "identification_frf",
+        "identification_coherence",
+        "identification",
+        "prediction",
+        "plays",
+        "law_calls",
+        "drives",
+        "last_drive",
+    ] {
+        assert!(
+            dir.join("results").join(format!("{r}.json")).is_file()
+                || dir.join("results").join(format!("{r}.bin")).is_file(),
+            "results/{r} in {}",
+            dir.display()
+        );
+    }
+    let ended = read_json(&dir.join("end.json"));
+    assert_eq!(ended["end"]["outcome"], "completed", "{ended}");
+    assert_eq!(
+        ended["engine"]["plays"].as_array().unwrap().len(),
+        rows.len()
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The held controls of a prediction.
+fn held(state: &Value) -> Vec<(String, f64)> {
+    state["prediction"]["controls"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["held"] == true)
+        .map(|c| {
+            (
+                c["channel"].as_str().unwrap().to_owned(),
+                c["unreachable_pct"].as_f64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The tall 6x3 cannot reach some of its controls: the prediction holds the
+/// run before anything plays; a wrong answer is refused by name; either way
+/// on then takes the run to its end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer() {
+    let s = TwrStructure::Tall6x3;
+    for widen in [false, true] {
+        let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+        let mut c = Client::connect(addr).await;
+        let sha = controller(&mut c, s, 11).await;
+        let id = configure(&mut c, config(s, &sha)).await;
+        c.ok("mimo_twr.start", json!({})).await;
+        let h = wait_state(&mut c, &id, "held").await;
+        assert_eq!(h["phase"], "prediction_hold", "{h}");
+        assert_eq!(h["prediction"]["held"], true, "{h}");
+        assert_eq!(h["plays"]["done"], 0);
+        let over = held(&h);
+        assert!(!over.is_empty(), "{h}");
+        // Nothing plays while held.
+        let e = c.refused("mimo_twr.proceed", json!({})).await;
+        assert_eq!(e["reason"], "wrong_state", "{e}");
+        // A control that is not held, two answers for one, a held control
+        // left out, and a gate under the unreachable part are each refused.
+        let free = h["prediction"]["controls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["held"] == false)
+            .map(|c| c["channel"].as_str().unwrap().to_owned());
+        if let Some(f) = free {
+            let e = c
+                .refused(
+                    "mimo_twr.resolve_hold",
+                    json!({"answers": [{"channel": f, "choice": "judge_reachable"}]}),
+                )
+                .await;
+            assert_eq!(e["reason"], "bad_params", "{e}");
+            assert_eq!(e["detail"]["param"], "answers[0].channel", "{e}");
+        }
+        let (ch, un) = over[0].clone();
+        let e = c
+            .refused(
+                "mimo_twr.resolve_hold",
+                json!({"answers": [{"channel": ch, "choice": "judge_reachable"},
+                                   {"channel": ch, "choice": "judge_reachable"}]}),
+            )
+            .await;
+        assert_eq!(e["detail"]["param"], "answers[1].channel", "{e}");
+        if over.len() > 1 {
+            let e = c
+                .refused(
+                    "mimo_twr.resolve_hold",
+                    json!({"answers": [{"channel": ch, "choice": "judge_reachable"}]}),
+                )
+                .await;
+            assert_eq!(e["detail"]["param"], "answers", "{e}");
+        }
+        let low: Vec<Value> = over
+            .iter()
+            .map(|(c, u)| json!({"channel": c, "choice": "widen_tolerance", "gate_pct": u - 1.0}))
+            .collect();
+        let e = c
+            .refused("mimo_twr.resolve_hold", json!({"answers": low}))
+            .await;
+        assert_eq!(e["detail"]["param"], "answers", "{e}");
+        assert!(un > 0.0);
+        let answers: Vec<Value> = over
+            .iter()
+            .map(|(c, u)| {
+                if widen {
+                    json!({"channel": c, "choice": "widen_tolerance", "gate_pct": u + 10.0})
+                } else {
+                    json!({"channel": c, "choice": "judge_reachable"})
+                }
+            })
+            .collect();
+        c.ok("mimo_twr.resolve_hold", json!({"answers": answers}))
+            .await;
+        let r = wait_state(&mut c, &id, "review").await;
+        assert_eq!(r["prediction"]["held"], false, "{r}");
+        if widen {
+            for (ch, u) in &over {
+                let p = r["prediction"]["controls"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|c| c["channel"] == ch.as_str())
+                    .unwrap();
+                assert_eq!(p["gate_pct"].as_f64().unwrap(), u + 10.0, "{p}");
+            }
+        }
+        c.ok("mimo_twr.proceed", json!({})).await;
+        let end = wait_state(&mut c, &id, "finished").await;
+        let rows = plays(&mut c).await;
+        eprintln!("tall 6x3, widened {widen}: {}", end["end"]);
+        print_plays(&rows);
+        assert!(!rows.is_empty());
+        let outcome = end["end"]["outcome"].as_str().unwrap();
+        if widen {
+            // A widened gate judges the control against its whole reference,
+            // which the envelope still watches: a control mostly out of reach
+            // may abort the run on its envelope, and the trip names it.
+            assert!(
+                ["completed", "not_converged", "aborted"].contains(&outcome),
+                "{end}"
+            );
+            if outcome == "aborted" {
+                let t = &end["end"]["trip"];
+                assert_eq!(t["kind"], "envelope", "{end}");
+                assert!(
+                    over.iter().any(|(c, _)| t["channel"] == c.as_str()),
+                    "{end}"
+                );
+            }
+        } else {
+            // Judged against what the drives can reach, the watch follows it:
+            // no trip.
+            assert!(["completed", "not_converged"].contains(&outcome), "{end}");
+            assert!(rows.iter().all(|r| r["trip"].is_null()), "{rows:?}");
+        }
+        let dir = folder(&end);
+        complete(&dir).await;
+        let ended = read_json(&dir.join("end.json"));
+        assert_eq!(
+            ended["engine"]["hold_answers"].as_array().unwrap().len(),
+            over.len(),
+            "{}",
+            ended["engine"]["hold_answers"]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// An envelope narrower than the first play can hold aborts it mid-play and
+/// names the control and the frame.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_an_envelope_abort_mid_play_names_its_control_and_frame() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["tolerances"] = json!({"envelope_alarm_frac": 0.001, "envelope_abort_frac": 0.002});
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    let rows = plays(&mut c).await;
+    print_plays(&rows);
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    let t = &end["end"]["trip"];
+    assert_eq!(t["kind"], "envelope", "{end}");
+    let ch = t["channel"].as_str().expect("the trip names its control");
+    assert!(["1", "2", "3", "4"].contains(&ch), "{t}");
+    assert!(t["at_frame"].is_u64(), "{t}");
+    assert!(
+        t["value"].as_f64().unwrap() > t["bound"].as_f64().unwrap(),
+        "{t}"
+    );
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["trip"]["kind"], "envelope");
+    let log = c.ok("mimo_twr.log", json!({})).await;
+    assert!(
+        log["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "trip"),
+        "{log}"
+    );
+    let dir = folder(&end);
+    complete(&dir).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The base article's limit response over its peak bound trips the run, which
+/// names the limit channel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_limit_channel_trips_the_run_and_names_itself() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::BaseArticle5x4;
+    assert_eq!(s.limit_outputs(), 4..5);
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    let bound = s.full_level_g_rms();
+    for ch in cfg["channels"].as_array_mut().unwrap() {
+        if ch["role"] == "limit" {
+            ch["limit"]["peak"] = json!(bound);
+        }
+    }
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    let end = c
+        .wait_for("the trip", LONG, |e| {
+            e.topic() == "mimo_twr.state"
+                && e.data()["run_id"] == id
+                && (e.data()["state"] == "finished" || e.data()["state"] == "review")
+        })
+        .await;
+    let mut end = c.events[end].data().clone();
+    if end["state"] == "review" {
+        c.ok("mimo_twr.proceed", json!({})).await;
+        end = wait_state(&mut c, &id, "finished").await;
+    }
+    eprintln!("limit: {}", end["end"]);
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    let t = &end["end"]["trip"];
+    assert_eq!(t["kind"], "limit_peak", "{end}");
+    assert_eq!(t["channel"], "5", "{end}");
+    assert_eq!(t["bound"].as_f64().unwrap(), bound, "{t}");
+    assert!(t["at_frame"].is_u64(), "{t}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Limit peak on channel 5"),
+        "{end}"
+    );
+    let dir = folder(&end);
+    complete(&dir).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A manual run waits after each play; a stop or an abort then ends it under
+/// its own outcome, and nothing plays after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_stop_and_an_abort_end_the_run_under_their_own_outcomes() {
+    let s = TwrStructure::Linear4x4;
+    for (verb, outcome) in [
+        ("mimo_twr.stop", "operator_stop"),
+        ("mimo_twr.abort", "operator_abort"),
+    ] {
+        let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+        let mut c = Client::connect(addr).await;
+        let sha = controller(&mut c, s, 11).await;
+        let mut cfg = config(s, &sha);
+        cfg["ladder"]["mode"] = json!("manual");
+        let id = configure(&mut c, cfg).await;
+        c.ok("mimo_twr.start", json!({})).await;
+        wait_state(&mut c, &id, "review").await;
+        c.ok("mimo_twr.proceed", json!({})).await;
+        c.wait_for("the first play", LONG, |e| e.topic() == "mimo_twr.play")
+            .await;
+        c.ok(verb, json!({})).await;
+        let end = wait_state(&mut c, &id, "finished").await;
+        assert_eq!(end["end"]["outcome"], outcome, "{end}");
+        assert_eq!(end["end"]["reason"], "operator", "{end}");
+        let n = plays(&mut c).await.len();
+        assert_eq!(n, 1, "{verb}");
+        c.pump(Duration::from_millis(1500)).await;
+        assert_eq!(plays(&mut c).await.len(), n, "a play after {verb}");
+        let e = c.refused("mimo_twr.proceed", json!({})).await;
+        assert_eq!(e["reason"], "wrong_state", "{e}");
+        let dir = folder(&end);
+        complete(&dir).await;
+        assert_eq!(read_json(&dir.join("end.json"))["end"]["outcome"], outcome);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// The controller drops without a goodbye; nobody claims control within the
+/// timeout; the run ends in its controlled stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_dropped_controller_ends_in_the_safe_stop() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(2)))).await;
+    let mut watcher = Client::connect(addr).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["ladder"]["mode"] = json!("manual");
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    c.wait_for("the first play", LONG, |e| e.topic() == "mimo_twr.play")
+        .await;
+    drop(c);
+    let end = wait_state(&mut watcher, &id, "finished").await;
+    assert_eq!(end["end"]["outcome"], "safe_stop", "{end}");
+    assert_eq!(end["end"]["reason"], "orphan", "{end}");
+}
+
+/// Repeats at full level hold the passed drive and are counted as repeats.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_repeats_at_full_level_are_played_and_counted() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["ladder"]["repeats"] = json!({"kind": "count", "count": 3});
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    let rows = plays(&mut c).await;
+    print_plays(&rows);
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let reps: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "repeat").collect();
+    assert_eq!(reps.len(), 3, "{rows:?}");
+    assert!(reps.iter().all(|r| r["rung_db"] == 0), "{reps:?}");
+    assert!(reps.iter().all(|r| r["law"].is_null()), "{reps:?}");
+    assert_eq!(end["plays"]["repeats"], 3, "{end}");
+    assert_eq!(end["plays"]["of_repeats"], 3, "{end}");
+    let dir = folder(&end);
+    complete(&dir).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The default simulator has no waveform replication structure: a run on it
+/// is refused at arming, and says how to choose one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_run_on_the_default_simulator_is_refused_until_a_structure_is_chosen() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let r = c
+        .call("mimo_twr.configure", json!({"config": config(s, &sha)}))
+        .await;
+    if r.get("error").is_none() {
+        let e = c.refused("mimo_twr.arm", json!({})).await;
+        assert_eq!(e["reason"], "structure_not_chosen", "{e}");
+    } else {
+        assert_eq!(r["error"]["reason"], "structure_not_chosen", "{r}");
+    }
+}

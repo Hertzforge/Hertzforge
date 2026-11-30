@@ -108,7 +108,7 @@ pub fn param_json(p: &ParamSpec) -> Value {
     Value::Object(m)
 }
 
-fn check_json(e: &CatalogEntry) -> Value {
+pub fn check_json(e: &CatalogEntry) -> Value {
     let hardware = may_arm_on_hardware(e);
     let (status, record) = match &e.check {
         CheckStatus::BuiltIn => ("built_in", None),
@@ -189,9 +189,15 @@ pub fn list_json(catalog: &LawCatalog, world: Option<LawWorld>) -> Value {
         LawWorld::ShockSrs,
         LawWorld::Sine,
         LawWorld::Twr,
+        LawWorld::TwrMimo,
     ] {
         if world.is_none_or(|x| x == w) {
-            if w == LawWorld::ShockMimo {
+            if w == LawWorld::TwrMimo {
+                // The built-ins first (`matrix`, the default, then `gradient`
+                // and `paired`), then the imported files, each with the shapes
+                // and record lengths it takes.
+                laws.extend(crate::mimo_twr::laws::list(catalog));
+            } else if w == LawWorld::ShockMimo {
                 // The built-ins first, then the imported files, each with the
                 // target kinds it accepts.
                 laws.extend(crate::mimo_shock::laws::list(catalog));
