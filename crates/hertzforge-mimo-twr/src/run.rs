@@ -169,6 +169,8 @@ pub struct MimoTwrEngine {
     pending_step: Option<RungStep>,
     /// A run ended at full level without a pass: its best play there.
     best_full_level: Option<RungDrive>,
+    /// The last fire's alarms, for a play that trips after them.
+    last_alarms: Vec<Trip>,
     repeats_done: u32,
     repeat_s: f64,
     reports: Vec<PlayReport>,
@@ -442,6 +444,7 @@ impl MimoTwrEngine {
             prev_rung_best: None,
             pending_step: None,
             best_full_level: None,
+            last_alarms: Vec::new(),
             repeats_done: 0,
             repeat_s: 0.0,
             reports: Vec::new(),
@@ -798,6 +801,7 @@ impl MimoTwrEngine {
         len: usize,
         plan: WatchPlan,
     ) -> Result<(Vec<Vec<f64>>, Vec<Trip>), Trip> {
+        self.last_alarms.clear();
         let nd = self.drive_ids.len();
         // The drive against its ceiling before anything plays; a sample that
         // is not finite is over every ceiling.
@@ -860,6 +864,7 @@ impl MimoTwrEngine {
         );
         let g = log.lock().unwrap_or_else(|p| p.into_inner());
         let alarms = g.alarms.clone();
+        self.last_alarms = alarms.clone();
         let aborted = self.handles.abort.load(Ordering::SeqCst);
         let mut station_detail = None;
         let mut station_trip = |detail: String| {
@@ -2132,7 +2137,7 @@ impl MimoTwrEngine {
             law_misses: self.misses.in_a_row(),
             law_fault: None,
             trip: Some(t),
-            alarms: Vec::new(),
+            alarms: self.last_alarms.clone(),
             law_call,
             lag_frames: self.lag,
         }

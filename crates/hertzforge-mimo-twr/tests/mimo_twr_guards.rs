@@ -646,3 +646,75 @@ fn mimo_twr_a_station_with_no_declared_output_cover_is_refused_before_anything_p
     assert_eq!(log.starts, 0, "{:?}", log.events);
     assert!(log.peak_written.is_empty());
 }
+
+/// A play that alarms and then trips keeps its alarms in its report: with
+/// an alarm band tight enough that the play alarms from its first blocks,
+/// a kick at read 60 that aborts it leaves a report with both the trip and
+/// the alarms before it.
+#[test]
+fn mimo_twr_a_tripped_plays_report_keeps_its_alarms() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.tolerances.envelope_alarm_frac = 0.001;
+    let kick = 3.0 * s.full_level_g_rms() as f32;
+    let st = Station::new(station(s)).with_fault(
+        first_play(s, &cfg),
+        FAULT_READ,
+        Fault::Offset {
+            slot: 0,
+            value: kick,
+        },
+    );
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let rep = e.play().unwrap().clone();
+    let t = rep.trip.clone().expect("the play tripped");
+    eprintln!("{:?}; {} alarms", t.kind, rep.alarms.len());
+    assert_eq!(t.kind, TripKind::Envelope);
+    assert!(
+        !rep.alarms.is_empty(),
+        "the tripped play's alarms were lost"
+    );
+    assert!(rep
+        .alarms
+        .iter()
+        .all(|a| a.at_frame.unwrap_or(0) <= t.at_frame.unwrap()));
+}
+
+/// A limit channel's running rms trips the run on the engine path, by
+/// name: on the article, channel 4's running rms bound at a quarter of its
+/// full-level rms (its peak bound left far off).
+#[test]
+fn mimo_twr_a_limit_channels_running_rms_trips_the_run_by_name() {
+    let s = TwrStructure::BaseArticle5x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    let bound = 0.25 * s.full_level_g_rms();
+    for c in cfg.channels.iter_mut().filter(|c| c.channel == "4") {
+        let l = c.limit.as_mut().unwrap();
+        l.peak = None;
+        l.running_rms = Some(bound);
+    }
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    if e.identify().is_ok() {
+        e.run_to_end().unwrap();
+    }
+    let end = e.end().unwrap().clone();
+    let t = end.trip.clone().expect("a trip");
+    eprintln!(
+        "{:?} {:?} at {:?}: {:.4} against {bound:.4}; {}",
+        end.outcome, t.kind, t.at_frame, t.value, end.detail
+    );
+    assert_eq!(end.outcome, Outcome::Aborted);
+    assert_eq!(t.kind, TripKind::LimitRms);
+    assert_eq!(t.channel.as_deref(), Some("4"));
+    assert!(t.value > bound && t.bound == bound);
+    assert!(end.detail.contains("channel 4"), "{}", end.detail);
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 1);
+    assert_eq!(log.written_after_emergency_stop, 0);
+}
