@@ -2,11 +2,12 @@
 //! set store, arm and run on the transient-run rails, the hold's answers, the
 //! manual ladder, stop and abort, the views and the law check.
 
-use super::{Conn, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
-use crate::codec::Arrays;
+use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
+use crate::codec::{self, Arrays};
 use crate::mimo_twr::config::{self, Derived, WireMt};
 use crate::mimo_twr::reference::{self, ReadSet};
 use crate::mimo_twr::run::{self as trun, ArmContext, Cmd, RunPlan};
+use crate::mimo_twr::subscribe::{self, DataContext, Subscription};
 use crate::mimo_twr::view::{self, MtState, MtView, Plays};
 use crate::mimo_twr::{MtRun, RunData};
 use crate::protocol::{self, ErrorCode, MethodError};
@@ -20,6 +21,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const ARM_WAIT: Duration = Duration::from_secs(120);
+
+/// One connection's MIMO TWR display: its subscription and when it was last
+/// sent a frame.
+pub struct MtDisplay {
+    sub: Arc<Subscription>,
+    last: Option<Instant>,
+}
 
 /// How long to wait for the run thread to answer: a few records and a margin.
 fn wait_for(run: &MtRun) -> Duration {
@@ -47,6 +55,93 @@ fn mode_name(m: LadderMode) -> &'static str {
 type Checked = (WireMt, table::Report, Option<Derived>, Option<Arc<ReadSet>>);
 
 impl Service {
+    pub(super) fn mimo_twr_displays(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<u64, MtDisplay>> {
+        match self.mimo_twr_displays.lock() {
+            Ok(d) => d,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// `mimo_twr.subscribe`: replace `conn`'s subscription, and send it the
+    /// run's latest data at once when the run has streamed.
+    pub(super) async fn mimo_twr_subscribe(
+        &self,
+        conn: &Conn,
+        params: &Map<String, Value>,
+    ) -> Result<Value, MethodError> {
+        let sub = subscribe::parse(params)?.map(Arc::new);
+        let result = subscribe::result_json(sub.as_deref());
+        match &sub {
+            None => {
+                self.mimo_twr_displays().remove(&conn.id);
+            }
+            Some(sub) => {
+                self.mimo_twr_displays().insert(
+                    conn.id,
+                    MtDisplay {
+                        sub: sub.clone(),
+                        last: None,
+                    },
+                );
+                let run = self.inner.lock().await.mimo_twr.clone();
+                if let Some(run) = run.filter(|r| r.view().streaming) {
+                    self.emit_mimo_twr_data(conn.id, &run, sub);
+                    if let Some(d) = self.mimo_twr_displays().get_mut(&conn.id) {
+                        d.last = Some(Instant::now());
+                    }
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    fn emit_mimo_twr_data(&self, conn: u64, run: &MtRun, sub: &Subscription) {
+        let v = run.view();
+        let figures = run.data.figures();
+        let (rows, _) = run.data.rows_since(0);
+        let ctx = DataContext {
+            view: &v,
+            figures: &figures,
+            rows: &rows,
+        };
+        let mut arrays = Arrays::new();
+        let data = subscribe::data_json(&ctx, sub, &mut arrays);
+        let seq = self.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        match codec::encode(&protocol::event("mimo_twr.data", seq, data), &arrays) {
+            Ok(frame) => {
+                let _ = self
+                    .events
+                    .send(Arc::new(Out::To(conn, Feed::MimoTwr, frame)));
+            }
+            Err(e) => eprintln!("sds-control: mimo_twr.data frame not encoded: {e}"),
+        }
+    }
+
+    /// Each subscribed connection whose frame is due (every one when `force`).
+    fn mimo_twr_data_due(&self, run: &MtRun, force: bool) {
+        let now = Instant::now();
+        let due: Vec<(u64, Arc<Subscription>)> = {
+            let mut displays = self.mimo_twr_displays();
+            displays
+                .iter_mut()
+                .filter(|(_, d)| {
+                    force
+                        || d.last
+                            .is_none_or(|t| now + DATA_SLACK >= t + d.sub.period())
+                })
+                .map(|(id, d)| {
+                    d.last = Some(now);
+                    (*id, d.sub.clone())
+                })
+                .collect()
+        };
+        for (conn, sub) in due {
+            self.emit_mimo_twr_data(conn, run, &sub);
+        }
+    }
+
     fn mt_station_ref(inner: &super::Inner) -> StationRef {
         let selected = inner.stations.selected().clone();
         StationRef {
@@ -230,6 +325,8 @@ impl Service {
         });
         inner.mimo_twr = Some(run.clone());
         inner.mimo_twr_rows_sent = 0;
+        inner.mimo_twr_ident_sent = false;
+        inner.mimo_twr_end_sent = false;
         shared.add_log(
             "state",
             format!(
@@ -728,10 +825,20 @@ impl Service {
         let rows_now = run.data.row_count();
         let first_new = inner.mimo_twr_rows_sent;
         inner.mimo_twr_rows_sent = rows_now;
+        // Identification's end and the prediction are one step of the run: the
+        // view gains both at once.
+        let ident_new = shown.identification.is_some() && !inner.mimo_twr_ident_sent;
+        inner.mimo_twr_ident_sent = shown.identification.is_some();
+        let finished = shown.state == MtState::Finished && !inner.mimo_twr_end_sent;
+        inner.mimo_twr_end_sent = shown.state == MtState::Finished;
         drop(inner);
         let (rows, _) = run.data.rows_since(first_new);
+        let new_rows = !rows.is_empty();
         for row in rows {
             self.emit("mimo_twr.play", json!({"run_id": run.id, "play": row}));
+        }
+        if new_rows || ident_new || finished {
+            self.mimo_twr_data_due(&run, true);
         }
     }
 
@@ -770,7 +877,25 @@ impl Service {
                 let now = Instant::now();
                 if last || last_live.is_none_or(|t| now >= t + DISPLAY_PERIOD - DATA_SLACK) {
                     last_live = Some(now);
-                    svc.emit_binary("mimo_twr.live", view::live_json(&v), &Arrays::new());
+                    let seq = svc.seq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    // For the connections without a MIMO TWR subscription of
+                    // their own; a subscribed one has its `mimo_twr.data`.
+                    match codec::encode(
+                        &protocol::event("mimo_twr.live", seq, view::live_json(&v)),
+                        &Arrays::new(),
+                    ) {
+                        Ok(frame) => {
+                            let _ = svc
+                                .events
+                                .send(Arc::new(Out::DefaultLive(Feed::MimoTwr, frame)));
+                        }
+                        Err(e) => eprintln!("sds-control: mimo_twr.live frame not encoded: {e}"),
+                    }
+                }
+                // While a play is in flight a subscribed screen gets its frame
+                // at its rate, with the play's progress.
+                if v.progress.is_some() && current {
+                    svc.mimo_twr_data_due(&run, false);
                 }
                 if last {
                     break;

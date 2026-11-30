@@ -207,6 +207,7 @@ const METHODS: &str = "session.state, session.claim, session.release, station.li
     mimo_twr.start, mimo_twr.resolve_hold, mimo_twr.proceed, mimo_twr.iterate, mimo_twr.play, \
     mimo_twr.level, mimo_twr.stop, mimo_twr.abort, mimo_twr.reset, mimo_twr.clear, \
     mimo_twr.state, mimo_twr.log, mimo_twr.plays, mimo_twr.record, mimo_twr.report, \
+    mimo_twr.subscribe, \
     mimo_mixed.configure, mimo_mixed.config, mimo_mixed.arm, mimo_mixed.start, \
     mimo_mixed.proceed, mimo_mixed.override, mimo_mixed.level, mimo_mixed.mode, \
     mimo_mixed.hold, mimo_mixed.resume, mimo_mixed.part, mimo_mixed.stop, mimo_mixed.abort, \
@@ -392,6 +393,7 @@ pub enum Feed {
     Mixed,
     MimoMixed,
     Twr,
+    MimoTwr,
     Explorer,
     Recorder,
 }
@@ -516,6 +518,8 @@ struct Inner {
     mimo_twr_state_key: String,
     mimo_twr_log_sent: (String, u64),
     mimo_twr_rows_sent: u64,
+    mimo_twr_ident_sent: bool,
+    mimo_twr_end_sent: bool,
     /// The Sine configuration and its run, beside the others, and what of it has
     /// been sent.
     sine: Option<Arc<crate::sine::SineRun>>,
@@ -970,6 +974,8 @@ pub struct Service {
         std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::mimo_mixed::Notice>>>,
     /// The connections with a TWR display subscription.
     twr_displays: std::sync::Mutex<HashMap<ConnId, twr_methods::TwrDisplay>>,
+    /// The connections with a MIMO TWR display subscription.
+    mimo_twr_displays: std::sync::Mutex<HashMap<ConnId, mimo_twr_methods::MtDisplay>>,
     /// TWR runs' publishes, in order.
     twr_notify: mpsc::UnboundedSender<crate::twr::run::Notice>,
     twr_notices: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::twr::run::Notice>>>,
@@ -1147,6 +1153,8 @@ impl Service {
                 mimo_twr_state_key: String::new(),
                 mimo_twr_log_sent: (String::new(), 0),
                 mimo_twr_rows_sent: 0,
+                mimo_twr_ident_sent: false,
+                mimo_twr_end_sent: false,
                 sine: None,
                 sine_runs: 0,
                 sine_state_key: String::new(),
@@ -1218,6 +1226,7 @@ impl Service {
             mimo_mixed_notify,
             mimo_mixed_notices: std::sync::Mutex::new(Some(mimo_mixed_notices)),
             twr_displays: std::sync::Mutex::new(HashMap::new()),
+            mimo_twr_displays: std::sync::Mutex::new(HashMap::new()),
             twr_notify,
             twr_notices: std::sync::Mutex::new(Some(twr_notices)),
             explorer_displays: std::sync::Mutex::new(HashMap::new()),
@@ -1298,6 +1307,7 @@ impl Service {
             Feed::Mixed => self.mixed_displays().contains_key(&conn),
             Feed::MimoMixed => self.mimo_mixed_displays().contains_key(&conn),
             Feed::Twr => self.twr_displays().contains_key(&conn),
+            Feed::MimoTwr => self.mimo_twr_displays().contains_key(&conn),
             Feed::Explorer => self.explorer_displays().contains_key(&conn),
             Feed::Recorder => self.recorder_displays().contains_key(&conn),
         }
@@ -2175,6 +2185,7 @@ impl Service {
         self.mixed_displays().remove(&conn.id);
         self.mimo_mixed_displays().remove(&conn.id);
         self.twr_displays().remove(&conn.id);
+        self.mimo_twr_displays().remove(&conn.id);
         self.explorer_displays().remove(&conn.id);
         self.recorder_displays().remove(&conn.id);
         let mut inner = self.inner.lock().await;
@@ -2484,6 +2495,7 @@ impl Service {
             "mimo_sine.subscribe" => self.mimo_sine_subscribe(conn, params).await,
             "mimo_twr.config" => Ok(self.mimo_twr_config().await),
             "mimo_twr.reference.import" => self.mimo_twr_reference_import(params).await,
+            "mimo_twr.subscribe" => self.mimo_twr_subscribe(conn, params).await,
             "mimo_twr.arm" => self.mimo_twr_arm(conn, false).await,
             "mimo_twr.start" => self.mimo_twr_arm(conn, true).await,
             "mimo_twr.resolve_hold" => self.mimo_twr_resolve_hold(conn, params).await,

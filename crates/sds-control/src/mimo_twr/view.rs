@@ -168,8 +168,7 @@ pub fn state_json(v: Option<&MtView>) -> Value {
         "monitors": v.monitors, "mode": v.mode,
         "levels_db": v.levels_db.iter().map(|x| num(*x)).collect::<Vec<_>>(),
         "level_db": v.level_db.map(num), "rung": v.rung,
-        "plays": {"done": v.plays.done, "at_rung": v.plays.at_rung, "of_rung": v.plays.of_rung,
-                  "repeats": v.plays.repeats, "of_repeats": v.plays.of_repeats},
+        "plays": plays_json(&v.plays),
         "progress": v.progress.map(|(d, o)| json!({"frames": d, "of": o})),
         "t_s": v.t_s.map(num), "alarm": v.alarm,
         "identification": v.identification, "prediction": v.prediction,
@@ -190,13 +189,29 @@ pub fn state_key(v: Option<&MtView>) -> String {
     s.to_string()
 }
 
-/// `mimo_twr.live`.
+fn plays_json(p: &Plays) -> Value {
+    json!({"done": p.done, "at_rung": p.at_rung, "of_rung": p.of_rung,
+           "repeats": p.repeats, "of_repeats": p.of_repeats})
+}
+
+/// The play in flight: its index, its kind and the frames the station has
+/// delivered of it; null between plays.
+fn in_flight_json(v: &MtView) -> Value {
+    v.progress.map_or(Value::Null, |(d, o)| {
+        json!({"index": v.plays.done + 1,
+               "kind": if v.phase == "playing" { "repeat" } else { "play" },
+               "frames_done": d, "frames": o})
+    })
+}
+
+/// `mimo_twr.live`. Its `views` is empty: the engine keeps no samples of the
+/// play in flight for a scope.
 pub fn live_json(v: &MtView) -> Value {
     json!({"run_id": v.run_id, "source": v.source, "state": v.state.name(), "phase": v.phase,
            "mode": v.mode, "t_s": v.t_s.map(num), "level_db": v.level_db.map(num),
            "rung": v.rung,
-           "plays": {"done": v.plays.done, "at_rung": v.plays.at_rung},
-           "play": v.progress.map(|(d, o)| json!({"frames": d, "of": o})),
+           "plays": plays_json(&v.plays),
+           "play": in_flight_json(v),
            "last": v.last_play.as_ref().map_or(Value::Null, |p| p["verdict"].clone()),
            "views": []})
 }
@@ -209,8 +224,42 @@ fn readings_json(r: &hertzforge_mimo_twr::ChannelReadings) -> Value {
            "short_time_rms_db": num(r.short_time_rms_db), "correlation": num(r.correlation)})
 }
 
+/// What the service knows of a play beyond the engine's report of it: what it
+/// drove, where it started on the station's clock and how long it was.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PlayFacts {
+    /// Each drive's peak as played, volts.
+    pub drive_vpk: Vec<f64>,
+    /// Each limit channel's measured peak about its mean; `None` while the
+    /// engine does not report it.
+    pub limit_peak: Vec<Option<f64>>,
+    /// The station frame the play started at, when the station counts them.
+    pub start_frame: Option<u64>,
+    /// The play's record, frames.
+    pub frames: usize,
+    pub fs_hz: f64,
+    /// The law calls behind the play's drive: the segments a law file is
+    /// called in, else 1.
+    pub segments: usize,
+}
+
+/// Each drive's peak, volts, of a drive `drives * record_len` at full level
+/// played `rung_db` under it.
+pub fn drive_peaks(drive_full: &[f64], drives: usize, rung_db: f64) -> Vec<f64> {
+    let s = 10f64.powf(rung_db / 20.0);
+    let n = drive_full.len().checked_div(drives).unwrap_or(0);
+    (0..drives)
+        .map(|d| {
+            drive_full[d * n..(d + 1) * n]
+                .iter()
+                .fold(0.0f64, |m, v| m.max(v.abs()))
+                * s
+        })
+        .collect()
+}
+
 /// One play's row.
-pub fn play_row(p: &PlayReport, levels_db: &[f64]) -> Value {
+pub fn play_row(p: &PlayReport, levels_db: &[f64], facts: &PlayFacts) -> Value {
     let kind = match p.kind {
         hertzforge_mimo_twr::PlayKind::Repeat => "repeat",
         _ => "play",
@@ -218,7 +267,7 @@ pub fn play_row(p: &PlayReport, levels_db: &[f64]) -> Value {
     let rung = levels_db.iter().position(|x| (x - p.rung_db).abs() < 1e-9);
     let law = p.law_call.as_ref().map_or(Value::Null, |c| {
         json!({"used": c.used, "miss": c.miss, "miss_segment": c.miss_segment,
-               "call": c.call, "call_ms": num(c.took_s * 1e3),
+               "call": c.call, "segments": facts.segments, "call_ms": num(c.took_s * 1e3),
                "values": c.values.iter().map(|v| (v.key.clone(), num(v.value)))
                    .collect::<serde_json::Map<_, _>>(),
                "model_changed_lines": c.model_report.as_ref().map(|m| m.len()),
@@ -234,11 +283,17 @@ pub fn play_row(p: &PlayReport, levels_db: &[f64]) -> Value {
         "readings": {"opposition_ratio": num(p.readings.opposition_ratio),
                      "max_drive_share_pct": num(p.readings.max_drive_share_pct),
                      "condition_max": num(p.readings.condition_max)},
-        "limited": p.limited, "law_misses": p.law_misses, "law_fault": p.law_fault,
+        "limited": p.limited,
+        "drive_vpk": facts.drive_vpk.iter().map(|x| num(*x)).collect::<Vec<_>>(),
+        "limit_peak": facts.limit_peak.iter().map(|x| x.map(num)).collect::<Vec<_>>(),
+        "law_misses": p.law_misses, "law_fault": p.law_fault,
         "law": law,
         "trip": p.trip.as_ref().map_or(Value::Null, trip_json),
         "alarms": p.alarms.iter().map(trip_json).collect::<Vec<_>>(),
         "lag_frames": p.lag_frames,
+        "start_frame": facts.start_frame,
+        "frames": facts.frames,
+        "at_s": facts.start_frame.map(|f| num(f as f64 / facts.fs_hz)),
     })
 }
 

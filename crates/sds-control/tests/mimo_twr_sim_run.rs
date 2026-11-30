@@ -648,3 +648,185 @@ async fn mimo_twr_a_run_on_the_default_simulator_is_refused_until_a_structure_is
         assert_eq!(r["error"]["reason"], "structure_not_chosen", "{r}");
     }
 }
+
+/// The plot of `id` in a `mimo_twr.data` frame, its arrays in place.
+fn plot(e: &support::Event, id: &str) -> Value {
+    let full = e.decoded.as_ref().expect("a binary frame").expanded();
+    full["data"]["plots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap_or_else(|| panic!("no plot {id}"))
+        .clone()
+}
+
+fn views_of(p: &Value) -> &Vec<Value> {
+    p["views"].as_array().unwrap()
+}
+
+/// A subscribed screen gets `mimo_twr.data` in place of `mimo_twr.live`: once
+/// when identification ends, after every play and when the run has finished,
+/// each plot drawn from what the run keeps; and every play's row says what it
+/// drove and where it started on the station's clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_subscribed_screen_gets_its_plots_in_place_of_the_live_frame() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 23).await;
+    let id = configure(&mut c, config(s, &sha)).await;
+    let sub = c
+        .ok(
+            "mimo_twr.subscribe",
+            json!({"rate_hz": 2, "plots": [
+                {"id": "ref", "quantity": "reference", "channel": "2", "points": 256},
+                {"id": "drv", "quantity": "drive", "channel": "6", "points": 256},
+                {"id": "frf", "quantity": "frf", "channel": "1"},
+                {"id": "coh", "quantity": "coherence"},
+                {"id": "cond", "quantity": "condition"},
+                {"id": "pred", "quantity": "prediction"},
+                {"id": "conv", "quantity": "error_by_play"},
+                {"id": "law", "quantity": "law"},
+                {"id": "num", "quantity": "readings"},
+                {"id": "rows", "quantity": "plays"},
+                {"id": "resp", "quantity": "response", "channel": "1"},
+            ]}),
+        )
+        .await;
+    assert_eq!(sub["default"], false, "{sub}");
+    assert_eq!(sub["plots"][0]["channel"], "2", "{sub}");
+    assert_eq!(sub["plots"][0]["points"], 256, "{sub}");
+    assert_eq!(sub["quantities"].as_array().unwrap().len(), 15, "{sub}");
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    // Identification has ended: a frame with its figures and the prediction,
+    // and nothing yet of a play.
+    let i = c
+        .wait_for("mimo_twr.data after identification", LONG, |e| {
+            e.topic() == "mimo_twr.data" && e.data()["state"] == "review"
+        })
+        .await;
+    let e = &c.events[i];
+    assert_eq!(views_of(&plot(e, "frf")).len(), 2);
+    let gain = views_of(&plot(e, "frf"))[0].clone();
+    assert_eq!(gain["title"], "Identification Gain");
+    assert_eq!(gain["series"].as_array().unwrap().len(), s.dims().1);
+    assert_eq!(views_of(&plot(e, "coh")).len(), 1);
+    assert_eq!(views_of(&plot(e, "cond")).len(), 1);
+    let pred = views_of(&plot(e, "pred"))[0].clone();
+    assert_eq!(pred["rows"].as_array().unwrap().len(), 4 + s.dims().1);
+    let reference = views_of(&plot(e, "ref"))[0].clone();
+    assert_eq!(reference["title"], "Reference");
+    assert!(
+        reference["series"][0]["y"]["shape"][0].as_u64().unwrap() <= 2 * 256,
+        "{reference}"
+    );
+    assert!(views_of(&plot(e, "drv")).is_empty());
+    assert!(views_of(&plot(e, "conv")).is_empty());
+    assert!(views_of(&plot(e, "resp")).is_empty());
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let rows = plays(&mut c).await;
+    // The last frame is the finished run's.
+    let i = c
+        .wait_for("mimo_twr.data when finished", LONG, |e| {
+            e.topic() == "mimo_twr.data" && e.data()["state"] == "finished"
+        })
+        .await;
+    let e = &c.events[i];
+    let table = views_of(&plot(e, "rows"))[0].clone();
+    assert_eq!(table["rows"].as_array().unwrap().len(), rows.len());
+    let drive = views_of(&plot(e, "drv"))[0].clone();
+    assert_eq!(drive["title"], "Drive");
+    assert_eq!(drive["series"][0]["role"], "drive");
+    let conv = views_of(&plot(e, "conv"))[0].clone();
+    assert_eq!(conv["series"].as_array().unwrap().len(), 2 * 4);
+    assert!(!views_of(&plot(e, "law")).is_empty());
+    assert!(views_of(&plot(e, "resp")).is_empty());
+    // A frame after every play, and none of the live frames once subscribed.
+    let data_states: Vec<&Value> = c
+        .of_topic("mimo_twr.data")
+        .into_iter()
+        .map(|e| &e.data()["plays"]["done"])
+        .collect();
+    for k in 1..=rows.len() {
+        assert!(
+            data_states.iter().any(|d| d.as_u64() == Some(k as u64)),
+            "no mimo_twr.data after play {k}: {data_states:?}"
+        );
+    }
+    assert!(
+        c.of_topic("mimo_twr.live").is_empty(),
+        "a subscribed screen got mimo_twr.live"
+    );
+    // Each row says what it drove, from where on the station's clock, and how
+    // long it was.
+    let mut last_start = 0;
+    for r in &rows {
+        let vpk = r["drive_vpk"].as_array().unwrap();
+        assert_eq!(vpk.len(), s.dims().1, "{r}");
+        assert!(vpk.iter().all(|v| v.as_f64().unwrap() > 0.0), "{r}");
+        assert!(
+            vpk.iter().all(|v| v.as_f64().unwrap() <= 10.0),
+            "a drive over its ceiling: {r}"
+        );
+        let start = r["start_frame"].as_u64().unwrap();
+        assert!(start > last_start, "{r}");
+        last_start = start;
+        assert_eq!(r["frames"], end["grid"]["record_len"], "{r}");
+        assert_eq!(
+            r["at_s"].as_f64().unwrap(),
+            start as f64 / s.rate_hz(),
+            "{r}"
+        );
+        assert_eq!(r["law"]["segments"], 1, "{r}");
+    }
+    // The last drive drawn is the last row's: its peak on drive 6 (the second).
+    let peak = drive["series"][0]["y"]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap().abs())
+        .fold(0.0f64, f64::max);
+    let want = rows.last().unwrap()["drive_vpk"][1].as_f64().unwrap();
+    assert!(
+        (peak - want).abs() <= 1e-9 * want.max(1.0),
+        "{peak} drawn against {want} in the row"
+    );
+    let _ = std::fs::remove_dir_all(folder(&end));
+}
+
+/// Back on the default subscription, a screen gets `mimo_twr.live` again;
+/// a plot naming a channel where its quantity takes none is refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_default_subscription_brings_the_live_frame_back() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 29).await;
+    let id = configure(&mut c, config(s, &sha)).await;
+    let e = c
+        .refused(
+            "mimo_twr.subscribe",
+            json!({"plots": [{"id": "c", "quantity": "condition", "channel": "1"}]}),
+        )
+        .await;
+    assert_eq!(e["reason"], "bad_params", "{e}");
+    c.ok("mimo_twr.subscribe", json!({"plots": []})).await;
+    c.ok("mimo_twr.subscribe", json!({"default": true})).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    let i = c
+        .wait_for("mimo_twr.live", LONG, |e| e.topic() == "mimo_twr.live")
+        .await;
+    let live = c.events[i].data().clone();
+    assert_eq!(live["plays"]["of_rung"], 8, "{live}");
+    assert!(live.get("views").is_some(), "{live}");
+    c.ok("mimo_twr.abort", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    if let Some(f) = end["end"]["record"]["folder"].as_str() {
+        let _ = std::fs::remove_dir_all(f);
+    }
+}

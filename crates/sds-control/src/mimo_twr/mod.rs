@@ -9,6 +9,7 @@ pub mod laws;
 pub mod record;
 pub mod reference;
 pub mod run;
+pub mod subscribe;
 pub mod view;
 
 use crate::pulse::rails::{Jobs, Shared};
@@ -26,15 +27,30 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
-/// What the service reads of a run without its thread: every play's row, and
-/// the engine's own stop and abort flags once it is built.
+/// What the service reads of a run without its thread: every play's row, the
+/// figures its display draws, and the engine's own stop and abort flags once
+/// it is built.
 #[derive(Default)]
 pub struct RunData {
     rows: Mutex<Vec<Value>>,
+    figures: Mutex<Arc<subscribe::Figures>>,
     handles: Mutex<Option<RunHandles>>,
 }
 
 impl RunData {
+    /// The display's figures as they stand.
+    pub fn figures(&self) -> Arc<subscribe::Figures> {
+        lock(&self.figures).clone()
+    }
+
+    /// Change the display's figures; a reader keeps the figures it took.
+    pub fn update_figures(&self, f: impl FnOnce(&mut subscribe::Figures)) {
+        let mut g = lock(&self.figures);
+        let mut next = (**g).clone();
+        f(&mut next);
+        *g = Arc::new(next);
+    }
+
     pub fn add_row(&self, row: Value) {
         lock(&self.rows).push(row);
     }

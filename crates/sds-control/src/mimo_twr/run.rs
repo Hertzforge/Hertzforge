@@ -17,6 +17,7 @@
 use super::config::WireMt;
 use super::laws::Chosen;
 use super::record as mrec;
+use super::subscribe::{Figures, IdentFigures};
 use super::view::{self, phase_name, End, MtState, MtView};
 use super::RunData;
 use crate::protocol::{num, ErrorCode, MethodError};
@@ -193,6 +194,9 @@ struct Actor {
     stopped_by: String,
     /// Plays the operator has asked for in `manual` and the thread owes.
     owed: u32,
+    /// The law calls behind each drive: the segments a law file is called
+    /// in, else 1.
+    law_segments: usize,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is
@@ -227,6 +231,7 @@ pub fn spawn(
             stop_outcome: "operator_stop",
             stopped_by: "the operator".into(),
             owed: 0,
+            law_segments: 1,
         };
         a.run(rx);
     })
@@ -649,6 +654,13 @@ impl Actor {
             "check": chosen.check,
             "guards": serde_json::to_value(&cfg.config.limits).unwrap_or(Value::Null),
         });
+        self.law_segments = match (
+            self.plan.derived["segmenting"]["count"].as_u64(),
+            chosen.facts.builtin,
+        ) {
+            (Some(n), false) => n as usize,
+            _ => 1,
+        };
         let law_file = chosen
             .file
             .clone()
@@ -690,6 +702,8 @@ impl Actor {
         }
         self.view.streaming = true;
         self.data.set_handles(Some(engine.handles()));
+        let figures = figures_of(&cfg, &table, &self.plan.derived, &engine);
+        self.data.update_figures(|f| *f = figures);
         self.lock = lock;
         self.engine = Some(engine);
         self.set(MtState::Armed, "armed");
@@ -965,6 +979,7 @@ impl Actor {
             self.view.record_len as u64,
         ));
         self.publish();
+        let drive_full = self.engine.as_ref().and_then(|e| e.record().last_drive);
         let r = self.call("a play", |e| e.play().map(|p| p.play_index));
         self.view.progress = None;
         let Some(r) = r else {
@@ -977,7 +992,38 @@ impl Actor {
         self.name_shots("play", last.as_ref());
         if let Some(p) = &last {
             if r.as_ref().is_ok_and(|i| *i == p.play_index) || p.trip.is_some() {
-                self.record_play(p);
+                let nd = self.view.drives;
+                let s = 10f64.powf(p.rung_db / 20.0);
+                // The drive in force before the play is the one it played; the
+                // first play's is the law's seed, made inside the play, and is
+                // known only when it passed its rung.
+                let played = drive_full
+                    .or_else(|| {
+                        self.engine.as_ref().and_then(|e| {
+                            e.record()
+                                .rung_drives
+                                .into_iter()
+                                .find(|r| r.play_index == p.play_index)
+                                .map(|r| r.drive)
+                        })
+                    })
+                    .filter(|d| nd > 0 && d.len() % nd == 0);
+                let facts = view::PlayFacts {
+                    drive_vpk: played
+                        .as_deref()
+                        .map_or_else(Vec::new, |d| view::drive_peaks(d, nd, p.rung_db)),
+                    limit_peak: vec![None; self.view.limits],
+                    start_frame: (start != NO_FRAME).then_some(start),
+                    frames: self.view.record_len,
+                    fs_hz: self.view.fs_hz,
+                    segments: self.law_segments,
+                };
+                if let Some(d) = played {
+                    self.data.update_figures(|f| {
+                        f.drive = Some(Arc::new(d.iter().map(|v| v * s).collect()));
+                    });
+                }
+                self.record_play(p, &facts);
             }
         }
         if let Err(e) = r {
@@ -1298,6 +1344,13 @@ impl Actor {
             return;
         };
         if let Some(id) = e.record().identification {
+            let (controls, limits) = {
+                let f = self.data.figures();
+                (f.controls.clone(), f.limits.clone())
+            };
+            let figures = IdentFigures::of_model(&id.model, &controls, &limits, id.coherence_floor);
+            self.data
+                .update_figures(|f| f.identification = Some(Arc::new(figures)));
             for (name, d, arrays) in mrec::identification_results(&id, names) {
                 r.put_result(&name, d, arrays, None);
             }
@@ -1315,8 +1368,8 @@ impl Actor {
         }
     }
 
-    fn record_play(&mut self, p: &hertzforge_mimo_twr::PlayReport) {
-        let row = view::play_row(p, &self.view.levels_db);
+    fn record_play(&mut self, p: &hertzforge_mimo_twr::PlayReport, facts: &view::PlayFacts) {
+        let row = view::play_row(p, &self.view.levels_db, facts);
         self.data.add_row(row.clone());
         self.view.last_play = Some(row.clone());
         self.shared.add_log_data(
@@ -1420,6 +1473,50 @@ impl Actor {
 
 /// Drop the hardware lock, then publish: a run started the moment the end
 /// arrives finds the station free.
+/// The display's figures of a run armed on `table`: its channels by kind,
+/// their units and gates, the band, and the reference as conditioned.
+fn figures_of(
+    cfg: &WireMt,
+    table: &ChannelTable,
+    derived: &Value,
+    engine: &MimoTwrEngine,
+) -> Figures {
+    use hertzforge_mimo_twr::ChannelRole as R;
+    let c = &cfg.config;
+    let of = |role: R| -> Vec<String> {
+        c.channels
+            .iter()
+            .filter(|u| u.role == role)
+            .map(|u| u.channel.clone())
+            .collect()
+    };
+    let rec_ = engine.record();
+    let band = |i: usize| derived["band_hz"][i].as_f64().unwrap_or(rec_.band_hz[i]);
+    Figures {
+        fs_hz: rec_.fs_hz,
+        record_len: rec_.record_len,
+        controls: of(R::Control),
+        monitors: of(R::Monitor),
+        limits: of(R::Limit),
+        drives: of(R::Drive),
+        units: table
+            .channels
+            .iter()
+            .map(|r| (r.index.to_string(), r.units.name()))
+            .collect(),
+        gates: c
+            .channels
+            .iter()
+            .filter(|u| u.role == R::Control)
+            .map(|u| u.gate_pct.unwrap_or(c.tolerances.gate_pct))
+            .collect(),
+        band_hz: [band(0), band(1)],
+        reference_full: Arc::new(engine.reference_full().to_vec()),
+        identification: None,
+        drive: None,
+    }
+}
+
 fn release_then_publish(
     lock: &mut Option<hertzforge_station::lock::LockGuard>,
     publish: impl FnOnce(),
