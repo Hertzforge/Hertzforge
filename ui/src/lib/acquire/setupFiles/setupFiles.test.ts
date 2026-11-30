@@ -27,6 +27,7 @@ import { PlaybackStore } from '../playback/playbackStore.svelte';
 import { ModalTestStore } from '../modal_test/modalTestStore.svelte';
 import { MimoShockStore } from '../mimoshock/msStore.svelte';
 import { MimoSineStore } from '../mimosine/msineStore.svelte';
+import { MimoTwrStore } from '../mimotwr/mtwrStore.svelte';
 import { MimoState } from '../mimo/mimoStore.svelte';
 import { canonical, configDifferences, originWords, SETUP_MODULES, tableDifferences, vetSetup, type SetupModule, type TestSetupObject } from './setupFile';
 import { SetupFiles, type AnalysisClient } from './setupFiles.svelte';
@@ -51,6 +52,7 @@ const REQUESTS: Record<SetupModule, [string, string]> = {
 	mimo_random: ['request_mimo_random_setup', 'setup'],
 	mimo_shock: ['request_mimo_shock_configure', 'config'],
 	mimo_sine: ['request_mimo_sine_configure', 'config'],
+	mimo_twr: ['request_mimo_twr_configure', 'config'],
 	playback: ['request_playback_configure', 'config'],
 	modal_test: ['request_modal_test_configure', 'config']
 };
@@ -106,6 +108,7 @@ async function shell() {
 		recorder: new RecorderStore(acq, opts),
 		mimoShock: new MimoShockStore(acq, opts),
 		mimoSine: new MimoSineStore(acq, opts),
+		mimoTwr: new MimoTwrStore(acq, opts),
 		mimo: new MimoState(acq, opts),
 		playback: new PlaybackStore(acq, opts),
 		modalTest: new ModalTestStore(acq, opts)

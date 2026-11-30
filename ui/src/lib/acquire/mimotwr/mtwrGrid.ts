@@ -104,3 +104,32 @@ export function sortReadings(rows: readonly ReadingRow[], key: ReadingKey, ascen
 	});
 	return out;
 }
+
+/** One channel against its bound, for the drive and limit cards. */
+export interface Bar {
+	channel: string;
+	label: string;
+	value: number | null;
+	bound: number | null;
+	unit: string;
+	/** Said beside the number when the bar is over its bound or scaled to it. */
+	flag?: string | null;
+}
+
+/** Each drive's last peak against its ceiling; a drive scaled to its ceiling says so. */
+export function driveBars(drives: readonly { channel: string; ceiling_vpk: number }[], last: MimoTwrPlayRow | null): Bar[] {
+	return drives.map((d, j) => {
+		const v = last?.drive_vpk[j] ?? null;
+		const scaled = last?.limited && v !== null && v >= d.ceiling_vpk * 0.999;
+		return { channel: d.channel, label: `Drive ${d.channel}`, value: v, bound: Number.isFinite(d.ceiling_vpk) ? d.ceiling_vpk : null, unit: 'V pk', flag: scaled ? 'Scaled to its ceiling' : null };
+	});
+}
+
+/** Each limit channel's last peak against its peak bound (or its running rms bound when it has only that). */
+export function limitBars(limits: readonly { channel: string; peak: number | null; running_rms: number | null }[], last: MimoTwrPlayRow | null, unitOf: (channel: string) => string): Bar[] {
+	return limits.map((l, k) => {
+		const v = last?.limit_peak[k] ?? null;
+		const tripped = last?.trip && last.trip.channel === l.channel && (last.trip.kind === 'limit_peak' || last.trip.kind === 'limit_rms');
+		return { channel: l.channel, label: `Channel ${l.channel}`, value: v, bound: l.peak ?? l.running_rms, unit: unitOf(l.channel), flag: tripped ? 'Tripped the run' : null };
+	});
+}

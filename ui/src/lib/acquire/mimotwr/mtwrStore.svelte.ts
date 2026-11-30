@@ -45,7 +45,7 @@ import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mergeMtwrSetup, mtwrByKey, mtwrSectionOf, MTWR_SECTIONS, toMtwrConfig, useReference, type MtwrDraft, type MtwrSection } from './mtwrSetup';
 import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
-import { isPredictionHold, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS } from './mtwrWords';
+import { endWords, isPredictionHold, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS } from './mtwrWords';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_twr.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_twr.held.v1';
@@ -360,7 +360,8 @@ export class MimoTwrStore {
 			level_db: s.level_db,
 			at_level_s: null,
 			remaining_at_level_s: null,
-			end: s.end as unknown as RunHead['end'],
+			// The shared card says the outcome and when; the run card's own line says what stopped it, naming the channel.
+			end: s.end ? { outcome: s.end.outcome as NonNullable<RunHead['end']>['outcome'], message: endWords(s.end, this.runConfig?.fs_hz ?? this.setup.fs_hz), at_s: s.t_s, level_db: s.level_db, trip: null } : null,
 			record: s.record ?? null
 		} as RunHead;
 	}

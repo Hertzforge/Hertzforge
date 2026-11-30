@@ -23,6 +23,7 @@ import { fromPlaybackConfig, toPlaybackConfig } from '../playback/playbackSetup'
 import { fromModalConfig, toModalConfig } from '../modal_test/modalTestSetup';
 import { fitChannels, fromMsConfig, toMsConfig } from '../mimoshock/msSetup';
 import { fitChannels as fitMsineChannels, fromMsineConfig, toMsineConfig } from '../mimosine/msineSetup';
+import { fitMtwrChannels, fromMtwrConfig, toMtwrConfig } from '../mimotwr/mtwrSetup';
 import { toWireSetup } from '../mimo/mimoSetup';
 import { fromMimoSetup } from '../mimo/mimoOpen';
 import type { SetupModule, SetupTable } from './setupFile';
@@ -206,6 +207,18 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 				(d) => toMsineConfig(d, (s.laws ?? []).find((l) => l.id === d.law.id) ?? null),
 				// as the screen takes the service's setup: the draft fitted to the table's channels
 				(d) => void fitMsineChannels(d, s.acq.rows)
+			);
+		}
+		case 'mimo_twr': {
+			const s = app.mimoTwr;
+			return wireHost(
+				module,
+				s,
+				protocol,
+				(c) => fromMtwrConfig(c as never),
+				(d) => toMtwrConfig(d, (s.laws ?? []).find((l) => l.id === d.law.id) ?? null),
+				// as the screen takes the service's setup: the draft fitted to the table's channels
+				(d) => void fitMtwrChannels(d, s.acq.rows)
 			);
 		}
 		case 'playback': {
