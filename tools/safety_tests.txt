@@ -182,6 +182,8 @@ hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_thread_gone_without_an_answer_ends_the_play_through_the_emergency_stop  run-thread-failure  a watch thread gone without an answer ends the play at zero
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_fault_after_a_watch_stop_keeps_the_watch_end_and_the_emergency_stop  run-thread-failure  a station fault after a watch stop keeps the emergency stop
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_is_not_called_after_a_fire_its_station_failed_has_returned  run-thread-failure  a watch is not called after its station failed the fire
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_late_or_failed_watch_mid_play_ends_the_run_on_a_station_fault  run-thread-failure  a MIMO TWR play whose watch answers late or fails ends the run on a station fault
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_station_that_fails_mid_play_ends_the_run_on_a_station_fault  run-thread-failure  a MIMO TWR station whose read fails mid-play ends the run on a station fault
 
 # -------------------------------------------------------------------- law guards
 hertzforge-random       tests/law_guards.rs                    a_law_returning_nan_is_held_and_the_run_stops_under_control  law-guard  a NaN drive from a Random law is held and the run stops
@@ -326,6 +328,8 @@ hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widene
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, or an alarm over the abort, is refused
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_count_of_points_out_over_its_most_is_refused_by_name  envelope  a MIMO TWR envelope count of points allowed out over 64 is refused
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_a_mid_band_tone_at_twice_the_abort_band_trips_the_envelope_at_the_default  envelope  the MIMO TWR watch at its default points out trips on a mid-band tone at twice the abort band
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_widened_control_s_envelope_grows_by_its_unreachable_part_alone  envelope  a widened MIMO TWR control's envelope grows by its unreachable part and no more
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits
@@ -534,6 +538,7 @@ hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_refere
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_line_with_no_inverse_is_counted_in_the_untrusted_share_and_can_hold_the_run  arm-gate  a MIMO TWR prediction line with no inverse counts as untrusted and holds the run before the first play when it takes the share over the gate
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_station_with_no_declared_output_cover_is_refused_before_anything_plays  arm-gate  a MIMO TWR station with no declared output cover is refused before anything plays
 hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_run_changed_for_the_law_check_is_refused_on_a_hardware_station  arm-gate  a MIMO TWR run changed for the law check never arms on a hardware station
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_refused_hold_answer_changes_no_gate  arm-gate  a refused MIMO TWR hold answer changes no gate
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_lag_that_leaves_record_frames_unjudged_is_refused_by_name  arm-gate  a play watch lag that leaves frames unjudged is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without_one  arm-gate  a watched fire on a station with no output cover is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_with_no_output_cover_is_refused_by_the_firer_and_plays_nothing  arm-gate  the firer refuses a watched fire on a station that declares no output cover
@@ -711,5 +716,9 @@ sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_the_enve
 sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer  arm-gate  a MIMO TWR run predicted out of reach holds until the operator answers for every held control
 sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_run_on_the_default_simulator_is_refused_until_a_structure_is_chosen  arm-gate  a MIMO TWR run on the simulator is refused until a structure is chosen
 sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_meets_the_station  arm-gate  an unchecked MIMO TWR law file never arms on hardware
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_panic_on_the_run_thread_ends_the_run_by_name_and_the_next_run_completes  run-thread-failure  a panic on the MIMO TWR run thread ends the run by name with its outputs let go
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_law_fault_a_station_fault_and_an_engine_error_each_end_the_run_by_name  run-thread-failure  a MIMO TWR law fault, station fault or engine error ends the run by name with its outputs let go
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_drive_with_no_ceiling_is_refused_at_arm_on_a_hardware_station_only  arm-gate  a MIMO TWR drive with no ceiling never arms on a hardware station
+sds-control             src/mimo_twr/run.rs                    mimo_twr_a_station_class_changed_between_the_law_gate_and_arm_refuses_the_arm  arm-gate  a MIMO TWR station whose class changed after the law gate read it is refused at arm
 sds-control             src/mimo_twr/reference.rs              mimo_twr_a_reference_set_is_refused_by_its_rule  checked-input  a MIMO TWR reference set is refused by the rule it breaks before it reaches a run
 sds-control             src/mimo_twr/config.rs                 mimo_twr_a_configuration_key_is_refused_by_its_name  checked-input  a MIMO TWR configuration key the service does not know is refused by its name
