@@ -543,3 +543,40 @@ impl MimoTwrLawFactory for SeededBy {
         self.rest.kind()
     }
 }
+
+/// At full level on a flat error above the gate, with only the station's
+/// noise moving it (the law gives back the drive in force), the run is not
+/// ended as diverged: it uses its plays to the limit, ends not converged,
+/// and keeps the best full-level play's drive.
+#[test]
+fn mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.tolerances.gate_pct = 1.0;
+    cfg.prediction.judge_reachable = true;
+    cfg.ladder.rungs_db = vec![-6.0, 0.0];
+    cfg.ladder.max_plays_per_rung = 6;
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg, scaled(1.0, 1.0));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
+    assert_eq!(end.outcome, Outcome::NotConverged, "{}", end.detail);
+    let reports = e.reports();
+    assert!(reports.iter().all(|p| p
+        .trip
+        .as_ref()
+        .is_none_or(|t| t.kind != TripKind::Divergence)));
+    let full: Vec<_> = reports.iter().filter(|p| p.rung_db == 0.0).collect();
+    assert_eq!(full.len(), 6, "{}", plays_line(&e));
+    let best = full
+        .iter()
+        .min_by(|a, b| worst_of(a).total_cmp(&worst_of(b)))
+        .unwrap();
+    let kept = e.record().best_full_level.expect("the best drive is kept");
+    assert_eq!((kept.rung_db, kept.play_index), (0.0, best.play_index));
+    let n = e.record().record_len;
+    assert_eq!(kept.drive.len(), 4 * n);
+}

@@ -1150,3 +1150,44 @@ fn mimo_twr_a_drive_over_its_ceiling_or_not_finite_never_reaches_the_station() {
         assert!(fired.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
+
+/// Measurement noise on a flat error can rise two plays in a row; a rise
+/// counts toward the rises that end a run only when it is over the plateau
+/// fraction, 5 % play over play. A flat error with noise-sized wobble (each
+/// rise 2 to 6 %, never two over 5 % in a row) is never ended as diverged
+/// on any play: under the plateau rule its second play is a plateau, and
+/// under the pass rule it plays on to its last allowed play.
+#[test]
+fn mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence() {
+    use crate::run::{rung_step, RungStep};
+    let wobble = [10.0, 10.3, 10.6, 10.4, 10.7, 10.95, 10.5, 10.8];
+    for rule in [RungRule::WhenSettled, RungRule::OnPass] {
+        for k in 1..=wobble.len() {
+            let last = k == wobble.len();
+            let got = rung_step(rule, &wobble[..k], Some(10.2), false, false, last);
+            assert!(
+                !matches!(got, RungStep::Diverged { .. }),
+                "{rule:?}, play {k}: {got:?}"
+            );
+            match rule {
+                // The engine leaves on the first plateau, the second play.
+                RungRule::WhenSettled if k == 2 => assert_eq!(got, RungStep::Leave),
+                RungRule::OnPass if last => assert_eq!(got, RungStep::Spent),
+                RungRule::OnPass => assert_eq!(got, RungStep::Stay, "play {k}"),
+                _ => {}
+            }
+        }
+    }
+    // A rise over the fraction still counts: two of them in a row end it.
+    assert!(matches!(
+        rung_step(
+            RungRule::OnPass,
+            &[10.0, 10.6, 11.2],
+            None,
+            false,
+            false,
+            false
+        ),
+        RungStep::Diverged { .. }
+    ));
+}

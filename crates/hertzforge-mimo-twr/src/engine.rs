@@ -136,9 +136,14 @@ pub enum RungRule {
     /// with no guard on the last play; or, at the rung's last allowed play,
     /// still improving, when the last is the best. The next rung starts
     /// from the drive of the rung's best play. The lower rungs are an
-    /// approach and only full level is judged. Under either rule, growth
-    /// ends the run as diverged where it starts
-    /// ([`crate::limits::DIVERGED_RISES`], [`crate::limits::DIVERGED_FACTOR`]).
+    /// approach and only full level is judged: there a plateau over the
+    /// gate plays on to the rung's last allowed play and ends the run
+    /// `not_converged`, keeping the best full-level play's drive. Under
+    /// either rule, growth ends the run as diverged where it starts
+    /// ([`crate::limits::DIVERGED_RISES`] rises in a row, each over
+    /// [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] play over play, so
+    /// noise on a flat error does not count; or
+    /// [`crate::limits::DIVERGED_FACTOR`]).
     WhenSettled,
 }
 

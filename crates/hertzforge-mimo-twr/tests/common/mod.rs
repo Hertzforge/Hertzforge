@@ -304,11 +304,24 @@ pub fn law_file(name: &str) -> Vec<u8> {
 /// The station start the first play is under `cfg` on `s`: after the probe,
 /// identification's check plays and the identification. The simulator is
 /// deterministic, so a dry identification on a station of its own counts
-/// them.
+/// them, once per structure and identification setup in a test binary.
 pub fn first_play(s: TwrStructure, cfg: &MimoTwrConfig) -> usize {
-    let mut e = armed(s, cfg.clone(), reference(s, SECTION, 11), builtin("matrix"));
-    e.identify().expect("the dry identification");
-    played_before_runs(&e) + 1
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashMap<String, usize>>> = OnceLock::new();
+    let key = serde_json::to_string(&(
+        s.name(),
+        &cfg.channels,
+        &cfg.identification,
+        &cfg.ladder.rungs_db,
+    ))
+    .unwrap();
+    let mut seen = SEEN.get_or_init(Default::default).lock().unwrap();
+    *seen.entry(key).or_insert_with(|| {
+        let mut e = armed(s, cfg.clone(), reference(s, SECTION, 11), builtin("matrix"));
+        e.identify().expect("the dry identification");
+        played_before_runs(&e) + 1
+    })
 }
 
 /// The starts before the run's first play: the probe, each check play and

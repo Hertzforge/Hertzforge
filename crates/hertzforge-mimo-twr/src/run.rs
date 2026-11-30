@@ -167,6 +167,8 @@ pub struct MimoTwrEngine {
     prev_rung_best: Option<f64>,
     /// The ladder's step after the last play, decided when it was judged.
     pending_step: Option<RungStep>,
+    /// A run ended at full level without a pass: its best play there.
+    best_full_level: Option<RungDrive>,
     repeats_done: u32,
     repeat_s: f64,
     reports: Vec<PlayReport>,
@@ -439,6 +441,7 @@ impl MimoTwrEngine {
             rung_best: None,
             prev_rung_best: None,
             pending_step: None,
+            best_full_level: None,
             repeats_done: 0,
             repeat_s: 0.0,
             reports: Vec::new(),
@@ -531,6 +534,7 @@ impl MimoTwrEngine {
             plays: self.reports.clone(),
             rung_drives: self.rung_drives.clone(),
             last_drive: self.drive.clone(),
+            best_full_level: self.best_full_level.clone(),
             trips: self.trips.clone(),
             end: self.end.clone(),
             law: self.law_record.clone(),
@@ -1972,6 +1976,16 @@ impl MimoTwrEngine {
                     self.next_rung();
                 }
             } else if (full && p >= lad.max_plays_per_rung) || step == RungStep::Spent {
+                if full {
+                    // Not passed: the best full-level play's drive is kept.
+                    if let Some((_, best_play, best)) = self.rung_best.clone() {
+                        self.best_full_level = Some(RungDrive {
+                            rung_db,
+                            play_index: best_play,
+                            drive: best,
+                        });
+                    }
+                }
                 let t = Trip {
                     kind: TripKind::NotConverged,
                     channel: None,

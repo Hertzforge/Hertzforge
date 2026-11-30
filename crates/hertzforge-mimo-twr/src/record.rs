@@ -124,6 +124,11 @@ pub struct RunRecord {
     pub rung_drives: Vec<RungDrive>,
     /// The last drive played, at full level.
     pub last_drive: Option<Vec<f64>>,
+    /// A run that ends at full level without a pass: its best play there
+    /// (the worst control's error least) and that play's drive, at full
+    /// level, kept for a later run.
+    #[serde(default)]
+    pub best_full_level: Option<RungDrive>,
     pub trips: Vec<Trip>,
     pub end: Option<RunEnd>,
     pub law: Option<LawRecord>,
