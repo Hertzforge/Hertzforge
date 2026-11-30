@@ -115,7 +115,8 @@ const MATRIX_PEAK = { ...PEAK, max: 120, default: 120 } as const;
 const VALUES: MimoTwrLawEntry['diagnostics'] = [
 	{ key: 'corrected_lines', label: 'Lines corrected', unit: '', help: 'Record lines the law changed on this call.', layout: null },
 	{ key: 'clamped_lines', label: 'Lines clamped', unit: '', help: 'Record lines whose growth hit the line growth limit on this call.', layout: null },
-	{ key: 'peak_scale', label: 'Peak scale', unit: '', help: "The smallest factor a drive's step was scaled by to meet the peak growth limit, 1 where none was.", layout: null }
+	{ key: 'peak_scale', label: 'Peak scale', unit: '', help: "The smallest factor a drive's step was scaled by to meet the peak growth limit, 1 where none was.", layout: null },
+	{ key: 'dropped_lines', label: 'Lines dropped', unit: '', help: "Record lines in the band the law left uncorrected on this call because the identification's matrix there gives no inverse; the drive in force is kept there.", layout: null }
 ];
 const ALL_SHAPES: MimoShape[] = ['square', 'more_controls_than_drives', 'fewer_controls_than_drives'];
 
@@ -605,7 +606,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 				trip = { kind: 'limit_peak', channel: r.limits[0], value: round(bound * 1.08, 3), bound, at_frame: Math.round(frames * 0.57) };
 			}
 		}
-		const values = { corrected_lines: Math.round(frames / 4 - 40 * k), clamped_lines: Math.max(0, 30 - 12 * k), peak_scale: k === 0 ? 0.82 : 1 };
+		const values = { corrected_lines: Math.round(frames / 4 - 40 * k), clamped_lines: Math.max(0, 30 - 12 * k), peak_scale: k === 0 ? 0.82 : 1, dropped_lines: 0 };
 		const row: MimoTwrPlayRow = {
 			index: r.rows.length,
 			kind,

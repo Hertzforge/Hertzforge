@@ -29,13 +29,18 @@
 //!   square of the reference less the reachable reference on the untrusted
 //!   lines; that last equals the untrusted share where no control is trusted
 //!   and is at most twice it anywhere.
+//! - **Dropped lines:** a record line of the band whose weighted matrix
+//!   gives no inverse (not finite, zero, or no decomposition after all three
+//!   tries; the law leaves its drive uncorrected there) is taken as untrusted
+//!   for every control: no reach is claimed there, and its reference content
+//!   counts in the untrusted share, so the hold sees it. They are counted.
 //! - **The first drive's peak** (absolute) **and rms** (about the mean) per
 //!   drive, at full level.
 //! - **The condition number by line:** the unweighted model's largest over
 //!   smallest singular value on every grid line (infinite where the smallest
-//!   is zero).
+//!   is zero, or where the line gives no decomposition).
 
-use crate::inverse::{line_inverse, mat_vec, singular_values, Regularization};
+use crate::inverse::{mat_vec, try_line_inverse, try_singular_values, Regularization};
 use crate::law::{record_len, Context, Prepared, RecordLaw};
 use crate::matrix::{MatrixLaw, MatrixParams};
 use crate::model::Model;
@@ -76,6 +81,9 @@ pub struct Prediction {
     pub drive_rms: Vec<f64>,
     /// Per grid line, the model's condition number.
     pub condition: Vec<f64>,
+    /// The record lines of the band where some control is trusted but the
+    /// line's matrix gives no inverse: taken as untrusted for every control.
+    pub dropped_lines: usize,
 }
 
 /// The prediction for a reference (`controls x record_len`, full level).
@@ -106,20 +114,29 @@ pub fn predict(
     // the band, the mean's line left out (Parseval's sum, as `nr` times the
     // record's sum of squares).
     let mut share = vec![0.0f64; n];
+    let mut dropped_lines = 0usize;
     for k in 0..lines {
         let f = k as f64 * p.fs_hz / nr as f64;
         if !p.in_band(f) {
             continue;
         }
-        let any = p.line_weights(f, &mut w);
+        let mut any = p.line_weights(f, &mut w);
         if any {
             p.grid.response_at(f, &mut h);
             for c in 0..n {
                 rv[c] = r[c * lines + k];
             }
-            let inv = line_inverse(&h, n, m, &w, exact, 0.0)?;
-            mat_vec(&inv.z, m, n, &rv, &mut dv);
-            mat_vec(&h, n, m, &dv, &mut yv);
+            match try_line_inverse(&h, n, m, &w, exact, 0.0)? {
+                Ok(inv) => {
+                    mat_vec(&inv.z, m, n, &rv, &mut dv);
+                    mat_vec(&h, n, m, &dv, &mut yv);
+                }
+                Err(_) => {
+                    // No inverse: untrusted for every control.
+                    dropped_lines += 1;
+                    any = false;
+                }
+            }
         }
         let twice = if k == 0 || 2 * k == nr { 1.0 } else { 2.0 };
         for c in 0..n {
@@ -193,7 +210,7 @@ pub fn predict(
     let mut condition = Vec::with_capacity(p.grid.lines());
     for k in 0..p.grid.lines() {
         p.grid.response_on_grid(k, &mut h);
-        let s = singular_values(&h, n, m, &ones)?;
+        let s = try_singular_values(&h, n, m, &ones)?.unwrap_or_default();
         let smax = s.first().copied().unwrap_or(0.0);
         let smin = s.last().copied().unwrap_or(0.0);
         condition.push(if smin > 0.0 {
@@ -212,5 +229,6 @@ pub fn predict(
         drive_peak,
         drive_rms,
         condition,
+        dropped_lines,
     })
 }

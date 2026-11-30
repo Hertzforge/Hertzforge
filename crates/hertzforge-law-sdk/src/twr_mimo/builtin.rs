@@ -17,7 +17,7 @@
 use super::{
     math, Context, GrowthLimits, Inputs, ManifestBuilder, MimoTwrManifest, Model, Outputs,
     PlayKind, RecordLaw, Refusal, Regularization, Setup, Shape, Step, ALL_SHAPES, CLAMPED_LINES,
-    CORRECTED_LINES, MAX_RECORD_LEN, PEAK_SCALE,
+    CORRECTED_LINES, DROPPED_LINES, MAX_RECORD_LEN, PEAK_SCALE,
 };
 use crate::Params;
 use math::gradient::{GradientLaw, GradientParams};
@@ -204,7 +204,14 @@ const PEAK: ValueDecl = ValueDecl {
     help: "The smallest factor a drive's step was scaled by to meet the peak growth limit, 1 \
            where none was.",
 };
-const VALUES: [ValueDecl; 3] = [CORRECTED, CLAMPED, PEAK];
+const DROPPED: ValueDecl = ValueDecl {
+    key: DROPPED_LINES,
+    label: "Lines dropped",
+    unit: "",
+    help: "Record lines in the band the law left uncorrected on this call because the \
+           identification's matrix there gives no inverse; the drive in force is kept there.",
+};
+const VALUES: [ValueDecl; 4] = [CORRECTED, CLAMPED, PEAK, DROPPED];
 
 /// The condition limit a truncated inverse takes by default. The law math
 /// states no default for it.
@@ -570,7 +577,7 @@ impl BuiltinFile {
     pub fn seed(&mut self, inputs: &Inputs) -> Result<Outputs, String> {
         self.law
             .seed(&inputs.reference)
-            .map(Outputs::from_step)
+            .map(Outputs::from_step_with_dropped)
             .map_err(|r| format!("{}: {r}", r.name()))
     }
 
@@ -581,7 +588,7 @@ impl BuiltinFile {
         }
         self.law
             .iterate(&inputs.reference, &inputs.response, &inputs.drive_in_force)
-            .map(Outputs::from_step)
+            .map(Outputs::from_step_with_dropped)
             .map_err(|r| format!("{}: {r}", r.name()))
     }
 }
@@ -632,6 +639,48 @@ mod tests {
             }
             c => panic!("{c:?}"),
         }
+    }
+
+    /// Each built-in declares `dropped_lines`, the record lines in the band
+    /// with a trusted control that it left uncorrected because their matrix
+    /// gives no inverse, and reports it on every call, so the operator sees
+    /// it in the play's law values and the run record.
+    #[test]
+    fn mimo_twr_each_built_in_declares_and_reports_its_dropped_lines() {
+        for d in &ALL {
+            let m = d.manifest();
+            let v = m.law.diagnostics.iter().find(|v| v.key == "dropped_lines");
+            assert_eq!(
+                v.map(|v| v.label.as_str()),
+                Some("Lines dropped"),
+                "{}",
+                d.id
+            );
+        }
+        let step = Step {
+            drive: vec![0.0; 4],
+            corrected_lines: 31,
+            clamped_lines: 0,
+            dropped_lines: 5,
+            peak_scale: vec![1.0],
+        };
+        let out = Outputs::from_step_with_dropped(step.clone());
+        assert!(out.values.contains(&("dropped_lines".to_string(), 5.0)));
+        let none = Outputs::from_step_with_dropped(Step {
+            dropped_lines: 0,
+            ..step.clone()
+        });
+        assert!(none.values.contains(&("dropped_lines".to_string(), 0.0)));
+        // The three-count form is unchanged, for a law that declares only
+        // those three.
+        let old = Outputs::from_step(step);
+        assert_eq!(
+            old.values
+                .iter()
+                .map(|(k, _)| k.as_str())
+                .collect::<Vec<_>>(),
+            ["corrected_lines", "clamped_lines", "peak_scale"]
+        );
     }
 
     /// The owner's ruling of 2026-11-30: `matrix`'s growth limits default to

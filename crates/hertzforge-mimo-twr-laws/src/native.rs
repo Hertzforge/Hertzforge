@@ -185,7 +185,7 @@ impl MimoTwrLaw for NativeLaw {
             .law
             .seed(inputs.reference)
             .map_err(|r| LawFault::Failed(format!("{}: {r}", r.name())))?;
-        self.answer(sdk::Outputs::from_step(step), out)
+        self.answer(sdk::Outputs::from_step_with_dropped(step), out)
     }
 
     fn iterate(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
@@ -196,6 +196,6 @@ impl MimoTwrLaw for NativeLaw {
             .law
             .iterate(inputs.reference, inputs.response, inputs.drive_in_force)
             .map_err(|r| LawFault::Failed(format!("{}: {r}", r.name())))?;
-        self.answer(sdk::Outputs::from_step(step), out)
+        self.answer(sdk::Outputs::from_step_with_dropped(step), out)
     }
 }

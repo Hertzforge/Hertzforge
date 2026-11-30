@@ -1521,11 +1521,16 @@ All three share these parameters:
 
 Each reports `corrected_lines` (the record lines it changed on this call), `clamped_lines` (the
 lines whose growth hit the line limit) and `peak_scale` (the smallest factor a drive's step was
-scaled by to meet the peak limit, 1 where none was). Under a segmented call each count is the
+scaled by to meet the peak limit, 1 where none was) and `dropped_lines` (the lines left
+uncorrected because their model gives no inverse). Under a segmented call each count is the
 segment's. `matrix` and `gradient` leave a line whose model gives no inverse there (a value that
 is not finite, a model of zero on the line, or a decomposition that does not converge) as they
-leave a line with no trusted control: the drive in force is kept on it, and it is not among the
-lines corrected. The call goes on over the other lines.
+leave a line with no trusted control: the drive in force is kept on it, it is not among the
+lines corrected, and it is counted in `dropped_lines`. The call goes on over the other lines.
+The prediction takes such a line as untrusted for every control: it claims no reach there, and
+the reference's content on it counts in the untrusted share the hold judges. A law file built
+on the SDK reports the four counts with `Outputs::from_step_with_dropped`, and must declare
+`dropped_lines`; `Outputs::from_step` still reports only the first three.
 
 **`matrix`** (the default; every shape). After each play it adds to the drive the gain times the
 regularized inverse of the model applied to the error, line by line: the inverse on a square

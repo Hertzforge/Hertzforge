@@ -519,6 +519,10 @@
             {
               "key": "peak_scale",
               "value": 1.0
+            },
+            {
+              "key": "dropped_lines",
+              "value": 0.0
             }
           ],
           "model_report": null,
@@ -634,6 +638,10 @@
             {
               "key": "peak_scale",
               "value": 1.0
+            },
+            {
+              "key": "dropped_lines",
+              "value": 0.0
             }
           ],
           "model_report": null,
@@ -749,6 +757,10 @@
             {
               "key": "peak_scale",
               "value": 1.0
+            },
+            {
+              "key": "dropped_lines",
+              "value": 0.0
             }
           ],
           "model_report": null,
@@ -807,7 +819,8 @@
         "values": [
           "corrected_lines",
           "clamped_lines",
-          "peak_scale"
+          "peak_scale",
+          "dropped_lines"
         ]
       },
       "check": null

@@ -359,15 +359,25 @@ impl Outputs {
         self
     }
 
-    /// A law math step's answer, with the counts the built-in laws report:
-    /// `corrected_lines`, `clamped_lines` and `peak_scale` (the smallest
-    /// factor any drive's step was scaled by to meet the peak clamp).
+    /// A law math step's answer, with three counts: `corrected_lines`,
+    /// `clamped_lines` and `peak_scale` (the smallest factor any drive's
+    /// step was scaled by to meet the peak clamp). A law whose manifest
+    /// declares those three (as the template's did before `dropped_lines`)
+    /// keeps working unchanged.
     pub fn from_step(step: Step) -> Self {
         let peak_scale = step.peak_scale.iter().copied().fold(1.0f64, f64::min);
         Outputs::drive(step.drive)
             .with_value(CORRECTED_LINES, step.corrected_lines as f64)
             .with_value(CLAMPED_LINES, step.clamped_lines as f64)
             .with_value(PEAK_SCALE, peak_scale)
+    }
+
+    /// [`Outputs::from_step`] with `dropped_lines` too: the four counts the
+    /// built-in laws report. The manifest must declare all four (a value it
+    /// does not declare is a law fault).
+    pub fn from_step_with_dropped(step: Step) -> Self {
+        let dropped = step.dropped_lines as f64;
+        Outputs::from_step(step).with_value(DROPPED_LINES, dropped)
     }
 }
 
@@ -378,6 +388,11 @@ pub const CLAMPED_LINES: &str = "clamped_lines";
 /// The key of the smallest factor a drive's step was scaled by for the peak
 /// clamp.
 pub const PEAK_SCALE: &str = "peak_scale";
+/// The key of the count of record lines in the band, with a trusted control,
+/// a law left uncorrected because their matrix gives no inverse (an entry
+/// not finite, the weighted matrix zero, or the decomposition not
+/// converging).
+pub const DROPPED_LINES: &str = "dropped_lines";
 
 // ---------------------------------------------------------------------------
 // The interface's flat records to plain values and back

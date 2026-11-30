@@ -10,6 +10,7 @@ use hertzforge_mimo_twr_law_math::gradient::{GradientLaw, GradientParams};
 use hertzforge_mimo_twr_law_math::inverse::singular_values;
 use hertzforge_mimo_twr_law_math::matrix::{MatrixLaw, MatrixParams};
 use hertzforge_mimo_twr_law_math::model::{Model, ModelGrid};
+use hertzforge_mimo_twr_law_math::predict::predict;
 use hertzforge_mimo_twr_law_math::spectrum::channels_rfft;
 use hertzforge_mimo_twr_law_math::{Context, RecordLaw, C64};
 use hertzforge_sdm::linalg::svd;
@@ -272,4 +273,56 @@ fn mimo_twr_svd_a_line_with_no_inverse_is_held_and_counted_not_a_failed_call() {
         // The lines either side of the hole are corrected.
         assert!((after[9] - before[9]).norm() > 1e-6, "{id}");
     }
+}
+
+/// The prediction on the holed model: the five record lines the law drops
+/// (three zero, two around the overflow) do not fail it. They are counted,
+/// claim no reach, and their reference content is the untrusted share: with
+/// every control trusted elsewhere, the share is exactly the reference's
+/// content on those lines. The grid lines the decomposition cannot take have
+/// an infinite condition number.
+#[test]
+fn mimo_twr_prediction_counts_a_dropped_line_as_untrusted() {
+    let model = holed_model();
+    let (n, len, fs) = (4, 128, 128.0);
+    let ctx = Context {
+        fs_hz: fs,
+        band_hz: (5.0, 40.0),
+        weights: vec![1.0; n],
+    };
+    let reference = record(n, len, 1.0, 1);
+    let p = predict(&model, &ctx, MatrixParams::default(), &reference)
+        .unwrap_or_else(|r| panic!("predict: {r}"));
+    assert_eq!(p.dropped_lines, 5);
+    let lines = len / 2 + 1;
+    let r = channels_rfft(&reference, n, len).unwrap();
+    let held = [10usize, 11, 12, 19, 20];
+    for c in 0..n {
+        let rc = &reference[c * len..(c + 1) * len];
+        let mean = rc.iter().sum::<f64>() / len as f64;
+        let base = (rc.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / len as f64).sqrt();
+        let energy: f64 = held
+            .iter()
+            .map(|&k| 2.0 * r[c * lines + k].norm_sqr())
+            .sum();
+        let want = 100.0 * (energy / (len * len) as f64).sqrt() / base;
+        assert!(want > 1.0, "control {c}: {want}");
+        assert!(
+            (p.not_judged_pct[c] - want).abs() <= 1e-9 * want,
+            "control {c}: {} against {want}",
+            p.not_judged_pct[c]
+        );
+        let y = channels_rfft(&p.reachable, n, len).unwrap();
+        for &k in &held {
+            assert!(y[c * lines + k].norm() < 1e-9, "control {c} line {k}");
+        }
+    }
+    for k in [10usize, 11, 12, 20] {
+        assert!(
+            p.condition[k].is_infinite(),
+            "grid line {k}: {}",
+            p.condition[k]
+        );
+    }
+    assert!(p.condition[9].is_finite());
 }

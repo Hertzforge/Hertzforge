@@ -1331,13 +1331,33 @@ impl MimoTwrEngine {
                 let out = u.hypot(nj);
                 let gate = self.gates[c];
                 let over = out > gate && !ps.judge_reachable;
-                let seen = (untrusted > 0).then(|| {
+                // Why part of the band is not judged: lines the identification
+                // does not trust for this control, and record lines whose
+                // matrix gives no inverse (taken as untrusted for all).
+                let why: Vec<String> = [
+                    (untrusted > 0).then(|| {
+                        format!(
+                            "{untrusted} of the band's {} lines are not trusted for this control",
+                            hi + 1 - lo
+                        )
+                    }),
+                    (p.dropped_lines > 0).then(|| {
+                        format!(
+                            "{} record lines of the band give the model no inverse and are \
+                             taken as untrusted",
+                            p.dropped_lines
+                        )
+                    }),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let seen = (!why.is_empty()).then(|| {
                     format!(
-                        "{untrusted} of the band's {} lines are not trusted for this control: \
-                         {nj:.1} % of its reference is there, which the identification \
+                        "{}: {nj:.1} % of its reference is there, which the identification \
                          cannot see; {u:.1} % is unreachable on the trusted lines, \
                          {total:.1} % in all",
-                        hi + 1 - lo
+                        why.join(", and ")
                     )
                 });
                 let hold = over.then(|| {

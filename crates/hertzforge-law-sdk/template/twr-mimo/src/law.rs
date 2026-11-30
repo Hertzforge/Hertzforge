@@ -181,6 +181,13 @@ impl TwrMimoLaw for Paired {
                 "The smallest factor a drive's step was scaled by to meet the peak growth \
                  limit, 1 where none was.",
             )
+            .value(
+                DROPPED_LINES,
+                "Lines dropped",
+                "",
+                "Record lines in the band the law left uncorrected on this call because the \
+                 identification's matrix there gives no inverse; the drive in force is kept there.",
+            )
             .build()
     }
 
@@ -234,7 +241,7 @@ impl TwrMimoLaw for Paired {
                 Ok(self.line(h, w, r, 1.0, d))
             })
             .map_err(|r| r.to_string())?;
-        Ok(Outputs::from_step(step))
+        Ok(Outputs::from_step_with_dropped(step))
     }
 
     fn iterate(&mut self, inputs: &Inputs) -> Result<Outputs, String> {
@@ -250,6 +257,6 @@ impl TwrMimoLaw for Paired {
                 |_, h, w, e, d| Ok(self.line(h, w, e, g, d)),
             )
             .map_err(|r| r.to_string())?;
-        Ok(Outputs::from_step(step))
+        Ok(Outputs::from_step_with_dropped(step))
     }
 }
