@@ -351,7 +351,8 @@ impl Setup {
                 return Err(err(
                     SetupRule::SegmentingInvalid,
                     format!(
-                        "{} segments of {} frames sharing {} do not cover a record of {n}",
+                        "{} segments of {} frames sharing {} do not cover a record of {n}; \
+                         neighbours share half a segment",
                         s.count, s.segment_len, s.overlap
                     ),
                 ));

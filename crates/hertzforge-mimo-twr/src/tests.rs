@@ -838,3 +838,35 @@ fn mimo_twr_the_split_is_unchanged_on_every_accepted_size() {
     }
     assert!(split > 0);
 }
+
+/// A setup's split shares half a segment with each neighbour, the only
+/// overlap the law math plays: segments that tile the record with any other
+/// overlap are refused as `segmenting_invalid`, naming the overlap.
+#[test]
+fn mimo_twr_a_split_other_than_half_overlapped_is_refused() {
+    for (segment_len, overlap, count) in [(256, 0, 4), (512, 384, 5), (256, 64, 5)] {
+        let split = Segmenting {
+            segment_len,
+            overlap,
+            count,
+        };
+        assert_eq!(
+            split.start(count - 1) + segment_len,
+            N,
+            "it tiles the record"
+        );
+        assert!(!split.covers(N), "{split:?}");
+        let mut s = setup();
+        s.segmenting = Some(split);
+        assert_eq!(refused(&s), "segmenting_invalid", "{split:?}");
+        let e = s.validate().unwrap_err();
+        assert!(e.message.contains("half"), "{}", e.message);
+    }
+    let mut s = setup();
+    s.segmenting = Some(Segmenting {
+        segment_len: 512,
+        overlap: 256,
+        count: 3,
+    });
+    assert!(s.validate().is_ok());
+}

@@ -111,7 +111,8 @@ impl Segmenting {
 
     /// Whether the segments cover a record of `record_len` frames exactly:
     /// one segment of the whole record without overlap, or two or more
-    /// segments, the last ending at the record's end.
+    /// segments each sharing half its length with each neighbour (the only
+    /// overlap the law math plays), the last ending at the record's end.
     pub fn covers(&self, record_len: usize) -> bool {
         if self.count == 1 {
             return self.segment_len == record_len && self.overlap == 0;
@@ -119,7 +120,7 @@ impl Segmenting {
         self.count >= 2
             && self.segment_len.is_power_of_two()
             && self.segment_len < record_len
-            && self.overlap < self.segment_len
+            && self.overlap == self.segment_len / 2
             && self.start(self.count - 1) + self.segment_len == record_len
     }
 
