@@ -24,7 +24,7 @@
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
-	import { heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
+	import { heldIn, heldWithin, letGo, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
@@ -1152,8 +1152,14 @@
 			spanInHand = null;
 			delete el.dataset.count;
 			if (!plot || (left === a && right === b)) return drawRegions(shownRegions);
-			// what was dragged to stays drawn until the answer's regions take its place
+			// what was dragged to stays drawn until the answer's regions take its place, and a zoom
+			// meanwhile places it at the edges it was let go at
 			const at = now();
+			const kept = letGo(drawnRegions, regionEls.indexOf(el), region, at);
+			drawnRegions = kept.regions;
+			regionEls[kept.at] = el;
+			if (heldRegion === el) heldRegion = null;
+			placeRegions();
 			onspan?.(k, at.x0, at.x1);
 		};
 		window.addEventListener('pointermove', move);
