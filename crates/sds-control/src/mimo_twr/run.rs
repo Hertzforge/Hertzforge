@@ -1530,14 +1530,6 @@ impl Actor {
         // hold's answers.
         if let Some(e) = self.engine.as_ref() {
             let env = envelope_of(e).map(Arc::new);
-            if env.is_none() && e.prediction().is_some() {
-                self.shared.add_log_data(
-                    "record",
-                    "the envelope could not be drawn: the reachable reference was not made as \
-                     the engine made it",
-                    Some(json!({"envelope": null})),
-                );
-            }
             let gates: Option<Vec<f64>> = e
                 .prediction()
                 .map(|p| p.controls.iter().map(|c| c.gate_pct).collect());
@@ -1760,106 +1752,25 @@ pub fn monitor_refs(monitors: &[String], engine: &MimoTwrEngine) -> Vec<Vec<f64>
         .collect()
 }
 
-fn peak_about_mean(x: &[f64]) -> f64 {
-    let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
-    x.iter().fold(0.0f64, |a, v| a.max((v - m).abs()))
-}
-
-/// The prediction's reachable reference, `controls * record_len` at full
-/// level, made as the engine makes it (the law-math prediction with the
-/// published linear law's defaults on the identification's model), and
-/// returned only when its unreachable parts agree with the engine's
-/// prediction to 1e-6 percent: the engine keeps its own copy private, and a
-/// figure drawn from a different one would show bands it does not watch.
-pub fn reachable_reference(engine: &MimoTwrEngine) -> Option<Vec<f64>> {
-    use hertzforge_mimo_twr_law_math as lm;
-    let er = engine.record();
-    let id = er.identification.as_ref()?;
-    let p = engine.prediction()?;
-    let m = &id.model;
-    let nc = p.controls.len();
-    let nd = p.drives.len();
-    let model = lm::Model {
-        df_hz: m.grid_df_hz,
-        lines: m.lines(),
-        controls: nc,
-        drives: nd,
-        response: m.response.data().to_vec(),
-        trusted: m.trusted.clone(),
-    };
-    let ctx = lm::Context {
-        fs_hz: er.config.fs_hz,
-        band_hz: (er.band_hz[0], er.band_hz[1]),
-        weights: er
-            .config
-            .channels
-            .iter()
-            .filter(|u| u.role == hertzforge_mimo_twr::ChannelRole::Control)
-            .map(|u| u.weight.unwrap_or(1.0))
-            .collect(),
-    };
-    let params = lm::matrix::MatrixParams {
-        gain: 0.25,
-        regularization: lm::inverse::Regularization::Tikhonov { floor: 0.01 },
-        ..lm::matrix::MatrixParams::default()
-    };
-    let q = lm::predict::predict(&model, &ctx, params, engine.reference_full()).ok()?;
-    let agrees = q.unreachable_pct.len() == nc
-        && q.unreachable_pct
-            .iter()
-            .zip(&p.controls)
-            .all(|(a, c)| (a - c.unreachable_pct).abs() <= 1e-6);
-    agrees.then_some(q.reachable)
-}
-
-/// The envelope each control is watched by, as the engine builds its watch:
-/// about the control's reference, or its reachable reference when it is
-/// judged against that; the bands a fraction of the target's peak about its
-/// mean, at most [`hertzforge_mimo_twr::limits::REACHABLE_BAND_FACTOR`] times
-/// the reference's; a widened control's bands grown at each frame by the
-/// absolute value of its unreachable part about that part's mean. `None`
-/// when a control's basis needs the reachable reference and it could not be
-/// made to agree with the engine's.
+/// The envelope each control is watched by, at full level, taken from the
+/// engine (the one its watch is given, so the figure never shows a band the
+/// watch does not use): about the control's reference, or its reachable
+/// reference when it is judged against that; the bands a fraction of the
+/// engine's peak; a widened control's bands grown at each frame by the
+/// engine's widening. `None` before the prediction.
 pub fn envelope_of(engine: &MimoTwrEngine) -> Option<super::subscribe::EnvelopeFigures> {
-    use hertzforge_mimo_twr::HoldChoice;
-    let p = engine.prediction()?;
-    let er = engine.record();
-    let n = er.record_len;
-    let own = engine.reference_full();
-    let nc = p.controls.len();
-    if own.len() != nc * n {
-        return None;
-    }
-    let needs = p.controls.iter().any(|c| c.choice.is_some());
-    let reach = if needs {
-        Some(reachable_reference(engine)?)
-    } else {
-        None
-    };
+    let controls = engine.envelope()?;
+    let t = &engine.record().config.tolerances;
     let mut e = super::subscribe::EnvelopeFigures {
-        alarm_frac: er.config.tolerances.envelope_alarm_frac,
-        abort_frac: er.config.tolerances.envelope_abort_frac,
+        alarm_frac: t.envelope_alarm_frac,
+        abort_frac: t.envelope_abort_frac,
         ..Default::default()
     };
-    for (c, cp) in p.controls.iter().enumerate() {
-        let r = &own[c * n..(c + 1) * n];
-        let rr = reach.as_ref().map(|x| &x[c * n..(c + 1) * n]);
-        let (target, basis, grow) = match (cp.choice, rr) {
-            (Some(HoldChoice::JudgeReachable), Some(rr)) => (rr, "reachable", Vec::new()),
-            (Some(HoldChoice::WidenTolerance { .. }), Some(rr)) => {
-                let u: Vec<f64> = r.iter().zip(rr).map(|(a, b)| a - b).collect();
-                let m = u.iter().sum::<f64>() / n.max(1) as f64;
-                (r, "widened", u.iter().map(|v| (v - m).abs()).collect())
-            }
-            _ => (r, "reference", Vec::new()),
-        };
-        e.target_full.extend_from_slice(target);
-        e.peak_full.push(
-            peak_about_mean(target)
-                .min(hertzforge_mimo_twr::limits::REACHABLE_BAND_FACTOR * peak_about_mean(r)),
-        );
-        e.widening_full.push(grow);
-        e.basis.push(basis);
+    for c in controls {
+        e.target_full.extend_from_slice(&c.target);
+        e.peak_full.push(c.peak);
+        e.widening_full.push(c.widening);
+        e.basis.push(c.basis.as_str());
     }
     Some(e)
 }

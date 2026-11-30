@@ -57,6 +57,45 @@ pub type WholeCall = fn(
     &PlayInputs<'_>,
 ) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)>;
 
+/// What a control's envelope is centred on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvelopeBasis {
+    /// The control's reference.
+    Reference,
+    /// Its reachable reference (the hold was answered "judge against the
+    /// reachable reference").
+    Reachable,
+    /// Its reference, with both bands grown by its unreachable part (the
+    /// hold was answered "widen").
+    Widened,
+}
+
+impl EnvelopeBasis {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EnvelopeBasis::Reference => "reference",
+            EnvelopeBasis::Reachable => "reachable",
+            EnvelopeBasis::Widened => "widened",
+        }
+    }
+}
+
+/// One control's envelope at full level, as the watch is given it
+/// ([`MimoTwrEngine::envelope`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ControlEnvelope {
+    pub channel: String,
+    pub basis: EnvelopeBasis,
+    /// What the response is held about, `record_len` frames.
+    pub target: Vec<f64>,
+    /// The peak the bands are fractions of: the target's peak about its
+    /// mean, at most [`crate::limits::REACHABLE_BAND_FACTOR`] times the
+    /// reference's.
+    pub peak: f64,
+    /// How far both bands grow at each frame; empty when they do not.
+    pub widening: Vec<f64>,
+}
+
 /// The flags a caller raises from another thread.
 #[derive(Debug, Clone)]
 pub struct RunHandles {
@@ -807,6 +846,51 @@ impl MimoTwrEngine {
         })
     }
 
+    /// Control `c`'s envelope at full level, as the watch is given it.
+    fn control_envelope(&self, c: usize) -> ControlEnvelope {
+        let n = self.rec.record_len;
+        // What the control is judged against: its reference, or its
+        // reachable reference when the hold was answered so.
+        let own = &self.ref_full[c * n..(c + 1) * n];
+        let (target, mut basis) = match (&self.reachable, self.judges_reachable(c)) {
+            (Some(r), true) => (&r[c * n..(c + 1) * n], EnvelopeBasis::Reachable),
+            _ => (own, EnvelopeBasis::Reference),
+        };
+        // A widened control: about its full reference, both bands grown at
+        // each frame by its unreachable part (the reference less the
+        // reachable reference and the share on untrusted lines, so the
+        // untrusted share never widens an envelope).
+        let widening = match (&self.widen_from, self.widened(c)) {
+            (Some(rr), true) => {
+                basis = EnvelopeBasis::Widened;
+                unreachable_widening(own, &rr[c * n..(c + 1) * n])
+            }
+            _ => Vec::new(),
+        };
+        ControlEnvelope {
+            channel: self.controls[c].id.clone(),
+            basis,
+            target: target.to_vec(),
+            peak: envelope_peak(target, own),
+            widening,
+        }
+    }
+
+    /// The envelope each control is watched by during a play, at full level
+    /// (a play at a rung scales the target, the peak and the widening by the
+    /// rung's level), once the prediction is made: the one the watch is
+    /// given, for a display to draw. The bands are the setup's alarm and
+    /// abort fractions of `peak`, each grown at frame `k` by `widening[k]`
+    /// when it is not empty.
+    pub fn envelope(&self) -> Option<Vec<ControlEnvelope>> {
+        self.prediction.as_ref()?;
+        Some(
+            (0..self.controls.len())
+                .map(|c| self.control_envelope(c))
+                .collect(),
+        )
+    }
+
     pub(crate) fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
         let t = &self.config.tolerances;
         let n = self.rec.record_len;
@@ -816,31 +900,15 @@ impl MimoTwrEngine {
                 .iter()
                 .enumerate()
                 .map(|(c, ch)| {
-                    // What the control is judged against: its reference, or
-                    // its reachable reference when the hold was answered so.
-                    let own = &self.ref_full[c * n..(c + 1) * n];
-                    let target = match (&self.reachable, self.judges_reachable(c)) {
-                        (Some(r), true) => &r[c * n..(c + 1) * n],
-                        _ => own,
-                    };
-                    let r: Vec<f64> = target.iter().map(|v| v * s).collect();
-                    let pk = envelope_peak(target, own) * s;
-                    // A widened control: about its full reference, both
-                    // bands grown at each frame by its unreachable part.
-                    let widening = match (&self.widen_from, self.widened(c)) {
-                        (Some(rr), true) => unreachable_widening(own, &rr[c * n..(c + 1) * n])
-                            .into_iter()
-                            .map(|v| v * s)
-                            .collect(),
-                        _ => Vec::new(),
-                    };
+                    let e = self.control_envelope(c);
+                    let pk = e.peak * s;
                     WatchedControl {
                         channel: ch.id.clone(),
                         slot: ch.slot,
-                        reference: r,
+                        reference: e.target.iter().map(|v| v * s).collect(),
                         alarm_band: t.envelope_alarm_frac * pk,
                         abort_band: t.envelope_abort_frac * pk,
-                        widening,
+                        widening: e.widening.iter().map(|v| v * s).collect(),
                     }
                 })
                 .collect(),

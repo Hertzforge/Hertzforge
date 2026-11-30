@@ -362,6 +362,75 @@ fn mimo_twr_a_reference_the_identification_cannot_see_holds_the_run_with_its_sha
     assert!(!e.resolve_hold(&answers).unwrap().held);
 }
 
+/// Rms about the mean.
+fn rms_about_mean(x: &[f64]) -> f64 {
+    let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+    (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len().max(1) as f64).sqrt()
+}
+
+/// A widened control's envelope grows by its unreachable part on the lines
+/// the identification trusts, and not by the share of its reference on lines
+/// it does not trust: on the linear 4x4 at a 5 % gate those are about 1 %
+/// and 6 to 7 %, so a widening that took in the untrusted share would be
+/// several times too wide. The envelope the engine gives a display is the
+/// one its watch is given.
+#[test]
+fn mimo_twr_a_widened_control_s_envelope_grows_by_its_unreachable_part_alone() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    cfg.tolerances.gate_pct = 5.0;
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    let over: Vec<_> = p.controls.iter().filter(|c| c.held).cloned().collect();
+    assert!(!over.is_empty(), "nothing was held");
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: c.out_of_reach_pct() + 0.5,
+            },
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
+    let env = e.envelope().expect("an envelope once predicted");
+    let n = e.record().record_len;
+    let own = e.reference_full().to_vec();
+    for (k, c) in p.controls.iter().enumerate() {
+        let ce = &env[k];
+        assert_eq!(ce.channel, c.channel);
+        if !c.held {
+            assert_eq!(ce.basis, hertzforge_mimo_twr::EnvelopeBasis::Reference);
+            assert!(ce.widening.is_empty(), "{}", c.channel);
+            continue;
+        }
+        assert_eq!(ce.basis, hertzforge_mimo_twr::EnvelopeBasis::Widened);
+        assert_eq!(ce.widening.len(), n);
+        let grow_pct =
+            100.0 * rms_about_mean(&ce.widening) / rms_about_mean(&own[k * n..(k + 1) * n]);
+        eprintln!(
+            "{}: widening {grow_pct:.2} % of the reference's rms; unreachable {:.2} %, \
+             untrusted share {:.2} %",
+            c.channel, c.unreachable_pct, c.not_judged_pct
+        );
+        assert!(c.not_judged_pct > 3.0 * c.unreachable_pct, "{c:?}");
+        // The widening's rms about its mean is the unreachable part's.
+        assert!(
+            grow_pct < 1.5 * c.unreachable_pct + 0.1,
+            "{}: the widening ({grow_pct:.2} %) took in more than the unreachable part \
+             ({:.2} %)",
+            c.channel,
+            c.unreachable_pct
+        );
+    }
+}
+
 #[test]
 fn mimo_twr_a_wide_3x6_run_passes_full_level_under_the_matrix_law() {
     let s = TwrStructure::Wide3x6;
