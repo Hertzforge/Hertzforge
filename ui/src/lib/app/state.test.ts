@@ -565,6 +565,123 @@ describe('the Averaging form, another history picked', () => {
 	});
 });
 
+describe('Defaults on an open form', () => {
+	// three histories picked, Infer Geometry opened, Defaults, Preview: the preview read the
+	// project's first history while the stage still named the three picked
+	const history = { name: 'source', label: 'Time history', type: 'enum', options_from: 'objects:time_history' };
+	const infer = {
+		id: 'project.geometry_from_motion',
+		title: 'Infer Geometry',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		commits: 'keep',
+		params: [
+			history,
+			{ name: 'more', label: 'More', type: 'string', default: '' },
+			{ name: 'low', label: 'From', type: 'number', default: 0 },
+			{ name: 'keep', label: 'Keep', type: 'boolean', default: false }
+		]
+	} as unknown as OperationDescriptor;
+	const filter = {
+		id: 'project.set_filter',
+		title: 'Filter',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		params: [history, { name: 'records', label: 'Records', type: 'string', default: '' }, { name: 'low', label: 'From', type: 'number', default: 1 }]
+	} as unknown as OperationDescriptor;
+	const wavelet = {
+		id: 'project.wavelet',
+		title: 'Wavelet',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		params: [{ ...history, name: 'history' }, { name: 'record', label: 'Record', type: 'integer', default: 1, min: 1 }, { name: 'per_octave', label: 'Per octave', type: 'integer', default: 12 }]
+	} as unknown as OperationDescriptor;
+	const write = {
+		id: 'project.export_object',
+		title: 'Export',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: [],
+		params: [
+			{ name: 'object', label: 'Object', type: 'enum', options_from: 'objects:time_history' },
+			{ name: 'format', label: 'Format', type: 'enum', default: 'unv', options: ['unv', 'csv', 'mat'].map((value) => ({ value, label: value })) },
+			{ name: 'path', label: 'File', type: 'string', default: 'out' }
+		]
+	} as unknown as OperationDescriptor;
+	const histories = { ...summary, objects: ['Run', 'Table X', 'Table Y', 'Table Z'].map((name) => ({ name, kind: 'time_history', records: 3, groups: [], verbs: [] })) } as unknown as ProjectSummary;
+
+	function picked() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const runs: Sent[] = [];
+		const request = vi.fn(async (method: string, params: Sent) => {
+			if (method === 'op.run') {
+				runs.push(params);
+				return { views: [{ view: 'reading', title: 'r', rows: [] }] };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [] }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		app.catalog = { operations: [infer, filter, wavelet, write] } as never;
+		app.project.summary = histories;
+		return { a: app.analyze, runs };
+	}
+	const opened = (op: OperationDescriptor, more: Partial<ActionRow>) => ({ id: op.id, verb: op.title, kind: 'run', ready: true, ...more }) as unknown as ActionRow;
+
+	it('leaves the form on the several objects picked, and Preview reads them', async () => {
+		const { a, runs } = picked();
+		await a.perform(opened(infer, { fill: { source: 'Table X', more: 'Table Y\nTable Z' }, omit: ['source', 'more'] }), column);
+		a.values = { ...a.values, [infer.id]: { ...a.currentValues, low: 40 } };
+		a.resetParams();
+		expect(a.currentValues).toEqual({ source: 'Table X', more: 'Table Y\nTable Z', low: 0, keep: false });
+		await a.run(true);
+		expect(runs.at(-1)?.params).toMatchObject({ source: 'Table X', more: 'Table Y\nTable Z', low: 0 });
+	});
+
+	it('leaves the form on one object that is not the first of its kind, and on the records picked under it', async () => {
+		const { a } = picked();
+		// the row fills the edge too, which the form asks: that field goes back to the operation's default
+		await a.perform(opened(filter, { fill: { source: 'Table Y', records: '2-3', low: '10' }, omit: ['records'] }), column);
+		expect(a.currentValues).toEqual({ source: 'Table Y', records: '2-3', low: 10 });
+		a.resetParams();
+		expect(a.currentValues).toEqual({ source: 'Table Y', records: '2-3', low: 1 });
+	});
+
+	it('holds a record its row offers by name, where the default is not one picked', async () => {
+		const { a } = picked();
+		const labels = { record: { '2': '2Z+', '3': '3Z+' } };
+		await a.perform(opened(wavelet, { fill: { history: 'Table Z', record: '3' }, labels }), column);
+		a.values = { ...a.values, [wavelet.id]: { ...a.currentValues, per_octave: 24 } };
+		a.resetParams();
+		expect(a.currentValues).toEqual({ history: 'Table Z', record: 3, per_octave: 12 });
+		// with nothing filled for it, the first record offered
+		await a.perform(opened(wavelet, { fill: { history: 'Table Z' }, labels }), column);
+		a.resetParams();
+		expect(a.currentValues.record).toBe(2);
+	});
+
+	it('holds a format the object can be written in', async () => {
+		const { a } = picked();
+		const formats = [{ value: 'csv', label: 'CSV', suffix: '.csv' }];
+		await a.perform(opened(write, { fill: { object: 'Table Y' }, formats }), column);
+		expect(a.formOpen).toBe(true);
+		a.resetParams();
+		expect(a.currentValues).toEqual({ object: 'Table Y', format: 'csv', path: 'out' });
+	});
+
+	it('resets every field of a form no row opened', () => {
+		const { a } = picked();
+		a.selectOp(filter.id);
+		a.values = { ...a.values, [filter.id]: { source: 'Table Y', records: '2', low: 10 } };
+		a.resetParams();
+		expect(a.currentValues).toEqual({ source: 'Run', records: '', low: 1 });
+	});
+});
+
 describe('a reading drawn as its form opens', () => {
 	// Brandon, 2026-11-22: Wavelet drawn at once and again after each change, with no Apply, and a
 	// choice of record when the history is picked whole or several of its records are
