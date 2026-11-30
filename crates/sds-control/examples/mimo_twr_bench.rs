@@ -86,35 +86,64 @@ const SIM_STOP_BOUND: [usize; 4] = [7, 128, 0, 917];
 /// An input under this, in its unit, reads as zero on the jumpers.
 const ZERO_UNITS: f64 = 0.005;
 
+/// A connection to the control service. The service closes a connection that sends nothing for
+/// three heartbeats (15 s), so no connection is left idle while another works: every wait polls.
+/// Nothing here panics: a request with no answer marks the connection lost, and a refused
+/// request the row needed is kept as the row's fault, so the row fails with the reason.
 struct Client {
     ws: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
     next: i64,
+    /// Why the connection is gone, once a request had no answer.
+    lost: Option<String>,
+    /// The first refusal of a request the row needed, since the row began.
+    fault: Option<String>,
+    /// The lease of the last claim, so a lost controller can take its seat back.
+    lease: Option<String>,
+    /// The session's timeout as the service states it at a claim, s.
+    timeout_s: f64,
 }
 
 impl Client {
-    async fn connect(url: &str) -> Client {
+    async fn connect(url: &str) -> Result<Client, String> {
         let (mut ws, _) = tokio_tungstenite::connect_async(url)
             .await
-            .expect("connects");
+            .map_err(|e| format!("no connection to {url}: {e}"))?;
         let _hello = ws.next().await;
-        Client { ws, next: 1 }
+        Ok(Client {
+            ws,
+            next: 1,
+            lost: None,
+            fault: None,
+            lease: None,
+            timeout_s: 30.0,
+        })
     }
 
-    /// A request's response; events met on the way are passed over.
+    /// A request's response; events met on the way are passed over. With no answer the
+    /// connection is marked lost and the response is a `no_answer` error.
     async fn call(&mut self, method: &str, params: Value) -> Value {
+        let no_answer = |why: String| json!({"error": {"reason": "no_answer", "message": format!("no answer to {method}: {why}")}});
+        if let Some(why) = &self.lost {
+            return no_answer(format!("the connection was lost earlier ({why})"));
+        }
         let id = self.next;
         self.next += 1;
         let req = json!({"type": "request", "id": id, "method": method, "params": params});
-        self.ws.send(Message::Text(req.to_string())).await.unwrap();
+        if let Err(e) = self.ws.send(Message::Text(req.to_string())).await {
+            let why = format!("the request was not sent: {e}");
+            self.lost = Some(why.clone());
+            return no_answer(why);
+        }
         loop {
-            match tokio::time::timeout(Duration::from_secs(1800), self.ws.next()).await {
+            let why = match tokio::time::timeout(Duration::from_secs(1800), self.ws.next()).await {
                 Ok(Some(Ok(Message::Text(t)))) => {
-                    let v: Value = serde_json::from_str(&t).unwrap();
+                    let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                     if v["type"] == "response" && v["id"] == id {
                         return v;
                     }
+                    continue;
                 }
                 Ok(Some(Ok(Message::Binary(b)))) => {
                     if let Ok(d) = sds_control::codec::decode(&b) {
@@ -122,19 +151,59 @@ impl Client {
                             return d.message;
                         }
                     }
+                    continue;
                 }
-                Ok(Some(Ok(_))) => {}
-                _ => panic!("no answer to {method}"),
-            }
+                Ok(Some(Ok(Message::Close(f)))) => {
+                    format!("the service closed the connection ({f:?})")
+                }
+                Ok(Some(Ok(_))) => continue,
+                Ok(Some(Err(e))) => format!("the connection failed: {e}"),
+                Ok(None) => "the service closed the connection".to_owned(),
+                Err(_) => "nothing in 1800 s".to_owned(),
+            };
+            self.lost = Some(why.clone());
+            return no_answer(why);
         }
     }
 
+    /// A request the row needs: its result, or null with the refusal kept as the row's fault.
     async fn ok(&mut self, method: &str, params: Value) -> Value {
         let r = self.call(method, params).await;
         if let Some(e) = r.get("error") {
-            panic!("{method} failed: {e}");
+            let why = format!("{method} failed: {e}");
+            eprintln!("{why}");
+            self.fault.get_or_insert(why);
+            return Value::Null;
         }
         r["result"].clone()
+    }
+
+    /// Take control as `name`, with the last lease if there is one (a lease the service no
+    /// longer knows is dropped and the claim made plain); whether control was taken.
+    async fn claim(&mut self, name: &str) -> bool {
+        let mut params = json!({ "name": name });
+        if let Some(l) = &self.lease {
+            params["lease"] = json!(l);
+            let r = self.call("session.claim", params.clone()).await;
+            if r.get("error").is_none() {
+                self.claimed(&r["result"]);
+                return true;
+            }
+            params.as_object_mut().map(|m| m.remove("lease"));
+        }
+        let r = self.ok("session.claim", params).await;
+        if r.is_null() {
+            return false;
+        }
+        self.claimed(&r);
+        true
+    }
+
+    fn claimed(&mut self, r: &Value) {
+        self.lease = r["lease"].as_str().map(str::to_owned);
+        if let Some(t) = r["timeout_s"].as_f64() {
+            self.timeout_s = t;
+        }
     }
 
     /// The run's state object.
@@ -148,7 +217,11 @@ impl Client {
         loop {
             let s = self.state().await;
             let now = s["state"].as_str().unwrap_or("");
-            if states.contains(&now) || now == "finished" || t0.elapsed() > limit {
+            if states.contains(&now)
+                || now == "finished"
+                || t0.elapsed() > limit
+                || self.lost.is_some()
+            {
                 return s;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -163,6 +236,7 @@ impl Client {
             if s["plays"]["done"].as_u64().unwrap_or(0) >= 1
                 || s["state"] == "finished"
                 || t0.elapsed() > limit
+                || self.lost.is_some()
             {
                 return s;
             }
@@ -170,12 +244,18 @@ impl Client {
         }
     }
 
-    /// Wait until the run is mid-play (phase `playing`).
+    /// Wait until the run is mid-play: phase `iterating` (a play on the ladder) or `playing` (a
+    /// repeat at full level).
     async fn wait_playing(&mut self, limit: Duration) -> Value {
         let t0 = Instant::now();
         loop {
             let s = self.state().await;
-            if s["phase"] == "playing" || s["state"] == "finished" || t0.elapsed() > limit {
+            if s["phase"] == "iterating"
+                || s["phase"] == "playing"
+                || s["state"] == "finished"
+                || t0.elapsed() > limit
+                || self.lost.is_some()
+            {
                 return s;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -420,8 +500,13 @@ impl Bench {
         println!("{id:<4} requires: {what}");
     }
 
-    /// The row's result; on NI the first failure stops the bench.
+    /// The row's result; on NI the first failure stops the bench. A request the row needed that
+    /// was refused or had no answer fails the row, its reason in the detail.
     async fn row(&mut self, id: &str, what: &str, ok: bool, detail: String, end: &Value) {
+        let (ok, detail) = match self.c.fault.take().or_else(|| self.c.lost.clone()) {
+            Some(why) => (false, format!("{detail}; the service: {why}")),
+            None => (ok, detail),
+        };
         println!("{id:<4} {:<4} {detail}", if ok { "PASS" } else { "FAIL" });
         let body = json!({"row": id, "requirement": what, "pass": ok, "detail": detail,
                           "rate_hz": self.fs, "end": end});
@@ -445,8 +530,32 @@ impl Bench {
         }
     }
 
-    /// Abort any live run: the station tapers every output to zero.
+    /// Abort any live run: the station tapers every output to zero. A lost connection is made
+    /// again first and takes its seat back by its lease.
     async fn zero(&mut self) {
+        if let Some(why) = self.c.lost.clone() {
+            match Client::connect(&self.url).await {
+                Ok(mut n) => {
+                    n.lease = self.c.lease.clone();
+                    let back = n.claim("MIMO TWR bench").await;
+                    n.fault = None;
+                    eprintln!(
+                        "the connection was lost ({why}); connected again{}",
+                        if back {
+                            " and in control"
+                        } else {
+                            ", not in control: the service's orphan clock safe-stops a live \
+                             run at its timeout"
+                        }
+                    );
+                    self.c = n;
+                }
+                Err(e) => eprintln!(
+                    "the connection was lost ({why}) and could not be made again ({e}): the \
+                     service's orphan clock safe-stops a live run at its timeout"
+                ),
+            }
+        }
         let s = self.c.state().await;
         if ["armed", "running", "held", "review", "stopping"]
             .contains(&s["state"].as_str().unwrap_or(""))
@@ -1044,7 +1153,11 @@ async fn w5(b: &mut Bench) {
         let ms = t0.elapsed().as_secs_f64() * 1000.0;
         b.finish(&end).await;
         let n = b.plays().await.len();
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        // A moment later, the connection polled meanwhile.
+        for _ in 0..15 {
+            b.c.state().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         let after = b.plays().await.len();
         let tail = b
             .last_folder
@@ -1074,29 +1187,34 @@ async fn w5(b: &mut Bench) {
 }
 
 /// W6: the controller drops mid-play; nobody takes control; the run ends in the safe stop.
+///
+/// The bench's own controlling connection is the one that drops (no goodbye): a new
+/// connection observes first, polling, so no connection is ever idle long enough for the
+/// service's heartbeat to close it. When the controller leaves, the service lets the play in
+/// progress end and holds the next; at the session's timeout its orphan clock safe-stops the
+/// held run. The run is set to repeat at full level for twice the timeout, so it cannot end by
+/// itself before the timeout.
 async fn w6(b: &mut Bench) {
-    let what = "the controlling connection drops mid-play (between plays of the manual ladder \
-                on the simulator); nobody takes control within the session's timeout; the run \
-                ends safe_stop (orphan)";
-    b.require("W6", what);
-    // The bench's own connection hands control to the one that drops, and watches.
-    let mut first = Client::connect(&b.url).await;
-    b.c.ok("session.release", json!({})).await;
-    first
-        .ok("session.claim", json!({"name": "MIMO TWR bench (to drop)"}))
-        .await;
+    let timeout = b.c.timeout_s;
+    let what = format!(
+        "the controlling connection drops mid-play without a goodbye (between plays of the \
+         manual ladder on the simulator); the run, set to repeat at full level for {:.0} s, \
+         starts at most the play in progress after the drop; nobody takes control within the \
+         session's timeout ({timeout:.0} s); the run ends safe_stop (orphan) no sooner than \
+         the timeout after the drop, the inputs' last 10 ms at zero",
+        2.0 * timeout
+    );
+    b.require("W6", &what);
     let mut cfg = base(b.fs, &b.sha);
     cfg["ladder"]["rungs_db"] = json!([-12, -6, 0]);
+    cfg["ladder"]["repeats"] = json!({"kind": "duration", "duration_s": 2.0 * timeout});
     if b.rehearse {
         cfg["ladder"]["mode"] = json!("manual");
     }
-    let r = first
-        .call("mimo_twr.configure", json!({"config": cfg}))
-        .await;
-    if let Some(e) = r.get("error") {
+    if let Some(e) = b.configure(&cfg).await {
         b.row(
             "W6",
-            what,
+            &what,
             false,
             format!("configure refused: {e}"),
             &Value::Null,
@@ -1104,29 +1222,84 @@ async fn w6(b: &mut Bench) {
         .await;
         return;
     }
-    first.ok("mimo_twr.start", json!({})).await;
-    first
-        .wait(&["review", "held"], Duration::from_secs(600))
+    b.c.ok("mimo_twr.start", json!({})).await;
+    let s =
+        b.c.wait(&["review", "held"], Duration::from_secs(600))
+            .await;
+    if s["state"] != "review" {
+        b.row(
+            "W6",
+            &what,
+            false,
+            format!("not in review: {}", s["state"]),
+            &s,
+        )
         .await;
-    first.ok("mimo_twr.proceed", json!({})).await;
-    if b.rehearse {
-        first.wait_first_play(Duration::from_secs(120)).await;
-    } else {
-        first.wait_playing(Duration::from_secs(120)).await;
+        return;
     }
+    b.c.ok("mimo_twr.proceed", json!({})).await;
+    let at_drop = if b.rehearse {
+        b.c.wait_first_play(Duration::from_secs(120)).await
+    } else {
+        b.c.wait_playing(Duration::from_secs(120)).await
+    };
+    if at_drop["state"] == "finished" || b.c.lost.is_some() {
+        b.row(
+            "W6",
+            &what,
+            false,
+            format!(
+                "the run was not mid-play to drop: {}",
+                outcome(&json!({"end": at_drop["end"]}))
+            ),
+            &at_drop,
+        )
+        .await;
+        return;
+    }
+    let done_at_drop = at_drop["plays"]["done"].as_u64().unwrap_or(0) as usize;
+    let observer = match Client::connect(&b.url).await {
+        Ok(o) => o,
+        Err(e) => {
+            b.row("W6", &what, false, e, &Value::Null).await;
+            return;
+        }
+    };
+    let controller = std::mem::replace(&mut b.c, observer);
     let t0 = Instant::now();
-    drop(first);
-    let end = b.c.wait(&["finished"], Duration::from_secs(300)).await;
+    drop(controller);
+    let end =
+        b.c.wait(&["finished"], Duration::from_secs_f64(timeout + 60.0))
+            .await;
     let s = t0.elapsed().as_secs_f64();
     b.finish(&end).await;
-    b.c.ok("session.claim", json!({"name": "MIMO TWR bench"}))
-        .await;
+    let after = b.plays().await.len().saturating_sub(done_at_drop);
+    let claimed = b.c.claim("MIMO TWR bench").await;
+    let tail = b
+        .last_folder
+        .as_deref()
+        .and_then(|f| Stream::read(f, "inputs"))
+        .map(|s| {
+            let n = s.data.len() / s.n.max(1);
+            let from = n.saturating_sub((0.01 * b.fs) as usize);
+            (from * s.n..s.data.len())
+                .map(|i| s.data[i].abs() as f64)
+                .fold(0.0, f64::max)
+        })
+        .unwrap_or(f64::NAN);
     b.judged(
         "W6",
-        what,
-        outcome(&end) == "safe_stop" && end["end"]["reason"] == "orphan",
+        &what,
+        outcome(&end) == "safe_stop"
+            && end["end"]["reason"] == "orphan"
+            && s >= timeout - 0.5
+            && after <= 1
+            && tail <= ZERO_UNITS
+            && claimed,
         format!(
-            "{} ({}); ended {s:.1} s after the drop",
+            "{} ({}); ended {s:.1} s after the drop (timeout {timeout:.0} s); {done_at_drop} \
+             plays done at the drop, {after} after; the last 10 ms of the inputs peak \
+             {tail:.4}; control taken back: {claimed}",
             outcome(&end),
             end["end"]["reason"]
         ),
@@ -1263,10 +1436,22 @@ async fn w9(b: &mut Bench, python: &str) {
         .ok()
         .and_then(|v| serde_json::from_slice(&v).ok())
         .unwrap_or(Value::Null);
-    let out = std::process::Command::new(python)
-        .args(["-m", "hertzforge", "convert-run"])
-        .arg(&f)
-        .output();
+    // The conversion runs on its own thread while the connection is polled, so the service's
+    // heartbeat does not close it however long the conversion takes.
+    let (py, folder) = (python.to_owned(), f.clone());
+    let job = std::thread::spawn(move || {
+        std::process::Command::new(py)
+            .args(["-m", "hertzforge", "convert-run"])
+            .arg(&folder)
+            .output()
+    });
+    while !job.is_finished() {
+        b.c.state().await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let out = job
+        .join()
+        .unwrap_or_else(|_| Err(std::io::Error::other("the conversion's thread failed")));
     let (converted, words) = match out {
         Ok(o) => (
             o.status.success(),
@@ -1357,9 +1542,14 @@ async fn main() {
             None,
         )
     };
-    let mut c = Client::connect(&url).await;
-    c.ok("session.claim", json!({"name": "MIMO TWR bench"}))
-        .await;
+    let mut c = match Client::connect(&url).await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("refused to start: {e}");
+            std::process::exit(2);
+        }
+    };
+    c.claim("MIMO TWR bench").await;
     let mut modules: Option<(String, String)> = None;
     if rehearse {
         c.ok(
@@ -1407,10 +1597,19 @@ async fn main() {
     c.ok("channels.set", json!({"revision": rev, "channels": rows}))
         .await;
     let ref_dir = std::env::temp_dir().join(format!("mtwr-bench-ref-{}", std::process::id()));
-    let sha = reference(&mut c, &ref_dir, fs, 0.0)
-        .await
-        .expect("the reference is imported");
+    let sha = reference(&mut c, &ref_dir, fs, 0.0).await;
     let _ = std::fs::remove_dir_all(&ref_dir);
+    // Nothing is driven before here: a refused or unanswered setup ends the driver.
+    let sha = match (sha, c.fault.take().or_else(|| c.lost.clone())) {
+        (Some(sha), None) => sha,
+        (_, why) => {
+            eprintln!(
+                "refused to start: the station, the table or the reference did not come up: {}",
+                why.unwrap_or_else(|| "the reference was not imported".into())
+            );
+            std::process::exit(2);
+        }
+    };
     // The base configuration is checked before any row: every drive at an explicit ceiling at
     // most the output limit. Each row's own changes are checked again as it is configured.
     if let Some(why) = could_pass(&base(fs, &sha)) {
@@ -1489,7 +1688,18 @@ async fn main() {
     }
     // Every drive at zero at the end: no run is left live.
     let s = b.c.state().await;
-    assert_ne!(s["state"], "running");
+    if ["armed", "running", "held", "review", "stopping"]
+        .contains(&s["state"].as_str().unwrap_or(""))
+        || b.c.lost.is_some()
+    {
+        eprintln!(
+            "a run may still be live (state {}, connection {}): the service's orphan clock \
+             safe-stops it at its timeout",
+            s["state"],
+            b.c.lost.as_deref().unwrap_or("open")
+        );
+        std::process::exit(1);
+    }
     if passed < b.rows.len() {
         std::process::exit(1);
     }
