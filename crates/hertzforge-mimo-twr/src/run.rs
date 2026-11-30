@@ -813,7 +813,10 @@ impl MimoTwrEngine {
                 at_frame: None,
             }
         };
-        self.cut_short = matches!(&res, Ok(shot) if !matches!(shot.end, WatchEnd::Played));
+        // Whether the firer itself cut the play short (and took its emergency
+        // stop): a trip judged on the last blocks, after the record was
+        // whole, was not, and gets the engine's.
+        self.cut_short = matches!(&res, Ok(shot) if shot.end.cut_short());
         let out = match res {
             // An operator's abort ends the play through the watch or the
             // fire's cancel, whichever is first.

@@ -166,6 +166,43 @@ fn mimo_twr_an_input_overload_mid_play_stops_the_run_and_names_the_input() {
 }
 
 #[test]
+fn mimo_twr_a_trip_in_the_last_blocks_of_a_play_gets_its_one_emergency_stop() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    // How many reads a whole first play takes.
+    let clean = Station::new(station(s));
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+    arm(&mut e, s, &clean);
+    e.identify().unwrap();
+    e.play().unwrap();
+    let reads = clean.log.lock().unwrap().reads;
+    drop(e);
+    for from in [reads - 1, reads] {
+        let st = Station::new(station(s)).with_fault(
+            FIRST_PLAY,
+            from,
+            Fault::Offset {
+                slot: 1,
+                value: 99.0,
+            },
+        );
+        let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+        arm(&mut e, s, &st);
+        e.identify().unwrap();
+        let t = e.play().unwrap().trip.clone();
+        let log = st.log.lock().unwrap();
+        eprintln!(
+            "overload from read {from} of {reads}: {:?}, {:?}",
+            t.as_ref().map(|t| t.kind),
+            log.events
+        );
+        assert_eq!(t.unwrap().kind, TripKind::InputOverload, "read {from}");
+        assert_eq!(log.emergency_stops, 1, "read {from}: {:?}", log.events);
+        assert_eq!(log.written_after_emergency_stop, 0);
+    }
+}
+
+#[test]
 fn mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name() {
     let s = TwrStructure::Linear4x4;
     let r = reference(s, SECTION, 11);

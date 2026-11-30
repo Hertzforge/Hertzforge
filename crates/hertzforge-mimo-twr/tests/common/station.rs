@@ -36,7 +36,8 @@ pub struct StationLog {
     pub closes: usize,
     /// Frames read since the current start.
     pub frames_read: usize,
-    reads: usize,
+    /// Reads since the current start.
+    pub reads: usize,
     /// At each emergency stop: the start it came in and the frames read in
     /// it so far.
     pub at_emergency_stop: Vec<(usize, usize)>,
