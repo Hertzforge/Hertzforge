@@ -703,7 +703,7 @@ fn error_by_play_view(f: &Figures, rows: &[Value], arrays: &mut Arrays) -> Optio
     }
     let x: Vec<f64> = rows
         .iter()
-        .map(|r| r["index"].as_f64().unwrap_or(f64::NAN))
+        .map(|r| r["index"].as_f64().map_or(f64::NAN, |i| i + 1.0))
         .collect();
     let mut series: Vec<Series> = f
         .controls
@@ -758,7 +758,7 @@ fn law_views(v: &MtView, rows: &[Value], arrays: &mut Arrays) -> Vec<Value> {
     }
     let x: Vec<f64> = called
         .iter()
-        .map(|r| r["index"].as_f64().unwrap_or(f64::NAN))
+        .map(|r| r["index"].as_f64().map_or(f64::NAN, |i| i + 1.0))
         .collect();
     let series: Vec<Series> = keys
         .iter()
@@ -876,7 +876,9 @@ pub fn plays_view(rows: &[Value]) -> Value {
                 .filter_map(Value::as_f64)
                 .fold(f64::NAN, f64::max);
             json!([
-                text(&r["index"]),
+                r["index"]
+                    .as_u64()
+                    .map_or_else(String::new, |i| (i + 1).to_string()),
                 text(&r["kind"]),
                 text(&r["rung_db"]),
                 text(&r["plays_at_rung"]),

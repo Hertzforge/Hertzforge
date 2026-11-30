@@ -22,7 +22,7 @@ export interface ErrorCell {
 
 export interface ErrorColumn {
 	index: number;
-	rung: number;
+	rung: number | null;
 	rung_db: number;
 	kind: MimoTwrPlayRow['kind'];
 	passed: boolean;

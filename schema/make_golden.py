@@ -6775,6 +6775,190 @@ def _stress_scalars() -> dict:
     return {'components': ['xx', 'yy', 'zz', 'xy', 'yz', 'xz'], 'cases': cases, 'modal_sum': sample}
 
 
+# --- MIMO TWR (PROTOCOL.md, "MIMO TWR") ---
+#
+# The configuration is the one the golden run folder (schema/golden/runs/mimo_twr/) runs. The
+# review state, the live frame and a subscription's data are a small run: controls 1 and 2,
+# drives 3 and 4, a record of four frames at 4 Hz, two lines; every value exact in binary.
+
+MTWR_CONFIG = {
+    'title': 'Golden MIMO TWR', 'operator': 'Operator', 'article': 'Bracket',
+    'notes': 'the golden run folder',
+    'specification': {'document': 'Example procedure', 'clause': '4.2'},
+    'fs_hz': 8192.0,
+    'channels': [*({'channel': str(c), 'role': 'control'} for c in range(1, 5)),
+                 *({'channel': str(d), 'role': 'drive', 'ceiling_vpk': 10} for d in range(5, 9))],
+    'reference': {'sha256': '468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c',
+                  'columns': [{'column': f'c{c}', 'channel': str(c + 1)} for c in range(4)]},
+    'conditioning': {'highpass_hz': 5.0, 'lead_in_s': 0.05, 'lead_out_s': 0.05},
+    'identification': {'grid_points': 128, 'coherence_floor': 0.1, 'max_drive_vrms': 2.0},
+    'ladder': {'rungs_db': [0], 'max_plays_per_rung': 3},
+    'limits': {'first_drive_ratio': 2.0},
+    'tolerances': {'gate_pct': 25.0},
+    'band_hz': [10.0, 2000.0],
+}
+
+MTWR_QUANTITIES = ['reference', 'response', 'error', 'envelope', 'drive', 'limit', 'frf',
+                   'coherence', 'condition', 'prediction', 'error_by_play', 'law', 'scope',
+                   'readings', 'plays']
+
+MTWR_SUBSCRIBE_PLOTS = [
+    {'id': 'ref', 'quantity': 'reference', 'channel': '2', 'points': 64},
+    {'id': 'drv', 'quantity': 'drive'},
+    {'id': 'frf', 'quantity': 'frf', 'channel': '2'},
+    {'id': 'coh', 'quantity': 'coherence'},
+    {'id': 'cond', 'quantity': 'condition'},
+    {'id': 'pred', 'quantity': 'prediction'},
+    {'id': 'conv', 'quantity': 'error_by_play'},
+    {'id': 'law', 'quantity': 'law'},
+    {'id': 'run', 'quantity': 'readings'},
+    {'id': 'plays', 'quantity': 'plays'},
+    {'id': 'resp', 'quantity': 'response'},
+]
+
+
+def _mtwr_counts(done=0, at_rung=0):
+    return {'done': done, 'at_rung': at_rung, 'of_rung': 8, 'repeats': 0, 'of_repeats': 0}
+
+
+def _mtwr_control(channel, passed, rms):
+    return {'channel': channel, 'passed': passed, 'rms_error_pct': rms,
+            'peak_error_pct': rms / 2, 'spectral_error_db': 1.5, 'short_time_rms_db': -0.25,
+            'correlation': 0.875}
+
+
+MTWR_LAST = {'passed': True, 'global_rms_error_pct': 12.5,
+             'controls': [_mtwr_control('1', True, 12.5), _mtwr_control('2', True, 12.5)]}
+
+MTWR_STATE_REVIEW = {
+    'run_id': 'mimo-twr-0003', 'state': 'review', 'phase': 'awaiting_review',
+    'title': 'Bracket replication', 'source': 'SIM',
+    'station': {'kind': 'sim', 'class': 'sim', 'devices': []},
+    'structure': 'twr-linear-4x4',
+    'grid': {'fs_hz': 4, 'record_len': 4, 'df_hz': 1, 'record_s': 1, 'section_start': 0,
+             'section_len': 4, 'actual': True},
+    'clock': 'shared', 'shape': 'square', 'controls': 2, 'drives': 2, 'limits': 0, 'monitors': 0,
+    'mode': 'auto', 'levels_db': [-6, 0], 'level_db': None, 'rung': None,
+    'plays': _mtwr_counts(), 'progress': None, 't_s': 2.5, 'alarm': False,
+    'identification': {'grid_points': 2, 'grid_df_hz': 1, 'level_db': -12, 'level_rule': 'under_reference',
+                       'passed': True, 'coherence_mean': [0.9375, 0.875], 'trusted_frac': [1, 0.5],
+                       'condition_max': 2.5, 'lag_frames': 0},
+    'prediction': {
+        'held': False, 'grid_df_hz': 1, 'trusted_pct': 75, 'condition_max': 2.5,
+        'controls': [{'channel': c, 'unreachable_pct': u, 'gate_pct': 25, 'held': False,
+                      'peak_velocity': None, 'displacement_pkpk': None, 'note': None}
+                     for c, u in [('1', 0.5), ('2', 1.25)]],
+        'drives': [{'channel': d, 'peak_v': p, 'rms_v': r, 'ceiling_v': 10, 'over_ceiling': False}
+                   for d, p, r in [('3', 1.5, 0.5), ('4', 2.25, 0.75)]]},
+    'segmenting': None, 'last_play': None,
+    'law': {'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None, 'params': {}},
+    'misses': 0,
+    'record': None, 'end': None,
+}
+
+MTWR_LIVE = {
+    'run_id': 'mimo-twr-0003', 'source': 'SIM', 'state': 'running', 'phase': 'iterating',
+    'mode': 'auto', 't_s': 7.5, 'level_db': 0, 'rung': 1, 'plays': _mtwr_counts(2, 1),
+    'play': {'index': 2, 'kind': 'play', 'frames_done': 2, 'frames': 4},
+    'last': MTWR_LAST,
+}
+
+
+def _mtwr_data_build() -> tuple[dict, dict]:
+    a = _Arr()
+    t = [0.0, 0.25, 0.5, 0.75]
+    f = [1.0, 2.0]
+    plays = [1.0, 2.0]
+    gain = _axis('Gain', 'g/V', 'log')
+    phase = _axis('Phase', 'deg', 'linear')
+    unitless = _axis('Coherence', None, 'linear')
+    play_x = _axis('Play', None, 'linear')
+    law_keys = [('corrected_lines', 2.0), ('clamped_lines', 0.0), ('peak_scale', 1.0)]
+
+    def reading(label, value, unit, status):
+        return {'label': label, 'value': value, 'unit': unit, 'status': status}
+
+    plots = [
+        {'id': 'ref', 'quantity': 'reference', 'channel': '2', 'views': [
+            _spectrum('Reference', _TIME, _axis('Reference', 'g', 'linear'),
+                      [a.series('Reference', 'reference', t, [0.0, -0.5, 0.75, 0.0])], 'time')]},
+        {'id': 'drv', 'quantity': 'drive', 'views': [
+            _spectrum('Drive', _TIME, _axis('Drive', 'V', 'linear'),
+                      [a.series('Drive', 'drive', t, [0.0, 1.5, -1.0, 0.0])], 'time')]},
+        {'id': 'frf', 'quantity': 'frf', 'channel': '2', 'views': [
+            _spectrum('Identification Gain', _FREQ, gain,
+                      [a.series('To drive 3', 'measured', f, [0.5, 0.25]),
+                       a.series('To drive 4', 'measured', f, [1.0, 2.0])], 'frequency'),
+            _spectrum('Identification Phase', _FREQ, phase,
+                      [a.series('To drive 3', 'measured', f, [-90.0, 45.0]),
+                       a.series('To drive 4', 'measured', f, [0.0, -22.5])], 'frequency')]},
+        {'id': 'coh', 'quantity': 'coherence', 'views': [
+            _spectrum('Coherence', _FREQ, unitless,
+                      [a.series('Coherence', 'measured', f, [1.0, 0.875]),
+                       a.series('Coherence floor', 'tolerance', f, [0.5, 0.5])], 'frequency')]},
+        {'id': 'cond', 'quantity': 'condition', 'views': [
+            _spectrum('Conditioning', _FREQ, _axis('Condition number', None, 'log'),
+                      [a.series('Condition number', 'measured', f, [2.5, 1.5])], 'frequency')]},
+        {'id': 'pred', 'quantity': 'prediction', 'views': [
+            {'view': 'table', 'title': 'Prediction',
+             'columns': ['Channel', 'Kind', 'Unreachable (%)', 'Gate (%)', 'Held', 'Peak (V)',
+                         'Rms (V)', 'Ceiling (V)'],
+             'rows': [['1', 'control', '0.5', '25', 'no', '', '', ''],
+                      ['2', 'control', '1.25', '25', 'no', '', '', ''],
+                      ['3', 'drive', '', '', '', '1.5', '0.5', '10'],
+                      ['4', 'drive', '', '', '', '2.25', '0.75', '10']]}]},
+        {'id': 'conv', 'quantity': 'error_by_play', 'views': [
+            {'view': 'spectrum', 'title': 'Convergence', 'x': play_x,
+             'y': _axis('Error', '%', 'log'),
+             'series': [a.series('Control 1', 'measured', plays, [40.0, 12.5]),
+                        a.series('Control 2', 'measured', plays, [35.0, 12.5]),
+                        a.series('Gate 1', 'tolerance', plays, [25.0, 25.0]),
+                        a.series('Gate 2', 'tolerance', plays, [25.0, 25.0])]}]},
+        {'id': 'law', 'quantity': 'law', 'views': [
+            {'view': 'spectrum', 'title': 'Law', 'x': play_x, 'y': _axis('Value', None, 'linear'),
+             'series': [a.series(k, 'measured', [2.0], [v]) for k, v in law_keys]},
+            {'view': 'reading', 'title': 'Law Values',
+             'rows': [*(reading(k, int(v), None, 'info') for k, v in law_keys),
+                      reading('Unusable calls in a row', 0, None, 'pass')]}]},
+        {'id': 'run', 'quantity': 'readings', 'views': [
+            {'view': 'reading', 'title': 'Run',
+             'rows': [reading('Level', 0, 'dB', 'info'), reading('Plays', 2, None, 'info'),
+                      reading('Last error', 12.5, '%', 'pass'), reading('Gate', 25, '%', 'info'),
+                      reading('Station time', 7.5, 's', 'info')]}]},
+        {'id': 'plays', 'quantity': 'plays', 'views': [
+            {'view': 'table', 'title': 'Plays',
+             'columns': ['Play', 'Kind', 'Rung (dB)', 'At rung', 'Global error (%)', 'Passed',
+                         'Drive peak (V)', 'Limited', 'Trip'],
+             'rows': [['1', 'play', '-6', '1', '37.5', 'no', '1.125', 'no', ''],
+                      ['2', 'play', '0', '1', '12.5', 'yes', '2.25', 'no', '']]}]},
+        {'id': 'resp', 'quantity': 'response', 'views': []},
+    ]
+    return ({'type': 'event', 'topic': 'mimo_twr.data', 'seq': 403,
+             'data': {**MTWR_LIVE, 'plots': plots}}, a.arrays)
+
+
+MTWR_TEXT_GOLDENS = {
+    'request_mimo_twr_configure': {
+        'type': 'request', 'id': 1, 'method': 'mimo_twr.configure',
+        'params': {'config': MTWR_CONFIG},
+    },
+    'event_mimo_twr_state': {
+        'type': 'event', 'topic': 'mimo_twr.state', 'seq': 401, 'data': MTWR_STATE_REVIEW,
+    },
+    'request_mimo_twr_subscribe': {
+        'type': 'request', 'id': 41, 'method': 'mimo_twr.subscribe',
+        'params': {'rate_hz': 2, 'plots': MTWR_SUBSCRIBE_PLOTS},
+    },
+    'response_mimo_twr_subscribe': {
+        'type': 'response', 'id': 41,
+        'result': {'default': False, 'rate_hz': 2,
+                   'plots': [{**p, 'points': 1024} if p['quantity'] in ('drive', 'response')
+                             else p for p in MTWR_SUBSCRIBE_PLOTS],
+                   'quantities': MTWR_QUANTITIES},
+    },
+}
+
+
 def main() -> None:
     HERE.mkdir(exist_ok=True)
 
@@ -6980,6 +7164,13 @@ def main() -> None:
     # are written by the control service's own test)
     write('event_modal_test_live', *_modal_live_build())
 
+    # MIMO TWR: the live frame (no arrays; the engine keeps no samples of the play in flight)
+    # and a subscription's data (its golden run folder, schema/golden/runs/mimo_twr/, is
+    # written by the control service's own test)
+    write('event_mimo_twr_live', {'type': 'event', 'topic': 'mimo_twr.live', 'seq': 402,
+                                  'data': {**MTWR_LIVE, 'views': []}}, {})
+    write('event_mimo_twr_data', *_mtwr_data_build())
+
     (HERE / 'stress_scalars.json').write_text(
         json.dumps(_stress_scalars(), indent=1) + '\n', encoding='utf-8')
 
@@ -6988,7 +7179,7 @@ def main() -> None:
                           **TWR_TEXT_GOLDENS, **EXPLORER_TEXT_GOLDENS,
                           **RECORDER_TEXT_GOLDENS, **MSHOCK_TEXT_GOLDENS, **MSINE_TEXT_GOLDENS,
                           **PLAYBACK_TEXT_GOLDENS, **DRIVE_TEXT_GOLDENS,
-                          **MODAL_TEXT_GOLDENS}.items():
+                          **MODAL_TEXT_GOLDENS, **MTWR_TEXT_GOLDENS}.items():
         (HERE / f'{name}.json').write_text(
             json.dumps(message, ensure_ascii=False, indent=1) + '\n', encoding='utf-8')
 

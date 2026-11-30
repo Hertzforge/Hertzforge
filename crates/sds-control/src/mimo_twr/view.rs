@@ -198,7 +198,7 @@ fn plays_json(p: &Plays) -> Value {
 /// delivered of it; null between plays.
 fn in_flight_json(v: &MtView) -> Value {
     v.progress.map_or(Value::Null, |(d, o)| {
-        json!({"index": v.plays.done + 1,
+        json!({"index": v.plays.done,
                "kind": if v.phase == "playing" { "repeat" } else { "play" },
                "frames_done": d, "frames": o})
     })
@@ -274,7 +274,7 @@ pub fn play_row(p: &PlayReport, levels_db: &[f64], facts: &PlayFacts) -> Value {
                "law_flagged": c.law_flagged})
     });
     json!({
-        "index": p.play_index, "kind": kind, "seed": p.kind == hertzforge_mimo_twr::PlayKind::Seed,
+        "index": p.play_index.saturating_sub(1), "kind": kind, "seed": p.kind == hertzforge_mimo_twr::PlayKind::Seed,
         "rung_db": num(p.rung_db), "rung": rung, "plays_at_rung": p.plays_at_rung,
         "verdict": {"passed": p.verdict.passed,
                     "global_rms_error_pct": num(p.verdict.global_rms_error_pct),

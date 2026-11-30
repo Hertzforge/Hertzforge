@@ -1,0 +1,111 @@
+"""The MIMO TWR messages against the schema: every MIMO TWR golden validates as a
+message and as its own payload, the binary ones decode to their expected JSON, the
+play rows of the golden run folder follow the schema, and the schema refuses what the
+contract says is wrong (PROTOCOL.md, "MIMO TWR")."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import jsonschema
+import pytest
+
+from hertzforge.service import frames
+
+from .conftest import GOLDEN
+
+#: text golden -> (path to its payload, the schema definition the payload follows)
+TEXT = {
+    'request_mimo_twr_configure': ('params', 'mimoTwrConfigureParams'),
+    'event_mimo_twr_state': ('data', 'mimoTwrState'),
+    'request_mimo_twr_subscribe': ('params', 'mimoTwrSubscribeParams'),
+    'response_mimo_twr_subscribe': ('result', 'mimoTwrSubscribeResult'),
+}
+
+#: binary golden -> (path to its payload, the schema definition the payload follows)
+BINARY = {
+    'event_mimo_twr_live': ('data', 'mimoTwrLive'),
+    'event_mimo_twr_data': ('data', 'mimoTwrData'),
+}
+
+
+def test_every_mimo_twr_golden_is_checked_here():
+    # The Rust, TypeScript and Python suites read the same files in schema/golden/.
+    names = {p.name.split('.')[0] for p in GOLDEN.iterdir()
+             if '_mimo_twr_' in p.name and not p.name.endswith('.expected.json')}
+    assert names == set(TEXT) | set(BINARY), sorted(names ^ (set(TEXT) | set(BINARY)))
+
+
+def _text(name):
+    return json.loads((GOLDEN / f'{name}.json').read_text(encoding='utf-8'))
+
+
+def _wire(name):
+    wire, _arrays = frames.to_wire(frames.decode((GOLDEN / f'{name}.bin').read_bytes()))
+    return wire
+
+
+def _at(message, path):
+    for key in path.split('.'):
+        message = message[key]
+    return message
+
+
+@pytest.mark.parametrize('name', sorted(TEXT))
+def test_mimo_twr_text_golden_validates(name, validate):
+    message = _text(name)
+    validate(message)
+    path, definition = TEXT[name]
+    validate(_at(message, path), definition)
+
+
+@pytest.mark.parametrize('name', sorted(BINARY))
+def test_mimo_twr_binary_golden_validates_and_decodes_to_its_expected_json(name, validate):
+    wire = _wire(name)
+    validate(wire)
+    path, definition = BINARY[name]
+    validate(_at(wire, path), definition)
+    decoded = frames.decode((GOLDEN / f'{name}.bin').read_bytes())
+    expected = json.loads((GOLDEN / f'{name}.expected.json').read_text(encoding='utf-8'))
+
+    def same(a, b, where):
+        if isinstance(b, dict) and set(b) == {'dtype', 'shape', 'values'}:
+            assert list(a.shape) == b['shape'], where
+            assert a.reshape(-1).tolist() == b['values'], where
+        elif isinstance(b, dict):
+            assert list(a) == list(b), where
+            for k in b:
+                same(a[k], b[k], f'{where}.{k}')
+        elif isinstance(b, list):
+            assert len(a) == len(b), where
+            for i, (u, v) in enumerate(zip(a, b)):
+                same(u, v, f'{where}[{i}]')
+        else:
+            assert a == b, where
+
+    same(decoded, expected, name)
+
+
+def test_the_golden_run_rows_follow_the_schema(validate):
+    lines = (GOLDEN / 'runs' / 'mimo_twr' / 'results' / 'plays.jsonl').read_text().splitlines()
+    assert lines
+    for k, line in enumerate(lines):
+        entry = json.loads(line)
+        # The record's line wraps the row: the row counts plays from 0, as the wire does.
+        assert entry['row']['index'] == k == entry['play'] - 1
+        validate(entry['row'], 'mimoTwrPlayRow')
+
+
+def test_a_plot_names_its_channel_by_table_id_and_the_state_its_armed_law(validate):
+    params = _text('request_mimo_twr_subscribe')['params']
+    bad = copy.deepcopy(params)
+    bad['plots'][0]['channel'] = 2
+    with pytest.raises(jsonschema.ValidationError):
+        validate(bad, 'mimoTwrSubscribeParams')
+    state = _text('event_mimo_twr_state')['data']
+    assert state['law']['name'] == 'matrix' and state['law']['sha256'] is None
+    bad = copy.deepcopy(state)
+    del bad['misses']
+    with pytest.raises(jsonschema.ValidationError):
+        validate(bad, 'mimoTwrState')

@@ -879,6 +879,11 @@ async fn mimo_twr_a_law_file_runs_the_simulator_to_full_level_and_is_kept_in_the
     c.ok("mimo_twr.proceed", json!({})).await;
     let end = wait_state(&mut c, &run, "finished").await;
     assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    // The state names the law as armed: the file by its SHA-256.
+    assert_eq!(end["law"]["id"], id.as_str(), "{}", end["law"]);
+    assert_eq!(end["law"]["sha256"], id.as_str(), "{}", end["law"]);
+    assert_eq!(end["law"]["name"], law["name"], "{}", end["law"]);
+    assert_eq!(end["law"]["version"], law["version"], "{}", end["law"]);
     let rows = plays(&mut c).await;
     let last = rows.last().unwrap();
     assert_eq!(last["rung_db"], 0, "{last}");

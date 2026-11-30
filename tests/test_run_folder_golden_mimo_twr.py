@@ -86,8 +86,10 @@ def test_each_mimo_twr_shot_is_a_record_of_its_length_unit_and_source(converted,
     identification = [s for s in shots if s['what'] == 'identification']
     rows = _lines('results', 'plays.jsonl')
     assert [s['step'] for s in identification] == ['probe', 'estimate']
-    # a play's shot names its play counted from 0; the play's row counts from 1
-    assert [s['play'] for s in plays] == [r['row']['index'] - 1 for r in rows]
+    # a play's shot names its play counted from 0, as its row does; the record's line
+    # wrapping the row counts from 1
+    assert [s['play'] for s in plays] == [r['row']['index'] for r in rows]
+    assert [s['play'] for s in plays] == [r['play'] - 1 for r in rows]
     assert [s['rung_db'] for s in plays] == [r['row']['rung_db'] for r in rows]
     assert len(shots) == 2 + len(rows)
     assert side['cut_from_frames'] > side['frames']

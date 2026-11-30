@@ -85,6 +85,8 @@ export interface MtwrDraft {
 	law: LawDraft;
 	tolerances: MimoTwrTolerances;
 	limits: MimoTwrLimits;
+	/** The band the errors and the identification are judged over, Hz; null for the reference's band. */
+	band_hz: [number, number] | null;
 	/** The run's record: the operator's words and whether the folder keeps the time histories. */
 	record: RecordDraft;
 	metadata: { key: string; label: string; value: string }[];
@@ -113,6 +115,7 @@ export function defaultMtwrSetup(): MtwrDraft {
 		law: { id: '', params: {} },
 		tolerances: { gate_pct: 10, envelope_alarm_frac: 0.25, envelope_abort_frac: 0.5, envelope_points_out: 1 },
 		limits: { max_peak_rise_db: 10, max_line_rise_db: 10, first_drive_ratio: 1, divergence_plays: 3, law_misses: 3 },
+		band_hz: null,
 		record: defaultRecord(),
 		metadata: [{ key: 'run_number', label: 'Run Number', value: '' }]
 	};
@@ -140,6 +143,7 @@ export function mergeMtwrSetup(saved: Partial<MtwrDraft> | null): MtwrDraft {
 	out.law = { ...base.law, ...(saved.law ?? {}) };
 	out.tolerances = { ...base.tolerances, ...(saved.tolerances ?? {}) };
 	out.limits = { ...base.limits, ...(saved.limits ?? {}) };
+	out.band_hz = Array.isArray(saved.band_hz) && saved.band_hz.length === 2 ? [saved.band_hz[0], saved.band_hz[1]] : null;
 	out.record = { ...base.record, ...(saved.record ?? {}) };
 	out.metadata = arr(saved.metadata, base.metadata);
 	return out;
@@ -311,7 +315,8 @@ export function toMtwrConfig(d: MtwrDraft, law: LawEntry | null): MimoTwrConfig 
 		notes: d.record.notes.trim(),
 		specification: d.record.document.trim() || d.record.clause.trim() ? { document: d.record.document.trim(), clause: d.record.clause.trim() } : null,
 		record: { streams: d.record.streams },
-		metadata: d.metadata.map((m) => ({ ...m }))
+		metadata: d.metadata.map((m) => ({ ...m })),
+		...(d.band_hz ? { band_hz: [d.band_hz[0], d.band_hz[1]] as [number, number] } : {})
 	};
 }
 
@@ -354,7 +359,8 @@ export function fromMtwrConfig(c: MimoTwrConfig): MtwrDraft {
 			clause: spec?.clause ?? '',
 			streams: c.record?.streams ?? true
 		},
-		metadata: (c.metadata ?? []).map((m) => ({ ...m }))
+		metadata: (c.metadata ?? []).map((m) => ({ ...m })),
+		band_hz: c.band_hz ? [c.band_hz[0], c.band_hz[1]] : null
 	};
 }
 

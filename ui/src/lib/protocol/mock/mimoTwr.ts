@@ -53,6 +53,8 @@ export interface MimoTwrMockHost {
 	broadcast(topic: string, data: Record<string, unknown>): void;
 	rows(): ChannelRow[];
 	station(): { source: DataSource; ref: StationRef };
+	/** The simulator structure the station names; null on hardware or when none is chosen. */
+	structure?(): string | null;
 	clientName(conn: MockConnection): string;
 	/** The run's second rung trips: on the first control's envelope, or on the first limit channel's peak. */
 	trip?: 'envelope' | 'limit';
@@ -224,6 +226,7 @@ interface Run {
 	phase: MimoTwrPhase;
 	source: DataSource;
 	station: StationRef;
+	structure: string | null;
 	controls: string[];
 	monitors: string[];
 	limits: string[];
@@ -286,10 +289,10 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		if (!r) {
 			const st = host.station();
 			return {
-				run_id: null, state: 'unconfigured', phase: 'idle', title: '', source: st.source, station: st.ref, grid: null, clock: 'unknown',
+				run_id: null, state: 'unconfigured', phase: 'idle', title: '', source: st.source, station: st.ref, structure: null, grid: null, clock: 'unknown',
 				shape: null, controls: 0, drives: 0, limits: 0, monitors: 0, mode: 'auto', levels_db: [], level_db: null, rung: null,
-				plays: { done: 0, at_rung: 0, of_rung: 0, repeats: 0, of_repeats: null }, t_s: 0, alarm: false,
-				identification: null, prediction: null, segmenting: null, last_play: null, law: null, end: null
+				plays: { done: 0, at_rung: 0, of_rung: 0, repeats: 0, of_repeats: null }, progress: null, t_s: null, alarm: false,
+				identification: null, prediction: null, segmenting: null, last_play: null, law: null, misses: 0, record: null, end: null
 			};
 		}
 		const started = r.state !== 'configured';
@@ -300,6 +303,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			title: r.config.title,
 			source: r.source,
 			station: r.station,
+			structure: r.structure,
 			grid: { ...r.derived.grid, actual: started },
 			clock: started ? 'shared' : 'unknown',
 			shape: shapeOf(r.controls.length, r.drives.length),
@@ -312,15 +316,17 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			level_db: r.rung === null ? null : r.levels[r.rung],
 			rung: r.rung,
 			plays: playsOf(r),
+			progress: null,
 			t_s: round(r.t, 2),
 			alarm: r.alarm,
 			identification: r.identification,
 			prediction: r.prediction,
 			segmenting: r.derived.segmenting,
 			last_play: r.rows.at(-1) ?? null,
-			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, misses: r.lawMisses },
-			end: r.end,
-			...(r.record ? { record: { ...r.record } } : {})
+			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, params: { ...r.config.law.params } },
+			misses: r.lawMisses,
+			record: r.record ? { ...r.record } : null,
+			end: r.end
 		};
 	}
 
@@ -480,10 +486,12 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			grid_points: r.derived.grid_points,
 			grid_df_hz: r.derived.grid_df_hz,
 			level_db: round(r.config.identification.level_db - 0.4, 1),
+			level_rule: 'under_reference',
 			passed: true,
 			coherence_mean: r.controls.map((_, i) => round(0.98 - 0.004 * i, 3)),
 			trusted_frac: r.controls.map((_, i) => round(0.99 - 0.003 * i, 3)),
-			condition_max: nc > nd ? 38.5 : 12.5
+			condition_max: nc > nd ? 38.5 : 12.5,
+			lag_frames: 0
 		};
 		r.phase = 'predicting';
 		r.phaseT = 0;
@@ -498,13 +506,13 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		const controls = r.controls.map((ch, i) => {
 			const unreachable = unreachableOf(r, i);
 			const gate = gateOf(r, ch);
-			return { channel: ch, unreachable_pct: unreachable, gate_pct: gate, held: unreachable > gate, peak_velocity: peakV === null ? null : round(peakV * (0.4 + 0.05 * i), 3), displacement_pkpk: dispV === null ? null : round(dispV * (0.35 + 0.05 * i), 3) };
+			return { channel: ch, unreachable_pct: unreachable, gate_pct: gate, held: unreachable > gate, peak_velocity: peakV === null ? null : round(peakV * (0.4 + 0.05 * i), 3), displacement_pkpk: dispV === null ? null : round(dispV * (0.35 + 0.05 * i), 3), note: null };
 		});
 		const drives = r.config.channels
 			.filter((x) => x.role === 'drive')
 			.map((x, k) => {
 				const ceiling = x.ceiling_vpk ?? 5;
-				return { channel: x.channel, peak_v: round(ceiling * (0.48 + 0.04 * k), 2), rms_v: round(ceiling * (0.12 + 0.01 * k), 2), ceiling_v: ceiling };
+				return { channel: x.channel, peak_v: round(ceiling * (0.48 + 0.04 * k), 2), rms_v: round(ceiling * (0.12 + 0.01 * k), 2), ceiling_v: ceiling, over_ceiling: false };
 			});
 		// The setup's own choice: judge a short setup against what it can reach, said on the record.
 		if (r.config.prediction.judge_reachable && r.controls.length > r.drives.length)
@@ -514,7 +522,8 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 					r.reachableOnly.add(c.channel);
 				}
 		const held = controls.some((c) => c.held);
-		r.prediction = { held, controls: controls.sort((a, b) => Number(b.held) - Number(a.held)), drives };
+		const condition = r.identification?.condition_max ?? 10;
+		r.prediction = { held, grid_df_hz: r.derived.grid_df_hz, trusted_pct: 99, condition_max: condition, controls: controls.sort((a, b) => Number(b.held) - Number(a.held)), drives };
 		if (held) {
 			r.state = 'held';
 			r.phase = 'prediction_hold';
@@ -574,6 +583,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		const row: MimoTwrPlayRow = {
 			index: r.rows.length,
 			kind,
+			seed: r.rows.length === 0,
 			rung_db: levelDb,
 			rung,
 			plays_at_rung: kind === 'repeat' ? r.repeatsDone + 1 : r.atRung + 1,
@@ -583,8 +593,12 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			limited: k === 0 && rung === 0,
 			drive_vpk: predicted.map((d) => round(d.peak_v * scale * (1 + 0.03 * (k % 2)), 3)),
 			limit_peak: limitBounds.map((b, j) => round(b * (0.38 + 0.04 * j) * scale, 3)),
-			law: r.rows.length === 0 ? null : { used: true, miss: null, segments: r.derived.segmenting?.count ?? 1, call_ms: round(38 + 4 * r.controls.length, 1), values, model_changed_lines: r.law.changes_model ? 120 - 30 * k : null },
+			law_misses: 0,
+			law_fault: null,
+			law: r.rows.length === 0 ? null : { used: true, miss: null, miss_segment: null, call: 'iterate', segments: r.derived.segmenting?.count ?? 1, call_ms: round(38 + 4 * r.controls.length, 1), values, model_changed_lines: r.law.changes_model ? 120 - 30 * k : null, law_flagged: false },
 			trip,
+			alarms: [],
+			lag_frames: 0,
 			start_frame: Math.round(r.t * r.config.fs_hz),
 			frames,
 			at_s: round(r.t, 2)
@@ -647,7 +661,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 	function end(r: Run, outcome: MimoTwrOutcome, trip: MimoTwrTrip | null, message: string) {
 		r.state = 'finished';
 		r.phase = outcome === 'operator_abort' || outcome === 'aborted' ? 'aborted' : 'stopped';
-		r.end = { outcome, trip, message, ...(r.record ? { record: { ...r.record } } : {}) };
+		r.end = { outcome, reason: trip ? trip.kind : outcome, message, trip, at_s: round(r.t, 2) };
 		r.next = null;
 		if (r.timer) clearInterval(r.timer);
 		r.timer = null;
@@ -921,6 +935,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			phase: 'idle',
 			source: st.source,
 			station: st.ref,
+			structure: st.ref.kind === 'sim' ? (host.structure?.() ?? null) : null,
 			controls: of('control'),
 			monitors: of('monitor'),
 			limits: of('limit'),

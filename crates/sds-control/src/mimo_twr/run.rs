@@ -654,6 +654,12 @@ impl Actor {
             "check": chosen.check,
             "guards": serde_json::to_value(&cfg.config.limits).unwrap_or(Value::Null),
         });
+        // The state names the law as armed: its name, version and file.
+        self.view.law = json!({
+            "id": chosen.facts.id, "name": chosen.facts.identity.name,
+            "version": chosen.facts.identity.version, "sha256": law_json["sha256"],
+            "params": cfg.config.law.params,
+        });
         self.law_segments = match (
             self.plan.derived["segmenting"]["count"].as_u64(),
             chosen.facts.builtin,

@@ -69,7 +69,9 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 	alignment: (t) => `The response on channel ${t.channel} did not line up with its reference`,
 	divergence: (t) => `The error grew for ${num(t.value, 3)} plays in a row (the limit is ${num(t.bound, 3)})`,
 	not_converged: (t) => `A rung spent its plays without a pass: the worst error was ${num(t.value, 3)} % against a gate of ${num(t.bound, 3)} %`,
-	law_fault: (t) => `The control law gave no usable drive ${num(t.value, 3)} times in a row${t.reason ? ` (${t.reason})` : ''}`
+	law_fault: (t) => `The control law gave no usable drive ${num(t.value, 3)} times in a row`,
+	operator: () => 'The operator ended the run',
+	station: () => 'The station stopped delivering frames'
 };
 
 /** How the run ended, in plain words, naming the channel at fault and where in the record. */

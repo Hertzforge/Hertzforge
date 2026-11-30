@@ -214,8 +214,10 @@ export interface MimoTwrConfig {
 	notes?: string;
 	specification?: unknown;
 	record?: { streams: boolean };
-	/** Sent as TWR's and MIMO Shock's are: key, label and value rows. PROTOCOL does not yet say the form. */
+	/** Key, label and value rows, as TWR's and MIMO Shock's are. */
 	metadata?: { key: string; label: string; value: string }[];
+	/** The band the errors and the identification are judged over, Hz; the reference's band when unset. */
+	band_hz?: [number, number];
 }
 
 export interface MimoTwrConfigureParams {
@@ -298,6 +300,7 @@ export interface MimoTwrControlPrediction {
 	held: boolean;
 	peak_velocity: number | null;
 	displacement_pkpk: number | null;
+	note: string | null;
 }
 
 export interface MimoTwrDrivePrediction {
@@ -305,10 +308,14 @@ export interface MimoTwrDrivePrediction {
 	peak_v: number;
 	rms_v: number;
 	ceiling_v: number;
+	over_ceiling: boolean;
 }
 
 export interface MimoTwrPrediction {
 	held: boolean;
+	grid_df_hz: number;
+	trusted_pct: number;
+	condition_max: number;
 	controls: MimoTwrControlPrediction[];
 	drives: MimoTwrDrivePrediction[];
 }
@@ -355,7 +362,9 @@ export type MimoTwrTripKind =
 	| 'alignment'
 	| 'divergence'
 	| 'not_converged'
-	| 'law_fault';
+	| 'law_fault'
+	| 'operator'
+	| 'station';
 
 export interface MimoTwrTrip {
 	kind: MimoTwrTripKind;
@@ -364,15 +373,16 @@ export interface MimoTwrTrip {
 	value: number;
 	bound: number;
 	at_frame: number | null;
-	/** A `law_fault` trip's last miss. */
-	reason?: string;
 }
 
 export interface MimoTwrEnd {
 	outcome: MimoTwrOutcome;
-	trip: MimoTwrTrip | null;
+	/** The end's reason, a word for each way a run ends. */
+	reason: string;
 	message: string;
-	record?: RunRecordRef;
+	trip: MimoTwrTrip | null;
+	/** Station time at the end, s; null when the run ended before it started. */
+	at_s: number | null;
 }
 
 export interface MimoTwrPlaysCount {
@@ -388,11 +398,24 @@ export interface MimoTwrIdentificationFacts {
 	grid_df_hz: number;
 	/** dB against full level; null when it could not be measured. */
 	level_db: number | null;
+	level_rule: string;
 	passed: boolean;
 	/** Per control, in control order. */
 	coherence_mean: number[];
 	trusted_frac: number[];
 	condition_max: number;
+	/** The station's output lag the identification measured, frames. */
+	lag_frames: number | null;
+}
+
+/** The run's law: its id and parameters as configured; its name, version and file from arm on. */
+export interface MimoTwrLawRef {
+	id: string;
+	name?: string;
+	version?: string;
+	/** The law file's SHA-256; null for a built-in. */
+	sha256?: string | null;
+	params: Record<string, unknown>;
 }
 
 export interface MimoTwrState {
@@ -402,6 +425,8 @@ export interface MimoTwrState {
 	title: string;
 	source: DataSource;
 	station: StationRef;
+	/** The simulator structure the run is on; null on hardware. */
+	structure: string | null;
 	grid: MimoTwrGrid | null;
 	clock: ClockDomain;
 	shape: MimoShape | null;
@@ -414,16 +439,20 @@ export interface MimoTwrState {
 	level_db: number | null;
 	rung: number | null;
 	plays: MimoTwrPlaysCount;
-	t_s: number;
+	/** Frames the station has delivered of the play in flight; null between plays. */
+	progress: { frames: number; of: number } | null;
+	t_s: number | null;
 	alarm: boolean;
 	identification: MimoTwrIdentificationFacts | null;
 	prediction: MimoTwrPrediction | null;
 	segmenting: MimoTwrSegmenting | null;
 	last_play: MimoTwrPlayRow | null;
-	law: TwrLawRef | null;
+	law: MimoTwrLawRef | null;
+	/** Unusable law calls in a row. */
+	misses: number;
+	/** The run's folder, from arm on. */
+	record: RunRecordRef | null;
 	end: MimoTwrEnd | null;
-	/** Not in the section's example: the run's folder from arm on, as every other run's state carries it. */
-	record?: RunRecordRef | null;
 }
 
 // ---- Plays ----
@@ -455,29 +484,41 @@ export interface MimoTwrReadings {
 export interface MimoTwrLawCall {
 	used: boolean;
 	miss: string | null;
+	/** The segment a segmented call missed in. */
+	miss_segment: number | null;
+	call: string;
 	segments: number;
 	call_ms: number;
 	values: Record<string, number>;
 	model_changed_lines: number | null;
+	law_flagged: boolean;
 }
 
 export interface MimoTwrPlayRow {
 	index: number;
 	kind: MimoTwrPlayKind;
+	/** The first play, from the identification's model before any correction. */
+	seed: boolean;
 	rung_db: number;
-	rung: number;
+	rung: number | null;
 	plays_at_rung: number;
 	verdict: MimoTwrPlayVerdict;
 	monitors: MimoTwrChannelVerdict[];
 	readings: MimoTwrReadings;
 	limited: boolean;
+	/** Each drive's peak, V, in drive order; empty when the play's drive is not known. */
 	drive_vpk: number[];
-	limit_peak: number[];
+	/** Each limit channel's peak, in limit order; null until the station reports it. */
+	limit_peak: (number | null)[];
+	law_misses: number;
+	law_fault: string | null;
 	law: MimoTwrLawCall | null;
 	trip: MimoTwrTrip | null;
-	start_frame: number;
+	alarms: MimoTwrTrip[];
+	lag_frames: number | null;
+	start_frame: number | null;
 	frames: number;
-	at_s: number;
+	at_s: number | null;
 }
 
 export interface MimoTwrPlaysParams {
@@ -564,7 +605,7 @@ export interface MimoTwrLive {
 	state: MimoTwrRunState;
 	phase: MimoTwrPhase;
 	mode: LadderMode;
-	t_s: number;
+	t_s: number | null;
 	level_db: number | null;
 	rung: number | null;
 	plays: MimoTwrPlaysCount;
