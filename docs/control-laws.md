@@ -1311,6 +1311,187 @@ medians. A mode further than 12 bandwidths from where it was identified is not f
 check it passes every case it runs but the steep reference (above), so it runs on the simulator
 only; it has not run on a shaker.
 
+## MIMO TWR laws
+
+A MIMO time waveform replication law replicates a set of measured records at several control
+points with several shakers at once. The controller identifies the structure, plays the whole
+record on every drive at each rung of a level ladder, measures and judges every control, and
+between plays calls the law for the next drive record of every drive. The level, the ladder, the
+gates, the repeats and every protection are the controller's. The specification's section 17
+states the world in full.
+
+No MIMO TWR law has run on a shaker. The parity results below were measured on synthetic setups
+and on the law math's own vectors.
+
+What differs from the single-output TWR law:
+
+- **The drive is a set of records**, one per drive, and the model is a matrix per line: every
+  control's response to every drive, on the identification's own grid. A law interpolates it to
+  the lines it works on.
+- **Everything is at full level.** The controller scales the drive the law returns down to the
+  rung, and refers each response measured at a rung back up by the rung's attenuation. On a
+  structure that changes with level the law sees a linear extrapolation of the rung's response,
+  so a correction made at a low rung is a correction for the structure at that rung.
+- **The manifest states what the law accepts:** the shapes (as many controls as drives, more, or
+  fewer), the longest record, whether it changes its model, and whether it accepts a record split
+  into segments. The controller refuses a run the law does not accept before the law is built.
+- **Long records are split for a law file.** When one call of a law file would carry more than
+  4 194 304 samples (the reference, the responses, the limit channels, the drive in force and the
+  drive returned, together), the record is split into half-overlapped segments and each seed or
+  iterate is one call per segment; the controller joins the drives under a window that sums to
+  one. A built-in law runs through the same split whenever its law-file form would.
+
+### Writing a MIMO TWR law in Rust
+
+Implement `TwrMimoLaw` (`describe`, `new`, `seed`, `iterate`) from `hertzforge_law_sdk::twr_mimo`
+and export it with `export_twr_mimo_law!`. Build the manifest with `ManifestBuilder`: name,
+version, summary, the shapes, whether it changes its model, the longest record, whether it accepts
+a segmented call, the parameters and the values. The SDK hands the law plain Rust: `Setup` (the
+model as a `MatrixStack` of controls by drives on every line, the band, the weights, the ceilings,
+the gates, the ladder, the segmenting) and `Inputs` (the reference over the call's span, the last
+play's responses and drive, its verdict), and takes `Outputs` back (the drive, the fault flag, the
+values, an optional model report). `twr_mimo::math` is the mathematics the built-in laws run on:
+the model's interpolation, the regularized inverse of one line by shape, the growth limits, the
+segment plan and each built-in law.
+
+Start from the template, `crates/hertzforge-law-sdk/template/twr-mimo`: the built-in `paired` law
+written out in full with its README, and the source the law file `laws/twr-mimo-paired` is built
+from. Copy the folder, rename the package in `Cargo.toml`, change `src/law.rs`, and build it with
+`cargo build --target wasm32-wasip2 --release`. Its walk over the record's lines (`LineWalk`) hands
+your step each line's matrix, the controls' weights and spectra, and applies the growth limits to
+the drive it returns, so a new law is mostly its step.
+
+To check it before it is imported: the template's law compiles natively and runs through the SDK's
+trait under `cargo test` (the SDK's `tests/twr_mimo_example.rs` does that for `paired`, against
+the law math's own `paired`), and the laws crate's tests (`crates/hertzforge-mimo-twr-laws/tests`) show how to
+run a law file under the host through the same whole-record call the controller uses, segments
+and all, and compare it with its native form: they do that for each built-in law. A law file
+is then imported and run on the simulator; hardware arms only with a law file whose check passed.
+
+### What the controller does with a MIMO TWR law's drive
+
+Every one of these holds whatever the law returns:
+
+- the drive is `drives * len` finite samples for the call's span, with at most eight values, each
+  declared and each once, and a model report on the grid's lines; anything else is refused by name
+  and is a miss with the drive in force held;
+- each drive's peak at full level is held to its ceiling, and the drive's peak and each of its
+  lines may rise only so far over the drive last played;
+- the first drive's predicted response is bounded near the first rung's reference;
+- the envelope of every control and every limit channel's bound are watched on every block of a
+  play; a limit channel only trips, and the controller does not shape the next drive for it;
+- under a segmented call each segment's answer is checked as a call of its own, and a miss on any
+  segment is a miss of the whole record;
+- a late, failed, crashed or refused call is a miss; the configured count in a row end the run on
+  a law fault; a law file that traps, runs past its budget or asks for too much memory stays
+  stopped for the rest of the run.
+
+**Time and memory.** Each call has the run's call budget, every segment's call included. A law
+file's constructor has 60 s by default. A law file's memory is capped at 256 MiB; at the largest
+setup (24 controls, 8 limit channels, 12 drives, a record of 1 048 576 frames in 63 segments of
+32 768, a model of 8193 lines) the built-in `matrix` law file held 87.7 MiB, most of it while it
+was built.
+
+### Checking a MIMO TWR law before hardware
+
+The check's cases and requirements are written, before any law was run against them, and every
+number in them is provisional. The runner that plays them on the simulator is not built yet, so
+no law file in this world has a check record, and none may arm on hardware.
+
+Each case is a whole run on the simulator's waveform replication structures at 8192 Hz: a record
+of 4 s (32 768 frames) unless the case says otherwise, the module's ladder of -12, -9, -6, -3 and
+0 dB, at most eight plays at a rung, and a gate of 10 percent rms error on every control. A law
+runs only the cases of the shapes it accepts. Every case first asks, in this order: every law
+answer was used and the run did not end on a law fault; no play was ended by a trip and the run did
+not end in an abort, a safe stop or a fault; a play reached full level; the last play at full level
+passed, within the case's count of plays at full level (3, or 5 where the model or the measurement
+is off); and the run completed. Then the case's own requirement:
+
+| Case | Structure and run | Asks besides |
+|---|---|---|
+| linear 4 x 4 | `twr-linear-4x4` | Nothing more |
+| short transient | Linear 4 x 4, a 1 s record with a burst of 20 ms at four times the record's level at 0.5 s | The worst control's peak error at most 20 percent |
+| more controls than drives | `twr-tall-6x3` | Judged against the response the drives can reach |
+| more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
+| transport delay | Linear 4 x 4, 0.5 ms on every path that the model lacks | Five plays at full level |
+| identification error | Linear 4 x 4, the model 3 dB high on every path | Five plays at full level |
+| measurement noise | Linear 4 x 4, noise 40 dB under full level on every response | Five plays; the global rms error on the last full-level play within 2 points of its best there |
+| near-singular | `twr-near-singular-4x4`, two drives nearly the same at the controls | Five plays; no guard changed the law's drive at full level |
+| light mode | Linear 4 x 4 with a mode at 250 Hz narrower than the identification grid | Five plays; the worst control's spectral error on the last full-level play at most 3 dB |
+| limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its need | No trip |
+| output lag | Linear 4 x 4 on a station that keeps its output 64 frames ahead | Nothing more |
+| softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |
+
+A failed case is recorded with the requirement it broke and the number that broke it. A law file's
+scored verdicts are recorded against its exact file, and the softening cases are kept with them as
+information. A built-in law that fails a case goes on the simulator-only list; that list is empty
+until the check has run.
+
+### The built-in MIMO TWR laws
+
+Each runs natively and as a law file (`laws/twr-mimo-matrix`, `laws/twr-mimo-gradient`,
+`laws/twr-mimo-paired`), from the same mathematics and the same declaration. On the same inputs
+(square, tall and wide setups, a seed and three plays with a rung change, and a record split into
+seven segments) the law file gives the native law's drive within 2e-15 V, and both forms give the
+law math's stored parity vectors within rounding. Each corrects only on the lines in the band where
+a control is trusted, and none changes its model. Every default is the law math's own, except the
+two the law math does not state: `matrix`'s condition limit (1000) and `paired`'s pairing
+(`spread`).
+
+All three share these parameters:
+
+| Key | What it does |
+|---|---|
+| `gain` | The share of each play's correction applied to the next drive, 0.05 to 1 (default 0.5). Lower is slower and more forgiving of an identification error |
+| `start_scale_db` | The first drive's back-off from the model's inverse of the reference, -12 to 0 dB (default 0) |
+| `max_db_per_play` | The most a line's drive may grow in one play, across the drives together, 1 to 9 dB (default 6) |
+| `max_peak_db_per_play` | The most each drive's peak may grow in one play, 1 to 12 dB (default 6) |
+| `growth_floor_db` | How far under the drive's largest line a line may always grow to, 10 to 120 dB (default 40), so a line just admitted is not held at zero |
+
+Each reports `corrected_lines` (the record lines it changed on this call), `clamped_lines` (the
+lines whose growth hit the line limit) and `peak_scale` (the smallest factor a drive's step was
+scaled by to meet the peak limit, 1 where none was). Under a segmented call each count is the
+segment's.
+
+**`matrix`** (the default; every shape). After each play it adds to the drive the gain times the
+regularized inverse of the model applied to the error, line by line: the inverse on a square
+setup, weighted least squares with more controls than drives, least norm with more drives. It is
+the law to start with on a structure that was identified well. Its own parameters:
+
+| Key | What it does |
+|---|---|
+| `regularization` | `tikhonov` (default) shrinks every direction of a line by s / (s^2 + mu^2); `truncate` drops the directions weaker than the largest over the condition limit |
+| `floor` | With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3 (default 0.05) |
+| `condition_limit` | With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10 000 (default 1000) |
+
+Its limit: it assumes the structure responds at test level as it did during the low-level
+identification. On a structure that changes with level it corrects toward the identified structure,
+not the one under test, and a resonance that has moved can be over- or under-driven. Where the
+identification is poorly conditioned the regularization limits the correction, so those
+frequencies may not reach the reference.
+
+**`gradient`** (every shape). After each play it steps the drive along the model's adjoint of the
+weighted error, scaled on each line by one over the square of that line's largest singular value,
+so it forms no inverse and amplifies nothing where the setup is ill-conditioned. It is for a
+near-singular setup, or one whose model is doubtful in its weak directions. It takes only the
+shared parameters. Its limit: it is slow in weak directions, so a frequency where the drives barely
+reach the controls may take many plays to come up, or not come up within a rung's plays.
+
+**`paired`** (square and tall; a setup with more drives than controls is refused). It pairs each
+drive with one control and corrects that drive from that control's error alone, through the pair's
+own response, `conj(H) / (|H|^2 + eps)`, with no cross terms. It is the contributor's template: the
+simplest law that runs, written out in full in `crates/hertzforge-law-sdk/template/twr-mimo`. Its
+own parameters:
+
+| Key | What it does |
+|---|---|
+| `floor` | eps of each pair, as a fraction of that pair's largest response in the band, squared, 0.01 to 0.3 (default 0.05) |
+| `pairing` | `spread` (default) pairs drive j with control j x controls / drives, spreading the drives over a tall setup's controls; `in_order` pairs drive j with control j. The two are the same on a square setup |
+
+Its limit: it has no model of the coupling between pairs. It is for structures whose pairs are
+weakly coupled; on a strongly coupled structure it is expected to fail, which is what it is there
+to show. On a tall setup a control no drive is paired with is not corrected directly.
+
 ## Importing a law
 
 A law file is imported from a path. Hertzforge loads it (which finds the world it implements and
