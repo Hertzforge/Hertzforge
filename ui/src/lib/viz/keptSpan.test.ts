@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Region } from '$lib/protocol/types';
-import { draggedEdges, heldWithin, previewCuts, settled, spanText } from './keptSpan';
+import { draggedEdges, heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
 
 const within = { low: 2, high: 12 };
 const was = { x0: 4, x1: 9 };
@@ -66,5 +66,24 @@ describe('a kept span dragged on a record', () => {
 		expect(draggedEdges({ ...drag, only: 'low' }, 20, 2046)).toEqual({ low: 20 });
 		// a span that only slides has one param
 		expect(draggedEdges({ op: 'x', params: {}, low: 'start' }, 3, 5)).toEqual({ start: 3 });
+	});
+});
+
+describe('a span dragged in the gap its neighbors leave', () => {
+	// a shock window: held between the window before it and the one after, with nothing cut around it
+	const gap = { low: 1.4, high: 2.75 };
+
+	it('is held between the ends of its gap, as a kept span is on its record', () => {
+		expect(heldIn({ between: gap })).toEqual(gap);
+		expect(heldIn({ within, between: gap })).toEqual(within);
+		expect(heldIn({})).toBeUndefined();
+		expect(heldWithin(heldIn({ between: gap })!, 'move', { x0: 1.5, x1: 1.9 }, 2.6, 3)).toEqual({ x0: 2.35, x1: 2.75 });
+	});
+
+	it('let go, is sent inside its gap', () => {
+		expect(settled({ between: gap }, 'move', 1.2, 1.6)).toEqual({ x0: 1.4, x1: 1.6 });
+		expect(settled({ between: gap }, 'high', 1.5, 3.1)).toEqual({ x0: 1.5, x1: 2.75 });
+		// with no gap and no record the edges are sent as they were let go
+		expect(settled({}, 'move', 1.2, 3.1)).toEqual({ x0: 1.2, x1: 3.1 });
 	});
 });

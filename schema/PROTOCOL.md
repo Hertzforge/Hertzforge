@@ -95,10 +95,16 @@ discards; a `span` draws its edges alone. `label` is said when the span is hover
 with `"within":{"low","high"}` is what is kept of a record that runs from `low` to `high`: it
 stays between them while it is dragged, and the `cut` regions drawn with it follow its edges, one
 from `low` to its x0 and one from its x1 to `high`, so the plot shows what would be kept before
-the pointer lets go. A drag with `"only":"low"` or `"only":"high"` moves that edge alone: the
+the pointer lets go. A dragged span with `"between":{"low","high"}` only has to stay clear of
+what is beside it: it stays between `low` and `high` while it is dragged, and nothing else on the
+plot moves with it (a shock window, held in the gap from where the window before it closes to
+where the next one opens). A drag with `"only":"low"` or `"only":"high"` moves that edge alone: the
 other edge stays, the span does not slide, and only that edge's param is sent (a low-pass filter's
 pass band has a high edge to drag and no low one). A region with `figures` has a dragged edge
-sent rounded to that many significant figures, then held inside `within`. A drag with
+sent rounded to that many significant figures, then held inside `within`. A span of another
+operation than the one whose reading it is drawn on (a shock window on the Shocks reading, moved
+by `project.set_shock`) is run the same way when it is let go; on the reading of an operation
+with `commits`, which may be its preview, it is left. A drag with
 `"live":{"op","params"}` names a reading that changes nothing: while the span is being dragged
 the shell runs it with `params` and the edges as they stand, one request at a time and the newest
 edges next, and draws the `series` of the `spectrum` view it answers in place of those on the

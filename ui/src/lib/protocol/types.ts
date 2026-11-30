@@ -178,6 +178,8 @@ export interface Region {
 	snap?: { frame: number; hop: number; low: number; high: number };
 	/** A dragged span that is what is kept of a record, with the record's ends: it stays between them while dragged, and the `cut` regions drawn with it follow its edges. */
 	within?: { low: number; high: number };
+	/** The gap a dragged span may be dragged in, when it only has to stay clear of what is beside it. */
+	between?: { low: number; high: number };
 	/** A dragged edge is sent rounded to this many significant figures. */
 	figures?: number;
 	/**

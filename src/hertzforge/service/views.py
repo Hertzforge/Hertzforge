@@ -117,6 +117,7 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
            window: Sequence[float] | None = None, level: int = 0, rows: int = 1,
            snap: dict[str, float] | None = None,
            within: tuple[float, float] | None = None,
+           between: tuple[float, float] | None = None,
            figures: int | None = None) -> dict[str, Any]:
     """A span of x behind a spectrum's curves: a `frame` averaged from, a
     `cut` left out, a `span` (its edges drawn, nothing shaded), or lines `over` or
@@ -132,7 +133,11 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
     A dragged span that is what is kept of a record carries `within`, the
     record's ends: the span stays between them while it is dragged, and the
     `cut` regions drawn with it follow its edges, one from the low end to its
-    x0 and one from its x1 to the high end. With `figures` an edge let go is
+    x0 and one from its x1 to the high end. A dragged span that only has to
+    stay clear of what is beside it carries `between`, the ends of the gap it
+    may be dragged in (a shock window, from where the window before it closes
+    to where the next one opens): it stays between them while it is dragged,
+    and nothing else on the plot moves with it. With `figures` an edge let go is
     sent rounded to that many significant figures: a pointer is let go at a
     pixel, and a frequency read off one to twelve figures is not a setting
     anyone chose."""
@@ -149,6 +154,8 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
         out['snap'] = {key: float(value) for key, value in snap.items()}
     if within is not None:
         out['within'] = {'low': float(within[0]), 'high': float(within[1])}
+    if between is not None:
+        out['between'] = {'low': float(between[0]), 'high': float(between[1])}
     if figures is not None:
         out['figures'] = int(figures)
     return out

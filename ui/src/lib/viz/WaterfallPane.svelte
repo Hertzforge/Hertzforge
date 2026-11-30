@@ -64,7 +64,7 @@
 	import type { Role, WaterfallView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { draggedSpan, framesText, previewFrames, wallGlyph, windowBands, type DragPart } from './frames';
-	import { heldWithin, previewCuts, settled, spanText } from './keptSpan';
+	import { heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
 	import type { Region } from '$lib/protocol/types';
 	import { colormap, colormapGradient } from './colormap';
 	import { formatCount, formatNumber, formatTick, withUnit } from './format';
@@ -401,6 +401,9 @@
 			// a kept span dragged: the ends it would cut are drawn in place of the ones before, and it says where it stands
 			dragCount = spanText(settled(dragged, draggingRegion.part, draggingRegion.x0, draggingRegion.x1), view.x.unit, dragged.drag?.only);
 			regions = [...previewCuts(shownRegions, dragged.within, draggingRegion).filter((r) => r !== dragged), { ...dragged, x0: draggingRegion.x0, x1: draggingRegion.x1 }];
+		} else if (draggingRegion && dragged?.between) {
+			// a span dragged in its gap says where it stands; the regions are drawn as they are, it at its edges
+			dragCount = spanText(settled(dragged, draggingRegion.part, draggingRegion.x0, draggingRegion.x1), view.x.unit, dragged.drag?.only);
 		} else dragCount = null;
 		if (!regions.length) return;
 		const faces: number[] = [];
@@ -550,8 +553,9 @@
 				draggingRegion = { k, x0: r.x0 + d, x1: r.x1 + d, part };
 			} else if (part === 'low') draggingRegion = { k, x0: Math.min(now.x, r.x1), x1: r.x1, part };
 			else draggingRegion = { k, x0: r.x0, x1: Math.max(now.x, r.x0), part };
-			// a kept span stays on its record
-			if (r.within) draggingRegion = { k, part, ...heldWithin(r.within, part, r, draggingRegion.x0, draggingRegion.x1, logX) };
+			// a kept span stays on its record, and a span with a gap in its gap
+			const ends = heldIn(r);
+			if (ends) draggingRegion = { k, part, ...heldWithin(ends, part, r, draggingRegion.x0, draggingRegion.x1, logX) };
 			buildRegions();
 		};
 		const up = () => {

@@ -31,6 +31,14 @@ export function heldWithin(within: Within, part: DragPart, was: { x0: number; x1
 }
 
 /**
+ * The ends a dragged span is held between, if it is held: its record's, for a span that is what is
+ * kept of one (`within`), or the gap it may be dragged in (`between`).
+ */
+export function heldIn(region: Pick<Region, 'within' | 'between'>): Within | undefined {
+	return region.within ?? region.between;
+}
+
+/**
  * The regions to draw while the kept span is dragged, in place of the ones drawn before it: the
  * cut ends from the record's ends to the span's edges as they stand, and every other region as it
  * was.
@@ -44,12 +52,13 @@ export function previewCuts(regions: Region[], within: Within, span: { x0: numbe
 
 /**
  * A span as it is sent when it is let go: each edge that was dragged rounded to the region's
- * `figures`, when it has them, and the span held inside `within`, which rounding may have taken an
- * edge past. An edge that was not dragged is sent as it stood.
+ * `figures`, when it has them, and the span held inside the ends it is held between (`heldIn`),
+ * which rounding may have taken an edge past. An edge that was not dragged is sent as it stood.
  */
-export function settled(region: Pick<Region, 'figures' | 'within'>, part: DragPart, x0: number, x1: number): { x0: number; x1: number } {
+export function settled(region: Pick<Region, 'figures' | 'within' | 'between'>, part: DragPart, x0: number, x1: number): { x0: number; x1: number } {
 	const round = (x: number) => (region.figures ? Number(x.toPrecision(region.figures)) : x);
-	const inside = (x: number) => (region.within ? Math.max(region.within.low, Math.min(region.within.high, x)) : x);
+	const ends = heldIn(region);
+	const inside = (x: number) => (ends ? Math.max(ends.low, Math.min(ends.high, x)) : x);
 	return { x0: part === 'high' ? x0 : inside(round(x0)), x1: part === 'low' ? x1 : inside(round(x1)) };
 }
 

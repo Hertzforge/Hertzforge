@@ -193,7 +193,8 @@
 			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} />
 			{#if liveForm}
 				{#if a.formRow?.shows}
-					<p class="muted live" data-testid="form-live">Drawn again after each change, when you leave its field.</p>
+					<!-- a reading that asks nothing has no field to leave: its summary says what is dragged on it -->
+					{#if a.formParams.length}<p class="muted live" data-testid="form-live">Drawn again after each change, when you leave its field.</p>{/if}
 				{:else if a.op.commits}
 					<p class="muted live" data-testid="form-live">Drag the span on the plot, or type it here. Each change is stored when you leave its field or let go on the plot.</p>
 				{:else}
