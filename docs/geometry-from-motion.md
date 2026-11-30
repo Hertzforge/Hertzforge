@@ -255,8 +255,10 @@ Otherwise, in the frame of a known geometry, click in the 3-D view where the sen
 surface of a model drawn behind the sensors, or beside it. The one-axis sensor whose line passes
 nearest the place slides along its axis to the point of the line nearest it. Its row in the table
 then says it was slid, the reading lists the sensors slid, and **Apply** makes the geometry with
-them there. Click again to move it again. Without a known geometry the sensors are in a frame of
-their own, where a place means nothing, and no click is taken.
+them there. Click again to move it again. The sensor last clicked, or the first one-axis sensor
+before any click, also has an arrow along its axis: drag the arrow to slide the sensor by hand,
+which is the way to bring it onto a surface seen in the model. Without a known geometry the sensors
+are in a frame of their own, where a place means nothing, and there is no click or arrow.
 
 From a script, `slides` gives the distance along each sensor's axis:
 

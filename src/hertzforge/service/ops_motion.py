@@ -40,8 +40,10 @@ X = Param('x', 'Clicked X', 'number', default=0.0, in_view=True)
 Y = Param('y', 'Clicked Y', 'number', default=0.0, in_view=True)
 Z = Param('z', 'Clicked Z', 'number', default=0.0, in_view=True)
 SEEN = Param('seen', 'Place acted on', 'string', default='', in_view=True)
-#: what `seen` holds before any place was clicked
-NOT_YET = 'none'
+#: the one-axis sensor the arrow in the 3-D view is on (0: the first), and how far the arrow
+#: was just dragged along its axis, in meters
+HANDLE = Param('handle', 'One-axis sensor with the arrow', 'integer', default=0, in_view=True)
+SLIDE_BY = Param('slide_by', 'Dragged along its axis', 'number', default=0.0, in_view=True)
 
 #: a one-axis sensor's line, which it may sit anywhere along (sRGB)
 SLIDE = (139, 148, 158)
@@ -76,6 +78,13 @@ def _slides(text: str) -> dict[int, float]:
         except ValueError:
             raise refused(f'{piece!r} is not a node and how far it is slid, as 90: 0.05') from None
     return out
+
+
+def _handle(recovered: Any, node: int) -> int | None:
+    """The one-axis sensor the arrow is on: `node` where it is one that has a position, or
+    else the first that has; None where there is none."""
+    sliding = [one.node for one in recovered.sensors if one.slides and one.placed]
+    return node if node in sliding else sliding[0] if sliding else None
 
 
 def _clicked(params: dict[str, Any]) -> str:
@@ -326,8 +335,8 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
         rows.append(v.row('One-axis sensors', 'each is somewhere on the line drawn through it; '
                           'its node in the known geometry places it'
                           + ('. Click in the 3-D view where one sits, on the model or beside '
-                             'it, and the nearest slides along its axis to there'
-                             if recovered.framed else '')
+                             'it, and the nearest slides along its axis to there, or drag the '
+                             'arrow on it' if recovered.framed else '')
                           + (f'. Slid: {", ".join(slid)}' if slid else ''), None, 'info'))
     return rows + v.notes(recovered.notes, 'warn')
 
@@ -350,18 +359,25 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     settings = _settings(params, project)
     title = ', '.join(names)
     # a place clicked in the 3-D view that was not acted on yet: the one-axis sensor whose
-    # line passes nearest it slides along its axis to there, and the form keeps how far
+    # line passes nearest it slides along its axis to there, and takes the arrow. The arrow
+    # dragged slides the sensor it is on by that much. The form keeps how far, as `slides`
     clicked = _clicked(params)
-    if params['seen'] and clicked != params['seen']:
+    new_place = bool(params['seen']) and clicked != params['seen']
+    if new_place or params['slide_by']:
         try:
-            node, along = nearest_slide(project.motion_sensors(*names, **settings),
-                                        (params['x'], params['y'], params['z']))
+            before = project.motion_sensors(*names, **settings)
+            if new_place:
+                node, along = nearest_slide(before, (params['x'], params['y'], params['z']))
+            else:
+                node, along = _handle(before, params['handle']), params['slide_by']
         except (TypeError, ValueError) as error:
             raise refused(str(error)) from None
+        if node is None:
+            raise refused('no sensor of one axis has a position to slide along its axis')
         slides = dict(settings['slides'] or {})
         slides[node] = slides.get(node, 0.0) + along
         settings['slides'] = slides
-        params = {**params, 'seen': clicked,
+        params = {**params, 'seen': clicked, 'handle': node, 'slide_by': 0.0,
                   'slides': ', '.join(f'{n}: {d:.9g}' for n, d in slides.items())}
     try:
         recovered = project.motion_sensors(*names, **settings)
@@ -397,16 +413,28 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     else:
         scene = f'Sensors of {title} as they are turned, set out on a grid'
     drawn = _scene(scene, recovered, model)
-    if recovered.framed and any(one.slides and one.placed for one in recovered.sensors):
+    handle = _handle(recovered, params['handle']) if recovered.framed else None
+    if handle is not None:
         # only in a known geometry's frame, where a place means something and a model can be
-        # drawn to click on; the params are the form's own, none of them a length
+        # drawn to click on. The params are the form's own, none of them a length, with the
+        # place last clicked as the one seen, so that only a new click is acted on
         held = {key: params[key] for key in ('source', 'more', 'records', 'more_records', 'low',
-                                             'high', 'known', 'model', 'mirror', 'slides')}
+                                             'high', 'known', 'model', 'mirror', 'slides',
+                                             'x', 'y', 'z')}
+        held = {**held, 'keep': False, 'seen': _clicked(params), 'handle': handle}
         drawn['pick'] = v.picking(
-            'project.geometry_from_motion',
-            {**held, 'keep': False, 'seen': params['seen'] or NOT_YET}, 'point',
-            'Click where a one-axis sensor sits: the nearest slides along its axis to there',
-            ids=[int(node) for node in drawn['node_ids']])
+            'project.geometry_from_motion', held, 'point',
+            'Click where a one-axis sensor sits and it slides along its axis to there, or drag '
+            'the arrow on one', ids=[int(node) for node in drawn['node_ids']])
+        one = recovered.sensor(handle)
+        along = one.reads_along(one.axes[0])
+        across = np.eye(3)[int(np.argmin(np.abs(along)))]
+        across = across - (across @ along) * along
+        across /= np.linalg.norm(across)
+        # one arrow, along the axis: the sensor slides nowhere else and does not turn
+        drawn['gizmo'] = v.gizmo(one.position, [along, across, np.cross(along, across)],
+                                 {'op': 'project.geometry_from_motion', 'params': held,
+                                  'values': {'x': 'slide_by'}})
     return [drawn,
             _motions(f'Singular values of {title}', recovered.motion.bands, recovered.motion.values,
                      # placed on six all the same, whichever way the band was read
@@ -441,10 +469,12 @@ summary='Where the sensors are and how they are turned, read from the data alone
                 'the nodes, the sensors are then turned and set at its positions, and it '
                 'shows which channels do not read the way it has them. A sensor of one axis may '
                 'sit anywhere along that axis: in a known geometry\'s frame, click in the 3-D '
-                'view where it sits and it slides along its axis to there. A model in the '
+                'view where it sits and it slides along its axis to there, or drag the arrow '
+                'on it. A model in the '
                 'coordinates of that geometry can be drawn behind the sensors.',
         params=(_source('geometry_from_motion', 'Time history'), LOW, HIGH, KNOWN, SPAN, MIRROR,
-                MODEL, RECORDS, MORE, MORE_RECORDS, SLIDES, X, Y, Z, SEEN, KEEP),
+                MODEL, RECORDS, MORE, MORE_RECORDS, SLIDES, X, Y, Z, SEEN, HANDLE, SLIDE_BY,
+                KEEP),
         outputs=('shape3d', 'spectrum', 'table', 'reading'),
         run=geometry_from_motion, edits_when=_kept, commits='keep', opens_previewed=True),
 )
