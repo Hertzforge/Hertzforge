@@ -34,12 +34,12 @@ channels) and the problem's reference on the control channels. It reads the
 reference from the set: OBS_SET names the folder holding the set's problems/.
 It takes a few seconds.
 
-The printed benchmark rig (`benchmark-rig`, 2026-11-30) is the hub with four
-bolt-on arms that `benchmark_rig.project` builds: shells, exciters and
+The low-cost physical benchmark rig (`physical-benchmark-rig`, 2026-11-30) is the hub with four
+bolt-on arms that `physical_rig.project` builds: shells, exciters and
 gauges, solved to 1000 Hz, with a channel table set up as a four-exciter
 random test (drives, control channels at the arm tips, responses on the
 hub) and the modes at those channels, all read from the design file
-`demo/benchmark_rig.json`. It takes seconds.
+`demo/physical_rig.json`. It takes seconds.
 
     python scripts/make_examples.py OUT_DIR [--only NAME ...]
 
@@ -294,9 +294,9 @@ def simulated_rig() -> Any:
     return simulated_rig.project(solved=True, problem=problem)
 
 
-def benchmark_rig() -> Any:
-    from hertzforge.demo import benchmark_rig
-    return benchmark_rig.project(solved=True)
+def physical_rig() -> Any:
+    from hertzforge.demo import physical_rig
+    return physical_rig.project(solved=True)
 
 
 def plate_random_run() -> Any:
@@ -326,7 +326,7 @@ EXAMPLES: dict[str, Callable[[], Any]] = {
     'barc-random-specification': barc_random_specification,
     'rc-plate-random-test': rc_plate_random_test,
     'rc-plate-modal-test': rc_plate_modal_test,
-    'benchmark-rig': benchmark_rig,
+    'physical-benchmark-rig': physical_rig,
     'simulated-benchmark-rig': simulated_rig,
     'plate-random-run': plate_random_run,
     'plate-modal-run': plate_modal_run,

@@ -1,5 +1,6 @@
-"""The printed benchmark rig: a hub with bolt-on arms, an exciter under each
-arm's tip, and a gauge on every tip and on the hub, hung free.
+"""The low-cost physical benchmark rig: a 3D printed hub with bolt-on arms,
+an exciter under each arm's tip, and a gauge on every tip and on the hub,
+hung free.
 
 The rig is a low-cost test article for multi-shaker control laws: small audio
 exciters drive it and accelerometers read it, so a multi-shaker control
@@ -29,16 +30,16 @@ and this model puts a flat shell element on every skin and every wall:
   softens. Here they are linear, at their small-level frequencies.
 
 **The design is data.** Every dimension, mass, stiffness and material figure,
-and the test the channel table sets up, is read from `benchmark_rig.json`
+and the test the channel table sets up, is read from `physical_rig.json`
 beside this module (`design`), which is exported from the design's own
 parameter file, the one the CAD is drawn from. The file names its revision
 and carries the answers of an independent model of the same design (its
 `check` block: each build's mass and modes), which this model reproduces.
 To try a change without editing the file, pass a changed copy:
 
-    d = benchmark_rig.design()
+    d = physical_rig.design()
     d['exciter']['magnet_kg'] = 0.110
-    benchmark_rig.build(design=d)
+    physical_rig.build(design=d)
 
 Arms may point only along the grid's axes (0, 90, 180 or 270 degrees). The
 grid is in millimeters; everything else is SI.
@@ -62,7 +63,7 @@ and not controlled, and some are marked as limit channels (by default the
 hub's, since the members that change with level ride on the hub). The table
 names its control loop, 'MIMO Random', with those controls and drives, and
 carries the gauges' sensitivities, ranges and IEPE settings. With the modes
-solved, they are projected onto every channel ('Benchmark Rig Modes @ Test
+solved, they are projected onto every channel ('Physical Rig Modes @ Test
 DOFs').
 
 A drive is the force on the pad alone. The exciter pushes its magnet the
@@ -70,13 +71,13 @@ other way with the same force, and the magnet is in the model on its
 suspension, but a test geometry node carries one force, so a drive here is
 what a shaker bolted to the pad would apply.
 
-    from hertzforge.demo import benchmark_rig
+    from hertzforge.demo import physical_rig
 
-    benchmark_rig.project(solved=True).save('benchmark-rig.hforge')
+    physical_rig.project(solved=True).save('physical-benchmark-rig.hforge')
 
 Run it directly to print the design's builds against its check:
 
-    python3 -m hertzforge.demo.benchmark_rig
+    python3 -m hertzforge.demo.physical_rig
 """
 
 from __future__ import annotations
@@ -96,7 +97,7 @@ from hertzforge.demo import color_groups
 
 MM = 1e-3
 #: the design (see the module description)
-DATA = Path(__file__).with_name('benchmark_rig.json')
+DATA = Path(__file__).with_name('physical_rig.json')
 GAUGES = ('industrial', 'board', 'none')
 JOINTS = ('whole lap', 'near the bolt')
 #: the test geometry's node numbers, first of each run
@@ -154,7 +155,7 @@ class _Builder:
     def __init__(self, d: dict) -> None:
         self.d: dict = d
         self.grid: float = d['grid']['pitch']
-        self.model: fem.Model = fem.Model('Benchmark Rig', length_unit='m')
+        self.model: fem.Model = fem.Model('Physical Rig', length_unit='m')
         self.ids: dict[tuple, int] = {}
         #: {group: GroupProperties} for the shells
         self.shells: dict[str, fem.GroupProperties] = {}
@@ -578,7 +579,7 @@ def project(solved: bool = False, gauges: str = 'industrial', joint: str = 'whol
     """A project to open in the app: the rig, its test geometry and channel
     table linked as the Basis group.
 
-        benchmark_rig.project(solved=True).save('benchmark-rig.hforge')
+        physical_rig.project(solved=True).save('physical-benchmark-rig.hforge')
 
     With `solved`, the modes are solved to the design's `solve_to_hz`, each
     given its `damping`, and projected onto every channel's DOF ('Benchmark
@@ -602,17 +603,17 @@ def project(solved: bool = False, gauges: str = 'industrial', joint: str = 'whol
 
     d = design if design is not None else _read(str(DATA))
     model = build(gauges, joint, d)
-    out = Project('Benchmark Rig')
-    out.add('Benchmark Rig', model)
+    out = Project('Low-Cost Physical Benchmark Rig')
+    out.add('Physical Rig', model)
     geometry, table = channels(model, 'board' if gauges == 'board' else 'industrial', d)
-    out.add('Benchmark Rig Test Geometry', geometry)
-    out.add('Benchmark Rig Channels', table)
-    out.set_basis('Benchmark Rig Test Geometry', 'Benchmark Rig Channels')
+    out.add('Physical Rig Test Geometry', geometry)
+    out.add('Physical Rig Channels', table)
+    out.set_basis('Physical Rig Test Geometry', 'Physical Rig Channels')
     if solved:
-        modes = out.solve_modes('Benchmark Rig', maximum_frequency=d['test']['solve_to_hz'],
+        modes = out.solve_modes('Physical Rig', maximum_frequency=d['test']['solve_to_hz'],
                                 damping=d['test']['damping'])
-        out.project_onto_basis(modes, onto='Benchmark Rig Channels',
-                               name='Benchmark Rig Modes @ Test DOFs')
+        out.project_onto_basis(modes, onto='Physical Rig Channels',
+                               name='Physical Rig Modes @ Test DOFs')
     return out
 
 
