@@ -605,7 +605,11 @@ frames; `scripts/make_golden_runs.sh` rewrites it.
 ## What a MIMO TWR Run Saves
 
 From arm: `run.json` (with the simulator's structure by name in
-`sim.structure`), `table.json`, `setup.json` (the configuration as accepted,
+`sim.structure` and, in `sim.parameters`, what the structure states: its rate,
+band, full level, measurement noise, responses, controls and drives, its level
+rule's design (null for a linear one) and the station's transport delay; the
+resonator bank's resonances and feedthrough are not there, as a structure does
+not play them), `table.json`, `setup.json` (the configuration as accepted,
 whole, in `config`: the channel uses with their weights, gates, ceilings and
 limit bounds, the reference set by SHA-256 with its column assignment, the
 conditioning, the identification with its level rule, the prediction, the

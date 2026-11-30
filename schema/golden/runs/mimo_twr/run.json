@@ -15,17 +15,17 @@
     "model": "twr_structure",
     "parameters": {
       "sample_rate_hz": 8192.0,
-      "resonances": [
-        {
-          "f_hz": 250.0,
-          "q": 20.0
-        }
+      "band_hz": [
+        10.0,
+        2000.0
       ],
+      "full_level_g_rms": 1.0,
       "noise_level": 0.001,
-      "feedthrough": 0.001,
-      "transport_delay_samples": 0,
-      "inputs": 4,
-      "outputs": 4
+      "responses": 4,
+      "controls": 4,
+      "drives": 4,
+      "level_design": null,
+      "transport_delay_samples": 0
     },
     "seed": 6077416718450905856,
     "structure": "twr-linear-4x4"

@@ -672,7 +672,25 @@ pub fn sim_identity(spec: &SimPlantSpec) -> Value {
         identity["structure"] = json!(structure.name());
     }
     if let SimPlant::TwrStructure(structure) = &spec.plant {
+        // A waveform replication structure plays its own modes, not the resonator
+        // bank's resonances or feedthrough: its parameters are the ones it states,
+        // and the station's own that apply to it.
+        let (lo, hi) = structure.band_hz();
         identity["structure"] = json!(structure.name());
+        identity["parameters"] = json!({
+            "sample_rate_hz": spec.sample_rate_hz,
+            "band_hz": [lo, hi],
+            "full_level_g_rms": structure.full_level_g_rms(),
+            "noise_level": spec.noise_level,
+            "responses": spec.max_input_channels,
+            "controls": structure.n_controls(),
+            "drives": spec.max_output_channels,
+            "level_design": structure.level_design().map(|d| json!({
+                "drop_bandwidths": d.drop_bandwidths,
+                "damping_factor": d.damping_factor,
+            })),
+            "transport_delay_samples": spec.transport_delay_samples,
+        });
     }
     identity
 }
@@ -1223,6 +1241,47 @@ mod tests {
             assert_eq!(id["parameters"]["sample_rate_hz"], s.rate_hz());
             assert_eq!(id["parameters"]["noise_level"], s.noise_level());
             assert_eq!(id["seed"], s.noise_seed());
+        }
+    }
+
+    /// A MIMO TWR run's record says what was simulated: the structure by its key and
+    /// its parameters as the structure states them, and none of the resonator bank's
+    /// resonances or feedthrough, which a structure does not play.
+    #[test]
+    fn mimo_twr_the_record_states_the_structure_and_not_the_resonator_bank() {
+        for s in SimTwrStructure::ALL {
+            let name = s.name();
+            let id = sim_identity(&sim_spec(
+                s.rate_hz(),
+                Some(&SimPlant::TwrStructure(s)),
+                None,
+            ));
+            let p = &id["parameters"];
+            assert_eq!(id["model"], "twr_structure", "{name}");
+            assert_eq!(id["structure"], name);
+            assert_eq!(id["seed"], s.noise_seed(), "{name}");
+            assert!(p.get("resonances").is_none(), "{name}: {p}");
+            assert!(p.get("feedthrough").is_none(), "{name}: {p}");
+            let (n_out, n_d) = s.dims();
+            let (lo, hi) = s.band_hz();
+            let level = s.level_design().map_or(Value::Null, |d| {
+                json!({"drop_bandwidths": d.drop_bandwidths, "damping_factor": d.damping_factor})
+            });
+            assert_eq!(
+                p,
+                &json!({
+                    "sample_rate_hz": s.rate_hz(),
+                    "band_hz": [lo, hi],
+                    "full_level_g_rms": s.full_level_g_rms(),
+                    "noise_level": s.noise_level(),
+                    "responses": n_out,
+                    "controls": s.n_controls(),
+                    "drives": n_d,
+                    "level_design": level,
+                    "transport_delay_samples": 0,
+                }),
+                "{name}"
+            );
         }
     }
 
