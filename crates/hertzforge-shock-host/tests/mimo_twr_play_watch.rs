@@ -48,6 +48,14 @@ const SAFETY: Duration = Duration::from_secs(20);
 /// station at `FS` needs (15.6 ms a block), and slower than the simulator
 /// delivers, so a play the firer did not hold to its watch would outrun it.
 const WATCH_COST: Duration = Duration::from_millis(1);
+/// The output cover most tests declare: the simulator's whole 4096-frame
+/// buffer, so the station can cover any hold up to (4096 - 128) / 8192 s,
+/// 484 ms, and the default budget is the budget used.
+const AMPLE_COVER: u32 = 4096;
+/// A small output cover, three blocks (as a station that keeps two blocks of
+/// lookahead and one in flight): a hold of at most (384 - 128) / 8192 s,
+/// 31.25 ms.
+const SMALL_COVER: u32 = 384;
 
 /// The frames the firer states a stop may cost on the simulator, counted from
 /// the last frame of the block the watch stopped on: the blocks read ahead
@@ -77,6 +85,20 @@ struct Log {
     emergency_stops: usize,
     /// Every drive sample the station accepted, in order.
     accepted: Vec<f32>,
+    /// When, after the start, each write was offered and the play was
+    /// stopped: the gaps between them are how long the output went unfed.
+    drive_times: Vec<Instant>,
+}
+
+impl Log {
+    /// The longest the output went without a write after the start.
+    fn longest_unfed(&self) -> Duration {
+        self.drive_times
+            .windows(2)
+            .map(|w| w[1] - w[0])
+            .max()
+            .unwrap_or_default()
+    }
 }
 
 /// A read that fails: on read `at` of a play, the station says it has entered
@@ -167,6 +189,7 @@ impl Backend for Station {
         let mut log = self.log.lock().unwrap();
         log.running = true;
         log.starts += 1;
+        log.drive_times = vec![Instant::now()];
         log.reads = 0;
         log.frames_read = 0;
         self.sim.lock().unwrap().start()
@@ -175,6 +198,7 @@ impl Backend for Station {
         let mut log = self.log.lock().unwrap();
         if log.running {
             log.stops += 1;
+            log.drive_times.push(Instant::now());
         }
         log.running = false;
         self.sim.lock().unwrap().stop()
@@ -206,6 +230,7 @@ impl Backend for Station {
         let mut log = self.log.lock().unwrap();
         if log.running {
             log.written_after_start += accepted;
+            log.drive_times.push(Instant::now());
         }
         log.accepted.extend_from_slice(&drive[..accepted * n_drive]);
         Ok(accepted)
@@ -219,6 +244,9 @@ impl Backend for Station {
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         let mut log = self.log.lock().unwrap();
         log.emergency_stops += 1;
+        if log.running {
+            log.drive_times.push(Instant::now());
+        }
         if self.fail_emergency_stop {
             return Err(HalError::Io(
                 "an emergency stop fault, injected by the test".into(),
@@ -256,6 +284,12 @@ fn route(n: usize) -> Vec<usize> {
 /// nothing else, `transport` frames late on top of the FRF's own partition: a
 /// pure delay of `STRUCTURE_DELAY + transport` frames.
 fn structure(route: &[usize], transport: usize) -> SimBackend {
+    structure_with_cover(route, transport, AMPLE_COVER)
+}
+
+/// [`structure`] on a station that declares `cover` frames of output
+/// lookahead.
+fn structure_with_cover(route: &[usize], transport: usize, cover: u32) -> SimBackend {
     let n = route.len();
     let lines = 257;
     let mut stack = MatrixStack::zeros(lines, n, n);
@@ -274,6 +308,7 @@ fn structure(route: &[usize], transport: usize) -> SimBackend {
         .max_input_channels(64)
         .max_output_channels(64)
         .plant(PlantModel::Frf(frf))
+        .min_lookahead_frames(cover)
         .build()
 }
 
@@ -414,6 +449,8 @@ fn assert_stop_mid_play(n: usize) {
         shot.record_frames,
         shot.queued_at_stop
     );
+    // On ample cover, the caller's budget is the budget used, as before.
+    assert_eq!(shot.effective_budget, Duration::from_millis(100));
     assert_eq!(shot.ahead_blocks, DEFAULT_AHEAD);
     assert!(shot.end.cut_short(), "{:?}", shot.end);
     assert!(m.judged_at >= stop_at && m.judged_at < stop_at + BLOCK as i64);
@@ -716,7 +753,10 @@ fn mimo_twr_a_fast_watch_is_never_late_on_the_plain_simulator() {
         std::thread::sleep(WATCH_COST);
         c.fetch_add(1, Ordering::SeqCst);
         WatchVerdict::Continue
-    });
+    })
+    // This tests the hold, not the budget: as long a budget as the station
+    // covers (484 ms), so a loaded machine's late wake is not a late watch.
+    .with_budget(Duration::from_secs(30));
     let t0 = Instant::now();
     let shot = f
         .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
@@ -740,7 +780,7 @@ fn mimo_twr_a_fast_watch_is_never_late_on_the_plain_simulator() {
 #[test]
 fn mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_its_budget() {
     // A watch that never answers one block until the test lets it, against a
-    // one-second budget: 64 blocks of station time at 8192 Hz.
+    // 400 ms budget: 26 blocks of station time at 8192 Hz.
     let n = 2;
     let rec = record(n, 2 * FS as usize);
     let r = route(n);
@@ -757,7 +797,7 @@ fn mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_it
         blocks += 1;
         WatchVerdict::Continue
     })
-    .with_budget(Duration::from_secs(1));
+    .with_budget(Duration::from_millis(400));
     let t0 = Instant::now();
     let shot = f
         .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
@@ -771,7 +811,8 @@ fn mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_it
          after {fire_s:.3} s",
         shot.end, log.frames_read, shot.ahead_blocks
     );
-    assert_eq!(shot.ahead_blocks, 64);
+    assert_eq!(shot.ahead_blocks, 26);
+    assert_eq!(shot.effective_budget, Duration::from_millis(400));
     match &shot.end {
         WatchEnd::Late {
             at_frame,
@@ -780,7 +821,7 @@ fn mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_it
         } => {
             let first = -((QUIET + STRUCTURE_DELAY) as i64) + (slow_block * BLOCK) as i64;
             assert_eq!(*at_frame, first, "late on the slow block");
-            assert!(*waited > Duration::from_secs(1));
+            assert!(*waited > Duration::from_millis(400));
         }
         other => panic!("a slow watch must end the play late: {other:?}"),
     }
@@ -1104,4 +1145,220 @@ fn mimo_twr_an_emergency_stop_that_fails_falls_back_to_the_stop_and_returns_its_
         Err(ServiceError::Fire(m)) => assert!(m.contains("arm"), "{m}"),
         other => panic!("{other:?}"),
     }
+}
+
+#[test]
+fn mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without_one() {
+    let n = 2;
+    let r = route(n);
+    let budget = Duration::from_millis(100);
+    // Ample cover: the caller's budget.
+    let f = armed(n, Station::new(structure(&r, 0)));
+    assert_eq!(f.watch_budget(budget).unwrap(), budget);
+    // Three blocks of cover, less one block of margin: 31.25 ms.
+    let f = armed(n, Station::new(structure_with_cover(&r, 0, SMALL_COVER)));
+    assert_eq!(
+        f.watch_budget(budget).unwrap(),
+        Duration::from_secs_f64(256.0 / FS)
+    );
+    assert_eq!(
+        f.watch_budget(Duration::from_millis(10)).unwrap(),
+        Duration::from_millis(10)
+    );
+    // One block of cover or less: no hold can be covered, so no watch can be
+    // given time to answer; refused by name, before anything is armed.
+    let station = Station::new(structure_with_cover(&r, 0, BLOCK as u32));
+    let mut f = armed(n, station.clone());
+    match f.watch_budget(budget) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("covers"), "{m}"),
+        other => panic!("{other:?}"),
+    }
+    let rec = record(n, 2000);
+    match f.fire_rows_watched(
+        &rec,
+        n,
+        &mut FireControl::none(),
+        stopping_at(i64::MAX, STRUCTURE_DELAY),
+    ) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("covers"), "{m}"),
+        other => panic!("a station that covers no hold must be refused: {other:?}"),
+    }
+    let log = station.take_log();
+    assert_eq!((log.starts, log.accepted.len()), (0, 0), "{log:?}");
+}
+
+#[test]
+fn mimo_twr_a_slow_answer_on_a_small_cover_ends_late_and_at_zero_without_starving_the_output() {
+    // An answer of 60 ms, inside the caller's 100 ms budget, on a station
+    // whose output covers 46.9 ms: held that long, the output would run dry.
+    let n = 2;
+    let r = route(n);
+    let station = Station::new(structure_with_cover(&r, 0, SMALL_COVER));
+    let mut f = armed(n, station.clone());
+    let rec = record(n, 8000);
+    let slow_block = 10usize;
+    let mut blocks = 0usize;
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        if blocks == slow_block {
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        blocks += 1;
+        WatchVerdict::Continue
+    });
+    let shot = f
+        .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
+        .unwrap();
+    let log = station.take_log();
+    let cover = Duration::from_secs_f64(SMALL_COVER as f64 / FS);
+    println!(
+        "slow answer on a small cover: {:?}; effective budget {:?}, {} blocks ahead; the \
+         output went at most {:?} unfed (cover {cover:?})",
+        shot.end,
+        shot.effective_budget,
+        shot.ahead_blocks,
+        log.longest_unfed()
+    );
+    assert_eq!(shot.effective_budget, Duration::from_secs_f64(256.0 / FS));
+    assert_eq!(shot.ahead_blocks, 2);
+    match &shot.end {
+        WatchEnd::Late {
+            at_frame,
+            cut_short: true,
+            ..
+        } => {
+            let first = -((QUIET + STRUCTURE_DELAY) as i64) + (slow_block * BLOCK) as i64;
+            assert_eq!(*at_frame, first, "late on the slow block");
+        }
+        other => panic!("an answer slower than the cover must end the play late: {other:?}"),
+    }
+    assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
+    // The output was never left unfed for as long as the station covers.
+    assert!(
+        log.longest_unfed() < cover,
+        "the output went {:?} unfed against a {cover:?} cover",
+        log.longest_unfed()
+    );
+    // Every drive at zero within the stated frames.
+    let after = station.run_on(4 * RAMP_FRAMES, n);
+    let drives = drives_seen(&join(&shot.rows.rows, &after), &r, STRUCTURE_DELAY);
+    assert!(zero_from(&drives) <= shot.rows.frames + RAMP_FRAMES);
+}
+
+#[test]
+fn mimo_twr_the_stop_bound_holds_with_the_effective_budget_on_a_small_cover() {
+    let n = 2;
+    let r = route(n);
+    let station = Station::new(structure_with_cover(&r, 0, SMALL_COVER));
+    let mut f = armed(n, station.clone());
+    let rec = record(n, 8000);
+    let shot = f
+        .fire_rows_watched(
+            &rec,
+            n,
+            &mut FireControl::none(),
+            stopping_at(1000, STRUCTURE_DELAY),
+        )
+        .unwrap();
+    let log = station.take_log();
+    let m = measure_stop(&station, &shot, &r);
+    let stated = stated_stop_frames(shot.ahead_blocks);
+    println!(
+        "small cover: the watch judged up to record frame {}; every drive at zero {} frames \
+         later (stated {stated}, {} blocks ahead)",
+        m.judged_at, m.latency, shot.ahead_blocks
+    );
+    // ceil(31.25 ms x 8192 Hz / 128) = 2 blocks: the bound is 128 + 917.
+    assert_eq!(shot.ahead_blocks, 2);
+    assert_eq!(stated, BLOCK + RAMP_FRAMES);
+    assert!(shot.end.cut_short(), "{:?}", shot.end);
+    assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
+    assert!(m.latency <= stated, "{} > {stated}", m.latency);
+}
+
+#[test]
+fn mimo_twr_an_operator_cancel_ends_the_wait_for_answers_after_a_whole_play() {
+    // A short record that plays whole while the watch is held on its first
+    // block; the operator cancels as the last block is read.
+    let n = 2;
+    let rec = record(n, 512);
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
+    let mut first = true;
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        if first {
+            first = false;
+            wait_for(&held);
+        }
+        WatchVerdict::Continue
+    })
+    .with_budget(Duration::from_secs(30));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let raise = Arc::clone(&cancel);
+    let mut observer = move |done: usize, total: usize| {
+        if done == total {
+            raise.store(true, Ordering::SeqCst);
+        }
+    };
+    let mut ctl = FireControl::with_cancel(Some(&cancel));
+    ctl.observer = Some(&mut observer);
+    let t0 = Instant::now();
+    let answer = f.fire_rows_watched(&rec, n, &mut ctl, watch);
+    let fire_s = t0.elapsed().as_secs_f64();
+    release.store(true, Ordering::SeqCst);
+    let log = station.take_log();
+    println!("cancel after a whole play: returned after {fire_s:.3} s");
+    match answer {
+        Err(ServiceError::Cancelled { .. }) => {}
+        other => panic!("the operator's cancel must end the wait: {other:?}"),
+    }
+    // The play had parked already; the cancel adds no stop.
+    assert_eq!((log.stops, log.emergency_stops), (1, 0), "{log:?}");
+}
+
+#[test]
+fn mimo_twr_a_watch_is_not_called_after_a_fire_its_station_failed_has_returned() {
+    // The station fails a read while the watch is held three blocks behind,
+    // with no answer from the watch: the fire returns the station's failure
+    // with blocks still queued for the watch and nothing to halt it.
+    let n = 2;
+    let rec = record(n, 8000);
+    let r = route(n);
+    let mut station = Station::new(structure(&r, 0));
+    let held_block = 5usize;
+    station.read_fault = Some(Arc::new(ReadFault {
+        at: held_block + 3,
+        entered: Arc::new(AtomicBool::new(false)),
+        release: Arc::new(AtomicBool::new(true)),
+    }));
+    let mut f = armed(n, station.clone());
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let (gone_tx, gone_rx) = mpsc::channel();
+    let gone = Gone(gone_tx);
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        let _held_until_the_thread_lets_go = &gone;
+        if counted.fetch_add(1, Ordering::SeqCst) == held_block {
+            wait_for(&held);
+        }
+        WatchVerdict::Continue
+    })
+    .with_budget(Duration::from_secs(30));
+    match f.fire_rows_watched(&rec, n, &mut FireControl::none(), watch) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("injected"), "{m}"),
+        other => panic!("the station's failure must be returned: {other:?}"),
+    }
+    release.store(true, Ordering::SeqCst);
+    gone_rx
+        .recv_timeout(SAFETY)
+        .expect("the watch's thread let its callback go");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        held_block + 1,
+        "the watch was called on the failed play's blocks after the fire returned"
+    );
 }

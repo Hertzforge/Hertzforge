@@ -278,11 +278,15 @@ pub type WatchFn = Box<dyn FnMut(&InputBlock<'_>) -> WatchVerdict + Send + 'stat
 /// hands it over through a queue whose send never waits, then goes back to
 /// feeding the device. The play may run a stated number of blocks ahead of
 /// the blocks the watch has answered, the blocks the device plays in the
-/// budget below ([`WatchedShot::ahead_blocks`]); while that many wait for an
-/// answer it holds its next write, and never for longer than the budget (see
-/// [`BackendPulseFirer::fire_rows_watched`]). On a device that keeps real time
-/// a watch that keeps up never meets the hold; on one that runs faster (the
-/// simulator) the hold keeps the play to its watch.
+/// effective budget ([`WatchedShot::ahead_blocks`]); while that many wait for
+/// an answer it holds its next write, never for longer than the effective
+/// budget: the budget below, clamped to what the station's output can cover
+/// ([`BackendPulseFirer::watch_budget`]), so a held write cannot leave the
+/// output unfed. A watch can meet the hold on any station: on one that runs
+/// faster than real time (the simulator) the hold is what keeps the play to
+/// its watch, and on one that keeps real time a read backlog delivered at
+/// once can put a watch that keeps up on average behind by the stated blocks
+/// (see [`BackendPulseFirer::fire_rows_watched`]).
 ///
 /// # Memory
 ///
@@ -299,10 +303,11 @@ pub type WatchFn = Box<dyn FnMut(&InputBlock<'_>) -> WatchVerdict + Send + 'stat
 ///
 /// On average, less than one block of device time a block (at the default
 /// block, about 15.6 ms at 8192 Hz), or it falls further behind with every
-/// block. Any one block may be answered late by up to the watch's budget
-/// ([`DEFAULT_WATCH_BUDGET`], 100 ms, unless [`Self::with_budget`] says
-/// otherwise), counted on the wall clock from the moment the block was handed
-/// over.
+/// block. Any one block may be answered late by up to the watch's effective
+/// budget, counted on the wall clock from the moment the block was handed
+/// over: the budget asked for ([`DEFAULT_WATCH_BUDGET`], 100 ms, unless
+/// [`Self::with_budget`] says otherwise), or less where the station's output
+/// covers less ([`BackendPulseFirer::watch_budget`]).
 ///
 /// # When it takes longer
 ///
@@ -443,6 +448,10 @@ pub struct WatchedShot {
     /// answered (see [`BackendPulseFirer::fire_rows_watched`] for the bound
     /// it sets on a stop).
     pub ahead_blocks: usize,
+    /// The budget the watch was held to: the caller's, or less where the
+    /// station's output cannot cover it (see
+    /// [`BackendPulseFirer::watch_budget`]).
+    pub effective_budget: Duration,
     /// A failure of the station that came after the watch had already ended
     /// the play (the watch's end above still stands, and the play was still
     /// torn down through the emergency stop). `None` otherwise.
@@ -884,38 +893,53 @@ impl<B: Backend> BackendPulseFirer<B> {
     /// # The play is held to its watch
     ///
     /// The play runs at most `A` blocks ahead of the blocks the watch has
-    /// answered, `A = max(1, ceil(budget x rate / block))`: the blocks the
-    /// station plays in the watch's budget ([`WatchedShot::ahead_blocks`]; 7
-    /// at the default budget, 8192 Hz and a 128-frame block). While `A` blocks
-    /// wait for an answer the play holds its next write, until the watch
-    /// answers one, the operator cancels, or the oldest has waited the budget,
-    /// which ends the play [`WatchEnd::Late`] through the emergency stop. A
-    /// slow watch therefore holds the output for at most the budget. On a
-    /// station that keeps real time a watch that keeps up never meets the
-    /// hold: by the time `A` blocks wait, the oldest has waited about the
-    /// budget. On a station that runs faster than real time (the simulator)
-    /// the hold is what keeps the play to its watch, so a stop there cuts the
-    /// play short as it would on a real station, and a watch that keeps up
-    /// with real time is never late.
+    /// answered, `A = max(1, ceil(b x rate / block))` ([`WatchedShot::ahead_blocks`]),
+    /// where `b` is the effective budget ([`Self::watch_budget`],
+    /// [`WatchedShot::effective_budget`]): the watch's budget, clamped to
+    /// `(L - B) / rate`, the time the station's declared output lookahead `L`
+    /// covers less one block `B`. With ample cover at the default budget,
+    /// 8192 Hz and a 128-frame block, `A` is 7. While `A` blocks wait for an
+    /// answer the play holds its next write, until the watch answers one, the
+    /// operator cancels, or the oldest has waited `b`, which ends the play
+    /// [`WatchEnd::Late`] through the emergency stop. So no write is held
+    /// longer than `b`, and the output, which holds at least `L` frames when
+    /// the station's contract is kept, is not left unfed: an answer slower
+    /// than the cover ends the play late and at zero instead of underrunning
+    /// it. A watch can meet the hold on any station. On a station that keeps
+    /// real time and delivers its reads evenly, a watch that keeps up meets it
+    /// for at most about one block; after a read backlog delivered at once it
+    /// can meet it for up to `b`. On a station that runs faster than real time
+    /// (the simulator) the hold is what keeps the play to its watch, so a stop
+    /// there cuts the play short as it would on a real station.
     ///
     /// # What a stop costs, in frames
     ///
     /// From the input frame that trips the watch (record frame `k`, the
     /// response to drive frame `k`), the station clocks at most
-    /// `A x B - 1 + Q + R` frames before every drive is at zero. `B` is the
-    /// block. `A x B - 1` is the rest of the tripping block and the `A - 1`
-    /// blocks the play may read while the watch decides; with `A` as above it
-    /// is under `budget x rate + B`. `Q` is the frames the station still held
-    /// at the stop and cannot preempt ([`WatchedShot::queued_at_stop`] on such
-    /// a station; nothing on one whose emergency stop takes its queue down
-    /// with it). `R` is the station's emergency taper. Counted from drive
-    /// frame `k`, add the lag. On the simulator `Q` is 0 and `R` is 917
-    /// frames, so at the default budget, 8192 Hz and a 128-frame block a stop
-    /// costs at most 895 + 917 = 1812 frames from the tripping frame (1685 from
-    /// the last frame of its block), which the safety tests measure. The
-    /// bound is computed from the code's contract (the hold,
-    /// `play_block_wise`'s cancel check before every write, each station's
-    /// stated emergency stop) and is not measured on hardware.
+    /// `A x B - 1 + Q + R` frames before every drive is at zero, with `A` from
+    /// the effective budget `b`. `A x B - 1` is the rest of the tripping block
+    /// and the `A - 1` blocks the play may read while the watch decides; it is
+    /// under `b x rate + B`. `Q` is the frames the station still held at the
+    /// stop and cannot preempt ([`WatchedShot::queued_at_stop`] on such a
+    /// station; nothing on one whose emergency stop takes its queue down with
+    /// it). `R` is the station's emergency taper. Counted from drive frame
+    /// `k`, add the lag. On the simulator `Q` is 0 and `R` is 917 frames: at
+    /// the default budget with ample cover, 8192 Hz and a 128-frame block, at
+    /// most 895 + 917 = 1812 frames from the tripping frame (1685 from the
+    /// last frame of its block); with three blocks of declared cover, `b` is
+    /// 31.25 ms, `A` is 2, and the bound is 255 + 917 = 1172 (1045 from the
+    /// last frame of the block). The safety tests measure both. The bound is
+    /// computed from the code's contract (the hold, `play_block_wise`'s cancel
+    /// check before every write, each station's declared lookahead and stated
+    /// emergency stop) and is not measured on hardware.
+    ///
+    /// # The operator's cancel
+    ///
+    /// Seen at every block boundary and every millisecond of a hold, as on an
+    /// unwatched play ([`ServiceError::Cancelled`], the ramped stop). After a
+    /// whole play, while the watch is given its budget to answer what it
+    /// holds, a cancel ends that wait at once: the drive is parked already,
+    /// and the fire returns [`ServiceError::Cancelled`] without the answer.
     ///
     /// # The lag
     ///
@@ -952,7 +976,48 @@ impl<B: Backend> BackendPulseFirer<B> {
         self.check_width(drive, n_drive)?;
         self.refuse_if_spent()?;
         self.check_lag(drive.len() / n_drive, watch.lag_frames)?;
-        self.shoot_watched(drive, n_drive, ctl, watch)
+        let budget = self.watch_budget(watch.budget)?;
+        self.shoot_watched(drive, n_drive, ctl, watch, budget)
+    }
+
+    /// The budget a watch asking for `requested` is held to on this station:
+    /// the smaller of `requested` and the time the station's output covers
+    /// less one block, `(L - B) / rate` with `L` the lookahead the station
+    /// declares it keeps queued (`caps().output_buffer.min_lookahead_frames`)
+    /// and `B` the block. A play is never held longer than that, so a held
+    /// write cannot leave the output unfed. A budget past the cover is
+    /// clamped, as the rate and the block are (the firer adopts what the
+    /// station grants), and the value used is returned here, before the fire,
+    /// and in [`WatchedShot::effective_budget`]. A station that declares no
+    /// output cover, or one of a block or less, is refused by name: no hold
+    /// can be covered, so no watch can be given time to answer. Asked before
+    /// the arm, refused (the rate and block are not known yet).
+    pub fn watch_budget(&self, requested: Duration) -> Result<Duration, ServiceError> {
+        let fs = self.actual_fs_hz.ok_or_else(|| {
+            ServiceError::Fire(
+                "the firer is not armed: a watch's budget is known only once the station's \
+                 rate and block are"
+                    .into(),
+            )
+        })?;
+        let block = self.block_frames.max(1);
+        let cover = self
+            .backend
+            .caps()
+            .output_buffer
+            .map(|o| o.min_lookahead_frames as usize);
+        match cover {
+            None => Err(ServiceError::Fire(
+                "the station declares no output cover (no output buffer contract): a watched \
+                 play cannot hold a write for its watch"
+                    .into(),
+            )),
+            Some(c) if c <= block => Err(ServiceError::Fire(format!(
+                "the station's output covers {c} frames, no more than one {block}-frame block: \
+                 a watched play cannot hold a write, so no watch can be given time to answer"
+            ))),
+            Some(c) => Ok(requested.min(Duration::from_secs_f64((c - block) as f64 / fs))),
+        }
     }
 
     /// A watched play's lag against the lead-out and the record (see
@@ -1173,14 +1238,14 @@ impl<B: Backend> BackendPulseFirer<B> {
         n_drive: usize,
         ctl: &mut FireControl<'_>,
         watch: InputWatch,
+        budget: Duration,
     ) -> Result<WatchedShot, ServiceError> {
         let q = self.quiet_frames;
         let n_inputs = self.n_inputs;
         let n_drive = n_drive.max(1);
+        // `budget` is the watch's own, clamped to what the station covers.
         let InputWatch {
-            lag_frames,
-            budget,
-            watch,
+            lag_frames, watch, ..
         } = watch;
 
         // The watch's thread and its pool, before anything is armed, so the
@@ -1286,6 +1351,7 @@ impl<B: Backend> BackendPulseFirer<B> {
                         end,
                         queued_at_stop: frames_committed.saturating_sub(frames_done),
                         ahead_blocks: ahead,
+                        effective_budget: budget,
                         fault: None,
                     })
                 }
@@ -1312,6 +1378,7 @@ impl<B: Backend> BackendPulseFirer<B> {
                         end,
                         queued_at_stop: 0,
                         ahead_blocks: ahead,
+                        effective_budget: budget,
                         fault: Some(stream_err(e).to_string()),
                     })
                 }
@@ -1322,16 +1389,23 @@ impl<B: Backend> BackendPulseFirer<B> {
                 }
             },
             // 5: park. The record played whole; the watch is given its budget
-            // to answer the blocks it still holds.
+            // to answer the blocks it still holds, unless the operator cancels.
             Ok(_) => {
                 self.backend.stop().map_err(hal_err)?;
-                let end = feed.finish();
+                let Some(end) = feed.finish(cancel) else {
+                    return Err(ServiceError::Cancelled {
+                        frames_done: record_frames,
+                        frames_committed: record_frames,
+                        frames_expected: record_frames,
+                    });
+                };
                 Ok(WatchedShot {
                     rows: captured(rows, record_frames),
                     record_frames,
                     end,
                     queued_at_stop: 0,
                     ahead_blocks: ahead,
+                    effective_budget: budget,
                     fault: None,
                 })
             }
@@ -1523,8 +1597,10 @@ impl Feed {
 
     /// After a whole play: close the queue, give the watch what is left of its
     /// budget to answer what it holds, and say how it ended. A watch still
-    /// busy past the budget is left to finish on its own thread.
-    fn finish(mut self) -> WatchEnd {
+    /// busy past the budget is left to finish on its own thread. The
+    /// operator's cancel ends the wait at once (`None`): the drive is already
+    /// parked, so only the answer is given up.
+    fn finish(mut self, cancel: Option<&AtomicBool>) -> Option<WatchEnd> {
         self.tx = None;
         loop {
             // Records the oldest block as late once it is past the budget.
@@ -1532,11 +1608,15 @@ impl Feed {
             if self.has_end() || self.late.is_some() {
                 break;
             }
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return None;
+            }
             let Some(&(handed, _)) = self.pending.front() else {
                 break;
             };
             let left = self.budget.saturating_sub(handed.elapsed());
-            match self.done.recv_timeout(left) {
+            // Woken by the watch's end; the poll is for the operator's flag.
+            match self.done.recv_timeout(left.min(HOLD_POLL)) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                     self.check_late();
                     break;
@@ -1555,10 +1635,10 @@ impl Feed {
                     cut_short: false,
                 })
             });
-        match end {
+        Some(match end {
             Some(end) => with_cut_short(end, false),
             None => WatchEnd::Played,
-        }
+        })
     }
 }
 
