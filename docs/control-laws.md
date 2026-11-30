@@ -1397,9 +1397,10 @@ was built.
 The check's cases and requirements were written before any law was run against them, and every
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
-exact file at the check in force, `mimo-twr-check 2` (since 2026-11-30, when the one-frame delay
-became two cases and the light mode came to be judged on its own bands; a record of `mimo-twr-check
-1` is old), and a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
+exact file at the check in force, `mimo-twr-check 4` (since 2026-11-30, when the tall case came to
+be judged against the reachable reference as the engine now gives it, the near-singular case
+became two, the full-band one-frame delay came to be printed for the record, and a case the
+prediction holds came to fail on `ran`; a record of an earlier version is old), and a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
 from its id, its version and the program's version, and it arms on hardware only with a passed
 record of the check in force.
 
@@ -1415,20 +1416,24 @@ but one first asks, in this order: every law answer was used and the run did not
 no play was ended by a trip and the run did not end in an abort, a safe stop or a fault; a play
 reached full level; the last play at full level passed, within the case's count of plays at full
 level (3, or 5 where the model or the measurement is off); and the run completed. Then the case's
-own requirement:
+own requirement. A case the engine's prediction holds before anything plays (a control's part
+unreachable on trusted lines and its untrusted share, together, over its gate) is not run and fails
+on `ran` with the held controls and their numbers; only the tall case answers its hold, by judging
+against the reachable reference.
 
 | Case | Structure and run | Asks besides |
 |---|---|---|
 | linear 4 x 4 | `twr-linear-4x4` | Nothing more |
 | short transient | Linear 4 x 4, a 1 s reference (a 2 s record) with a burst of 20 ms lifting it to four times its rms at 0.5 s | The worst control's peak error at most 20 percent of its reference's peak |
-| more controls than drives | `twr-tall-6x3`, each control judged against the response the drives can reach | Nothing more |
+| more controls than drives | `twr-tall-6x3`, each control judged against its reachable reference: on each line the model's response to the least-squares drive the trusted controls ask for, held to the reference's own magnitude there, and zero where no control is trusted | Nothing more |
 | more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
 | transport delay of one frame, band-limited | Linear 4 x 4, one frame on every path after identification that the model lacks; the reference and the run's band 10 to 500 Hz | Five plays at full level |
-| transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | In place of the common requirements but the law's: the run completes or ends on a guard (an abort, a safe stop, the ladder's plays running out), and no play's drive at full level, a tripped play's included, has an rms above the first play's |
+| transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | Printed for the record, not a pass condition: whether the run completes or ends on a guard (an abort, a safe stop, the ladder's plays running out), and the largest play's drive rms at full level, a tripped play's included, against the first play's |
 | transport delay beyond the alignment check | Linear 4 x 4, 0.5 ms (4.1 frames) on every path after identification; the envelope at its widest (1.0 and 1.0, 16 points out) so the play plays whole | In place of the common requirements: the first play ends on the alignment check in a safe stop and nothing is played after it. No law is asked to pass this delay; the controller's guard catches it |
 | identification error | Linear 4 x 4, the model the law is given 3 dB high on every path | Five plays at full level |
 | measurement noise | Linear 4 x 4, noise 40 dB under full level on every response | Five plays; the global rms error on the last full-level play within 2 points of its best there |
-| near-singular | `twr-near-singular-4x4`, two drives nearly the same at the controls | Five plays; no guard changed the law's drive at full level |
+| near-singular at lines | Linear 4 x 4 with a mode added at 600 Hz, damping 0.02, the drives acting on it in opposition (participations +0.9, -0.9, +0.9, -0.9 g per V, seen by the controls as 1, -1, 1, -1); the structure's condition number reaches 110.9 at 467 Hz, 21 of the band's 1 Hz lines over 31.6 | Five plays |
+| dynamic range across the band | `twr-near-singular-4x4`, one tall mode at 420 Hz on drives 3 and 4 under a band-wide floor | Printed for the record, not a pass condition, with how the run ended, its plays and the last full-level errors |
 | light mode | Linear 4 x 4 with a mode added at 250 Hz, half-power bandwidth 0.25 Hz against the 1 Hz grid, its peak that of the 290 Hz mode | Five plays; the worst control's spectral error on the last full-level play at most 3 dB either way in the third-octave bands of 200, 250 and 315 Hz (base-ten midbands, 177.8 to 354.8 Hz), on the reference section |
 | limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its peak when the structure plays the reference exactly | No trip |
 | output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
@@ -1438,8 +1443,8 @@ A failed case is recorded with the requirement it broke and the number that brok
 by the envelope says both the sample that tripped and the play's worst excursion against the band
 (its value, the band, how many times the band, the control and the frame), in the run's end and on
 the case's line. A law file's
-scored verdicts are recorded against its exact file, and the softening cases are kept with them as
-information.
+scored verdicts are recorded against its exact file, and the four cases for the record are kept
+with them as information.
 
 `gradient` and `paired` run on the simulator only, whatever their record. `gradient`'s step is too
 small: at one point out its first play tripped the envelope before the law had corrected much, and

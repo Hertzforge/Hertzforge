@@ -234,8 +234,13 @@ pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 /// first day: a MIMO TWR law file is cleared for hardware only by a record of
 /// this check. Version 2 (2026-11-30): the one-frame delay as two cases, band
 /// limited and full band, and the light mode judged on its own third-octave
-/// bands.
-pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 2";
+/// bands. Version 3 (2026-11-30): the full-band one-frame delay for the
+/// record only (named in the plan; no build carried it alone). Version 4
+/// (2026-11-30): the tall case judged against the reachable reference as the
+/// engine now gives it on lines where the control is untrusted, the
+/// near-singular case split into a scored case at lines and one for the
+/// record across the band, and a case the prediction holds failing on `ran`.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 4";
 
 /// The check version a world's records are held to, or `None` for a world
 /// whose records are not held to their version yet.

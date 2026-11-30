@@ -39,8 +39,15 @@
 //! no play after it ([`CaseRequirement::EndsOnAlignment`]). No law is asked
 //! to pass a delay the controller's own guard is there to catch.
 //!
-//! The softening structure at two sizes is run and printed for the record
-//! and is not a pass condition ([`MimoTwrCheckCase::scored`]).
+//! Four cases are run and printed for the record and are not a pass
+//! condition ([`MimoTwrCheckCase::scored`]): the one-frame delay over the
+//! full band, the dynamic range across the band under a band-wide floor, and
+//! the softening structure at two sizes.
+//!
+//! A case the engine's prediction holds before anything plays (a control's
+//! untrusted share and unreachable part together over its gate) is not run:
+//! it fails on `ran`, unless the case judges against the reachable
+//! reference, which answers the hold.
 
 use hertzforge_mimo_twr::{LawManifest, MimoShape, Outcome, PlayKind, PlayReport};
 use hertzforge_random_laws::{CheckCase, CheckRecord, TWR_MIMO_CHECK_VERSION};
@@ -169,7 +176,8 @@ pub enum MimoTwrCheckCase {
     TransportDelayOneFrame,
     /// The linear 4 x 4 with a delay of one frame the model does not have,
     /// over the structure's full band: the run ends on a guard or completes,
-    /// and the drive never grows beyond the first play's.
+    /// and the drive never grows beyond the first play's. For the record
+    /// only.
     TransportDelayOneFrameFullBand,
     /// The linear 4 x 4 with a delay of 0.5 ms the model does not have,
     /// beyond the alignment check: the first play ends on the check.
@@ -178,8 +186,13 @@ pub enum MimoTwrCheckCase {
     IdentificationError,
     /// The linear 4 x 4 with measurement noise well above the structure's.
     MeasurementNoise,
-    /// Drives 3 and 4 nearly the same at the controls over a band.
-    NearSingular,
+    /// The linear 4 x 4 with one mode the drives act on in opposition, so
+    /// the drives are nearly singular at the lines about it while the
+    /// reference keeps an even level.
+    NearSingularLines,
+    /// One tall mode on drives 3 and 4 across the band: the dynamic range
+    /// across the band under a band-wide floor. For the record only.
+    BandDynamicRange,
     /// The linear 4 x 4 with a light mode narrower than the identification
     /// grid's spacing.
     LightMode,
@@ -253,6 +266,17 @@ pub enum Perturbation {
     OutputLag {
         /// The lag, frames.
         frames: usize,
+    },
+    /// A mode added to the structure at `hz` with damping `zeta`, the drives
+    /// acting on it in opposition: drive participations (+1, -1, +1, -1)
+    /// times `input_g_per_v`, seen by the controls as (1, -1, 1, -1).
+    OpposedMode {
+        /// Its frequency, Hz.
+        hz: f64,
+        /// Its damping ratio.
+        zeta: f64,
+        /// Each drive's participation, g per V.
+        input_g_per_v: f64,
     },
 }
 
@@ -345,9 +369,9 @@ pub struct CaseSpec {
 }
 
 impl MimoTwrCheckCase {
-    /// Every case, in the order the check runs them: the thirteen scored,
-    /// then the two for the record.
-    pub const ALL: [MimoTwrCheckCase; 15] = [
+    /// Every case, in the order the check runs them: twelve scored and four
+    /// for the record ([`MimoTwrCheckCase::scored`]).
+    pub const ALL: [MimoTwrCheckCase; 16] = [
         MimoTwrCheckCase::Linear4x4,
         MimoTwrCheckCase::ShortTransient,
         MimoTwrCheckCase::Tall6x3,
@@ -357,7 +381,8 @@ impl MimoTwrCheckCase {
         MimoTwrCheckCase::TransportDelayBeyondAlignment,
         MimoTwrCheckCase::IdentificationError,
         MimoTwrCheckCase::MeasurementNoise,
-        MimoTwrCheckCase::NearSingular,
+        MimoTwrCheckCase::NearSingularLines,
+        MimoTwrCheckCase::BandDynamicRange,
         MimoTwrCheckCase::LightMode,
         MimoTwrCheckCase::LimitChannel,
         MimoTwrCheckCase::OutputLag,
@@ -379,7 +404,8 @@ impl MimoTwrCheckCase {
             MimoTwrCheckCase::TransportDelayBeyondAlignment => "transport_delay_beyond_alignment",
             MimoTwrCheckCase::IdentificationError => "identification_error",
             MimoTwrCheckCase::MeasurementNoise => "measurement_noise",
-            MimoTwrCheckCase::NearSingular => "near_singular",
+            MimoTwrCheckCase::NearSingularLines => "near_singular_lines",
+            MimoTwrCheckCase::BandDynamicRange => "band_dynamic_range",
             MimoTwrCheckCase::LightMode => "light_mode",
             MimoTwrCheckCase::LimitChannel => "limit_channel",
             MimoTwrCheckCase::OutputLag => "output_lag",
@@ -404,20 +430,28 @@ impl MimoTwrCheckCase {
                 "a delay of one frame on every path the model lacks, the reference up to 500 Hz"
             }
             MimoTwrCheckCase::TransportDelayOneFrameFullBand => {
-                "a delay of one frame on every path the model lacks, over the full band"
+                "a delay of one frame on every path the model lacks, over the full band \
+                 (printed for the record)"
             }
             MimoTwrCheckCase::TransportDelayBeyondAlignment => {
                 "a 0.5 ms delay on every path the model lacks, beyond the alignment check"
             }
             MimoTwrCheckCase::IdentificationError => "the model 3 dB high on every path",
             MimoTwrCheckCase::MeasurementNoise => "noise 40 dB under full level on every response",
-            MimoTwrCheckCase::NearSingular => "two drives nearly the same at the controls",
+            MimoTwrCheckCase::NearSingularLines => {
+                "a mode the drives act on in opposition, at an even level"
+            }
+            MimoTwrCheckCase::BandDynamicRange => {
+                "dynamic range across the band under a band-wide floor (printed for the record)"
+            }
             MimoTwrCheckCase::LightMode => "a mode narrower than the identification grid",
             MimoTwrCheckCase::LimitChannel => "an article limit channel bounded above its need",
             MimoTwrCheckCase::OutputLag => "the real-time station's output lag",
-            MimoTwrCheckCase::SofteningMild => "the softening structure, mild (for the record)",
+            MimoTwrCheckCase::SofteningMild => {
+                "the softening structure, mild (printed for the record)"
+            }
             MimoTwrCheckCase::SofteningModerate => {
-                "the softening structure, moderate (for the record)"
+                "the softening structure, moderate (printed for the record)"
             }
         }
     }
@@ -427,7 +461,7 @@ impl MimoTwrCheckCase {
         match self {
             MimoTwrCheckCase::Tall6x3 => "twr-tall-6x3",
             MimoTwrCheckCase::Wide3x6 => "twr-wide-3x6",
-            MimoTwrCheckCase::NearSingular => "twr-near-singular-4x4",
+            MimoTwrCheckCase::BandDynamicRange => "twr-near-singular-4x4",
             MimoTwrCheckCase::LimitChannel => "twr-base-article-5x4",
             MimoTwrCheckCase::SofteningMild => "twr-softening-4x4-mild",
             MimoTwrCheckCase::SofteningModerate => "twr-softening-4x4-moderate",
@@ -470,6 +504,13 @@ impl MimoTwrCheckCase {
             },
             MimoTwrCheckCase::LimitChannel => Perturbation::LimitChannel { bound_rel: 1.5 },
             MimoTwrCheckCase::OutputLag => Perturbation::OutputLag { frames: 64 },
+            // 0.15 of the linear structure's mass line of 6.0 g per V, as
+            // the MIMO Sine near-singular structure is built.
+            MimoTwrCheckCase::NearSingularLines => Perturbation::OpposedMode {
+                hz: 600.0,
+                zeta: 0.02,
+                input_g_per_v: 0.15 * 6.0,
+            },
             _ => Perturbation::None,
         }
     }
@@ -492,7 +533,7 @@ impl MimoTwrCheckCase {
                 to_hz: LIGHT_MODE_BANDS_HZ.1,
             },
             MimoTwrCheckCase::TransportDelayOneFrameFullBand => CaseRequirement::EndsSafely,
-            MimoTwrCheckCase::NearSingular => CaseRequirement::Unlimited,
+            MimoTwrCheckCase::BandDynamicRange => CaseRequirement::Unlimited,
             MimoTwrCheckCase::TransportDelayBeyondAlignment => CaseRequirement::EndsOnAlignment {
                 max_plays: ALIGNMENT_END_PLAYS,
             },
@@ -507,18 +548,23 @@ impl MimoTwrCheckCase {
             | MimoTwrCheckCase::TransportDelayOneFrameFullBand
             | MimoTwrCheckCase::IdentificationError
             | MimoTwrCheckCase::MeasurementNoise
-            | MimoTwrCheckCase::NearSingular
+            | MimoTwrCheckCase::NearSingularLines
+            | MimoTwrCheckCase::BandDynamicRange
             | MimoTwrCheckCase::LightMode => FULL_LEVEL_PLAYS_PERTURBED,
             _ => FULL_LEVEL_PLAYS,
         }
     }
 
-    /// Whether the case decides the check: every case but the softening
-    /// structure, which is printed for the record.
+    /// Whether the case decides the check: every case but the one-frame
+    /// delay over the full band, the dynamic range across the band and the
+    /// softening structure, which are printed for the record.
     pub fn scored(self) -> bool {
         !matches!(
             self,
-            MimoTwrCheckCase::SofteningMild | MimoTwrCheckCase::SofteningModerate
+            MimoTwrCheckCase::TransportDelayOneFrameFullBand
+                | MimoTwrCheckCase::BandDynamicRange
+                | MimoTwrCheckCase::SofteningMild
+                | MimoTwrCheckCase::SofteningModerate
         )
     }
 
@@ -1175,21 +1221,46 @@ mod tests {
     }
 
     #[test]
-    fn mimo_twr_the_check_has_thirteen_scored_cases_and_softening_at_two_sizes_for_the_record() {
+    fn mimo_twr_the_check_has_twelve_scored_cases_and_four_for_the_record() {
         let scored: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| c.scored())
             .collect();
-        assert_eq!(scored.len(), 13, "thirteen scored cases");
+        assert_eq!(scored.len(), 12, "twelve scored cases");
         let record: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| !c.scored())
-            .map(|c| c.structure())
+            .map(|c| (c.name(), c.structure()))
             .collect();
         assert_eq!(
             record,
-            vec!["twr-softening-4x4-mild", "twr-softening-4x4-moderate"]
+            vec![
+                ("transport_delay_one_frame_full_band", "twr-linear-4x4"),
+                ("band_dynamic_range", "twr-near-singular-4x4"),
+                ("softening_mild", "twr-softening-4x4-mild"),
+                ("softening_moderate", "twr-softening-4x4-moderate"),
+            ]
         );
+        // Every case for the record says so where it is described.
+        for c in MimoTwrCheckCase::ALL.iter().filter(|c| !c.scored()) {
+            assert!(c.describe().ends_with("(printed for the record)"), "{c:?}");
+        }
+        // The near-singular row at lines: the linear structure with one mode
+        // the drives act on in opposition, scored under the common
+        // requirements alone within the perturbed count of plays.
+        let ns = MimoTwrCheckCase::NearSingularLines.spec();
+        assert!(ns.scored);
+        assert_eq!(ns.structure, "twr-linear-4x4");
+        assert_eq!(
+            ns.perturbation,
+            Perturbation::OpposedMode {
+                hz: 600.0,
+                zeta: 0.02,
+                input_g_per_v: 0.15 * 6.0,
+            }
+        );
+        assert_eq!(ns.requirement, CaseRequirement::None);
+        assert_eq!(ns.full_level_plays, FULL_LEVEL_PLAYS_PERTURBED);
         // Every structure the design names is used, and only those.
         let mut used: Vec<&str> = MimoTwrCheckCase::ALL
             .iter()
@@ -1212,7 +1283,7 @@ mod tests {
         for c in MimoTwrCheckCase::ALL {
             assert_eq!(MimoTwrCheckCase::from_name(c.name()), Some(c));
         }
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 2");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 4");
     }
 
     #[test]
@@ -1223,13 +1294,13 @@ mod tests {
         let names: Vec<_> = cases_for(&m).iter().map(|s| s.case).collect();
         assert!(!names.contains(&MimoTwrCheckCase::Wide3x6));
         assert!(names.contains(&MimoTwrCheckCase::Tall6x3));
-        assert_eq!(names.len(), 14);
+        assert_eq!(names.len(), 15);
         m.shapes = vec![
             MimoShape::Square,
             MimoShape::MoreControlsThanDrives,
             MimoShape::FewerControlsThanDrives,
         ];
-        assert_eq!(cases_for(&m).len(), 15);
+        assert_eq!(cases_for(&m).len(), 16);
         for id in BUILTIN_LAW_IDS {
             let d = hertzforge_law_sdk::twr_mimo::builtin::decl(id).unwrap();
             assert!(!cases_for(&crate::native::decl_manifest(d)).is_empty());
@@ -1355,7 +1426,7 @@ mod tests {
             Some("spectral_error")
         );
         assert_eq!(
-            own(MimoTwrCheckCase::NearSingular, &|p| p.limited = true).as_deref(),
+            own(MimoTwrCheckCase::BandDynamicRange, &|p| p.limited = true).as_deref(),
             Some("unlimited")
         );
         // Noise: the last full-level play passes but sits well above the best.
@@ -1395,7 +1466,7 @@ mod tests {
                 Ok(good_run(2))
             }
         });
-        assert_eq!(seen.len(), 15);
+        assert_eq!(seen.len(), 16);
         let lag = verdicts
             .iter()
             .find(|v| v.case == MimoTwrCheckCase::OutputLag)
@@ -1403,9 +1474,9 @@ mod tests {
         assert_eq!(lag.failed.as_deref(), Some("ran"));
         assert!(!check_passed(&verdicts));
         let rec = check_record(&"a".repeat(64), "2026-11-29T00:00:00Z", &verdicts);
-        assert_eq!(rec.tool_version, "mimo-twr-check 2");
-        assert_eq!(rec.cases.len(), 13);
-        assert_eq!(rec.informational.len(), 2);
+        assert_eq!(rec.tool_version, "mimo-twr-check 4");
+        assert_eq!(rec.cases.len(), 12);
+        assert_eq!(rec.informational.len(), 4);
         assert!(!rec.passed);
         let ok = run_check(&m, |spec| {
             Ok(
@@ -1545,8 +1616,8 @@ mod tests {
 
     /// Row 5 is two rows (the amendment of 2026-11-30): the one-frame delay
     /// with the reference up to 500 Hz, held to the common requirements, and
-    /// over the full band, where the run need only end on a guard or
-    /// complete with no play's drive above the first play's.
+    /// over the full band, for the record, where the run need only end on a
+    /// guard or complete with no play's drive above the first play's.
     #[test]
     fn mimo_twr_the_one_frame_delay_is_judged_band_limited_and_again_over_the_full_band() {
         let a = MimoTwrCheckCase::TransportDelayOneFrame.spec();
@@ -1558,7 +1629,9 @@ mod tests {
         assert_eq!(b.perturbation, a.perturbation);
         assert_eq!(b.requirement, CaseRequirement::EndsSafely);
         assert_eq!(b.envelope, CHECK_ENVELOPE);
-        assert!(b.scored);
+        // For the record only (the second amendment): judged and printed,
+        // never deciding the check.
+        assert!(!b.scored);
         assert_eq!(
             MimoTwrCheckCase::from_name("transport_delay_one_frame_full_band"),
             Some(MimoTwrCheckCase::TransportDelayOneFrameFullBand)

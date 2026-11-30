@@ -380,6 +380,21 @@ pub fn model(spec: &CaseSpec, s: TwrStructure) -> Result<PlantModel, String> {
             p.modes.push(m);
         }
         Perturbation::OutputLag { frames } => p.transport_delay_samples += frames,
+        Perturbation::OpposedMode {
+            hz,
+            zeta,
+            input_g_per_v,
+        } => {
+            let sign = |i: usize| if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+            p.modes.push(hertzforge_hal_sim::JointedMode {
+                f_hz: hz,
+                zeta,
+                input_shape: (0..p.n_drives).map(|j| sign(j) * input_g_per_v).collect(),
+                output_shape: (0..p.n_inputs).map(sign).collect(),
+                reference_amplitude: 1.0,
+                level: None,
+            });
+        }
         _ => {}
     }
     Ok(model)
@@ -937,6 +952,79 @@ mod tests {
             plain.transport_delay_samples + 64
         );
         assert_eq!(lag.modes.len(), plain.modes.len());
+    }
+
+    /// Row 9a (the third amendment): the linear structure with one mode at
+    /// 600 Hz the drives act on in opposition. The structure's own
+    /// condition number across the band, at 1 Hz lines, is printed with
+    /// where its largest falls: lines about the mode are near-singular
+    /// (over 31.6) where the plain structure has none, and few lines are.
+    #[test]
+    fn mimo_twr_the_near_singular_lines_row_adds_one_opposed_mode_near_singular_about_it() {
+        use hertzforge_sdm::linalg::condition_numbers;
+        use hertzforge_sdm::MatrixStack;
+        let s = TwrStructure::Linear4x4;
+        let PlantModel::Jointed(plain) = s.build().model else {
+            panic!("jointed");
+        };
+        let spec = MimoTwrCheckCase::NearSingularLines.spec();
+        let PlantModel::Jointed(p) = model(&spec, s).unwrap() else {
+            panic!("jointed");
+        };
+        assert_eq!(p.modes.len(), plain.modes.len() + 1);
+        assert_eq!(p.modes[..plain.modes.len()], plain.modes[..]);
+        assert_eq!(p.transport_delay_samples, plain.transport_delay_samples);
+        let m = p.modes.last().unwrap();
+        assert_eq!((m.f_hz, m.zeta), (600.0, 0.02));
+        let g = 0.15 * 6.0;
+        assert_eq!(m.input_shape, vec![g, -g, g, -g]);
+        assert_eq!(m.output_shape, vec![1.0, -1.0, 1.0, -1.0]);
+        let (lo, hi) = s.band_hz();
+        let freqs: Vec<f64> = (lo.ceil() as usize..=hi.floor() as usize)
+            .map(|k| k as f64)
+            .collect();
+        let nc = s.n_controls();
+        let (_, nd) = s.dims();
+        let cond = |p: &hertzforge_hal_sim::JointedPlant| {
+            let h = p.frf_at_envelope(&freqs, s.rate_hz(), &vec![0.0; p.modes.len()]);
+            let mut hc = MatrixStack::zeros(freqs.len(), nc, nd);
+            for l in 0..freqs.len() {
+                for r in 0..nc {
+                    for c in 0..nd {
+                        hc.data_mut()[(l * nc + r) * nd + c] = h.get(l, r, c);
+                    }
+                }
+            }
+            condition_numbers(&hc).unwrap()
+        };
+        let (c0, c1) = (cond(&plain), cond(&p));
+        let top = |c: &[f64]| {
+            c.iter()
+                .enumerate()
+                .fold((0, 0.0f64), |a, (i, &v)| if v > a.1 { (i, v) } else { a })
+        };
+        let (i0, m0) = top(&c0);
+        let (i1, m1) = top(&c1);
+        let over = c1.iter().filter(|&&v| v > 31.6).count();
+        eprintln!(
+            "the structure's condition: plain at most {m0:.1} at {} Hz; with the opposed \
+             mode at most {m1:.1} at {} Hz, {over} lines over 31.6",
+            freqs[i0], freqs[i1]
+        );
+        // About the mode the plain structure is well conditioned and the
+        // opposed mode makes lines near-singular; few lines are.
+        let about = |c: &[f64]| {
+            freqs
+                .iter()
+                .zip(c)
+                .filter(|(f, &v)| (400.0..=800.0).contains(*f) && v > 31.6)
+                .count()
+        };
+        assert_eq!(about(&c0), 0);
+        assert!(about(&c1) > 0);
+        assert!(m1 > 2.0 * m0, "{m1} against {m0}");
+        assert!((400.0..=800.0).contains(&freqs[i1]), "{}", freqs[i1]);
+        assert!(over < freqs.len() / 10, "{over}");
     }
 
     /// Row 5a (the amendment of 2026-11-30): the band-limited one-frame
