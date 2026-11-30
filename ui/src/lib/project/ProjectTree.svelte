@@ -56,6 +56,8 @@
 		folderText = f.name;
 	}
 	async function commitFolderName(f: Folder) {
+		// Enter, then the blur as the field goes, or Escape and then the blur: named once, or not at all
+		if (namingFolder !== f.key) return;
 		const text = folderText.trim();
 		namingFolder = null;
 		if (text !== f.name) await p.nameGroup(f.members[0], text);
@@ -349,6 +351,9 @@
 		p.renaming = name;
 		newName = name;
 	}
+	// a name typed over is applied when its field is left, by Enter or by a click elsewhere, as the
+	// project's name and a DOF label are; Escape alone leaves it as it was. Each commit clears its
+	// field's state first, so the blur that follows Enter or Escape finds nothing to apply
 	async function commitRename() {
 		const name = p.renaming;
 		const to = newName.trim();
@@ -478,7 +483,7 @@
 			if (e.key === 'Enter') void commitSub(current);
 			if (e.key === 'Escape') p.renamingSub = null;
 		}}
-		onblur={() => (p.renamingSub = null)}
+		onblur={() => void commitSub(current)}
 	/>
 {/snippet}
 
@@ -575,7 +580,7 @@
 							if (e.key === 'Enter') void commitFolderName(folder);
 							if (e.key === 'Escape') namingFolder = null;
 						}}
-						onblur={() => (namingFolder = null)}
+						onblur={() => void commitFolderName(folder)}
 					/>
 				{:else}
 					<span class="name" class:unnamed={!folder.name}>{folderLabel(folder)}</span>
@@ -606,7 +611,7 @@
 						if (e.key === 'Enter') void commitRename();
 						if (e.key === 'Escape') p.renaming = null;
 					}}
-					onblur={() => (p.renaming = null)}
+					onblur={() => void commitRename()}
 				/>
 			{:else}
 				<span class="name">{o.name}</span>
@@ -768,7 +773,7 @@
 										if (e.key === 'Enter') void commitPartRename(photo);
 										if (e.key === 'Escape') p.renamingPart = null;
 									}}
-									onblur={() => (p.renamingPart = null)}
+									onblur={() => void commitPartRename(photo)}
 								/>
 							{:else}
 								<span class="label">{photo}</span>
