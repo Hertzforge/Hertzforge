@@ -60,7 +60,9 @@ pub use play::{
     check_outputs, drive_len_rule, ControlVerdict, InputRule, LawFault, ModelChange, OutputRule,
     PlayInputs, PlayKind, PlayOutputs, PlayVerdict,
 };
-pub use record::{IdentificationRecord, LagSource, LawRecord, RunEnd, RunRecord, RungDrive};
+pub use record::{
+    IdentificationRecord, IdentificationStep, LagSource, LawRecord, RunEnd, RunRecord, RungDrive,
+};
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
 pub use run::{IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles, WholeCall};
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};

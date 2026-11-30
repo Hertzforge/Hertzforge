@@ -33,6 +33,11 @@ pub struct IdentificationRecord {
     pub probe_drive_vrms: f64,
     /// Each control's rms in the probe against its reference's, dB.
     pub probe_control_level_db: Vec<f64>,
+    /// The check plays between the probe and the identification, in order:
+    /// each at most [`crate::limits::IDENTIFICATION_STEP_DB`] over the one
+    /// before.
+    #[serde(default)]
+    pub steps: Vec<IdentificationStep>,
     /// Each drive's level in the identification, volts rms.
     pub drive_vrms: Vec<f64>,
     /// Each control's rms against its reference's, dB, as measured; and
@@ -47,13 +52,23 @@ pub struct IdentificationRecord {
     pub coherence_floor: f64,
     /// Each control's share of the band's lines it trusts, percent.
     pub trusted_pct: Vec<f64>,
-    /// The frames the probe and the identification played, and their time
-    /// at the station's rate with the quiet frames, seconds.
+    /// The frames the probe (and each check play) and the identification
+    /// played, and their time at the station's rate with the quiet frames,
+    /// seconds.
     pub probe_frames: usize,
     pub frames: usize,
     pub seconds: f64,
     /// The model the law was built with.
     pub model: Model,
+}
+
+/// One check play on identification's way up from the probe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IdentificationStep {
+    /// Each drive's level, volts rms.
+    pub drive_vrms: Vec<f64>,
+    /// Each control's rms against its reference's, dB, as measured.
+    pub control_level_db: Vec<f64>,
 }
 
 /// The drive that passed a rung, at full level.

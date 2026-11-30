@@ -86,7 +86,11 @@ pub struct IdentificationPlan {
     pub frames: usize,
     pub blocks: usize,
     pub quiet_frames: usize,
-    /// The station's time for both records and their quiet frames, seconds.
+    /// The most check plays between the probe and the identification, each
+    /// of `probe_frames`.
+    pub max_steps: usize,
+    /// The station's time at most: the probe, every check play, the
+    /// identification and their quiet frames, seconds.
     pub seconds: f64,
 }
 
@@ -698,7 +702,14 @@ impl MimoTwrEngine {
             frames,
             blocks,
             quiet_frames: quiet,
-            seconds: (probe_frames + frames + 4 * quiet) as f64 / fs,
+            max_steps: IDENTIFICATION_MAX_STEPS,
+            seconds: identification_seconds(
+                probe_frames,
+                frames,
+                quiet,
+                IDENTIFICATION_MAX_STEPS,
+                fs,
+            ),
         })
     }
 
@@ -914,11 +925,35 @@ impl MimoTwrEngine {
         let (nc, nl) = (self.controls.len(), self.limits.len());
         let nfft = plan.grid_points;
         let band = band_lines(nfft, fs, self.band.0, self.band.1);
-        // The probe.
-        let probe_v = (id.max_drive_vrms * db(PROBE_LEVEL_DB))
-            .min(self.ceilings.iter().fold(f64::INFINITY, |a, c| a.min(*c)) / EXCITATION_CREST);
+        // Each excitation is generated at 1 V rms and scaled on its own
+        // measured peak: no drive's peak passes its ceiling's margin.
         let pl = plan.probe_frames;
-        let probe = excitation(pl, fs, self.band, &vec![probe_v; nd], 0x5eed);
+        let len = plan.frames;
+        let unit_probe = excitation(pl, fs, self.band, &vec![1.0; nd], 0x5eed);
+        let unit_ex = excitation(len, fs, self.band, &vec![1.0; nd], 0x1d3a);
+        let room = |d: usize, unit: &[Vec<f64>]| {
+            let p = checked_peak(&unit[d]);
+            if p > 0.0 {
+                EXCITATION_PEAK_MARGIN * self.ceilings[d] / p
+            } else {
+                f64::INFINITY
+            }
+        };
+        let cap: Vec<f64> = (0..nd)
+            .map(|d| {
+                room(d, &unit_probe)
+                    .min(room(d, &unit_ex))
+                    .min(id.max_drive_vrms)
+            })
+            .collect();
+        // The probe.
+        let probe_v = cap
+            .iter()
+            .fold(id.max_drive_vrms * db(PROBE_LEVEL_DB), |a, c| a.min(*c));
+        let probe: Vec<Vec<f64>> = unit_probe
+            .iter()
+            .map(|r| r.iter().map(|x| x * probe_v).collect())
+            .collect();
         let flat: Vec<f64> = probe.concat();
         let rows = match self.fire(&flat, pl, self.watch_plan(None)) {
             Ok((rows, _)) => rows,
@@ -950,8 +985,13 @@ impl MimoTwrEngine {
             .map(|c| 20.0 * (rms_about_mean(&resp[c]) / ref_rms[c]).log10())
             .collect();
         let first_rung = self.config.ladder.rungs_db[0];
-        let crest_cap = |d: usize| (self.ceilings[d] / EXCITATION_CREST).min(id.max_drive_vrms);
-        let drive_vrms: Vec<f64> = match id.level_rule {
+        // The rule's aim, never over the first rung (the setup refuses a
+        // level over it).
+        let aim = match id.level_rule {
+            LevelRule::UnderReference => id.level_db,
+            LevelRule::FirstRungDrive => first_rung,
+        };
+        let mut target: Vec<f64> = match id.level_rule {
             LevelRule::UnderReference => {
                 let s = (0..nc)
                     .map(|c| {
@@ -964,7 +1004,7 @@ impl MimoTwrEngine {
                     })
                     .fold(f64::INFINITY, f64::min);
                 let s = if s.is_finite() { s } else { 1.0 };
-                (0..nd).map(|d| (probe_v * s).min(crest_cap(d))).collect()
+                (0..nd).map(|d| (probe_v * s).min(cap[d])).collect()
             }
             LevelRule::FirstRungDrive => {
                 let rr: Vec<&[f64]> = resp.iter().map(|r| r.as_slice()).collect();
@@ -980,29 +1020,70 @@ impl MimoTwrEngine {
                 )
                 .map_err(cfg_err)?;
                 let p = self.law_math_prediction(&pm.model, nc, nd)?;
-                let v: Vec<f64> = (0..nd)
-                    .map(|d| (p.drive_rms[d] * db(first_rung)).min(crest_cap(d)))
-                    .collect();
-                // The first drive's rms played as flat random is not its
-                // spectrum: through the resonances it can read well over
-                // the first rung. The probe is linear in level, so no
-                // control is let past the first rung's level by it.
-                let k = v.iter().fold(0.0f64, |m, x| m.max(x / probe_v));
-                let worst = probe_control_level_db
-                    .iter()
-                    .fold(f64::NEG_INFINITY, |m, l| m.max(*l))
-                    + 20.0 * k.log10();
-                let back = if worst > first_rung {
-                    db(first_rung - worst)
-                } else {
-                    1.0
-                };
-                v.iter().map(|x| x * back).collect()
+                (0..nd)
+                    .map(|d| (p.drive_rms[d] * db(first_rung)).min(cap[d]))
+                    .collect()
             }
         };
+        // The way up: from the last level checked, the identification's
+        // level is predicted linearly (the first drive's rms played as flat
+        // random is not its spectrum, so through the resonances it can read
+        // well over the first rung) and backed off when a control would pass
+        // the aim; while it is more than a step away, a probe-length check
+        // play is taken one step up, under the watch.
+        let step = db(IDENTIFICATION_STEP_DB);
+        let rise = |t: &[f64], a: &[f64]| t.iter().zip(a).fold(0.0f64, |m, (t, a)| m.max(t / a));
+        let mut at = vec![probe_v; nd];
+        let mut at_db = probe_control_level_db.clone();
+        let mut steps: Vec<IdentificationStep> = Vec::new();
+        loop {
+            let worst = at_db.iter().fold(f64::NEG_INFINITY, |m, l| m.max(*l))
+                + 20.0 * rise(&target, &at).log10();
+            if worst > aim {
+                let back = db(aim - worst);
+                target.iter_mut().for_each(|v| *v *= back);
+            }
+            if rise(&target, &at) <= step {
+                break;
+            }
+            if steps.len() == IDENTIFICATION_MAX_STEPS {
+                // Never more than a step over the last level checked.
+                for (t, a) in target.iter_mut().zip(&at) {
+                    *t = t.min(a * step);
+                }
+                break;
+            }
+            let next: Vec<f64> = target
+                .iter()
+                .zip(&at)
+                .map(|(t, a)| t.min(a * step))
+                .collect();
+            let rows = match self.fire(&at_levels(&unit_probe, &next), pl, self.watch_plan(None)) {
+                Ok((rows, _)) => rows,
+                Err(t) => return Err(self.trip_end(t)),
+            };
+            at_db = self
+                .controls
+                .iter()
+                .enumerate()
+                .map(|(c, ch)| {
+                    let r = aligned(&rows[ch.slot], self.quiet, self.lag, pl);
+                    20.0 * (rms_about_mean(&r) / ref_rms[c]).log10()
+                })
+                .collect();
+            at = next;
+            steps.push(IdentificationStep {
+                drive_vrms: at.clone(),
+                control_level_db: at_db.clone(),
+            });
+        }
+        let drive_vrms = target;
         // The identification.
-        let len = plan.frames;
-        let ex = excitation(len, fs, self.band, &drive_vrms, 0x1d3a);
+        let ex: Vec<Vec<f64>> = unit_ex
+            .iter()
+            .zip(&drive_vrms)
+            .map(|(r, k)| r.iter().map(|x| x * k).collect())
+            .collect();
         let rows = match self.fire(&ex.concat(), len, self.watch_plan(None)) {
             Ok((rows, _)) => rows,
             Err(t) => return Err(self.trip_end(t)),
@@ -1035,11 +1116,13 @@ impl MimoTwrEngine {
             .map(|c| 20.0 * (rms_about_mean(&resp[c]) / ref_rms[c]).log10())
             .collect();
         let level_db = control_level_db.iter().sum::<f64>() / nc as f64;
+        let nsteps = steps.len();
         self.ident = Some(IdentificationRecord {
             level_rule: id.level_rule,
             level_db_setting: id.level_db,
             probe_drive_vrms: probe_v,
             probe_control_level_db,
+            steps,
             drive_vrms,
             control_level_db,
             level_db,
@@ -1051,7 +1134,7 @@ impl MimoTwrEngine {
             trusted_pct: trusted_share.iter().map(|s| 100.0 * s).collect(),
             probe_frames: pl,
             frames: len,
-            seconds: plan.seconds,
+            seconds: identification_seconds(pl, len, plan.quiet_frames, nsteps, fs),
             model: model.clone(),
         });
         let _ = nl;
@@ -2270,6 +2353,21 @@ pub(crate) fn rung_step(
 }
 
 /// The absolute peak of `x`, infinite when a sample is not finite.
+/// The station's time for the probe, `steps` check plays of the probe's
+/// length and the identification, each with its quiet frames before and
+/// after, seconds.
+fn identification_seconds(probe: usize, frames: usize, quiet: usize, steps: usize, fs: f64) -> f64 {
+    ((1 + steps) * probe + frames + 2 * quiet * (2 + steps)) as f64 / fs
+}
+
+/// `unit` (one row per drive, at 1 V rms) with each row times its level.
+fn at_levels(unit: &[Vec<f64>], vrms: &[f64]) -> Vec<f64> {
+    unit.iter()
+        .zip(vrms)
+        .flat_map(|(r, k)| r.iter().map(move |x| x * k))
+        .collect()
+}
+
 pub(crate) fn checked_peak(x: &[f64]) -> f64 {
     x.iter().fold(0.0f64, |m, v| {
         if v.is_finite() {

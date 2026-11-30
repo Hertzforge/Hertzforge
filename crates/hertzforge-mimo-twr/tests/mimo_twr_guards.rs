@@ -38,8 +38,6 @@ const RAMP_FRAMES: usize = 917;
 /// The read the faults start on in the first play: past the quiet frames
 /// and the lead-in, inside the section.
 const FAULT_READ: usize = 60;
-/// Starts: 1 the probe, 2 the identification, 3 the first play.
-const FIRST_PLAY: usize = 3;
 
 fn engine(s: TwrStructure, cfg: MimoTwrConfig, law: Arc<dyn MimoTwrLawFactory>) -> MimoTwrEngine {
     MimoTwrEngine::new(cfg, Arc::new(reference(s, SECTION, 11)), law, whole).unwrap()
@@ -54,10 +52,11 @@ fn arm(e: &mut MimoTwrEngine, s: TwrStructure, st: &Station) {
 /// ahead of the trip's frame, and nothing was written after.
 fn stopped_within_bound(e: &MimoTwrEngine, st: &Station, at_frame: usize) -> usize {
     let rec = e.record();
+    let first = played_before_runs(e) + 1;
     let log = st.log.lock().unwrap();
     assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
     let (start, read) = log.at_emergency_stop[0];
-    assert_eq!(start, FIRST_PLAY);
+    assert_eq!(start, first);
     let trip_row = rec.quiet_frames + rec.lag_frames + at_frame;
     let past = read.saturating_sub(trip_row);
     assert!(
@@ -114,7 +113,7 @@ fn mimo_twr_an_envelope_abort_mid_play_ends_every_drive_at_zero_inside_the_state
     let cfg = config(s, &r, "matrix");
     let kick = 3.0 * s.full_level_g_rms() as f32;
     let st = Station::new(station(s)).with_fault(
-        FIRST_PLAY,
+        first_play(s, &cfg),
         FAULT_READ,
         Fault::Offset {
             slot: 0,
@@ -147,7 +146,7 @@ fn mimo_twr_an_input_overload_mid_play_stops_the_run_and_names_the_input() {
     let cfg = config(s, &r, "matrix");
     // The table's range is 100 g on every input: 99 g more on input 1.
     let st = Station::new(station(s)).with_fault(
-        FIRST_PLAY,
+        first_play(s, &cfg),
         FAULT_READ,
         Fault::Offset {
             slot: 1,
@@ -179,7 +178,7 @@ fn mimo_twr_a_trip_in_the_last_blocks_of_a_play_gets_its_one_emergency_stop() {
     drop(e);
     for from in [reads - 1, reads] {
         let st = Station::new(station(s)).with_fault(
-            FIRST_PLAY,
+            first_play(s, &config(s, &r, "matrix")),
             from,
             Fault::Offset {
                 slot: 1,
@@ -211,7 +210,11 @@ fn mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name() {
     // loss rule alone.
     cfg.tolerances.envelope_alarm_frac = 50.0;
     cfg.tolerances.envelope_abort_frac = 100.0;
-    let st = Station::new(station(s)).with_fault(FIRST_PLAY, FAULT_READ, Fault::Lost { slot: 2 });
+    let st = Station::new(station(s)).with_fault(
+        first_play(s, &cfg),
+        FAULT_READ,
+        Fault::Lost { slot: 2 },
+    );
     let mut e = engine(s, cfg, builtin("matrix"));
     arm(&mut e, s, &st);
     e.identify().unwrap();
@@ -227,7 +230,11 @@ fn mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_state
     let r = reference(s, SECTION, 11);
     let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
     let st = Station::new(station(s))
-        .with_fault(FIRST_PLAY, FAULT_READ, Fault::Raise)
+        .with_fault(
+            first_play(s, &config(s, &r, "matrix")),
+            FAULT_READ,
+            Fault::Raise,
+        )
         .raising(e.handles().abort);
     arm(&mut e, s, &st);
     e.identify().unwrap();
@@ -236,10 +243,11 @@ fn mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_state
     assert_eq!(e.end().unwrap().outcome, Outcome::OperatorAbort);
     // The abort is not on the record's time line: it is measured from the
     // read the operator raised it on.
+    let first = played_before_runs(&e) + 1;
     let log = st.log.lock().unwrap();
     assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
     let (start, read) = log.at_emergency_stop[0];
-    assert_eq!(start, FIRST_PLAY);
+    assert_eq!(start, first);
     let past = read.saturating_sub(log.raised_at.unwrap());
     assert!(
         past <= BLOCK + (AHEAD - 1) * BLOCK,
@@ -298,7 +306,11 @@ fn abort_through(cancel: bool) -> Vec<&'static str> {
     let r = reference(s, SECTION, 11);
     let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
     let st = Station::new(station(s))
-        .with_fault(FIRST_PLAY, FAULT_READ, Fault::Raise)
+        .with_fault(
+            first_play(s, &config(s, &r, "matrix")),
+            FAULT_READ,
+            Fault::Raise,
+        )
         .raising(e.handles().abort);
     let firer = hertzforge_shock_host::BackendPulseFirer::new(
         st.clone(),
@@ -315,10 +327,11 @@ fn abort_through(cancel: bool) -> Vec<&'static str> {
     let t = e.play().unwrap().trip.clone().unwrap();
     assert_eq!(t.kind, TripKind::Operator);
     assert_eq!(e.end().unwrap().outcome, Outcome::OperatorAbort);
+    let first = played_before_runs(&e) + 1;
     let log = st.log.lock().unwrap();
     assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
     let (start, read) = log.at_emergency_stop[0];
-    assert_eq!(start, FIRST_PLAY);
+    assert_eq!(start, first);
     let past = read.saturating_sub(log.raised_at.unwrap());
     assert!(
         past <= BLOCK + (AHEAD - 1) * BLOCK,
@@ -331,7 +344,7 @@ fn abort_through(cancel: bool) -> Vec<&'static str> {
         .iter()
         .enumerate()
         .filter(|(_, e)| **e == "start")
-        .nth(FIRST_PLAY - 1)
+        .nth(first - 1)
         .unwrap()
         .0;
     log.events[at + 1..].to_vec()
@@ -363,7 +376,11 @@ fn mimo_twr_an_operator_stop_mid_play_lets_the_record_end_at_rest_then_parks() {
     let r = reference(s, SECTION, 11);
     let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
     let st = Station::new(station(s))
-        .with_fault(FIRST_PLAY, FAULT_READ, Fault::Raise)
+        .with_fault(
+            first_play(s, &config(s, &r, "matrix")),
+            FAULT_READ,
+            Fault::Raise,
+        )
         .raising(e.handles().stop);
     arm(&mut e, s, &st);
     e.identify().unwrap();

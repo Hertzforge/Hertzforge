@@ -106,9 +106,23 @@ pub const IDENTIFICATION_MIN_BLOCKS: usize = 32;
 /// The overlap of identification's averages.
 pub const IDENTIFICATION_OVERLAP: f64 = 0.5;
 
-/// The excitation's crest allowance: a random drive's peak is taken as this
-/// many times its rms when its level is held under a drive's ceiling.
-pub const EXCITATION_CREST: f64 = 4.0;
+/// An excitation's measured peak is held at or under this share of its
+/// drive's ceiling. The peak is measured on the record actually generated,
+/// not taken from a crest allowance: a Gaussian record's crest is not
+/// bounded (Linear 4x4's identification read 4.96).
+pub const EXCITATION_PEAK_MARGIN: f64 = 0.9;
+
+/// Identification rises from the probe to its level in steps of at most
+/// this, dB, each a probe-length check play under the watch. After each the
+/// control levels are measured again and the identification level backed
+/// off if a control would pass the rule's level.
+pub const IDENTIFICATION_STEP_DB: f64 = 10.0;
+
+/// The most check plays identification takes: the probe is
+/// [`PROBE_LEVEL_DB`] under the highest identification drive, so this many
+/// steps of [`IDENTIFICATION_STEP_DB`] and the identification itself cover
+/// the whole rise.
+pub const IDENTIFICATION_MAX_STEPS: usize = 5;
 
 /// A control is identified when at least this share of its lines in the band
 /// is trusted; under it the run holds (`coherence_hold`).

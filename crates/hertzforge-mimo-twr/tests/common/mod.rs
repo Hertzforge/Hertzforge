@@ -300,3 +300,19 @@ pub fn law_file(name: &str) -> Vec<u8> {
     }
     panic!("{file} is not built: run `bash scripts/build_laws.sh`");
 }
+
+/// The station start the first play is under `cfg` on `s`: after the probe,
+/// identification's check plays and the identification. The simulator is
+/// deterministic, so a dry identification on a station of its own counts
+/// them.
+pub fn first_play(s: TwrStructure, cfg: &MimoTwrConfig) -> usize {
+    let mut e = armed(s, cfg.clone(), reference(s, SECTION, 11), builtin("matrix"));
+    e.identify().expect("the dry identification");
+    played_before_runs(&e) + 1
+}
+
+/// The starts before the run's first play: the probe, each check play and
+/// the identification.
+pub fn played_before_runs(e: &MimoTwrEngine) -> usize {
+    2 + e.record().identification.expect("identified").steps.len()
+}

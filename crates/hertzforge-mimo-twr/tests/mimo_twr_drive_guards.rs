@@ -17,9 +17,6 @@ use hertzforge_module_abi::StationClass;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Starts: 1 the probe, 2 the identification, 3 the first play.
-const FIRST_PLAY: usize = 3;
-
 fn engine(s: TwrStructure, cfg: MimoTwrConfig, law: Arc<dyn MimoTwrLawFactory>) -> MimoTwrEngine {
     MimoTwrEngine::new(cfg, Arc::new(reference(s, SECTION, 11)), law, whole).unwrap()
 }
@@ -106,10 +103,11 @@ fn mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_
     assert!(call.limited_by.iter().any(|l| l == "peak_rise"), "{call:?}");
     assert!(call.limited_by.iter().any(|l| l == "line_rise"), "{call:?}");
     let first_rung = e.reports()[0].rung_db;
+    let before = played_before_runs(&e);
     let log = st.log.lock().unwrap();
     let (p1, p2) = (
-        log.peak_written[FIRST_PLAY - 1] as f64,
-        log.peak_written[FIRST_PLAY] as f64,
+        log.peak_written[before] as f64,
+        log.peak_written[before + 1] as f64,
     );
     // What was played rose at most the rise allowed and the rung's step.
     let allowed = 10f64.powf((rise_db + second.rung_db - first_rung) / 20.0);
@@ -184,8 +182,8 @@ fn mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it
     assert_eq!(end.outcome, Outcome::LawFault);
     assert!(end.detail.contains("first"), "{}", end.detail);
     assert!(e.reports().is_empty());
-    // The probe and the identification, and no play.
-    assert_eq!(st.log.lock().unwrap().starts, FIRST_PLAY - 1);
+    // The probe, the check plays and the identification, and no play.
+    assert_eq!(st.log.lock().unwrap().starts, played_before_runs(&e));
 }
 
 #[test]
@@ -239,7 +237,8 @@ fn mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run() {
     // the alignment check alone.
     cfg.tolerances.envelope_alarm_frac = 50.0;
     cfg.tolerances.envelope_abort_frac = 100.0;
-    let st = Station::new(station(s)).with_fault(FIRST_PLAY, 1, Fault::Delay { frames: 4 });
+    let st =
+        Station::new(station(s)).with_fault(first_play(s, &cfg), 1, Fault::Delay { frames: 4 });
     let mut e = engine(s, cfg, builtin("matrix"));
     arm(&mut e, s, &st);
     e.identify().unwrap();
