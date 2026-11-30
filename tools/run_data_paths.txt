@@ -48,6 +48,7 @@ crates/sds-control/src/modal_test   the Modal Test's setup, run and records on t
 crates/sds-control/src/mimo         multiple-output Random's setup, reference and run on the wire
 crates/sds-control/src/mimo_mixed   MIMO Mixed Mode's setup, run, law calls and records on the wire
 crates/sds-control/src/mimo_shock   multiple-drive shock's setup and run on the wire
+crates/sds-control/src/mimo_twr     multiple-drive waveform replication's setup, reference, run, law check and records on the wire
 crates/sds-control/src/mixed        Mixed Mode's setup and run on the wire
 crates/sds-control/src/pulse        the pulse modules' run records
 crates/sds-control/src/random       Random's setup and run on the wire
@@ -62,6 +63,8 @@ crates/sds-control/src/server_explorer.rs  the Explorer methods
 crates/sds-control/src/server_mimo.rs      the multiple-output Random methods
 crates/sds-control/src/server_mimo_mixed.rs  the MIMO Mixed Mode methods
 crates/sds-control/src/server_mimo_shock.rs  the multiple-drive shock methods
+crates/sds-control/src/server_mimo_twr.rs    the multiple-drive waveform replication methods
+crates/sds-control/src/server_mimo_twr_check.rs  the multiple-drive waveform replication law check method
 crates/sds-control/src/server_mixed.rs     the Mixed Mode methods
 crates/sds-control/src/server_playback.rs  the Playback methods
 crates/sds-control/src/server_modal_test.rs  the Modal Test methods
