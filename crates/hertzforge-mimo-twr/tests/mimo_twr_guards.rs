@@ -248,6 +248,115 @@ fn mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_state
     assert_eq!(log.written_after_emergency_stop, 0);
 }
 
+/// A fire path that keeps only one of the engine's two abort paths: the
+/// firer's cancel (the watch answers continue on every block) or the watch
+/// (no cancel is passed on).
+struct OnePath {
+    inner: Box<dyn ShotPath>,
+    cancel: bool,
+}
+
+impl ShotPath for OnePath {
+    fn arm(&mut self, fs_hz: f64) -> Result<StationFacts, String> {
+        self.inner.arm(fs_hz)
+    }
+    fn set_quiet_frames(&mut self, frames: usize) {
+        self.inner.set_quiet_frames(frames)
+    }
+    fn watch_budget(&self, requested: Duration) -> Result<Duration, String> {
+        self.inner.watch_budget(requested)
+    }
+    fn fire(
+        &mut self,
+        drive: &[f64],
+        n_drive: usize,
+        cancel: Option<&AtomicBool>,
+        watch: InputWatch,
+    ) -> Result<WatchedShot, String> {
+        if self.cancel {
+            let blind = InputWatch::new(watch.lag_frames(), |_| {
+                hertzforge_shock_host::service::firer::WatchVerdict::Continue
+            })
+            .with_budget(watch.budget());
+            self.inner.fire(drive, n_drive, cancel, blind)
+        } else {
+            self.inner.fire(drive, n_drive, None, watch)
+        }
+    }
+    fn stop(&mut self) -> Result<(), String> {
+        self.inner.stop()
+    }
+    fn emergency_stop(&mut self) -> Result<(), String> {
+        self.inner.emergency_stop()
+    }
+}
+
+/// An operator abort mid-play through one path only; the station's calls
+/// in the first play, in order.
+fn abort_through(cancel: bool) -> Vec<&'static str> {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+    let st = Station::new(station(s))
+        .with_fault(FIRST_PLAY, FAULT_READ, Fault::Raise)
+        .raising(e.handles().abort);
+    let firer = hertzforge_shock_host::BackendPulseFirer::new(
+        st.clone(),
+        table(s),
+        StationClass::HertzforgeSim,
+    )
+    .unwrap();
+    let path = OnePath {
+        inner: Box::new(hertzforge_mimo_twr::FirerShot::new(firer)),
+        cancel,
+    };
+    e.arm_with(Box::new(path), &table(s)).unwrap();
+    e.identify().unwrap();
+    let t = e.play().unwrap().trip.clone().unwrap();
+    assert_eq!(t.kind, TripKind::Operator);
+    assert_eq!(e.end().unwrap().outcome, Outcome::OperatorAbort);
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
+    let (start, read) = log.at_emergency_stop[0];
+    assert_eq!(start, FIRST_PLAY);
+    let past = read.saturating_sub(log.raised_at.unwrap());
+    assert!(
+        past <= BLOCK + (AHEAD - 1) * BLOCK,
+        "{past} frames read past the abort"
+    );
+    assert_eq!(log.written_after_emergency_stop, 0);
+    // The calls after the first play's start.
+    let at = log
+        .events
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| **e == "start")
+        .nth(FIRST_PLAY - 1)
+        .unwrap()
+        .0;
+    log.events[at + 1..].to_vec()
+}
+
+#[test]
+fn mimo_twr_an_operator_abort_seen_by_the_watch_alone_stops_hard_first() {
+    let calls = abort_through(false);
+    eprintln!("watch path: {calls:?}");
+    // The firer cut the play short with the emergency stop, before any
+    // park.
+    assert_eq!(calls.first(), Some(&"emergency_stop"), "{calls:?}");
+}
+
+#[test]
+fn mimo_twr_an_operator_abort_seen_by_the_cancel_alone_parks_then_stops_hard() {
+    let calls = abort_through(true);
+    eprintln!("cancel path: {calls:?}");
+    // The firer parked on its cancel; the engine's emergency stop came
+    // after (single-output TWR's order).
+    let park = calls.iter().position(|c| *c == "stop").unwrap();
+    let hard = calls.iter().position(|c| *c == "emergency_stop").unwrap();
+    assert!(park < hard, "{calls:?}");
+}
+
 #[test]
 fn mimo_twr_an_operator_stop_mid_play_lets_the_record_end_at_rest_then_parks() {
     let s = TwrStructure::Linear4x4;

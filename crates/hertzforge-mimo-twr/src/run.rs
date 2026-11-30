@@ -734,6 +734,21 @@ impl MimoTwrEngine {
     /// Fire `drive` (`drives * len`, at the station's level) under the watch
     /// of `plan`. The rows, or the trip that ended the play (the run is then
     /// ended by the caller).
+    ///
+    /// # What an operator abort costs
+    ///
+    /// The abort flag is seen two ways, whichever is first: by the watch on
+    /// its next input block, which ends the play through the firer's
+    /// emergency stop; and by the firer's cancel, checked before each
+    /// write, which parks the station and returns, after which the engine
+    /// takes its own emergency stop. The cancel usually wins. That is
+    /// single-output TWR's order. On a real station the cancel path costs
+    /// the controlled stop's taper first (250 ms on an NI station,
+    /// `CONTROLLED_STOP_RAMP_MS`) and the emergency stop's after it (25 ms,
+    /// `ABORT_RAMP_MS`); the watch path costs the emergency taper alone. On
+    /// the simulator both ramps are the same, so the tests tell the paths
+    /// apart by the order of the station's calls. Neither was measured on
+    /// hardware.
     fn fire(
         &mut self,
         drive: &[f64],
