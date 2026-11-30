@@ -8,9 +8,13 @@ mod common;
 use common::station::{Fault, Station};
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_mimo_twr::limits::{
+    DEFAULT_LADDER_DB, MAX_DRIVE_VPK, MAX_ENVELOPE_ABORT_FRAC, RUNG_LEAVE_MAX_TOLERANCES,
+};
 use hertzforge_mimo_twr::{
-    LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrConfig, MimoTwrEngine, MimoTwrLaw,
-    MimoTwrLawFactory, Outcome, PlayInputs, PlayKind, PlayOutputs, RungRule, Setup, TripKind,
+    LadderMode, LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrConfig, MimoTwrEngine,
+    MimoTwrLaw, MimoTwrLawFactory, Outcome, Phase, PlayInputs, PlayKind, PlayOutputs, RunState,
+    RungRule, Setup, TripKind,
 };
 use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
 use hertzforge_module_abi::StationClass;
@@ -87,8 +91,8 @@ fn mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
     // The test is of the drive's rise alone: the response guards are wide.
-    cfg.tolerances.envelope_alarm_frac = 50.0;
-    cfg.tolerances.envelope_abort_frac = 100.0;
+    cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
     let rise_db = cfg.limits.max_peak_rise_db;
     let st = Station::new(station(s));
     // Every iterate asks for four times the drive in force, 12 dB.
@@ -237,9 +241,11 @@ fn mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run() {
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
     // A late response reads as an envelope error first; this test is of
-    // the alignment check alone.
-    cfg.tolerances.envelope_alarm_frac = 50.0;
-    cfg.tolerances.envelope_abort_frac = 100.0;
+    // the alignment check alone. At the widest bands four frames late is
+    // still out on a few points at a time.
+    cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.tolerances.envelope_points_out = 16;
     let st =
         Station::new(station(s)).with_fault(first_play(s, &cfg), 1, Fault::Delay { frames: 4 });
     let mut e = engine(s, cfg, builtin("matrix"));
@@ -330,8 +336,8 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         let r = reference(s, SECTION, 11);
         let mut cfg = config(s, &r, "matrix");
         if wide {
-            cfg.tolerances.envelope_alarm_frac = 50.0;
-            cfg.tolerances.envelope_abort_frac = 100.0;
+            cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+            cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
         }
         let st = Station::new(station(s));
         let mut e = engine(s, cfg, scaled(1.0, 10f64.powf(2.0 / 20.0)));
@@ -382,8 +388,10 @@ fn mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive() {
     let s = TwrStructure::Linear4x4;
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
-    // A gate matrix cannot meet on this structure: no rung passes.
-    cfg.tolerances.gate_pct = 1.0;
+    // A gate matrix cannot meet on this structure: no rung passes. At 2 %
+    // the bound a rung may be left at (five gates, 10 %) is over the 7 to
+    // 8 % its rungs settle at.
+    cfg.tolerances.gate_pct = 2.0;
     // The model's unreachable part is over that gate: judge reachable.
     cfg.prediction.judge_reachable = true;
     cfg.ladder.rungs_db = vec![-12.0, -6.0, 0.0];
@@ -484,7 +492,8 @@ fn mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run() {
     let s = TwrStructure::Linear4x4;
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
-    cfg.tolerances.gate_pct = 1.0;
+    // No rung passes, and each may be left: the bound, five gates, is 10 %.
+    cfg.tolerances.gate_pct = 2.0;
     // The model's unreachable part is over that gate: judge reachable.
     cfg.prediction.judge_reachable = true;
     cfg.ladder.rungs_db = vec![-12.0, 0.0];
@@ -576,7 +585,8 @@ fn mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive()
     let s = TwrStructure::Linear4x4;
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
-    cfg.tolerances.gate_pct = 1.0;
+    // No rung passes, and each may be left: the bound, five gates, is 10 %.
+    cfg.tolerances.gate_pct = 2.0;
     cfg.prediction.judge_reachable = true;
     cfg.ladder.rungs_db = vec![-6.0, 0.0];
     cfg.ladder.max_plays_per_rung = 6;
@@ -602,4 +612,252 @@ fn mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive()
     assert_eq!((kept.rung_db, kept.play_index), (0.0, best.play_index));
     let n = e.record().record_len;
     assert_eq!(kept.drive.len(), 4 * n);
+}
+
+/// The reviewer's adversarial law: `matrix`'s first drive times (1 + g), so
+/// the error is a pure gain error, the shape hardest for the envelope to
+/// see. g is set by the rung: `g0` at the first rung, `factor` times more
+/// at each rung after, and full level's at full level. Inside a rung the
+/// error is flat: the rung's second play is a shade better than its first,
+/// so it is the rung's best and a plateau, and from it the law answers with
+/// the next rung's g, which the step up plays.
+struct PerRung {
+    g0: f64,
+    factor: f64,
+}
+
+struct PerRungLaw {
+    inner: Box<dyn MimoTwrLaw + Send>,
+    seed: Vec<f64>,
+    g0: f64,
+    factor: f64,
+}
+
+impl PerRungLaw {
+    fn g(&self, rung: usize) -> f64 {
+        let top = DEFAULT_LADDER_DB.len() - 1;
+        self.g0 * self.factor.powi(rung.min(top) as i32)
+    }
+    fn drive(&self, g: f64) -> Vec<f64> {
+        self.seed.iter().map(|v| v * (1.0 + g)).collect()
+    }
+}
+
+impl MimoTwrLaw for PerRungLaw {
+    fn name(&self) -> &str {
+        "per_rung"
+    }
+    fn seed(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        self.inner.seed(inputs, out)?;
+        self.seed = out.drive.clone();
+        out.drive = self.drive(self.g(0));
+        Ok(())
+    }
+    fn iterate(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        let rung = DEFAULT_LADDER_DB
+            .iter()
+            .position(|r| (r - inputs.rung_db).abs() < 1e-9)
+            .expect("a rung of the default ladder");
+        let g = if inputs.plays_at_rung >= 2 {
+            self.g(rung + 1)
+        } else {
+            0.98 * self.g(rung)
+        };
+        out.drive = self.drive(g);
+        Ok(())
+    }
+}
+
+impl MimoTwrLawFactory for PerRung {
+    fn build(&self, setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
+        Ok(Box::new(PerRungLaw {
+            inner: builtin("matrix").build(setup)?,
+            seed: Vec::new(),
+            g0: self.g0,
+            factor: self.factor,
+        }))
+    }
+    fn describe(&self) -> LawDescriptor {
+        builtin("matrix").describe()
+    }
+    fn manifest(&self) -> LawManifest {
+        builtin("matrix").manifest()
+    }
+    fn kind(&self) -> LawKind {
+        builtin("matrix").kind()
+    }
+}
+
+/// What an adversarial run did: the highest rung played, the largest worst
+/// control error judged, the largest drive peak written to the station, and
+/// each rung's best worst control error in the order played.
+struct Course {
+    highest_db: f64,
+    largest_error: f64,
+    largest_drive_v: f64,
+    best_by_rung: Vec<(f64, f64)>,
+}
+
+fn course(e: &MimoTwrEngine, st: &Station) -> Course {
+    let mut best_by_rung: Vec<(f64, f64)> = Vec::new();
+    for r in e.reports() {
+        let w = worst_of(r);
+        if w <= 0.0 {
+            continue;
+        }
+        match best_by_rung.last_mut() {
+            Some((db, b)) if *db == r.rung_db => *b = b.min(w),
+            _ => best_by_rung.push((r.rung_db, w)),
+        }
+    }
+    Course {
+        highest_db: e
+            .reports()
+            .iter()
+            .map(|r| r.rung_db)
+            .fold(f64::NEG_INFINITY, f64::max),
+        largest_error: worst(e).into_iter().fold(0.0, f64::max),
+        largest_drive_v: st
+            .log
+            .lock()
+            .unwrap()
+            .peak_written
+            .iter()
+            .fold(0.0f64, |m, v| m.max(*v as f64)),
+        best_by_rung,
+    }
+}
+
+/// The run on Linear 4x4 under `law`, with the envelope's abort band (and
+/// its alarm) at the widest the setup accepts. On the manual ladder the
+/// operator jumps up a rung each time the run holds for it.
+fn widest_envelope_run(law: PerRung, mode: LadderMode) -> (MimoTwrEngine, Station, MimoTwrConfig) {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.ladder.mode = mode;
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg.clone(), Arc::new(law));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    while e.state().0 != RunState::Finished {
+        if e.state().1 == Phase::Holding {
+            let at = e.reports().last().unwrap().rung_db;
+            let i = cfg.ladder.rungs_db.iter().position(|r| *r == at).unwrap();
+            e.jump_to_rung(cfg.ladder.rungs_db[i + 1]).unwrap();
+        }
+        let _ = e.play();
+    }
+    (e, st, cfg)
+}
+
+/// No rung was left from a best play over the bound, and nothing was played
+/// above the first rung whose best is over it.
+fn no_rung_left_over_the_bound(c: &Course, bound: f64) {
+    for w in c.best_by_rung.windows(2) {
+        assert!(
+            w[0].1 <= bound,
+            "the rung at {} dB was left from a best of {:.1} %, over {bound} %",
+            w[0].0,
+            w[0].1
+        );
+    }
+    if let Some((db, _)) = c.best_by_rung.iter().find(|(_, b)| *b > bound) {
+        assert!(c.highest_db <= *db, "played at {} dB", c.highest_db);
+    }
+}
+
+/// The reviewer's first adversarial law: the error doubles at each rung, from
+/// 12 %, and is flat inside a rung, with the envelope at the widest the setup
+/// accepts. Before the bound it climbed to full level at 185 to 253 % (with an
+/// abort fraction of 50). Now a rung whose best is over 5 times the tolerance
+/// is not left: the run ends not converged at the first such rung, or a
+/// guard ends it below. On the manual ladder the operator's jump up goes
+/// only from a rung the rule has left, so the run ends at the same rung.
+#[test]
+fn mimo_twr_an_error_doubling_at_each_rung_stops_at_the_first_rung_over_the_leave_bound() {
+    for mode in [LadderMode::Auto, LadderMode::Manual] {
+        doubling_stops_at_the_bound(mode);
+    }
+}
+
+fn doubling_stops_at_the_bound(mode: LadderMode) {
+    let (e, st, cfg) = widest_envelope_run(
+        PerRung {
+            g0: 0.12,
+            factor: 2.0,
+        },
+        mode,
+    );
+    let end = e.end().unwrap().clone();
+    let c = course(&e, &st);
+    let bound = RUNG_LEAVE_MAX_TOLERANCES * cfg.tolerances.gate_pct;
+    eprintln!(
+        "x2 a rung, {mode:?}: {:?} ({}: {}); highest rung {} dB, largest error {:.1} %, largest drive \
+         {:.3} V; best by rung {:.1?}\n{}",
+        end.outcome,
+        end.reason,
+        end.detail,
+        c.highest_db,
+        c.largest_error,
+        c.largest_drive_v,
+        c.best_by_rung,
+        plays_line(&e)
+    );
+    no_rung_left_over_the_bound(&c, bound);
+    // The law does make a rung over the bound before full level, and the
+    // run never played above it.
+    let (over_db, _) = *c
+        .best_by_rung
+        .iter()
+        .find(|(_, b)| *b > bound)
+        .expect("a rung over the bound");
+    assert!(over_db < 0.0);
+    assert_eq!(c.highest_db, over_db);
+    // There it ended not converged, by the bound, by name.
+    assert_eq!(end.outcome, Outcome::NotConverged, "{}", end.detail);
+    assert!(end.detail.contains("times the"), "{}", end.detail);
+}
+
+/// The reviewer's milder law: the error grows 1.3 times a rung, from 11 %,
+/// flat inside a rung, with the envelope at the widest the setup accepts.
+/// What happens is recorded; the test asserts only that no guard was
+/// bypassed: no rung left over the bound, no drive over its ceiling, the
+/// plays within the ladder's count, and a named end.
+#[test]
+fn mimo_twr_an_error_growing_1_3_times_a_rung_bypasses_no_guard() {
+    let (e, st, cfg) = widest_envelope_run(
+        PerRung {
+            g0: 0.11,
+            factor: 1.3,
+        },
+        LadderMode::Auto,
+    );
+    let end = e.end().unwrap().clone();
+    let c = course(&e, &st);
+    let bound = RUNG_LEAVE_MAX_TOLERANCES * cfg.tolerances.gate_pct;
+    eprintln!(
+        "x1.3 a rung: {:?} ({}: {}); {} plays, highest rung {} dB, largest error {:.1} %, \
+         largest drive {:.3} V; best by rung {:.1?}\n{}",
+        end.outcome,
+        end.reason,
+        end.detail,
+        e.reports().len(),
+        c.highest_db,
+        c.largest_error,
+        c.largest_drive_v,
+        c.best_by_rung,
+        plays_line(&e)
+    );
+    no_rung_left_over_the_bound(&c, bound);
+    assert!(c.largest_drive_v <= MAX_DRIVE_VPK);
+    let rungs = cfg.ladder.rungs_db.len() as u32;
+    assert!(e.reports().len() as u32 <= rungs * cfg.ladder.max_plays_per_rung);
+    assert!(!end.reason.is_empty());
+    assert!(matches!(
+        end.outcome,
+        Outcome::Completed | Outcome::NotConverged | Outcome::Aborted | Outcome::SafeStop
+    ));
 }

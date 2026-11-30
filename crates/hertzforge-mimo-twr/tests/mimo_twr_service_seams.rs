@@ -7,6 +7,7 @@ mod common;
 
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_mimo_twr::limits::MAX_ENVELOPE_ABORT_FRAC;
 use hertzforge_mimo_twr::{
     ChannelRole, CheckPerturbation, ColumnAssignment, LadderMode, LevelRule, MimoTwrConfig,
     MimoTwrEngine, Outcome, Phase, ReferenceColumn, RunState, RungRule,
@@ -265,10 +266,12 @@ fn mimo_twr_the_check_s_delay_delays_every_play_s_drive_and_nothing_before() {
     let run = |delay_s: f64| {
         let r = reference(s, SECTION, 11);
         // The envelope opened so the delayed play plays whole: a delay of
-        // four frames is far outside the default bands.
+        // four frames is far outside the default bands, and just outside
+        // the widest, on a few points at a time.
         let mut cfg = cfg_of(s);
-        cfg.tolerances.envelope_alarm_frac = 50.0;
-        cfg.tolerances.envelope_abort_frac = 100.0;
+        cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+        cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
+        cfg.tolerances.envelope_points_out = 16;
         let mut e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
         e.set_check_perturbation(CheckPerturbation {
             model_gain_db: 0.0,

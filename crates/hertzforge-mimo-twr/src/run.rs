@@ -159,9 +159,9 @@ pub struct MimoTwrEngine {
     plays_at_rung: u32,
     /// The worst control's error on each play at the rung.
     rung_worst: Vec<f64>,
-    /// The rung's best play so far: its worst control's error, its index
-    /// and its drive at full level.
-    rung_best: Option<(f64, u64, Vec<f64>)>,
+    /// The rung's best play so far: its worst control's error, its index,
+    /// its drive at full level and each control's error.
+    rung_best: Option<(f64, u64, Vec<f64>, Vec<f64>)>,
     /// The ladder's step after the last play, decided when it was judged.
     pending_step: Option<RungStep>,
     /// A run ended at full level without a pass: its best play there.
@@ -316,12 +316,23 @@ impl MimoTwrEngine {
                 "a drive ceiling is not above 0 and at most {MAX_DRIVE_VPK} V"
             )));
         }
-        if !(t.envelope_alarm_frac > 0.0 && t.envelope_alarm_frac <= t.envelope_abort_frac)
-            || gates.iter().any(|g| !(g.is_finite() && *g > 0.0))
-        {
-            return Err(cfg_err(
-                "a gate or an envelope band is not above 0, or the alarm is over the abort",
-            ));
+        if gates.iter().any(|g| !(g.is_finite() && *g > 0.0)) {
+            return Err(cfg_err("a gate is not a number above 0"));
+        }
+        // The envelope is the one guard on a law whose error grows only at
+        // rung changes: its abort band has a widest, and the alarm comes
+        // first (single-output TWR's rule).
+        if !(t.envelope_abort_frac > 0.0 && t.envelope_abort_frac <= MAX_ENVELOPE_ABORT_FRAC) {
+            return Err(cfg_err(format!(
+                "the envelope abort fraction {} is not above 0 and at most {MAX_ENVELOPE_ABORT_FRAC}",
+                t.envelope_abort_frac
+            )));
+        }
+        if !(t.envelope_alarm_frac > 0.0 && t.envelope_alarm_frac <= t.envelope_abort_frac) {
+            return Err(cfg_err(format!(
+                "the envelope alarm fraction {} is not above 0 and at most the abort fraction {}",
+                t.envelope_alarm_frac, t.envelope_abort_frac
+            )));
         }
         let limit_bounds: Vec<LimitBound> = ls
             .iter()
@@ -1951,7 +1962,8 @@ impl MimoTwrEngine {
                 .fold(0.0f64, |m, c| m.max(c.rms_error_pct));
             self.rung_worst.push(w);
             if self.rung_best.as_ref().is_none_or(|b| w < b.0) {
-                self.rung_best = Some((w, play_index, drive_full.clone()));
+                let errors = verdict.controls.iter().map(|c| c.rms_error_pct).collect();
+                self.rung_best = Some((w, play_index, drive_full.clone(), errors));
             }
             let step = rung_step(
                 self.config.ladder.rung_rule,
@@ -2065,21 +2077,53 @@ impl MimoTwrEngine {
                 self.phase = Phase::Playing;
                 correct = lad.correct_between_repeats;
             } else if !full && step == RungStep::Leave {
-                // Up from the rung's best play, its drive checked against
-                // the ceilings at full level and at the next rung first.
-                let (_, best_play, best) = self.rung_best.clone().expect("a play was judged");
+                // Up from the rung's best play: its errors within the bound
+                // for leaving a rung, and its drive checked against the
+                // ceilings at full level and at the next rung, first.
+                let (_, best_play, best, errors) =
+                    self.rung_best.clone().expect("a play was judged");
                 let next_db = lad.rungs_db[self.rung + 1];
-                if let Err(why) = step_up_check(&best, n, &self.ceilings, next_db) {
-                    let t = Trip {
-                        kind: TripKind::DriveVpk,
-                        channel: None,
-                        value: f64::NAN,
-                        bound: f64::NAN,
-                        at_frame: None,
-                    };
-                    self.trips.push(t.clone());
-                    self.finish(Outcome::SafeStop, "drive_vpk", why, Some(t));
-                    return;
+                match leave_check(&errors, &self.gates, &best, n, &self.ceilings, next_db) {
+                    Ok(()) => {}
+                    Err(LeaveRefused::OverBound {
+                        control,
+                        error,
+                        bound,
+                    }) => {
+                        let t = Trip {
+                            kind: TripKind::NotConverged,
+                            channel: Some(self.control_ids[control].clone()),
+                            value: error,
+                            bound,
+                            at_frame: None,
+                        };
+                        self.trips.push(t.clone());
+                        self.finish(
+                            Outcome::NotConverged,
+                            "not_converged",
+                            format!(
+                                "the rung at {rung_db} dB is not left: control {}'s error on its \
+                                 best play (play {best_play}) is {error:.1} %, over the {bound:.1} % \
+                                 a rung may be left at, {RUNG_LEAVE_MAX_TOLERANCES} times the {} % \
+                                 tolerance",
+                                self.control_ids[control], self.gates[control]
+                            ),
+                            Some(t),
+                        );
+                        return;
+                    }
+                    Err(LeaveRefused::Ceiling(why)) => {
+                        let t = Trip {
+                            kind: TripKind::DriveVpk,
+                            channel: None,
+                            value: f64::NAN,
+                            bound: f64::NAN,
+                            at_frame: None,
+                        };
+                        self.trips.push(t.clone());
+                        self.finish(Outcome::SafeStop, "drive_vpk", why, Some(t));
+                        return;
+                    }
                 }
                 self.rung_drives.push(RungDrive {
                     rung_db,
@@ -2100,7 +2144,7 @@ impl MimoTwrEngine {
             } else if (full && p >= lad.max_plays_per_rung) || step == RungStep::Spent {
                 if full {
                     // Not passed: the best full-level play's drive is kept.
-                    if let Some((_, best_play, best)) = self.rung_best.clone() {
+                    if let Some((_, best_play, best, _)) = self.rung_best.clone() {
                         self.best_full_level = Some(RungDrive {
                             rung_db,
                             play_index: best_play,
@@ -2605,6 +2649,47 @@ pub(crate) fn step_up_check(
         }
     }
     Ok(())
+}
+
+/// Why a rung below full level may not be left.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum LeaveRefused {
+    /// Control `control`'s error on the rung's best play, percent, is over
+    /// `bound`, [`RUNG_LEAVE_MAX_TOLERANCES`] times its gate.
+    OverBound {
+        control: usize,
+        error: f64,
+        bound: f64,
+    },
+    /// The drive carried up is over a ceiling ([`step_up_check`]).
+    Ceiling(String),
+}
+
+/// Before a rung below full level is left, by its rule or by the operator's
+/// jump up (which goes only from a rung this passed): every control's rms
+/// error on the rung's best play (`best_errors`, percent, control order) at
+/// most [`RUNG_LEAVE_MAX_TOLERANCES`] times its gate, a value that is not a
+/// number counting as over; then the drive carried up (`drive`, `drives x
+/// n`, full level) under every ceiling at full level and at `next_db`.
+pub(crate) fn leave_check(
+    best_errors: &[f64],
+    gates: &[f64],
+    drive: &[f64],
+    n: usize,
+    ceilings: &[f64],
+    next_db: f64,
+) -> Result<(), LeaveRefused> {
+    for (control, (&error, gate)) in best_errors.iter().zip(gates).enumerate() {
+        let bound = RUNG_LEAVE_MAX_TOLERANCES * gate;
+        if error.is_nan() || error > bound {
+            return Err(LeaveRefused::OverBound {
+                control,
+                error,
+                bound,
+            });
+        }
+    }
+    step_up_check(drive, n, ceilings, next_db).map_err(LeaveRefused::Ceiling)
 }
 
 /// The peak about the mean the envelope of a control is built on: its

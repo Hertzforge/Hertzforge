@@ -19,6 +19,7 @@ mod common;
 use common::station::{Fault, Station};
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_mimo_twr::limits::MAX_ENVELOPE_ABORT_FRAC;
 use hertzforge_mimo_twr::{
     HoldAnswer, HoldChoice, LawCallReport, LawDescriptor, LawFault, LawKind, LawManifest,
     MimoTwrConfig, MimoTwrEngine, MimoTwrLaw, MimoTwrLawFactory, Outcome, PlayInputs, PlayOutputs,
@@ -208,8 +209,8 @@ fn mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name() {
     let mut cfg = config(s, &r, "matrix");
     // The envelope would see a lost response first; this test is of the
     // loss rule alone.
-    cfg.tolerances.envelope_alarm_frac = 50.0;
-    cfg.tolerances.envelope_abort_frac = 100.0;
+    cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
     let st = Station::new(station(s)).with_fault(
         first_play(s, &cfg),
         FAULT_READ,

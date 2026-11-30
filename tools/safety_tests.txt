@@ -323,6 +323,7 @@ hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watc
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean  envelope  a widened MIMO TWR control's bands grow by its unreachable part and no more
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control  envelope  a widened MIMO TWR control is watched about its full reference with its unreachable part allowed
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, or an alarm over the abort, is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits
@@ -379,6 +380,9 @@ hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_platea
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run  divergence  one bad MIMO TWR play then a recovery does not end the run
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive  divergence  a flat MIMO TWR error at full level plays to its limit and keeps its best drive
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rungs_first_play_is_not_compared_with_the_rung_before  divergence  MIMO TWR divergence is judged inside a rung, from the rung's own first play
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances  divergence  a MIMO TWR rung is left only from a best play within five tolerances
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_an_error_doubling_at_each_rung_stops_at_the_first_rung_over_the_leave_bound  divergence  a MIMO TWR error that grows only at rung changes stops at the first rung over the bound
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_an_error_growing_1_3_times_a_rung_bypasses_no_guard  divergence  a MIMO TWR error growing at each rung under the bound bypasses no guard
 
 # -------------------------------------------------------------------- overload
 hertzforge-hal          src/lib.rs                             an_input_overloads_at_98_percent_of_its_own_range         overload       an input overloads at 98 percent of its range

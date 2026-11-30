@@ -89,6 +89,26 @@ pub const DIVERGED_RISES: usize = 2;
 /// before's best on runs that go on to complete.
 pub const DIVERGED_FACTOR: f64 = 1.5;
 
+/// A rung below full level may be left, by the rung rule or by the
+/// operator's jump up, only when every control's rms error on the rung's
+/// best play is at most this many times its tolerance (its gate): 50 % at
+/// the default 10 %. A rung on a plateau above it ends the run as not
+/// converged there. Only full level is judged against the tolerance itself.
+///
+/// Basis, provisional until the screen's data confirms it: on the four
+/// tuning structures of the testbed no completed run left a rung above
+/// 49.4 % (288 rungs left, 11 % of them above 30 %), while 91 % of the
+/// rungs left by runs on a shaped reference that then diverged were above
+/// 50 %. Without it a law whose error grows only at rung changes climbs to
+/// full level with nothing but the envelope to stop it.
+pub const RUNG_LEAVE_MAX_TOLERANCES: f64 = 5.0;
+
+/// The widest envelope abort band a setup may enter, a fraction of each
+/// control's reference peak: the envelope is the one guard on a law whose
+/// error grows only at rung changes, so it cannot be set out of the way.
+/// The alarm band is at most the abort band.
+pub const MAX_ENVELOPE_ABORT_FRAC: f64 = 1.0;
+
 /// The probe before identification plays every drive this far under the
 /// identification's highest drive, dB. It measures the pipeline lag and
 /// gives each level rule what it needs. Nothing is known of the structure's

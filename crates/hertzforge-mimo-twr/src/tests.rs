@@ -1062,10 +1062,9 @@ impl crate::shot::ShotPath for Recorded {
     }
 }
 
-/// An engine of two controls and two drives, each drive's ceiling 1 V,
-/// armed on a station path that records whether it fired.
-fn armed_on_record() -> (MimoTwrEngine, std::sync::Arc<std::sync::atomic::AtomicBool>) {
-    use hertzforge_channel_table::{Channel, ChannelRole as TableRole, ChannelTable};
+/// A setup of two controls and two drives, each drive's ceiling 1 V, and
+/// its reference.
+fn config_2x2() -> (MimoTwrConfig, ReferenceSet) {
     let mut c = config();
     let reference = reference_set();
     c.reference.sha256 = reference.sha256.clone();
@@ -1093,6 +1092,14 @@ fn armed_on_record() -> (MimoTwrEngine, std::sync::Arc<std::sync::atomic::Atomic
             channel: Some("1".into()),
         },
     ];
+    (c, reference)
+}
+
+/// An engine of two controls and two drives, each drive's ceiling 1 V,
+/// armed on a station path that records whether it fired.
+fn armed_on_record() -> (MimoTwrEngine, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use hertzforge_channel_table::{Channel, ChannelRole as TableRole, ChannelTable};
+    let (c, reference) = config_2x2();
     let mut e = MimoTwrEngine::new(
         c,
         std::sync::Arc::new(reference),
@@ -1226,4 +1233,82 @@ fn mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean
     assert!(unreachable_widening(&reference, &reference)
         .iter()
         .all(|v| *v == 0.0));
+}
+
+/// The envelope is the one guard on a law whose error grows only at rung
+/// changes, so a setup may not set it out of the way: an abort band over
+/// [`MAX_ENVELOPE_ABORT_FRAC`] of the reference's peak is refused by name,
+/// as is an alarm band over the abort band (single-output TWR's rule) and a
+/// band that is not a number above 0. The widest accepted is 1.0 for both.
+#[test]
+fn mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name() {
+    use crate::limits::MAX_ENVELOPE_ABORT_FRAC;
+    assert_eq!(MAX_ENVELOPE_ABORT_FRAC, 1.0);
+    let built = |alarm: f64, abort: f64| {
+        let (mut c, reference) = config_2x2();
+        c.tolerances.envelope_alarm_frac = alarm;
+        c.tolerances.envelope_abort_frac = abort;
+        MimoTwrEngine::new(
+            c,
+            std::sync::Arc::new(reference),
+            std::sync::Arc::new(Silent),
+            no_whole_call,
+        )
+        .map(|_| ())
+    };
+    assert!(built(1.0, 1.0).is_ok());
+    assert!(built(0.25, 0.5).is_ok());
+    for (alarm, abort, says) in [
+        (0.5, 1.0001, "abort fraction"),
+        (50.0, 100.0, "abort fraction"),
+        (0.25, f64::INFINITY, "abort fraction"),
+        (0.6, 0.5, "alarm fraction"),
+        (0.25, f64::NAN, "abort fraction"),
+        (0.0, 0.5, "alarm fraction"),
+    ] {
+        let e = built(alarm, abort).unwrap_err();
+        assert_eq!(e.reason(), "config_invalid", "{alarm} {abort}");
+        assert!(e.to_string().contains(says), "{alarm} {abort}: {e}");
+    }
+}
+
+/// A rung below full level is left only when every control's error on its
+/// best play is at most [`RUNG_LEAVE_MAX_TOLERANCES`] times its own gate
+/// (50 % at the default 10 %), a value that is not a number counting as
+/// over; the bound is first, the drive's ceiling check after it.
+#[test]
+fn mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances() {
+    use crate::limits::RUNG_LEAVE_MAX_TOLERANCES;
+    use crate::run::{leave_check, LeaveRefused};
+    assert_eq!(RUNG_LEAVE_MAX_TOLERANCES, 5.0);
+    let n = 8;
+    let d = vec![0.5; 2 * n];
+    let ok = |e: &[f64], g: &[f64]| leave_check(e, g, &d, n, &[1.0, 1.0], -6.0);
+    assert_eq!(ok(&[12.0, 50.0], &[10.0, 10.0]), Ok(()));
+    assert_eq!(
+        ok(&[12.0, 50.1], &[10.0, 10.0]),
+        Err(LeaveRefused::OverBound {
+            control: 1,
+            error: 50.1,
+            bound: 50.0
+        })
+    );
+    // Each control against its own gate: a widened gate of 99 % leaves at
+    // 89 %, while 55 % on a control at 10 % does not.
+    assert_eq!(ok(&[89.0, 20.0], &[99.0, 10.0]), Ok(()));
+    assert!(matches!(
+        ok(&[89.0, 55.0], &[99.0, 10.0]),
+        Err(LeaveRefused::OverBound { control: 1, .. })
+    ));
+    assert!(matches!(
+        ok(&[f64::NAN, 5.0], &[10.0, 10.0]),
+        Err(LeaveRefused::OverBound { control: 0, .. })
+    ));
+    // Over the bound and over a ceiling: the bound is named.
+    let mut hot = d.clone();
+    hot[3] = 1.5;
+    assert!(matches!(
+        leave_check(&[60.0, 5.0], &[10.0, 10.0], &hot, n, &[1.0, 1.0], -6.0),
+        Err(LeaveRefused::OverBound { .. })
+    ));
 }
