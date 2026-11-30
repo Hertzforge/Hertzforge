@@ -1,33 +1,47 @@
-"""The printed benchmark rig: a hub with four bolt-on arms, an exciter under
-each arm's tip, and a gauge on every tip and two on the hub, hung free.
+"""The printed benchmark rig: a hub with bolt-on arms, an exciter under each
+arm's tip, and a gauge on every tip and on the hub, hung free.
 
-The rig is a low-cost test article for multi-shaker control laws: four small
-audio exciters drive it and six accelerometers read it, so a 4 x 6 control
-problem fits on a bench. It is 3D printed in PETG. Each printed part is drawn
-as a thin-walled box (two skins, a wall round the outline and an internal wall
-every 10 mm), so a stock slicer profile prints it fully dense, and this model
-puts a flat shell element on every skin and every wall:
+The rig is a low-cost test article for multi-shaker control laws: small audio
+exciters drive it and accelerometers read it, so a multi-shaker control
+problem fits on a bench. It is 3D printed in PETG, for comparing control laws
+on one copy; absolute figures come from the simulated benchmarks. Each printed
+part is drawn as a thin-walled box (two skins, a wall round the outline and
+internal walls on a grid), so a stock slicer profile prints it fully dense,
+and this model puts a flat shell element on every skin and every wall:
 
-- The hub is an octagon 140 mm across the flats and 20 mm deep. Each flat
-  carries a seat tab, the lower half of the depth, 30 mm long.
-- Four arms, 30 mm wide: two short ones (A, on the +X and -X flats) and two
-  long ones (B, on +Y and -Y), so the arms do not share one frequency. An
-  arm's tongue is the upper half of its depth and laps over the hub's tab,
-  where one screw joins them. The lap is joined over its whole area
-  ('whole lap', the stiffest a closed joint can be) or only within 7.5 mm of
-  the screw ('near the bolt', the softest a closed joint is likely to be).
-- Each arm ends in a 60 mm square pad. An exciter's plate screws to the pad's
+- The hub is an octagon. Each flat that carries an arm has a seat tab, the
+  lower half of the depth; the corner faces carry unused tabs.
+- The arms come in two lengths (A and B), so they do not share one
+  frequency. An arm's tongue is the upper half of its depth and laps over
+  the hub's tab, where one screw joins them. The lap is joined over its whole
+  area ('whole lap', the stiffest a closed joint can be) or only near the
+  screw ('near the bolt', the softest a closed joint is likely to be).
+- Each arm ends in a square pad. An exciter's plate screws to the pad's
   underside: the plate and coil ride on the pad, held rigidly out to the
   voice coil's circle, and the magnet hangs below on the exciter's own
   suspension (a spring), as it does in the part.
-- Six gauge seats, one on each pad and two on the hub, each a block through
-  the depth of its part (rigid here). Each takes either gauge: an industrial
-  accelerometer of 145 g bolted to the seat with its cable plug on its side
-  connector ('industrial'), or a small gauge board on standoffs ('board').
+- A gauge seat on each pad and on the hub, each a block through the depth of
+  its part (rigid here). Each takes either gauge: an industrial
+  accelerometer bolted to the seat with its cable plug on its side connector
+  ('industrial'), or a small gauge board on standoffs ('board').
 - Two members ride on the hub, each a fixed part and a moving mass on a
-  spring: a clamped strip (200 Hz at small level, a member that hardens) and
-  a magnet member (100 Hz, one that softens). Here they are linear, at their
-  small-level frequencies.
+  spring: a clamped strip that stiffens with level and a magnet member that
+  softens. Here they are linear, at their small-level frequencies.
+
+**The design is data.** Every dimension, mass, stiffness and material figure,
+and the test the channel table sets up, is read from `benchmark_rig.json`
+beside this module (`design`), which is exported from the design's own
+parameter file, the one the CAD is drawn from. The file names its revision
+and carries the answers of an independent model of the same design (its
+`check` block: each build's mass and modes), which this model reproduces.
+To try a change without editing the file, pass a changed copy:
+
+    d = benchmark_rig.design()
+    d['exciter']['magnet_kg'] = 0.110
+    benchmark_rig.build(design=d)
+
+Arms may point only along the grid's axes (0, 90, 180 or 270 degrees). The
+grid is in millimeters; everything else is SI.
 
 Masses with a size that matters to the modes (a gauge, its plug, a member's
 fixed parts) are each a cloud of eight point masses joined rigidly to where
@@ -36,26 +50,20 @@ moments of inertia (`_cloud`). A point mass carries no inertia of its own,
 and leaving the gauges' out moves the modes from about 100 Hz up by several
 percent.
 
-Every number is from the parts' data sheets, the CAD's weights or an
-estimate; nothing has been measured on a printed rig. The exciter's magnet
-weight is not published (90 g here; 70 to 110 g is possible), and it sets the
-modes near 80 to 100 Hz where the magnets bounce among the arms. The PETG's
-modulus is taken at 1.6 GPa in the layer plane (makers' sheets give 1.46 to
-1.81) and its damping as 1 percent of critical (a loss tangent near 0.02 is
-published for printed PETG). With the industrial gauges the rig weighs about
-2.39 kg and its first two flexible modes, the arms and magnets moving together,
-are near 28 and 46 Hz; with the boards about 1.33 kg and 38 and 59 Hz.
+Nothing has been measured on a printed rig: every figure is from a data
+sheet, a CAD weight or an estimate, and the design file says which build of
+the design it is.
 
-The channel table is set up as a test is: a four-exciter random test
-controlled at the arm tips. Channels 1 to 4 are the drives, each exciter's
-force up on its pad, in N. Channels 5 to 8 are the tip gauges, the control
-channels, one per drive, in one control group with abort levels. Channels 9
-and 10 are the hub gauges, responses that are recorded and not controlled,
-marked as limit channels because the members that change with level ride on
-the hub. The table names its control loop, 'MIMO Random', with those controls
-and drives, and carries the gauges' sensitivities, ranges and IEPE settings
-from their data sheets. With the modes solved, they are projected onto every
-channel ('Benchmark Rig Modes @ Test DOFs').
+The channel table is set up as a test is (the design's `test` block): the
+drives first, each exciter's force up on its pad, in N; then the gauges, arm
+tips first in the order of the arms, then the hub. The control channels are
+in one control group with abort levels, the others are responses, recorded
+and not controlled, and some are marked as limit channels (by default the
+hub's, since the members that change with level ride on the hub). The table
+names its control loop, 'MIMO Random', with those controls and drives, and
+carries the gauges' sensitivities, ranges and IEPE settings. With the modes
+solved, they are projected onto every channel ('Benchmark Rig Modes @ Test
+DOFs').
 
 A drive is the force on the pad alone. The exciter pushes its magnet the
 other way with the same force, and the magnet is in the model on its
@@ -66,15 +74,19 @@ what a shaker bolted to the pad would apply.
 
     benchmark_rig.project(solved=True).save('benchmark-rig.hforge')
 
-Run it directly to print the model and its first modes:
+Run it directly to print the design's builds against its check:
 
     python3 -m hertzforge.demo.benchmark_rig
 """
 
 from __future__ import annotations
 
+import copy
+import json
 import math
+from functools import cache
 from itertools import pairwise
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -83,114 +95,43 @@ from hertzforge import View, fem
 from hertzforge.demo import color_groups
 
 MM = 1e-3
-
-# ---- the grid and the print rule, mm ---------------------------------------
-#: every outline and internal wall sits on a grid this fine
-GRID = 5.0
-#: overall depth of the hub and the arms
-DEPTH = 20.0
-#: skins, eight printed layers of 0.2 mm
-SKIN = 1.6
-#: walls, four printed lines of 0.42 mm
-WALL = 1.68
-
-# ---- hub and arms, mm -------------------------------------------------------
-#: half the hub's width across the flats that carry arms
-HUB_HALF = 70.0
-#: the corner faces lie on |x| + |y| = HUB_DIAG, so every vertex is on the grid
-HUB_DIAG = 100.0
-#: the seat tab sticks out this far from a flat
-TAB_LENGTH = 30.0
-#: arm width
-ARM_WIDTH = 30.0
-#: arm body length between the tab's end and the pad: A short, B long
-BODY_LENGTH = {'A': 30.0, 'B': 45.0}
-#: the square tip pad
-PAD = 60.0
-
-# ---- PETG, in the layer plane ----------------------------------------------
-YOUNGS_MODULUS = 1.6e9     #: Pa
-DENSITY = 1270.0           #: kg/m^3
-POISSON = 0.38
-
-# ---- the exciter ------------------------------------------------------------
-#: plate and coil (9.95 g moving mass on the sheet) and the screws holding them
-EXCITER_RIDER = 0.012      #: kg
-#: magnet, cup and housing: not published; 70 to 110 g is possible
-EXCITER_MAGNET = 0.090     #: kg
-#: suspension stiffness from the sheet's resonance (240 Hz) and moving mass
-EXCITER_STIFFNESS = (2 * math.pi * 240.0) ** 2 * 9.95e-3   #: N/m
-#: the voice coil's diameter; the pad is held rigidly out to this circle, mm
-COIL_DIAMETER = 32.0
-#: the pad's solid corner blocks and ring wall, which the shells do not draw
-PAD_SOLID = 0.0043         #: kg, per pad
-
-# ---- members and hardware on the hub ----------------------------------------
-#: (label, where on the hub (mm), fixed parts kg, their inertia kg m^2,
-#: moving mass kg, its small-level frequency Hz)
-MEMBERS = (('strip', (0.0, -35.0), 0.140, (9e-6, 7.5e-5, 7.5e-5), 0.026, 200.0),
-           ('magnet member', (0.0, 35.0), 0.045, (4e-6, 2e-5, 2e-5), 0.006, 100.0))
-#: the screw, sleeve, washers, spring and nut at each arm's joint
-JOINT_HARDWARE = 0.012     #: kg
-#: each of the four unused seat tabs on the hub's corner faces
-SPARE_TAB = 0.006          #: kg
-
-# ---- gauge seats and gauges -------------------------------------------------
-#: the two gauge positions on the hub, mm
-HUB_GAUGES = ((-40.0, 0.0), (40.0, 0.0))
-#: a seat runs this far from the bolt toward the connector, and this far the
-#: other way, and is this wide, mm
-SEAT_BACK, SEAT_FRONT, SEAT_WIDTH = 12.0, 26.0, 26.88
-#: the way a gauge's connector points, degrees from the arm's outward
-#: direction seen from above (across the arm), and on the hub from +X
-GAUGE_TURN, HUB_GAUGE_TURN = 90.0, 90.0
-#: the seat's insert(s), in every seat
-SEAT_INSERTS = 0.0046      #: kg
-#: a seat's plastic beyond the walls the shells already have there
-SEAT_SOLID = {'arm': 0.0099, 'hub': 0.0108}   #: kg
-#: the industrial gauge: body length (without connector), width, height,
-#: overall length with its connector, bolt axis to the connector's face, mm
-GAUGE_BODY = (35.3, 25.1, 27.7)
-GAUGE_OVERALL, GAUGE_BOLT_TO_SHOULDER = 52.1, 10.5
-GAUGE_MASS = 0.145         #: kg
-#: its cable's plug: mass, length and diameter, and how far it screws over the
-#: connector, mm
-PLUG_MASS = 0.036          #: kg
-PLUG_LENGTH, PLUG_DIAMETER, PLUG_OVER = 55.0, 22.0, 10.0
-#: the gauge board with its screws, spacers and the first of its cable
-BOARD_MASS = 0.0046        #: kg
-
-# ---- the model ------------------------------------------------------------
+#: the design (see the module description)
+DATA = Path(__file__).with_name('benchmark_rig.json')
 GAUGES = ('industrial', 'board', 'none')
 JOINTS = ('whole lap', 'near the bolt')
-#: a joint 'near the bolt' holds within this radius of the screw, mm
-NEAR_BOLT = 7.5
-#: sideways over axial stiffness of a suspension: held stiffly sideways
-SIDEWAYS = 1e4
-#: the modes: every mode to this frequency, Hz, each given this fraction of
-#: critical damping
-SOLVE_TO = 1000.0
-DAMPING = 0.01
 #: the test geometry's node numbers, first of each run
 GAUGE_IDS = 101
 DRIVE_IDS = 201
-#: the arms, in order: (kind, direction in degrees from +X)
-ARMS = (('A', 0), ('B', 90), ('A', 180), ('B', 270))
-#: each element group's color (`drawing.viz.geometry.PALETTE`): the hub
-#: blue, the short arms orange and the long ones green, the gauges red, the
-#: exciters purple, the members brown, rigid links gray, springs cyan
 VIEW = View(eye=(1.0, -1.4, 1.0), up=(0.0, 0.0, 1.0))
 
 
-def arm_name(kind: str, degrees: int) -> str:
+@cache
+def _read(path: str) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def design(path: str | Path | None = None) -> dict:
+    """The design, read from `path` (`DATA` when not given): a copy, free to
+    change and pass to `build`, `channels` or `project`."""
+    return copy.deepcopy(_read(str(path or DATA)))
+
+
+def arm_name(arm: dict) -> str:
     """An arm's name, 'arm A at 0'."""
-    return f'arm {kind} at {degrees}'
+    return f"arm {arm['kind']} at {arm['angle_deg']:g}"
+
+
+def _quarter(degrees: float) -> tuple[int, int]:
+    """cos and sin of an angle that must be a multiple of 90 degrees."""
+    if degrees % 90:
+        raise ValueError(f'an arm or a gauge turns only by multiples of 90 degrees, not {degrees:g}')
+    return round(math.cos(math.radians(degrees))), round(math.sin(math.radians(degrees)))
 
 
 def _turn(degrees: float, dx: float = 0.0):
     """A function taking a part's local (x, y), mm, to the rig's: turned by
     `degrees` (a multiple of 90) about Z after moving `dx` along local x."""
-    c, s = round(math.cos(math.radians(degrees))), round(math.sin(math.radians(degrees)))
+    c, s = _quarter(degrees)
     return lambda x, y: (c * (x + dx) - s * y, s * (x + dx) + c * y)
 
 
@@ -210,7 +151,9 @@ class _Builder:
     """Nodes on a grid, shared inside a part and kept apart between parts,
     and the elements on them in element groups, each group one property set."""
 
-    def __init__(self) -> None:
+    def __init__(self, d: dict) -> None:
+        self.d = d
+        self.grid = d['grid']['pitch']
         self.model = fem.Model('Benchmark Rig', length_unit='m')
         self.ids: dict[tuple, int] = {}
         #: {group: GroupProperties} for the shells
@@ -264,7 +207,8 @@ class _Builder:
         along Z and held stiffly sideways. Returns its node."""
         node = self.node(tag, *at)
         self.mass(node, kg, group)
-        k = (SIDEWAYS * stiffness, SIDEWAYS * stiffness, stiffness, None, None, None)
+        side = self.d['sideways'] * stiffness
+        k = (side, side, stiffness, None, None, None)
         spring = self.springs.setdefault(group + ' suspensions', (k, []))
         if spring[0] != k:
             raise ValueError(f'{group} suspensions are not all one stiffness')
@@ -275,11 +219,12 @@ class _Builder:
             xline=lambda k: k % 2 == 0, yline=lambda k: k % 2 == 0,
             skip_wall=lambda a, b: False) -> None:
         """One thin-walled box on the grid. `inside(i, j)` says which grid
-        points (local indices, GRID apart) belong to it, `place(x, y)` takes
-        local mm to the rig's. Skins on the lowest and highest of `levels`,
-        walls on the outline and on the grid lines `xline(i)` / `yline(j)`,
-        `materials` the skins' and the walls'."""
+        points (local indices, a grid pitch apart) belong to it, `place(x, y)`
+        takes local mm to the rig's. Skins on the lowest and highest of
+        `levels`, walls on the outline and on the grid lines `xline(i)` /
+        `yline(j)`, `materials` the skins' and the walls'."""
         skin, wall = materials
+        h = self.grid
         polygons = []
         for i in range(-span, span):
             for j in range(-span, span):
@@ -289,12 +234,12 @@ class _Builder:
                     polygons.append(keep)
 
         def at(c, z):
-            return self.node(tag, *place(c[0] * GRID, c[1] * GRID), z)
+            return self.node(tag, *place(c[0] * h, c[1] * h), z)
 
         edges: dict[tuple, int] = {}
         for polygon in polygons:
             for z in (levels[0], levels[-1]):
-                self.shell([at(c, z) for c in polygon], f'{tag} skins', skin, SKIN)
+                self.shell([at(c, z) for c in polygon], f'{tag} skins', skin, self.d['grid']['skin'])
             for a, b in zip(polygon, polygon[1:] + polygon[:1]):
                 key = (min(a, b), max(a, b))
                 edges[key] = edges.get(key, 0) + 1
@@ -306,23 +251,24 @@ class _Builder:
             elif not ((a[0] == b[0] and xline(a[0])) or (a[1] == b[1] and yline(a[1]))):
                 continue
             for z0, z1 in pairwise(levels):
-                self.shell([at(a, z0), at(b, z0), at(b, z1), at(a, z1)], group, wall, WALL)
+                self.shell([at(a, z0), at(b, z0), at(b, z1), at(a, z1)], group, wall,
+                           self.d['grid']['wall'])
 
 
 def build(gauges: str = 'industrial', joint: str = 'whole lap',
-          youngs_modulus: float = YOUNGS_MODULUS) -> Any:
+          design: dict | None = None) -> Any:
     """The rig as a geometry whose element groups carry their properties, so
     `fem.Model.from_geometry` builds it and a project solves it.
 
     Parameters
     ----------
     gauges : {'industrial', 'board', 'none'}
-        What is on the six seats: the industrial gauge and its plug, the
-        gauge board, or nothing (the seats and inserts alone).
+        What is on the seats: the industrial gauge and its plug, the gauge
+        board, or nothing (the seats and inserts alone).
     joint : {'whole lap', 'near the bolt'}
         How much of each arm's lap the joint holds.
-    youngs_modulus : float
-        The PETG's modulus, Pa.
+    design : dict, optional
+        The design (`design()`), or a changed copy of it.
 
     Returns
     -------
@@ -332,48 +278,56 @@ def build(gauges: str = 'industrial', joint: str = 'whole lap',
         raise ValueError(f'gauges is one of {GAUGES}, not {gauges!r}')
     if joint not in JOINTS:
         raise ValueError(f'joint is one of {JOINTS}, not {joint!r}')
-    b = _Builder()
-    skin = fem.Material('PETG skin', youngs_modulus, DENSITY, POISSON)
+    d = design if design is not None else _read(str(DATA))
+    g, hub, arms, exc, seats = d['grid'], d['hub'], d['arms'], d['exciter'], d['seats']
+    grid, depth, skin_t = g['pitch'], g['depth'], g['skin']
+    b = _Builder(d)
+    pl = d['plastic']
+    skin = fem.Material(f"{pl['name']} skin", pl['youngs_modulus'], pl['density'], pl['poisson'])
     # walls run between the skins' mid-planes, so a little of each skin is
     # counted twice: thin the walls in density to match
-    full = fem.Material('PETG wall', youngs_modulus,
-                        DENSITY * (DEPTH - 2 * SKIN) / (DEPTH - SKIN), POISSON)
-    half = fem.Material('PETG wall, half depth', youngs_modulus,
-                        DENSITY * (DEPTH / 2 - 2 * SKIN) / (DEPTH / 2 - SKIN / 2), POISSON)
-    bottom, middle, top = SKIN / 2, DEPTH / 2, DEPTH - SKIN / 2
-    n_half, n_diag = round(HUB_HALF / GRID), round(HUB_DIAG / GRID)
-    n_tab, n_wide = round(TAB_LENGTH / GRID), round(ARM_WIDTH / 2 / GRID)
+    full = fem.Material(f"{pl['name']} wall", pl['youngs_modulus'],
+                        pl['density'] * (depth - 2 * skin_t) / (depth - skin_t), pl['poisson'])
+    half = fem.Material(f"{pl['name']} wall, half depth", pl['youngs_modulus'],
+                        pl['density'] * (depth / 2 - 2 * skin_t) / (depth / 2 - skin_t / 2),
+                        pl['poisson'])
+    bottom, middle, top = skin_t / 2, depth / 2, depth - skin_t / 2
+    n_half, n_diag = round(hub['half_across_flats'] / grid), round(hub['corner_diagonal'] / grid)
+    n_tab, n_wide = round(hub['tab_length'] / grid), round(arms['width'] / 2 / grid)
     odd = lambda k: k % 2 == 1
 
     b.box('hub', _turn(0), lambda i, j: abs(i) <= n_half and abs(j) <= n_half
           and abs(i) + abs(j) <= n_diag, [bottom, middle, top], (skin, full))
 
-    def seat(tag: str, at: tuple[float, float], degrees: float, where: str) -> int:
+    def seat(tag: str, at: tuple[float, float], degrees: float, where: str) -> None:
         """A gauge seat on part `tag` with its bolt at `at` (mm), the
         connector pointing `degrees` (a multiple of 90): a rigid block
         through the depth, its inserts, its plastic beyond the shells, and the
-        gauge on it. Returns the node at the bolt on the top skin."""
-        c, s = round(math.cos(math.radians(degrees))), round(math.sin(math.radians(degrees)))
+        gauge on it."""
+        c, s = _quarter(degrees)
         master = b.find(tag, at[0], at[1], top)
+        if master is None:
+            raise ValueError(f'a gauge seat at {at} mm is not on {tag}')
         for z in (bottom, middle, top):
-            for si in range(-int(SEAT_FRONT // GRID), int(SEAT_BACK // GRID) + 1):
-                for vi in range(-int(SEAT_WIDTH / 2 // GRID), int(SEAT_WIDTH / 2 // GRID) + 1):
-                    node = b.find(tag, at[0] + (si * c - vi * s) * GRID,
-                                  at[1] + (si * s + vi * c) * GRID, z)
+            for si in range(-int(seats['front'] // grid), int(seats['back'] // grid) + 1):
+                for vi in range(-int(seats['width'] / 2 // grid), int(seats['width'] / 2 // grid) + 1):
+                    node = b.find(tag, at[0] + (si * c - vi * s) * grid,
+                                  at[1] + (si * s + vi * c) * grid, z)
                     if node and node != master:
                         b.rigid(master, node, 'gauge seats')
-        b.mass(master, SEAT_INSERTS, 'gauge seat inserts')
-        b.mass(master, SEAT_SOLID[where], f'gauge seat plastic, {where}')
+        b.mass(master, seats['inserts_kg'], 'gauge seat inserts')
+        b.mass(master, seats['solid_kg'][where], f'gauge seat plastic, {where}')
         if gauges == 'board':
-            b.mass(master, BOARD_MASS, 'gauge boards')
+            b.mass(master, d['gauges']['board']['kg'], 'gauge boards')
         if gauges == 'industrial':
-            up = DEPTH + GAUGE_BODY[2] / 2
+            gi = d['gauges']['industrial']
+            length, width, height = gi['body']
+            up = depth + height / 2
             mm2 = MM * MM
-            length, width, height = GAUGE_BODY
             # the gauge's body, a block centred a little way from its bolt,
             # away from the connector
-            along = (GAUGE_BOLT_TO_SHOULDER - (length - GAUGE_BOLT_TO_SHOULDER)) / 2
-            m = GAUGE_MASS
+            along = (gi['bolt_to_shoulder'] - (length - gi['bolt_to_shoulder'])) / 2
+            m = gi['kg']
             lengthwise = m * (width ** 2 + height ** 2) / 12 * mm2
             across = m * (length ** 2 + height ** 2) / 12 * mm2
             vertical = m * (length ** 2 + width ** 2) / 12 * mm2
@@ -381,18 +335,20 @@ def build(gauges: str = 'industrial', joint: str = 'whole lap',
             b.body(f'{tag} gauge {at}', (at[0] + along * c, at[1] + along * s, up), master,
                    m, inertia, 'gauges')
             # the cable's plug, a cylinder on the connector
-            along = GAUGE_OVERALL - (length - GAUGE_BOLT_TO_SHOULDER) - PLUG_OVER + PLUG_LENGTH / 2
-            m, r2, l2 = PLUG_MASS, (PLUG_DIAMETER / 2) ** 2, PLUG_LENGTH ** 2
+            plug = gi['plug']
+            along = (gi['overall'] - (length - gi['bolt_to_shoulder']) - plug['over']
+                     + plug['length'] / 2)
+            m, r2, l2 = plug['kg'], (plug['diameter'] / 2) ** 2, plug['length'] ** 2
             axial, side = m * r2 / 2 * mm2, m * (3 * r2 + l2) / 12 * mm2
             inertia = (axial, side, side) if c else (side, axial, side)
             b.body(f'{tag} plug {at}', (at[0] + along * c, at[1] + along * s, up), master,
                    m, inertia, 'gauge plugs')
-        return master
 
-    for kind, degrees in ARMS:
-        tag = arm_name(kind, degrees)
-        place = _turn(degrees, dx=HUB_HALF)       # local x = 0 at the hub's flat
-        n_body, n_pad = round(BODY_LENGTH[kind] / GRID), round(PAD / GRID)
+    pad = arms['pad']
+    for arm in arms['arms']:
+        tag = arm_name(arm)
+        place = _turn(arm['angle_deg'], dx=hub['half_across_flats'])   # local x = 0 at the flat
+        n_body, n_pad = round(arm['body_length'] / grid), round(pad / grid)
         x1, x2 = n_tab + n_body, n_tab + n_body + n_pad
         # the seat tab, part of the hub: the lower half of the depth
         b.box('hub', place, lambda i, j: 0 <= i <= n_tab and abs(j) <= n_wide,
@@ -407,49 +363,53 @@ def build(gauges: str = 'industrial', joint: str = 'whole lap',
               or (a <= i <= e and abs(j) <= p // 2), [bottom, middle, top], (skin, full),
               yline=odd)
         # the joint: the tongue held to the tab over the lap or near the screw
-        cx = TAB_LENGTH / 2
+        cx = hub['tab_length'] / 2
         for i in range(n_tab + 1):
             for j in range(-n_wide, n_wide + 1):
-                x, y = i * GRID, j * GRID
-                if joint == 'near the bolt' and math.hypot(x - cx, y) > NEAR_BOLT:
+                x, y = i * grid, j * grid
+                if joint == 'near the bolt' and math.hypot(x - cx, y) > hub['near_bolt_radius']:
                     continue
                 b.rigid(b.find('hub', *place(x, y), middle), b.find(tag, *place(x, y), middle),
                         'arm joints')
-        b.mass(b.find('hub', *place(cx, 0.0), bottom), JOINT_HARDWARE, 'joint hardware')
+        b.mass(b.find('hub', *place(cx, 0.0), bottom), hub['joint_hardware_kg'], 'joint hardware')
         # the exciter under the pad: held rigidly out to the coil's circle,
         # the plate and coil on it, the magnet on its suspension below
-        px = (x1 + n_pad / 2) * GRID
+        px = (x1 + n_pad / 2) * grid
         centre = b.find(tag, *place(px, 0.0), bottom)
-        for i in range(-2, 3):
-            for j in range(-2, 3):
-                if 0 < math.hypot(i, j) * GRID <= COIL_DIAMETER / 2 + 0.5:
-                    b.rigid(centre, b.find(tag, *place(px + i * GRID, j * GRID), bottom),
+        reach = math.ceil((exc['coil_diameter'] / 2 + 0.5) / grid)
+        for i in range(-reach, reach + 1):
+            for j in range(-reach, reach + 1):
+                if 0 < math.hypot(i, j) * grid <= exc['coil_diameter'] / 2 + 0.5:
+                    b.rigid(centre, b.find(tag, *place(px + i * grid, j * grid), bottom),
                             'exciter plates')
-        b.mass(centre, EXCITER_RIDER, 'exciter plates and coils')
-        for i in (-5, 5):
-            for j in (-5, 5):
-                b.mass(b.find(tag, *place(px + i * GRID, j * GRID), bottom), PAD_SOLID / 4,
-                       'pad corner blocks')
+        b.mass(centre, exc['rider_kg'], 'exciter plates and coils')
+        corner = pad / 2 - grid             # the pad's solid corner blocks, at its corner cells
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                b.mass(b.find(tag, *place(px + sx * corner, sy * corner), bottom),
+                       exc['pad_solid_kg'] / 4, 'pad corner blocks')
         gx, gy = place(px, 0.0)
-        b.sprung(f'{tag} magnet', (gx, gy, -10.0), centre, EXCITER_MAGNET,
-                                EXCITER_STIFFNESS, 'exciter magnets')
-        seat(tag, place(px, 0.0), degrees + GAUGE_TURN, 'arm')
+        b.sprung(f'{tag} magnet', (gx, gy, -exc['magnet_below']), centre, exc['magnet_kg'],
+                 exc['suspension_stiffness'], 'exciter magnets')
+        seat(tag, place(px, 0.0), arm['angle_deg'] + seats['arm_turn_deg'], 'arm')
     for sx in (-1, 1):
         for sy in (-1, 1):
-            b.mass(b.find('hub', sx * HUB_DIAG / 2, sy * HUB_DIAG / 2, bottom), SPARE_TAB,
-                   'spare tabs')
-    for at in HUB_GAUGES:
-        seat('hub', at, HUB_GAUGE_TURN, 'hub')
-    for label, (x, y), fixed, inertia, moving, hz in MEMBERS:
+            b.mass(b.find('hub', sx * hub['corner_diagonal'] / 2, sy * hub['corner_diagonal'] / 2,
+                          bottom), hub['spare_tab_kg'], 'spare tabs')
+    for at in seats['hub_gauges']:
+        seat('hub', tuple(at), seats['hub_turn_deg'], 'hub')
+    for mem in d['members']:
+        x, y = mem['at']
         foot = b.find('hub', x, y, top)
         for i in range(-2, 3):
             for j in range(-2, 3):
                 if (i, j) != (0, 0):
-                    b.rigid(foot, b.find('hub', x + i * GRID, y + j * GRID, top), 'member feet')
+                    b.rigid(foot, b.find('hub', x + i * grid, y + j * grid, top), 'member feet')
         # the fixed parts centred on the foot, at the top skin's mid-plane
-        b.body(label, (x, y, top), foot, fixed, inertia, f'{label} fixed parts')
-        b.sprung(label, (x, y, DEPTH + 15.0), foot, moving, (2 * math.pi * hz) ** 2 * moving,
-                 f'{label} moving mass')
+        b.body(mem['label'], (x, y, top), foot, mem['fixed_kg'], tuple(mem['fixed_inertia']),
+               f"{mem['label']} fixed parts")
+        b.sprung(mem['label'], (x, y, depth + mem['moving_above']), foot, mem['moving_kg'],
+                 (2 * math.pi * mem['hz']) ** 2 * mem['moving_kg'], f"{mem['label']} moving mass")
 
     geometry = b.model.geometry(beams=False)
     properties = {}
@@ -457,7 +417,7 @@ def build(gauges: str = 'industrial', joint: str = 'whole lap',
     for name, props in b.shells.items():
         properties[ids[name]] = props
     for name in ('gauge seats', 'arm joints', 'exciter plates', 'member feet',
-                 *[g + ' mounts' for g in b.masses if g + ' mounts' in ids]):
+                 *[g + ' mounts' for g in b.masses]):
         if name in ids:
             properties[ids[name]] = fem.GroupProperties(fem.RIGID)
     for name, (kg, nodes) in b.masses.items():
@@ -470,19 +430,23 @@ def build(gauges: str = 'industrial', joint: str = 'whole lap',
         properties[group] = fem.GroupProperties(stiffness=stiffness)
     geometry.group_properties = properties
     geometry.view = VIEW
+    # each element group's color (`drawing.viz.geometry.PALETTE`): the hub
+    # blue, the A arms orange and the B arms green, the gauges red, the
+    # exciters purple, the members brown, rigid links gray, springs cyan
+    labels = tuple(m['label'] for m in d['members'])
     colors = {}
     for name in geometry.group_name:
         if name.startswith('hub'):
             colors[name] = 1
         elif name.startswith('arm A'):
             colors[name] = 2
-        elif name.startswith('arm B'):
+        elif name.startswith('arm '):
             colors[name] = 3
         elif name.startswith('gauge') and 'seat' not in name:
             colors[name] = 4
         elif name.startswith(('exciter', 'pad')):
             colors[name] = 5
-        elif name.startswith(('strip', 'magnet member')):
+        elif labels and name.startswith(labels):
             colors[name] = 6
         elif name.endswith('suspensions'):
             colors[name] = 9
@@ -492,25 +456,29 @@ def build(gauges: str = 'industrial', joint: str = 'whole lap',
     return geometry
 
 
-def _pad_centre(kind: str, degrees: int) -> tuple[float, float]:
-    """Where an arm's tip pad is centred, mm: the exciter's axis and the
-    tip gauge's bolt."""
-    along = TAB_LENGTH + BODY_LENGTH[kind] + PAD / 2
-    return _turn(degrees, dx=HUB_HALF)(along, 0.0)
+def _pad_centre(d: dict, arm: dict) -> tuple[float, float]:
+    """Where an arm's tip pad is centred, mm: the exciter's axis and the tip
+    gauge's bolt."""
+    along = d['hub']['tab_length'] + arm['body_length'] + d['arms']['pad'] / 2
+    return _turn(arm['angle_deg'], dx=d['hub']['half_across_flats'])(along, 0.0)
 
 
-def drives() -> dict[str, tuple[float, float, float]]:
-    """{label: point, mm} for the four exciters: each pushes up (+Z) on the
-    centre of its pad's underside."""
-    return {f'exciter under {arm_name(k, d)}': (*_pad_centre(k, d), SKIN / 2) for k, d in ARMS}
+def drives(design: dict | None = None) -> dict[str, tuple[float, float, float]]:
+    """{label: point, mm} for the exciters: each pushes up (+Z) on the centre
+    of its pad's underside."""
+    d = design if design is not None else _read(str(DATA))
+    return {f'exciter under {arm_name(a)}': (*_pad_centre(d, a), d['grid']['skin'] / 2)
+            for a in d['arms']['arms']}
 
 
-def gauges() -> dict[str, tuple[float, float, float]]:
-    """{label: point, mm} for the six gauges, at each seat's bolt on the top
-    skin, reading up and down: the four arm tips, then the two on the hub."""
-    out = {f'gauge on {arm_name(k, d)}': (*_pad_centre(k, d), DEPTH - SKIN / 2) for k, d in ARMS}
-    for x, y in HUB_GAUGES:
-        out[f'gauge on the hub at x={x:+g} mm'] = (x, y, DEPTH - SKIN / 2)
+def gauges(design: dict | None = None) -> dict[str, tuple[float, float, float]]:
+    """{label: point, mm} for the gauges, at each seat's bolt on the top skin,
+    reading up and down: the arm tips in the order of the arms, then the hub's."""
+    d = design if design is not None else _read(str(DATA))
+    top = d['grid']['depth'] - d['grid']['skin'] / 2
+    out = {f'gauge on {arm_name(a)}': (*_pad_centre(d, a), top) for a in d['arms']['arms']}
+    for x, y in d['seats']['hub_gauges']:
+        out[f'gauge on the hub at x={x:+g} y={y:+g} mm'] = (x, y, top)
     return out
 
 
@@ -523,43 +491,22 @@ def node_at(geometry: Any, point: tuple[float, float, float]) -> int:
     return int(geometry.node_id[k])
 
 
-#: The test as the channel table sets it up (`channels`): a four-exciter
-#: random test controlled at the arm tips. The four exciters are the drives;
-#: the four tip gauges are the control channels, one per drive, so the
-#: control problem is square; the two hub gauges are responses, recorded and
-#: not controlled, and marked as limit channels, since the members that
-#: change with level ride on the hub.
-CONTROLS = (0, 1, 2, 3)
-LIMITS = (4, 5)
-#: each gauge as the channel table states it, by `build`'s `gauges`: its
-#: sensitivity (mV/g, read through a 305 kilohm input for the board), its
-#: own full-scale output (V), whether the input powers it (IEPE), and the
-#: acceleration a run aborts at on a control channel (g), 80 % of the
-#: gauge's range
-GAUGE_SETTINGS = {
-    'industrial': {'sensitivity': 100.0, 'sensor_range': 5.0, 'iepe': True, 'abort': 40.0},
-    'board': {'sensitivity': 72.0, 'sensor_range': 0.72, 'iepe': False, 'abort': 8.0},
-}
-#: the input's range, V
-DAQ_RANGE = 5.0
-
-
-def channels(model: Any, gauges_on: str = 'industrial') -> tuple[Any, Any]:
+def channels(model: Any, gauges_on: str = 'industrial',
+             design: dict | None = None) -> tuple[Any, Any]:
     """The test geometry and channel table on `model` (`build`), set up to
-    run: the four drives, the four control channels and the two responses
-    (`CONTROLS`, `LIMITS`), with the controller's settings for the gauges
-    that are on and the control loop ('MIMO Random') naming the controls and
-    drives.
-
-    Drives are in N, the force each exciter puts on its pad; the gauges are
-    in g. Every channel reads or pushes up and down (Z+).
+    run as the design's `test` block says: the drives, the control channels
+    and the responses (some marked as limits), with the controller's settings
+    for the gauges that are on and the control loop ('MIMO Random') naming
+    the controls and drives.
 
     Parameters
     ----------
     model : Geometry
-        The rig, as `build` makes it.
+        The rig, as `build` makes it from the same design.
     gauges_on : {'industrial', 'board'}
         Which gauge the seats carry, for the settings.
+    design : dict, optional
+        The design `model` was built from.
 
     Returns
     -------
@@ -569,32 +516,38 @@ def channels(model: Any, gauges_on: str = 'industrial') -> tuple[Any, Any]:
     from hertzforge.core.channel_table import Environment
     from hertzforge.demo.rc_plate import draw, test_geometry
 
-    if gauges_on not in GAUGE_SETTINGS:
-        raise ValueError(f'gauges_on is one of {tuple(GAUGE_SETTINGS)}, not {gauges_on!r}')
-    settings = GAUGE_SETTINGS[gauges_on]
+    d = design if design is not None else _read(str(DATA))
+    if gauges_on not in d['gauges']:
+        raise ValueError(f"gauges_on is one of {tuple(d['gauges'])}, not {gauges_on!r}")
+    gauge, test = d['gauges'][gauges_on], d['test']
+    points = gauges(d)
+    for k in (*test['controls'], *test['limits']):
+        if not 0 <= k < len(points):
+            raise ValueError(f'the test names gauge {k}; the design has {len(points)} (0 to {len(points) - 1})')
+    abort = test['abort_fraction_of_range'] * gauge['range_g']
     rows, ids, fe_nodes = [], [], []
-    for node, (label, point) in enumerate(drives().items(), start=DRIVE_IDS):
+    for node, (label, point) in enumerate(drives(d).items(), start=DRIVE_IDS):
         fe = node_at(model, point)
         ids.append(node)
         fe_nodes.append(fe)
         rows.append({'node': node, 'role': 'reference', 'control': 'False', 'drive': 'True',
                      'channel_type': 'force', 'unit': 'N',
                      'comment': f'drive: {label} (FE node {fe})'})
-    for k, (node, (label, point)) in enumerate(enumerate(gauges().items(), start=GAUGE_IDS)):
+    for k, (node, (label, point)) in enumerate(enumerate(points.items(), start=GAUGE_IDS)):
         fe = node_at(model, point)
         ids.append(node)
         fe_nodes.append(fe)
-        control = k in CONTROLS
-        what = 'control' if control else 'response, limit' if k in LIMITS else 'response'
+        control, limit = k in test['controls'], k in test['limits']
+        what = 'control' if control else 'response, limit' if limit else 'response'
         rows.append({'node': node, 'role': 'response', 'control': str(control),
                      'drive': 'False', 'channel_type': 'acceleration', 'unit': 'g',
-                     'sensitivity': f"{settings['sensitivity']:g}",
-                     'daq_range': f'{DAQ_RANGE:g}',
-                     'sensor_range': f"{settings['sensor_range']:g}",
-                     'iepe': str(settings['iepe']),
+                     'sensitivity': f"{gauge['sensitivity_mv_per_g']:g}",
+                     'daq_range': f"{test['daq_range_v']:g}",
+                     'sensor_range': f"{gauge['sensor_range_v']:g}",
+                     'iepe': str(gauge['iepe']),
                      'control_group': '1' if control else '',
-                     'abort_accel_g': f"{settings['abort']:g}" if control else '',
-                     'limit': str(k in LIMITS),
+                     'abort_accel_g': f'{abort:g}' if control else '',
+                     'limit': str(limit),
                      'comment': f'{what}: {label} (FE node {fe})'})
     names = ('node', 'direction', 'role', 'control', 'channel_type', 'unit', 'sensitivity',
              'daq_range', 'sensor_range', 'comment', 'enabled', 'drive', 'iepe',
@@ -603,32 +556,34 @@ def channels(model: Any, gauges_on: str = 'industrial') -> tuple[Any, Any]:
     columns = {name: [row.get(name, defaults.get(name, '')) for row in rows] for name in names}
     columns['channel'] = list(range(1, len(rows) + 1))
     table = ChannelTable(columns)
-    numbers = columns['channel']
+    n_drives = len(d['arms']['arms'])
     table.set_environment('MIMO Random', Environment(
-        controls=[numbers[len(drives()) + k] for k in CONTROLS],
-        drives=numbers[:len(drives())], kind='random'))
+        controls=[n_drives + 1 + k for k in test['controls']],
+        drives=list(range(1, n_drives + 1)), kind='random'))
     geometry = test_geometry(model, ids, fe_nodes, [None] * len(ids))
-    tips = list(range(GAUGE_IDS, GAUGE_IDS + 4))
-    hub = [GAUGE_IDS + 4, GAUGE_IDS + 5]
-    draw(geometry, {
-        # each tip to the nearer hub gauge (the Y arms to the +X one), and
-        # the hub's two
-        'Arms': [[hub[1], tips[0]], [hub[1], tips[1]], [hub[0], tips[2]], [hub[0], tips[3]], hub],
-        'Exciters': [[DRIVE_IDS + k, tips[k]] for k in range(4)],
-    })
+    tips = list(range(GAUGE_IDS, GAUGE_IDS + n_drives))
+    hubs = list(range(GAUGE_IDS + n_drives, GAUGE_IDS + len(points)))
+    traces = {'Exciters': [[DRIVE_IDS + k, tips[k]] for k in range(n_drives)]}
+    if hubs:
+        # each tip to the nearest hub gauge, and the hub's gauges in a line
+        xyz = dict(zip(geometry.node_id.tolist(), geometry.node_xyz, strict=True))
+        traces['Arms'] = [[min(hubs, key=lambda h, t=t: np.linalg.norm(xyz[h] - xyz[t])), t]
+                          for t in tips] + ([hubs] if len(hubs) > 1 else [])
+    draw(geometry, traces)
     return geometry, table
 
 
-def project(solved: bool = False, gauges: str = 'industrial',
-            joint: str = 'whole lap') -> Any:
+def project(solved: bool = False, gauges: str = 'industrial', joint: str = 'whole lap',
+            design: dict | None = None) -> Any:
     """A project to open in the app: the rig, its test geometry and channel
     table linked as the Basis group.
 
         benchmark_rig.project(solved=True).save('benchmark-rig.hforge')
 
-    With `solved`, the modes are solved to `SOLVE_TO` and projected onto every
-    channel's DOF ('Benchmark Rig Modes @ Test DOFs', in the Basis group).
-    That is the example project the downloads page offers.
+    With `solved`, the modes are solved to the design's `solve_to_hz`, each
+    given its `damping`, and projected onto every channel's DOF ('Benchmark
+    Rig Modes @ Test DOFs', in the Basis group). That is the example project
+    the downloads page offers.
 
     Parameters
     ----------
@@ -636,6 +591,8 @@ def project(solved: bool = False, gauges: str = 'industrial',
         Solve the modes and project them as well.
     gauges, joint : str
         As `build` takes them.
+    design : dict, optional
+        The design (`design()`), or a changed copy of it.
 
     Returns
     -------
@@ -643,31 +600,36 @@ def project(solved: bool = False, gauges: str = 'industrial',
     """
     from hertzforge.project import Project
 
-    model = build(gauges, joint)
+    d = design if design is not None else _read(str(DATA))
+    model = build(gauges, joint, d)
     out = Project('Benchmark Rig')
     out.add('Benchmark Rig', model)
-    geometry, table = channels(model, 'board' if gauges == 'board' else 'industrial')
+    geometry, table = channels(model, 'board' if gauges == 'board' else 'industrial', d)
     out.add('Benchmark Rig Test Geometry', geometry)
     out.add('Benchmark Rig Channels', table)
     out.set_basis('Benchmark Rig Test Geometry', 'Benchmark Rig Channels')
     if solved:
-        modes = out.solve_modes('Benchmark Rig', maximum_frequency=SOLVE_TO, damping=DAMPING)
+        modes = out.solve_modes('Benchmark Rig', maximum_frequency=d['test']['solve_to_hz'],
+                                damping=d['test']['damping'])
         out.project_onto_basis(modes, onto='Benchmark Rig Channels',
                                name='Benchmark Rig Modes @ Test DOFs')
     return out
 
 
-def describe(modes: int = 10) -> None:
-    """Print each build's size and weight and its first `modes` flexible
-    frequencies (above 1 Hz)."""
-    for gauges in ('industrial', 'board'):
-        for joint in JOINTS:
-            model = fem.Model.from_geometry(build(gauges, joint))
-            shapes = model.eigensolution(maximum_frequency=SOLVE_TO)
-            flexible = [f for f in shapes.frequency if f > 1.0][:modes]
-            print(f'Benchmark rig, {gauges} gauges, joints {joint}: {model.num_nodes} nodes, '
-                  f'{model.total_mass:.3f} kg')
-            print('  flexible modes (Hz): ' + ', '.join(f'{f:.1f}' for f in flexible))
+def describe(design: dict | None = None) -> None:
+    """Print each build the design's check holds, Hertzforge's mass and modes
+    against the check's."""
+    d = design if design is not None else _read(str(DATA))
+    print(f"Benchmark rig, design revision {d['revision']}")
+    for case in d['check']['builds']:
+        model = fem.Model.from_geometry(build(case['gauges'], case['joint'], d))
+        f = [x for x in model.eigensolution(maximum_frequency=d['check']['to_hz']).frequency
+             if x > 1.0]
+        n = min(len(f), len(case['modes_hz']))
+        worst = max(abs(a / b - 1) for a, b in zip(f[:n], case['modes_hz'][:n], strict=True))
+        print(f"  {case['gauges']} gauges, joints {case['joint']}: {model.total_mass:.3f} kg "
+              f"(check {case['mass_kg']:.3f}), {len(f)} modes (check {len(case['modes_hz'])}), "
+              f"first {f[0]:.1f} and {f[1]:.1f} Hz, largest difference {worst:.1e}")
 
 
 if __name__ == '__main__':

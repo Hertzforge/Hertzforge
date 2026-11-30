@@ -38,7 +38,8 @@ The printed benchmark rig (`benchmark-rig`, 2026-11-30) is the hub with four
 bolt-on arms that `benchmark_rig.project` builds: shells, exciters and
 gauges, solved to 1000 Hz, with a channel table set up as a four-exciter
 random test (drives, control channels at the arm tips, responses on the
-hub) and the modes at those channels. It takes seconds.
+hub) and the modes at those channels, all read from the design file
+`demo/benchmark_rig.json`. It takes seconds.
 
     python scripts/make_examples.py OUT_DIR [--only NAME ...]
 

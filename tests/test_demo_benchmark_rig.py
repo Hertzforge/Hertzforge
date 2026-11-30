@@ -1,12 +1,15 @@
 """The printed benchmark rig (`hertzforge.demo.benchmark_rig`).
 
-What is pinned: the model weighs and rings as the rig's design model did
-(2026-11-22, built on `fem.Model` directly: 2.388 kg and first flexible modes
-at 27.86 and 45.48 Hz with the industrial gauges, 1.329 kg and 38.00 and
-59.05 Hz with the boards), which this geometry-built model matched to 1e-10
-of a percent when it was written; the gauges keep their rotary inertia; the
-channel table is set up as a test (drives, control channels, limit
-responses, a control loop); and a saved project solves to the same modes.
+What is pinned: every build the design file's `check` holds (industrial
+gauges and boards, joints over the whole lap and near the bolt) weighs and
+rings as the design's own research model does on the same parameters, which
+is exported into that block with the design; they agreed to 3e-12 of their
+frequency when this was written. Nothing here names a frequency, so a new
+revision of the design passes or fails on whether the two models still
+agree. Beyond that: the gauges keep their rotary inertia; the channel table
+is the design's test (drives, control channels, limit responses, a control
+loop); a changed design passed in changes the model; and a saved project
+solves to the same modes.
 """
 
 from __future__ import annotations
@@ -18,8 +21,12 @@ import hertzforge
 from hertzforge import fem
 from hertzforge.demo import benchmark_rig
 
+DESIGN = benchmark_rig.design()
+N_ARMS = len(DESIGN['arms']['arms'])
+N_GAUGES = N_ARMS + len(DESIGN['seats']['hub_gauges'])
 
-def _flexible(model, top=200.0):
+
+def _flexible(model, top):
     return [f for f in model.eigensolution(maximum_frequency=top).frequency if f > 1.0]
 
 
@@ -33,18 +40,19 @@ def built():
     return benchmark_rig.project(solved=True)
 
 
-def test_the_rig_weighs_and_rings_as_its_design_model(industrial):
-    assert industrial.total_mass == pytest.approx(2.3877, abs=5e-4)
-    assert _flexible(industrial)[:2] == pytest.approx([27.86, 45.48], abs=0.01)
-    boards = fem.Model.from_geometry(benchmark_rig.build('board', 'whole lap'))
-    assert boards.total_mass == pytest.approx(1.3293, abs=5e-4)
-    assert _flexible(boards)[:2] == pytest.approx([38.00, 59.05], abs=0.01)
+@pytest.mark.parametrize('case', DESIGN['check']['builds'],
+                         ids=lambda c: f"{c['gauges']}, {c['joint']}")
+def test_each_build_weighs_and_rings_as_the_designs_research_model(case):
+    model = fem.Model.from_geometry(benchmark_rig.build(case['gauges'], case['joint']))
+    assert model.total_mass == pytest.approx(case['mass_kg'], rel=1e-9)
+    modes = _flexible(model, DESIGN['check']['to_hz'])
+    assert len(modes) == len(case['modes_hz'])
+    assert modes == pytest.approx(case['modes_hz'], rel=1e-8)
 
 
-def test_a_joint_held_near_the_bolt_is_softer_than_one_held_over_the_lap(industrial):
-    loose = fem.Model.from_geometry(benchmark_rig.build('industrial', 'near the bolt'))
-    assert loose.total_mass == pytest.approx(industrial.total_mass)
-    assert _flexible(loose)[:2] == pytest.approx([21.21, 34.08], abs=0.01)
+def test_the_check_covers_both_gauges_and_both_joints():
+    covered = {(c['gauges'], c['joint']) for c in DESIGN['check']['builds']}
+    assert covered == {(g, j) for g in ('industrial', 'board') for j in benchmark_rig.JOINTS}
 
 
 def test_a_cloud_has_the_mass_and_the_inertia_it_stands_for():
@@ -66,35 +74,65 @@ def test_the_gauges_inertia_is_in_the_model(industrial, monkeypatch):
     assert max(abs(b / a - 1) for a, b in zip(with_inertia, without)) > 0.05
 
 
-def test_the_channel_table_is_set_up_as_a_four_exciter_test(built):
+def test_a_changed_design_changes_the_model(industrial):
+    heavier = benchmark_rig.design()
+    heavier['exciter']['magnet_kg'] += 0.020
+    model = fem.Model.from_geometry(benchmark_rig.build(design=heavier))
+    assert model.total_mass == pytest.approx(industrial.total_mass + N_ARMS * 0.020)
+    assert _flexible(model, 60.0)[0] < _flexible(industrial, 60.0)[0]
+    # and the file's own design is left as it was
+    assert benchmark_rig.design() == DESIGN
+
+
+def test_the_channel_table_is_the_designs_test(built):
+    test, gauge = DESIGN['test'], DESIGN['gauges']['industrial']
     table = built['Benchmark Rig Channels']
     frame = table.frame
-    assert list(frame['channel']) == list(range(1, 11))
+    assert list(frame['channel']) == list(range(1, N_ARMS + N_GAUGES + 1))
     drives = frame[frame['drive'] == 'True']
-    assert list(drives['role']) == ['reference'] * 4 and set(drives['unit']) == {'N'}
+    assert list(drives['channel']) == list(range(1, N_ARMS + 1))
+    assert set(drives['role']) == {'reference'} and set(drives['unit']) == {'N'}
     controls = frame[frame['control'] == 'True']
-    assert list(controls['channel']) == [5, 6, 7, 8]
-    assert set(controls['control_group']) == {'1'} and set(controls['abort_accel_g']) == {'40'}
+    expected = [N_ARMS + 1 + k for k in test['controls']]
+    assert list(controls['channel']) == expected and set(controls['control_group']) == {'1'}
+    abort = test['abort_fraction_of_range'] * gauge['range_g']
+    assert {float(a) for a in controls['abort_accel_g']} == {abort}
     limits = frame[frame['limit'] == 'True']
-    assert list(limits['channel']) == [9, 10] and set(limits['role']) == {'response'}
+    assert list(limits['channel']) == [N_ARMS + 1 + k for k in test['limits']]
+    assert set(limits['role']) == {'response'}
+    gauges = frame[frame['drive'] == 'False']
+    assert {float(s) for s in gauges['sensitivity']} == {gauge['sensitivity_mv_per_g']}
+    assert set(gauges['iepe']) == {str(gauge['iepe'])}
     assert set(frame['direction']) == {'Z+'}
     assert table.rule_errors() == []
     loop = table.environments['MIMO Random']
-    assert loop.controls == [5, 6, 7, 8] and loop.drives == [1, 2, 3, 4]
+    assert loop.controls == expected and loop.drives == list(range(1, N_ARMS + 1))
     assert loop.kind == 'random'
+
+
+def test_the_board_build_carries_the_boards_settings():
+    model = benchmark_rig.build('board')
+    _geometry, table = benchmark_rig.channels(model, 'board')
+    gauges = table.frame[table.frame['drive'] == 'False']
+    board = DESIGN['gauges']['board']
+    assert {float(s) for s in gauges['sensitivity']} == {board['sensitivity_mv_per_g']}
+    assert set(gauges['iepe']) == {str(board['iepe'])}
+    assert table.rule_errors() == []
 
 
 def test_the_channels_sit_at_the_pads_and_the_seats(built):
     model, geometry = built['Benchmark Rig'], built['Benchmark Rig Test Geometry']
     xyz = dict(zip(geometry.node_id.tolist(), geometry.node_xyz / benchmark_rig.MM))
-    for node, point in zip(range(benchmark_rig.DRIVE_IDS, benchmark_rig.DRIVE_IDS + 4),
-                           benchmark_rig.drives().values(), strict=True):
+    drives, gauges = benchmark_rig.drives(), benchmark_rig.gauges()
+    assert len(drives) == N_ARMS and len(gauges) == N_GAUGES
+    for node, point in zip(range(benchmark_rig.DRIVE_IDS, benchmark_rig.DRIVE_IDS + N_ARMS),
+                           drives.values(), strict=True):
         assert xyz[node] == pytest.approx(point, abs=1e-9)
-    for node, point in zip(range(benchmark_rig.GAUGE_IDS, benchmark_rig.GAUGE_IDS + 6),
-                           benchmark_rig.gauges().values(), strict=True):
+    for node, point in zip(range(benchmark_rig.GAUGE_IDS, benchmark_rig.GAUGE_IDS + N_GAUGES),
+                           gauges.values(), strict=True):
         assert xyz[node] == pytest.approx(point, abs=1e-9)
     # every channel is on a node of the model
-    for point in [*benchmark_rig.drives().values(), *benchmark_rig.gauges().values()]:
+    for point in [*drives.values(), *gauges.values()]:
         benchmark_rig.node_at(model, point)
 
 
@@ -102,13 +140,14 @@ def test_the_saved_project_solves_to_the_same_modes(built, tmp_path):
     built.save(tmp_path / 'benchmark-rig.hforge')
     project = hertzforge.load(tmp_path / 'benchmark-rig.hforge')
     shown = project['Benchmark Rig Modes @ Test DOFs']
-    assert np.shape(shown.shape_matrix)[1] == 10
+    assert np.shape(shown.shape_matrix)[1] == N_ARMS + N_GAUGES
     again = hertzforge.Project('again')
     again.add('Rig', project['Benchmark Rig'])
-    name = again.solve_modes('Rig', maximum_frequency=200.0, damping=benchmark_rig.DAMPING)
+    name = again.solve_modes('Rig', maximum_frequency=200.0, damping=DESIGN['test']['damping'])
     stored = [f for f in project['Benchmark Rig Modes'].frequency if 1.0 < f < 200.0]
     assert [f for f in again[name].frequency if f > 1.0] == pytest.approx(stored, rel=1e-9)
-    assert project['Benchmark Rig Channels'].environments['MIMO Random'].drives == [1, 2, 3, 4]
+    loop = project['Benchmark Rig Channels'].environments['MIMO Random']
+    assert loop.drives == list(range(1, N_ARMS + 1))
 
 
 def test_a_choice_it_does_not_have_is_refused():
@@ -116,3 +155,11 @@ def test_a_choice_it_does_not_have_is_refused():
         benchmark_rig.build('triaxial')
     with pytest.raises(ValueError, match='joint'):
         benchmark_rig.build(joint='glued')
+    turned = benchmark_rig.design()
+    turned['arms']['arms'][0]['angle_deg'] = 45
+    with pytest.raises(ValueError, match='multiples of 90'):
+        benchmark_rig.build(design=turned)
+    beyond = benchmark_rig.design()
+    beyond['test']['limits'] = [N_GAUGES]
+    with pytest.raises(ValueError, match='names gauge'):
+        benchmark_rig.channels(benchmark_rig.build(), design=beyond)
