@@ -6956,6 +6956,20 @@ MTWR_TEXT_GOLDENS = {
                              else p for p in MTWR_SUBSCRIBE_PLOTS],
                    'quantities': MTWR_QUANTITIES},
     },
+    # A manual rung change (PROTOCOL.md, "Running a MIMO TWR Test"): to a rung by its place,
+    # and the move the ladder does not offer now, refused by name.
+    'request_mimo_twr_level': {
+        'type': 'request', 'id': 42, 'method': 'mimo_twr.level', 'params': {'rung': 0},
+    },
+    'response_mimo_twr_level': {
+        'type': 'response', 'id': 42, 'result': {'level_db': -12},
+    },
+    'response_error_mimo_twr_level_not_available': {
+        'type': 'response', 'id': 43,
+        'error': {'code': 'refused', 'reason': 'level_not_available',
+                  'message': 'The rung at -6 dB has not passed: the ladder goes up after a pass.',
+                  'detail': {'rung': 1, 'asked': 2}},
+    },
 }
 
 

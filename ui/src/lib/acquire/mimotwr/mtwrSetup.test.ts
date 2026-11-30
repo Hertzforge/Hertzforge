@@ -224,7 +224,7 @@ describe('the end and the verbs', () => {
 	const ctx = (run: Partial<MimoTwrState> | null, extra: Partial<MtwrVerbContext> = {}): MtwrVerbContext => ({
 		connected: true,
 		controller: true,
-		run: run ? ({ state: 'running', phase: 'waiting', mode: 'auto', rung: 0, levels_db: [-6, 0], last_play: null, ...run } as MtwrVerbContext['run']) : null,
+		run: run ? ({ state: 'running', phase: 'waiting', mode: 'auto', rung: 0, levels_db: [-6, 0], last_play: null, plays: { done: 0, at_rung: 0, of_rung: 8, repeats: 0, of_repeats: 1 }, ...run } as MtwrVerbContext['run']) : null,
 		setup: 'applied',
 		setupErrors: 0,
 		busy: null,
@@ -246,8 +246,24 @@ describe('the end and the verbs', () => {
 		expect(own.iterate.enabled).toBe(true);
 		expect(own.play.reason).toBe('The rung has not passed: play a correction first.');
 		expect(own.rung_down.reason).toBe('Already at the first rung.');
-		expect(own.rung_up.enabled).toBe(true);
+		// Up only once the rung in force has passed, as the service's ladder allows.
+		expect(own.rung_up.reason).toBe('The rung has not passed: the ladder goes up after a pass.');
+		expect(own.rung_to.enabled).toBe(true);
 		expect(mtwrOwnActions(ctx({ mode: 'manual', phase: 'playing' })).iterate.reason).toBe('A play is in flight.');
 		expect(mtwrOwnActions(ctx({ mode: 'auto' })).iterate.visible).toBe(false);
+	});
+
+	it('offers a rung up after a pass, a rung down at any rung over the first, and no rung move in auto or review', () => {
+		const passed = { verdict: { passed: true, global_rms_error_pct: 4, controls: [] } } as unknown as NonNullable<MtwrVerbContext['run']>['last_play'];
+		const after = mtwrOwnActions(ctx({ mode: 'manual', phase: 'holding', rung: 0, last_play: passed, plays: { done: 2, at_rung: 2, of_rung: 8, repeats: 0, of_repeats: 1 } }));
+		expect(after.rung_up.enabled).toBe(true);
+		// Moved to a rung and nothing played there yet: the last pass was at another rung.
+		const moved = mtwrOwnActions(ctx({ mode: 'manual', phase: 'waiting', rung: 1, levels_db: [-12, -6, 0], last_play: passed, plays: { done: 2, at_rung: 0, of_rung: 8, repeats: 0, of_repeats: 1 } }));
+		expect(moved.rung_up.enabled).toBe(false);
+		expect(moved.rung_down.enabled).toBe(true);
+		expect(moved.rung_to.enabled).toBe(true);
+		expect(mtwrOwnActions(ctx({ mode: 'manual', state: 'review', phase: 'awaiting_review' })).rung_down.visible).toBe(false);
+		expect(mtwrOwnActions(ctx({ mode: 'auto', phase: 'holding' })).rung_to.visible).toBe(false);
+		expect(mtwrOwnActions(ctx({ mode: 'manual', phase: 'iterating', rung: 1 })).rung_down.reason).toBe('A play is in flight.');
 	});
 });

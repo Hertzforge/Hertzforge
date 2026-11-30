@@ -1127,3 +1127,161 @@ async fn mimo_twr_every_play_leaves_its_record_in_the_rows_the_plots_and_the_rec
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The state once play `done` has been judged and the run waits between
+/// plays.
+async fn between(c: &mut Client, id: &Value, done: u64) -> Value {
+    let i = c
+        .wait_for(&format!("between plays after {done}"), LONG, |e| {
+            let d = e.data();
+            e.topic() == "mimo_twr.state"
+                && &d["run_id"] == id
+                && (d["state"] == "finished"
+                    || (d["state"] == "running"
+                        && d["plays"]["done"] == done
+                        && (d["phase"] == "waiting" || d["phase"] == "holding")))
+        })
+        .await;
+    let d = c.events[i].data().clone();
+    assert_eq!(d["state"], "running", "{d}");
+    d
+}
+
+/// Iterate at the rung in force until a play passes; `done` the plays
+/// judged so far. Returns the plays judged after.
+async fn iterate_to_pass(c: &mut Client, id: &Value, mut done: u64) -> u64 {
+    for _ in 0..8 {
+        let rows = plays(c).await;
+        if rows.last().is_some_and(|r| r["verdict"]["passed"] == true) {
+            return done;
+        }
+        c.ok("mimo_twr.iterate", json!({})).await;
+        done += 1;
+        between(c, id, done).await;
+    }
+    panic!("no pass in 8 plays: {:?}", plays(c).await);
+}
+
+/// In the manual mode the operator moves the ladder: down to any lower rung,
+/// up one rung once the rung has passed, never past either end; every move
+/// is on the timeline, made by the operator, and the next play is at the rung
+/// moved to.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_operator_steps_the_manual_ladder_down_up_and_to_a_rung() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["ladder"]["rungs_db"] = json!([-12, -6, 0]);
+    cfg["ladder"]["mode"] = json!("manual");
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let mut done = 1;
+    between(&mut c, &id, done).await;
+
+    // Past either end, or not a rung: not_a_rung, naming the ladder.
+    let e = c.refused("mimo_twr.level", json!({"delta_db": -1})).await;
+    assert_eq!(e["reason"], "not_a_rung", "{e}");
+    assert_eq!(e["detail"]["levels_db"], json!([-12, -6, 0]), "{e}");
+    let e = c.refused("mimo_twr.level", json!({"rung": 3})).await;
+    assert_eq!(e["reason"], "not_a_rung", "{e}");
+    // Up more than one rung, or to the rung in force: not offered.
+    let e = c.refused("mimo_twr.level", json!({"rung": 2})).await;
+    assert_eq!(e["reason"], "level_not_available", "{e}");
+    let e = c.refused("mimo_twr.level", json!({"rung": 0})).await;
+    assert_eq!(e["reason"], "level_not_available", "{e}");
+
+    done = iterate_to_pass(&mut c, &id, done).await;
+    let r = c.ok("mimo_twr.level", json!({"delta_db": 1})).await;
+    assert_eq!(r["level_db"], -6, "{r}");
+    // A rung not yet passed is not left upward.
+    let e = c.refused("mimo_twr.level", json!({"delta_db": 1})).await;
+    assert_eq!(e["reason"], "level_not_available", "{e}");
+    c.ok("mimo_twr.iterate", json!({})).await;
+    done += 1;
+    between(&mut c, &id, done).await;
+    assert_eq!(plays(&mut c).await.last().unwrap()["rung_db"], -6);
+
+    // Down, and the next play is there, its rung started afresh.
+    let r = c.ok("mimo_twr.level", json!({"delta_db": -1})).await;
+    assert_eq!(r["level_db"], -12, "{r}");
+    let st = c.ok("mimo_twr.state", json!({})).await;
+    assert_eq!(st["rung"], 0, "{st}");
+    assert_eq!(st["plays"]["at_rung"], 0, "{st}");
+    c.ok("mimo_twr.iterate", json!({})).await;
+    done += 1;
+    between(&mut c, &id, done).await;
+    let last = plays(&mut c).await.last().unwrap().clone();
+    assert_eq!(last["rung_db"], -12, "{last}");
+    assert_eq!(last["plays_at_rung"], 1, "{last}");
+
+    // To a rung: up one after a pass, then down by its place.
+    done = iterate_to_pass(&mut c, &id, done).await;
+    let r = c.ok("mimo_twr.level", json!({"rung": 1})).await;
+    assert_eq!(r["level_db"], -6, "{r}");
+    let r = c.ok("mimo_twr.level", json!({"rung": 0})).await;
+    assert_eq!(r["level_db"], -12, "{r}");
+    c.ok("mimo_twr.iterate", json!({})).await;
+    done += 1;
+    between(&mut c, &id, done).await;
+    assert_eq!(plays(&mut c).await.last().unwrap()["rung_db"], -12);
+
+    // Every move on the timeline, as the operator's.
+    let log = c.ok("mimo_twr.log", json!({})).await["entries"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let said: Vec<&str> = log
+        .iter()
+        .filter(|e| e["kind"] == "level")
+        .filter_map(|e| e["text"].as_str())
+        .filter(|t| t.starts_with("rung ") || t.starts_with("go to rung"))
+        .collect();
+    assert_eq!(
+        said,
+        vec![
+            "rung up: from -12 dB to -6 dB; the next play is there",
+            "rung down: from -6 dB to -12 dB; the next play is there",
+            "go to rung: from -12 dB to -6 dB; the next play is there",
+            "go to rung: from -6 dB to -12 dB; the next play is there",
+        ],
+        "{log:?}"
+    );
+    c.ok("mimo_twr.stop", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+    let dir = folder(&end);
+    complete(&dir).await;
+    let moves: Vec<(String, i64, i64)> = std::fs::read_to_string(dir.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .filter(|e| {
+            e["kind"] == "level"
+                && e["data"]["by"] == "operator"
+                && e["data"]["action"]
+                    .as_str()
+                    .is_some_and(|a| a.starts_with("rung_"))
+        })
+        .map(|e| {
+            (
+                e["data"]["action"].as_str().unwrap().to_owned(),
+                e["data"]["from_db"].as_i64().unwrap(),
+                e["data"]["level_db"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        moves,
+        vec![
+            ("rung_up".to_owned(), -12, -6),
+            ("rung_down".to_owned(), -6, -12),
+            ("rung_jump".to_owned(), -12, -6),
+            ("rung_jump".to_owned(), -6, -12),
+        ]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

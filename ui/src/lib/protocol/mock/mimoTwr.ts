@@ -1112,17 +1112,34 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			return stateOf(r);
 		},
 		'mimo_twr.level': (params, conn) => {
+			// As the service: manual only, between plays; down to any lower rung, up one rung after a pass.
 			host.own(conn);
 			const r = needRun();
-			const manual = r.config.ladder.mode === 'manual';
-			if (!((manual && (r.state === 'running' || r.state === 'review') && r.phase !== 'iterating' && r.phase !== 'playing') || (!manual && r.phase === 'holding'))) wrong(r, 'A level change');
 			const at = r.rung ?? 0;
-			const to = typeof params.rung === 'number' ? params.rung : typeof params.delta_db === 'number' ? at + Math.sign(params.delta_db) : NaN;
-			if (!Number.isInteger(to) || to < 0 || to >= r.levels.length) refuse('bad_request', 'bad_params', 'No such rung.', { param: typeof params.rung === 'number' ? 'rung' : 'delta_db' });
+			const top = r.levels.length - 1;
+			const notARung = (message: string) => refuse('bad_request', 'not_a_rung', message, { levels_db: [...r.levels] });
+			let to: number;
+			if (typeof params.rung === 'number') {
+				if (!Number.isInteger(params.rung) || params.rung < 0) refuse('bad_request', 'bad_params', '"rung" is a rung\'s place on the ladder, from 0.', { param: 'rung' });
+				if (params.rung > top) notARung(`The ladder has ${r.levels.length} rungs; rung ${params.rung} is not one.`);
+				to = params.rung;
+			} else if (params.delta_db === 1 || params.delta_db === -1) {
+				if (params.delta_db === 1 && at >= top) notARung('The run is at the top rung.');
+				if (params.delta_db === -1 && at === 0) notARung('The run is at the lowest rung.');
+				to = at + params.delta_db;
+			} else refuse('bad_request', 'bad_params', '"delta_db" is 1 or -1, a rung up or down.', { param: 'delta_db' });
+			if (r.config.ladder.mode !== 'manual') refuse('refused', 'wrong_mode', 'A rung change is not offered in auto.', { mode: 'auto' });
+			if (r.state !== 'running' || r.phase === 'iterating' || r.phase === 'playing') wrong(r, 'A rung change');
+			const from = r.levels[at];
+			const notAvailable = (message: string) => refuse('refused', 'level_not_available', message, { rung: at, asked: to });
+			if (to === at) notAvailable(`The run is at ${from} dB.`);
+			if (to > at + 1) notAvailable(`A jump up goes one rung at a time, as the automatic step does: the next is ${r.levels[at + 1]} dB.`);
+			if (to === at + 1 && !(r.atRung > 0 && r.rows.at(-1)?.verdict.passed)) notAvailable(`The rung at ${from} dB has not passed: the ladder goes up after a pass.`);
 			r.rung = to;
 			r.atRung = 0;
 			r.repeating = false;
-			addLog('level', `Rung ${to + 1}, ${r.levels[to]} dB.`);
+			const words = typeof params.rung === 'number' ? 'go to rung' : to < at ? 'rung down' : 'rung up';
+			addLog('level', `${words}: from ${from} dB to ${r.levels[to]} dB; the next play is there`);
 			stateChanged(true);
 			return { level_db: r.levels[to] };
 		},

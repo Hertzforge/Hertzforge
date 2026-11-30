@@ -1563,7 +1563,7 @@ plain words: it never names a protocol method.
 | `run_finished` | `refused` | `random.arm` or `random.start` on a finished run; reset or configure first | `outcome` |
 | `wrong_state` | `refused` | The verb does not apply in the run's present state | `state`, `phase` |
 | `manual_mode_required` | `refused` | `random.level`, `sine.level` or `mixed.level` while the ladder is automatic | `mode` |
-| `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
+| `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` or `mimo_twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
 | `feasibility_exceeded` | `refused` | The profile exceeds the shaker's ratings, or a TWR section its feasibility ceilings; the run is blocked until armed with an acknowledgement | `feasibility` |
 | `override_not_needed` | `refused` | `override_ack` sent while the run is not blocked | |
 | `arm_refused` | `refused` | The station refused to arm: the rate it programmed, the analysis grid at that rate, its sample clock, or the driver. The message is the controller's own | |
@@ -6402,7 +6402,7 @@ Replication" and "MIMO Shock" unless this section says otherwise.
 | `mimo_twr.proceed` | `{}` | `review` | state |
 | `mimo_twr.iterate` | `{}` | `running`, in `manual`, between plays | state |
 | `mimo_twr.play` | `{}` | `running`, in `manual`, between plays, the rung passed | state |
-| `mimo_twr.level` | `{"delta_db"}` (1 or -1) or `{"rung"}` (from 0) | `running` or `review` in `manual`, between plays; in `auto` only at `holding` | `{"level_db"}` |
+| `mimo_twr.level` | `{"delta_db"}` (1 or -1) or `{"rung"}` (from 0) | `running` in `manual`, between plays | `{"level_db"}` |
 | `mimo_twr.stop` | `{}` | any | state |
 | `mimo_twr.abort` | `{}` | any | state |
 | `mimo_twr.reset` | `{}` | `held`, or any but live | state (`configured`) |
@@ -6435,8 +6435,10 @@ structures.
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
 configured SHA-256), `law_simulator_only` (a built-in law that did not pass the check's hardware
 cases, on a hardware station), `drive_vpk` (`start` when the prediction puts a drive over its
-ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a rung down or a jump;
-the ladder goes up one rung at a time, after a pass) and `play_unknown` (`mimo_twr.record` names
+ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
+the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
+rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
+or a step past its first or last rung, with `levels_db`) and `play_unknown` (`mimo_twr.record` names
 no row of the run).
 
 ### MIMO TWR References
@@ -6539,7 +6541,15 @@ the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_n
 - `mimo_twr.proceed` plays the first rung. In `auto` the ladder walks itself: a rung is left on a
   pass (every control at or under its gate), and a rung that spends `max_plays_per_rung` without
   one ends the run `not_converged`. In `manual` each play is `mimo_twr.iterate` (a correction play)
-  or `mimo_twr.play` (the passed drive again), and each rung is `mimo_twr.level`.
+  or `mimo_twr.play` (the passed drive again), and each rung is `mimo_twr.level`: down to any
+  lower rung at any time between plays (`{"delta_db":-1}` or `{"rung"}`), the drive in force played
+  there next and that rung started afresh (its plays, its best drive and its divergence history);
+  up one rung only once the rung in force has passed, the passed drive carried up and checked
+  against the ceilings, as the automatic ladder does. In `auto` the ladder is the service's
+  (`wrong_mode`). Each move is a `level` entry on the timeline, its record's `data` giving `action`
+  `rung_down`, `rung_up` or `rung_jump`, `by` `operator`, `from_rung`, `rung`, `from_db` and
+  `level_db`; until the next play is
+  judged the state shows the rung moved to with no plays at it.
 - Between plays the law is called once, or once per segment, in order, when the record is split,
   each call with its segment's span of the reference. A law that changes its model then updates it
   per segment or one play late, and is not held to its whole-record form. A miss on any segment is
@@ -6616,7 +6626,7 @@ miss in `message`.
 Every judged play has a row, as TWR's: `index` counts the plays from 0, `mimo_twr.plays` returns
 the rows from `since`, and `mimo_twr.record` returns the row of `index` with its records as views
 while the service keeps its record: each control's response with its reference, each limit
-channel with its bounds, then each drive as played, `points` (64 to 16384, default 1024) per
+channel with its bounds, then each drive as played, `points` (64 to 8192, default 1024) per
 series; empty once the record is no longer kept. The screens number plays from 1.
 
 ```

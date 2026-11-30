@@ -93,8 +93,9 @@ pub enum Cmd {
         repeat: bool,
         reply: Reply<()>,
     },
-    /// A manual rung change, `+1`.
-    Up {
+    /// A manual rung change: one down, one up, or to a rung.
+    Level {
+        to: LevelMove,
         reply: Reply<f64>,
     },
     Stop {
@@ -106,6 +107,15 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+}
+
+/// A manual rung change, as `mimo_twr.level` asked it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LevelMove {
+    Down,
+    Up,
+    /// The rung by its place on the ladder, from 0.
+    Rung(usize),
 }
 
 /// The fixed facts of one run.
@@ -203,6 +213,9 @@ struct Actor {
     /// The engine's count of play records dropped, as last put on the
     /// timeline.
     records_dropped: u64,
+    /// The plays judged when the operator last moved the rung: until the
+    /// next play is judged, the rung is the one moved to, with no plays.
+    rung_moved_at: Option<usize>,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is
@@ -240,6 +253,7 @@ pub fn spawn(
             owed: 0,
             law_segments: 1,
             records_dropped: 0,
+            rung_moved_at: None,
         };
         a.run(rx);
     })
@@ -404,14 +418,17 @@ impl Actor {
             hertzforge_mimo_twr::Repeats::Count { count } => Some(u64::from(count)),
             hertzforge_mimo_twr::Repeats::Duration { .. } => None,
         };
+        let moved = self.rung_moved_at == Some(reports.len());
         if let Some(last) = reports.last() {
-            self.view.plays.at_rung = last.plays_at_rung;
-            self.view.level_db = Some(last.rung_db);
-            self.view.rung = self
-                .view
-                .levels_db
-                .iter()
-                .position(|x| (x - last.rung_db).abs() < 1e-9);
+            if !moved {
+                self.view.plays.at_rung = last.plays_at_rung;
+                self.view.level_db = Some(last.rung_db);
+                self.view.rung = self
+                    .view
+                    .levels_db
+                    .iter()
+                    .position(|x| (x - last.rung_db).abs() < 1e-9);
+            }
             self.view.misses = last.law_misses;
             self.view.alarm = !last.alarms.is_empty();
         }
@@ -480,8 +497,8 @@ impl Actor {
                 let r = self.manual_play(repeat);
                 let _ = reply.send(r);
             }
-            Cmd::Up { reply } => {
-                let r = self.up();
+            Cmd::Level { to, reply } => {
+                let r = self.level(to);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -970,27 +987,75 @@ impl Actor {
         Ok(())
     }
 
-    fn up(&mut self) -> Result<f64, MethodError> {
-        let holding = self
+    /// A manual rung change between plays: down to any lower rung, up only
+    /// to the next once the rung in force has passed (the engine's ladder
+    /// rules). Each move is on the timeline as a `level` entry the operator made.
+    fn level(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+        let between = self
             .engine
             .as_ref()
-            .is_some_and(|e| e.state().1 == Phase::Holding);
-        if self.view.state != MtState::Running || !holding || self.owed > 0 {
+            .is_some_and(|e| matches!(e.state().1, Phase::Iterating | Phase::Holding));
+        if self.view.state != MtState::Running || !between || self.owed > 0 {
             return Err(wrong_state(&self.view, "A rung change"));
         }
+        let from = self.view.rung.unwrap_or(0);
+        let rung = match to {
+            LevelMove::Down => from.saturating_sub(1),
+            LevelMove::Up => from + 1,
+            LevelMove::Rung(i) => i,
+        };
+        let (Some(&from_db), Some(&level)) =
+            (self.view.levels_db.get(from), self.view.levels_db.get(rung))
+        else {
+            return Err(refuse("not_a_rung", "That rung is not on the ladder."));
+        };
         let r = self
-            .call("the rung change", |e| e.advance())
+            .call("the rung change", |e| match to {
+                LevelMove::Down => e.rung_down(),
+                LevelMove::Up => e.advance(),
+                LevelMove::Rung(_) => e.jump_to_rung(level),
+            })
             .ok_or_else(|| self.finished_refusal())?;
-        r.map_err(|e| refuse("wrong_state", sentence(&e.to_string())))?;
-        let rung = self.view.rung.map_or(0, |r| r + 1);
-        let level = self.view.levels_db.get(rung).copied().unwrap_or(0.0);
+        r.map_err(|e| match e {
+            hertzforge_mimo_twr::EngineError::Ladder(why) => {
+                refuse("level_not_available", sentence(&why))
+                    .with_detail(json!({"rung": from, "asked": rung}))
+            }
+            hertzforge_mimo_twr::EngineError::WrongState(..) if to == LevelMove::Up => refuse(
+                "level_not_available",
+                format!(
+                    "The rung at {} dB has not passed: the ladder goes up after a pass.",
+                    num(from_db)
+                ),
+            )
+            .with_detail(json!({"rung": from, "asked": rung})),
+            e => refuse("wrong_state", sentence(&e.to_string())),
+        })?;
         self.view.rung = Some(rung);
         self.view.level_db = Some(level);
         self.view.plays.at_rung = 0;
+        self.rung_moved_at = self.engine.as_ref().map(|e| e.reports().len());
+        let action = match to {
+            LevelMove::Down => "rung_down",
+            LevelMove::Up => "rung_up",
+            LevelMove::Rung(_) => "rung_jump",
+        };
+        let words = match to {
+            LevelMove::Down => "rung down",
+            LevelMove::Up => "rung up",
+            LevelMove::Rung(_) => "go to rung",
+        };
         self.shared.add_log_data(
             "level",
-            format!("the rung is now {} dB", num(level)),
-            Some(json!({"action": "level", "rung": rung, "level_db": num(level)})),
+            format!(
+                "{words}: from {} dB to {} dB; the next play is there",
+                num(from_db),
+                num(level)
+            ),
+            Some(
+                json!({"action": action, "by": "operator", "from_rung": from, "rung": rung,
+                        "from_db": num(from_db), "level_db": num(level)}),
+            ),
         );
         Ok(level)
     }

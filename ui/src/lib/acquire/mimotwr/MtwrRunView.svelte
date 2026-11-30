@@ -25,6 +25,7 @@
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 	import type { MtwrViewsState } from './mtwrViews.svelte';
 	import { isPredictionHold } from './mtwrWords';
+	import { db } from '../words';
 
 	interface Props {
 		mt: MimoTwrStore;
@@ -101,6 +102,24 @@
 	{@render verb('play', 'Play Again', 'Play the passed drive again, uncorrected.', () => mt.playAgain())}
 	{@render verb('rung_down', 'Rung Down', 'Go to the rung below.', () => mt.stepRung(-1))}
 	{@render verb('rung_up', 'Rung Up', 'Go to the rung above.', () => mt.stepRung(1))}
+	{#if own.rung_to.visible}
+		<select
+			class="field num"
+			aria-label="Go to a rung of the ladder"
+			data-testid="act-rung_to"
+			value=""
+			disabled={!own.rung_to.enabled}
+			title={own.rung_to.reason ?? 'Go to a rung: any lower rung, or the next after a pass.'}
+			onchange={(e) => {
+				const i = Number(e.currentTarget.value);
+				e.currentTarget.value = '';
+				if (Number.isInteger(i) && i >= 0) void mt.toRung(i);
+			}}
+		>
+			<option value="" disabled>Go to rung</option>
+			{#each status?.levels_db ?? [] as l, i (i)}<option value={i} disabled={i === status?.rung}>{db(l)}</option>{/each}
+		</select>
+	{/if}
 {/snippet}
 
 {#snippet notes()}

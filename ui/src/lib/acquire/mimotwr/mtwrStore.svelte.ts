@@ -27,6 +27,7 @@ import {
 	type MimoTwrDryRunResult,
 	type MimoTwrHoldAnswer,
 	type MimoTwrLawEntry,
+	type MimoTwrLevelParams,
 	type MimoTwrLevelResult,
 	type MimoTwrLive,
 	type MimoTwrLogResult,
@@ -716,8 +717,17 @@ export class MimoTwrStore {
 		return this.verb('Play Again', 'mimo_twr.play');
 	}
 
-	async stepRung(delta: 1 | -1): Promise<boolean> {
-		const res = await this.act<MimoTwrLevelResult>(delta > 0 ? 'Rung Up' : 'Rung Down', 'mimo_twr.level', { delta_db: delta });
+	stepRung(delta: 1 | -1): Promise<boolean> {
+		return this.moveRung(delta > 0 ? 'Rung Up' : 'Rung Down', { delta_db: delta });
+	}
+
+	/** Go to a rung of the ladder by its place from 0: down to any lower rung, up to the next after a pass. */
+	toRung(rung: number): Promise<boolean> {
+		return this.moveRung('Go to Rung', { rung });
+	}
+
+	private async moveRung(verb: string, params: MimoTwrLevelParams): Promise<boolean> {
+		const res = await this.act<MimoTwrLevelResult>(verb, 'mimo_twr.level', params);
 		if (res) {
 			const s = await this.control.request<MimoTwrState>('mimo_twr.state').catch(() => null);
 			if (s) this.onStatus(s);

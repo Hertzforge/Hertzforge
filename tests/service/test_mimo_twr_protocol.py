@@ -21,6 +21,9 @@ TEXT = {
     'event_mimo_twr_state': ('data', 'mimoTwrState'),
     'request_mimo_twr_subscribe': ('params', 'mimoTwrSubscribeParams'),
     'response_mimo_twr_subscribe': ('result', 'mimoTwrSubscribeResult'),
+    'request_mimo_twr_level': ('params', 'mimoTwrLevelParams'),
+    'response_mimo_twr_level': ('result', 'mimoTwrLevelResult'),
+    'response_error_mimo_twr_level_not_available': ('error', None),
 }
 
 #: binary golden -> (path to its payload, the schema definition the payload follows)
@@ -57,7 +60,8 @@ def test_mimo_twr_text_golden_validates(name, validate):
     message = _text(name)
     validate(message)
     path, definition = TEXT[name]
-    validate(_at(message, path), definition)
+    if definition:
+        validate(_at(message, path), definition)
 
 
 @pytest.mark.parametrize('name', sorted(BINARY))
@@ -123,3 +127,11 @@ def test_the_unconfigured_state_carries_every_member_empty(validate):
     del empty['levels_db']
     with pytest.raises(jsonschema.ValidationError):
         validate(empty, 'mimoTwrState')
+
+
+def test_the_level_params_take_one_rung_step_or_a_rung(validate):
+    for ok in ({'delta_db': 1}, {'delta_db': -1}, {'rung': 0}):
+        validate(ok, 'mimoTwrLevelParams')
+    for bad in ({'delta_db': 2}, {'rung': -1}, {'delta_db': 1, 'rung': 1}, {}):
+        with pytest.raises(Exception):
+            validate(bad, 'mimoTwrLevelParams')

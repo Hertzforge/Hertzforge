@@ -5,7 +5,9 @@
  *
  * The run bar's verbs (Apply Setup, Arm, Start, Proceed, New Run, Stop, Abort) follow the other
  * tests' rules; New Run is also offered while the run is held, as `mimo_twr.reset` takes a held run.
- * In the manual mode Iterate, Play Again and the rung verbs are the run card's. Resolve waits for
+ * In the manual mode Iterate, Play Again and the rung verbs are the run card's: down to any lower
+ * rung between plays, up one rung once the rung in force has passed (the service's ladder), and Go to
+ * Rung for either. Resolve waits for
  * an answer on every held control. Stop and Abort need no control; everything else does.
  */
 
@@ -16,7 +18,7 @@ import { isPredictionHold } from './mtwrWords';
 export interface MtwrVerbContext {
 	connected: boolean;
 	controller: boolean;
-	run: Pick<MimoTwrState, 'state' | 'phase' | 'mode' | 'rung' | 'levels_db' | 'last_play'> | null;
+	run: Pick<MimoTwrState, 'state' | 'phase' | 'mode' | 'rung' | 'levels_db' | 'last_play' | 'plays'> | null;
 	setup: SetupStatus;
 	setupErrors: number;
 	busy: string | null;
@@ -83,7 +85,7 @@ export function mtwrPrimary(ctx: MtwrVerbContext): ActionId | null {
 	}
 }
 
-export type MtwrOwnVerb = 'resolve' | 'iterate' | 'play' | 'rung_down' | 'rung_up';
+export type MtwrOwnVerb = 'resolve' | 'iterate' | 'play' | 'rung_down' | 'rung_up' | 'rung_to';
 
 /** The run card's own verbs: Resolve the hold, and in the manual mode Iterate, Play Again and the rungs. */
 export function mtwrOwnActions(ctx: MtwrVerbContext): Record<MtwrOwnVerb, ActionState> {
@@ -94,12 +96,16 @@ export function mtwrOwnActions(ctx: MtwrVerbContext): Record<MtwrOwnVerb, Action
 	const inFlight = run?.phase === 'iterating' || run?.phase === 'playing' ? 'A play is in flight.' : null;
 	const rung = run?.rung ?? 0;
 	const top = (run?.levels_db.length ?? 1) - 1;
-	const levelOk = !!run && ((manual && (run.state === 'running' || run.state === 'review')) || (!manual && run.phase === 'holding'));
+	const levelOk = manual && run?.state === 'running';
+	const notBetween = inFlight ?? (between ? null : 'Wait until the play in flight has been judged.');
+	// The rung in force has passed when a play there passed: none has after a move to it.
+	const passedHere = (run?.plays.at_rung ?? 0) > 0 && !!run?.last_play?.verdict.passed;
 	return {
 		resolve: gate(isPredictionHold(run), 'answer the hold', ctx.holdProblem),
 		iterate: gate(manual && run?.state === 'running', 'play a correction', inFlight ?? (between ? null : 'Wait until the play in flight has been judged.')),
 		play: gate(manual && run?.state === 'running', 'play the passed drive again', inFlight ?? (run?.last_play?.verdict.passed ? null : 'The rung has not passed: play a correction first.')),
-		rung_down: gate(levelOk, 'change the rung', inFlight ?? (rung <= 0 ? 'Already at the first rung.' : null)),
-		rung_up: gate(levelOk, 'change the rung', inFlight ?? (rung >= top ? 'Already at full level.' : null))
+		rung_down: gate(levelOk, 'change the rung', notBetween ?? (rung <= 0 ? 'Already at the first rung.' : null)),
+		rung_up: gate(levelOk, 'change the rung', notBetween ?? (rung >= top ? 'Already at full level.' : passedHere ? null : 'The rung has not passed: the ladder goes up after a pass.')),
+		rung_to: gate(levelOk, 'change the rung', notBetween)
 	};
 }

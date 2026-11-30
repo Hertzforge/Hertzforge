@@ -238,8 +238,11 @@ at once. Every connected screen may stop or abort.
 The record plays first at the lowest rung, and the law's correction is made at full level and
 scaled down to the rung. In the automatic mode a rung is left on a pass and the run walks up to 0
 dB; in the manual mode each play is **Iterate** (a corrected play) or **Play Again** (the passed
-drive again, uncorrected), and **Rung Down** and **Rung Up** move between rungs. The run card shows
-each rung's plays and verdict, with the rung in play marked.
+drive again, uncorrected), and **Rung Down**, **Rung Up** and **Go to Rung** move between rungs
+between plays. Down goes to any lower rung, with the drive in force, and that rung starts afresh; up
+goes one rung, and only once the rung in force has passed, as the automatic ladder does. A move the
+ladder does not offer is refused and says why, and every move is on the run's timeline. The run
+card shows each rung's plays and verdict, with the rung in play marked.
 
 ## Imported Laws
 
@@ -252,7 +255,7 @@ refused for that record.
 ## The Run Screen
 
 The run bar holds the state, the elapsed time, the level, the rung and the plays. The run card
-holds the verbs: Start, Proceed, Resolve the Hold, Iterate, Play Again and the rung steps in the
+holds the verbs: Start, Proceed, Resolve the Hold, Iterate, Play Again and the rung moves in the
 manual mode, Stop and Abort. The level card holds the phase, the repeats, the identification's
 verdict in a line, the ladder, and what stopped the run. The pages hold the controls against their
 envelopes, each control's error by play, the drives against their ceilings, the limit channels

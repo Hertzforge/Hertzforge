@@ -6,7 +6,7 @@ use super::{Conn, Feed, Out, Service, DATA_SLACK, DISPLAY_PERIOD, LIVE_TICK};
 use crate::codec::{self, Arrays};
 use crate::mimo_twr::config::{self, Derived, WireMt};
 use crate::mimo_twr::reference::{self, ReadSet};
-use crate::mimo_twr::run::{self as trun, ArmContext, Cmd, RunPlan};
+use crate::mimo_twr::run::{self as trun, ArmContext, Cmd, LevelMove, RunPlan};
 use crate::mimo_twr::subscribe::{self, DataContext, Subscription};
 use crate::mimo_twr::view::{self, MtState, MtView, Plays};
 use crate::mimo_twr::{MtRun, RunData};
@@ -580,8 +580,9 @@ impl Service {
         Ok(view::state_json(Some(&run.view())))
     }
 
-    /// `mimo_twr.level`: `{"delta_db": 1}` or `{"rung"}` the next rung, after
-    /// a pass in `manual`.
+    /// `mimo_twr.level`: `{"delta_db": 1}` or `-1`, a rung up or down, or
+    /// `{"rung"}`, a rung by its place from 0, in `manual` between plays. Down
+    /// goes to any lower rung; up only to the next once the rung has passed.
     pub(super) async fn mimo_twr_level(
         &self,
         conn: &Conn,
@@ -589,11 +590,23 @@ impl Service {
     ) -> Result<Value, MethodError> {
         let run = self.controlled_mimo_twr(conn).await?;
         let v = run.view();
-        let next = v.rung.map_or(1, |r| r as i64 + 1);
-        let up = match (params.get("delta_db"), params.get("rung")) {
+        let levels: Vec<Value> = v.levels_db.iter().map(|l| protocol::num(*l)).collect();
+        let not_a_rung = |message: String| {
+            MethodError::named(ErrorCode::BadRequest, "not_a_rung", message)
+                .with_detail(json!({"levels_db": levels.clone()}))
+        };
+        let rung = v.rung.unwrap_or(0);
+        let top = v.levels_db.len().saturating_sub(1);
+        let to = match (params.get("delta_db"), params.get("rung")) {
             (Some(d), None) => match d.as_i64() {
-                Some(1) => true,
-                Some(-1) => false,
+                Some(1) if rung >= top => {
+                    return Err(not_a_rung("The run is at the top rung.".into()))
+                }
+                Some(-1) if rung == 0 => {
+                    return Err(not_a_rung("The run is at the lowest rung.".into()))
+                }
+                Some(1) => LevelMove::Up,
+                Some(-1) => LevelMove::Down,
                 _ => {
                     return Err(MethodError::bad_params(
                         "delta_db",
@@ -601,15 +614,20 @@ impl Service {
                     ))
                 }
             },
-            (None, Some(r)) => match r.as_i64() {
-                Some(k) if k >= 0 && (k as usize) < v.levels_db.len() => k == next,
-                _ => {
+            (None, Some(r)) => match r.as_u64() {
+                Some(k) if (k as usize) <= top && !v.levels_db.is_empty() => {
+                    LevelMove::Rung(k as usize)
+                }
+                Some(k) => {
+                    return Err(not_a_rung(format!(
+                        "The ladder has {} rungs; rung {k} is not one.",
+                        v.levels_db.len()
+                    )))
+                }
+                None => {
                     return Err(MethodError::bad_params(
                         "rung",
-                        format!(
-                            "\"rung\" is a rung of the ladder, 0 to {}.",
-                            v.levels_db.len().saturating_sub(1)
-                        ),
+                        "\"rung\" is a rung's place on the ladder, from 0.",
                     ))
                 }
             },
@@ -623,18 +641,9 @@ impl Service {
         if run.wire.config.ladder.mode == LadderMode::Auto {
             return Err(trun::wrong_mode("A rung change", "auto"));
         }
-        if !up {
-            return Err(MethodError::named(
-                ErrorCode::Refused,
-                "level_not_available",
-                "The ladder goes up one rung at a time, after a pass; a rung down or a jump is \
-                 not offered.",
-            )
-            .with_detail(json!({"rung": v.rung})));
-        }
         let level = run
             .jobs
-            .ask(|reply| Cmd::Up { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { to, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": protocol::num(level)}))
     }

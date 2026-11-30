@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { decodeFrame, encodeFrame } from './codec';
 import type { Event, Request, ResponseOk } from './types';
-import type { MimoTwrConfigureParams, MimoTwrData, MimoTwrLive, MimoTwrState, MimoTwrSubscribeResult } from './mimoTwr';
+import type { MimoTwrConfigureParams, MimoTwrData, MimoTwrLevelParams, MimoTwrLevelResult, MimoTwrLive, MimoTwrState, MimoTwrSubscribeResult } from './mimoTwr';
 import { MIMO_TWR_CHANNEL_QUANTITIES } from './mimoTwr';
 import { canonical } from '$lib/acquire/mimo/mimoSetup';
 import { fromMtwrConfig, toMtwrConfig } from '$lib/acquire/mimotwr/mtwrSetup';
@@ -25,8 +25,17 @@ const STATE_KEYS = ['alarm', 'clock', 'controls', 'drives', 'end', 'grid', 'iden
 
 describe('the MIMO TWR goldens', () => {
 	it('are all here', () => {
-		expect(TEXT).toEqual(['event_mimo_twr_state.json', 'request_mimo_twr_configure.json', 'request_mimo_twr_subscribe.json', 'response_mimo_twr_subscribe.json']);
+		expect(TEXT).toEqual(['event_mimo_twr_state.json', 'request_mimo_twr_configure.json', 'request_mimo_twr_level.json', 'request_mimo_twr_subscribe.json', 'response_error_mimo_twr_level_not_available.json', 'response_mimo_twr_level.json', 'response_mimo_twr_subscribe.json']);
 		expect(BIN).toEqual(['event_mimo_twr_data.bin', 'event_mimo_twr_live.bin']);
+	});
+
+	it('a rung change goes to a rung by its place, and a move the ladder does not offer is refused by name', () => {
+		const req = readJson('request_mimo_twr_level.json').params as MimoTwrLevelParams;
+		expect(req).toEqual({ rung: 0 });
+		expect((readJson('response_mimo_twr_level.json').result as MimoTwrLevelResult).level_db).toBe(-12);
+		const err = readJson('response_error_mimo_twr_level_not_available.json').error as { reason: string; detail: { rung: number; asked: number } };
+		expect(err.reason).toBe('level_not_available');
+		expect(err.detail).toEqual({ rung: 1, asked: 2 });
 	});
 
 	it('every text golden decodes through the codec and encodes back the same', () => {
