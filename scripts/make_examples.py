@@ -1,6 +1,6 @@
 """Write the example projects hertzforge.com offers for download.
 
-Ten `.hforge` files, each built by this package alone: the free plate
+Eleven `.hforge` files, each built by this package alone: the free plate
 of `hertzforge.demo` with its 30 lowest normal modes (six of them
 rigid), the Frame-Wing as `frame_wing.project`
 builds it (the frame, each wing alone and the frame with each wing,
@@ -33,6 +33,12 @@ twelve control channels, twelve held-out gauge channels, twelve component tip
 channels) and the problem's reference on the control channels. It reads the
 reference from the set: OBS_SET names the folder holding the set's problems/.
 It takes a few seconds.
+
+The printed benchmark rig (`benchmark-rig`, 2026-11-30) is the hub with four
+bolt-on arms that `benchmark_rig.project` builds: shells, exciters and
+gauges, solved to 1000 Hz, with a channel table set up as a four-exciter
+random test (drives, control channels at the arm tips, responses on the
+hub) and the modes at those channels. It takes seconds.
 
     python scripts/make_examples.py OUT_DIR [--only NAME ...]
 
@@ -287,6 +293,11 @@ def benchmark_frame() -> Any:
     return benchmark_frame.project(solved=True, problem=problem)
 
 
+def benchmark_rig() -> Any:
+    from hertzforge.demo import benchmark_rig
+    return benchmark_rig.project(solved=True)
+
+
 def plate_random_run() -> Any:
     import hertzforge as hz
 
@@ -315,6 +326,7 @@ EXAMPLES: dict[str, Callable[[], Any]] = {
     'rc-plate-random-test': rc_plate_random_test,
     'rc-plate-modal-test': rc_plate_modal_test,
     'benchmark-frame': benchmark_frame,
+    'benchmark-rig': benchmark_rig,
     'plate-random-run': plate_random_run,
     'plate-modal-run': plate_modal_run,
 }
