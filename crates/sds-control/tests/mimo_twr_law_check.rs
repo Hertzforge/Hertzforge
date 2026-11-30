@@ -59,7 +59,7 @@ fn print_table(id: &str, report: &Value) {
     for k in report["cases"].as_array().unwrap() {
         eprintln!(
             "  {:<34} {:<6} {:<5} failed {:<20} number {:<10} plays {} full {} {} ({}) \
-             global {} worst {} limited {} limit {} call {}/{} ms {} s | {} | {}",
+             global {} worst {} limited {} limit {} bands {} dB call {}/{} ms {} s | {} | {}",
             k["case"].as_str().unwrap_or(""),
             if k["scored"] == true {
                 "scored"
@@ -77,6 +77,7 @@ fn print_table(id: &str, report: &Value) {
             k["worst_rms_error_pct"],
             k["limited_plays"],
             k["limit_peak"],
+            k["band_spectral_error_db"],
             k["worst_call_ms"],
             k["budget_ms"],
             k["took_s"],
@@ -255,7 +256,7 @@ async fn controller(c: &mut Client, s: TwrStructure) -> String {
 /// The built-in laws, each checked through the service: every case its
 /// manifest accepts, in the laws crate's order, one event as each starts and
 /// ends, the result reported and not recorded. A built-in is listed as built
-/// in, `matrix` cleared for hardware and `gradient` and `paired` not; the
+/// in, `matrix` cleared for hardware and the simulator-only laws not; the
 /// scored cases `matrix` fails are the ones its facts state. Each case's
 /// numbers are printed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -281,7 +282,7 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         assert_eq!(r["law"]["id"], id);
         let check = &r["law"]["check"];
         assert_eq!(check["status"], "built_in", "{check}");
-        let sim_only = ["gradient", "paired"].contains(&id);
+        let sim_only = hertzforge_mimo_twr_laws::SIMULATOR_ONLY.contains(&id);
         assert_eq!(check["hardware"], !sim_only, "{check}");
         let cases = report["cases"].as_array().unwrap();
         let names: Vec<&str> = cases.iter().map(|k| k["case"].as_str().unwrap()).collect();

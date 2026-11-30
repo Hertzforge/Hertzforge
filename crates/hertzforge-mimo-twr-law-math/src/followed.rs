@@ -13,9 +13,15 @@
 //!   condition number of `G_dd` is at most `condition_limit` the play's
 //!   response is `H_play = G_yd G_dd^-1`. Each control's row moves toward
 //!   it, `H <- (1 - w c) H + w c H_play`, `c` that control's multiple
-//!   coherence in the play, 0 under the trust floor 0.8.
+//!   coherence in the play, 0 under the trust floor 0.8. Not on a line
+//!   where the play's drive is within the noise: the drive's power there
+//!   (the trace of `G_dd`) must be more than `noise_multiple` times the
+//!   drive noise in amplitude, the same test the two-play estimate makes.
+//!   The research testbed has no such test (its references fill the band);
+//!   without it a reference with an empty line moves the model there by
+//!   the ratio of two noises.
 //! - **Two plays at one rung**, on the grid lines the first refused for
-//!   conditioning, where the change of drive between the two plays is more
+//!   conditioning or for the drive's level, where the change of drive between the two plays is more
 //!   than `noise_multiple` times the drive noise: with `dD` (drives by q)
 //!   and `dY` (controls by q) the changes of the drive and response spectra
 //!   over the q record lines nearest the grid line,
@@ -377,6 +383,9 @@ struct Welch {
     gyd: Vec<C64>,
     /// `gc x n`.
     gyy: Vec<f64>,
+    /// Windows added, times the window's sum of squares: what the noise's
+    /// variance per sample is multiplied by in `G_dd` and `G_yy`.
+    noise_gain: f64,
 }
 
 impl Welch {
@@ -385,6 +394,7 @@ impl Welch {
             gdd: vec![ZERO; gc * m * m],
             gyd: vec![ZERO; gc * n * m],
             gyy: vec![0.0; gc * n],
+            noise_gain: 0.0,
         }
     }
 
@@ -410,6 +420,7 @@ impl Welch {
             .collect();
         let hop = nfft / 2;
         let segs = (len - nfft) / hop + 1;
+        self.noise_gain += segs as f64 * win.iter().map(|w| w * w).sum::<f64>();
         let mut x = vec![ZERO; m * gc];
         let mut yf = vec![ZERO; n * gc];
         let mut buf = vec![0.0; nfft];
@@ -678,13 +689,28 @@ impl FollowedLaw {
     /// The one-play estimate on every band grid line, each control's row
     /// moved toward it where `G_dd` is well conditioned, line by line (no
     /// estimate is held for the whole band). Which lines it was formed on.
-    fn one_play_update(&mut self, w: &Welch) -> Result<Vec<bool>, Refusal> {
+    fn one_play_update(&mut self, w: &Welch, rung_db: f64) -> Result<Vec<bool>, Refusal> {
         let (n, m, gc, wr) = (self.n, self.m, self.gc, self.params.update_ratio);
         let mut good = vec![false; gc];
         let mut h = vec![ZERO; n * m];
         let ones = vec![1.0; m];
         for g in 0..gc {
             let gdd = &w.gdd[g * m * m..(g + 1) * m * m];
+            // Not where the play's drive is within the noise: there `G_dd`
+            // and `G_yd` are the noise's, and their ratio can be anything.
+            // The drive's power must stand `noise_multiple` times above the
+            // drive noise in amplitude, as the two-play estimate's change
+            // must. (The research testbed has no such test; its references
+            // fill the band, where it never refuses.)
+            let trace: f64 = (0..m).map(|j| gdd[j * m + j].re).sum();
+            let hl = &self.hg[g * n * m..(g + 1) * n * m];
+            let Some(per_sample) = self.drive_noise(hl, 1, rung_db)? else {
+                continue;
+            };
+            let floor = w.noise_gain * per_sample / 2.0;
+            if trace.max(0.0).sqrt() <= self.params.noise_multiple * floor.sqrt() {
+                continue;
+            }
             let sv = singular_values(gdd, m, m, &ones)?;
             let last = sv.last().copied().unwrap_or(0.0);
             let cond = if last > 0.0 {
@@ -759,7 +785,7 @@ impl FollowedLaw {
         let (n, m) = (self.n, self.m);
         let mut welch = Welch::zeros(self.gc, n, m);
         welch.add(drive, response, nr, n, m, self.nfft, self.g0, self.gc)?;
-        let good = self.one_play_update(&welch)?;
+        let good = self.one_play_update(&welch, rung_db)?;
         drop(welch);
         info.one_play_lines = good.iter().filter(|g| **g).count();
         let spec = self.kept_spectra(drive, response, nr)?;
@@ -915,7 +941,7 @@ impl FollowedLaw {
     fn update_from_sums(&mut self, sums: PlaySums, rung_db: f64) -> Result<ModelUpdate, Refusal> {
         let (n, m, w) = (self.n, self.m, self.params.update_ratio);
         let mut info = ModelUpdate::default();
-        let good = self.one_play_update(&sums.welch)?;
+        let good = self.one_play_update(&sums.welch, rung_db)?;
         info.one_play_lines = good.iter().filter(|g| **g).count();
         drop(sums.welch);
         let pairs = sums.pairs;

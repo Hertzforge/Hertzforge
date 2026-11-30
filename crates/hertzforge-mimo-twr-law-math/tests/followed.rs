@@ -15,6 +15,7 @@ use hertzforge_mimo_twr_law_math::followed::{
 use hertzforge_mimo_twr_law_math::matrix::MatrixLaw;
 use hertzforge_mimo_twr_law_math::segment::SegmentPlan;
 use hertzforge_mimo_twr_law_math::{Context, Model, RecordLaw, Step};
+use std::f64::consts::TAU;
 
 const FS: f64 = 2048.0;
 const NR: usize = 16_384;
@@ -310,4 +311,40 @@ fn mimo_twr_followed_puts_new_lines_on_the_model_and_refuses_values_not_finite()
     }
     println!("lines put on the grid, worst relative difference: {worst:e}");
     assert!(worst < 1e-12, "{worst:e}");
+}
+
+#[test]
+fn mimo_twr_followed_does_not_move_its_model_where_the_play_has_no_drive() {
+    // A reference of three tones per control: most grid lines in the band
+    // carry no drive, so the play's spectra there are rounding alone.
+    let (model, ctx) = (model(), ctx(4));
+    let r: Vec<f64> = (0..4 * NR)
+        .map(|x| {
+            let (c, k) = (x / NR, x % NR);
+            let t = k as f64 / FS;
+            [101.0, 333.0, 517.0]
+                .iter()
+                .map(|f| (TAU * (f + 7.0 * c as f64) * t).sin())
+                .sum::<f64>()
+        })
+        .collect();
+    let mut law = FollowedLaw::new(&model, &ctx, FollowedParams::default()).unwrap();
+    let (g0, before) = law.band_model();
+    let before = before.to_vec();
+    let largest =
+        |h: &[hertzforge_mimo_twr_law_math::C64]| h.iter().fold(0.0f64, |a, v| a.max(v.norm()));
+    let d = law.seed(&r, Span::WHOLE).unwrap().drive;
+    let y = softer().respond(FS, &d, NR);
+    let out = law.iterate(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+    let after = law.band_model().1;
+    println!(
+        "tones only: one-play estimate on {} of {} band grid lines (from grid line {g0}); the \
+         model's largest element {:.3e} before, {:.3e} after",
+        out.update.one_play_lines,
+        before.len() / 16,
+        largest(&before),
+        largest(after)
+    );
+    assert!(out.update.one_play_lines < 20, "{:?}", out.update);
+    assert!(largest(after) <= 2.0 * largest(&before));
 }
