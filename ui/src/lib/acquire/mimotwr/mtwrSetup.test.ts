@@ -1,0 +1,243 @@
+/**
+ * MIMO TWR's setup, grid, words and verbs, without a service: the draft fitted to the table, the
+ * reference set's columns offered by name then by order, what the editor can name before anything
+ * is sent, the configuration sent and read back, a service finding placed on its row, a law refused
+ * for the setup's shape, the answers to a prediction hold, the error grid's marks, the readings
+ * table's order, the end in plain words, and what the run offers.
+ */
+import { describe, expect, it } from 'vitest';
+import type { ChannelRow } from '$lib/protocol/types';
+import type { LawEntry } from '$lib/protocol/mimo';
+import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
+import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
+import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
+import { endWords, ladderRungs } from './mtwrWords';
+import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
+import { holdAnswers } from './mtwrStore.svelte';
+
+function row(index: number, role: ChannelRow['role'], description = `${role} ${index}`): ChannelRow {
+	return { index, enabled: true, description, role, physical: null, units: role === 'drive' ? 'V' : 'g' } as unknown as ChannelRow;
+}
+
+const rows = [row(1, 'control', 'Front Z'), row(2, 'control', 'Rear Z'), row(3, 'control', 'Cab'), row(4, 'drive'), row(5, 'drive'), row(6, 'monitor', 'strain 1'), row(7, 'monitor')];
+
+const set: MimoTwrReferenceFacts = {
+	sha256: 'a'.repeat(64),
+	rate_hz: 4096,
+	frames: 32768,
+	path: '/data/road',
+	columns: ['left_y', 'rear_z', 'front_z', 'strain_1'].map((name) => ({ name, unit: name.startsWith('strain') ? 'ue' : 'g', peak: 1, rms: 0.3 }))
+};
+
+function ready() {
+	const d = defaultMtwrSetup();
+	fitMtwrChannels(d, rows);
+	for (const x of d.drives) x.ceiling_vpk = 4;
+	useReference(d, set, rows);
+	d.law = { id: 'matrix', params: { gain: 0.5 } };
+	return d;
+}
+
+function playRow(index: number, rung: number, errs: number[], gate = 10, kind: MimoTwrPlayRow['kind'] = 'play'): MimoTwrPlayRow {
+	const controls = errs.map((e, i) => ({ channel: String(i + 1), rms_error_pct: e, gate_pct: gate, passed: e <= gate }));
+	return {
+		index,
+		kind,
+		rung,
+		rung_db: [-6, 0][rung] ?? 0,
+		verdict: { passed: controls.every((c) => c.passed), global_rms_error_pct: Math.max(...errs), controls },
+		readings: { opposition_ratio: 0.1 * index, max_drive_share_pct: 50, condition_max: 3 + index },
+		drive_vpk: [1 + index, 2],
+		limited: false
+	} as unknown as MimoTwrPlayRow;
+}
+
+describe('the MIMO TWR setup', () => {
+	it('fits the draft to the table: controls, drives and monitors, a new drive with no ceiling', () => {
+		const d = defaultMtwrSetup();
+		expect(fitMtwrChannels(d, rows)).toBe(true);
+		expect(d.controls.map((c) => c.channel)).toEqual([1, 2, 3]);
+		expect(d.drives.map((x) => [x.channel, Number.isNaN(x.ceiling_vpk)])).toEqual([
+			[4, true],
+			[5, true]
+		]);
+		expect(d.inputs.map((x) => [x.channel, x.role])).toEqual([
+			[6, 'monitor'],
+			[7, 'monitor']
+		]);
+		expect(localErrors(d)['drives.0.ceiling_vpk']).toEqual(["Give the drive's ceiling in volts peak. There is no default: it is your amplifier input."]);
+	});
+
+	it('offers the set\'s columns by name first, then the rest to the controls in order', () => {
+		const cols = offerColumns(
+			set.columns.map((c) => c.name),
+			[1, 2, 3],
+			[6, 7],
+			rows
+		);
+		// front_z and rear_z by their description, strain_1 to the monitor named so; cab takes the first column left
+		expect(cols).toEqual([
+			{ column: 'left_y', channel: 3 },
+			{ column: 'rear_z', channel: 2 },
+			{ column: 'front_z', channel: 1 },
+			{ column: 'strain_1', channel: 6 }
+		]);
+	});
+
+	it("takes the set's rate, and names a control without a column and a rate other than the set's", () => {
+		const d = ready();
+		expect(d.fs_hz).toBe(4096);
+		expect(localErrors(d, set)).toEqual({});
+		assignColumn(d, 'left_y', null);
+		expect(localErrors(d, set)['reference.columns']).toEqual(['Control 3 has no reference column: assign one to every control.']);
+		assignColumn(d, 'left_y', 3);
+		d.fs_hz = 8192;
+		expect(localErrors(d, set).fs_hz).toEqual(["The set is at 4096 Hz; the run's rate must be the set's."]);
+		expect(localErrors(defaultMtwrSetup())['reference.sha256']).toEqual(['Import the reference set.']);
+	});
+
+	it('loses a monitor\'s column when it stops being a monitor, and asks a limit channel for a bound', () => {
+		const d = ready();
+		setInputRole(d, 6, 'limit');
+		expect(d.reference.columns.find((c) => c.column === 'strain_1')?.channel).toBeNull();
+		expect(localErrors(d, set)['inputs.6.peak']).toEqual(['Give a peak bound, a running rms bound, or both.']);
+		d.inputs[0].peak = 300;
+		expect(localErrors(d, set)['inputs.6.peak']).toBeUndefined();
+	});
+
+	it('names rungs that do not rise to full level, and bands out of order', () => {
+		const d = ready();
+		d.ladder.rungs_db = parseRungs('-12, -6, -3');
+		expect(localErrors(d, set)['ladder.rungs_db']).toEqual(['The last rung is full level, 0 dB.']);
+		d.ladder.rungs_db = parseRungs('-6 -9 0');
+		expect(localErrors(d, set)['ladder.rungs_db']).toEqual(['The rungs rise from one to the next.']);
+		d.ladder.rungs_db = [-6, 0];
+		d.tolerances.envelope_alarm_frac = 0.6;
+		expect(localErrors(d, set)['tolerances.envelope_alarm_frac']).toEqual(['The alarm band is at most the abort band.']);
+	});
+
+	it('sends every item of the screen, and reads back to the same draft', () => {
+		const d = ready();
+		setInputRole(d, 7, 'limit');
+		d.inputs[1].peak = 2;
+		d.controls[1].gate_pct = 12;
+		d.conditioning.highpass_hz = 0.5;
+		d.prediction = { judge_reachable: true, peak_velocity: 0.8, displacement_pkpk: 0.05 };
+		d.ladder.repeats = { kind: 'count', count: 3, duration_s: 60 };
+		const c = toMtwrConfig(d, null);
+		expect(c.channels.map((x) => `${x.role}:${x.channel}`)).toEqual(['control:1', 'control:2', 'control:3', 'monitor:6', 'limit:7', 'drive:4', 'drive:5']);
+		expect(c.channels.find((x) => x.channel === '7')?.limit).toEqual({ peak: 2, running_rms: null, rms_window_s: 0.1 });
+		expect(c.ladder.repeats).toEqual({ kind: 'count', count: 3 });
+		expect(c.reference.columns.find((x) => x.column === 'strain_1')?.channel).toBe('6');
+		const back = fromMtwrConfig(c);
+		expect(toMtwrConfig(back, null)).toEqual(c);
+	});
+
+	it("places a service finding on the draft's row, and in its section", () => {
+		const d = ready();
+		const sent = toMtwrConfig(d, null);
+		const ix = sent.channels.findIndex((x) => x.channel === '5');
+		const by = mtwrByKey([{ field: `config.channels[${ix}].ceiling_vpk`, reason: 'bad_params', message: 'Too high.' }, { field: 'config.reference.columns[2].channel', reason: 'bad_params', message: 'Not a control.' }, { field: 'config.law.id', reason: 'law_record_too_long', message: 'Too long.' }], sent);
+		expect(by).toEqual({ 'drives.1.ceiling_vpk': ['Too high.'], 'reference.columns': ['Not a control.'], 'law.id': ['Too long.'] });
+		expect(['drives.1.ceiling_vpk', 'reference.columns', 'fs_hz', 'identification.level_db', 'prediction.judge_reachable', 'limits.law_misses', 'ladder.repeats', 'law.id'].map(mtwrSectionOf)).toEqual(['channels', 'reference', 'reference', 'identification', 'prediction', 'tolerances', 'ladder', 'law']);
+	});
+
+	it("refuses a law for the setup's shape, saying which shape", () => {
+		const paired = { id: 'paired', name: 'Paired', shapes: ['square', 'more_controls_than_drives'] } as unknown as LawEntry;
+		expect(lawRefusal(paired, 3, 2)).toBeNull();
+		expect(lawRefusal(paired, 2, 4)).toBe('Not for fewer controls than drives: Paired does not accept that shape.');
+	});
+});
+
+describe('the prediction hold', () => {
+	const held = [
+		{ channel: '2', unreachable_pct: 14.2 },
+		{ channel: '4', unreachable_pct: 22 }
+	];
+
+	it('waits for a choice on every held control', () => {
+		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 15 } }).problem).toBe('Choose for control 4: judge it against the reachable reference, or widen its gate.');
+	});
+
+	it('sends both choices, a widened gate only when it covers the unreachable part', () => {
+		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 0 }, '4': { choice: 'widen_tolerance', gate_pct: 20 } }).problem).toBe("Control 4's widened gate is at least its unreachable part, 22 %.");
+		expect(holdAnswers(held, { '2': { choice: 'judge_reachable', gate_pct: 0 }, '4': { choice: 'widen_tolerance', gate_pct: 25 } })).toEqual({
+			answers: [
+				{ channel: '2', choice: 'judge_reachable' },
+				{ channel: '4', choice: 'widen_tolerance', gate_pct: 25 }
+			],
+			problem: null
+		});
+	});
+});
+
+describe('the error grid and the readings', () => {
+	const plays = [playRow(0, 0, [30, 12]), playRow(1, 0, [8, 9]), playRow(2, 1, [14, 6]), playRow(3, 1, [7, 5]), playRow(4, 1, [6, 4], 10, 'repeat')];
+
+	it('lays out controls by plays, each cell its number and whether it passed, each rung named once', () => {
+		const g = errorGrid(plays, ['1', '2']);
+		expect(g.controls).toEqual(['1', '2']);
+		expect(g.cells[0].map((c) => c?.text)).toEqual(['30', '8', '14', '7', '6']);
+		expect(g.cells[0].map((c) => c?.passed)).toEqual([false, true, false, true, true]);
+		expect(g.cells[0][0]?.label).toBe('Control 1, play 1 at -6 dB: over its gate, 30 % rms error');
+		expect(g.columns.map((c) => c.firstOfRung)).toEqual([true, false, true, false, true]);
+		expect(g.hidden).toBe(0);
+	});
+
+	it('shows the latest plays when there are more than fit, and leaves a control not judged empty', () => {
+		const g = errorGrid(plays, ['1', '2', '9'], 3);
+		expect(g.hidden).toBe(2);
+		expect(g.columns.map((c) => c.index)).toEqual([2, 3, 4]);
+		expect(g.cells[2]).toEqual([null, null, null]);
+	});
+
+	it('sorts the readings by any column, the play breaking ties', () => {
+		const r = readingRows(plays);
+		expect(sortReadings(r, 'global_rms_error_pct', true).map((x) => x.play)).toEqual([5, 4, 2, 3, 1]);
+		expect(sortReadings(r, 'passed', false).map((x) => x.play)).toEqual([2, 4, 5, 1, 3]);
+		expect(r[2].max_drive_vpk).toBe(3);
+	});
+
+	it('counts each rung\'s plays for the ladder', () => {
+		expect(ladderRungs([-6, 0], plays, 1)).toEqual([
+			{ db: -6, plays: 2, passed: true, now: false },
+			{ db: 0, plays: 2, passed: true, now: true }
+		]);
+	});
+});
+
+describe('the end and the verbs', () => {
+	it('says what stopped the run, naming the channel and where in the record', () => {
+		expect(endWords({ outcome: 'aborted', trip: { kind: 'limit_peak', channel: '7', value: 2.16, bound: 2, at_frame: 8192, reason: null }, message: '' } as never, 4096)).toBe('Aborted by a Protection. Limit channel 7 went over its peak bound: 2.16 against 2, 2 s into the record.');
+	});
+
+	const ctx = (run: Partial<MimoTwrState> | null, extra: Partial<MtwrVerbContext> = {}): MtwrVerbContext => ({
+		connected: true,
+		controller: true,
+		run: run ? ({ state: 'running', phase: 'waiting', mode: 'auto', rung: 0, levels_db: [-6, 0], last_play: null, ...run } as MtwrVerbContext['run']) : null,
+		setup: 'applied',
+		setupErrors: 0,
+		busy: null,
+		pending: null,
+		holdProblem: null,
+		...extra
+	});
+
+	it('offers New Run while held, and Resolve only once every held control is answered', () => {
+		const held = ctx({ state: 'held', phase: 'prediction_hold' }, { holdProblem: 'Choose for control 2.' });
+		expect(mtwrBarActions(held).reset.enabled).toBe(true);
+		expect(mtwrOwnActions(held).resolve).toEqual({ visible: true, enabled: false, reason: 'Choose for control 2.' });
+		expect(mtwrOwnActions({ ...held, holdProblem: null }).resolve.enabled).toBe(true);
+	});
+
+	it('offers the manual verbs between plays only, and the rungs within the ladder', () => {
+		const manual = ctx({ mode: 'manual', phase: 'waiting', rung: 0 });
+		const own = mtwrOwnActions(manual);
+		expect(own.iterate.enabled).toBe(true);
+		expect(own.play.reason).toBe('The rung has not passed: play a correction first.');
+		expect(own.rung_down.reason).toBe('Already at the first rung.');
+		expect(own.rung_up.enabled).toBe(true);
+		expect(mtwrOwnActions(ctx({ mode: 'manual', phase: 'playing' })).iterate.reason).toBe('A play is in flight.');
+		expect(mtwrOwnActions(ctx({ mode: 'auto' })).iterate.visible).toBe(false);
+	});
+});

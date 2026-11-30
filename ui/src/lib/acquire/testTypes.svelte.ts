@@ -102,6 +102,15 @@ export function typesIn(group: TestGroupId, types: readonly TestType[] = TEST_TY
 	return types.filter((t) => t.group === group);
 }
 
+/**
+ * The test types with the named ones offered although they are not ready yet: a test type that is
+ * built in the shell before its control service answers can be opened by name for a preview.
+ */
+export function withPreview(types: readonly TestType[], ids: readonly string[]): readonly TestType[] {
+	if (!ids.length) return types;
+	return types.map((t) => (ids.includes(t.id) ? { ...t, ready: true } : t));
+}
+
 /** What the workspace shows: the chooser, a test type's screen, or Configure (the station, for every test type). */
 export type AcquireView = 'chooser' | 'configure' | TestTypeId;
 
