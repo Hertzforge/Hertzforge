@@ -468,7 +468,10 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 	// ---- the story ------------------------------------------------------------------------------
 
 	const gateOf = (r: Run, ch: string) => r.gates.get(ch) ?? r.config.tolerances.gate_pct;
-	const unreachableOf = (r: Run, i: number) => (r.controls.length > r.drives.length && i % 2 === 1 ? round(gateOf(r, r.controls[i]) + 4 + 1.5 * i, 1) : round(1.2 + 0.3 * i, 1));
+	// What no drive can reach is the structure's and the set's: it is over the control's gate as
+	// configured, and a gate widened at the hold does not move it.
+	const configuredGate = (r: Run, ch: string) => r.config.channels.find((x) => x.channel === ch)?.gate_pct ?? r.config.tolerances.gate_pct;
+	const unreachableOf = (r: Run, i: number) => (r.controls.length > r.drives.length && i % 2 === 1 ? round(configuredGate(r, r.controls[i]) + 4 + 1.5 * i, 1) : round(1.2 + 0.3 * i, 1));
 
 	function identify(r: Run) {
 		const nc = r.controls.length;
@@ -813,11 +816,13 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		const fmt = (v: number | null | undefined, d = 2) => (v === null || v === undefined ? '' : String(round(v, d)));
 		const perChannel = (chs: string[]) => (p.channel !== undefined ? [p.channel] : chs).flatMap((ch) => channelViews(r, q, ch, points));
 		switch (q) {
+			// PROTOCOL gives these one channel and does not say what a plot naming none draws: here the
+			// first control, as a record drawn over every other one could not be read.
 			case 'reference':
 			case 'response':
 			case 'error':
-				return perChannel([...r.controls, ...r.monitors]);
 			case 'envelope':
+				return perChannel(r.controls.slice(0, 1));
 			case 'scope':
 				return perChannel(r.controls);
 			case 'drive':

@@ -123,6 +123,28 @@ describe('the MIMO TWR store', () => {
 		expect(mt.log.some((e) => e.text.includes('judged against the reachable reference'))).toBe(true);
 	});
 
+	it('passes a held control within its widened gate, and completes the run', async () => {
+		const { mt } = await screen({}, 4, 2);
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'held');
+		const [first, second] = mt.heldControls;
+		const unreachable = second.unreachable_pct;
+		mt.choose(first.channel, 'judge_reachable');
+		mt.choose(second.channel, 'widen_tolerance', 40);
+		expect(await mt.resolveHold()).toBe(true);
+		expect(await mt.proceed()).toBe(true);
+		await until(() => mt.status?.state === 'finished', 20000);
+		await mt.loadPlays(mt.status!.run_id);
+		const last = mt.plays[mt.plays.length - 1].verdict.controls.find((c) => c.channel === second.channel)!;
+		// the widened control's error falls to what no drive can reach, not to its new gate
+		expect(last.rms_error_pct).toBeLessThan(unreachable + 1);
+		expect(last.passed).toBe(true);
+		expect(mt.status?.end?.outcome).toBe('completed');
+	});
+
 	it('judges a tall setup against the reachable reference without holding when the setup says so', async () => {
 		const { mt } = await screen({}, 4, 2);
 		await withReference(mt);
