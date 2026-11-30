@@ -275,8 +275,11 @@ pub struct DriveLimits {
     pub max_peak_rise_db: f64,
     /// The most a line of the drive may rise from one call to the next, dB.
     pub max_line_rise_db: f64,
-    /// The first drive's predicted response peak, at most this times the
-    /// first rung's reference peak.
+    /// Each control's first drive's predicted response peak about the mean,
+    /// at most this times its reference's peak about the mean, both at full
+    /// level (the ratio is the same at the first rung), the model read as
+    /// the law reads it. The protocol's default is
+    /// [`crate::limits::DEFAULT_FIRST_DRIVE_RATIO`].
     pub first_drive_ratio: f64,
     /// Plays in a row at one rung, each with the worst control's error more
     /// than [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] over the play

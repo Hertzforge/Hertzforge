@@ -1682,15 +1682,16 @@ impl MimoTwrEngine {
             }
             self.limited = clamped || pk_clamped;
         } else if kind == PlayKind::Seed {
-            let y = self.model_response(&cand);
-            let nc = self.controls.len();
-            for c in 0..nc {
-                let r = &self.ref_full[c * n..(c + 1) * n];
-                let pr = peak_about_mean(r);
-                let py = peak_about_mean(&y[c * n..(c + 1) * n]);
-                if pr > 0.0 && py > lim.first_drive_ratio * pr {
-                    return Err(LawFault::BadOutput(OutputRule::FirstDrive));
-                }
+            let model = self.model.as_ref().expect("identified");
+            let ratios = first_drive_ratios(
+                model.grid_df_hz,
+                &model.response,
+                self.config.fs_hz,
+                &cand,
+                &self.ref_full,
+            );
+            if ratios.iter().any(|r| *r > lim.first_drive_ratio) {
+                return Err(LawFault::BadOutput(OutputRule::FirstDrive));
             }
         }
         for d in 0..nd {
@@ -2527,6 +2528,65 @@ fn prediction_params() -> MatrixParams {
         },
         ..MatrixParams::default()
     }
+}
+
+/// Each control's first-drive ratio: the peak about the mean of the model's
+/// response to `drive` (`drives * n`, full level) over the peak about the
+/// mean of its reference (`controls * n`, full level); 0 for a control whose
+/// reference is flat. `response` is the model on its grid of spacing
+/// `grid_df_hz`, controls by drives, read at each record line as every law
+/// reads it: interpolated in magnitude and unwrapped phase between the grid
+/// lines around it (the law math's `ModelGrid::response_at`), so the bound
+/// and the law agree on what the model predicts. A model the law math
+/// refuses (not finite) predicts nothing over the bound.
+pub(crate) fn first_drive_ratios(
+    grid_df_hz: f64,
+    response: &hertzforge_sdm::MatrixStack,
+    fs_hz: f64,
+    drive: &[f64],
+    reference: &[f64],
+) -> Vec<f64> {
+    use hertzforge_mimo_twr_law_math::model::ModelGrid;
+    let (nc, nd, gl) = (response.rows(), response.cols(), response.lines());
+    let n = drive.len() / nd.max(1);
+    let lines = n / 2 + 1;
+    let grid = ModelGrid::new(&hertzforge_mimo_twr_law_math::Model {
+        df_hz: grid_df_hz,
+        lines: gl,
+        controls: nc,
+        drives: nd,
+        response: response.data().to_vec(),
+        trusted: vec![true; nc * gl],
+    });
+    let y = match (grid, channels_rfft(drive, nd, n)) {
+        (Ok(grid), Ok(ds)) => {
+            let mut ys = vec![C64::new(0.0, 0.0); nc * lines];
+            let mut h = vec![C64::new(0.0, 0.0); nc * nd];
+            let df = fs_hz / n as f64;
+            for k in 0..lines {
+                grid.response_at(k as f64 * df, &mut h);
+                for c in 0..nc {
+                    let mut s = C64::new(0.0, 0.0);
+                    for d in 0..nd {
+                        s += h[c * nd + d] * ds[d * lines + k];
+                    }
+                    ys[c * lines + k] = s;
+                }
+            }
+            channels_irfft(&ys, nc, n).unwrap_or_else(|_| vec![0.0; nc * n])
+        }
+        _ => vec![0.0; nc * n],
+    };
+    (0..nc)
+        .map(|c| {
+            let pr = peak_about_mean(&reference[c * n..(c + 1) * n]);
+            if pr > 0.0 {
+                peak_about_mean(&y[c * n..(c + 1) * n]) / pr
+            } else {
+                0.0
+            }
+        })
+        .collect()
 }
 
 fn peak_about_mean(x: &[f64]) -> f64 {

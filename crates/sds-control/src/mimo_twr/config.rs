@@ -56,7 +56,8 @@ pub fn defaults() -> Value {
         "law": {"id": hertzforge_mimo_twr_laws::default_law(), "params": {}},
         "tolerances": {"gate_pct": 10.0, "envelope_alarm_frac": 0.25, "envelope_abort_frac": 0.5,
                        "envelope_points_out": 1},
-        "limits": {"max_peak_rise_db": 10.0, "max_line_rise_db": 10.0, "first_drive_ratio": 1.0,
+        "limits": {"max_peak_rise_db": 10.0, "max_line_rise_db": 10.0,
+                   "first_drive_ratio": hertzforge_mimo_twr::limits::DEFAULT_FIRST_DRIVE_RATIO,
                    "divergence_plays": 3, "law_misses": 3},
         "band_hz": null,
     })
@@ -548,6 +549,20 @@ mod tests {
         assert_eq!(c.band_hz, None);
         assert!(w.record_streams);
         assert_eq!(w.shape(), MimoShape::Square);
+    }
+
+    /// The first drive's predicted response may reach twice the reference's
+    /// peak by default, as single-output TWR's may: at 1.0 a first drive that
+    /// inverts the model exactly is refused on chance alone.
+    #[test]
+    fn mimo_twr_the_first_drive_bound_defaults_to_single_output_twr_s_ratio() {
+        let c = parse(&minimal()).unwrap().config;
+        assert_eq!(c.limits.first_drive_ratio, 2.0);
+        assert_eq!(
+            c.limits.first_drive_ratio,
+            hertzforge_twr::control::DEFAULT_FIRST_DRIVE_RATIO
+        );
+        assert_eq!(defaults()["limits"]["first_drive_ratio"], 2.0);
     }
 
     #[test]

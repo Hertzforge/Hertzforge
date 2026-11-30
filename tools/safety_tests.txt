@@ -103,6 +103,7 @@ sds-control             tests/srs_sim_run.rs                   the_drive_abort_u
 hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_a_drive_at_its_abort_ends_the_run_even_past_the_ceiling  drive-abort  a multiple-drive sine drive at its abort ends the run
 hertzforge-mimo-sine    src/guards.rs                          mimo_sine_guard_drive_abort_names_the_drive               drive-abort    the multiple-drive sine drive abort names its drive
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it_plays  drive-abort  a MIMO TWR first drive predicted far over the first rung never plays
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_the_first_drive_bound_reads_the_model_interpolated_as_the_law_does  drive-abort  the MIMO TWR first-drive bound predicts with the model as the law interpolates it
 
 # -------------------------------------------------------------------- stop ramp
 hertzforge-engine       src/output.rs                          ramp_never_steps_or_cliffs                                stop-ramp      the engine's ramp down never steps

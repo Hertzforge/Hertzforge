@@ -294,7 +294,7 @@ pub fn config(
         limits: DriveLimits {
             max_peak_rise_db: 10.0,
             max_line_rise_db: 10.0,
-            first_drive_ratio: 1.0,
+            first_drive_ratio: hertzforge_mimo_twr::limits::DEFAULT_FIRST_DRIVE_RATIO,
             divergence_plays: 3,
             law_misses: 3,
         },
@@ -763,6 +763,28 @@ mod tests {
         }
         let peak = limit_peak_when_reached(s, &m, full, n).unwrap();
         assert!(peak.is_finite() && peak > 0.0);
+    }
+
+    /// Every case is set up with the protocol's first-drive bound.
+    #[test]
+    fn mimo_twr_the_check_s_setup_takes_the_protocol_s_first_drive_bound() {
+        let want = crate::mimo_twr::config::parse(&json!({
+            "fs_hz": 8192, "channels": [
+                {"channel": "0", "role": "control"}, {"channel": "1", "role": "drive"}],
+            "reference": {"sha256": "a".repeat(64),
+                          "columns": [{"column": "c0", "channel": "0"}]}}))
+        .unwrap()
+        .config
+        .limits
+        .first_drive_ratio;
+        for case in MimoTwrCheckCase::ALL {
+            let spec = case.spec();
+            let s = structure(&spec).unwrap();
+            let r = reference(&spec, s);
+            let c = config(&spec, s, &r, "matrix", 1.0);
+            assert_eq!(c.limits.first_drive_ratio, want, "{}", case.name());
+            assert_eq!(c.limits.first_drive_ratio, 2.0, "{}", case.name());
+        }
     }
 
     #[test]

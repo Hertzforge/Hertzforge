@@ -1363,3 +1363,31 @@ fn mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances() {
         Err(LeaveRefused::OverBound { .. })
     ));
 }
+
+/// The first-drive bound reads the model as the law reads it: interpolated
+/// in magnitude and unwrapped phase between grid lines, not the nearest
+/// grid line. A tone halfway between a grid line of gain 1 and one of gain
+/// 3 is predicted at gain 2.
+#[test]
+fn mimo_twr_the_first_drive_bound_reads_the_model_interpolated_as_the_law_does() {
+    use crate::run::first_drive_ratios;
+    // 8 Hz, 16 frames: record lines every 0.5 Hz; the grid every 1 Hz.
+    let (fs, n) = (8.0, 16usize);
+    let gains = [1.0, 1.0, 3.0, 3.0, 3.0];
+    let h = MatrixStack::from_vec(
+        gains.len(),
+        1,
+        1,
+        gains.iter().map(|g| C64::new(*g, 0.0)).collect(),
+    )
+    .unwrap();
+    let tone = |a: f64| -> Vec<f64> {
+        (0..n)
+            .map(|t| a * (std::f64::consts::TAU * 1.5 * t as f64 / fs).cos())
+            .collect()
+    };
+    let r = first_drive_ratios(1.0, &h, fs, &tone(1.0), &tone(2.0));
+    assert_eq!(r.len(), 1);
+    // The nearest grid line (2 Hz, gain 3) would read 1.5.
+    assert!((r[0] - 1.0).abs() < 1e-9, "{r:?}");
+}

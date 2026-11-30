@@ -908,7 +908,7 @@ unusable, and every later call reports that first fault.
 | Answer checks | As above, on every call and every segment |
 | Ceilings | Each drive's peak at full level against its ceiling (`over_ceiling`) |
 | Growth caps | The drive's peak and each line of it may rise at most `max_peak_rise_db` and `max_line_rise_db` over the drive last played (`peak_rise`, `bin_rise`) |
-| First drive | The seed's predicted response peak at most `first_drive_ratio` times the first rung's reference peak (`first_drive`) |
+| First drive | The seed's predicted response peak at most `first_drive_ratio` (default 2) times the reference's peak, each control about its mean, the model interpolated between grid lines as the law interpolates it (`first_drive`) |
 | Envelope and limit channels | Watched on every block of a play: each control's envelope alarm and abort about the mean, each limit channel against its bound on the raw signal or its running rms. Limit channels only trip; the controller does not shape the next drive to keep a limit channel under its bound, and a law that wants to is given the limit responses |
 | Misses | A late, failed, crashed or refused call is a miss and the drive in force is held; `law_misses` in a row end the run (`law_fault`); a seed miss plays nothing |
 | Convergence | The most plays at a rung, and `divergence_plays` plays in a row, each worse than the last, end the run |
