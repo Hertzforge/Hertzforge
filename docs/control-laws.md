@@ -1430,7 +1430,10 @@ own requirement:
 | output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
 | softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |
 
-A failed case is recorded with the requirement it broke and the number that broke it. A law file's
+A failed case is recorded with the requirement it broke and the number that broke it. A play ended
+by the envelope says both the sample that tripped and the play's worst excursion against the band
+(its value, the band, how many times the band, the control and the frame), in the run's end and on
+the case's line. A law file's
 scored verdicts are recorded against its exact file, and the softening cases are kept with them as
 information. A built-in law that fails a case is meant to go on the simulator-only list; that list
 is still empty, so the built-ins below are not yet held off hardware by their results.

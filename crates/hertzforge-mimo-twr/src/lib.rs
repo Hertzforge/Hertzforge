@@ -43,9 +43,9 @@ pub mod watch;
 
 pub use engine::{
     ChannelReadings, ChannelRole, ChannelUse, CheckPerturbation, ColumnAssignment, Conditioning,
-    ControlPrediction, DriveLimits, DrivePrediction, EngineError, HoldAnswer, HoldChoice,
-    IdentificationSettings, LadderMode, LadderSettings, LawCallReport, LawChoice, LevelRule,
-    MimoTwrConfig, Outcome, Phase, PlayReport, Prediction, PredictionSettings, Readings,
+    ControlPrediction, DriveLimits, DrivePrediction, EngineError, Excursion, HoldAnswer,
+    HoldChoice, IdentificationSettings, LadderMode, LadderSettings, LawCallReport, LawChoice,
+    LevelRule, MimoTwrConfig, Outcome, Phase, PlayReport, Prediction, PredictionSettings, Readings,
     ReferenceSelection, Repeats, RunState, RungRule, Tolerances, Trip, TripKind,
 };
 pub use law::{

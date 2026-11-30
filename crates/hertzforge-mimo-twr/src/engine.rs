@@ -616,6 +616,32 @@ pub struct Trip {
     pub bound: f64,
     /// The record frame it tripped at, when found during a play.
     pub at_frame: Option<usize>,
+    /// On an envelope trip, the play's worst excursion against the abort
+    /// band, over every control from the play's start to the end of the
+    /// block that tripped; `value` and `bound` above are the sample that
+    /// tripped. `None` for any other trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worst: Option<Excursion>,
+}
+
+/// One sample's excursion against its band.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Excursion {
+    /// The control's id in the station's table.
+    pub channel: String,
+    /// The error about the mean and the abort band it was judged against,
+    /// in the control's units.
+    pub value: f64,
+    pub bound: f64,
+    /// The record frame.
+    pub at_frame: usize,
+}
+
+impl Excursion {
+    /// How far over its band, as a ratio of the band.
+    pub fn ratio(&self) -> f64 {
+        self.value / self.bound
+    }
 }
 
 /// How a run ended.

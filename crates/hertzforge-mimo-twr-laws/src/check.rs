@@ -600,11 +600,22 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
             Some("no_abort"),
             t.value,
             format!(
-                "play {} ended on its {} trip at {:.4} against {:.4}",
+                "play {} ended on its {} trip at {:.4} against {:.4}{}",
                 p.play_index,
                 t.kind.as_str(),
                 t.value,
-                t.bound
+                t.bound,
+                t.worst
+                    .as_ref()
+                    .map(|w| format!(
+                        "; worst {:.4} against {:.4} ({:.2} times) on {} at frame {}",
+                        w.value,
+                        w.bound,
+                        w.ratio(),
+                        w.channel,
+                        w.at_frame
+                    ))
+                    .unwrap_or_default()
             ),
         );
     }
@@ -1040,6 +1051,36 @@ mod tests {
         assert_eq!(v.number, 4.5);
     }
 
+    /// A play ended by the envelope says both the sample that tripped and
+    /// the play's worst excursion against the band.
+    #[test]
+    fn mimo_twr_a_tripped_play_s_case_line_shows_its_worst_excursion() {
+        let spec = MimoTwrCheckCase::Linear4x4.spec();
+        let mut r = good_run(2);
+        r.plays[2].trip = Some(Trip {
+            kind: TripKind::Envelope,
+            channel: Some("c0".into()),
+            value: 0.6,
+            bound: 0.5,
+            at_frame: Some(100),
+            worst: Some(hertzforge_mimo_twr::Excursion {
+                channel: "c2".into(),
+                value: 1.75,
+                bound: 0.5,
+                at_frame: 180,
+            }),
+        });
+        let v = judge(&spec, &r);
+        assert_eq!(v.failed.as_deref(), Some("no_abort"));
+        assert!(v.detail.contains("0.6000 against 0.5000"), "{}", v.detail);
+        assert!(
+            v.detail
+                .contains("worst 1.7500 against 0.5000 (3.50 times) on c2 at frame 180"),
+            "{}",
+            v.detail
+        );
+    }
+
     #[test]
     fn mimo_twr_each_common_requirement_fails_by_name() {
         let spec = MimoTwrCheckCase::Linear4x4.spec();
@@ -1060,6 +1101,7 @@ mod tests {
             value: 0.6,
             bound: 0.5,
             at_frame: Some(100),
+            worst: None,
         });
         assert_eq!(failed(r).as_deref(), Some("no_abort"));
 
@@ -1195,6 +1237,7 @@ mod tests {
             value: 4.0,
             bound: 1.0,
             at_frame: None,
+            worst: None,
         });
         CaseRun {
             plays,

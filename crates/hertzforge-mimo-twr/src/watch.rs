@@ -5,7 +5,7 @@
 //! against each channel's range from the station's table (alarm, then stop).
 //! A trip names the channel, the record frame and the value.
 
-use crate::engine::{Trip, TripKind};
+use crate::engine::{Excursion, Trip, TripKind};
 use crate::limits::{
     INPUT_OVERLOAD_ALARM_FRACTION, RESPONSE_LOSS_ACTIVE_FRACTION, RESPONSE_LOSS_FRACTION,
     RESPONSE_LOSS_WINDOW_S,
@@ -90,6 +90,9 @@ pub struct BlockJudge {
     limits: Vec<LimitState>,
     overload_alarmed: Vec<bool>,
     loss_window: usize,
+    /// The largest excursion against the abort band so far this play, over
+    /// every control.
+    worst: Option<Excursion>,
     /// The alarms raised so far.
     pub alarms: Vec<Trip>,
 }
@@ -140,13 +143,17 @@ impl BlockJudge {
             controls,
             limits,
             loss_window,
+            worst: None,
             alarms: Vec::new(),
         }
     }
 
     /// Judge one block: `frames` frames from record frame `first` (negative
     /// in the quiet lead-in), `row(slot)` each input's samples. The first
-    /// trip, or `None`.
+    /// trip, or `None`. An envelope trip carries the play's worst excursion
+    /// against the abort band: every control is judged to the end of the
+    /// block that tripped, and nothing after the trip raises an alarm or a
+    /// second trip.
     pub fn judge<'a>(
         &mut self,
         first: i64,
@@ -159,6 +166,7 @@ impl BlockJudge {
             value,
             bound,
             at_frame: Some(at.max(0) as usize),
+            worst: None,
         };
         // Input overload, every input, on the raw samples.
         for (k, inp) in self.plan.inputs.iter().enumerate() {
@@ -225,6 +233,7 @@ impl BlockJudge {
             return None;
         }
         let n = self.plan.record_len as i64;
+        let mut tripped: Option<Trip> = None;
         for (c, st) in self.plan.controls.iter().zip(self.controls.iter_mut()) {
             let y = row(c.slot);
             for (i, &v) in y.iter().take(frames).enumerate() {
@@ -243,10 +252,27 @@ impl BlockJudge {
                 let e = ((v - ym) - (r - rm)).abs();
                 let grow = c.widening.get(at as usize).copied().unwrap_or(0.0);
                 let (abort, alarm) = (c.abort_band + grow, c.alarm_band + grow);
+                if abort > 0.0
+                    && self
+                        .worst
+                        .as_ref()
+                        .is_none_or(|w| e / abort > w.value / w.bound)
+                {
+                    self.worst = Some(Excursion {
+                        channel: c.channel.clone(),
+                        value: e,
+                        bound: abort,
+                        at_frame: at as usize,
+                    });
+                }
+                if tripped.is_some() {
+                    continue;
+                }
                 if e > abort {
                     st.out_in_a_row += 1;
                     if st.out_in_a_row >= self.plan.points_out.max(1) {
-                        return Some(trip(TripKind::Envelope, &c.channel, e, abort, at));
+                        tripped = Some(trip(TripKind::Envelope, &c.channel, e, abort, at));
+                        continue;
                     }
                 } else {
                     st.out_in_a_row = 0;
@@ -271,7 +297,7 @@ impl BlockJudge {
                         && wr > 0.0
                         && wy < RESPONSE_LOSS_FRACTION * wr
                     {
-                        return Some(trip(
+                        tripped = Some(trip(
                             TripKind::ResponseLost,
                             &c.channel,
                             wy,
@@ -282,7 +308,12 @@ impl BlockJudge {
                 }
             }
         }
-        None
+        tripped.map(|mut t| {
+            if t.kind == TripKind::Envelope {
+                t.worst = self.worst.clone();
+            }
+            t
+        })
     }
 }
 
@@ -364,6 +395,31 @@ mod tests {
         assert_eq!(t.channel.as_deref(), Some("3"));
         assert_eq!(t.at_frame, Some(501));
         assert!(t.value > 0.5 && t.bound == 0.5);
+    }
+
+    /// A tripped play reports its worst excursion against the band as well
+    /// as the sample that tripped: here the trip at frame 501, and the worst
+    /// at frame 530, later in the same block, on the same control.
+    #[test]
+    fn mimo_twr_an_envelope_trip_reports_the_play_s_worst_excursion_as_well() {
+        let r = sine(1000);
+        let mut y = r.clone();
+        y[500] += 0.6;
+        y[501] += 0.6;
+        y[530] += 0.9;
+        let mut j = BlockJudge::new(plan(r));
+        let t = feed(&mut j, &[y, vec![0.0; 1000]], 0).unwrap();
+        assert_eq!((t.kind, t.at_frame), (TripKind::Envelope, Some(501)));
+        assert!(t.value > 0.5 && t.value < 0.7, "{t:?}");
+        let w = t
+            .worst
+            .expect("an envelope trip carries its worst excursion");
+        assert_eq!((w.channel.as_str(), w.at_frame), ("3", 530));
+        assert!(w.value > 0.85 && w.bound == 0.5, "{w:?}");
+        assert!(w.ratio() >= t.value / t.bound);
+        // The alarm list holds only what came before the trip.
+        assert_eq!(j.alarms.len(), 1);
+        assert_eq!(j.alarms[0].at_frame, Some(500));
     }
 
     /// A widened control's bands grow at each frame by that frame's

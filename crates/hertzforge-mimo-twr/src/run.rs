@@ -899,6 +899,7 @@ impl MimoTwrEngine {
                     value: p,
                     bound: *ceil,
                     at_frame: None,
+                    worst: None,
                 });
             }
         }
@@ -960,6 +961,7 @@ impl MimoTwrEngine {
                 value: f64::NAN,
                 bound: f64::NAN,
                 at_frame: None,
+                worst: None,
             }
         };
         // Whether the firer itself cut the play short (and took its emergency
@@ -1759,6 +1761,7 @@ impl MimoTwrEngine {
                     value: 1.0,
                     bound: 1.0,
                     at_frame: None,
+                    worst: None,
                 };
                 self.trips.push(t.clone());
                 self.finish(
@@ -1868,6 +1871,7 @@ impl MimoTwrEngine {
                     value: dev as f64,
                     bound: ALIGNMENT_FRAMES as f64,
                     at_frame: None,
+                    worst: None,
                 };
                 let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
                 self.reports.push(report);
@@ -1989,6 +1993,7 @@ impl MimoTwrEngine {
                     value: error,
                     bound,
                     at_frame: None,
+                    worst: None,
                 };
                 report.trip = Some(t.clone());
                 self.reports.push(report);
@@ -2008,6 +2013,7 @@ impl MimoTwrEngine {
                     value: w,
                     bound: e[e.len() - k - 1],
                     at_frame: None,
+                    worst: None,
                 };
                 report.trip = Some(t.clone());
                 self.reports.push(report);
@@ -2105,6 +2111,7 @@ impl MimoTwrEngine {
                             value: error,
                             bound,
                             at_frame: None,
+                            worst: None,
                         };
                         self.trips.push(t.clone());
                         self.finish(
@@ -2128,6 +2135,7 @@ impl MimoTwrEngine {
                             value: f64::NAN,
                             bound: f64::NAN,
                             at_frame: None,
+                            worst: None,
                         };
                         self.trips.push(t.clone());
                         self.finish(Outcome::SafeStop, "drive_vpk", why, Some(t));
@@ -2167,6 +2175,7 @@ impl MimoTwrEngine {
                     value: verdict.global_rms_error_pct,
                     bound: f64::NAN,
                     at_frame: None,
+                    worst: None,
                 };
                 self.trips.push(t.clone());
                 self.finish(
@@ -2211,6 +2220,7 @@ impl MimoTwrEngine {
                         value: self.misses.in_a_row() as f64,
                         bound: self.misses.limit() as f64,
                         at_frame: None,
+                        worst: None,
                     };
                     self.trips.push(t.clone());
                     self.finish(
@@ -2235,6 +2245,7 @@ impl MimoTwrEngine {
                 value: r.verdict.global_rms_error_pct,
                 bound: f64::NAN,
                 at_frame: None,
+                worst: None,
             });
         }
     }
@@ -2418,13 +2429,7 @@ impl MimoTwrEngine {
                 .station_detail
                 .clone()
                 .unwrap_or_else(|| "the station ended the play".into()),
-            Some(c) => format!(
-                "{} on channel {c}: {} against {}",
-                t.kind.as_str(),
-                t.value,
-                t.bound
-            ),
-            None => format!("{}: {} against {}", t.kind.as_str(), t.value, t.bound),
+            _ => trip_detail(&t),
         };
         let urgent = matches!(
             outcome,
@@ -2513,6 +2518,7 @@ impl Trip {
             value: f64::NAN,
             bound: f64::NAN,
             at_frame: at_frame.map(|f| f.max(0) as usize),
+            worst: None,
         }
     }
 }
@@ -2765,6 +2771,34 @@ pub(crate) fn leave_check(
 /// reference's.
 pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
     peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
+}
+
+/// What a trip of a channel or of the whole run says: the value that
+/// tripped against its bound, and on an envelope trip where it was and the
+/// play's worst excursion against the band.
+pub(crate) fn trip_detail(t: &Trip) -> String {
+    let first = match &t.channel {
+        Some(c) => format!(
+            "{} on channel {c}: {} against {}",
+            t.kind.as_str(),
+            t.value,
+            t.bound
+        ),
+        None => format!("{}: {} against {}", t.kind.as_str(), t.value, t.bound),
+    };
+    match (&t.worst, t.at_frame) {
+        (Some(w), at) => format!(
+            "{first}{}; the play's worst: {} against {} ({:.2} times the band) on channel {} \
+             at frame {}",
+            at.map(|f| format!(" at frame {f}")).unwrap_or_default(),
+            w.value,
+            w.bound,
+            w.ratio(),
+            w.channel,
+            w.at_frame
+        ),
+        (None, _) => first,
+    }
 }
 
 /// How far a widened control's envelope bands grow at each frame, at full

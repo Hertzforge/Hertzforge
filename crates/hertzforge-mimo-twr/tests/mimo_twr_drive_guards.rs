@@ -380,6 +380,10 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
             assert_eq!(end.outcome, Outcome::Aborted);
             assert_eq!(t.kind, TripKind::Envelope);
             assert_eq!(top, w[1]);
+            // The end says the sample that tripped and the play's worst.
+            let worst = t.worst.clone().expect("an envelope trip has its worst");
+            assert!(worst.ratio() >= t.value / t.bound, "{t:?}");
+            assert!(end.detail.contains("the play's worst"), "{}", end.detail);
         }
     }
 }

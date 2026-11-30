@@ -1391,3 +1391,30 @@ fn mimo_twr_the_first_drive_bound_reads_the_model_interpolated_as_the_law_does()
     // The nearest grid line (2 Hz, gain 3) would read 1.5.
     assert!((r[0] - 1.0).abs() < 1e-9, "{r:?}");
 }
+
+/// A tripped play's end detail says the sample that tripped and the play's
+/// worst excursion against the band; a trip with no worst reads as before.
+#[test]
+fn mimo_twr_an_envelope_end_says_the_first_sample_over_and_the_worst() {
+    use crate::run::trip_detail;
+    let mut t = Trip {
+        kind: TripKind::Envelope,
+        channel: Some("3".into()),
+        value: 0.6,
+        bound: 0.5,
+        at_frame: Some(501),
+        worst: None,
+    };
+    assert_eq!(trip_detail(&t), "envelope on channel 3: 0.6 against 0.5");
+    t.worst = Some(Excursion {
+        channel: "4".into(),
+        value: 1.5,
+        bound: 0.5,
+        at_frame: 530,
+    });
+    assert_eq!(
+        trip_detail(&t),
+        "envelope on channel 3: 0.6 against 0.5 at frame 501; the play's worst: 1.5 \
+         against 0.5 (3.00 times the band) on channel 4 at frame 530"
+    );
+}
