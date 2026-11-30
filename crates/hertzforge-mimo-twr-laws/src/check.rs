@@ -754,6 +754,9 @@ mod tests {
             law_misses: 0,
             law_fault: None,
             trip: None,
+            alarms: Vec::new(),
+            law_call: None,
+            lag_frames: 0,
         }
     }
 

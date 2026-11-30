@@ -416,3 +416,44 @@ fn mimo_twr_built_in_ids_resolve_only_in_this_world() {
         "the law file and the built-in state the same parameters and defaults"
     );
 }
+
+#[test]
+fn mimo_twr_a_law_file_builds_for_a_setup_with_no_limit_channels() {
+    // The core states a setup without limit channels with a limit response
+    // of no lines; the law world needs the model's lines of 0 by drives.
+    let mut s = setup(2, 2, 1024, None);
+    s.limits = 0;
+    s.model.limit_response = hertzforge_sdm::MatrixStack::zeros(0, 0, 2);
+    s.model.limit_coherence.clear();
+    s.limit_bounds.clear();
+    s.validate().unwrap();
+    let file = WasmTwrMimoLawFactory::new(load("matrix").clone(), vec![], BUDGET);
+    let native = builtin_factory("matrix", &[]).unwrap();
+    let r = reference(2, 1024);
+    let seed = PlayInputs {
+        play_index: 0,
+        rung_db: -6.0,
+        plays_at_rung: 0,
+        kind: PlayKind::Seed,
+        segment_index: 0,
+        reference: &r,
+        response: &[],
+        limits: &[],
+        drive_in_force: &[],
+        limited: false,
+        verdict: None,
+    };
+    let mut a = file.build(&s).unwrap();
+    let mut b = native.build(&s).unwrap();
+    let da = call_whole(a.as_mut(), &s, &declared(&file), &seed)
+        .unwrap()
+        .drive;
+    let db = call_whole(b.as_mut(), &s, &declared(&native), &seed)
+        .unwrap()
+        .drive;
+    let worst = da
+        .iter()
+        .zip(&db)
+        .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+    assert!(worst <= 1e-12, "{worst}");
+}

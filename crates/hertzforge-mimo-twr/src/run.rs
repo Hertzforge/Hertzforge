@@ -663,10 +663,13 @@ impl MimoTwrEngine {
                 .iter()
                 .enumerate()
                 .map(|(c, ch)| {
-                    let r: Vec<f64> = self.ref_full[c * n..(c + 1) * n]
-                        .iter()
-                        .map(|v| v * s)
-                        .collect();
+                    // What the control is judged against: its reference, or
+                    // its reachable reference when the hold was answered so.
+                    let target = match (&self.reachable, self.judges_reachable(c)) {
+                        (Some(r), true) => &r[c * n..(c + 1) * n],
+                        _ => &self.ref_full[c * n..(c + 1) * n],
+                    };
+                    let r: Vec<f64> = target.iter().map(|v| v * s).collect();
                     let m = r.iter().sum::<f64>() / n as f64;
                     let pk = r.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
                     WatchedControl {
@@ -1523,34 +1526,6 @@ impl MimoTwrEngine {
         // The alignment check: the response against the model's prediction
         // of it at the lag in force.
         let predicted: Vec<f64> = self.model_response(&at_rung);
-        if std::env::var("DIAG").is_ok() {
-            for c in 0..nc {
-                let y = &resp[c * n..(c + 1) * n];
-                let p = &predicted[c * n..(c + 1) * n];
-                let r: Vec<f64> = self.ref_full[c * n..(c + 1) * n]
-                    .iter()
-                    .map(|v| v * s)
-                    .collect();
-                let e = |a: &[f64], b: &[f64]| {
-                    (a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>()
-                        / b.iter().map(|y| y * y).sum::<f64>())
-                    .sqrt()
-                };
-                let best = (0..8)
-                    .map(|sh| e(&y[sh..], &p[..n - sh]))
-                    .collect::<Vec<_>>();
-                let best2 = (0..8)
-                    .map(|sh| e(&p[sh..], &y[..n - sh]))
-                    .collect::<Vec<_>>();
-                eprintln!(
-                    "DIAG c{c}: model vs meas {:.3} pred vs ref {:.3} shifts {:.2?} {:.2?}",
-                    e(y, p),
-                    e(p, &r),
-                    best,
-                    best2
-                );
-            }
-        }
         if let Some(dev) = alignment_deviation(&resp, &predicted, nc, n) {
             if dev > ALIGNMENT_FRAMES {
                 let t = Trip {
@@ -1806,10 +1781,9 @@ impl MimoTwrEngine {
         }
         let budget = self.budget_s();
         let (r, rep) = self.call_law(PlayKind::Play, budget);
-        let missed = r.is_err();
-        if let Some(last) = self.reports.last_mut() {
-            last.law_call = Some(rep.clone());
-        }
+        // The call is reported with the play its drive is for (a miss: the
+        // play that holds the drive in force).
+        self.pending_call = Some(rep);
         match r {
             Ok(d) => {
                 self.misses.used();
@@ -1842,7 +1816,6 @@ impl MimoTwrEngine {
                 }
             }
         }
-        let _ = missed;
     }
 
     fn push_alarm_repeat(&mut self) {
@@ -1878,7 +1851,13 @@ impl MimoTwrEngine {
         while self.state != RunState::Finished {
             match self.phase {
                 Phase::AwaitingReview | Phase::Iterating | Phase::Playing => {
-                    self.play()?;
+                    // A law that cannot be built or seeded ends the run
+                    // before any play.
+                    if let Err(e) = self.play() {
+                        if self.state != RunState::Finished {
+                            return Err(e);
+                        }
+                    }
                 }
                 Phase::Holding => self.advance()?,
                 _ => return Err(self.wrong_state()),

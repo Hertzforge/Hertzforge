@@ -280,3 +280,21 @@ pub fn plays_line(e: &MimoTwrEngine) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// A law host with its defaults.
+pub fn law_host() -> hertzforge_law_host::LawHost {
+    hertzforge_law_host::LawHost::new(hertzforge_law_host::HostConfig::default()).unwrap()
+}
+
+/// The built law file `name` (`bash scripts/build_laws.sh` builds them).
+pub fn law_file(name: &str) -> Vec<u8> {
+    let file = format!("{name}.wasm");
+    let exe = std::env::current_exe().expect("the test binary knows its own path");
+    for dir in exe.ancestors().skip(1) {
+        let p = dir.join("wasm32-wasip2").join("release").join(&file);
+        if p.is_file() {
+            return std::fs::read(p).unwrap();
+        }
+    }
+    panic!("{file} is not built: run `bash scripts/build_laws.sh`");
+}

@@ -106,7 +106,18 @@ pub fn host_setup(s: &Setup) -> MimoTwrSetup {
             grid_df_hz: m.grid_df_hz,
             lines: m.lines() as u32,
             response: stack(&m.response),
-            limit_response: stack(&m.limit_response),
+            // The core states no limit channels as a limit response of no
+            // lines; the law world as the model's lines of 0 by drives.
+            limit_response: if s.limits == 0 {
+                MatrixStack {
+                    lines: m.lines() as u32,
+                    rows: 0,
+                    cols: s.drives as u32,
+                    data: Vec::new(),
+                }
+            } else {
+                stack(&m.limit_response)
+            },
             coherence: m.coherence.clone(),
             limit_coherence: m.limit_coherence.clone(),
             trusted: m.trusted.clone(),

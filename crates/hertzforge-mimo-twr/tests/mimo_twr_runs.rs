@@ -1,0 +1,422 @@
+//! Whole runs on the simulator's waveform replication structures, by name:
+//! seed to full level, each built-in under each rung rule, the tall
+//! structure's hold and its two ways on, the wide and the near-singular
+//! structures, the softening plates under each rule, the repeats, a law
+//! file against its native form, and a record long enough to segment. A law
+//! that cannot pass a structure is a result: those runs print how far they
+//! got and assert only that the run ended under a named outcome.
+
+mod common;
+
+use common::*;
+use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_mimo_twr::{
+    HoldAnswer, HoldChoice, LevelRule, MimoTwrConfig, MimoTwrEngine, Outcome, Phase, PlayKind,
+    Repeats, RunEnd, RunState, RungRule,
+};
+use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn run(s: TwrStructure, cfg: MimoTwrConfig, law: &str) -> (MimoTwrEngine, RunEnd) {
+    let r = reference(s, SECTION, 11);
+    let mut e = armed(s, cfg, r, builtin(law));
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    (e, end)
+}
+
+fn cfg_of(s: TwrStructure, law: &str, rung: RungRule, level: LevelRule) -> MimoTwrConfig {
+    let r = reference(s, SECTION, 11);
+    let mut c = config(s, &r, law);
+    c.ladder.rung_rule = rung;
+    c.identification.level_rule = level;
+    c
+}
+
+/// The run ended under a named outcome with every play reported.
+fn ended_cleanly(e: &MimoTwrEngine, end: &RunEnd) {
+    let phase = match end.outcome {
+        Outcome::Aborted | Outcome::OperatorAbort | Outcome::Fault => Phase::Aborted,
+        _ => Phase::Stopped,
+    };
+    assert_eq!(e.state(), (RunState::Finished, phase));
+    assert!(!end.reason.is_empty());
+    assert!(!e.reports().is_empty());
+    let got = e.end().unwrap();
+    assert_eq!((got.outcome, &got.reason), (end.outcome, &end.reason));
+}
+
+fn summary(e: &MimoTwrEngine, end: &RunEnd) -> String {
+    let r = e.reports();
+    let (Some(first), Some(last)) = (r.first(), r.last()) else {
+        return format!(
+            "no plays; {:?} ({}: {})",
+            end.outcome, end.reason, end.detail
+        );
+    };
+    format!(
+        "{} plays; first {:.1} % at {} dB; last {:.1} % at {} dB; {:?} ({}: {})",
+        r.len(),
+        first.verdict.global_rms_error_pct,
+        first.rung_db,
+        last.verdict.global_rms_error_pct,
+        last.rung_db,
+        end.outcome,
+        end.reason,
+        end.detail
+    )
+}
+
+#[test]
+fn mimo_twr_a_linear_4x4_run_passes_full_level_under_the_matrix_law() {
+    let s = TwrStructure::Linear4x4;
+    let cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    let (e, end) = run(s, cfg, "matrix");
+    eprintln!("matrix, when settled: {}", summary(&e, &end));
+    ended_cleanly(&e, &end);
+    assert_eq!(end.outcome, Outcome::Completed, "{}", plays_line(&e));
+    let last = e.reports().last().unwrap();
+    assert_eq!(last.rung_db, 0.0);
+    assert!(last.verdict.passed);
+    assert!(last
+        .verdict
+        .controls
+        .iter()
+        .all(|c| c.rms_error_pct <= 10.0));
+    // The error fell on every play.
+    let g: Vec<f64> = e
+        .reports()
+        .iter()
+        .map(|r| r.verdict.global_rms_error_pct)
+        .collect();
+    assert!(g.windows(2).all(|w| w[1] < w[0]), "{g:?}");
+    // The record: every rung's drive, the last drive, the law, and its call
+    // on every play.
+    let rec = e.record();
+    assert_eq!(
+        rec.rung_drives
+            .iter()
+            .map(|d| d.rung_db)
+            .collect::<Vec<_>>(),
+        vec![-12.0, -9.0, -6.0, -3.0, 0.0]
+    );
+    assert!(rec.last_drive.is_some());
+    assert_eq!(rec.law.unwrap().descriptor.id, "matrix");
+    // Every play reports the call that gave its drive.
+    assert!(e.reports().iter().all(|r| r.law_call.is_some()));
+    assert_eq!(e.reports()[0].law_call.as_ref().unwrap().call, "seed");
+    assert!(last.readings.condition_max >= 1.0);
+    assert!(last.readings.opposition_ratio >= 1.0 - 1e-9);
+    assert!(last.readings.controls.iter().all(|c| c.correlation > 0.99));
+}
+
+#[test]
+fn mimo_twr_each_built_in_on_the_linear_4x4_under_each_rung_rule_reports_how_far_it_got() {
+    let s = TwrStructure::Linear4x4;
+    for law in ["matrix", "gradient", "paired"] {
+        for rule in [RungRule::OnPass, RungRule::WhenSettled] {
+            let cfg = cfg_of(s, law, rule, LevelRule::UnderReference);
+            let (e, end) = run(s, cfg, law);
+            eprintln!("{law}, {}: {}", rule.as_str(), summary(&e, &end));
+            ended_cleanly(&e, &end);
+        }
+    }
+}
+
+#[test]
+fn mimo_twr_the_softening_plates_under_each_level_rule_and_each_rung_rule_are_reported() {
+    for s in [
+        TwrStructure::SofteningMild4x4,
+        TwrStructure::SofteningModerate4x4,
+    ] {
+        for level in [LevelRule::UnderReference, LevelRule::FirstRungDrive] {
+            for rung in [RungRule::OnPass, RungRule::WhenSettled] {
+                let cfg = cfg_of(s, "matrix", rung, level);
+                let (e, end) = run(s, cfg, "matrix");
+                let id = e.record().identification.unwrap();
+                eprintln!(
+                    "{}, {}, {}: identification at {:.1?} dB; {}",
+                    s.name(),
+                    level.as_str(),
+                    rung.as_str(),
+                    id.control_level_db,
+                    summary(&e, &end)
+                );
+                ended_cleanly(&e, &end);
+            }
+        }
+    }
+}
+
+#[test]
+fn mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on() {
+    let s = TwrStructure::Tall6x3;
+    let r = reference(s, SECTION, 11);
+    let cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    let held = |cfg: MimoTwrConfig| {
+        let mut e = armed(s, cfg, r.clone(), builtin("matrix"));
+        let p = e.identify().unwrap().clone();
+        assert!(p.held);
+        assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
+        // Nothing plays while held.
+        assert!(e.play().is_err());
+        assert!(e.reports().is_empty());
+        (e, p)
+    };
+    let (mut e, p) = held(cfg.clone());
+    let over: Vec<_> = p.controls.iter().filter(|c| c.held).cloned().collect();
+    assert!(!over.is_empty());
+    for c in &p.controls {
+        assert_eq!(c.held, c.unreachable_pct > c.gate_pct, "{}", c.channel);
+    }
+    eprintln!(
+        "tall 6x3 unreachable: {:.1?} %",
+        p.controls
+            .iter()
+            .map(|c| c.unreachable_pct)
+            .collect::<Vec<_>>()
+    );
+    // A widened gate must be over the unreachable part.
+    let low = HoldAnswer {
+        channel: over[0].channel.clone(),
+        choice: HoldChoice::WidenTolerance {
+            gate_pct: over[0].unreachable_pct - 1.0,
+        },
+    };
+    assert_eq!(e.resolve_hold(&[low]).unwrap_err().reason(), "hold_answer");
+    // An answer for only some held controls is refused.
+    if over.len() > 1 {
+        let one = HoldAnswer {
+            channel: over[0].channel.clone(),
+            choice: HoldChoice::JudgeReachable,
+        };
+        assert!(e.resolve_hold(&[one]).is_err());
+    }
+    // First way on: judge each held control against the reachable reference.
+    let (mut e, _) = held(cfg.clone());
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::JudgeReachable,
+        })
+        .collect();
+    assert!(!e.resolve_hold(&answers).unwrap().held);
+    assert_eq!(e.state().1, Phase::AwaitingReview);
+    let end = e.run_to_end().unwrap();
+    eprintln!("tall 6x3, judged reachable: {}", summary(&e, &end));
+    ended_cleanly(&e, &end);
+    // The watch follows what a control is judged against: no envelope trip
+    // on a control judged against its reachable reference.
+    assert!(
+        e.reports().iter().all(|r| r.trip.is_none()),
+        "{}",
+        plays_line(&e)
+    );
+    assert_eq!(e.record().hold_answers, answers);
+    // Second way on: widen each held control's gate past its unreachable
+    // part.
+    let (mut e, _) = held(cfg);
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: c.unreachable_pct + 10.0,
+            },
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
+    let end = e.run_to_end().unwrap();
+    eprintln!("tall 6x3, gates widened: {}", summary(&e, &end));
+    ended_cleanly(&e, &end);
+    let gates = e.setup().unwrap().tolerance.gate_pct.clone();
+    for c in &over {
+        let i: usize = c.channel.parse().unwrap();
+        assert_eq!(gates[i], c.unreachable_pct + 10.0);
+    }
+}
+
+#[test]
+fn mimo_twr_a_wide_3x6_run_passes_full_level_under_the_matrix_law() {
+    let s = TwrStructure::Wide3x6;
+    let cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    let (e, end) = run(s, cfg, "matrix");
+    eprintln!("wide 3x6: {}", summary(&e, &end));
+    ended_cleanly(&e, &end);
+    assert_eq!(end.outcome, Outcome::Completed, "{}", plays_line(&e));
+    let last = e.reports().last().unwrap();
+    assert!(last.verdict.passed && last.rung_db == 0.0);
+    assert!(last.readings.max_drive_share_pct < 100.0);
+}
+
+#[test]
+fn mimo_twr_the_near_singular_4x4_reports_its_conditioning_and_ends_under_a_named_outcome() {
+    let s = TwrStructure::NearSingular4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    // Drives 3 and 4 act almost alike from 395 to 445 Hz: the model's
+    // condition number there is over 30.
+    let worst = p
+        .condition
+        .iter()
+        .enumerate()
+        .filter(|(k, _)| (395.0..=445.0).contains(&(*k as f64 * p.grid_df_hz)))
+        .fold(0.0f64, |m, (_, c)| m.max(*c));
+    assert!(worst > 30.0, "{worst}");
+    let end = e.run_to_end().unwrap();
+    eprintln!(
+        "near-singular: condition {worst:.0} at worst in 395 to 445 Hz; {}",
+        summary(&e, &end)
+    );
+    ended_cleanly(&e, &end);
+}
+
+#[test]
+fn mimo_twr_repeats_hold_the_passed_drive_unless_the_switch_keeps_the_law_correcting() {
+    let s = TwrStructure::Linear4x4;
+    for correct in [false, true] {
+        let mut cfg = cfg_of(
+            s,
+            "matrix",
+            RungRule::WhenSettled,
+            LevelRule::UnderReference,
+        );
+        cfg.ladder.repeats = Repeats::Count { count: 3 };
+        cfg.ladder.correct_between_repeats = correct;
+        let (e, end) = run(s, cfg, "matrix");
+        eprintln!("repeats, correcting {correct}: {}", summary(&e, &end));
+        assert_eq!(end.outcome, Outcome::Completed, "{}", plays_line(&e));
+        let reps: Vec<_> = e
+            .reports()
+            .iter()
+            .filter(|r| r.kind == PlayKind::Repeat)
+            .collect();
+        assert_eq!(reps.len(), 3);
+        assert!(reps.iter().all(|r| r.rung_db == 0.0));
+        // A repeat's drive comes from a new call only when the switch is on.
+        for r in &reps {
+            assert_eq!(r.law_call.is_some(), correct, "repeat {}", r.play_index);
+        }
+        let rec = e.record();
+        let passed = &rec.rung_drives.last().unwrap().drive;
+        let last = rec.last_drive.unwrap();
+        assert_eq!(&last == passed, !correct);
+    }
+}
+
+#[test]
+fn mimo_twr_a_law_file_and_its_native_form_give_the_same_run() {
+    let s = TwrStructure::Linear4x4;
+    let cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    let (native, _) = run(s, cfg.clone(), "matrix");
+    let loaded = law_host()
+        .load_twr_mimo(&law_file("hertzforge_law_twr_mimo_matrix"))
+        .unwrap();
+    let file = Arc::new(WasmTwrMimoLawFactory::new(
+        loaded,
+        vec![],
+        Duration::from_secs(30),
+    ));
+    let mut e = armed(s, cfg, reference(s, SECTION, 11), file);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    eprintln!("law file: {}", summary(&e, &end));
+    assert_eq!(e.reports().len(), native.reports().len());
+    for (a, b) in e.reports().iter().zip(native.reports()) {
+        assert_eq!(a.rung_db, b.rung_db);
+        let (x, y) = (
+            a.verdict.global_rms_error_pct,
+            b.verdict.global_rms_error_pct,
+        );
+        assert!(
+            (x - y).abs() <= 1e-9 * y.abs().max(1.0),
+            "play {}: {x} {y}",
+            a.play_index
+        );
+    }
+    let (da, db) = (
+        e.record().last_drive.unwrap(),
+        native.record().last_drive.unwrap(),
+    );
+    let worst = da
+        .iter()
+        .zip(&db)
+        .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+    assert!(worst <= 1e-9, "{worst}");
+}
+
+#[test]
+fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
+    let s = TwrStructure::Linear24x12;
+    // 65 536 frames at 24 controls and 12 drives is over the law file cap.
+    let section = 65_536 - (2.0 * LEAD_S * s.rate_hz()) as usize;
+    let r = reference(s, section, 5);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.ladder.rungs_db = vec![-6.0, 0.0];
+    cfg.ladder.max_plays_per_rung = 2;
+    cfg.ladder.rung_rule = RungRule::WhenSettled;
+    let loaded = law_host()
+        .load_twr_mimo(&law_file("hertzforge_law_twr_mimo_matrix"))
+        .unwrap();
+    let file = Arc::new(WasmTwrMimoLawFactory::new(
+        loaded,
+        vec![],
+        Duration::from_secs(60),
+    ));
+    let mut e = armed(s, cfg, r, file);
+    let p = e.identify().unwrap().clone();
+    if p.held {
+        let answers: Vec<HoldAnswer> = p
+            .controls
+            .iter()
+            .filter(|c| c.held)
+            .map(|c| HoldAnswer {
+                channel: c.channel.clone(),
+                choice: HoldChoice::JudgeReachable,
+            })
+            .collect();
+        e.resolve_hold(&answers).unwrap();
+    }
+    let end = e.run_to_end().unwrap();
+    eprintln!("24x12 segmented: {}", summary(&e, &end));
+    let setup = e.setup().unwrap();
+    assert_eq!(setup.record_len, 65_536);
+    let seg = setup.segmenting.expect("the record is segmented");
+    assert!(seg.count > 1, "{seg:?}");
+    // The first drive came whole from the segmented seed and was played;
+    // how far the run got is reported.
+    let first = &e.reports()[0];
+    let call = first.law_call.as_ref().unwrap();
+    assert_eq!((call.call.as_str(), call.used), ("seed", true));
+    assert!(call.miss.is_none());
+    ended_cleanly(&e, &end);
+}
