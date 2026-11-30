@@ -65,7 +65,10 @@ pub use record::{
     RungDrive, PLAY_RECORDS_HELD,
 };
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
-pub use run::{IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles, WholeCall};
+pub use run::{
+    ControlEnvelope, EnvelopeBasis, IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles,
+    WholeCall,
+};
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};
 pub use shot::{FirerShot, ShotPath, StationFacts};
 

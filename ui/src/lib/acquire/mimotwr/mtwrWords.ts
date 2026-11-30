@@ -109,7 +109,7 @@ export function outOfReachPct(c: { unreachable_pct: number; untrusted_pct: numbe
 /** A control's place against its gate in the prediction, and the hold's answer once given. */
 export function gateWords(c: MimoTwrControlPrediction): { over: boolean; words: string } {
 	if (c.held) return { over: true, words: 'Over: held' };
-	if (c.choice === 'judge_reachable') return { over: false, words: 'Judged on the reachable reference' };
+	if (c.choice === 'judge_reachable') return { over: false, words: outOfReachPct(c) > c.gate_pct ? 'Over its gate: judged on the reachable reference' : 'Judged on the reachable reference' };
 	if (c.choice === 'widen_tolerance') return { over: false, words: `Gate widened to ${formatNumber(c.gate_pct, 3)} %` };
 	return outOfReachPct(c) > c.gate_pct ? { over: true, words: 'Over: answered' } : { over: false, words: 'Within' };
 }

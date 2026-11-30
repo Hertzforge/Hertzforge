@@ -116,10 +116,24 @@ pub const MAX_ENVELOPE_ABORT_FRAC: f64 = 1.0;
 /// so a ratio of 1 refuses such a drive on some references and not others.
 pub const DEFAULT_FIRST_DRIVE_RATIO: f64 = 2.0;
 
+/// The largest rise a setup may allow the drive's peak or a line of it
+/// from one call to the next, dB. The matrix law's own growth limits are
+/// 120 dB a play (A-19), so a controller limit above that adds nothing a
+/// law can use, and with no bound a setup at 1,000 dB left the ceiling as
+/// the only bound on growth between plays.
+pub const MAX_RISE_DB: f64 = 120.0;
+
+/// The largest first-drive ratio a setup may enter: ten times the
+/// reference's peak, five times the default. Single-output TWR's shell
+/// bounds its ratio at 10 too.
+pub const MAX_FIRST_DRIVE_RATIO: f64 = 10.0;
+
 /// Samples in a row outside the envelope's abort band that abort, by
-/// default: single-output TWR's debounce of 8 samples (about 1 ms at
-/// 8192 Hz), so one sample over the band on noise does not end a play.
-pub const DEFAULT_ENVELOPE_POINTS_OUT: u32 = 8;
+/// default: 1, the first sample over the band (ruling A-20, which withdrew
+/// A-10's 8). With 8 in a row, a tone between 512 and 1,500 Hz at
+/// 8192 Hz reaching 2.6 to 4.2 times the abort band never tripped in a
+/// 1 s play: the count, reset by any sample back inside, could not see it.
+pub const DEFAULT_ENVELOPE_POINTS_OUT: u32 = 1;
 
 /// The most samples in a row a setup may allow outside the envelope's abort
 /// band before it aborts. With the abort band capped, a large count was a

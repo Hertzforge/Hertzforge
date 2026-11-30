@@ -11,4 +11,4 @@
 {"seq":10,"at_unix":1794240010.25,"frame":161280,"kind":"play","text":"play 2 at 0 dB: not passed (19 % global rms error)","data":{"play":2,"rung_db":0,"passed":false,"trip":null,"alarms":[]}}
 {"seq":11,"at_unix":1794240011.25,"frame":173824,"kind":"play","text":"play 3 at 0 dB: passed (15.7 % global rms error)","data":{"play":3,"rung_db":0,"passed":true,"trip":null,"alarms":[]}}
 {"seq":12,"at_unix":1794240012.25,"frame":173824,"kind":"state","text":"iterating to stopped","data":{"from":"iterating","to":"stopped","state":"finished"}}
-{"seq":13,"at_unix":1794240013.25,"frame":173824,"kind":"state","text":"ended (completed): Full level passed.","data":{"outcome":"completed","by":null,"end":{"outcome":"completed","reason":"completed","message":"Full level passed.","trip":null,"at_s":30.0}}}
+{"seq":13,"at_unix":1794240013.25,"frame":173824,"kind":"state","text":"ended (completed): Full level passed.","data":{"outcome":"completed","by":null,"outputs":"released","end":{"outcome":"completed","reason":"completed","message":"Full level passed.","trip":null,"at_s":30.0}}}

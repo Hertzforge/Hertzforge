@@ -25,6 +25,7 @@ import type { MimoShape } from '../mimo';
 import type {
 	MimoTwrChannelVerdict,
 	MimoTwrConfig,
+	MimoTwrControlPrediction,
 	MimoTwrDerived,
 	MimoTwrEnd,
 	MimoTwrIdentificationFacts,
@@ -423,7 +424,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			const r = rows.find((row) => String(row.index) === x.channel && row.enabled);
 			const fits = !!r && (x.role === 'drive' ? r.role === 'drive' : r.role === 'control' || r.role === 'monitor');
 			if (!fits) errors.push(item('bad_params', `Channel ${x.channel} is not an enabled ${x.role === 'drive' ? 'drive' : 'input'} row of the table.`, `config.channels[${i}].channel`));
-			if (x.role === 'drive' && !(typeof x.ceiling_vpk === 'number' && x.ceiling_vpk > 0 && x.ceiling_vpk <= 10)) errors.push(item('bad_params', 'The ceiling is above 0 and at most 10 V pk.', `config.channels[${i}].ceiling_vpk`));
+			if (x.role === 'drive' && (x.ceiling_vpk ?? null) !== null && !(typeof x.ceiling_vpk === 'number' && x.ceiling_vpk > 0 && x.ceiling_vpk <= 10)) errors.push(item('bad_params', 'The ceiling is above 0 and at most 10 V pk.', `config.channels[${i}].ceiling_vpk`));
 			if (x.role === 'control' && x.weight !== undefined && x.weight !== null && !(x.weight >= 0)) errors.push(item('bad_params', 'A weight is 0 or more.', `config.channels[${i}].weight`));
 			if (x.role === 'control' && x.gate_pct !== undefined && x.gate_pct !== null && !(x.gate_pct > 0 && x.gate_pct <= 100)) errors.push(item('bad_params', 'A gate is above 0 and at most 100 percent.', `config.channels[${i}].gate_pct`));
 			if (x.role === 'limit') {
@@ -452,6 +453,11 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		if (!(t.envelope_alarm_frac > 0)) errors.push(item('out_of_range', 'The alarm band is above 0.', 'config.tolerances.envelope_alarm_frac'));
 		else if (abortOk && t.envelope_alarm_frac > t.envelope_abort_frac) errors.push(item('alarm_wider_than_abort', 'The alarm band is wider than the abort band; the alarm comes first.', 'config.tolerances.envelope_alarm_frac'));
 		if (!(Number.isInteger(t.envelope_points_out) && t.envelope_points_out >= 1 && t.envelope_points_out <= 64)) errors.push(item('out_of_range', 'Samples out in a row run from 1 to 64.', 'config.tolerances.envelope_points_out'));
+		const lim = { ...MIMO_TWR_DEFAULT_LIMITS, ...c.limits };
+		for (const [k, most] of [['max_peak_rise_db', 120], ['max_line_rise_db', 120], ['first_drive_ratio', 10]] as const) {
+			const v = lim[k];
+			if (!(Number.isFinite(v) && v > 0 && v <= most)) errors.push(item('config_invalid', `Drive limit ${k} is ${v}, not a finite value above 0 and at most ${most}.`, 'config'));
+		}
 		const l = c.ladder;
 		if (!l.rungs_db.length) errors.push(item('bad_params', 'Give at least one rung.', 'config.ladder.rungs_db'));
 		else if (l.rungs_db.some((v, i) => i > 0 && v <= l.rungs_db[i - 1]) || l.rungs_db[l.rungs_db.length - 1] !== 0) errors.push(item('bad_params', 'The rungs rise to 0 dB.', 'config.ladder.rungs_db'));
@@ -527,7 +533,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 	function predict(r: Run) {
 		const peakV = r.config.prediction.peak_velocity;
 		const dispV = r.config.prediction.displacement_pkpk;
-		const controls = r.controls.map((ch, i) => {
+		const controls = r.controls.map((ch, i): MimoTwrControlPrediction => {
 			const unreachable = unreachableOf(r, i);
 			const gate = gateOf(r, ch);
 			// As the engine: the share on untrusted lines, and the two together (their squares add).
@@ -540,13 +546,18 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 				const ceiling = x.ceiling_vpk ?? 5;
 				return { channel: x.channel, peak_v: round(ceiling * (0.48 + 0.04 * k), 2), rms_v: round(ceiling * (0.12 + 0.01 * k), 2), ceiling_v: ceiling, over_ceiling: false };
 			});
-		// The setup's own choice: judge a short setup against what it can reach, said on the record.
-		if (r.config.prediction.judge_reachable && r.controls.length > r.drives.length)
-			for (const c of controls)
+		// The setup's own choice, on any shape as the engine takes it: every control is judged against
+		// what it can reach, and each it would have held says so, said on the record.
+		if (r.config.prediction.judge_reachable)
+			for (const c of controls) {
+				c.choice = 'judge_reachable';
 				if (c.held) {
 					c.held = false;
 					r.reachableOnly.add(c.channel);
+					const out = round(Math.hypot(c.unreachable_pct, c.untrusted_pct), 1);
+					c.note = `${out} % of its reference is out of reach, over its ${c.gate_pct} % gate: judged against its reachable reference by the setup (prediction.judge_reachable), with no hold`;
 				}
+			}
 		const held = controls.some((c) => c.held);
 		const condition = r.identification?.condition_max ?? 10;
 		r.prediction = { held, grid_df_hz: r.derived.grid_df_hz, trusted_pct: 99, condition_max: condition, controls: controls.sort((a, b) => Number(b.held) - Number(a.held)), drives };
@@ -999,9 +1010,19 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		if (st.source === 'HARDWARE' && r.law.builtin && SIMULATOR_ONLY_WHY[r.law.id])
 			refuse('refused', 'law_simulator_only', `The control law "${r.law.id}" runs on the simulator only: ${SIMULATOR_ONLY_WHY[r.law.id]}`, { law: r.law.id });
 		if (st.source === 'HARDWARE' && !r.law.check.hardware)
-			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
+			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator. A passed check covers the file at its default parameters, as the check runs it; the values a setup gives are not checked.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
 		const p = lawProblem(r.law, r.config, r.derived);
 		if (p) refuse('refused', p.reason, p.message, { law: r.law.id });
+		if (st.ref.kind === 'ni') {
+			const missing = r.config.channels.map((x, i) => ({ x, i })).filter(({ x }) => x.role === 'drive' && (x.ceiling_vpk ?? null) === null);
+			if (missing.length) {
+				const names = missing.map(({ x }) => x.channel);
+				refuse('refused', 'ceiling_missing', `A run on a hardware station needs a ceiling on every drive; ${names.length === 1 ? 'drive' : 'drives'} ${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} none.`, {
+					channels: names,
+					errors: missing.map(({ x, i }) => ({ reason: 'ceiling_missing', field: `config.channels[${i}].ceiling_vpk`, message: `Drive ${x.channel} has no ceiling; a hardware station needs one.` }))
+				});
+			}
+		}
 		r.source = st.source;
 		r.station = st.ref;
 	}

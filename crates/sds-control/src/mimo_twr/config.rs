@@ -621,20 +621,16 @@ mod tests {
         assert_eq!(defaults()["limits"]["first_drive_ratio"], 2.0);
     }
 
-    /// The envelope aborts after 8 samples in a row outside its abort band
-    /// by default, single-output TWR's debounce.
+    /// The envelope aborts on the first sample outside its abort band by
+    /// default (ruling A-20): the service, its defaults and the engine agree.
     #[test]
-    fn mimo_twr_the_envelope_points_out_default_to_single_output_twr_s_debounce() {
+    fn mimo_twr_the_envelope_points_out_default_to_the_first_sample_out() {
         let c = parse(&minimal()).unwrap().config;
-        assert_eq!(c.tolerances.envelope_points_out, 8);
-        assert_eq!(
-            c.tolerances.envelope_points_out as usize,
-            hertzforge_twr::limits::TwrLimits::default().envelope_debounce_samples
-        );
-        assert_eq!(defaults()["tolerances"]["envelope_points_out"], 8);
+        assert_eq!(c.tolerances.envelope_points_out, 1);
+        assert_eq!(defaults()["tolerances"]["envelope_points_out"], 1);
         assert_eq!(
             hertzforge_mimo_twr::Tolerances::default().envelope_points_out,
-            8
+            1
         );
     }
 

@@ -517,6 +517,8 @@ export function localErrors(d: MtwrDraft, set: MimoTwrReferenceFacts | null = nu
 	if (Number.isFinite(t.envelope_alarm_frac) && Number.isFinite(t.envelope_abort_frac) && t.envelope_alarm_frac > t.envelope_abort_frac) add(out, 'tolerances.envelope_alarm_frac', 'The alarm band is at most the abort band.');
 	if (Number.isInteger(t.envelope_points_out) && !(t.envelope_points_out >= 1 && t.envelope_points_out <= 64)) add(out, 'tolerances.envelope_points_out', 'Samples out in a row run from 1 to 64.');
 	for (const k of ['max_peak_rise_db', 'max_line_rise_db', 'first_drive_ratio'] as const) need(out, `limits.${k}`, d.limits[k]);
+	for (const k of ['max_peak_rise_db', 'max_line_rise_db'] as const) if (Number.isFinite(d.limits[k]) && d.limits[k] > 120) add(out, `limits.${k}`, 'A rise a play is at most 120 dB.');
+	if (Number.isFinite(d.limits.first_drive_ratio) && d.limits.first_drive_ratio > 10) add(out, 'limits.first_drive_ratio', 'The first drive bound is at most 10 times the reference.');
 	for (const k of ['divergence_plays', 'law_misses'] as const) need(out, `limits.${k}`, d.limits[k], true);
 	const l = d.ladder;
 	if (!l.rungs_db.length) add(out, 'ladder.rungs_db', 'Give at least one rung.');

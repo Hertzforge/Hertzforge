@@ -89,7 +89,9 @@ pub fn hardware_refusal(cat: &LawCatalog, f: &LawFacts) -> Option<MethodError> {
             "law_not_checked",
             format!(
                 "The control law \"{}\" has no passed check for this file at {}; run laws.check \
-                 on it before it drives hardware ({why}).",
+                 on it before it drives hardware ({why}). A passed check covers the file at its \
+                 default parameters, as the check runs it; the values a setup gives are not \
+                 checked.",
                 f.identity.name,
                 mtl::TWR_MIMO_CHECK_VERSION
             ),

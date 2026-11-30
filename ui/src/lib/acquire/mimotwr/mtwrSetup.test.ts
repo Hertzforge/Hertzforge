@@ -116,9 +116,9 @@ describe('the MIMO TWR setup', () => {
 		expect(localErrors(d, set)['tolerances.envelope_alarm_frac']).toEqual(['The alarm band is at most the abort band.']);
 	});
 
-	it("starts from the protocol's defaults: 8 points out of the envelope and a first drive bound of 2", () => {
+	it("starts from the protocol's defaults: 1 point out of the envelope and a first drive bound of 2", () => {
 		const d = defaultMtwrSetup();
-		expect(d.tolerances.envelope_points_out).toBe(8);
+		expect(d.tolerances.envelope_points_out).toBe(1);
 		expect(d.limits.first_drive_ratio).toBe(2);
 	});
 
@@ -133,6 +133,22 @@ describe('the MIMO TWR setup', () => {
 		d.tolerances.envelope_points_out = 64;
 		expect(localErrors(d, set)['tolerances.envelope_abort_frac']).toBeUndefined();
 		expect(localErrors(d, set)['tolerances.envelope_points_out']).toBeUndefined();
+	});
+
+	it('names a rise over 120 dB and a first drive bound over 10, and takes 120 dB and 10', () => {
+		const d = ready();
+		d.limits.max_peak_rise_db = 121;
+		d.limits.max_line_rise_db = 1000;
+		d.limits.first_drive_ratio = 10.5;
+		const e = localErrors(d, set);
+		expect(e['limits.max_peak_rise_db']).toEqual(['A rise a play is at most 120 dB.']);
+		expect(e['limits.max_line_rise_db']).toEqual(['A rise a play is at most 120 dB.']);
+		expect(e['limits.first_drive_ratio']).toEqual(['The first drive bound is at most 10 times the reference.']);
+		d.limits.max_peak_rise_db = 120;
+		d.limits.max_line_rise_db = 120;
+		d.limits.first_drive_ratio = 10;
+		const ok = localErrors(d, set);
+		expect([ok['limits.max_peak_rise_db'], ok['limits.max_line_rise_db'], ok['limits.first_drive_ratio']]).toEqual([undefined, undefined, undefined]);
 	});
 
 	it('sends every item of the screen, and reads back to the same draft', () => {
@@ -313,7 +329,8 @@ describe('the end and the verbs', () => {
 	it("says each control's place against its gate, and the hold's answer once given", () => {
 		const c = { channel: '4', unreachable_pct: 84, untrusted_pct: 0, unreachable_total_pct: 84, gate_pct: 10, held: true, peak_velocity: null, displacement_pkpk: null, note: null };
 		expect(gateWords(c)).toEqual({ over: true, words: 'Over: held' });
-		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
+		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Over its gate: judged on the reachable reference' });
+		expect(gateWords({ ...c, held: false, unreachable_pct: 2, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
 		expect(gateWords({ ...c, held: false, gate_pct: 94, choice: 'widen_tolerance' })).toEqual({ over: false, words: 'Gate widened to 94 %' });
 		expect(gateWords({ ...c, held: false, unreachable_pct: 2 })).toEqual({ over: false, words: 'Within' });
 	});

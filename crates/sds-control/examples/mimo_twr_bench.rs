@@ -983,8 +983,8 @@ async fn w5(b: &mut Bench) {
         "the envelope trips mid-record with the drive off zero: control 4's reference carries a \
          {W5_TONE_V} tone at {W5_TONE_HZ} Hz, over the band so no drive plays it, from the \
          section's middle; with an abort band of {W5_ABORT_FRAC} of its peak (half the tone), \
-         one point out in a row tripping (the tone is out of the band for about two samples a \
-         cycle, never the default 8), the first play ends envelope on control 4 within the record's middle 80 percent, drive \
+         one point out in a row tripping, the default (the tone is out of the band for about two \
+         samples a cycle, never 8 in a row), the first play ends envelope on control 4 within the record's middle 80 percent, drive \
          8 at least {W5_DRIVE_MIN_V} V peak in the block before the trip; the record past the \
          trip's frame, and the inputs' return to zero where the record holds it, less the lag, \
          at most A x B - 1 + Q + R = {a} x {bk} - 1 + {q} + {r} = {bound} frames"

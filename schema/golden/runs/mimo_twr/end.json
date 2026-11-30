@@ -149,7 +149,7 @@
         "gate_pct": 25.0,
         "envelope_alarm_frac": 0.25,
         "envelope_abort_frac": 0.5,
-        "envelope_points_out": 8
+        "envelope_points_out": 1
       },
       "limits": {
         "max_peak_rise_db": 10.0,

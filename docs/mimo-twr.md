@@ -90,7 +90,10 @@ The channel table holds the rows. Each enabled control row is a control, with it
 share in the error the law reduces) and its **gate**: the run's gate, or its own when you tick
 **Own**. A control row switched out of the controls becomes an input. Each drive row is a drive,
 with its **ceiling** in volts peak at full level; there is no default, as the ceiling is your
-amplifier's input. Each monitor row, and each control row taken out, is a **monitor**, a **limit**
+amplifier's input. On a hardware station (NI, real or simulated) a setup with a drive that has no
+ceiling is refused at Arm, naming each such drive and marking its ceiling; the simulator takes it.
+Arm is also refused (`station_changed`) if the station's class when it opens is not the class the
+law was cleared for a moment before, in the same Arm: select the station again. Each monitor row, and each control row taken out, is a **monitor**, a **limit**
 channel or **not used**. A limit channel is bounded by a peak, a running rms over a window, or
 both, each in the channel's units; each bound is switched on with its own **On**.
 
@@ -123,18 +126,26 @@ is expected to take.
 ### Prediction
 
 Whether a control the drives cannot fully reach is judged against the reachable reference (the
-same choice as at the hold, made beforehand), and the most velocity and pk-pk displacement the
+same choice as at the hold, made beforehand, for every control and on any shape), and the most velocity and pk-pk displacement the
 references may ask for at full level, each optional. The section shows the last prediction once
-there is one.
+there is one. With the switch on, a control the run would have held reads **Over its gate: judged
+on the reachable reference**, and its note (on the record, and over the answer in the table) says
+the setup's switch skipped the hold.
 
 ### Tolerances and Limits
 
 The run's gate (every control's, unless it has its own), the envelope's alarm and abort bands as a
 share of each control's reference peak at the rung (the abort band at most 1, the alarm band at
-most the abort band), how many samples in a row outside the abort band abort (1 to 64), and the
-guards on any law's drive: how far a drive's peak and any line may rise in one
+most the abort band), how many samples in a row outside the abort band abort (1 to 64, default 1),
+and the guards on any law's drive: how far a drive's peak and any line may rise in one
 play, the first drive's predicted response against the first rung's reference, the plays that
 diverge before the run stops, and the law misses in a row that end the run.
+
+The default count of samples out is 1: the first sample over the abort band aborts. A larger count
+lets an error through that crosses the band and comes back inside within the count, since any
+sample back inside starts the count again. At 8,192 Hz with a count of 8, a tone between 512 and
+1,500 Hz reaching 2.6 to 4.2 times the abort band never aborted a 1 s play; at a count of 4 it
+reached up to 2.4 times. Between plays the error and the divergence guard still see it.
 
 ### Ladder and Repeats
 
@@ -161,8 +172,8 @@ with why.
 | Identification | `identification.grid_points`, `level_db`, `max_drive_vrms`, `coherence_floor` |
 | Prediction | `prediction.judge_reachable`, `peak_velocity`, `displacement_pkpk` |
 | Ladder and repeats | `ladder.rungs_db`, `mode`, `max_plays_per_rung`, `repeats`, `correct_between_repeats`, `end_on_repeat_miss` |
-| Tolerances | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` (default 8, at most 64) |
-| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2), `divergence_plays`, `law_misses` |
+| Tolerances | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` (default 1, at most 64) |
+| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2, at most 10; each rise at most 120 dB), `divergence_plays`, `law_misses` |
 | Control law and its parameters | `law.id`, `law.params` |
 | Run record | `operator`, `article`, `notes`, `specification`, `record`, `metadata` |
 
@@ -269,7 +280,10 @@ card shows each rung's plays and verdict, with the rung in play marked.
 ## Imported Laws
 
 A law file of the `twr-mimo` world is imported with **Import Law** in the Control Law section; it
-runs on the simulator at once, and arms on hardware only once its check has passed. When one call
+runs on the simulator at once, and arms on hardware only once its check has passed. The check
+runs the file at its default parameters, and its passed record is tied to the file, not to
+parameters: a setup that gives other values arms on hardware on that record, and those values have
+not been checked. The arm's refusal says so too. When one call
 of a law file cannot carry the whole record, the record is passed to it in overlapping segments,
 one call each, and the section says how many: a law that does not accept a segmented call is
 refused for that record.

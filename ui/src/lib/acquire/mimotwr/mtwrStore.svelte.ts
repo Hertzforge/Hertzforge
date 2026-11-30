@@ -254,7 +254,15 @@ export class MimoTwrStore {
 		const fromCheck = this.check && this.checkedKey === this.key ? mtwrByKey(this.check.errors, this.checkedConfig) : {};
 		const refused = this.refusedLaws.find((r) => r.law.id === this.setup.law.id);
 		const lawMissing: FieldErrors = this.laws && !this.law ? { 'law.id': [refused ? refused.why : this.offeredLaws.length ? 'Choose a control law for this setup.' : 'The catalog holds no control law for this setup.'] } : {};
-		return mergeErrors(mergeErrors(this.local, fromCheck), lawMissing);
+		return mergeErrors(mergeErrors(mergeErrors(this.local, fromCheck), lawMissing), this.armFindings);
+	}
+
+	/** An arm refused for a field of the setup (a drive with no ceiling on a hardware station) marks that field. */
+	get armFindings(): FieldErrors {
+		const r = this.#refusal;
+		if (r?.reason !== 'ceiling_missing') return {};
+		const d = (r.detail ?? {}) as { errors?: MimoTwrDryRunResult['errors'] };
+		return mtwrByKey(d.errors ?? [], this.served?.config ?? null);
 	}
 
 	get fieldWarnings(): FieldErrors {

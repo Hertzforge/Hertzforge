@@ -755,6 +755,183 @@ async fn mimo_twr_a_dropped_controller_ends_in_the_safe_stop() {
     assert_eq!(end["end"]["reason"], "orphan", "{end}");
 }
 
+/// The record's timeline entries.
+fn log_lines(dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// A panic on the run thread outside an engine call, injected as the first
+/// play is recorded (a test-only hook, built only into debug builds and
+/// honoured only on the simulator), ends the run as a fault that names the
+/// run thread: the state leaves running, stop and abort answer with the end,
+/// the engine's emergency stop is on the timeline, the record is closed with
+/// the reason, and the next configure and run complete without a restart.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_panic_on_the_run_thread_ends_the_run_by_name_and_the_next_run_completes() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a run whose thread panics");
+    sds_control::mimo_twr::run::fault_injection::panic_in_record_play("a run whose thread panics");
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let i = c
+        .wait_for("the run thread's end", Duration::from_secs(60), |e| {
+            e.topic() == "mimo_twr.state"
+                && e.data()["run_id"] == id
+                && e.data()["state"] == "finished"
+        })
+        .await;
+    let end = c.events[i].data().clone();
+    assert_eq!(end["end"]["outcome"], "fault", "{end}");
+    assert_eq!(end["end"]["reason"], "run_thread", "{end}");
+    let message = end["end"]["message"].as_str().unwrap();
+    assert!(message.contains("run thread"), "{message}");
+    assert!(message.contains("injected"), "{message}");
+    // Stop and abort say the run is over; nothing says it is stopping.
+    for verb in ["mimo_twr.stop", "mimo_twr.abort"] {
+        let r = c.ok(verb, json!({})).await;
+        assert_eq!(r["state"], "finished", "{verb}: {r}");
+        assert_eq!(r["end"]["reason"], "run_thread", "{verb}: {r}");
+    }
+    let now = c.ok("mimo_twr.state", json!({})).await;
+    assert_eq!(now["state"], "finished", "{now}");
+    // The record is closed with the reason, and the timeline has the
+    // engine's emergency stop.
+    let dir = folder(&end);
+    let run = complete(&dir).await;
+    assert_eq!(run["complete"], true);
+    let ended = read_json(&dir.join("end.json"));
+    assert_eq!(ended["end"]["outcome"], "fault", "{ended}");
+    assert_eq!(ended["end"]["reason"], "run_thread", "{ended}");
+    let trip = log_lines(&dir)
+        .into_iter()
+        .find(|l| l["kind"] == "trip" && l["data"]["reason"] == "run_thread")
+        .expect("the run thread's fault on the timeline");
+    assert_eq!(trip["data"]["emergency_stop"], "taken", "{trip}");
+    let _ = std::fs::remove_dir_all(dir);
+    // The service takes the next run without a restart.
+    let next = configure(&mut c, config(s, &sha)).await;
+    assert_ne!(next, id);
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &next, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &next, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let dir = folder(&end);
+    complete(&dir).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Run `cfg`, titled `title`, to its end, after `hook` is given the title;
+/// the end as published, and the end's timeline entry from the record, which
+/// says how the outputs were let go.
+async fn ends(
+    c: &mut Client,
+    mut cfg: Value,
+    title: &str,
+    hook: impl FnOnce(&str),
+) -> (Value, Value) {
+    cfg["title"] = json!(title);
+    hook(title);
+    let id = configure(c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(c, &id, "finished").await;
+    let dir = folder(&end);
+    complete(&dir).await;
+    let ended = log_lines(&dir)
+        .into_iter()
+        .find(|l| l["kind"] == "state" && l["text"].as_str().unwrap().starts_with("ended ("))
+        .expect("the end on the timeline");
+    assert_eq!(
+        read_json(&dir.join("end.json"))["end"]["outcome"],
+        end["end"]["outcome"]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    (end, ended)
+}
+
+/// A law fault, a station fault mid-play and an error the engine returns each
+/// end the run by name, with the outputs let go, and the next run completes.
+/// The station fault and the engine error are injected by test-only hooks
+/// (debug builds, the simulator only).
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_law_fault_a_station_fault_and_an_engine_error_each_end_the_run_by_name() {
+    use sds_control::mimo_twr::run::fault_injection as inject;
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    // A law that refuses to be built ends the run as a law fault.
+    let law = import_law(&mut c, "law_fixture_twr_mimo_misbehave").await;
+    let mut cfg = config(s, &sha);
+    cfg["law"] = json!({"id": law["id"], "params": {"mode": "new_error"}});
+    let (end, ended) = ends(&mut c, cfg, "a law fault", |_| {}).await;
+    assert_eq!(end["end"]["outcome"], "law_fault", "{end}");
+    assert_eq!(end["end"]["reason"], "law_fault", "{end}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("could not be built"),
+        "{end}"
+    );
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+    // The station's reads fail part way through the first play.
+    let (end, ended) = ends(
+        &mut c,
+        config(s, &sha),
+        "a station fault",
+        inject::fail_station_reads_in_first_play,
+    )
+    .await;
+    assert_eq!(end["end"]["outcome"], "fault", "{end}");
+    assert_eq!(end["end"]["reason"], "station", "{end}");
+    assert_eq!(end["end"]["trip"]["kind"], "station", "{end}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("read failed"),
+        "{end}"
+    );
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+    // The engine returns an error from the first play.
+    let (end, ended) = ends(
+        &mut c,
+        config(s, &sha),
+        "an engine error",
+        inject::engine_error_after_first_play,
+    )
+    .await;
+    assert_eq!(end["end"]["outcome"], "fault", "{end}");
+    assert_eq!(end["end"]["reason"], "config_invalid", "{end}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("The run stopped in a play: "),
+        "{end}"
+    );
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+    // The service takes the next run.
+    let (end, ended) = ends(&mut c, config(s, &sha), "the next run", |_| {}).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+}
+
 /// Repeats at full level hold the passed drive and are counted as repeats.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_repeats_at_full_level_are_played_and_counted() {
@@ -1145,6 +1322,15 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
     configure(&mut c, cfg.clone()).await;
     let e = c.refused("mimo_twr.arm", json!({})).await;
     assert_eq!(e["reason"], "law_not_checked", "{e}");
+    // The refusal says what a passed check covers: the file at its default
+    // parameters, not the values a setup gives.
+    assert!(
+        e["message"].as_str().is_some_and(|m| m.contains(
+            "A passed check covers the file at its default parameters, as the check runs it; \
+             the values a setup gives are not checked."
+        )),
+        "{e}"
+    );
     assert_eq!(
         e["detail"]["check_version"],
         hertzforge_mimo_twr_laws::TWR_MIMO_CHECK_VERSION,
@@ -1168,6 +1354,122 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
         "{e}"
     );
     assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+    let _ = std::fs::remove_dir_all(&data_root);
+}
+
+/// On a hardware station a run with a drive that has no ceiling is refused
+/// at arm by name, before the station is opened, naming each such drive
+/// and its field; with every ceiling given the arm goes on to the station.
+/// The simulator arms a drive with no ceiling, as it did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_drive_with_no_ceiling_is_refused_at_arm_on_a_hardware_station_only() {
+    let s = TwrStructure::Linear4x4;
+    let (no, nd) = s.dims();
+    let o = options(
+        FixedScanner(Ok(test_station(no.max(nd)))),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let data_root = o.data_root.clone();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let sha = controller(&mut c, s, 17).await;
+    // The simulator: no ceiling on any drive still arms.
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a run with no ceilings on the simulator");
+    let drives: Vec<usize> = cfg["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, ch)| ch["role"] == "drive")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(drives.len(), nd);
+    for &i in &drives {
+        cfg["channels"][i]["ceiling_vpk"] = Value::Null;
+    }
+    let id = configure(&mut c, cfg).await;
+    let armed = c.ok("mimo_twr.arm", json!({})).await;
+    assert_eq!(armed["state"], "armed", "{armed}");
+    c.ok("mimo_twr.stop", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    if let Some(f) = end["end"]["record"]["folder"].as_str() {
+        let _ = std::fs::remove_dir_all(f);
+    }
+    c.ok("mimo_twr.clear", json!({})).await;
+    // A hardware station.
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["TestStation9Mod1", "TestStation9Mod2"]}),
+    )
+    .await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let rows: Vec<Value> = (0..no)
+        .map(|i| {
+            let mut r = row(
+                i + 1,
+                if i < s.n_controls() {
+                    "control"
+                } else {
+                    "monitor"
+                },
+            );
+            r["physical"] = json!({"device": "TestStation9Mod1", "channel": format!("ai{i}")});
+            r
+        })
+        .chain((0..nd).map(|d| {
+            let mut r = row(no + d + 1, "drive");
+            r["physical"] = json!({"device": "TestStation9Mod2", "channel": format!("ao{d}")});
+            r
+        }))
+        .collect();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a run with two drives with no ceiling on hardware");
+    let (a, b) = (drives[1], drives[3]);
+    let names = [
+        cfg["channels"][a]["channel"].clone(),
+        cfg["channels"][b]["channel"].clone(),
+    ];
+    cfg["channels"][a]["ceiling_vpk"] = Value::Null;
+    cfg["channels"][b]["ceiling_vpk"] = Value::Null;
+    configure(&mut c, cfg.clone()).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "ceiling_missing", "{e}");
+    let m = e["message"].as_str().unwrap();
+    assert!(
+        m.contains("hardware station") && m.contains("ceiling"),
+        "{e}"
+    );
+    for n in &names {
+        assert!(m.contains(n.as_str().unwrap()), "{e}");
+    }
+    assert_eq!(e["detail"]["channels"], json!(names), "{e}");
+    let fields: Vec<&str> = e["detail"]["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            format!("config.channels[{a}].ceiling_vpk"),
+            format!("config.channels[{b}].ceiling_vpk"),
+        ],
+        "{e}"
+    );
+    assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+    c.ok("mimo_twr.clear", json!({})).await;
+    // Every ceiling given: the refusal is the station's own (no driver).
+    cfg["channels"][a]["ceiling_vpk"] = json!(10);
+    cfg["channels"][b]["ceiling_vpk"] = json!(10);
+    configure(&mut c, cfg).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "arm_refused", "{e}");
     let _ = std::fs::remove_dir_all(&data_root);
 }
 

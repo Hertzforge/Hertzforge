@@ -6450,9 +6450,11 @@ that begins "Built in, on the simulator only: " and gives the law's own reason, 
 `law_simulator_only` refusal also gives. A law is checked with `laws.check`
 as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
 shared with other worlds). An imported law without a passed check for its exact file, at the
-check in force (`mimo-twr-check 6`), is refused `law_not_checked` by `mimo_twr.arm` and
+check in force (`mimo-twr-check 7`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
-says which check replaced it. The simulator takes any law. The simulator's structure is chosen
+says which check replaced it. The check runs a law file at its default parameters, and a passed
+record clears the file whatever `law.params` a setup gives: the values given are not checked, and
+the refusal's message says so. The simulator takes any law. The simulator's structure is chosen
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
 `station.list` names the structures under `models.twr_structure`. A run on the simulator with no
 structure chosen is refused `structure_not_chosen` at `mimo_twr.arm` (and `start`), naming the
@@ -6461,7 +6463,11 @@ structures.
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
 configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator
 only, on a hardware station), `law_not_checked` (a law file with no passed record of the check in
-force; the built-in `matrix` arms as a built-in), `drive_vpk` (`start` when the prediction puts a drive over its
+force; the built-in `matrix` arms as a built-in), `ceiling_missing` (`arm` on a hardware
+station, real or simulated NI, with a drive that has no `ceiling_vpk`; the simulator takes one;
+`detail` gives the drives as `channels` and an `errors` item per drive naming its field),
+`station_changed` (`arm` when the station class found at arm is not the one the law gate read;
+`detail` gives `gated` and `armed`), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
 the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
 rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
@@ -6514,7 +6520,7 @@ what the analysis side recorded of how it made the set, or null.
  "ladder":{"rungs_db":[-12,-9,-6,-3,0],"mode":"auto","max_plays_per_rung":8,
            "repeats":{"kind":"once"},"correct_between_repeats":false,"end_on_repeat_miss":false},
  "law":{"id":"matrix","params":{}},
- "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":8},
+ "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":1},
  "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":2.0,
            "divergence_plays":3,"law_misses":3},
  "operator":"","article":null,"notes":"","specification":null,"record":{"streams":true},
@@ -6529,11 +6535,11 @@ what the analysis side recorded of how it made the set, or null.
 | `reference` | required | The set by `sha256` and each column's `channel` (a control or a monitor, or null) |
 | `conditioning` | as shown | Before arming: each column's mean removed, an optional high-pass (`highpass_hz`), the ends fixed so the column and its first two integrals start and end at rest, and the quiet `lead_in_s` and `lead_out_s` around the section; the record is then padded to a power of two, at most 1048576 frames |
 | `identification` | as shown | `grid_points` a power of two up to 16384 (null: the smallest giving a spacing of 1 Hz or finer); `coherence_floor` under which a control's line is not trusted; `level_db` the level the steps rise to (a control's rms this far under its reference's); `max_drive_vrms` the most the steps may drive |
-| `prediction` | as shown | `judge_reachable`: with more controls than drives, judge each control against the reachable reference and say so on the record; `peak_velocity` and `displacement_pkpk` the most the reference may ask for at full level (null for no check) |
+| `prediction` | as shown | `judge_reachable`: judge every control against the reachable reference with no hold, on any shape (it is meant for more controls than drives); each control's `choice` is `judge_reachable`, and each control it would have held carries a `note` that names the switch, over its gate; `peak_velocity` and `displacement_pkpk` the most the reference may ask for at full level (null for no check) |
 | `ladder` | as shown | `rungs_db` ascending to 0; `mode` `auto` or `manual`; at most `max_plays_per_rung` (1 to 8) at a rung; `repeats` after full level passes: `{"kind":"once"}`, `{"kind":"count","count"}` or `{"kind":"duration","duration_s"}`; `correct_between_repeats` (off holds the passed drive); `end_on_repeat_miss` (off raises the alarm and goes on under the abort bands) |
 | `law` | `{"id":"matrix","params":{}}` | The law by catalog `id` with its declared parameters, as MIMO Shock's |
 | `tolerances` | as shown | `gate_pct` every control's gate unless it has its own, percent rms error about the mean; the envelope's alarm and abort bands, a fraction of each control's reference peak at the rung, each above 0, the abort at most 1 (`out_of_range`) and the alarm at most the abort (`alarm_wider_than_abort`); `envelope_points_out` samples in a row outside the abort band that abort, 1 to 64 (`out_of_range`) |
-| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB; the first drive's predicted response peak over the first rung's reference peak; `divergence_plays`; `law_misses` |
+| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB (above 0, at most 120); the first drive's predicted response peak over the first rung's reference peak (above 0, at most 10); `divergence_plays`; `law_misses` |
 | `band_hz` | null | `[low, high]`, Hz: the band the spectral error, the trusted lines and the condition number are taken over; null for the whole identification grid above 0 Hz |
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Random's | The run's record; none changes how the run drives |
 

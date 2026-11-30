@@ -311,14 +311,33 @@ fn mimo_twr_a_reference_the_identification_cannot_see_holds_the_run_with_its_sha
         );
     }
     // A gate over the trusted part alone, but not over the two together, is
-    // refused.
-    let low = HoldAnswer {
-        channel: over[0].channel.clone(),
-        choice: HoldChoice::WidenTolerance {
-            gate_pct: 0.5 * (over[0].unreachable_pct + over[0].out_of_reach_pct()),
-        },
-    };
-    assert_eq!(e.resolve_hold(&[low]).unwrap_err().reason(), "hold_answer");
+    // refused, for that reason: every held control is answered, each other
+    // one with a gate that is taken, so nothing else can refuse the answers.
+    let low_gate = 0.5 * (over[0].unreachable_pct + over[0].out_of_reach_pct());
+    assert!(low_gate > over[0].unreachable_pct && low_gate < over[0].out_of_reach_pct());
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .enumerate()
+        .map(|(k, c)| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: if k == 0 {
+                    low_gate
+                } else {
+                    c.out_of_reach_pct() + 0.5
+                },
+            },
+        })
+        .collect();
+    let err = e.resolve_hold(&answers).unwrap_err();
+    assert_eq!(err.reason(), "hold_answer", "{err}");
+    let words = err.to_string();
+    assert!(
+        words.contains(&format!("is not over {}'s", over[0].channel))
+            && words.contains("out of reach"),
+        "{words}"
+    );
+    assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
     // A gate over the two together is taken.
     let answers: Vec<HoldAnswer> = over
         .iter()
@@ -341,6 +360,116 @@ fn mimo_twr_a_reference_the_identification_cannot_see_holds_the_run_with_its_sha
         })
         .collect();
     assert!(!e.resolve_hold(&answers).unwrap().held);
+}
+
+/// Rms about the mean.
+fn rms_about_mean(x: &[f64]) -> f64 {
+    let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+    (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len().max(1) as f64).sqrt()
+}
+
+/// A widened control's envelope grows by its unreachable part on the lines
+/// the identification trusts, and not by the share of its reference on lines
+/// it does not trust: on the linear 4x4 at a 5 % gate those are about 1 %
+/// and 6 to 7 %, so a widening that took in the untrusted share would be
+/// several times too wide. The envelope the engine gives a display is the
+/// one its watch is given.
+/// The setup's switch `prediction.judge_reachable` skips the hold: the
+/// prediction says so on each control it would have held, by the switch's
+/// name, and records the choice on every control; a control within its
+/// gate carries no such words.
+#[test]
+fn mimo_twr_the_judge_reachable_switch_says_in_the_prediction_which_holds_it_skipped() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    cfg.tolerances.gate_pct = 5.0;
+    let mut held = armed(s, cfg.clone(), r.clone(), builtin("matrix"));
+    let would: Vec<String> = held
+        .identify()
+        .unwrap()
+        .controls
+        .iter()
+        .filter(|c| c.held)
+        .map(|c| c.channel.clone())
+        .collect();
+    assert!(!would.is_empty(), "nothing would be held");
+    cfg.prediction.judge_reachable = true;
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    assert!(!p.held, "the switch holds nothing");
+    for c in &p.controls {
+        assert!(!c.held, "{}", c.channel);
+        assert_eq!(c.choice, Some(HoldChoice::JudgeReachable), "{}", c.channel);
+        let note = c.note.clone().unwrap_or_default();
+        let said = note.contains("prediction.judge_reachable") && note.contains("with no hold");
+        assert_eq!(said, would.contains(&c.channel), "{}: {note}", c.channel);
+        if said {
+            assert!(note.contains("over its 5 % gate"), "{}: {note}", c.channel);
+        }
+    }
+}
+
+#[test]
+fn mimo_twr_a_widened_control_s_envelope_grows_by_its_unreachable_part_alone() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    cfg.tolerances.gate_pct = 5.0;
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    let over: Vec<_> = p.controls.iter().filter(|c| c.held).cloned().collect();
+    assert!(!over.is_empty(), "nothing was held");
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: c.out_of_reach_pct() + 0.5,
+            },
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
+    let env = e.envelope().expect("an envelope once predicted");
+    let n = e.record().record_len;
+    let own = e.reference_full().to_vec();
+    for (k, c) in p.controls.iter().enumerate() {
+        let ce = &env[k];
+        assert_eq!(ce.channel, c.channel);
+        if !c.held {
+            assert_eq!(ce.basis, hertzforge_mimo_twr::EnvelopeBasis::Reference);
+            assert!(ce.widening.is_empty(), "{}", c.channel);
+            continue;
+        }
+        assert_eq!(ce.basis, hertzforge_mimo_twr::EnvelopeBasis::Widened);
+        assert_eq!(ce.widening.len(), n);
+        let grow_pct =
+            100.0 * rms_about_mean(&ce.widening) / rms_about_mean(&own[k * n..(k + 1) * n]);
+        eprintln!(
+            "{}: widening {grow_pct:.2} % of the reference's rms; unreachable {:.2} %, \
+             untrusted share {:.2} %",
+            c.channel, c.unreachable_pct, c.not_judged_pct
+        );
+        assert!(c.not_judged_pct > 3.0 * c.unreachable_pct, "{c:?}");
+        // The widening's rms about its mean is the unreachable part's.
+        assert!(
+            grow_pct < 1.5 * c.unreachable_pct + 0.1,
+            "{}: the widening ({grow_pct:.2} %) took in more than the unreachable part \
+             ({:.2} %)",
+            c.channel,
+            c.unreachable_pct
+        );
+    }
 }
 
 #[test]

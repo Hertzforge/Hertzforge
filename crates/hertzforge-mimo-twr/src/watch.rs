@@ -378,6 +378,40 @@ mod tests {
         None
     }
 
+    /// Whether a tone of `hz` at `times` the abort band, 1 s at 8192 Hz on a
+    /// quiet reference, trips the envelope at `points_out`, and where.
+    fn tone_trips(hz: f64, times: f64, points_out: u32) -> Option<usize> {
+        let fs = 8192.0;
+        let n = 8192;
+        let mut p = plan(vec![0.0; n]);
+        p.fs_hz = fs;
+        p.points_out = points_out;
+        let band = p.controls[0].abort_band;
+        let y: Vec<f64> = (0..n)
+            .map(|k| times * band * (2.0 * std::f64::consts::PI * hz * k as f64 / fs).sin())
+            .collect();
+        let mut j = BlockJudge::new(p);
+        feed(&mut j, &[y, vec![0.0; n]], 0)
+            .filter(|t| t.kind == TripKind::Envelope)
+            .and_then(|t| t.at_frame)
+    }
+
+    /// At the default points out, a mid-band tone at twice the abort band
+    /// trips the envelope within its first period, at every tone the review
+    /// found the count of 8 blind to (512 to 1,500 Hz at 8192 Hz).
+    #[test]
+    fn mimo_twr_a_mid_band_tone_at_twice_the_abort_band_trips_the_envelope_at_the_default() {
+        let d = crate::limits::DEFAULT_ENVELOPE_POINTS_OUT;
+        for hz in [512.0, 600.0, 700.0, 800.0, 1000.0, 1200.0, 1500.0] {
+            let at = tone_trips(hz, 2.0, d);
+            let period = (8192.0 / hz).ceil() as usize;
+            assert!(
+                at.is_some_and(|f| f <= period),
+                "{hz} Hz at twice the band, {d} points out: {at:?}"
+            );
+        }
+    }
+
     #[test]
     fn mimo_twr_the_watch_trips_the_envelope_after_its_points_out_and_names_the_control() {
         let r = sine(1000);

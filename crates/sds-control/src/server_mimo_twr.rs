@@ -378,7 +378,7 @@ impl Service {
     /// What a run arms on now: the table, the selected station and its law.
     async fn mimo_twr_arm_context(&self, run: &MtRun) -> Result<ArmContext, MethodError> {
         let w = run.wire.clone();
-        let (tbl, station_plan, hardware, revision, devices) = {
+        let (tbl, station_plan, hardware, gate_class, revision, devices) = {
             let inner = self.inner.lock().await;
             inner.table.arm_gate()?;
             let report = table::validate(&inner.table.table, &inner.ctx());
@@ -414,6 +414,7 @@ impl Service {
                 inner.table.table.clone(),
                 plan,
                 hardware,
+                inner.stations.class(),
                 inner.table.revision,
                 inner.stations.devices().to_vec(),
             )
@@ -451,6 +452,7 @@ impl Service {
             reference: Arc::new(set.set),
             revision,
             devices,
+            gate_class,
         })
     }
 

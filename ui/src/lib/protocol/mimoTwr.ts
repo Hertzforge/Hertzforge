@@ -33,7 +33,7 @@ export const MIMO_TWR_WORLD = 'twr_mimo';
 export const MIMO_TWR_BUILTIN_LAWS = ['matrix', 'gradient', 'paired'] as const;
 
 /** The law check a law, a file or a built-in, must have passed, at this version, to drive hardware. */
-export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 6';
+export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 7';
 
 /** The built-in laws that run on the simulator only, whatever their check record. */
 export const MIMO_TWR_SIMULATOR_ONLY = ['gradient', 'paired'] as const;
@@ -44,7 +44,9 @@ export type MimoTwrRefusalReason =
 	| 'law_shape_not_accepted'
 	| 'law_record_too_long'
 	| 'law_segmenting_not_accepted'
-	| 'law_file_over_cap';
+	| 'law_file_over_cap'
+	| 'ceiling_missing'
+	| 'station_changed';
 
 /**
  * A MIMO TWR law's catalog entry (PROTOCOL.md, "Control Laws"). The section names `shapes` only;
@@ -200,8 +202,8 @@ export interface MimoTwrLimits {
 	law_misses: number;
 }
 
-/** The protocol's tolerances when a configuration leaves them out: 8 points out, single-output TWR's debounce. */
-export const MIMO_TWR_DEFAULT_TOLERANCES: MimoTwrTolerances = { gate_pct: 10, envelope_alarm_frac: 0.25, envelope_abort_frac: 0.5, envelope_points_out: 8 };
+/** The protocol's tolerances when a configuration leaves them out: 1 point out, the first sample over the abort band (A-20). */
+export const MIMO_TWR_DEFAULT_TOLERANCES: MimoTwrTolerances = { gate_pct: 10, envelope_alarm_frac: 0.25, envelope_abort_frac: 0.5, envelope_points_out: 1 };
 
 /** The protocol's guards when a configuration leaves them out: the first drive may predict twice the reference's peak. */
 export const MIMO_TWR_DEFAULT_LIMITS: MimoTwrLimits = { max_peak_rise_db: 10, max_line_rise_db: 10, first_drive_ratio: 2, divergence_plays: 3, law_misses: 3 };

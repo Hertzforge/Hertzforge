@@ -13,7 +13,7 @@ import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { MimoTwrStore, widenedGateMin } from './mtwrStore.svelte';
-import { endWords } from './mtwrWords';
+import { endWords, gateWords } from './mtwrWords';
 import { fromMtwrConfig, mtwrSectionOf, setInputRole } from './mtwrSetup';
 
 const until = async (cond: () => boolean, ms = 10000) => {
@@ -170,6 +170,12 @@ describe('the MIMO TWR store', () => {
 		await apply(mt);
 		await mt.start();
 		await until(() => mt.status?.state === 'review');
+		// The prediction says which holds the switch skipped, by its name, and marks those controls over their gate.
+		const controls = mt.status?.prediction?.controls ?? [];
+		expect(controls.every((c) => c.choice === 'judge_reachable' && !c.held)).toBe(true);
+		const skipped = controls.filter((c) => c.note?.includes('prediction.judge_reachable'));
+		expect(skipped.length).toBeGreaterThan(0);
+		for (const c of skipped) expect(gateWords(c).words).toBe('Over its gate: judged on the reachable reference');
 	});
 
 	it("aborts on a control leaving its envelope, and says so naming the control", async () => {
@@ -218,7 +224,7 @@ describe('the MIMO TWR store', () => {
 		for (const r of mt.plays) expect(r.full_level_drive_rms).toBeGreaterThan(0);
 	});
 
-	it('takes a configuration that leaves the tolerances and guards out, at 8 points out and a first drive bound of 2', async () => {
+	it('takes a configuration that leaves the tolerances and guards out, at 1 point out and a first drive bound of 2', async () => {
 		const { client, mt } = await screen();
 		await withReference(mt);
 		const config = JSON.parse(JSON.stringify(mt.wire));
@@ -227,7 +233,7 @@ describe('the MIMO TWR store', () => {
 		const res = await client.request('mimo_twr.configure', { config });
 		expect(res).toBeTruthy();
 		const back = (await client.request('mimo_twr.config', {})) as { config: { tolerances: { envelope_points_out: number }; limits: { first_drive_ratio: number } } };
-		expect(back.config.tolerances.envelope_points_out).toBe(8);
+		expect(back.config.tolerances.envelope_points_out).toBe(1);
 		expect(back.config.limits.first_drive_ratio).toBe(2);
 	});
 
@@ -273,6 +279,35 @@ describe('the MIMO TWR store', () => {
 		expect(mt.fieldErrors['law.id']?.[0]).toMatch(/takes records of at most 65536 frames; this record is 131072/);
 		expect(mt.fieldErrors['law.id']?.length).toBe(1);
 		expect(mt.counts.law.errors).toBe(1);
+	});
+
+	it("refuses to arm a drive with no ceiling on a hardware station, saying why and marking the drive's ceiling", async () => {
+		const { client, acq, mt } = await screen({ niReal: true });
+		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });
+		await acq.sync();
+		acq.rows = [
+			{ ...row(1, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai0' } },
+			{ ...row(2, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai1' } },
+			{ ...row(3, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao0' } },
+			{ ...row(4, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao1' } }
+		] as ChannelRow[];
+		expect(await acq.applyTable()).toBe(true);
+		await mt.sync();
+		for (const x of mt.setup.drives) x.ceiling_vpk = 6;
+		await withReference(mt);
+		await apply(mt);
+		// A setup sent by another screen, or kept from before, with the second drive's ceiling left out.
+		const config = structuredClone(mt.wire);
+		const i = config.channels.findIndex((x) => x.channel === '4');
+		config.channels[i] = { ...config.channels[i], ceiling_vpk: null };
+		await client.request('mimo_twr.configure', { config });
+		await mt.sync();
+		expect(await mt.arm()).toBe(false);
+		expect(mt.refusal?.reason).toBe('ceiling_missing');
+		expect(mt.refusal?.message).toMatch(/hardware station needs a ceiling on every drive; drive 4 has none/);
+		expect(mt.armFindings).toEqual({ 'drives.1.ceiling_vpk': ['Drive 4 has no ceiling; a hardware station needs one.'] });
+		expect(mt.fieldErrors['drives.1.ceiling_vpk']).toContain('Drive 4 has no ceiling; a hardware station needs one.');
+		expect(mt.counts.channels.errors).toBeGreaterThan(0);
 	});
 
 	it('lists matrix with growth limits of 120, 120 and 40 dB by default, and gradient and paired with 6, 6 and 40', async () => {
