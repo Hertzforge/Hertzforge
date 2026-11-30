@@ -182,6 +182,8 @@ export interface Region {
 	between?: { low: number; high: number };
 	/** A dragged edge is sent rounded to this many significant figures. */
 	figures?: number;
+	/** A dragged edge stops only at `origin + k * step`, k >= 0, as it is dragged and as it is sent: the points midway between spectral lines. */
+	grid?: { origin: number; step: number };
 	/**
 	 * Present when the span is dragged: `op` runs with `params`, the new x0 as `low`, x1 as `high`.
 	 * With `only`, that edge alone is dragged and only its param is sent. `live` is a reading that

@@ -102,8 +102,8 @@ def test_the_six_motions_are_read_strongest_first_in_the_lowest_bands(layout):
     assert turned.count == 3 and turned.six is None and turned.band[1] > 40.0
     # a band that is given is read the same two ways
     given = mg.rigid_motion(tests, (10.0, 40.0), averagings=[FRAMES] * 3, turned=False)
-    assert given.count == 6 and given.band == (10.0, 40.0)
-    assert given.without_six.startswith('six rigid motions do not stand clear in 10 to 40 Hz')
+    assert given.count == 6 and given.band == (9.5, 39.5)
+    assert given.without_six.startswith('six rigid motions do not stand clear in 9.5 to 39.5 Hz')
     assert mg.rigid_motion(tests, (10.0, 40.0), averagings=[FRAMES] * 3).count == 3
 
 

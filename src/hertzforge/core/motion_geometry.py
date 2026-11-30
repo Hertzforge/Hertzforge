@@ -135,16 +135,20 @@ class NotClear(ValueError):
     the evidence it was judged on, so it can be drawn: `bands` the
     candidate bands' edges, Hz, `values` (bands, k) the amplitudes of the
     strongest motions in each, largest first, `band` the band the message
-    names (None when it names none), and `count` how many motions did
-    stand clear and were looked into (three, or none)."""
+    names (None when it names none), `count` how many motions did
+    stand clear and were looked into (three, or none), and `spacing` the
+    lines' spacing, Hz, which a band's edges are taken midway between
+    (`line_edges`)."""
 
     def __init__(self, message: str, bands: np.ndarray, values: np.ndarray,
-                 band: tuple[float, float] | None = None, count: int = 0) -> None:
+                 band: tuple[float, float] | None = None, count: int = 0,
+                 spacing: float = 0.0) -> None:
         super().__init__(message)
         self.bands: np.ndarray = bands
         self.values: np.ndarray = values
         self.band: tuple[float, float] | None = band
         self.count: int = count
+        self.spacing: float = spacing
 
 
 @dataclass(frozen=True)
@@ -176,7 +180,9 @@ class Motion:
     why six motions do not stand clear, '' when they do. Where six were
     read all the same, `six` (channels, 6) are those, strongest first,
     and `weights` their amplitudes, for the fit that places the sensors
-    on them anyway (`fit_weak`)."""
+    on them anyway (`fit_weak`). `spacing` is the spacing, Hz, of the
+    lines of the history whose lines are farthest apart, which the band's
+    edges lie midway between (`line_edges`)."""
 
     channels: tuple[Channel, ...]
     basis: np.ndarray
@@ -188,6 +194,7 @@ class Motion:
     without_six: str = ''
     six: np.ndarray | None = None
     weights: np.ndarray | None = None
+    spacing: float = 0.0
 
     @property
     def count(self) -> int:
@@ -399,8 +406,9 @@ class _Pool:
         self.fewest: int = min(lines.shape[1] for _f, _s, lines in self.parts)
 
     def lines_in(self, low: float, high: float) -> int:
-        """The lines of the history with the fewest in [low, high)."""
-        return min(int(np.count_nonzero((freq >= low) & (freq < high)))
+        """The lines of the history with the fewest in [low, high), the
+        line at 0 left out as `cospectrum` leaves it out."""
+        return min(int(np.count_nonzero((freq[1:] >= low) & (freq[1:] < high)))
                    for freq, _s, _x in self.parts)
 
     def cospectrum(self, low: float, high: float) -> np.ndarray:
@@ -447,6 +455,21 @@ def clear_motions(values: np.ndarray) -> int:
         if values[count - 1] >= CLEAR * values[count]:
             return count
     return 0
+
+
+def line_edges(low: float, high: float, spacing: float) -> tuple[float, float]:
+    """A band's edges, each taken to the nearest point midway between two
+    lines `spacing` apart, so no line lies on an edge and the band holds
+    whole lines. A band reads the lines in [low, high), and any edge
+    between the same two lines reads the same ones, so the band moved this
+    way reads the lines it read before: an edge on a line goes to the
+    point below it, which keeps that line in a band it starts and out of
+    one it ends. No edge goes below midway between the lines at 0 and at
+    `spacing`. A band that holds no line gives two equal edges."""
+    def edge(x: float) -> float:
+        # just below the first line at or above x
+        return (max(int(np.ceil(x / spacing)), 1) - 0.5) * spacing
+    return edge(low), edge(high)
 
 
 def _candidate_bands(pool: _Pool) -> np.ndarray:
@@ -540,6 +563,10 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     if lines < 1:
         raise ValueError(f'no line of the spectra lies in {low:g} to {high:g} Hz; the lines are '
                          f'{pool.spacing:g} Hz apart and reach {pool.top:g} Hz')
+    # the bands the rule chooses lie between lines already; a band that was given is read
+    # on the same lines, so its edges are where a line ends and do not claim a precision
+    # the lines do not have
+    low, high = line_edges(low, high, pool.spacing)
     together = pool.cospectrum(low, high)
     power = np.diag(together)
     if not power.max() > 0:
@@ -571,7 +598,7 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
         weights, order = _amplitudes(basis.T @ together @ basis)
         basis = six = basis @ order
     return Motion(tuple(channels), basis, (low, high), edges, values, lines, tuple(notes),
-                  without_six, six, weights)
+                  without_six, six, weights, pool.spacing)
 
 
 def _too_few(values: np.ndarray, low: float, high: float, histories: int) -> str:
@@ -588,7 +615,7 @@ def _too_few(values: np.ndarray, low: float, high: float, histories: int) -> str
 def _unclear(values: np.ndarray, low: float, high: float) -> str:
     """That six motions do not stand clear in a band, by how much."""
     ratio = values[MOTIONS - 1] / values[MOTIONS] if values[MOTIONS] > 0 else np.inf
-    return (f'six rigid motions do not stand clear in {low:.3g} to {high:.3g} Hz: the sixth '
+    return (f'six rigid motions do not stand clear in {low:.4g} to {high:.4g} Hz: the sixth '
             f'strongest motion is {ratio:.1f} times the seventh, and {CLEAR:g} times is needed.')
 
 
@@ -1701,7 +1728,8 @@ def fit_directions(motion: Motion) -> Recovered:
     if fit is None:
         raise NotClear(f'{motion.without_six} Three motions do stand clear, but the channels '
                        'do not settle how the sensors are turned: they are along too few '
-                       'directions', motion.bands, motion.values, motion.band, TRANSLATIONS)
+                       'directions', motion.bands, motion.values, motion.band, TRANSLATIONS,
+                       motion.spacing)
     said: list[str] = []
     if fit.misfit > POOR_MISFIT:
         looked = _turns_looked_into(motion.channels, basis, groups, fit)
@@ -1712,7 +1740,7 @@ def fit_directions(motion: Motion) -> Recovered:
         raise NotClear(f'{motion.without_six} Three motions do stand clear, but sensors that '
                        f'only translate leave {misfit:.0%} of them unexplained, so they are '
                        'not the three translations', motion.bands, motion.values, motion.band,
-                       TRANSLATIONS)
+                       TRANSLATIONS, motion.spacing)
     frames = Rotation.from_rotvec(fit.turns.reshape(-1, 3)).as_matrix().transpose(0, 2, 1)
     bodies = [(frame, key, members) for frame, (key, members)
               in zip(frames, fit.groups.items(), strict=True) if isinstance(key, int)]

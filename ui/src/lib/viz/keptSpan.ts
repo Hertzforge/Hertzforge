@@ -55,11 +55,45 @@ export function previewCuts(regions: Region[], within: Within, span: { x0: numbe
  * `figures`, when it has them, and the span held inside the ends it is held between (`heldIn`),
  * which rounding may have taken an edge past. An edge that was not dragged is sent as it stood.
  */
-export function settled(region: Pick<Region, 'figures' | 'within' | 'between'>, part: DragPart, x0: number, x1: number): { x0: number; x1: number } {
+export function settled(region: Pick<Region, 'figures' | 'within' | 'between' | 'grid'>, part: DragPart, x0: number, x1: number): { x0: number; x1: number } {
 	const round = (x: number) => (region.figures ? Number(x.toPrecision(region.figures)) : x);
 	const ends = heldIn(region);
 	const inside = (x: number) => (ends ? Math.max(ends.low, Math.min(ends.high, x)) : x);
-	return { x0: part === 'high' ? x0 : inside(round(x0)), x1: part === 'low' ? x1 : inside(round(x1)) };
+	const span = { x0: part === 'high' ? x0 : inside(round(x0)), x1: part === 'low' ? x1 : inside(round(x1)) };
+	return region.grid ? gridded(region.grid, part, span.x0, span.x1) : span;
+}
+
+type Grid = NonNullable<Region['grid']>;
+
+/**
+ * The grid point an edge at `x` goes to: the one just below the first line at or above `x`, the
+ * lines lying midway between grid points, and never below `origin`. A band reads the lines in
+ * [x0, x1), so an edge moved this way reads the lines it read before. The service takes a band's
+ * edges the same way (`motion_geometry.line_edges`).
+ */
+export function onGrid(grid: Grid, x: number): number {
+	const k = Math.max(Math.ceil((x - grid.origin) / grid.step - 0.5), 0);
+	return grid.origin + k * grid.step;
+}
+
+/** A span's dragged edges on the grid, at least one step apart; an edge not dragged stays where it stood. */
+export function gridded(grid: Grid, part: DragPart, x0: number, x1: number): { x0: number; x1: number } {
+	if (part === 'low') return { x0: Math.min(onGrid(grid, x0), x1 - grid.step), x1 };
+	if (part === 'high') return { x0, x1: Math.max(onGrid(grid, x1), x0 + grid.step) };
+	const low = onGrid(grid, x0);
+	return { x0: low, x1: Math.max(onGrid(grid, x1), low + grid.step) };
+}
+
+/**
+ * An edge on a grid as the form shows it and sends it: four figures, or more where four would move
+ * it a quarter of a step or further, which could take it past a line.
+ */
+export function gridFigures(grid: Grid, x: number): number {
+	for (let figures = 4; figures < 15; figures++) {
+		const shown = Number(x.toPrecision(figures));
+		if (Math.abs(shown - x) < grid.step / 4) return shown;
+	}
+	return x;
 }
 
 /** What a drag sends of a span's edges: both, or the one edge it drags when it drags `only` one. */

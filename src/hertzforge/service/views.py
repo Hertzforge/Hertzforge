@@ -118,7 +118,8 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
            snap: dict[str, float] | None = None,
            within: tuple[float, float] | None = None,
            between: tuple[float, float] | None = None,
-           figures: int | None = None) -> dict[str, Any]:
+           figures: int | None = None,
+           grid: tuple[float, float] | None = None) -> dict[str, Any]:
     """A span of x behind a spectrum's curves: a `frame` averaged from, a
     `cut` left out, a `span` (its edges drawn, nothing shaded), or lines `over` or
     `under` an abort limit, shaded in the limit's color. With
@@ -140,7 +141,11 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
     and nothing else on the plot moves with it. With `figures` an edge let go is
     sent rounded to that many significant figures: a pointer is let go at a
     pixel, and a frequency read off one to twelve figures is not a setting
-    anyone chose."""
+    anyone chose. With `grid`, (origin, step), a dragged edge stops only at
+    origin + k step, k = 0, 1, ...: the points midway between spectral lines,
+    for a band read on whole lines. A point is reached from the side of it
+    a line lies on: x goes to the grid point just below the first line at or
+    above it, the lines being the points midway between grid points."""
     out: dict[str, Any] = {'x0': float(x0), 'x1': float(x1), 'kind': kind}
     if label:
         out['label'] = label
@@ -158,6 +163,8 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
         out['between'] = {'low': float(between[0]), 'high': float(between[1])}
     if figures is not None:
         out['figures'] = int(figures)
+    if grid is not None:
+        out['grid'] = {'origin': float(grid[0]), 'step': float(grid[1])}
     return out
 
 

@@ -66,6 +66,13 @@ stand above the other two, and the first elastic mode shows where they rise toge
 that was read is marked on the plot. Drag an edge of it, or the whole of it, to read another band:
 Band from and Band to take the new edges and the preview is drawn again.
 
+A band reads the spectral lines whose frequencies lie in it, from Band from up to, but not
+including, Band to. Any edge between the same two lines reads the same lines, so each edge is
+taken midway between two lines, and the reading says so: with lines 1 Hz apart, a band typed as
+20.3 to 60 Hz is read as 20.5 to 59.5 Hz, the 39 lines from 21 to 59 Hz. A dragged edge stops only
+at those points. When the histories have lines at different spacings, the points are those of the
+history whose lines are farthest apart, the same lines the bands of the plot are made of.
+
 The table lists each sensor: its node, the axes it measures, its position, the percentage of its
 motion that is not explained, and a note where it has one axis or its DOFs look wrong. The reading beside it gives the band, the number of lines in it,
 the motion not explained over all channels, and what was and was not settled about the size and the
@@ -73,7 +80,7 @@ mirror image.
 
 | Setting | What it does |
 |---|---|
-| Band from, Band to | The band the rigid motion is read in, in Hz. Left at 0 and 0, the band is chosen |
+| Band from, Band to | The band the rigid motion is read in, in Hz, each edge taken midway between two lines. Left at 0 and 0, the band is chosen |
 | Geometry holding some of the nodes | A geometry whose nodes, by number, are sensors already placed |
 | Span of the two farthest sensors | The distance between the two sensors the reading names, when no node is known |
 | The other mirror image | Takes the mirror image of the layout |

@@ -38,7 +38,7 @@ import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
 import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
-import { draggedEdges } from '$lib/viz/keptSpan';
+import { draggedEdges, gridFigures } from '$lib/viz/keptSpan';
 import { liveTestOf, TestTypeView, type LiveTest, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createAnalysisServer } from '$lib/protocol/mock/analysis';
@@ -821,7 +821,7 @@ class AnalyzeState {
 	 * on the reading of an operation that waits to be told, which may be a preview: what a preview
 	 * shows is not stored, and a span run from it would be.
 	 */
-	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
+	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number, grid?: Region['grid']): Promise<void> {
 		const op = this.op;
 		if (!this.reading) return;
 		if (drag.op !== op?.id) {
@@ -831,8 +831,9 @@ class AnalyzeState {
 		// the span is let go: what was asked for while it moved is not drawn over the answer
 		this.liveSeq++;
 		this.liveNext = null;
-		// four figures: an edge let go on a plot is not known closer, and the field shows what was sent
-		const edge = (x: number) => Number(x.toPrecision(4));
+		// four figures: an edge let go on a plot is not known closer, and the field shows what was
+		// sent; an edge on a grid of lines keeps as many more as stay between the same two lines
+		const edge = (x: number) => (grid ? gridFigures(grid, x) : Number(x.toPrecision(4)));
 		const patch = { ...drag.params, ...draggedEdges(drag, edge(x0), edge(x1)) } as ParamValues;
 		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
 		await this.run(!!op.commits);
