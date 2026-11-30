@@ -6431,8 +6431,9 @@ structure chosen is refused `structure_not_chosen` at `mimo_twr.arm` (and `start
 structures.
 
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
-configured SHA-256), `law_simulator_only` (a built-in law that did not pass the check's hardware
-cases, on a hardware station), `drive_vpk` (`start` when the prediction puts a drive over its
+configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator
+only, on a hardware station), `law_not_checked` (a built-in law with no passed record of the check
+in force, as for a law file), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a rung down or a jump;
 the ladder goes up one rung at a time, after a pass) and `play_unknown` (`mimo_twr.record` names
 no row of the run).

@@ -956,6 +956,7 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
         Duration::from_secs(30),
         Duration::from_secs(5),
     );
+    let data_root = o.data_root.clone();
     let addr = serve(Service::with_options(o)).await;
     let mut c = Client::connect(addr).await;
     // The reference is imported on the simulator, then the station changes.
@@ -1000,9 +1001,33 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
     );
     assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
     c.ok("mimo_twr.clear", json!({})).await;
-    // The built-in passes the law gate to the station's own refusal: the
-    // station's missing driver refuses the arm before anything is driven.
-    cfg["law"] = json!({"id": hertzforge_mimo_twr_laws::default_law(), "params": {}});
+    // The built-in, with no check record, is refused as a law file is.
+    let id = hertzforge_mimo_twr_laws::default_law();
+    cfg["law"] = json!({"id": id, "params": {}});
+    configure(&mut c, cfg.clone()).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "law_not_checked", "{e}");
+    c.ok("mimo_twr.clear", json!({})).await;
+    // With a passed record of the check in force it passes the law gate to
+    // the station's own refusal: the station's missing driver refuses the
+    // arm before anything is driven.
+    let check_sha = hertzforge_mimo_twr_laws::facts::builtin_check_sha256(id).unwrap();
+    let cases = hertzforge_mimo_twr_laws::check::MimoTwrCheckCase::ALL
+        .iter()
+        .map(|k| hertzforge_random_laws::CheckCase {
+            name: k.name().into(),
+            passed: true,
+            detail: String::new(),
+        })
+        .collect();
+    hertzforge_random_laws::CheckRecord::new(
+        &check_sha,
+        hertzforge_mimo_twr_laws::TWR_MIMO_CHECK_VERSION,
+        "2026-11-30T00:00:00Z",
+        cases,
+    )
+    .write(&data_root.join("laws"))
+    .unwrap();
     configure(&mut c, cfg).await;
     let e = c.refused("mimo_twr.arm", json!({})).await;
     assert_eq!(e["reason"], "arm_refused", "{e}");
@@ -1013,4 +1038,5 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
         "{e}"
     );
     assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+    let _ = std::fs::remove_dir_all(&data_root);
 }

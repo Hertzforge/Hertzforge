@@ -1398,7 +1398,9 @@ The check's cases and requirements were written before any law was run against t
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
 exact file at `mimo-twr-check 1`, and a law file may arm on hardware only with a passed record at
-that version; a built-in's result is reported and not recorded.
+that version. A built-in law is held to the same rule: its result is recorded under an identity made
+from its id, its version and the program's version, and it arms on hardware only with a passed
+record of the check in force.
 
 Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
 structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
@@ -1435,8 +1437,13 @@ by the envelope says both the sample that tripped and the play's worst excursion
 (its value, the band, how many times the band, the control and the frame), in the run's end and on
 the case's line. A law file's
 scored verdicts are recorded against its exact file, and the softening cases are kept with them as
-information. A built-in law that fails a case is meant to go on the simulator-only list; that list
-is still empty, so the built-ins below are not yet held off hardware by their results.
+information.
+
+`gradient` and `paired` run on the simulator only, whatever their record. `gradient`'s first step
+is too small for the default envelope: the first play's error is over the envelope before the law
+has corrected much.
+`paired` corrects each drive from its own control alone and ignores the coupling between pairs,
+which a shaker table seldom lacks.
 
 The first results (2026-11-30), each built-in at its defaults; the law files of `matrix` give the
 same verdicts and numbers as the native law. None of the three passes the check yet:
@@ -1533,8 +1540,9 @@ classical shock, SRS shock and Sine laws are listed apart, each on its own test 
 another test type is refused. The data
 root is the folder Hertzforge keeps its runs in, on the local disk.
 
-The simulator runs any law. Hardware runs a built-in law, or an imported law only when a check
-record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
+The simulator runs any law. Hardware runs a built-in law (except a MIMO TWR built-in, which needs a
+passed record as a law file does; see "Checking a MIMO TWR law before hardware"), or an imported
+law only when a check record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
 record names the file by its hash, so changing a single byte of a law file sends it back to the
 simulator.
 

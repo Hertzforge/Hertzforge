@@ -66,20 +66,24 @@ pub struct Chosen {
 /// passed check of its exact file at this world's check in force; a built-in on
 /// the simulator-only list never drives hardware.
 pub fn hardware_refusal(cat: &LawCatalog, f: &LawFacts) -> Option<MethodError> {
-    if f.builtin {
-        return f.simulator_only.then(|| {
-            MethodError::named(
-                ErrorCode::Refused,
-                "law_simulator_only",
-                format!(
-                    "The control law \"{}\" did not pass the law check's hardware cases; it runs \
-                     on the simulator only.",
-                    f.id
-                ),
-            )
-        });
+    if f.builtin && f.simulator_only {
+        return Some(MethodError::named(
+            ErrorCode::Refused,
+            "law_simulator_only",
+            format!(
+                "The control law \"{}\" runs on the simulator only: the law check found it \
+                 unfit for hardware.",
+                f.id
+            ),
+        ));
     }
-    let entry = cat.entry(&f.id)?;
+    // A built-in law needs a passed record of the check in force, as a law
+    // file does, under its check identity.
+    let entry = if f.builtin {
+        mtl::facts::builtin_gate_entry(&f.id, cat.laws_dir())?
+    } else {
+        cat.entry(&f.id)?
+    };
     may_arm_on_hardware(&entry).err().map(|why| {
         MethodError::named(
             ErrorCode::Refused,
@@ -149,10 +153,34 @@ pub fn list(cat: &LawCatalog) -> Vec<Value> {
             let mut v = crate::laws::entry_json(&e.entry);
             if let Value::Object(m) = &mut v {
                 m.insert("shapes".into(), Value::from(e.shape_names()));
+                if e.entry.builtin {
+                    m.insert("check".into(), builtin_check_json(cat, &e.entry.id));
+                }
             }
             v
         })
         .collect()
+}
+
+/// Where a built-in law stands on the check: its record, read as a law
+/// file's is; a simulator-only law is never cleared for hardware.
+fn builtin_check_json(cat: &LawCatalog, id: &str) -> Value {
+    let Some(gate) = mtl::facts::builtin_gate_entry(id, cat.laws_dir()) else {
+        return Value::Null;
+    };
+    let mut v = crate::laws::check_json(&gate);
+    if mtl::SIMULATOR_ONLY.contains(&id) {
+        if let Value::Object(m) = &mut v {
+            m.insert("hardware".into(), Value::Bool(false));
+            m.insert(
+                "message".into(),
+                Value::from(
+                    "Runs on the simulator only: the law check found it unfit for hardware.",
+                ),
+            );
+        }
+    }
+    v
 }
 
 /// The law's declared parameters, for the run's record.

@@ -254,7 +254,9 @@ async fn controller(c: &mut Client, s: TwrStructure) -> String {
 
 /// The built-in laws, each checked through the service: every case its
 /// manifest accepts, in the laws crate's order, one event as each starts and
-/// ends, nothing recorded. Each case's numbers are printed.
+/// ends, the result recorded as a law file's is. The listing then says where
+/// each stands, and `gradient` and `paired` are never cleared for hardware.
+/// Each case's numbers are printed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_check_every_builtin_through_the_service() {
     let _turn = ONE_CHECK.lock().await;
@@ -264,6 +266,7 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         Duration::from_secs(3600),
         Duration::from_secs(5),
     );
+    let data_root = o.data_root.clone();
     let addr = serve(Service::with_options(o)).await;
     let mut c = Client::connect(addr).await;
     c.ok("session.claim", json!({"name": "Check"})).await;
@@ -272,10 +275,19 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         let r = long_call(&mut c, "laws.check", json!({"id": id, "world": "twr_mimo"})).await;
         let report = &r["report"];
         print_table(id, report);
-        assert_eq!(report["recorded"], false);
+        assert_eq!(report["recorded"], true);
         assert_eq!(report["tool_version"], MIMO_TWR_CHECK_VERSION);
         assert_eq!(r["law"]["id"], id);
-        assert_eq!(r["law"]["check"]["status"], "built_in");
+        let passed = report["passed"].as_bool().unwrap();
+        let check = &r["law"]["check"];
+        assert_eq!(
+            check["status"],
+            if passed { "passed" } else { "failed" },
+            "{check}"
+        );
+        assert_eq!(check["tool_version"], MIMO_TWR_CHECK_VERSION, "{check}");
+        let sim_only = ["gradient", "paired"].contains(&id);
+        assert_eq!(check["hardware"], passed && !sim_only, "{check}");
         let cases = report["cases"].as_array().unwrap();
         let names: Vec<&str> = cases.iter().map(|k| k["case"].as_str().unwrap()).collect();
         let want: Vec<&str> = MimoTwrCheckCase::ALL
@@ -290,6 +302,7 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         seen += 2 * cases.len();
         assert_eq!(c.of_topic("laws.check").len(), seen);
     }
+    let _ = std::fs::remove_dir_all(&data_root);
 }
 
 /// A law file that panics on its seed fails every case on its law fault, is
@@ -425,5 +438,99 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
         .unwrap();
     assert_eq!(arm(&cat), None, "a passed record was refused");
     assert!(sim(&cat));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A built-in law arms on hardware only with a passed record of the check in
+/// force, as a law file does: none, a failing one or an old one is refused,
+/// a passed one clears it. `gradient` and `paired` run on the simulator only,
+/// whatever their record.
+#[test]
+fn mimo_twr_a_built_in_arms_on_hardware_only_with_a_passed_record_of_the_check_in_force() {
+    use hertzforge_mimo_twr_laws::facts::builtin_check_sha256;
+    use hertzforge_random_laws::{CheckCase, CheckRecord, LawCatalog};
+    use sds_control::mimo_twr::laws as tlaws;
+    let dir = std::env::temp_dir().join(format!("mtwr-builtin-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut cat = LawCatalog::open(&dir).unwrap();
+    let arm = |cat: &LawCatalog, id: &str| {
+        let f = tlaws::facts(cat, id).expect("a MIMO TWR law");
+        tlaws::hardware_refusal(cat, &f).and_then(|e| e.reason)
+    };
+    let sim = |cat: &LawCatalog, id: &str| {
+        tlaws::resolve(
+            cat,
+            id,
+            &serde_json::Map::new(),
+            Duration::from_secs(10),
+            false,
+            &dir,
+        )
+        .is_ok()
+    };
+    let record = |id: &str, version: &str, passed: bool| {
+        let cases = MimoTwrCheckCase::ALL
+            .iter()
+            .map(|k| CheckCase {
+                name: k.name().into(),
+                passed: passed || *k != MimoTwrCheckCase::Linear4x4,
+                detail: String::new(),
+            })
+            .collect();
+        let sha = builtin_check_sha256(id).expect("a built-in");
+        CheckRecord::new(&sha, version, "2026-11-30T00:00:00Z", cases)
+    };
+    assert_eq!(
+        arm(&cat, "matrix"),
+        Some("law_not_checked"),
+        "no record armed"
+    );
+    assert!(sim(&cat, "matrix"));
+    cat.record_check(&record("matrix", MIMO_TWR_CHECK_VERSION, false))
+        .unwrap();
+    assert_eq!(
+        arm(&cat, "matrix"),
+        Some("law_not_checked"),
+        "a failing record armed"
+    );
+    cat.record_check(&record("matrix", "mimo-twr-check 0", true))
+        .unwrap();
+    assert_eq!(
+        arm(&cat, "matrix"),
+        Some("law_not_checked"),
+        "an old record armed"
+    );
+    cat.record_check(&record("matrix", MIMO_TWR_CHECK_VERSION, true))
+        .unwrap();
+    assert_eq!(arm(&cat, "matrix"), None, "a passed record was refused");
+    assert!(sim(&cat, "matrix"));
+    // The listing says where each built-in stands.
+    let listed = tlaws::list(&cat);
+    let check_of = |id: &str| {
+        listed
+            .iter()
+            .find(|l| l["id"] == id)
+            .map(|l| l["check"].clone())
+            .unwrap()
+    };
+    assert_eq!(
+        check_of("matrix")["status"],
+        "passed",
+        "{}",
+        check_of("matrix")
+    );
+    assert_eq!(check_of("matrix")["hardware"], true);
+    // A record for one built-in does not clear another.
+    assert_ne!(
+        builtin_check_sha256("matrix"),
+        builtin_check_sha256("gradient")
+    );
+    for id in ["gradient", "paired"] {
+        cat.record_check(&record(id, MIMO_TWR_CHECK_VERSION, true))
+            .unwrap();
+        assert_eq!(arm(&cat, id), Some("law_simulator_only"), "{id} armed");
+        assert!(sim(&cat, id));
+        assert_eq!(check_of(id)["hardware"], false, "{}", check_of(id));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

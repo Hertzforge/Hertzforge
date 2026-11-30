@@ -35,9 +35,11 @@ fn mimo_twr_the_catalog_shows_the_builtins_then_an_imported_law_file_and_resolve
     let facts = all_facts(&catalog);
     let ids: Vec<&str> = facts.iter().map(|f| f.id.as_str()).collect();
     assert_eq!(ids, ["matrix", "gradient", "paired"]);
-    assert!(SIMULATOR_ONLY.is_empty());
+    // `gradient` and `paired` run on the simulator only.
+    assert_eq!(SIMULATOR_ONLY, ["gradient", "paired"]);
     for f in &facts {
-        assert!(f.builtin && !f.simulator_only, "{}", f.id);
+        assert!(f.builtin, "{}", f.id);
+        assert_eq!(f.simulator_only, f.id != "matrix", "{}", f.id);
         assert!(f.limits.is_some(), "{} states its limit", f.id);
         assert_eq!(f.check, CheckStatus::BuiltIn);
     }
