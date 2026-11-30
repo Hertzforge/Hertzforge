@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Region } from '$lib/protocol/types';
-import { draggedEdges, heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
+import { draggedEdges, heldIn, heldWithin, letGo, previewCuts, settled, spanText } from './keptSpan';
 
 const within = { low: 2, high: 12 };
 const was = { x0: 4, x1: 9 };
@@ -85,5 +85,25 @@ describe('a span dragged in the gap its neighbors leave', () => {
 		expect(settled({ between: gap }, 'high', 1.5, 3.1)).toEqual({ x0: 1.5, x1: 2.75 });
 		// with no gap and no record the edges are sent as they were let go
 		expect(settled({}, 'move', 1.2, 3.1)).toEqual({ x0: 1.2, x1: 3.1 });
+	});
+});
+
+describe('a span let go, before the answer comes back', () => {
+	const band: Region = { x0: 1.5, x1: 101.5, kind: 'span', label: 'Band, chosen', drag: { op: 'project.geometry_from_motion', params: {}, low: 'low', high: 'high' } };
+	const cut: Region = { x0: 0, x1: 1.5, kind: 'cut' };
+
+	it('is drawn at the edges it was let go at, so a zoom places it there', () => {
+		const { regions, at } = letGo([cut, band], 1, band, { x0: 1.5, x1: 48.59 });
+		expect(at).toBe(1);
+		expect(regions[1]).toEqual({ ...band, x1: 48.59 });
+		// the region the plot had keeps its edges; only the drawn copy moves
+		expect(band.x1).toBe(101.5);
+		expect(regions[0]).toBe(cut);
+	});
+
+	it('drawn apart from the others while dragged, is added with those edges', () => {
+		const { regions, at } = letGo([cut], -1, band, { x0: 3, x1: 40 });
+		expect(at).toBe(1);
+		expect(regions.map((r) => [r.x0, r.x1])).toEqual([[0, 1.5], [3, 40]]);
 	});
 });
