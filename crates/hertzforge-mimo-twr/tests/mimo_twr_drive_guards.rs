@@ -318,26 +318,29 @@ fn worst(e: &MimoTwrEngine) -> Vec<f64> {
         .collect()
 }
 
-/// The reviewer's case: a law whose drive in force rises 2 dB a play, under
-/// the default rung rule, with the default envelope and with it set wide.
-/// The reviewer's case: a law that raises the drive 2 dB every play.
+/// The reviewer's case: a law that raises the drive 2 dB every play, under
+/// the default rung rule, with the default envelope, with its band set wide,
+/// and with the default band at one point out.
 /// Divergence is judged inside a rung only, so the jump from -12 dB (8.4 %)
 /// to the first play at -9 dB (24.4 %) does not end the run by itself; the
 /// next play at -9 dB does, and the run never steps up from -9 dB, the
-/// highest rung either case reaches. With the default envelope band the
-/// envelope aborts that play (the play is cut short before it is judged);
-/// with the band widened, the play is judged and the run ends as diverged
-/// over 1.5 times the rung's best: 55.5 % against 36.7 %. The largest error
-/// played is that play's.
+/// highest rung any case reaches. With the default envelope (8 points out)
+/// or the band widened, the play is judged and the run ends as diverged over
+/// 1.5 times the rung's best: 55.5 % against 36.7 %. The largest error
+/// played is that play's. At one point out the envelope aborts that play
+/// (the play is cut short before it is judged).
 #[test]
 fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts() {
     let s = TwrStructure::Linear4x4;
-    for wide in [false, true] {
+    for (wide, points_out) in [(false, None), (true, None), (false, Some(1))] {
         let r = reference(s, SECTION, 11);
         let mut cfg = config(s, &r, "matrix");
         if wide {
             cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
             cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
+        }
+        if let Some(n) = points_out {
+            cfg.tolerances.envelope_points_out = n;
         }
         let st = Station::new(station(s));
         let mut e = engine(s, cfg, scaled(1.0, 10f64.powf(2.0 / 20.0)));
@@ -348,7 +351,7 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         let top = w.iter().cloned().fold(0.0f64, f64::max);
         let rungs: Vec<f64> = e.reports().iter().map(|p| p.rung_db).collect();
         eprintln!(
-            "wide {wide}: {:?} {}: {}; {} plays, highest rung {} dB, largest error {top:.1} %\n{}",
+            "wide {wide}, points out {points_out:?}: {:?} {}: {}; {} plays, highest rung {} dB, largest error {top:.1} %\n{}",
             end.outcome,
             end.reason,
             end.detail,
@@ -362,7 +365,7 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         assert!(rungs.iter().all(|r| *r <= -9.0), "{rungs:?}");
         assert!(e.record().rung_drives.iter().all(|d| d.rung_db < -9.0));
         assert_eq!(rungs.len(), 3, "{rungs:?}");
-        if wide {
+        if points_out.is_none() {
             assert_eq!(end.outcome, Outcome::SafeStop);
             assert_eq!(t.kind, TripKind::Divergence);
             assert_eq!(t.value, *w.last().unwrap());

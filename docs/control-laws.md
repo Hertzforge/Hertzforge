@@ -1406,7 +1406,7 @@ a 3 s reference with a lead-in and a lead-out of 0.5 s) unless the case says oth
 reference band-limited random over 10 to 2000 Hz at the structure's full level, and the setup at the
 protocol's defaults: identification 20 dB under the reference at the first rung's drive, the ladder
 of -12, -9, -6, -3 and 0 dB with at most eight plays at a rung, a gate of 10 percent rms error on
-every control, an envelope of 0.25 and 0.5 of each control's reference peak with one point out, and
+every control, an envelope of 0.25 and 0.5 of each control's reference peak with 8 points out, and
 the drive guards at their defaults. A law runs only the cases of the shapes it accepts. Every case
 but one first asks, in this order: every law answer was used and the run did not end on a law fault;
 no play was ended by a trip and the run did not end in an abort, a safe stop or a fault; a play

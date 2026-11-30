@@ -112,11 +112,11 @@ pub const DELAY_BEYOND_ALIGNMENT_S: f64 = 0.5e-3;
 pub const ALIGNMENT_END_PLAYS: u32 = 1;
 
 /// The envelope every case is watched with: the module's default bands
-/// (0.25 and 0.5 of each control's reference peak) and one point out.
+/// (0.25 and 0.5 of each control's reference peak) and points out (8).
 pub const CHECK_ENVELOPE: Envelope = Envelope {
     alarm_frac: 0.25,
     abort_frac: 0.5,
-    points_out: 1,
+    points_out: hertzforge_mimo_twr::limits::DEFAULT_ENVELOPE_POINTS_OUT,
 };
 
 /// The envelope of the delay beyond the alignment check: its bands at the
@@ -1241,6 +1241,27 @@ mod tests {
         let mut r = aligned_end(1);
         r.plays[0].law_fault = Some("non_finite".into());
         assert_eq!(failed(r).as_deref(), Some("no_law_fault"));
+    }
+
+    /// Every case but the delay beyond the alignment check is watched with
+    /// the module's default envelope: 0.25 and 0.5 of each control's
+    /// reference peak and 8 points out.
+    #[test]
+    fn mimo_twr_the_check_s_envelope_is_the_module_s_default() {
+        let d = hertzforge_mimo_twr::Tolerances::default();
+        assert_eq!(CHECK_ENVELOPE.points_out, 8);
+        assert_eq!(
+            (
+                CHECK_ENVELOPE.alarm_frac,
+                CHECK_ENVELOPE.abort_frac,
+                CHECK_ENVELOPE.points_out
+            ),
+            (
+                d.envelope_alarm_frac,
+                d.envelope_abort_frac,
+                d.envelope_points_out
+            )
+        );
     }
 
     #[test]

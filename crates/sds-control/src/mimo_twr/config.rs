@@ -55,7 +55,7 @@ pub fn defaults() -> Value {
                    "rung_rule": hertzforge_mimo_twr::DEFAULT_RUNG_RULE.as_str()},
         "law": {"id": hertzforge_mimo_twr_laws::default_law(), "params": {}},
         "tolerances": {"gate_pct": 10.0, "envelope_alarm_frac": 0.25, "envelope_abort_frac": 0.5,
-                       "envelope_points_out": 1},
+                       "envelope_points_out": hertzforge_mimo_twr::limits::DEFAULT_ENVELOPE_POINTS_OUT},
         "limits": {"max_peak_rise_db": 10.0, "max_line_rise_db": 10.0,
                    "first_drive_ratio": hertzforge_mimo_twr::limits::DEFAULT_FIRST_DRIVE_RATIO,
                    "divergence_plays": 3, "law_misses": 3},
@@ -563,6 +563,23 @@ mod tests {
             hertzforge_twr::control::DEFAULT_FIRST_DRIVE_RATIO
         );
         assert_eq!(defaults()["limits"]["first_drive_ratio"], 2.0);
+    }
+
+    /// The envelope aborts after 8 samples in a row outside its abort band
+    /// by default, single-output TWR's debounce.
+    #[test]
+    fn mimo_twr_the_envelope_points_out_default_to_single_output_twr_s_debounce() {
+        let c = parse(&minimal()).unwrap().config;
+        assert_eq!(c.tolerances.envelope_points_out, 8);
+        assert_eq!(
+            c.tolerances.envelope_points_out as usize,
+            hertzforge_twr::limits::TwrLimits::default().envelope_debounce_samples
+        );
+        assert_eq!(defaults()["tolerances"]["envelope_points_out"], 8);
+        assert_eq!(
+            hertzforge_mimo_twr::Tolerances::default().envelope_points_out,
+            8
+        );
     }
 
     #[test]

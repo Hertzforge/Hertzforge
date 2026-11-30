@@ -116,9 +116,15 @@ pub const MAX_ENVELOPE_ABORT_FRAC: f64 = 1.0;
 /// so a ratio of 1 refuses such a drive on some references and not others.
 pub const DEFAULT_FIRST_DRIVE_RATIO: f64 = 2.0;
 
+/// Samples in a row outside the envelope's abort band that abort, by
+/// default: single-output TWR's debounce of 8 samples (about 1 ms at
+/// 8192 Hz), so one sample over the band on noise does not end a play.
+pub const DEFAULT_ENVELOPE_POINTS_OUT: u32 = 8;
+
 /// The most samples in a row a setup may allow outside the envelope's abort
 /// band before it aborts. With the abort band capped, a large count was a
-/// second way to set the envelope aside. The default is 1.
+/// second way to set the envelope aside. The default is
+/// [`DEFAULT_ENVELOPE_POINTS_OUT`].
 pub const MAX_ENVELOPE_POINTS_OUT: u32 = 64;
 
 /// The probe before identification plays every drive this far under the

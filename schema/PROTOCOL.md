@@ -6483,8 +6483,8 @@ what the analysis side recorded of how it made the set, or null.
  "ladder":{"rungs_db":[-12,-9,-6,-3,0],"mode":"auto","max_plays_per_rung":8,
            "repeats":{"kind":"once"},"correct_between_repeats":false,"end_on_repeat_miss":false},
  "law":{"id":"matrix","params":{}},
- "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":1},
- "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":1.0,
+ "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":8},
+ "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":2.0,
            "divergence_plays":3,"law_misses":3},
  "operator":"","article":null,"notes":"","specification":null,"record":{"streams":true},
  "metadata":{}}

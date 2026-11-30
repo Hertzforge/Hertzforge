@@ -7,7 +7,9 @@
 //! ("MIMO TWR") gives their wire names.
 
 use crate::law::LawError;
-use crate::limits::{DEFAULT_GATE_PCT, DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE};
+use crate::limits::{
+    DEFAULT_ENVELOPE_POINTS_OUT, DEFAULT_GATE_PCT, DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE,
+};
 use crate::play::{ControlVerdict, PlayKind, PlayVerdict};
 use crate::setup::{LimitBound, SetupError};
 use serde::{Deserialize, Serialize};
@@ -261,7 +263,7 @@ impl Default for Tolerances {
             gate_pct: DEFAULT_GATE_PCT,
             envelope_alarm_frac: 0.25,
             envelope_abort_frac: 0.5,
-            envelope_points_out: 1,
+            envelope_points_out: DEFAULT_ENVELOPE_POINTS_OUT,
         }
     }
 }
