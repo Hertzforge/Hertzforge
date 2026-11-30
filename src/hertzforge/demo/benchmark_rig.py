@@ -152,9 +152,9 @@ class _Builder:
     and the elements on them in element groups, each group one property set."""
 
     def __init__(self, d: dict) -> None:
-        self.d = d
-        self.grid = d['grid']['pitch']
-        self.model = fem.Model('Benchmark Rig', length_unit='m')
+        self.d: dict = d
+        self.grid: float = d['grid']['pitch']
+        self.model: fem.Model = fem.Model('Benchmark Rig', length_unit='m')
         self.ids: dict[tuple, int] = {}
         #: {group: GroupProperties} for the shells
         self.shells: dict[str, fem.GroupProperties] = {}
