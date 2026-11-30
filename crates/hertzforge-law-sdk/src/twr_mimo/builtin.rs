@@ -125,6 +125,11 @@ const GAIN: ParamDecl = ParamDecl {
            slower and more forgiving of an identification error.",
     knob: number(0.05, 1.0, 0.01, 0.5, ""),
 };
+/// `matrix`'s gain: the owner's default (2026-11-29) is 0.25.
+const MATRIX_GAIN: ParamDecl = ParamDecl {
+    knob: number(0.05, 1.0, 0.01, 0.25, ""),
+    ..GAIN
+};
 const START_SCALE: ParamDecl = ParamDecl {
     key: START_SCALE_KEY,
     label: "First drive scale",
@@ -193,7 +198,7 @@ pub const MATRIX: LawDecl = LawDecl {
     max_record_len: MAX_RECORD_LEN,
     segmented: true,
     params: &[
-        GAIN,
+        MATRIX_GAIN,
         ParamDecl {
             key: "regularization",
             label: "Regularization",
@@ -210,7 +215,8 @@ pub const MATRIX: LawDecl = LawDecl {
             label: "Tikhonov floor",
             help: "With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 \
                    to 0.3.",
-            knob: number(0.01, 0.3, 0.01, 0.05, ""),
+            // The owner's default (2026-11-29).
+            knob: number(0.01, 0.3, 0.01, 0.01, ""),
         },
         ParamDecl {
             key: "condition_limit",
@@ -556,9 +562,18 @@ mod tests {
     }
 
     #[test]
-    fn mimo_twr_the_declared_defaults_are_the_law_maths_defaults() {
+    fn mimo_twr_the_declared_defaults_are_the_owners_for_matrix_and_the_law_maths_otherwise() {
+        // `matrix` declares the owner's gain and floor (2026-11-29), the
+        // law math's defaults otherwise.
         match config("matrix", &defaults(&MATRIX)).unwrap() {
-            Config::Matrix(p) => assert_eq!(p, MatrixParams::default()),
+            Config::Matrix(p) => assert_eq!(
+                p,
+                MatrixParams {
+                    gain: 0.25,
+                    regularization: Regularization::Tikhonov { floor: 0.01 },
+                    ..MatrixParams::default()
+                }
+            ),
             c => panic!("{c:?}"),
         }
         match config("gradient", &defaults(&GRADIENT)).unwrap() {

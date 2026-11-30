@@ -178,7 +178,14 @@ fn mimo_twr_both_forms_of_each_law_give_the_law_maths_parity_vectors() {
             let want = &c["outputs"][id];
             // The vectors pair drive j with control j x controls / drives:
             // `spread`, the default.
-            let params: Vec<Param> = Vec::new();
+            // The vectors are the law math's at its own defaults; `matrix`'s
+            // declared defaults (gain 0.25, Tikhonov 0.01) differ, so its
+            // gain and floor are stated.
+            let params: Vec<Param> = if id == "matrix" {
+                vec![number("gain", 0.5), number("floor", 0.05)]
+            } else {
+                Vec::new()
+            };
             let native = builtin_factory(id, &params).unwrap();
             let file = WasmTwrMimoLawFactory::new(load(id), params, Duration::from_secs(30));
             if let Some(refused) = want["refused"].as_str() {

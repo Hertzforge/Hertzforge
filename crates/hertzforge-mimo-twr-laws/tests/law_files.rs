@@ -406,7 +406,7 @@ fn mimo_twr_built_in_ids_resolve_only_in_this_world() {
     assert_eq!(f.kind(), LawKind::LawFile);
     let d = f.describe();
     assert_eq!(d.sha256.as_deref(), Some(d.id.as_str()));
-    assert_eq!(d.params["gain"], 0.5);
+    assert_eq!(d.params["gain"], 0.25);
     assert_eq!(
         hertzforge_mimo_twr_laws::resolve_builtin("matrix")
             .unwrap()

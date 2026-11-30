@@ -1442,7 +1442,7 @@ All three share these parameters:
 
 | Key | What it does |
 |---|---|
-| `gain` | The share of each play's correction applied to the next drive, 0.05 to 1 (default 0.5). Lower is slower and more forgiving of an identification error |
+| `gain` | The share of each play's correction applied to the next drive, 0.05 to 1 (default 0.25 for `matrix`, 0.5 for the others). Lower is slower and more forgiving of an identification error |
 | `start_scale_db` | The first drive's back-off from the model's inverse of the reference, -12 to 0 dB (default 0) |
 | `max_db_per_play` | The most a line's drive may grow in one play, across the drives together, 1 to 9 dB (default 6) |
 | `max_peak_db_per_play` | The most each drive's peak may grow in one play, 1 to 12 dB (default 6) |
@@ -1461,7 +1461,7 @@ the law to start with on a structure that was identified well. Its own parameter
 | Key | What it does |
 |---|---|
 | `regularization` | `tikhonov` (default) shrinks every direction of a line by s / (s^2 + mu^2); `truncate` drops the directions weaker than the largest over the condition limit |
-| `floor` | With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3 (default 0.05) |
+| `floor` | With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3 (default 0.01) |
 | `condition_limit` | With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10 000 (default 1000) |
 
 Its limit: it assumes the structure responds at test level as it did during the low-level
