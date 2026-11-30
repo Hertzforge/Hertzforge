@@ -242,8 +242,10 @@ pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 /// failing on `ran`. Version 5 (2026-11-30): version 4's cases, raised over
 /// both 3 and 4 because each was built on its own line of work and a record
 /// of either could exist. Version 6 (2026-11-30): the band-limited one-frame
-/// delay case identifies on a grid of half the default spacing.
-pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 6";
+/// delay case identifies on a grid of half the default spacing. Version 7
+/// (2026-11-30): every case's envelope aborts on the first sample out (the
+/// module's default back to 1, ruling A-20), where it allowed 8 in a row.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 7";
 
 /// The check version a world's records are held to, or `None` for a world
 /// whose records are not held to their version yet.

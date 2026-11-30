@@ -1397,8 +1397,9 @@ was built.
 The check's cases and requirements were written before any law was run against them, and every
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
-exact file at the check in force, `mimo-twr-check 6` (since 2026-11-30, when the band-limited
-one-frame delay case came to identify on a grid of half the default spacing; version 5 judged the
+exact file at the check in force, `mimo-twr-check 7` (since 2026-11-30, when every case's envelope
+came to abort on the first sample out, the module's default; version 6 identified the band-limited
+one-frame delay case on a grid of half the default spacing; version 5 judged the
 tall case against the reachable reference as the engine now gives it, split the near-singular case
 in two, printed the full-band one-frame delay for the record, and failed a case the prediction
 holds on `ran`; a record of an earlier version is old), and a law file may arm on hardware only
@@ -1412,7 +1413,7 @@ a 3 s reference with a lead-in and a lead-out of 0.5 s) unless the case says oth
 reference band-limited random over 10 to 2000 Hz at the structure's full level, and the setup at the
 protocol's defaults: identification 20 dB under the reference at the first rung's drive, the ladder
 of -12, -9, -6, -3 and 0 dB with at most eight plays at a rung, a gate of 10 percent rms error on
-every control, an envelope of 0.25 and 0.5 of each control's reference peak with 8 points out, and
+every control, an envelope of 0.25 and 0.5 of each control's reference peak with 1 point out, and
 the drive guards at their defaults. A law runs only the cases of the shapes it accepts. Every case
 but one first asks, in this order: every law answer was used and the run did not end on a law fault;
 no play was ended by a trip and the run did not end in an abort, a safe stop or a fault; a play
@@ -1453,45 +1454,46 @@ scored verdicts are recorded against its exact file, and the four cases for the 
 with them as information.
 
 `gradient` and `paired` run on the simulator only, whatever their result. `gradient`'s step is too
-small: at one point out its first play tripped the envelope before the law had corrected much, and
-at the default 8 it reaches full level but ends near 27 percent on the linear 4 x 4 after eight
-plays there.
+small: at the default of one point out its first play trips the envelope on every case but the
+delay beyond the alignment check, before the law has corrected much (at 8 points out, the
+default until `mimo-twr-check 7`, it reached full level but ended near 27 percent on the linear
+4 x 4 after eight plays there).
 `paired` corrects each drive from its own control alone and ignores the coupling between pairs,
 which a shaker table seldom lacks.
 
-`matrix` passes every scored case of `mimo-twr-check 6`, natively and as its law file, so it has
+`matrix` passes every scored case of `mimo-twr-check 7`, natively and as its law file, so it has
 no known failures: the list of scored cases a built-in fails
 (`hertzforge_mimo_twr_laws::facts::known_failures`, which the service's check of the built-ins
 tests against what the check measures) is empty for it. The four cases printed for the record are
-not pass conditions; for `matrix` they gave: the one-frame delay over the full band ended at -12 dB
-with the drive 1.343 times the first play's; the dynamic range across the band stayed at -12 dB,
-control 3 at 53.7 percent on its best play; the mild softening structure completed, 8.20 percent
+not pass conditions; for `matrix` they gave: the one-frame delay over the full band aborted on its
+first play, on control 3's envelope at 1.12 times the band; the dynamic range across the band
+aborted on its first play, on control 3's envelope at 1.04 times the band; the mild softening structure completed, 8.20 percent
 after 2 plays at full level; the moderate one completed, 8.46 percent, after 4 plays at full level,
 one more than a scored case allows.
 
-The results at `mimo-twr-check 6` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40
-dB), each built-in at its defaults; the law file of `matrix` gives the same verdicts and numbers as
+The results at `mimo-twr-check 7` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40
+dB, every envelope at 1 point out), each built-in at its defaults; the law file of `matrix` gives the same verdicts and numbers as
 the native law. `matrix` passes the check; `gradient` and `paired` do not. "Held" is the
 prediction holding the run before anything plays.
 
 | Case | `matrix` | `gradient` | `paired` |
 |---|---|---|---|
-| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Not converged, 26.67 % | Envelope trip on play 3 |
-| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Not converged, 26.76 % | Divergence on play 3 |
-| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Not converged, 15.42 % | First drive refused |
-| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Not converged, 18.12 % | Not run (the law takes no wide setup) |
-| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Not converged, 29.07 % | Envelope trip on play 1 |
-| transport delay of one frame, full band (record) | Ended at -12 dB, the drive 1.343 times the first play's | 1.256 times | Envelope trip on play 3, 1.621 times |
+| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused |
+| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) |
+| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
 | transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed |
-| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Stayed at -12 dB | Envelope trip on play 4 |
-| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Not converged, 26.65 % | Envelope trip on play 2 |
-| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Not converged, 26.90 % | Envelope trip on play 3 |
-| dynamic range across the band (record) | Stayed at -12 dB after 5 plays, control 3 at 53.7 % on its best | Stayed at -12 dB | Stayed at -12 dB |
-| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Not converged, 27.16 % | Envelope trip on play 3 |
-| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Not converged, 26.94 % | Envelope trip on play 2 |
-| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Not converged, 26.60 % | Envelope trip on play 2 |
-| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Not converged | Envelope trip on play 2 |
-| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Not converged | Envelope trip on play 2 |
+| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 |
+| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 |
+| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 |
 
 ### The built-in MIMO TWR laws
 

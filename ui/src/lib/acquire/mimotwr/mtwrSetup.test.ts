@@ -116,9 +116,9 @@ describe('the MIMO TWR setup', () => {
 		expect(localErrors(d, set)['tolerances.envelope_alarm_frac']).toEqual(['The alarm band is at most the abort band.']);
 	});
 
-	it("starts from the protocol's defaults: 8 points out of the envelope and a first drive bound of 2", () => {
+	it("starts from the protocol's defaults: 1 point out of the envelope and a first drive bound of 2", () => {
 		const d = defaultMtwrSetup();
-		expect(d.tolerances.envelope_points_out).toBe(8);
+		expect(d.tolerances.envelope_points_out).toBe(1);
 		expect(d.limits.first_drive_ratio).toBe(2);
 	});
 

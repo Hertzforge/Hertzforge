@@ -325,20 +325,21 @@ fn worst(e: &MimoTwrEngine) -> Vec<f64> {
 }
 
 /// The reviewer's case: a law that raises the drive 2 dB every play, under
-/// the default rung rule, with the default envelope, with its band set wide,
-/// and with the default band at one point out.
+/// the default rung rule, with the default bands at 8 points out, with the
+/// band set wide at 8 points out, and with the default envelope (1 point
+/// out, ruling A-20).
 /// Divergence is judged inside a rung only, so the jump from -12 dB (8.4 %)
 /// to the first play at -9 dB (24.4 %) does not end the run by itself; the
 /// next play at -9 dB does, and the run never steps up from -9 dB, the
-/// highest rung any case reaches. With the default envelope (8 points out)
+/// highest rung any case reaches. At 8 points out, with the default bands
 /// or the band widened, the play is judged and the run ends as diverged over
 /// 1.5 times the rung's best: 55.5 % against 36.7 %. The largest error
-/// played is that play's. At one point out the envelope aborts that play
-/// (the play is cut short before it is judged).
+/// played is that play's. At the default of one point out the envelope
+/// aborts that play (the play is cut short before it is judged).
 #[test]
 fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts() {
     let s = TwrStructure::Linear4x4;
-    for (wide, points_out) in [(false, None), (true, None), (false, Some(1))] {
+    for (wide, points_out) in [(false, Some(8)), (true, Some(8)), (false, None)] {
         let r = reference(s, SECTION, 11);
         let mut cfg = config(s, &r, "matrix");
         if wide {
@@ -371,7 +372,7 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         assert!(rungs.iter().all(|r| *r <= -9.0), "{rungs:?}");
         assert!(e.record().rung_drives.iter().all(|d| d.rung_db < -9.0));
         assert_eq!(rungs.len(), 3, "{rungs:?}");
-        if points_out.is_none() {
+        if points_out == Some(8) {
             assert_eq!(end.outcome, Outcome::SafeStop);
             assert_eq!(t.kind, TripKind::Divergence);
             assert_eq!(t.value, *w.last().unwrap());

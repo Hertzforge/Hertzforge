@@ -138,7 +138,7 @@ pub const DELAY_BEYOND_ALIGNMENT_S: f64 = 0.5e-3;
 pub const ALIGNMENT_END_PLAYS: u32 = 1;
 
 /// The envelope every case is watched with: the module's default bands
-/// (0.25 and 0.5 of each control's reference peak) and points out (8).
+/// (0.25 and 0.5 of each control's reference peak) and points out (1).
 pub const CHECK_ENVELOPE: Envelope = Envelope {
     alarm_frac: 0.25,
     abort_frac: 0.5,
@@ -1339,7 +1339,7 @@ mod tests {
         for c in MimoTwrCheckCase::ALL {
             assert_eq!(MimoTwrCheckCase::from_name(c.name()), Some(c));
         }
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 6");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 7");
     }
 
     #[test]
@@ -1530,7 +1530,7 @@ mod tests {
         assert_eq!(lag.failed.as_deref(), Some("ran"));
         assert!(!check_passed(&verdicts));
         let rec = check_record(&"a".repeat(64), "2026-11-29T00:00:00Z", &verdicts);
-        assert_eq!(rec.tool_version, "mimo-twr-check 6");
+        assert_eq!(rec.tool_version, "mimo-twr-check 7");
         assert_eq!(rec.cases.len(), 12);
         assert_eq!(rec.informational.len(), 4);
         assert!(!rec.passed);
@@ -1611,11 +1611,11 @@ mod tests {
 
     /// Every case but the delay beyond the alignment check is watched with
     /// the module's default envelope: 0.25 and 0.5 of each control's
-    /// reference peak and 8 points out.
+    /// reference peak and 1 point out.
     #[test]
     fn mimo_twr_the_check_s_envelope_is_the_module_s_default() {
         let d = hertzforge_mimo_twr::Tolerances::default();
-        assert_eq!(CHECK_ENVELOPE.points_out, 8);
+        assert_eq!(CHECK_ENVELOPE.points_out, 1);
         assert_eq!(
             (
                 CHECK_ENVELOPE.alarm_frac,
@@ -1736,7 +1736,7 @@ mod tests {
     /// about 5a moves.
     #[test]
     fn mimo_twr_the_band_limited_delay_identifies_on_half_the_default_spacing() {
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 6");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 7");
         let a = MimoTwrCheckCase::TransportDelayOneFrame.spec();
         assert_eq!(a.grid_multiple, 2);
         assert_eq!(a.band_hz, Some(DELAY_ONE_FRAME_BAND_HZ));
@@ -1763,7 +1763,7 @@ mod tests {
     /// ended and the drive against the first play's.
     #[test]
     fn mimo_twr_the_full_band_delay_is_printed_for_the_record_and_decides_nothing() {
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 6");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 7");
         let b = MimoTwrCheckCase::TransportDelayOneFrameFullBand;
         assert!(!b.scored());
         assert!(!b.spec().scored);

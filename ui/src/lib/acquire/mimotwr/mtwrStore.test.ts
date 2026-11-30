@@ -224,7 +224,7 @@ describe('the MIMO TWR store', () => {
 		for (const r of mt.plays) expect(r.full_level_drive_rms).toBeGreaterThan(0);
 	});
 
-	it('takes a configuration that leaves the tolerances and guards out, at 8 points out and a first drive bound of 2', async () => {
+	it('takes a configuration that leaves the tolerances and guards out, at 1 point out and a first drive bound of 2', async () => {
 		const { client, mt } = await screen();
 		await withReference(mt);
 		const config = JSON.parse(JSON.stringify(mt.wire));
@@ -233,7 +233,7 @@ describe('the MIMO TWR store', () => {
 		const res = await client.request('mimo_twr.configure', { config });
 		expect(res).toBeTruthy();
 		const back = (await client.request('mimo_twr.config', {})) as { config: { tolerances: { envelope_points_out: number }; limits: { first_drive_ratio: number } } };
-		expect(back.config.tolerances.envelope_points_out).toBe(8);
+		expect(back.config.tolerances.envelope_points_out).toBe(1);
 		expect(back.config.limits.first_drive_ratio).toBe(2);
 	});
 

@@ -52,8 +52,9 @@ pub struct KnownFailure {
 }
 
 /// The scored check cases a built-in law fails at its defaults, as the check
-/// in force ran them on the simulator. At `mimo-twr-check 6` (2026-11-30)
-/// `matrix`, with its growth limits at 120, 120 and 40 dB, passed every
+/// in force ran them on the simulator. At `mimo-twr-check 7` (2026-11-30,
+/// every envelope at 1 point out) `matrix`, with its growth limits at 120,
+/// 120 and 40 dB, passed every
 /// scored case natively and as its law file, so it states none; the list
 /// is kept so a case it comes to fail is stated here. `matrix` arms on
 /// hardware as a built-in; `gradient` and `paired` run on the simulator

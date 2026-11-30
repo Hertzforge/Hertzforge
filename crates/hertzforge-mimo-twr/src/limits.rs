@@ -129,9 +129,11 @@ pub const MAX_RISE_DB: f64 = 120.0;
 pub const MAX_FIRST_DRIVE_RATIO: f64 = 10.0;
 
 /// Samples in a row outside the envelope's abort band that abort, by
-/// default: single-output TWR's debounce of 8 samples (about 1 ms at
-/// 8192 Hz), so one sample over the band on noise does not end a play.
-pub const DEFAULT_ENVELOPE_POINTS_OUT: u32 = 8;
+/// default: 1, the first sample over the band (ruling A-20, which withdrew
+/// A-10's 8). With 8 in a row, a tone between 512 and 1,500 Hz at
+/// 8192 Hz reaching 2.6 to 4.2 times the abort band never tripped in a
+/// 1 s play: the count, reset by any sample back inside, could not see it.
+pub const DEFAULT_ENVELOPE_POINTS_OUT: u32 = 1;
 
 /// The most samples in a row a setup may allow outside the envelope's abort
 /// band before it aborts. With the abort band capped, a large count was a
