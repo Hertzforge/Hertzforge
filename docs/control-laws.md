@@ -1492,7 +1492,8 @@ the law to start with on a structure that was identified well. Its own parameter
 | Key | What it does |
 |---|---|
 | `regularization` | `tikhonov` (default) shrinks every direction of a line by s / (s^2 + mu^2); `truncate` drops the directions weaker than the largest over the condition limit |
-| `floor` | With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3 (default 0.01) |
+| `floor` | With `tikhonov`, mu as a fraction of the largest singular value `floor_relative_to` names, 0.01 to 0.3 (default 0.01) |
+| `floor_relative_to` | With `tikhonov`, what the floor is a fraction of: `band` (default), the band's largest singular value, one mu on every line; or `line`, each line's own largest, so a weak line is regularized relative to itself |
 | `condition_limit` | With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10 000 (default 1000) |
 
 Its limit: it assumes the structure responds at test level as it did during the low-level

@@ -18,6 +18,9 @@
 //! - **Tikhonov:** `f = s / (s^2 + mu^2)`, `mu = floor x s_max(band)`, the
 //!   largest weighted singular value over the band on the model grid, as
 //!   single-output TWR sets its own (so `mu` is the same on every line).
+//! - **Tikhonov per line:** the same filter with `mu = floor x` the line's
+//!   own largest weighted singular value, so a weak line is regularized
+//!   relative to itself.
 //!
 //! Every choice first drops singular values at or below the numerical-rank
 //! floor `max(rows, cols) x eps x s_max`. The inverse is unchanged by the
@@ -44,6 +47,12 @@ pub enum Regularization {
         /// The floor as a fraction of the band's largest singular value.
         floor: f64,
     },
+    /// `f = s / (s^2 + mu^2)`, `mu = floor x s_max(line)`, each line's own
+    /// largest singular value (floor 0.01 to 0.3).
+    TikhonovLine {
+        /// The floor as a fraction of the line's largest singular value.
+        floor: f64,
+    },
 }
 
 impl Regularization {
@@ -53,7 +62,9 @@ impl Regularization {
             Regularization::Truncate { condition_limit } => {
                 in_range("condition_limit", condition_limit, 10.0, 10_000.0)
             }
-            Regularization::Tikhonov { floor } => in_range("floor", floor, 0.01, 0.3),
+            Regularization::Tikhonov { floor } | Regularization::TikhonovLine { floor } => {
+                in_range("floor", floor, 0.01, 0.3)
+            }
         }
     }
 }
@@ -106,7 +117,7 @@ pub fn singular_values(h: &[C64], n: usize, m: usize, sqrt_w: &[f64]) -> Result<
 
 /// The regularized inverse of one line (`n x m`, row-major) with the square
 /// roots of the control weights. `mu` is Tikhonov's absolute `mu` (ignored
-/// by truncation).
+/// by truncation and by Tikhonov per line, which takes its own).
 pub fn line_inverse(
     h: &[C64],
     n: usize,
@@ -136,6 +147,10 @@ pub fn line_inverse(
                 }
             }
             Regularization::Tikhonov { .. } => s / (s * s + mu * mu),
+            Regularization::TikhonovLine { floor } => {
+                let mu = floor * smax;
+                s / (s * s + mu * mu)
+            }
         };
     }
     let u = d.u.line(0); // n x k
@@ -156,7 +171,8 @@ pub fn line_inverse(
 }
 
 /// Tikhonov's `mu` for a model and weights: `floor x` the largest weighted
-/// singular value over the grid lines inside the band. Zero for truncation.
+/// singular value over the grid lines inside the band. Zero for truncation
+/// and for Tikhonov per line, whose `mu` is each line's own.
 pub fn tikhonov_mu(
     grid: &ModelGrid,
     band_hz: (f64, f64),
@@ -203,5 +219,46 @@ pub fn mat_h_vec(a: &[C64], rows: usize, cols: usize, x: &[C64], y: &mut [C64]) 
         for (j, yj) in y.iter_mut().enumerate().take(cols) {
             *yj += a[i * cols + j].conj() * x[i];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tikhonov per line takes `mu` from the line's own largest singular
+    /// value, whatever band `mu` is passed; the band's Tikhonov takes the
+    /// one passed.
+    #[test]
+    fn mimo_twr_tikhonov_per_line_takes_mu_from_the_line_itself() {
+        let c = |v: f64| C64::new(v, 0.0);
+        // A diagonal line, singular values 10 and 1.
+        let h = vec![c(10.0), c(0.0), c(0.0), c(1.0)];
+        let ones = [1.0, 1.0];
+        let line = line_inverse(
+            &h,
+            2,
+            2,
+            &ones,
+            Regularization::TikhonovLine { floor: 0.1 },
+            5.0,
+        )
+        .unwrap();
+        // mu = 0.1 x 10 = 1: f = 10 / 101 and 1 / 2.
+        assert!((line.z[0].re - 10.0 / 101.0).abs() < 1e-12, "{:?}", line.z);
+        assert!((line.z[3].re - 0.5).abs() < 1e-12, "{:?}", line.z);
+        let band = line_inverse(
+            &h,
+            2,
+            2,
+            &ones,
+            Regularization::Tikhonov { floor: 0.1 },
+            5.0,
+        )
+        .unwrap();
+        // mu = 5 as passed: f = 10 / 125 and 1 / 26.
+        assert!((band.z[0].re - 10.0 / 125.0).abs() < 1e-12, "{:?}", band.z);
+        assert!((band.z[3].re - 1.0 / 26.0).abs() < 1e-12, "{:?}", band.z);
+        assert!(Regularization::TikhonovLine { floor: 0.5 }.check().is_err());
     }
 }

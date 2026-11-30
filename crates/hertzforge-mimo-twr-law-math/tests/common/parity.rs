@@ -7,6 +7,7 @@
 
 use super::{reference, Rng, Structure};
 use hertzforge_mimo_twr_law_math::gradient::{GradientLaw, GradientParams};
+use hertzforge_mimo_twr_law_math::inverse::Regularization;
 use hertzforge_mimo_twr_law_math::matrix::{MatrixLaw, MatrixParams};
 use hertzforge_mimo_twr_law_math::paired::{PairedLaw, PairedParams};
 use hertzforge_mimo_twr_law_math::predict::predict;
@@ -151,6 +152,17 @@ fn law_json(case: &Case, law: Result<Box<dyn RecordLaw>, Refusal>) -> Value {
 pub fn outputs(case: &Case) -> Value {
     let matrix = MatrixLaw::new(&case.model, &case.ctx, MatrixParams::default())
         .map(|l| Box::new(l) as Box<dyn RecordLaw>);
+    // `matrix` with its Tikhonov floor relative to each line's own largest
+    // singular value.
+    let matrix_line = MatrixLaw::new(
+        &case.model,
+        &case.ctx,
+        MatrixParams {
+            regularization: Regularization::TikhonovLine { floor: 0.05 },
+            ..MatrixParams::default()
+        },
+    )
+    .map(|l| Box::new(l) as Box<dyn RecordLaw>);
     let gradient = GradientLaw::new(&case.model, &case.ctx, GradientParams::default())
         .map(|l| Box::new(l) as Box<dyn RecordLaw>);
     let paired = PairedLaw::new(
@@ -168,6 +180,7 @@ pub fn outputs(case: &Case) -> Value {
     .unwrap();
     json!({
         "matrix": law_json(case, matrix),
+        "matrix_line": law_json(case, matrix_line),
         "gradient": law_json(case, gradient),
         "paired": law_json(case, paired),
         "prediction": {
@@ -201,6 +214,10 @@ pub fn case_json(case: &Case) -> Value {
             "matrix": {"gain": 0.5, "regularization": "tikhonov", "floor": 0.05,
                        "start_scale_db": 0.0, "max_db_per_play": 6.0,
                        "max_peak_db_per_play": 6.0, "floor_db": 40.0},
+            "matrix_line": {"gain": 0.5, "regularization": "tikhonov", "floor": 0.05,
+                            "floor_relative_to": "line", "start_scale_db": 0.0,
+                            "max_db_per_play": 6.0, "max_peak_db_per_play": 6.0,
+                            "floor_db": 40.0},
             "gradient": {"gain": 0.5, "start_scale_db": 0.0, "max_db_per_play": 6.0,
                          "max_peak_db_per_play": 6.0, "floor_db": 40.0},
             "paired": {"gain": 0.5, "floor": 0.05, "start_scale_db": 0.0,

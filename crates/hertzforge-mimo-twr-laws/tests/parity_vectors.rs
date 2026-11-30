@@ -174,17 +174,25 @@ fn mimo_twr_both_forms_of_each_law_give_the_law_maths_parity_vectors() {
     let mut checked = 0;
     for c in cases {
         let name = c["name"].as_str().unwrap();
-        for id in ["matrix", "gradient", "paired"] {
-            let want = &c["outputs"][id];
+        for key in ["matrix", "matrix_line", "gradient", "paired"] {
+            let want = &c["outputs"][key];
             // The vectors pair drive j with control j x controls / drives:
             // `spread`, the default.
             // The vectors are the law math's at its own defaults; `matrix`'s
             // declared defaults (gain 0.25, Tikhonov 0.01) differ, so its
-            // gain and floor are stated.
-            let params: Vec<Param> = if id == "matrix" {
-                vec![number("gain", 0.5), number("floor", 0.05)]
-            } else {
-                Vec::new()
+            // gain and floor are stated. `matrix_line` is `matrix` with the
+            // floor relative to each line's own largest singular value.
+            let (id, params): (&str, Vec<Param>) = match key {
+                "matrix" => ("matrix", vec![number("gain", 0.5), number("floor", 0.05)]),
+                "matrix_line" => (
+                    "matrix",
+                    vec![
+                        number("gain", 0.5),
+                        number("floor", 0.05),
+                        choice("floor_relative_to", "line"),
+                    ],
+                ),
+                _ => (key, Vec::new()),
             };
             let native = builtin_factory(id, &params).unwrap();
             let file = WasmTwrMimoLawFactory::new(load(id), params, Duration::from_secs(30));
@@ -194,13 +202,13 @@ fn mimo_twr_both_forms_of_each_law_give_the_law_maths_parity_vectors() {
                 assert!(native.build(&s).is_err() && file.build(&s).is_err());
                 continue;
             }
-            let a = against(&native, c, want, &format!("{name} {id} native"));
-            let b = against(&file, c, want, &format!("{name} {id} law file"));
-            println!("{name} {id}: native {a:e}, law file {b:e} of the largest sample");
+            let a = against(&native, c, want, &format!("{name} {key} native"));
+            let b = against(&file, c, want, &format!("{name} {key} law file"));
+            println!("{name} {key}: native {a:e}, law file {b:e} of the largest sample");
             worst = worst.max(a).max(b);
             checked += 1;
         }
     }
     println!("{checked} law and case pairs, both forms: worst {worst:e} of the largest sample");
-    assert_eq!(checked, 11);
+    assert_eq!(checked, 15);
 }

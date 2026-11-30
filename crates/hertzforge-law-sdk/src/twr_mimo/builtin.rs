@@ -219,6 +219,17 @@ pub const MATRIX: LawDecl = LawDecl {
             knob: number(0.01, 0.3, 0.01, 0.01, ""),
         },
         ParamDecl {
+            key: "floor_relative_to",
+            label: "Floor relative to",
+            help: "With `tikhonov`, what the floor is a fraction of: `band`, the band's largest \
+                   singular value, one mu on every line; or `line`, each line's own largest, so \
+                   a weak line is regularized relative to itself.",
+            knob: Knob::Choice {
+                options: &["band", "line"],
+                default: "band",
+            },
+        },
+        ParamDecl {
             key: "condition_limit",
             label: "Condition limit",
             help: "With `truncate`, the largest ratio of the largest singular value to one kept, \
@@ -406,8 +417,13 @@ pub fn config(id: &str, p: &Params) -> Result<Config, String> {
                 "truncate" => Regularization::Truncate {
                     condition_limit: p.number("condition_limit")?,
                 },
-                _ => Regularization::Tikhonov {
-                    floor: p.number("floor")?,
+                _ => match p.choice("floor_relative_to")? {
+                    "line" => Regularization::TikhonovLine {
+                        floor: p.number("floor")?,
+                    },
+                    _ => Regularization::Tikhonov {
+                        floor: p.number("floor")?,
+                    },
                 },
             },
             start_scale_db: p.number(START_SCALE_KEY)?,
@@ -584,6 +600,30 @@ mod tests {
             Config::Paired(p) => {
                 assert_eq!(p.params(3, 3), PairedParams::with_pairing(vec![0, 1, 2]))
             }
+            c => panic!("{c:?}"),
+        }
+    }
+
+    #[test]
+    fn mimo_twr_matrix_s_floor_is_relative_to_the_band_or_to_each_line() {
+        use crate::ParamValue;
+        match config("matrix", &defaults(&MATRIX)).unwrap() {
+            Config::Matrix(p) => {
+                assert_eq!(p.regularization, Regularization::Tikhonov { floor: 0.01 })
+            }
+            c => panic!("{c:?}"),
+        }
+        let mut p = defaults(&MATRIX);
+        for x in p.0.iter_mut() {
+            if x.key == "floor_relative_to" {
+                x.value = ParamValue::Choice("line".into());
+            }
+        }
+        match config("matrix", &p).unwrap() {
+            Config::Matrix(p) => assert_eq!(
+                p.regularization,
+                Regularization::TikhonovLine { floor: 0.01 }
+            ),
             c => panic!("{c:?}"),
         }
     }
