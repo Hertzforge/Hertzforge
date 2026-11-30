@@ -149,7 +149,7 @@
         "gate_pct": 25.0,
         "envelope_alarm_frac": 0.25,
         "envelope_abort_frac": 0.5,
-        "envelope_points_out": 1
+        "envelope_points_out": 8
       },
       "limits": {
         "max_peak_rise_db": 10.0,
@@ -253,49 +253,53 @@
       "controls": [
         {
           "channel": "1",
-          "unreachable_pct": 0.05405672699750336,
+          "unreachable_pct": 0.05405672699750293,
           "not_judged_pct": 0.036535223548781144,
+          "unreachable_total_pct": 0.06524532392012129,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008978165478479213,
           "displacement_pkpk": 9.679314662993232e-6,
-          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.1 % is unreachable on the trusted lines, 0.1 % in all",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "2",
-          "unreachable_pct": 0.014376650575058408,
+          "unreachable_pct": 0.014376650575058773,
           "not_judged_pct": 0.029495206464227926,
+          "unreachable_total_pct": 0.03281242578847389,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008985950394052136,
           "displacement_pkpk": 9.148559167483928e-6,
-          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.0 % is unreachable on the trusted lines, 0.0 % in all",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "3",
-          "unreachable_pct": 0.03457437181006881,
+          "unreachable_pct": 0.034574371810068755,
           "not_judged_pct": 0.03250582903680755,
+          "unreachable_total_pct": 0.047455411782328726,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008994400975458026,
           "displacement_pkpk": 9.327819214608251e-6,
-          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.0 % is unreachable on the trusted lines, 0.0 % in all",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "4",
-          "unreachable_pct": 0.06516837208440127,
+          "unreachable_pct": 0.06516837208440167,
           "not_judged_pct": 0.03981125633732502,
+          "unreachable_total_pct": 0.07636656893750636,
           "gate_pct": 25.0,
           "held": false,
           "peak_velocity": 0.008983970296449824,
           "displacement_pkpk": 9.847080979104696e-6,
-          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and is not judged for reach",
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.1 % is unreachable on the trusted lines, 0.1 % in all",
           "kinematics_over": false,
           "choice": null
         }
@@ -523,7 +527,8 @@
           "peak_rise_db": null,
           "line_rise_db": null
         },
-        "lag_frames": 2
+        "lag_frames": 2,
+        "full_level_drive_rms": 0.08324309076844395
       },
       {
         "play_index": 2,
@@ -637,7 +642,8 @@
           "peak_rise_db": 0.1724171074113168,
           "line_rise_db": 0.7671849126462074
         },
-        "lag_frames": 2
+        "lag_frames": 2,
+        "full_level_drive_rms": 0.08537869694418158
       },
       {
         "play_index": 3,
@@ -751,7 +757,8 @@
           "peak_rise_db": 0.7766176385440776,
           "line_rise_db": 0.6456865608942164
         },
-        "lag_frames": 2
+        "lag_frames": 2,
+        "full_level_drive_rms": 0.0875215249311447
       }
     ],
     "rung_drives": [
@@ -779,6 +786,7 @@
           "gain": 0.25,
           "regularization": "tikhonov",
           "floor": 0.01,
+          "floor_relative_to": "band",
           "condition_limit": 1000.0,
           "start_scale_db": 0.0,
           "max_db_per_play": 6.0,
@@ -808,14 +816,14 @@
   },
   "streams": {
     "inputs": {
-      "frames": 448,
+      "frames": 336,
       "drops": 0,
       "gaps": 0,
       "fault": null,
       "cut_from_frames": 173824
     },
     "drives": {
-      "frames": 448,
+      "frames": 336,
       "drops": 0,
       "gaps": 0,
       "fault": null,

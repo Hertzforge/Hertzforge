@@ -168,8 +168,8 @@ def test_the_mimo_twr_run_record_holds_the_setup_the_log_and_the_outcome(convert
     calls = _lines('results', 'law_calls.jsonl')
     assert [c['call']['call'] for c in calls] == ['seed', 'iterate', 'iterate']
     drives = record.arrays['drives']['values']
-    assert drives.shape == (1, 4, 64) and np.max(np.abs(drives)) > 0
-    assert record.arrays['last_drive']['values'].shape == (4, 64)
+    assert drives.shape == (1, 4, 48) and np.max(np.abs(drives)) > 0
+    assert record.arrays['last_drive']['values'].shape == (4, 48)
     assert record.arrays['prediction']['unreachable_pct'].shape == (4,)
     assert record.arrays['identification']['condition'].shape[0] == values_lines(record)
     end = _json('end.json')

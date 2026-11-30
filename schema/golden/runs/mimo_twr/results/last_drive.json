@@ -22,7 +22,7 @@
       "dtype": "f8",
       "shape": [
         4,
-        64
+        48
       ],
       "unit": "V",
       "offset": 0

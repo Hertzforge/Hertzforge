@@ -39,6 +39,17 @@
       "default": 0.01
     },
     {
+      "key": "floor_relative_to",
+      "label": "Floor relative to",
+      "help": "With `tikhonov`, what the floor is a fraction of: `band`, the band's largest singular value, one mu on every line; or `line`, each line's own largest, so a weak line is regularized relative to itself.",
+      "kind": "choice",
+      "options": [
+        "band",
+        "line"
+      ],
+      "default": "band"
+    },
+    {
       "key": "condition_limit",
       "label": "Condition limit",
       "help": "With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10000.",

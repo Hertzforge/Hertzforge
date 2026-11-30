@@ -33,8 +33,10 @@ use support::{options, serve, Client};
 /// engine's whole record in `end.json`.
 const MOST_BYTES: usize = 100 * 1024;
 
-/// The frames each shot keeps in the golden folder.
-const CUT_FRAMES: u64 = 64;
+/// The frames each shot keeps in the golden folder: 48, not 64, so the
+/// folder stays under [`MOST_BYTES`] with the trip's worst excursion, the
+/// prediction's three numbers and each play's full-level drive in it.
+const CUT_FRAMES: u64 = 48;
 
 /// The wall time every normalized folder starts at.
 const START_UNIX: f64 = 1_794_240_000.25;
