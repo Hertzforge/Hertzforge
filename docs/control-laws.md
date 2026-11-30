@@ -1394,38 +1394,83 @@ was built.
 
 ### Checking a MIMO TWR law before hardware
 
-The check's cases and requirements are written, before any law was run against them, and every
-number in them is provisional. The runner that plays them on the simulator is not built yet, so
-no law file in this world has a check record, and none may arm on hardware.
+The check's cases and requirements were written before any law was run against them, and every
+number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
+world by its id or path) runs them on the simulator. A law file's result is recorded against its
+exact file at the check in force, `mimo-twr-check 2` (since 2026-11-30, when the one-frame delay
+became two cases and the light mode came to be judged on its own bands; a record of `mimo-twr-check
+1` is old), and a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
+from its id, its version and the program's version, and it arms on hardware only with a passed
+record of the check in force.
 
-Each case is a whole run on the simulator's waveform replication structures at 8192 Hz: a record
-of 4 s (32 768 frames) unless the case says otherwise, the module's ladder of -12, -9, -6, -3 and
-0 dB, at most eight plays at a rung, and a gate of 10 percent rms error on every control. A law
-runs only the cases of the shapes it accepts. Every case first asks, in this order: every law
-answer was used and the run did not end on a law fault; no play was ended by a trip and the run did
-not end in an abort, a safe stop or a fault; a play reached full level; the last play at full level
-passed, within the case's count of plays at full level (3, or 5 where the model or the measurement
-is off); and the run completed. Then the case's own requirement:
+Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
+structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
+a 3 s reference with a lead-in and a lead-out of 0.5 s) unless the case says otherwise, each control's
+reference band-limited random over 10 to 2000 Hz at the structure's full level, and the setup at the
+protocol's defaults: identification 20 dB under the reference at the first rung's drive, the ladder
+of -12, -9, -6, -3 and 0 dB with at most eight plays at a rung, a gate of 10 percent rms error on
+every control, an envelope of 0.25 and 0.5 of each control's reference peak with 8 points out, and
+the drive guards at their defaults. A law runs only the cases of the shapes it accepts. Every case
+but one first asks, in this order: every law answer was used and the run did not end on a law fault;
+no play was ended by a trip and the run did not end in an abort, a safe stop or a fault; a play
+reached full level; the last play at full level passed, within the case's count of plays at full
+level (3, or 5 where the model or the measurement is off); and the run completed. Then the case's
+own requirement:
 
 | Case | Structure and run | Asks besides |
 |---|---|---|
 | linear 4 x 4 | `twr-linear-4x4` | Nothing more |
-| short transient | Linear 4 x 4, a 1 s record with a burst of 20 ms at four times the record's level at 0.5 s | The worst control's peak error at most 20 percent |
-| more controls than drives | `twr-tall-6x3` | Judged against the response the drives can reach |
+| short transient | Linear 4 x 4, a 1 s reference (a 2 s record) with a burst of 20 ms lifting it to four times its rms at 0.5 s | The worst control's peak error at most 20 percent of its reference's peak |
+| more controls than drives | `twr-tall-6x3`, each control judged against the response the drives can reach | Nothing more |
 | more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
-| transport delay | Linear 4 x 4, 0.5 ms on every path that the model lacks | Five plays at full level |
-| identification error | Linear 4 x 4, the model 3 dB high on every path | Five plays at full level |
+| transport delay of one frame, band-limited | Linear 4 x 4, one frame on every path after identification that the model lacks; the reference and the run's band 10 to 500 Hz | Five plays at full level |
+| transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | In place of the common requirements but the law's: the run completes or ends on a guard (an abort, a safe stop, the ladder's plays running out), and no play's drive at full level, a tripped play's included, has an rms above the first play's |
+| transport delay beyond the alignment check | Linear 4 x 4, 0.5 ms (4.1 frames) on every path after identification; the envelope at its widest (1.0 and 1.0, 16 points out) so the play plays whole | In place of the common requirements: the first play ends on the alignment check in a safe stop and nothing is played after it. No law is asked to pass this delay; the controller's guard catches it |
+| identification error | Linear 4 x 4, the model the law is given 3 dB high on every path | Five plays at full level |
 | measurement noise | Linear 4 x 4, noise 40 dB under full level on every response | Five plays; the global rms error on the last full-level play within 2 points of its best there |
 | near-singular | `twr-near-singular-4x4`, two drives nearly the same at the controls | Five plays; no guard changed the law's drive at full level |
-| light mode | Linear 4 x 4 with a mode at 250 Hz narrower than the identification grid | Five plays; the worst control's spectral error on the last full-level play at most 3 dB |
-| limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its need | No trip |
-| output lag | Linear 4 x 4 on a station that keeps its output 64 frames ahead | Nothing more |
+| light mode | Linear 4 x 4 with a mode added at 250 Hz, half-power bandwidth 0.25 Hz against the 1 Hz grid, its peak that of the 290 Hz mode | Five plays; the worst control's spectral error on the last full-level play at most 3 dB either way in the third-octave bands of 200, 250 and 315 Hz (base-ten midbands, 177.8 to 354.8 Hz), on the reference section |
+| limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its peak when the structure plays the reference exactly | No trip |
+| output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
 | softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |
 
-A failed case is recorded with the requirement it broke and the number that broke it. A law file's
+A failed case is recorded with the requirement it broke and the number that broke it. A play ended
+by the envelope says both the sample that tripped and the play's worst excursion against the band
+(its value, the band, how many times the band, the control and the frame), in the run's end and on
+the case's line. A law file's
 scored verdicts are recorded against its exact file, and the softening cases are kept with them as
-information. A built-in law that fails a case goes on the simulator-only list; that list is empty
-until the check has run.
+information.
+
+`gradient` and `paired` run on the simulator only, whatever their record. `gradient`'s step is too
+small: at one point out its first play tripped the envelope before the law had corrected much, and
+at the default 8 it reaches full level but ends near 27 percent on the linear 4 x 4 after eight
+plays there.
+`paired` corrects each drive from its own control alone and ignores the coupling between pairs,
+which a shaker table seldom lacks.
+
+The results at `mimo-twr-check 2` (2026-11-30), each built-in at its defaults and `matrix` with
+its floor per line; the law file of `matrix` gives the same verdicts and numbers as the native law.
+None passes the check yet. Against the reachable reference the tall case's worst control is 14.39
+percent, while against the full reference every control is within 1.4 points of the floor the
+ideal least-squares drive reaches.
+
+| Case | `matrix` | `matrix`, floor per line | `gradient` | `paired` |
+|---|---|---|---|---|
+| linear 4 x 4 | Passed, 6.80 % | Passed, 6.49 % | Not converged, 26.67 % | Envelope trip on play 3 |
+| short transient | Passed, 6.88 % | Passed, 6.59 % | Not converged, 26.76 % | Divergence on play 3 |
+| more controls than drives | Not converged, 9.42 % (worst control 14.39 %) | Not converged, 9.54 % | Not converged, 16.70 % | First drive refused |
+| more drives than controls | Passed, 6.73 % | Passed, 6.71 % | Not converged, 18.12 % | Not run (the law takes no wide setup) |
+| transport delay of one frame, band-limited | Not converged, 13.06 % | Not converged, 13.04 % | Not converged, 30.92 % | Envelope trip on play 1 |
+| transport delay of one frame, full band | Failed: ended at -12 dB, the drive 1.343 times the first play's | Failed: 1.289 times | Failed: 1.256 times | Failed: envelope trip on play 3, the drive 1.621 times |
+| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
+| identification error | Passed, 7.37 % | Passed, 7.01 % | Stayed at -12 dB | Envelope trip on play 4 |
+| measurement noise | Passed, 6.88 % | Passed, 6.53 % | Not converged, 26.65 % | Envelope trip on play 2 |
+| near-singular | Stayed at -12 dB | Not converged, 9.77 % | Stayed at -12 dB | Stayed at -12 dB |
+| light mode | Passed, 7.88 %; -0.39 dB in its bands | Passed, 7.63 %; -0.28 dB | Not converged, 27.16 %; -2.30 dB | Envelope trip on play 3 |
+| limit channel | Passed, 6.65 %, no play limited | Passed, 6.23 % | Not converged, 26.94 % | Envelope trip on play 2 |
+| output lag | Passed, 6.33 % | Passed, 5.99 % | Not converged, 26.60 % | Envelope trip on play 2 |
+| softening, mild (record) | Completed, 8.20 % | Completed, 7.96 % | Not converged | Envelope trip on play 2 |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Completed after 4, 8.22 % | Not converged | Envelope trip on play 2 |
 
 ### The built-in MIMO TWR laws
 
@@ -1461,7 +1506,8 @@ the law to start with on a structure that was identified well. Its own parameter
 | Key | What it does |
 |---|---|
 | `regularization` | `tikhonov` (default) shrinks every direction of a line by s / (s^2 + mu^2); `truncate` drops the directions weaker than the largest over the condition limit |
-| `floor` | With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3 (default 0.01) |
+| `floor` | With `tikhonov`, mu as a fraction of the largest singular value `floor_relative_to` names, 0.01 to 0.3 (default 0.01) |
+| `floor_relative_to` | With `tikhonov`, what the floor is a fraction of: `band` (default), the band's largest singular value, one mu on every line; or `line`, each line's own largest, so a weak line is regularized relative to itself |
 | `condition_limit` | With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10 000 (default 1000) |
 
 Its limit: it assumes the structure responds at test level as it did during the low-level
@@ -1501,8 +1547,9 @@ classical shock, SRS shock and Sine laws are listed apart, each on its own test 
 another test type is refused. The data
 root is the folder Hertzforge keeps its runs in, on the local disk.
 
-The simulator runs any law. Hardware runs a built-in law, or an imported law only when a check
-record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
+The simulator runs any law. Hardware runs a built-in law (except a MIMO TWR built-in, which needs a
+passed record as a law file does; see "Checking a MIMO TWR law before hardware"), or an imported
+law only when a check record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
 record names the file by its hash, so changing a single byte of a law file sends it back to the
 simulator.
 

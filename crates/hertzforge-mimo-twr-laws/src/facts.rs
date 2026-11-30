@@ -15,13 +15,14 @@ use hertzforge_law_host::{
 };
 use hertzforge_law_sdk::twr_mimo::builtin::{self, Knob, LawDecl};
 use hertzforge_mimo_twr::{shape_name, MimoShape};
-use hertzforge_random_laws::{CatalogEntry, CheckStatus, LawCatalog, LawWorld};
+use hertzforge_random_laws::{CatalogEntry, CheckRecord, CheckStatus, LawCatalog, LawWorld};
+use std::path::Path;
 
-/// The built-in laws that run on the simulator only: each fails a scored
-/// case of the check that a hardware station would need, so the arm gate
-/// refuses it on hardware. Empty: no built-in law has been run through the
-/// check yet.
-pub const SIMULATOR_ONLY: [&str; 0] = [];
+/// The built-in laws that run on the simulator only, whatever their check
+/// record: the arm gate refuses them on hardware. `gradient`'s step is too
+/// small (it reaches full level but stays far over the gate), and `paired`
+/// ignores the coupling between pairs.
+pub const SIMULATOR_ONLY: [&str; 2] = ["gradient", "paired"];
 
 /// A built-in declaration as the host's manifest.
 pub fn host_manifest(d: &LawDecl) -> Manifest {
@@ -105,6 +106,40 @@ impl TwrMimoEntry {
     pub fn shape_names(&self) -> Vec<&'static str> {
         self.shapes.iter().map(|s| shape_name(*s)).collect()
     }
+}
+
+/// What a built-in law's check is recorded under, in place of a file's
+/// SHA-256: the SHA-256 of its id, its declaration's version and this
+/// program's version, so a record clears only the built-in it checked.
+/// `None` for an id that is not a built-in law.
+pub fn builtin_check_sha256(id: &str) -> Option<String> {
+    let d = builtin::ALL.iter().find(|d| d.id == id)?;
+    Some(hertzforge_law_host::law_file_sha256(
+        format!(
+            "hertzforge built-in twr_mimo law {} {} {}",
+            d.id,
+            d.version,
+            env!("CARGO_PKG_VERSION")
+        )
+        .as_bytes(),
+    ))
+}
+
+/// A built-in law as the hardware gate judges it: as a law file whose hash
+/// is [`builtin_check_sha256`], with its check record read from `laws_dir`.
+/// `None` for an id that is not a built-in law.
+pub fn builtin_gate_entry(id: &str, laws_dir: &Path) -> Option<CatalogEntry> {
+    let d = builtin::ALL.iter().find(|d| d.id == id)?;
+    let sha = builtin_check_sha256(id)?;
+    let mut e = builtin_entry(d).entry;
+    e.builtin = false;
+    e.check = match CheckRecord::read(laws_dir, &sha) {
+        Ok(Some(r)) => CheckStatus::Checked(r),
+        Ok(None) => CheckStatus::Unchecked,
+        Err(why) => CheckStatus::Unreadable(why),
+    };
+    e.identity.sha256 = sha;
+    Some(e)
 }
 
 /// The catalog entry of a built-in law.

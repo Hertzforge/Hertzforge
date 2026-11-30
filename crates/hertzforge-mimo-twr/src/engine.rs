@@ -7,7 +7,9 @@
 //! ("MIMO TWR") gives their wire names.
 
 use crate::law::LawError;
-use crate::limits::{DEFAULT_GATE_PCT, DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE};
+use crate::limits::{
+    DEFAULT_ENVELOPE_POINTS_OUT, DEFAULT_GATE_PCT, DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE,
+};
 use crate::play::{ControlVerdict, PlayKind, PlayVerdict};
 use crate::setup::{LimitBound, SetupError};
 use serde::{Deserialize, Serialize};
@@ -261,7 +263,7 @@ impl Default for Tolerances {
             gate_pct: DEFAULT_GATE_PCT,
             envelope_alarm_frac: 0.25,
             envelope_abort_frac: 0.5,
-            envelope_points_out: 1,
+            envelope_points_out: DEFAULT_ENVELOPE_POINTS_OUT,
         }
     }
 }
@@ -275,8 +277,11 @@ pub struct DriveLimits {
     pub max_peak_rise_db: f64,
     /// The most a line of the drive may rise from one call to the next, dB.
     pub max_line_rise_db: f64,
-    /// The first drive's predicted response peak, at most this times the
-    /// first rung's reference peak.
+    /// Each control's first drive's predicted response peak about the mean,
+    /// at most this times its reference's peak about the mean, both at full
+    /// level (the ratio is the same at the first rung), the model read as
+    /// the law reads it. The protocol's default is
+    /// [`crate::limits::DEFAULT_FIRST_DRIVE_RATIO`].
     pub first_drive_ratio: f64,
     /// Plays in a row at one rung, each with the worst control's error more
     /// than [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] over the play
@@ -404,15 +409,21 @@ pub struct HoldAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlPrediction {
     pub channel: String,
-    /// The part of the reference the drives cannot reach by the model,
-    /// percent of the reference's rms.
+    /// The part of the reference the drives cannot reach by the model on
+    /// the lines it trusts for this control (and outside the band), percent
+    /// of the reference's rms. The hold and a widened gate are judged on it.
     pub unreachable_pct: f64,
-    /// The part of the reference on lines of the band where the model does
-    /// not trust this control, percent of the reference's rms: nothing is
-    /// claimed about what the drives reach there, and it is not in
-    /// `unreachable_pct`.
+    /// The untrusted share: the part of the reference on lines of the band
+    /// where the model does not trust this control, percent of the
+    /// reference's rms. Nothing is claimed about what the drives reach
+    /// there: the reachable reference is zero on those lines.
     #[serde(default)]
     pub not_judged_pct: f64,
+    /// The total the reachable reference leaves out, percent of the
+    /// reference's rms: `unreachable_pct` and `not_judged_pct` together
+    /// (their squares add).
+    #[serde(default)]
+    pub unreachable_total_pct: f64,
     /// The control's gate, percent.
     pub gate_pct: f64,
     /// The unreachable part is over the gate: the control holds the run.
@@ -518,6 +529,12 @@ pub struct PlayReport {
     pub law_call: Option<LawCallReport>,
     /// The pipeline lag the play was aligned by, frames.
     pub lag_frames: usize,
+    /// The rms over every drive and frame of the drive the play was given,
+    /// at full level (before the rung's scale), V: one play's drive against
+    /// another's whatever their rungs. `None` for a report from before it was
+    /// kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_level_drive_rms: Option<f64>,
 }
 
 /// One law call's diagnostics, for the run record.
@@ -611,6 +628,32 @@ pub struct Trip {
     pub bound: f64,
     /// The record frame it tripped at, when found during a play.
     pub at_frame: Option<usize>,
+    /// On an envelope trip, the play's worst excursion against the abort
+    /// band, over every control from the play's start to the end of the
+    /// block that tripped; `value` and `bound` above are the sample that
+    /// tripped. `None` for any other trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worst: Option<Excursion>,
+}
+
+/// One sample's excursion against its band.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Excursion {
+    /// The control's id in the station's table.
+    pub channel: String,
+    /// The error about the mean and the abort band it was judged against,
+    /// in the control's units.
+    pub value: f64,
+    pub bound: f64,
+    /// The record frame.
+    pub at_frame: usize,
+}
+
+impl Excursion {
+    /// How far over its band, as a ratio of the band.
+    pub fn ratio(&self) -> f64 {
+        self.value / self.bound
+    }
 }
 
 /// How a run ended.

@@ -200,7 +200,10 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
     cfg.tolerances.gate_pct = 1.0;
-    cfg.prediction.judge_reachable = true;
+    // Judged against the reference: the hold is answered by widening each
+    // held control's gate just over its part unreachable on trusted lines,
+    // and the error levels off at the content of the untrusted lines, which
+    // the reachable reference leaves out.
     cfg.ladder.rungs_db = vec![-12.0, 0.0];
     cfg.ladder.rung_rule = RungRule::OnPass;
     cfg.ladder.max_plays_per_rung = 3;
@@ -209,6 +212,7 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
     let mut e = engine(s, cfg.clone(), Arc::new(OneBad { bad: 1.08 }));
     arm(&mut e, s, &st);
     e.identify().unwrap();
+    widen_held(&mut e);
     let end = e.run_to_end().unwrap();
     eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
     assert_eq!(end.outcome, Outcome::SafeStop, "{}", end.detail);
@@ -229,6 +233,7 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
     let mut e = engine(s, cfg, scaled(1.0, 1.01));
     arm(&mut e, s, &st);
     e.identify().unwrap();
+    widen_held(&mut e);
     let end = e.run_to_end().unwrap();
     eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
     assert_eq!(end.outcome, Outcome::NotConverged, "{}", end.detail);
@@ -318,26 +323,29 @@ fn worst(e: &MimoTwrEngine) -> Vec<f64> {
         .collect()
 }
 
-/// The reviewer's case: a law whose drive in force rises 2 dB a play, under
-/// the default rung rule, with the default envelope and with it set wide.
-/// The reviewer's case: a law that raises the drive 2 dB every play.
+/// The reviewer's case: a law that raises the drive 2 dB every play, under
+/// the default rung rule, with the default envelope, with its band set wide,
+/// and with the default band at one point out.
 /// Divergence is judged inside a rung only, so the jump from -12 dB (8.4 %)
 /// to the first play at -9 dB (24.4 %) does not end the run by itself; the
 /// next play at -9 dB does, and the run never steps up from -9 dB, the
-/// highest rung either case reaches. With the default envelope band the
-/// envelope aborts that play (the play is cut short before it is judged);
-/// with the band widened, the play is judged and the run ends as diverged
-/// over 1.5 times the rung's best: 55.5 % against 36.7 %. The largest error
-/// played is that play's.
+/// highest rung any case reaches. With the default envelope (8 points out)
+/// or the band widened, the play is judged and the run ends as diverged over
+/// 1.5 times the rung's best: 55.5 % against 36.7 %. The largest error
+/// played is that play's. At one point out the envelope aborts that play
+/// (the play is cut short before it is judged).
 #[test]
 fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts() {
     let s = TwrStructure::Linear4x4;
-    for wide in [false, true] {
+    for (wide, points_out) in [(false, None), (true, None), (false, Some(1))] {
         let r = reference(s, SECTION, 11);
         let mut cfg = config(s, &r, "matrix");
         if wide {
             cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
             cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
+        }
+        if let Some(n) = points_out {
+            cfg.tolerances.envelope_points_out = n;
         }
         let st = Station::new(station(s));
         let mut e = engine(s, cfg, scaled(1.0, 10f64.powf(2.0 / 20.0)));
@@ -348,7 +356,7 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         let top = w.iter().cloned().fold(0.0f64, f64::max);
         let rungs: Vec<f64> = e.reports().iter().map(|p| p.rung_db).collect();
         eprintln!(
-            "wide {wide}: {:?} {}: {}; {} plays, highest rung {} dB, largest error {top:.1} %\n{}",
+            "wide {wide}, points out {points_out:?}: {:?} {}: {}; {} plays, highest rung {} dB, largest error {top:.1} %\n{}",
             end.outcome,
             end.reason,
             end.detail,
@@ -362,7 +370,7 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         assert!(rungs.iter().all(|r| *r <= -9.0), "{rungs:?}");
         assert!(e.record().rung_drives.iter().all(|d| d.rung_db < -9.0));
         assert_eq!(rungs.len(), 3, "{rungs:?}");
-        if wide {
+        if points_out.is_none() {
             assert_eq!(end.outcome, Outcome::SafeStop);
             assert_eq!(t.kind, TripKind::Divergence);
             assert_eq!(t.value, *w.last().unwrap());
@@ -377,6 +385,10 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
             assert_eq!(end.outcome, Outcome::Aborted);
             assert_eq!(t.kind, TripKind::Envelope);
             assert_eq!(top, w[1]);
+            // The end says the sample that tripped and the play's worst.
+            let worst = t.worst.clone().expect("an envelope trip has its worst");
+            assert!(worst.ratio() >= t.value / t.bound, "{t:?}");
+            assert!(end.detail.contains("the play's worst"), "{}", end.detail);
         }
     }
 }
@@ -392,8 +404,10 @@ fn mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive() {
     // the bound a rung may be left at (five gates, 10 %) is over the 7 to
     // 8 % its rungs settle at.
     cfg.tolerances.gate_pct = 2.0;
-    // The model's unreachable part is over that gate: judge reachable.
-    cfg.prediction.judge_reachable = true;
+    // Judged against the reference: the part unreachable on trusted lines
+    // is under that gate, so nothing holds, and the fit levels off at the
+    // content of the untrusted lines, which the reachable reference leaves
+    // out.
     cfg.ladder.rungs_db = vec![-12.0, -6.0, 0.0];
     cfg.ladder.max_plays_per_rung = 4;
     let st = Station::new(station(s));
@@ -430,6 +444,29 @@ fn mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive() {
             );
         }
     }
+}
+
+/// Answer a prediction hold by widening each held control's gate 0.5
+/// points over its part unreachable on trusted lines.
+fn widen_held(e: &mut MimoTwrEngine) {
+    let Some(p) = e.prediction().cloned() else {
+        return;
+    };
+    if !p.held {
+        return;
+    }
+    let answers: Vec<hertzforge_mimo_twr::HoldAnswer> = p
+        .controls
+        .iter()
+        .filter(|c| c.held)
+        .map(|c| hertzforge_mimo_twr::HoldAnswer {
+            channel: c.channel.clone(),
+            choice: hertzforge_mimo_twr::HoldChoice::WidenTolerance {
+                gate_pct: c.unreachable_pct + 0.5,
+            },
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
 }
 
 fn worst_of(r: &hertzforge_mimo_twr::PlayReport) -> f64 {

@@ -103,6 +103,7 @@ sds-control             tests/srs_sim_run.rs                   the_drive_abort_u
 hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_a_drive_at_its_abort_ends_the_run_even_past_the_ceiling  drive-abort  a multiple-drive sine drive at its abort ends the run
 hertzforge-mimo-sine    src/guards.rs                          mimo_sine_guard_drive_abort_names_the_drive               drive-abort    the multiple-drive sine drive abort names its drive
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it_plays  drive-abort  a MIMO TWR first drive predicted far over the first rung never plays
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_the_first_drive_bound_reads_the_model_interpolated_as_the_law_does  drive-abort  the MIMO TWR first-drive bound predicts with the model as the law interpolates it
 
 # -------------------------------------------------------------------- stop ramp
 hertzforge-engine       src/output.rs                          ramp_never_steps_or_cliffs                                stop-ramp      the engine's ramp down never steps
@@ -324,6 +325,7 @@ hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_widene
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control  envelope  a widened MIMO TWR control is watched about its full reference with its unreachable part allowed
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, or an alarm over the abort, is refused
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_count_of_points_out_over_its_most_is_refused_by_name  envelope  a MIMO TWR envelope count of points allowed out over 64 is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits
@@ -603,6 +605,9 @@ sds-control             tests/mimo_sine_protocol.rs            mimo_sine_the_shu
 sds-control             tests/mimo_sine_protocol.rs            mimo_sine_a_run_nobody_holds_control_of_ends_in_the_safe_stop  dropped-controller  a multiple-drive sine run nobody holds ends in the safe stop
 sds-control             tests/mimo_sine_law_check.rs           mimo_sine_an_unchecked_law_file_is_refused_on_hardware_and_taken_on_the_simulator  arm-gate  an unchecked multiple-drive sine law file never arms on hardware
 sds-control             tests/mimo_sine_law_check.rs           mimo_sine_a_simulator_only_built_in_is_refused_on_hardware  arm-gate  a multiple-drive sine built-in law that fails its check never arms on hardware
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law_file_s_record  law-guard  a MIMO TWR law that fails its check, or has none, cannot arm on hardware
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_a_built_in_arms_on_hardware_only_with_a_passed_record_of_the_check_in_force  arm-gate  a MIMO TWR built-in law arms on hardware only with a passed check record, and gradient and paired never
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_passed_one  arm-gate  a MIMO TWR law file without a passed record at the check in force never arms on hardware
 sds-control             tests/mimo_sine_protocol.rs            mimo_sine_a_run_never_arms_on_the_default_one_drive_simulator  arm-gate  a multiple-drive sine run never arms on a station of another size
 sds-control             tests/mimo_sine_record.rs              mimo_sine_a_record_that_cannot_be_written_refuses_the_arm  arm-gate      a multiple-drive sine run whose record cannot be written does not arm
 sds-control             tests/mimo_sine_protocol.rs            mimo_sine_every_refusal_of_a_configuration_is_named       checked-input  every multiple-drive sine configuration error is refused by name

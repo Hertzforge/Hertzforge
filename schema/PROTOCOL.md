@@ -6424,7 +6424,7 @@ carries views travels as a binary frame. The laws are listed with `laws.list` an
 (`matrix`, then `gradient`, `paired`), then the imported files. A law is checked with `laws.check`
 as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
 shared with other worlds). An imported law without a passed check for its exact file, at the
-check in force (`mimo-twr-check 1`), is refused `law_not_checked` by `mimo_twr.arm` and
+check in force (`mimo-twr-check 2`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
 says which check replaced it. The simulator takes any law. The simulator's structure is chosen
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
@@ -6433,8 +6433,9 @@ structure chosen is refused `structure_not_chosen` at `mimo_twr.arm` (and `start
 structures.
 
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
-configured SHA-256), `law_simulator_only` (a built-in law that did not pass the check's hardware
-cases, on a hardware station), `drive_vpk` (`start` when the prediction puts a drive over its
+configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator
+only, on a hardware station), `law_not_checked` (a built-in law with no passed record of the check
+in force, as for a law file), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
 the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
 rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
@@ -6487,8 +6488,8 @@ what the analysis side recorded of how it made the set, or null.
  "ladder":{"rungs_db":[-12,-9,-6,-3,0],"mode":"auto","max_plays_per_rung":8,
            "repeats":{"kind":"once"},"correct_between_repeats":false,"end_on_repeat_miss":false},
  "law":{"id":"matrix","params":{}},
- "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":1},
- "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":1.0,
+ "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":8},
+ "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":2.0,
            "divergence_plays":3,"law_misses":3},
  "operator":"","article":null,"notes":"","specification":null,"record":{"streams":true},
  "metadata":{}}

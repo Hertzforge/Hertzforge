@@ -627,6 +627,11 @@ hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_an_automatic_ladder_t
 hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_the_check_s_model_error_reaches_the_law_and_not_the_engine_s_own_model
 hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_the_check_s_delay_delays_every_play_s_drive_and_nothing_before
 
+# The MIMO TWR law check through the service: every case a whole engine run on the
+# simulator with its law calls held to the engine's real-clock budget
+sds-control  test:mimo_twr_law_check  mimo_twr_check_every_builtin_through_the_service
+sds-control  test:mimo_twr_law_check  mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law_file_s_record
+
 # The play watch: watched plays whose verdict rests on the watch's wall-clock budget,
 # or on watches that cost a real millisecond a block
 hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_stop_mid_play_ends_two_drives_at_zero_within_the_stated_frames

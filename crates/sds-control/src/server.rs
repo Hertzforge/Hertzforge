@@ -54,6 +54,8 @@ mod mimo_shock_methods;
 mod mimo_mixed_methods;
 #[path = "server_mimo_sine.rs"]
 mod mimo_sine_methods;
+#[path = "server_mimo_twr_check.rs"]
+mod mimo_twr_check_methods;
 #[path = "server_mimo_twr.rs"]
 mod mimo_twr_methods;
 #[path = "server_mixed.rs"]
@@ -2647,6 +2649,16 @@ impl Service {
             }
             "laws.check" if params.get("mixed").is_some_and(|m| !m.is_null()) => {
                 self.mixed_laws_check(conn, params).await
+            }
+            // Before the MIMO Sine and MIMO Shock arms: built-in names are
+            // shared across worlds, and this arm takes a built-in only when
+            // `"world": "twr_mimo"` names it.
+            "laws.check" if self.mimo_twr_law_id(conn, params).await.is_some() => {
+                let id = self.mimo_twr_law_id(conn, params).await.unwrap_or_default();
+                let mut p = params.clone();
+                p.remove("path");
+                p.insert("id".into(), Value::from(id));
+                self.mimo_twr_laws_check(conn, &p).await
             }
             "laws.check" if self.mimo_sine_law_id(conn, params).await.is_some() => {
                 let id = self

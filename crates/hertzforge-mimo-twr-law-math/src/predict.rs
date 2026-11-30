@@ -8,15 +8,18 @@
 //!   drive there. With the same weights and mask as `matrix`, this is where
 //!   `matrix` settles on a structure equal to its model
 //!   (`mimo_twr_tall_settled_error_equals_unreachable_part`).
-//! - **Not judged:** on a line of the band where a control is untrusted,
-//!   nothing is claimed about what it can reach: its reachable reference
-//!   there is its reference itself, and that line's content is counted per
-//!   control as not judged, the rms about the mean of the reference on
-//!   those lines as a percentage of the reference's.
-//! - **The unreachable part per control:** the rms about the mean of
-//!   `R - H H+ R` as a percentage of the rms about the mean of that
-//!   control's reference. Reference content outside the band counts as
-//!   unreachable; content on its untrusted lines does not.
+//! - **Untrusted lines:** on a line of the band where a control is
+//!   untrusted, nothing is claimed about what it can reach: its reachable
+//!   reference there is zero, and that line's content is counted per
+//!   control as the untrusted share, the rms about the mean of the
+//!   reference on those lines as a percentage of the reference's.
+//! - **The unreachable part per control,** each as a percentage of the rms
+//!   about the mean of that control's reference: on trusted lines, the rms
+//!   about the mean of `R - H H+ R` over every line but its untrusted ones
+//!   (reference content outside the band counts as unreachable); and the
+//!   total, the rms about the mean of `R` less the reachable reference over
+//!   every line, which is the trusted part and the untrusted share together
+//!   (their squares add).
 //! - **The first drive's peak** (absolute) **and rms** (about the mean) per
 //!   drive, at full level.
 //! - **The condition number by line:** the unweighted model's largest over
@@ -40,13 +43,22 @@ pub struct Prediction {
     pub first_drive: Vec<f64>,
     /// The reachable reference, flat, `controls x record_len`.
     pub reachable: Vec<f64>,
-    /// Per control, the unreachable part as a percentage of its reference's
-    /// rms about the mean (0 for a control whose reference is flat).
+    /// Per control, the part unreachable on its trusted lines (and outside
+    /// the band) as a percentage of its reference's rms about the mean (0
+    /// for a control whose reference is flat).
     pub unreachable_pct: Vec<f64>,
-    /// Per control, the part of its reference on lines of the band where it
-    /// is untrusted, as a percentage of its reference's rms about the mean
-    /// (0 for a control whose reference is flat).
+    /// Per control, the untrusted share: the part of its reference on lines
+    /// of the band where it is untrusted, as a percentage of its reference's
+    /// rms about the mean (0 for a control whose reference is flat).
     pub not_judged_pct: Vec<f64>,
+    /// Per control, the whole of its reference the reachable reference
+    /// leaves out, as a percentage of its rms about the mean: the trusted
+    /// part and the untrusted share together (0 for a flat reference).
+    pub unreachable_total_pct: Vec<f64>,
+    /// The reference on each control's untrusted lines of the band, flat,
+    /// `controls x record_len`: the part of `reference - reachable` that is
+    /// not judged for reach.
+    pub untrusted: Vec<f64>,
     /// Per drive, the first drive's absolute peak at full level.
     pub drive_peak: Vec<f64>,
     /// Per drive, the first drive's rms about the mean at full level.
@@ -99,7 +111,6 @@ pub fn predict(
             if any && w[c] > 0.0 {
                 reach[i] = yv[c];
             } else {
-                reach[i] = r[i];
                 unjudged[i] = r[i];
             }
         }
@@ -108,21 +119,33 @@ pub fn predict(
     let unjudged = channels_irfft(&unjudged, n, nr)?;
     let reachable = channels_irfft(&reach, n, nr)?;
     drop(reach);
-    let unreachable_pct = (0..n)
-        .map(|c| {
-            let rc = &reference[c * nr..(c + 1) * nr];
-            let base = rms_about_mean(rc);
-            if base <= 0.0 {
-                return 0.0;
-            }
-            let diff: Vec<f64> = rc
-                .iter()
-                .zip(&reachable[c * nr..(c + 1) * nr])
-                .map(|(a, b)| a - b)
-                .collect();
-            100.0 * rms_about_mean(&diff) / base
-        })
-        .collect();
+    // Per control, the rms about the mean of the reference less the
+    // reachable reference, less `skip` too where given, against the
+    // reference's.
+    let left_out = |skip: Option<&[f64]>| -> Vec<f64> {
+        (0..n)
+            .map(|c| {
+                let rc = &reference[c * nr..(c + 1) * nr];
+                let base = rms_about_mean(rc);
+                if base <= 0.0 {
+                    return 0.0;
+                }
+                let yc = &reachable[c * nr..(c + 1) * nr];
+                let diff: Vec<f64> = match skip {
+                    Some(u) => rc
+                        .iter()
+                        .zip(yc)
+                        .zip(&u[c * nr..(c + 1) * nr])
+                        .map(|((a, b), x)| a - b - x)
+                        .collect(),
+                    None => rc.iter().zip(yc).map(|(a, b)| a - b).collect(),
+                };
+                100.0 * rms_about_mean(&diff) / base
+            })
+            .collect()
+    };
+    let unreachable_pct = left_out(Some(&unjudged));
+    let unreachable_total_pct = left_out(None);
     let not_judged_pct = (0..n)
         .map(|c| {
             let base = rms_about_mean(&reference[c * nr..(c + 1) * nr]);
@@ -132,7 +155,6 @@ pub fn predict(
             100.0 * rms_about_mean(&unjudged[c * nr..(c + 1) * nr]) / base
         })
         .collect();
-    drop(unjudged);
     let drive_peak = (0..m)
         .map(|j| peak(&first_drive[j * nr..(j + 1) * nr]))
         .collect();
@@ -157,6 +179,8 @@ pub fn predict(
         reachable,
         unreachable_pct,
         not_judged_pct,
+        unreachable_total_pct,
+        untrusted: unjudged,
         drive_peak,
         drive_rms,
         condition,

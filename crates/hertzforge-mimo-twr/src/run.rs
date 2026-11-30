@@ -144,6 +144,10 @@ pub struct MimoTwrEngine {
     proj: Option<hertzforge_sdm::MatrixStack>,
     prediction: Option<Prediction>,
     reachable: Option<Vec<f64>>,
+    /// The reachable reference with each control's untrusted lines filled
+    /// by its reference: what a widened control's bands grow from, so the
+    /// untrusted share never widens an envelope.
+    widen_from: Option<Vec<f64>>,
     hold_answers: Vec<HoldAnswer>,
     setup: Option<Setup>,
     law: Option<Box<dyn MimoTwrLaw + Send>>,
@@ -334,6 +338,14 @@ impl MimoTwrEngine {
                 t.envelope_alarm_frac, t.envelope_abort_frac
             )));
         }
+        // With the abort band capped, a large count of points allowed out
+        // would be a second way to set the envelope aside.
+        if t.envelope_points_out > MAX_ENVELOPE_POINTS_OUT {
+            return Err(cfg_err(format!(
+                "the envelope's {} points allowed out are more than {MAX_ENVELOPE_POINTS_OUT}",
+                t.envelope_points_out
+            )));
+        }
         let limit_bounds: Vec<LimitBound> = ls
             .iter()
             .map(|l| {
@@ -437,6 +449,7 @@ impl MimoTwrEngine {
             proj: None,
             prediction: None,
             reachable: None,
+            widen_from: None,
             hold_answers: Vec::new(),
             setup: None,
             law: None,
@@ -807,7 +820,7 @@ impl MimoTwrEngine {
                     let pk = envelope_peak(target, own) * s;
                     // A widened control: about its full reference, both
                     // bands grown at each frame by its unreachable part.
-                    let widening = match (&self.reachable, self.widened(c)) {
+                    let widening = match (&self.widen_from, self.widened(c)) {
                         (Some(rr), true) => unreachable_widening(own, &rr[c * n..(c + 1) * n])
                             .into_iter()
                             .map(|v| v * s)
@@ -891,6 +904,7 @@ impl MimoTwrEngine {
                     value: p,
                     bound: *ceil,
                     at_frame: None,
+                    worst: None,
                 });
             }
         }
@@ -952,6 +966,7 @@ impl MimoTwrEngine {
                 value: f64::NAN,
                 bound: f64::NAN,
                 at_frame: None,
+                worst: None,
             }
         };
         // Whether the firer itself cut the play short (and took its emergency
@@ -1303,10 +1318,13 @@ impl MimoTwrEngine {
                 };
                 let untrusted = (lo..=hi).filter(|&k| !model.trusted[c * lines + k]).count();
                 let nj = p.not_judged_pct[c];
+                let total = p.unreachable_total_pct[c];
                 let note = (untrusted > 0).then(|| {
                     format!(
                         "{untrusted} of the band's {} lines are not trusted for this control: \
-                         {nj:.1} % of its reference is there and is not judged for reach",
+                         {nj:.1} % of its reference is there and its reachable reference \
+                         there is zero; {u:.1} % is unreachable on the trusted lines, \
+                         {total:.1} % in all",
                         hi + 1 - lo
                     )
                 });
@@ -1317,6 +1335,7 @@ impl MimoTwrEngine {
                     channel: self.control_ids[c].clone(),
                     unreachable_pct: u,
                     not_judged_pct: nj,
+                    unreachable_total_pct: total,
                     gate_pct: self.gates[c],
                     held: h,
                     peak_velocity: kin.map(|k| k.0),
@@ -1336,6 +1355,13 @@ impl MimoTwrEngine {
                 over_ceiling: p.drive_peak[d] > self.ceilings[d],
             })
             .collect();
+        self.widen_from = Some(
+            p.reachable
+                .iter()
+                .zip(&p.untrusted)
+                .map(|(a, b)| a + b)
+                .collect(),
+        );
         self.reachable = Some(p.reachable.clone());
         Ok(Prediction {
             controls,
@@ -1674,15 +1700,16 @@ impl MimoTwrEngine {
             }
             self.limited = clamped || pk_clamped;
         } else if kind == PlayKind::Seed {
-            let y = self.model_response(&cand);
-            let nc = self.controls.len();
-            for c in 0..nc {
-                let r = &self.ref_full[c * n..(c + 1) * n];
-                let pr = peak_about_mean(r);
-                let py = peak_about_mean(&y[c * n..(c + 1) * n]);
-                if pr > 0.0 && py > lim.first_drive_ratio * pr {
-                    return Err(LawFault::BadOutput(OutputRule::FirstDrive));
-                }
+            let model = self.model.as_ref().expect("identified");
+            let ratios = first_drive_ratios(
+                model.grid_df_hz,
+                &model.response,
+                self.config.fs_hz,
+                &cand,
+                &self.ref_full,
+            );
+            if ratios.iter().any(|r| *r > lim.first_drive_ratio) {
+                return Err(LawFault::BadOutput(OutputRule::FirstDrive));
             }
         }
         for d in 0..nd {
@@ -1750,6 +1777,7 @@ impl MimoTwrEngine {
                     value: 1.0,
                     bound: 1.0,
                     at_frame: None,
+                    worst: None,
                 };
                 self.trips.push(t.clone());
                 self.finish(
@@ -1789,6 +1817,8 @@ impl MimoTwrEngine {
         let s = db(rung_db);
         let n = self.rec.record_len;
         let drive_full = self.drive.clone().expect("a play implies a drive");
+        let drive_rms =
+            (drive_full.iter().map(|v| v * v).sum::<f64>() / drive_full.len().max(1) as f64).sqrt();
         let at_rung: Vec<f64> = drive_full.iter().map(|v| v * s).collect();
         // The law check's delay after identification: the drive the station
         // plays, checked against the ceilings as any is, while the engine's
@@ -1815,7 +1845,8 @@ impl MimoTwrEngine {
         let (rows, alarms) = match self.fire(&played, n, plan) {
             Ok(r) => r,
             Err(t) => {
-                let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
+                let report =
+                    self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -1859,8 +1890,10 @@ impl MimoTwrEngine {
                     value: dev as f64,
                     bound: ALIGNMENT_FRAMES as f64,
                     at_frame: None,
+                    worst: None,
                 };
-                let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
+                let report =
+                    self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -1953,6 +1986,7 @@ impl MimoTwrEngine {
             alarms,
             law_call,
             lag_frames: self.lag,
+            full_level_drive_rms: Some(drive_rms),
         };
         // After the play: the divergence stops.
         if !repeat {
@@ -1980,6 +2014,7 @@ impl MimoTwrEngine {
                     value: error,
                     bound,
                     at_frame: None,
+                    worst: None,
                 };
                 report.trip = Some(t.clone());
                 self.reports.push(report);
@@ -1999,6 +2034,7 @@ impl MimoTwrEngine {
                     value: w,
                     bound: e[e.len() - k - 1],
                     at_frame: None,
+                    worst: None,
                 };
                 report.trip = Some(t.clone());
                 self.reports.push(report);
@@ -2096,6 +2132,7 @@ impl MimoTwrEngine {
                             value: error,
                             bound,
                             at_frame: None,
+                            worst: None,
                         };
                         self.trips.push(t.clone());
                         self.finish(
@@ -2119,6 +2156,7 @@ impl MimoTwrEngine {
                             value: f64::NAN,
                             bound: f64::NAN,
                             at_frame: None,
+                            worst: None,
                         };
                         self.trips.push(t.clone());
                         self.finish(Outcome::SafeStop, "drive_vpk", why, Some(t));
@@ -2158,6 +2196,7 @@ impl MimoTwrEngine {
                     value: verdict.global_rms_error_pct,
                     bound: f64::NAN,
                     at_frame: None,
+                    worst: None,
                 };
                 self.trips.push(t.clone());
                 self.finish(
@@ -2202,6 +2241,7 @@ impl MimoTwrEngine {
                         value: self.misses.in_a_row() as f64,
                         bound: self.misses.limit() as f64,
                         at_frame: None,
+                        worst: None,
                     };
                     self.trips.push(t.clone());
                     self.finish(
@@ -2226,6 +2266,7 @@ impl MimoTwrEngine {
                 value: r.verdict.global_rms_error_pct,
                 bound: f64::NAN,
                 at_frame: None,
+                worst: None,
             });
         }
     }
@@ -2357,6 +2398,7 @@ impl MimoTwrEngine {
         rung_db: f64,
         t: Trip,
         law_call: Option<LawCallReport>,
+        drive_rms: f64,
     ) -> PlayReport {
         PlayReport {
             play_index,
@@ -2382,6 +2424,7 @@ impl MimoTwrEngine {
             alarms: self.last_alarms.clone(),
             law_call,
             lag_frames: self.lag,
+            full_level_drive_rms: Some(drive_rms),
         }
     }
 
@@ -2409,13 +2452,7 @@ impl MimoTwrEngine {
                 .station_detail
                 .clone()
                 .unwrap_or_else(|| "the station ended the play".into()),
-            Some(c) => format!(
-                "{} on channel {c}: {} against {}",
-                t.kind.as_str(),
-                t.value,
-                t.bound
-            ),
-            None => format!("{}: {} against {}", t.kind.as_str(), t.value, t.bound),
+            _ => trip_detail(&t),
         };
         let urgent = matches!(
             outcome,
@@ -2504,6 +2541,7 @@ impl Trip {
             value: f64::NAN,
             bound: f64::NAN,
             at_frame: at_frame.map(|f| f.max(0) as usize),
+            worst: None,
         }
     }
 }
@@ -2519,6 +2557,65 @@ fn prediction_params() -> MatrixParams {
         },
         ..MatrixParams::default()
     }
+}
+
+/// Each control's first-drive ratio: the peak about the mean of the model's
+/// response to `drive` (`drives * n`, full level) over the peak about the
+/// mean of its reference (`controls * n`, full level); 0 for a control whose
+/// reference is flat. `response` is the model on its grid of spacing
+/// `grid_df_hz`, controls by drives, read at each record line as every law
+/// reads it: interpolated in magnitude and unwrapped phase between the grid
+/// lines around it (the law math's `ModelGrid::response_at`), so the bound
+/// and the law agree on what the model predicts. A model the law math
+/// refuses (not finite) predicts nothing over the bound.
+pub(crate) fn first_drive_ratios(
+    grid_df_hz: f64,
+    response: &hertzforge_sdm::MatrixStack,
+    fs_hz: f64,
+    drive: &[f64],
+    reference: &[f64],
+) -> Vec<f64> {
+    use hertzforge_mimo_twr_law_math::model::ModelGrid;
+    let (nc, nd, gl) = (response.rows(), response.cols(), response.lines());
+    let n = drive.len() / nd.max(1);
+    let lines = n / 2 + 1;
+    let grid = ModelGrid::new(&hertzforge_mimo_twr_law_math::Model {
+        df_hz: grid_df_hz,
+        lines: gl,
+        controls: nc,
+        drives: nd,
+        response: response.data().to_vec(),
+        trusted: vec![true; nc * gl],
+    });
+    let y = match (grid, channels_rfft(drive, nd, n)) {
+        (Ok(grid), Ok(ds)) => {
+            let mut ys = vec![C64::new(0.0, 0.0); nc * lines];
+            let mut h = vec![C64::new(0.0, 0.0); nc * nd];
+            let df = fs_hz / n as f64;
+            for k in 0..lines {
+                grid.response_at(k as f64 * df, &mut h);
+                for c in 0..nc {
+                    let mut s = C64::new(0.0, 0.0);
+                    for d in 0..nd {
+                        s += h[c * nd + d] * ds[d * lines + k];
+                    }
+                    ys[c * lines + k] = s;
+                }
+            }
+            channels_irfft(&ys, nc, n).unwrap_or_else(|_| vec![0.0; nc * n])
+        }
+        _ => vec![0.0; nc * n],
+    };
+    (0..nc)
+        .map(|c| {
+            let pr = peak_about_mean(&reference[c * n..(c + 1) * n]);
+            if pr > 0.0 {
+                peak_about_mean(&y[c * n..(c + 1) * n]) / pr
+            } else {
+                0.0
+            }
+        })
+        .collect()
 }
 
 fn peak_about_mean(x: &[f64]) -> f64 {
@@ -2697,6 +2794,34 @@ pub(crate) fn leave_check(
 /// reference's.
 pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
     peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
+}
+
+/// What a trip of a channel or of the whole run says: the value that
+/// tripped against its bound, and on an envelope trip where it was and the
+/// play's worst excursion against the band.
+pub(crate) fn trip_detail(t: &Trip) -> String {
+    let first = match &t.channel {
+        Some(c) => format!(
+            "{} on channel {c}: {} against {}",
+            t.kind.as_str(),
+            t.value,
+            t.bound
+        ),
+        None => format!("{}: {} against {}", t.kind.as_str(), t.value, t.bound),
+    };
+    match (&t.worst, t.at_frame) {
+        (Some(w), at) => format!(
+            "{first}{}; the play's worst: {} against {} ({:.2} times the band) on channel {} \
+             at frame {}",
+            at.map(|f| format!(" at frame {f}")).unwrap_or_default(),
+            w.value,
+            w.bound,
+            w.ratio(),
+            w.channel,
+            w.at_frame
+        ),
+        (None, _) => first,
+    }
 }
 
 /// How far a widened control's envelope bands grow at each frame, at full

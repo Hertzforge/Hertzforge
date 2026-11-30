@@ -1294,6 +1294,35 @@ fn mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refus
     }
 }
 
+/// The envelope's count of points allowed out is the second way to set it
+/// aside once the abort band is capped, so a count over
+/// [`MAX_ENVELOPE_POINTS_OUT`] is refused by name. The default is 1; 64 is
+/// the most accepted.
+#[test]
+fn mimo_twr_an_envelope_count_of_points_out_over_its_most_is_refused_by_name() {
+    use crate::limits::MAX_ENVELOPE_POINTS_OUT;
+    assert_eq!(MAX_ENVELOPE_POINTS_OUT, 64);
+    let built = |points: u32| {
+        let (mut c, reference) = config_2x2();
+        c.tolerances.envelope_points_out = points;
+        MimoTwrEngine::new(
+            c,
+            std::sync::Arc::new(reference),
+            std::sync::Arc::new(Silent),
+            no_whole_call,
+        )
+        .map(|_| ())
+    };
+    for ok in [1, 16, MAX_ENVELOPE_POINTS_OUT] {
+        assert!(built(ok).is_ok(), "{ok}");
+    }
+    for bad in [MAX_ENVELOPE_POINTS_OUT + 1, 1000, u32::MAX] {
+        let e = built(bad).unwrap_err();
+        assert_eq!(e.reason(), "config_invalid", "{bad}");
+        assert!(e.to_string().contains("points allowed out"), "{bad}: {e}");
+    }
+}
+
 /// A rung below full level is left only when every control's error on its
 /// best play is at most [`RUNG_LEAVE_MAX_TOLERANCES`] times its own gate
 /// (50 % at the default 10 %), a value that is not a number counting as
@@ -1333,4 +1362,59 @@ fn mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances() {
         leave_check(&[60.0, 5.0], &[10.0, 10.0], &hot, n, &[1.0, 1.0], -6.0),
         Err(LeaveRefused::OverBound { .. })
     ));
+}
+
+/// The first-drive bound reads the model as the law reads it: interpolated
+/// in magnitude and unwrapped phase between grid lines, not the nearest
+/// grid line. A tone halfway between a grid line of gain 1 and one of gain
+/// 3 is predicted at gain 2.
+#[test]
+fn mimo_twr_the_first_drive_bound_reads_the_model_interpolated_as_the_law_does() {
+    use crate::run::first_drive_ratios;
+    // 8 Hz, 16 frames: record lines every 0.5 Hz; the grid every 1 Hz.
+    let (fs, n) = (8.0, 16usize);
+    let gains = [1.0, 1.0, 3.0, 3.0, 3.0];
+    let h = MatrixStack::from_vec(
+        gains.len(),
+        1,
+        1,
+        gains.iter().map(|g| C64::new(*g, 0.0)).collect(),
+    )
+    .unwrap();
+    let tone = |a: f64| -> Vec<f64> {
+        (0..n)
+            .map(|t| a * (std::f64::consts::TAU * 1.5 * t as f64 / fs).cos())
+            .collect()
+    };
+    let r = first_drive_ratios(1.0, &h, fs, &tone(1.0), &tone(2.0));
+    assert_eq!(r.len(), 1);
+    // The nearest grid line (2 Hz, gain 3) would read 1.5.
+    assert!((r[0] - 1.0).abs() < 1e-9, "{r:?}");
+}
+
+/// A tripped play's end detail says the sample that tripped and the play's
+/// worst excursion against the band; a trip with no worst reads as before.
+#[test]
+fn mimo_twr_an_envelope_end_says_the_first_sample_over_and_the_worst() {
+    use crate::run::trip_detail;
+    let mut t = Trip {
+        kind: TripKind::Envelope,
+        channel: Some("3".into()),
+        value: 0.6,
+        bound: 0.5,
+        at_frame: Some(501),
+        worst: None,
+    };
+    assert_eq!(trip_detail(&t), "envelope on channel 3: 0.6 against 0.5");
+    t.worst = Some(Excursion {
+        channel: "4".into(),
+        value: 1.5,
+        bound: 0.5,
+        at_frame: 530,
+    });
+    assert_eq!(
+        trip_detail(&t),
+        "envelope on channel 3: 0.6 against 0.5 at frame 501; the play's worst: 1.5 \
+         against 0.5 (3.00 times the band) on channel 4 at frame 530"
+    );
 }
