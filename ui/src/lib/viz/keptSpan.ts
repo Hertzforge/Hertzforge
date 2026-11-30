@@ -72,3 +72,16 @@ export function spanText(span: { x0: number; x1: number }, unit: string | null |
 	if (only) return withUnit(formatNumber(only === 'low' ? span.x0 : span.x1), unit);
 	return `${formatNumber(span.x0)} to ${withUnit(formatNumber(span.x1), unit)}`;
 }
+
+/**
+ * The regions drawn once a dragged span is let go, until the answer's regions take their place: the
+ * span stands at the edges it was let go at. A zoom or pan in that time places every region from
+ * this list, so the span keeps those edges and does not go back to the ones it had before the drag.
+ * `at` is where the span is among `drawn`, or -1 when it was drawn apart from them while dragged
+ * (a span that previews cuts or frames); it is then added. Returns the list and the span's place in it.
+ */
+export function letGo(drawn: Region[], at: number, region: Region, span: { x0: number; x1: number }): { regions: Region[]; at: number } {
+	const sent = { ...region, x0: span.x0, x1: span.x1 };
+	if (at >= 0 && at < drawn.length) return { regions: drawn.map((r, i) => (i === at ? sent : r)), at };
+	return { regions: [...drawn, sent], at: drawn.length };
+}
