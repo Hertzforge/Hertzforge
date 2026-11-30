@@ -576,6 +576,13 @@
 		min-height: 440px;
 	}
 
+	/* the plot under the 3-D view is given a taller plot than one in a column keeps (minHeight 360),
+	   so its box takes the height of what it holds: at a plot's 340px its plot and title ran 56px
+	   over the reading under it, and covered the titles of its boxes */
+	.svviews.several:not(.panes) .view.shape3d + .view.spectrum:has(+ .view) {
+		height: auto;
+	}
+
 	@container (min-width: 900px) {
 		.svviews.several:has(.view.shape3d) {
 			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
