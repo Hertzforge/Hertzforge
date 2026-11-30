@@ -411,22 +411,27 @@ pub struct ControlPrediction {
     pub channel: String,
     /// The part of the reference the drives cannot reach by the model on
     /// the lines it trusts for this control (and outside the band), percent
-    /// of the reference's rms. The hold and a widened gate are judged on it.
+    /// of the reference's rms. The hold and a widened gate are judged on it
+    /// with the untrusted share ([`ControlPrediction::out_of_reach_pct`]).
     pub unreachable_pct: f64,
     /// The untrusted share: the part of the reference on lines of the band
     /// where the model does not trust this control, percent of the
-    /// reference's rms. Nothing is claimed about what the drives reach
-    /// there: the reachable reference is zero on those lines.
+    /// reference's rms: what the identification cannot see. The reachable
+    /// reference there is the model's response to the drive the trusted
+    /// controls ask for, held to the reference's magnitude on each line, or
+    /// zero where no control is trusted.
     #[serde(default)]
     pub not_judged_pct: f64,
     /// The total the reachable reference leaves out, percent of the
-    /// reference's rms: `unreachable_pct` and `not_judged_pct` together
-    /// (their squares add).
+    /// reference's rms: the reference less the reachable reference over
+    /// every line.
     #[serde(default)]
     pub unreachable_total_pct: f64,
     /// The control's gate, percent.
     pub gate_pct: f64,
-    /// The unreachable part is over the gate: the control holds the run.
+    /// What is out of reach (the unreachable part and the untrusted share
+    /// together) is over the gate, or the velocity or displacement asked for
+    /// is over its limit: the control holds the run.
     pub held: bool,
     /// The velocity and displacement the reference asks for at full level;
     /// `None` where the units do not allow it.
@@ -441,6 +446,17 @@ pub struct ControlPrediction {
     /// How the control is judged once a hold is answered: `None` until one
     /// is.
     pub choice: Option<HoldChoice>,
+}
+
+impl ControlPrediction {
+    /// What the run cannot be shown to reach for this control, percent of
+    /// the reference's rms: the part unreachable on the trusted lines and
+    /// the untrusted share together (root of the sum of their squares, as
+    /// the two lie on different lines). The hold and a widened gate are
+    /// judged on it.
+    pub fn out_of_reach_pct(&self) -> f64 {
+        self.unreachable_pct.hypot(self.not_judged_pct)
+    }
 }
 
 /// The prediction for one drive.

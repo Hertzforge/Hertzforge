@@ -110,16 +110,11 @@ impl Service {
         })
         .await
         .map_err(|e| MethodError::internal(format!("the law check failed: {e}")))?;
-        // A built-in law's result is recorded as a law file's is, under its
-        // check identity: the hardware gate reads it the same way.
-        let recorded = true;
+        // A law file's result is recorded against its exact file; a built-in
+        // law's is reported, as the other modules' are.
+        let recorded = !facts.builtin;
         let id = facts.id.clone();
-        let sha = if facts.builtin {
-            hertzforge_mimo_twr_laws::facts::builtin_check_sha256(&id)
-                .ok_or_else(|| MethodError::internal("a built-in law has no check identity"))?
-        } else {
-            id.clone()
-        };
+        let sha = id.clone();
         let v2 = verdicts.clone();
         let law = self
             .with_catalog(move |cat| {

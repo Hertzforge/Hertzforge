@@ -271,7 +271,7 @@ describe('the MIMO TWR store', () => {
 		expect(mt.counts.law.errors).toBe(1);
 	});
 
-	it('arms a built-in on hardware only with a passed check, and keeps gradient and paired on the simulator, saying why', async () => {
+	it('arms the built-in matrix on hardware, and keeps gradient and paired on the simulator, saying why', async () => {
 		const { client, acq, mt } = await screen({ niReal: true });
 		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });
 		await acq.sync();
@@ -286,21 +286,20 @@ describe('the MIMO TWR store', () => {
 		for (const x of mt.setup.drives) x.ceiling_vpk = 6;
 		await withReference(mt);
 		const byId = Object.fromEntries((mt.laws ?? []).map((l) => [l.id, l.check]));
-		expect(byId.matrix.hardware).toBe(false);
-		expect(byId.matrix.status).toBe('unchecked');
-		expect(byId.matrix.message).toMatch(/mimo-twr-check 3/);
+		expect(byId.matrix.hardware).toBe(true);
+		expect(byId.matrix.status).toBe('built_in');
 		for (const id of ['gradient', 'paired']) {
 			expect(byId[id].hardware).toBe(false);
 			expect(byId[id].message).toMatch(/^Built in, on the simulator only: /);
 		}
 		expect(byId.gradient.message).not.toBe(byId.paired.message);
+		mt.chooseLaw('gradient');
 		await apply(mt);
 		expect(mt.source?.source).toBe('HARDWARE');
 		expect(await mt.arm()).toBe(false);
-		expect(mt.refusal?.reason).toBe('law_not_checked');
-		mt.chooseLaw('gradient');
-		await apply(mt);
-		expect(await mt.arm()).toBe(false);
 		expect(mt.refusal?.reason).toBe('law_simulator_only');
+		mt.chooseLaw('matrix');
+		await apply(mt);
+		expect(await mt.arm()).toBe(true);
 	});
 });

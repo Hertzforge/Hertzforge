@@ -42,6 +42,9 @@ fn mimo_twr_the_catalog_shows_the_builtins_then_an_imported_law_file_and_resolve
         assert_eq!(f.simulator_only, f.id != "matrix", "{}", f.id);
         assert!(f.limits.is_some(), "{} states its limit", f.id);
         assert_eq!(f.check, CheckStatus::BuiltIn);
+        // `matrix`, which arms on hardware, states the scored cases it fails;
+        // the simulator-only laws state none.
+        assert_eq!(f.known_failures.is_empty(), f.simulator_only, "{}", f.id);
     }
     assert_eq!(facts[2].shapes.len(), 2, "paired refuses the wide shape");
 
@@ -53,6 +56,7 @@ fn mimo_twr_the_catalog_shows_the_builtins_then_an_imported_law_file_and_resolve
     let file = &facts[3];
     assert_eq!(file.id, e.id);
     assert!(!file.builtin && file.limits.is_none() && !file.simulator_only);
+    assert!(file.known_failures.is_empty());
     assert_eq!(file.check, CheckStatus::Unchecked);
     assert_eq!(file.shapes, facts[1].shapes);
     assert_eq!(file.values, facts[1].values);

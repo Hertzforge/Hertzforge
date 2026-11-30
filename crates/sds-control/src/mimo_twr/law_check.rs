@@ -380,6 +380,21 @@ pub fn model(spec: &CaseSpec, s: TwrStructure) -> Result<PlantModel, String> {
             p.modes.push(m);
         }
         Perturbation::OutputLag { frames } => p.transport_delay_samples += frames,
+        Perturbation::OpposedMode {
+            hz,
+            zeta,
+            input_g_per_v,
+        } => {
+            let sign = |i: usize| if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+            p.modes.push(hertzforge_hal_sim::JointedMode {
+                f_hz: hz,
+                zeta,
+                input_shape: (0..p.n_drives).map(|j| sign(j) * input_g_per_v).collect(),
+                output_shape: (0..p.n_inputs).map(sign).collect(),
+                reference_amplitude: 1.0,
+                level: None,
+            });
+        }
         _ => {}
     }
     Ok(model)
@@ -505,6 +520,16 @@ pub struct CaseMeasure {
     pub budget_s: f64,
     /// The wall-clock time the case took, s.
     pub took_s: f64,
+    /// The identification's grid, points, and the station's time it plans
+    /// for the probe, its check plays and the identification, s.
+    pub grid_points: usize,
+    pub identification_s: f64,
+    /// The wall-clock time identification and the prediction took, s.
+    pub identify_took_s: f64,
+    /// Per control, the prediction's untrusted share and its part
+    /// unreachable on trusted lines, percent of the reference's rms.
+    pub untrusted_share_pct: Vec<f64>,
+    pub unreachable_pct: Vec<f64>,
 }
 
 fn outcome_name(o: Outcome) -> &'static str {
@@ -529,6 +554,18 @@ pub fn run_case(
     law_id: &str,
     factory: Arc<dyn MimoTwrLawFactory>,
 ) -> Result<(CaseRun, CaseMeasure), String> {
+    run_case_on_grid(spec, law_id, factory, None)
+}
+
+/// [`run_case`] with the identification's grid set to `grid_points` (`None`:
+/// the engine's default), for measuring the grid's effect on a case. The
+/// check itself runs every case at the default.
+pub fn run_case_on_grid(
+    spec: &CaseSpec,
+    law_id: &str,
+    factory: Arc<dyn MimoTwrLawFactory>,
+    grid_points: Option<usize>,
+) -> Result<(CaseRun, CaseMeasure), String> {
     let started = Instant::now();
     let s = structure(spec)?;
     let model = model(spec, s)?;
@@ -552,7 +589,8 @@ pub fn run_case(
         }
         _ => None,
     };
-    let cfg = config(spec, s, &r, law_id, limit_peak.unwrap_or(f64::MAX));
+    let mut cfg = config(spec, s, &r, law_id, limit_peak.unwrap_or(f64::MAX));
+    cfg.identification.grid_points = grid_points;
     let mut e = MimoTwrEngine::new(cfg, r, factory, whole)
         .map_err(|e| format!("the run could not be built: {e}"))?;
     let perturbation = match spec.perturbation {
@@ -574,22 +612,45 @@ pub fn run_case(
         StationClass::HertzforgeSim,
     )
     .map_err(|e| format!("the run could not arm: {e}"))?;
-    let held: Vec<String> = {
+    let plan = e
+        .identification_plan()
+        .map_err(|e| format!("the identification could not be planned: {e}"))?;
+    let identify_started = Instant::now();
+    let shares: (Vec<f64>, Vec<f64>);
+    let (held, why): (Vec<String>, Vec<String>) = {
         let p = e
             .identify()
             .map_err(|e| format!("the identification ended the run: {e}"))?;
+        shares = (
+            p.controls.iter().map(|c| c.not_judged_pct).collect(),
+            p.controls.iter().map(|c| c.unreachable_pct).collect(),
+        );
         p.controls
             .iter()
             .filter(|c| c.held)
-            .map(|c| c.channel.clone())
-            .collect()
+            .map(|c| {
+                (
+                    c.channel.clone(),
+                    format!(
+                        "{} ({:.1} % unreachable on trusted lines, {:.1} % on untrusted lines, \
+                         {:.1} % together against {} %)",
+                        c.channel,
+                        c.unreachable_pct,
+                        c.not_judged_pct,
+                        c.out_of_reach_pct(),
+                        c.gate_pct
+                    ),
+                )
+            })
+            .unzip()
     };
+    let identify_took_s = identify_started.elapsed().as_secs_f64();
     if !held.is_empty() {
         if !spec.judge_reachable {
             return Err(format!(
                 "the prediction held the run on controls {}: the drives cannot reach their \
-                 references within the gate",
-                held.join(", ")
+                 references within the gate, or the identification cannot see enough of them",
+                why.join(", ")
             ));
         }
         let answers: Vec<HoldAnswer> = held
@@ -653,6 +714,11 @@ pub fn run_case(
         slowest_call_s: calls.iter().fold(0.0f64, |m, c| m.max(c.took_s)),
         budget_s: calls.iter().fold(0.0f64, |m, c| m.max(c.budget_s)),
         took_s: started.elapsed().as_secs_f64(),
+        grid_points: plan.grid_points,
+        identification_s: plan.seconds,
+        identify_took_s,
+        untrusted_share_pct: shares.0,
+        unreachable_pct: shares.1,
     };
     Ok((
         CaseRun {
@@ -888,6 +954,79 @@ mod tests {
         assert_eq!(lag.modes.len(), plain.modes.len());
     }
 
+    /// Row 9a (the third amendment): the linear structure with one mode at
+    /// 600 Hz the drives act on in opposition. The structure's own
+    /// condition number across the band, at 1 Hz lines, is printed with
+    /// where its largest falls: lines about the mode are near-singular
+    /// (over 31.6) where the plain structure has none, and few lines are.
+    #[test]
+    fn mimo_twr_the_near_singular_lines_row_adds_one_opposed_mode_near_singular_about_it() {
+        use hertzforge_sdm::linalg::condition_numbers;
+        use hertzforge_sdm::MatrixStack;
+        let s = TwrStructure::Linear4x4;
+        let PlantModel::Jointed(plain) = s.build().model else {
+            panic!("jointed");
+        };
+        let spec = MimoTwrCheckCase::NearSingularLines.spec();
+        let PlantModel::Jointed(p) = model(&spec, s).unwrap() else {
+            panic!("jointed");
+        };
+        assert_eq!(p.modes.len(), plain.modes.len() + 1);
+        assert_eq!(p.modes[..plain.modes.len()], plain.modes[..]);
+        assert_eq!(p.transport_delay_samples, plain.transport_delay_samples);
+        let m = p.modes.last().unwrap();
+        assert_eq!((m.f_hz, m.zeta), (600.0, 0.02));
+        let g = 0.15 * 6.0;
+        assert_eq!(m.input_shape, vec![g, -g, g, -g]);
+        assert_eq!(m.output_shape, vec![1.0, -1.0, 1.0, -1.0]);
+        let (lo, hi) = s.band_hz();
+        let freqs: Vec<f64> = (lo.ceil() as usize..=hi.floor() as usize)
+            .map(|k| k as f64)
+            .collect();
+        let nc = s.n_controls();
+        let (_, nd) = s.dims();
+        let cond = |p: &hertzforge_hal_sim::JointedPlant| {
+            let h = p.frf_at_envelope(&freqs, s.rate_hz(), &vec![0.0; p.modes.len()]);
+            let mut hc = MatrixStack::zeros(freqs.len(), nc, nd);
+            for l in 0..freqs.len() {
+                for r in 0..nc {
+                    for c in 0..nd {
+                        hc.data_mut()[(l * nc + r) * nd + c] = h.get(l, r, c);
+                    }
+                }
+            }
+            condition_numbers(&hc).unwrap()
+        };
+        let (c0, c1) = (cond(&plain), cond(&p));
+        let top = |c: &[f64]| {
+            c.iter()
+                .enumerate()
+                .fold((0, 0.0f64), |a, (i, &v)| if v > a.1 { (i, v) } else { a })
+        };
+        let (i0, m0) = top(&c0);
+        let (i1, m1) = top(&c1);
+        let over = c1.iter().filter(|&&v| v > 31.6).count();
+        eprintln!(
+            "the structure's condition: plain at most {m0:.1} at {} Hz; with the opposed \
+             mode at most {m1:.1} at {} Hz, {over} lines over 31.6",
+            freqs[i0], freqs[i1]
+        );
+        // About the mode the plain structure is well conditioned and the
+        // opposed mode makes lines near-singular; few lines are.
+        let about = |c: &[f64]| {
+            freqs
+                .iter()
+                .zip(c)
+                .filter(|(f, &v)| (400.0..=800.0).contains(*f) && v > 31.6)
+                .count()
+        };
+        assert_eq!(about(&c0), 0);
+        assert!(about(&c1) > 0);
+        assert!(m1 > 2.0 * m0, "{m1} against {m0}");
+        assert!((400.0..=800.0).contains(&freqs[i1]), "{}", freqs[i1]);
+        assert!(over < freqs.len() / 10, "{over}");
+    }
+
     /// Row 5a (the amendment of 2026-11-30): the band-limited one-frame
     /// delay's reference has nothing above 500 Hz, and the run's band is the
     /// same; every other case keeps the structure's.
@@ -984,4 +1123,327 @@ mod tests {
         low.rung_db = -3.0;
         assert_eq!(band_spectral_error(&spec, &reference_full, &low), None);
     }
+
+    /// rms about the mean.
+    fn rms_about_mean(x: &[f64]) -> f64 {
+        let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+        (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len().max(1) as f64).sqrt()
+    }
+
+    /// Row 3 through the engine, as the check plays it (the tall 6 x 3, each
+    /// control judged against its reachable reference): every control's
+    /// error by play at full level and the run's end, and the law's fixed
+    /// point against the reachable reference. The fixed point is computed
+    /// per record line of the band from the model the law gets (interpolated
+    /// as the law interpolates it, with its mask) and the structure's own
+    /// small-signal response aligned to the model, `D = (Hm' W Hs)+ Hm' W R`
+    /// (the tall `matrix` law's settled drive, whatever its regularization),
+    /// and judged on the section about the mean as the engine judges. Against
+    /// a reachable reference that is zero on each control's untrusted lines
+    /// the fixed point was over the gate on three controls; against the
+    /// model's response held to the reference there it is under it.
+    #[test]
+    fn mimo_twr_the_tall_6x3_row_s_fixed_point_is_within_the_gate_of_its_reachable_reference() {
+        use hertzforge_mimo_twr::law_math::inverse::{line_inverse, Regularization};
+        use hertzforge_mimo_twr::law_math::model::ModelGrid;
+        let spec = MimoTwrCheckCase::Tall6x3.spec();
+        let s = structure(&spec).unwrap();
+        let m = model(&spec, s).unwrap();
+        let r = Arc::new(reference(&spec, s));
+        let factory = hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap();
+        let mut e = MimoTwrEngine::new(
+            config(&spec, s, &r, "matrix", f64::MAX),
+            r,
+            factory,
+            crate::mimo_twr::run::whole_call,
+        )
+        .unwrap();
+        e.arm(
+            Box::new(station(&spec, s, m.clone())),
+            table(s),
+            StationClass::HertzforgeSim,
+        )
+        .unwrap();
+        let p = e.identify().unwrap().clone();
+        let answers: Vec<HoldAnswer> = p
+            .controls
+            .iter()
+            .filter(|c| c.held)
+            .map(|c| HoldAnswer {
+                channel: c.channel.clone(),
+                choice: HoldChoice::JudgeReachable,
+            })
+            .collect();
+        if !answers.is_empty() {
+            e.resolve_hold(&answers).unwrap();
+        }
+        let end = e.run_to_end().unwrap();
+        for p in e.reports().iter().filter(|p| p.rung_db >= -1e-9) {
+            eprintln!(
+                "play {} at full level: {:.2?} %",
+                p.play_index,
+                p.verdict
+                    .controls
+                    .iter()
+                    .map(|c| c.rms_error_pct)
+                    .collect::<Vec<_>>()
+            );
+        }
+        eprintln!(
+            "row 3 ended {:?} ({}: {}) after {} plays",
+            end.outcome,
+            end.reason,
+            end.detail,
+            e.reports().len()
+        );
+
+        // The law's fixed point.
+        let setup = e.setup().unwrap().clone();
+        let (nc, nd, n, fs) = (setup.controls, setup.drives, setup.record_len, setup.fs_hz);
+        let lm = hertzforge_mimo_twr::law_math::Model {
+            df_hz: setup.model.grid_df_hz,
+            lines: setup.model.lines(),
+            controls: nc,
+            drives: nd,
+            response: setup.model.response.data().to_vec(),
+            trusted: setup.model.trusted.clone(),
+        };
+        let grid = ModelGrid::new(&lm).unwrap();
+        let PlantModel::Jointed(jp) = &m else {
+            panic!("jointed");
+        };
+        let true_at = |freqs: &[f64]| jp.frf_at_envelope(freqs, fs, &vec![0.0; jp.modes.len()]);
+        // The structure's response aligned to the model: the whole frames'
+        // delay that brings it closest on the trusted entries.
+        let probe: Vec<f64> = (1..setup.model.lines())
+            .step_by(7)
+            .map(|l| l as f64 * lm.df_hz)
+            .filter(|f| *f >= setup.band_lo_hz && *f <= setup.band_hi_hz)
+            .collect();
+        let ht = true_at(&probe);
+        let mut hm = vec![C64::new(0.0, 0.0); nc * nd];
+        let mismatch = |lag: f64| -> f64 {
+            let (mut num, mut den) = (0.0, 0.0);
+            let mut hm = vec![C64::new(0.0, 0.0); nc * nd];
+            for (l, &f) in probe.iter().enumerate() {
+                grid.response_at(f, &mut hm);
+                let turn = C64::from_polar(1.0, std::f64::consts::TAU * f * lag / fs);
+                for c in 0..nc {
+                    if !grid.trusted_at(f, c) {
+                        continue;
+                    }
+                    for d in 0..nd {
+                        num += (hm[c * nd + d] - ht.get(l, c, d) * turn).norm_sqr();
+                        den += hm[c * nd + d].norm_sqr();
+                    }
+                }
+            }
+            (num / den).sqrt()
+        };
+        let lag = (-256..=256)
+            .map(|l| l as f64)
+            .min_by(|a, b| mismatch(*a).total_cmp(&mismatch(*b)))
+            .unwrap();
+        let fit = mismatch(lag);
+        eprintln!("the model against the structure on trusted entries: {fit:.4} at {lag} frames");
+        assert!(
+            fit < 0.1,
+            "the structure's response does not line up with the model"
+        );
+        let reach = e.reachable_reference().unwrap().to_vec();
+        let full = e.reference_full().to_vec();
+        let spectra: Vec<Vec<C64>> = (0..nc).map(|c| rfft(&full[c * n..(c + 1) * n])).collect();
+        let lines: Vec<usize> = (0..=n / 2)
+            .filter(|&k| {
+                let f = k as f64 * fs / n as f64;
+                f >= setup.band_lo_hz && f <= setup.band_hi_hz
+            })
+            .collect();
+        let freqs: Vec<f64> = lines.iter().map(|&k| k as f64 * fs / n as f64).collect();
+        let hs = true_at(&freqs);
+        let mut y = vec![vec![C64::new(0.0, 0.0); n / 2 + 1]; nc];
+        let exact = Regularization::Truncate {
+            condition_limit: f64::INFINITY,
+        };
+        for (l, (&k, &f)) in lines.iter().zip(&freqs).enumerate() {
+            grid.response_at(f, &mut hm);
+            let w: Vec<f64> = (0..nc)
+                .map(|c| {
+                    if grid.trusted_at(f, c) {
+                        setup.weights[c]
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            if w.iter().all(|v| *v == 0.0) {
+                continue;
+            }
+            let turn = C64::from_polar(1.0, std::f64::consts::TAU * f * lag / fs);
+            let hsl: Vec<C64> = (0..nc * nd)
+                .map(|i| hs.get(l, i / nd, i % nd) * turn)
+                .collect();
+            // A = Hm' W Hs (drives x drives), b = Hm' W R.
+            let mut a = vec![C64::new(0.0, 0.0); nd * nd];
+            let mut b = vec![C64::new(0.0, 0.0); nd];
+            for c in 0..nc {
+                for i in 0..nd {
+                    let g = hm[c * nd + i].conj() * w[c];
+                    b[i] += g * spectra[c][k];
+                    for j in 0..nd {
+                        a[i * nd + j] += g * hsl[c * nd + j];
+                    }
+                }
+            }
+            let inv = line_inverse(&a, nd, nd, &vec![1.0; nd], exact, 0.0).unwrap();
+            let dv: Vec<C64> = (0..nd)
+                .map(|i| (0..nd).fold(C64::new(0.0, 0.0), |acc, j| acc + inv.z[i * nd + j] * b[j]))
+                .collect();
+            for (c, yc) in y.iter_mut().enumerate() {
+                yc[k] = (0..nd).fold(C64::new(0.0, 0.0), |acc, d| acc + hsl[c * nd + d] * dv[d]);
+            }
+        }
+        let (a, b) = (setup.section_start, setup.section_start + setup.section_len);
+        let fixed: Vec<f64> = (0..nc)
+            .map(|c| {
+                let yc = irfft(&y[c], n);
+                let rc = &reach[c * n..(c + 1) * n];
+                let diff: Vec<f64> = (a..b).map(|i| yc[i] - rc[i]).collect();
+                100.0 * rms_about_mean(&diff) / rms_about_mean(&rc[a..b])
+            })
+            .collect();
+        eprintln!("the law's fixed point against the reachable reference: {fixed:.2?} %");
+        for (c, v) in fixed.iter().enumerate() {
+            assert!(*v <= CHECK_GATE_PCT_FOR_TEST, "control {c}: {v:.2} %");
+        }
+    }
+
+    /// The identification's grid on every case of the check for `matrix`:
+    /// the default (the smallest power of two at or over the rate, 8192
+    /// points at 8192 Hz, 1 Hz) against half its spacing (16 384 points,
+    /// 0.5 Hz). For each, the case's verdict, each control's untrusted share
+    /// and unreachable part, and the identification's planned station time
+    /// and its wall-clock time; then the planned time at 12 800 Hz and the
+    /// law file's figure at the largest setup on each grid. A measurement,
+    /// run by hand: `cargo test -p sds-control --lib
+    /// mimo_twr_measure_the_identification_grid -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, minutes long"]
+    fn mimo_twr_measure_the_identification_grid_on_every_row() {
+        use hertzforge_mimo_twr::limits::{
+            law_file_lowered_bytes, LAW_FILE_MEMORY_BYTES, MAX_CONTROLS, MAX_DRIVES, MAX_LIMITS,
+            MAX_RECORD_LEN,
+        };
+        let factory = hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap();
+        for spec in tcheck::cases_for(&factory.manifest()) {
+            for grid in [None, Some(16_384usize)] {
+                let v = tcheck::run_check_case(&spec, |sp| {
+                    run_case_on_grid(sp, "matrix", factory.clone(), grid).map(|(run, m)| {
+                        eprintln!(
+                            "{} grid {}: identification {:.2} s planned, {:.2} s to compute; \
+                             untrusted share {:.2?} %; unreachable on trusted lines {:.2?} %; \
+                             {} plays ({} at full level), ended {:?}, last full-level {:?} \
+                             (worst {:?}); took {:.1} s",
+                            sp.case.name(),
+                            m.grid_points,
+                            m.identification_s,
+                            m.identify_took_s,
+                            m.untrusted_share_pct,
+                            m.unreachable_pct,
+                            m.plays,
+                            m.full_level_plays,
+                            m.outcome,
+                            m.global_rms_error_pct,
+                            m.worst_rms_error_pct,
+                            m.took_s
+                        );
+                        run
+                    })
+                });
+                eprintln!(
+                    "{} grid {grid:?}: passed {}, failed {:?}, {:.3}: {}",
+                    spec.case.name(),
+                    v.passed,
+                    v.failed,
+                    v.number,
+                    v.detail
+                );
+            }
+        }
+        // The station's time identification plans at 12 800 Hz.
+        for case in [
+            MimoTwrCheckCase::Linear4x4,
+            MimoTwrCheckCase::Tall6x3,
+            MimoTwrCheckCase::Wide3x6,
+            MimoTwrCheckCase::LimitChannel,
+        ] {
+            let spec = case.spec();
+            let s = structure(&spec).unwrap();
+            for fs in [8192.0, 12_800.0] {
+                let section = (2.0 * fs) as usize;
+                let r = ReferenceSet {
+                    sha256: "b".repeat(64),
+                    fs_hz: fs,
+                    frames: section,
+                    columns: (0..s.n_controls())
+                        .map(|c| ReferenceColumn {
+                            name: format!("c{c}"),
+                            units: "g".into(),
+                            samples: random(section, fs, (10.0, 2000.0), 1.0, 3 + c as u64),
+                        })
+                        .collect(),
+                };
+                for grid in [None, Some(16_384usize), Some(32_768)] {
+                    let mut cfg = config(&spec, s, &r, "matrix", f64::MAX);
+                    cfg.fs_hz = fs;
+                    cfg.identification.grid_points = grid;
+                    let e = MimoTwrEngine::new(
+                        cfg,
+                        Arc::new(r.clone()),
+                        factory.clone(),
+                        crate::mimo_twr::run::whole_call,
+                    );
+                    let plan = e
+                        .map_err(|e| e.to_string())
+                        .and_then(|e| e.identification_plan().map_err(|e| e.to_string()));
+                    match plan {
+                        Ok(p) => eprintln!(
+                            "{} at {fs} Hz, grid {grid:?}: {} points, {} blocks, {} frames, \
+                             {:.2} s planned (quiet {} frames before arming)",
+                            case.name(),
+                            p.grid_points,
+                            p.blocks,
+                            p.frames,
+                            p.seconds,
+                            p.quiet_frames
+                        ),
+                        Err(why) => {
+                            eprintln!("{} at {fs} Hz, grid {grid:?}: refused: {why}", case.name())
+                        }
+                    }
+                }
+            }
+        }
+        // The law file's figure at the largest setup on each grid.
+        let seg = hertzforge_mimo_twr::Segmenting::for_law_file(
+            MAX_CONTROLS,
+            MAX_LIMITS,
+            MAX_DRIVES,
+            MAX_RECORD_LEN,
+        )
+        .map(|s| s.segment_len)
+        .unwrap_or(MAX_RECORD_LEN);
+        for points in [8192usize, 16_384, 32_768] {
+            let bytes =
+                law_file_lowered_bytes(MAX_CONTROLS, MAX_LIMITS, MAX_DRIVES, points / 2 + 1, seg);
+            eprintln!(
+                "largest setup, grid {points}: {bytes} bytes ({:.1} MiB) against the cap of {} \
+                 MiB, one call {seg} frames",
+                bytes as f64 / (1 << 20) as f64,
+                LAW_FILE_MEMORY_BYTES >> 20
+            );
+        }
+    }
+
+    const CHECK_GATE_PCT_FOR_TEST: f64 = hertzforge_mimo_twr_laws::check::CHECK_GATE_PCT;
 }

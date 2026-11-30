@@ -6421,13 +6421,13 @@ configures the present run's configuration again on the present table and statio
 run's does, empty: `title` `""`, `source`, `station` and the rest null, the counts 0, `clock`
 `"unknown"`, `mode` `"auto"`, `levels_db` `[]`, the plays counted 0, `alarm` false. A result that
 carries views travels as a binary frame. The laws are listed with `laws.list` and `{"world":"twr_mimo"}`: the built-in laws first
-(`matrix`, then `gradient`, `paired`), then the imported files. Each built-in carries its
-`check` as a law file's does; `gradient` and `paired` carry `"hardware": false` and a `message`
+(`matrix`, then `gradient`, `paired`), then the imported files. Each built-in carries a `check`
+with `"status": "built_in"`; `matrix` carries `"hardware": true`; `gradient` and `paired` carry `"hardware": false` and a `message`
 that begins "Built in, on the simulator only: " and gives the law's own reason, which the
 `law_simulator_only` refusal also gives. A law is checked with `laws.check`
 as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
 shared with other worlds). An imported law without a passed check for its exact file, at the
-check in force (`mimo-twr-check 3`), is refused `law_not_checked` by `mimo_twr.arm` and
+check in force (`mimo-twr-check 5`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
 says which check replaced it. The simulator takes any law. The simulator's structure is chosen
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
@@ -6437,8 +6437,8 @@ structures.
 
 Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
 configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator
-only, on a hardware station), `law_not_checked` (a built-in law with no passed record of the check
-in force, as for a law file), `drive_vpk` (`start` when the prediction puts a drive over its
+only, on a hardware station), `law_not_checked` (a law file with no passed record of the check in
+force; the built-in `matrix` arms as a built-in), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
 the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
 rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
@@ -6536,11 +6536,13 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   reference the drives cannot reach by the model, percent of the reference's rms, against its
   gate; per drive, the predicted full-level peak and rms voltage against its ceiling; per control,
   the velocity and displacement the reference asks for; by line, the condition number.
-- **The prediction hold.** When a control's unreachable part is over its gate, the run holds
+- **The prediction hold.** When a control's unreachable part (`unreachable_pct`) and its
+  untrusted share (`not_judged_pct`) together, the root of the sum of their squares, are over its
+  gate, the run holds
   before anything plays at test level (`held`, `prediction_hold`) with the numbers shown. Each held
   control needs one of two choices through `mimo_twr.resolve_hold`: `judge_reachable` (judge it
   against the reachable reference, said on the record) or `widen_tolerance` with its new
-  `gate_pct` (at least its unreachable part). An answer for a control that is not held, or one
+  `gate_pct` (over the two together). An answer for a control that is not held, or one
   missing, is `bad_params` naming it. When every held control has its choice the run goes to
   `review`. Each answered control's row in the state's `prediction.controls` then carries
   `choice` (`judge_reachable` or `widen_tolerance`, absent until answered) and its `gate_pct` as
@@ -6620,8 +6622,8 @@ is the run's folder from arm on, null before, as every run's state carries it.
 | `unconfigured`, `configured` | `idle` | No configuration; configured, nothing open |
 | `blocked` | `feasibility_blocked` | A check before arming failed; arming needs an acknowledgement |
 | `armed` | `armed` | Station open and gated; nothing driven yet |
+| `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part and untrusted share together are over its gate (nothing plays until `mimo_twr.resolve_hold`) |
 | `running` | `sysid`, `predicting`, `iterating`, `playing`, `waiting`, `holding` | Identification; the prediction; a correction play; a repeat after full level passed; between plays; in `manual`, a rung ready to leave (passed, or settled under `rung_rule`), held for a verb |
-| `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part is over its gate (nothing plays until `mimo_twr.resolve_hold`) |
 | `review` | `awaiting_review` | The prediction is shown; nothing plays until `mimo_twr.proceed` |
 | `stopping` | `stopping` | A stop or an abort is bringing the play in flight to rest |
 | `finished` | `stopped`, `aborted` | Ended; `end` says how |

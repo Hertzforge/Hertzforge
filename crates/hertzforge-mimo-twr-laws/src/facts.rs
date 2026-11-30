@@ -8,6 +8,7 @@
 //! The shared catalog entry has no field for the shapes, the model, the
 //! record or the segmenting, so [`TwrMimoEntry`] carries them beside it.
 
+use crate::check::MimoTwrCheckCase;
 use crate::wasm::core_shape;
 use hertzforge_law_host::{
     ChoiceSpec, DiagnosticSpec, IntegerSpec, LawIdentity, LoadedTwrMimoLaw, Manifest, NumberSpec,
@@ -15,8 +16,7 @@ use hertzforge_law_host::{
 };
 use hertzforge_law_sdk::twr_mimo::builtin::{self, Knob, LawDecl};
 use hertzforge_mimo_twr::{shape_name, MimoShape};
-use hertzforge_random_laws::{CatalogEntry, CheckRecord, CheckStatus, LawCatalog, LawWorld};
-use std::path::Path;
+use hertzforge_random_laws::{CatalogEntry, CheckStatus, LawCatalog, LawWorld};
 
 /// The built-in laws that run on the simulator only, whatever their check
 /// record: the arm gate refuses them on hardware. `gradient`'s step is too
@@ -35,6 +35,40 @@ pub fn simulator_only_reason(id: &str) -> Option<&'static str> {
             Some("it ignores the coupling between pairs, so it fails on a coupled structure")
         }
         _ => None,
+    }
+}
+
+/// A scored check case a built-in law fails at its defaults, the requirement
+/// it fails on (the check's name for it), and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KnownFailure {
+    /// The case.
+    pub case: MimoTwrCheckCase,
+    /// The requirement it fails on, by the check's name (`ran`,
+    /// `converges` and the rest).
+    pub requirement: &'static str,
+    /// Why it fails, in words, with the numbers the check measured.
+    pub why: &'static str,
+}
+
+/// The scored check cases `matrix` fails at its defaults, as the check at
+/// `mimo-twr-check 4` ran them (version 5 has the same cases) on the simulator (2026-11-30; the law file
+/// gives the same). The cases are written for a good law; these are where
+/// the built-in falls short of one. `matrix` arms on hardware as a built-in
+/// with these stated; `gradient` and `paired` run on the simulator only
+/// ([`SIMULATOR_ONLY`]) and have none listed here. Empty for any other id.
+pub fn known_failures(id: &str) -> Vec<KnownFailure> {
+    match id {
+        "matrix" => vec![KnownFailure {
+            case: MimoTwrCheckCase::TransportDelayOneFrame,
+            requirement: "ran",
+            why: "with the reference limited to 10 to 500 Hz the identification cannot see \
+                  12.8 to 13.6 percent of each reference (its untrusted lines), so with 1.5 to \
+                  1.8 percent unreachable on the trusted lines each control has 12.9 to 13.7 \
+                  percent out of reach against the 10 percent gate, and the prediction holds \
+                  the run before anything plays",
+        }],
+        _ => Vec::new(),
     }
 }
 
@@ -122,40 +156,6 @@ impl TwrMimoEntry {
     }
 }
 
-/// What a built-in law's check is recorded under, in place of a file's
-/// SHA-256: the SHA-256 of its id, its declaration's version and this
-/// program's version, so a record clears only the built-in it checked.
-/// `None` for an id that is not a built-in law.
-pub fn builtin_check_sha256(id: &str) -> Option<String> {
-    let d = builtin::ALL.iter().find(|d| d.id == id)?;
-    Some(hertzforge_law_host::law_file_sha256(
-        format!(
-            "hertzforge built-in twr_mimo law {} {} {}",
-            d.id,
-            d.version,
-            env!("CARGO_PKG_VERSION")
-        )
-        .as_bytes(),
-    ))
-}
-
-/// A built-in law as the hardware gate judges it: as a law file whose hash
-/// is [`builtin_check_sha256`], with its check record read from `laws_dir`.
-/// `None` for an id that is not a built-in law.
-pub fn builtin_gate_entry(id: &str, laws_dir: &Path) -> Option<CatalogEntry> {
-    let d = builtin::ALL.iter().find(|d| d.id == id)?;
-    let sha = builtin_check_sha256(id)?;
-    let mut e = builtin_entry(d).entry;
-    e.builtin = false;
-    e.check = match CheckRecord::read(laws_dir, &sha) {
-        Ok(Some(r)) => CheckStatus::Checked(r),
-        Ok(None) => CheckStatus::Unchecked,
-        Err(why) => CheckStatus::Unreadable(why),
-    };
-    e.identity.sha256 = sha;
-    Some(e)
-}
-
 /// The catalog entry of a built-in law.
 pub fn builtin_entry(d: &LawDecl) -> TwrMimoEntry {
     let manifest = host_manifest(d);
@@ -210,8 +210,8 @@ pub fn entries(catalog: &LawCatalog) -> Vec<TwrMimoEntry> {
 }
 
 /// The stated limit of a built-in law, in plain words. No built-in law has
-/// run on a shaker, and none has been through this world's check yet; the
-/// limits are what each law's form implies. `None` for an id that is not a
+/// run on a shaker; the limits are what each law's form implies, and the
+/// check cases each fails are in [`known_failures`]. `None` for an id that is not a
 /// built-in law.
 pub fn limits(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -271,6 +271,8 @@ pub struct LawFacts {
     pub limits: Option<&'static str>,
     /// Whether it runs on the simulator only ([`SIMULATOR_ONLY`]).
     pub simulator_only: bool,
+    /// The scored check cases a built-in law fails ([`known_failures`]).
+    pub known_failures: Vec<KnownFailure>,
 }
 
 fn facts_of(e: TwrMimoEntry) -> LawFacts {
@@ -279,6 +281,11 @@ fn facts_of(e: TwrMimoEntry) -> LawFacts {
     LawFacts {
         limits: if builtin { limits(&id) } else { None },
         simulator_only: builtin && SIMULATOR_ONLY.contains(&id.as_str()),
+        known_failures: if builtin {
+            known_failures(&id)
+        } else {
+            Vec::new()
+        },
         id,
         summary: e.entry.manifest.summary.clone(),
         params: e.entry.manifest.params.clone(),

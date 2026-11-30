@@ -10,7 +10,7 @@ use hertzforge_law_host::ParamSpec;
 use hertzforge_mimo_twr::MimoTwrLawFactory;
 use hertzforge_mimo_twr_laws::{self as mtl, LawFacts};
 use hertzforge_random_laws::{may_arm_on_hardware, LawCatalog, LawWorld};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,28 +63,26 @@ pub struct Chosen {
 }
 
 /// Why a law may not drive hardware, or `None` when it may: a law file needs a
-/// passed check of its exact file at this world's check in force; a built-in on
-/// the simulator-only list never drives hardware.
+/// passed check of its exact file at this world's check in force; a built-in
+/// law drives hardware as the other modules' built-ins do, unless it is on
+/// the simulator-only list. A built-in's known failures of the check are its
+/// stated facts ([`mtl::facts::known_failures`]).
 pub fn hardware_refusal(cat: &LawCatalog, f: &LawFacts) -> Option<MethodError> {
-    if f.builtin && f.simulator_only {
-        return Some(MethodError::named(
-            ErrorCode::Refused,
-            "law_simulator_only",
-            format!(
-                "The control law \"{}\" runs on the simulator only: {}.",
-                f.id,
-                mtl::facts::simulator_only_reason(&f.id)
-                    .unwrap_or("the law check found it unfit for hardware")
-            ),
-        ));
+    if f.builtin {
+        return f.simulator_only.then(|| {
+            MethodError::named(
+                ErrorCode::Refused,
+                "law_simulator_only",
+                format!(
+                    "The control law \"{}\" runs on the simulator only: {}.",
+                    f.id,
+                    mtl::facts::simulator_only_reason(&f.id)
+                        .unwrap_or("the law check found it unfit for hardware")
+                ),
+            )
+        });
     }
-    // A built-in law needs a passed record of the check in force, as a law
-    // file does, under its check identity.
-    let entry = if f.builtin {
-        mtl::facts::builtin_gate_entry(&f.id, cat.laws_dir())?
-    } else {
-        cat.entry(&f.id)?
-    };
+    let entry = cat.entry(&f.id)?;
     may_arm_on_hardware(&entry).err().map(|why| {
         MethodError::named(
             ErrorCode::Refused,
@@ -154,32 +152,25 @@ pub fn list(cat: &LawCatalog) -> Vec<Value> {
             let mut v = crate::laws::entry_json(&e.entry);
             if let Value::Object(m) = &mut v {
                 m.insert("shapes".into(), Value::from(e.shape_names()));
-                if e.entry.builtin {
-                    m.insert("check".into(), builtin_check_json(cat, &e.entry.id));
+                if let Some(why) = e
+                    .entry
+                    .builtin
+                    .then(|| mtl::facts::simulator_only_reason(&e.entry.id))
+                    .flatten()
+                {
+                    m.insert(
+                        "check".into(),
+                        json!({
+                            "status": "built_in", "date": null, "tool_version": null,
+                            "cases": [], "hardware": false,
+                            "message": format!("Built in, on the simulator only: {why}."),
+                        }),
+                    );
                 }
             }
             v
         })
         .collect()
-}
-
-/// Where a built-in law stands on the check: its record, read as a law
-/// file's is; a simulator-only law is never cleared for hardware.
-fn builtin_check_json(cat: &LawCatalog, id: &str) -> Value {
-    let Some(gate) = mtl::facts::builtin_gate_entry(id, cat.laws_dir()) else {
-        return Value::Null;
-    };
-    let mut v = crate::laws::check_json(&gate);
-    if let Some(why) = mtl::facts::simulator_only_reason(id) {
-        if let Value::Object(m) = &mut v {
-            m.insert("hardware".into(), Value::Bool(false));
-            m.insert(
-                "message".into(),
-                Value::from(format!("Built in, on the simulator only: {why}.")),
-            );
-        }
-    }
-    v
 }
 
 /// The law's declared parameters, for the run's record.

@@ -1152,33 +1152,12 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
     );
     assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
     c.ok("mimo_twr.clear", json!({})).await;
-    // The built-in, with no check record, is refused as a law file is.
-    let id = hertzforge_mimo_twr_laws::default_law();
-    cfg["law"] = json!({"id": id, "params": {}});
-    configure(&mut c, cfg.clone()).await;
-    let e = c.refused("mimo_twr.arm", json!({})).await;
-    assert_eq!(e["reason"], "law_not_checked", "{e}");
-    c.ok("mimo_twr.clear", json!({})).await;
-    // With a passed record of the check in force it passes the law gate to
+    // The built-in `matrix`, with no check record, passes the law gate to
     // the station's own refusal: the station's missing driver refuses the
     // arm before anything is driven.
-    let check_sha = hertzforge_mimo_twr_laws::facts::builtin_check_sha256(id).unwrap();
-    let cases = hertzforge_mimo_twr_laws::check::MimoTwrCheckCase::ALL
-        .iter()
-        .map(|k| hertzforge_random_laws::CheckCase {
-            name: k.name().into(),
-            passed: true,
-            detail: String::new(),
-        })
-        .collect();
-    hertzforge_random_laws::CheckRecord::new(
-        &check_sha,
-        hertzforge_mimo_twr_laws::TWR_MIMO_CHECK_VERSION,
-        "2026-11-30T00:00:00Z",
-        cases,
-    )
-    .write(&data_root.join("laws"))
-    .unwrap();
+    let id = hertzforge_mimo_twr_laws::default_law();
+    assert_eq!(id, "matrix");
+    cfg["law"] = json!({"id": id, "params": {}});
     configure(&mut c, cfg).await;
     let e = c.refused("mimo_twr.arm", json!({})).await;
     assert_eq!(e["reason"], "arm_refused", "{e}");

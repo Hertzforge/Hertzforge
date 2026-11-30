@@ -30,7 +30,7 @@ use hertzforge_mimo_twr::{BUILTIN_LAW_IDS, DEFAULT_LAW_ID};
 use hertzforge_random_laws::LawWorld;
 
 pub use choice::{load_law_file, resolve, resolve_builtin, resolve_builtin_with, ResolveError};
-pub use facts::{all_facts, LawFacts, TwrMimoEntry, SIMULATOR_ONLY};
+pub use facts::{all_facts, KnownFailure, LawFacts, TwrMimoEntry, SIMULATOR_ONLY};
 pub use hertzforge_random_laws::TWR_MIMO_CHECK_VERSION;
 pub use native::BuiltinFactory;
 pub use segment::{call_whole, SegmentMiss, WholeAnswer};
@@ -74,6 +74,6 @@ mod tests {
             assert_eq!(builtin_id(id), None);
         }
         assert_eq!(default_law(), "matrix");
-        assert_eq!(TWR_MIMO_CHECK_VERSION, "mimo-twr-check 3");
+        assert_eq!(TWR_MIMO_CHECK_VERSION, "mimo-twr-check 5");
     }
 }

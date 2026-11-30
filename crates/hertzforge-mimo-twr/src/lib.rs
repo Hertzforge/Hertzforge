@@ -69,6 +69,9 @@ pub use run::{IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles, WholeCall
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};
 pub use shot::{FirerShot, ShotPath, StationFacts};
 
+/// The law math the engine predicts with, for a caller that must compute as
+/// the engine does (the law check's measures).
+pub use hertzforge_mimo_twr_law_math as law_math;
 pub use hertzforge_sdm::law::MimoShape;
 
 #[cfg(test)]

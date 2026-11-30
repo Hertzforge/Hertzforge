@@ -566,6 +566,13 @@ impl MimoTwrEngine {
         self.setup.as_ref()
     }
 
+    /// The reachable reference at full level, `controls * record_len`, once
+    /// identification has run: what a control judged against its reachable
+    /// reference is judged against.
+    pub fn reachable_reference(&self) -> Option<&[f64]> {
+        self.reachable.as_deref()
+    }
+
     /// The reference at full level, `controls * record_len`, as played.
     pub fn reference_full(&self) -> &[f64] {
         &self.ref_full
@@ -1319,16 +1326,32 @@ impl MimoTwrEngine {
                 let untrusted = (lo..=hi).filter(|&k| !model.trusted[c * lines + k]).count();
                 let nj = p.not_judged_pct[c];
                 let total = p.unreachable_total_pct[c];
-                let note = (untrusted > 0).then(|| {
+                // The hold counts what the identification cannot see with
+                // what the drives cannot reach on the lines it can.
+                let out = u.hypot(nj);
+                let gate = self.gates[c];
+                let over = out > gate && !ps.judge_reachable;
+                let seen = (untrusted > 0).then(|| {
                     format!(
                         "{untrusted} of the band's {} lines are not trusted for this control: \
-                         {nj:.1} % of its reference is there and its reachable reference \
-                         there is zero; {u:.1} % is unreachable on the trusted lines, \
+                         {nj:.1} % of its reference is there, which the identification \
+                         cannot see; {u:.1} % is unreachable on the trusted lines, \
                          {total:.1} % in all",
                         hi + 1 - lo
                     )
                 });
-                let over = u > self.gates[c] && !ps.judge_reachable;
+                let hold = over.then(|| {
+                    format!(
+                        "{out:.1} % of its reference is out of reach ({u:.1} % unreachable \
+                         on the trusted lines and {nj:.1} % the identification cannot see), \
+                         over its {gate} % gate: judge it against its reachable reference, \
+                         or widen its gate over {out:.1} %"
+                    )
+                });
+                let note = match (seen, hold) {
+                    (Some(a), Some(b)) => Some(format!("{a}. {b}")),
+                    (a, b) => a.or(b),
+                };
                 let h = over || kinematics_over;
                 held |= h;
                 ControlPrediction {
@@ -1374,7 +1397,9 @@ impl MimoTwrEngine {
     }
 
     /// Answer a prediction hold: one answer per held control. A widened gate
-    /// must be over the control's unreachable part; a control held for its
+    /// must be over what is out of reach for the control (the part
+    /// unreachable on the trusted lines and the untrusted share together,
+    /// [`ControlPrediction::out_of_reach_pct`]); a control held for its
     /// velocity or displacement cannot be answered here.
     pub fn resolve_hold(&mut self, answers: &[HoldAnswer]) -> Result<&Prediction, EngineError> {
         if self.phase != Phase::PredictionHold {
@@ -1398,10 +1423,13 @@ impl MimoTwrEngine {
                 )));
             }
             if let HoldChoice::WidenTolerance { gate_pct } = a.choice {
-                if !(gate_pct.is_finite() && gate_pct > cp.unreachable_pct) {
+                let out = cp.out_of_reach_pct();
+                if !(gate_pct.is_finite() && gate_pct > out) {
                     return Err(EngineError::Hold(format!(
-                        "a gate of {gate_pct} % is not over {}'s unreachable {:.1} %",
-                        a.channel, cp.unreachable_pct
+                        "a gate of {gate_pct} % is not over {}'s {out:.1} % out of reach \
+                         ({:.1} % unreachable on the trusted lines, {:.1} % the \
+                         identification cannot see)",
+                        a.channel, cp.unreachable_pct, cp.not_judged_pct
                     )));
                 }
                 self.gates[c] = gate_pct;

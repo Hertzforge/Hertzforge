@@ -189,7 +189,7 @@ fn mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on
     let over: Vec<_> = p.controls.iter().filter(|c| c.held).cloned().collect();
     assert!(!over.is_empty());
     for c in &p.controls {
-        assert_eq!(c.held, c.unreachable_pct > c.gate_pct, "{}", c.channel);
+        assert_eq!(c.held, c.out_of_reach_pct() > c.gate_pct, "{}", c.channel);
     }
     eprintln!(
         "tall 6x3 unreachable: {:.1?} %",
@@ -259,6 +259,88 @@ fn mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on
         let i: usize = c.channel.parse().unwrap();
         assert_eq!(gates[i], c.unreachable_pct + 10.0);
     }
+}
+
+/// The hold counts what the identification cannot see: on the linear 4x4 at
+/// a 5 % gate every control is reachable on its trusted lines (about 1 %),
+/// but some of its reference lies on lines the model does not trust (about
+/// 6 to 7 % on the default grid). Together that is over the gate, so the run
+/// is held before anything plays, the note names the number and the two
+/// choices, and a widened gate must be over the two together.
+#[test]
+fn mimo_twr_a_reference_the_identification_cannot_see_holds_the_run_with_its_share() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    cfg.tolerances.gate_pct = 5.0;
+    let held = || {
+        let mut e = armed(s, cfg.clone(), r.clone(), builtin("matrix"));
+        let p = e.identify().unwrap().clone();
+        (e, p)
+    };
+    let (mut e, p) = held();
+    for c in &p.controls {
+        eprintln!(
+            "{}: unreachable {:.2} %, untrusted share {:.2} %, together {:.2} %, held {}",
+            c.channel,
+            c.unreachable_pct,
+            c.not_judged_pct,
+            c.out_of_reach_pct(),
+            c.held
+        );
+        assert!(c.unreachable_pct < c.gate_pct, "{c:?}");
+        assert_eq!(c.held, c.out_of_reach_pct() > c.gate_pct, "{c:?}");
+    }
+    assert!(p.held, "a share over the gate did not hold the run");
+    assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
+    assert!(e.play().is_err());
+    assert!(e.reports().is_empty());
+    let over: Vec<_> = p.controls.iter().filter(|c| c.held).cloned().collect();
+    for c in &over {
+        let note = c.note.as_deref().unwrap_or_default();
+        assert!(
+            note.contains(&format!("{:.1} %", c.out_of_reach_pct()))
+                && note.contains("reachable reference")
+                && note.contains("widen"),
+            "{note}"
+        );
+    }
+    // A gate over the trusted part alone, but not over the two together, is
+    // refused.
+    let low = HoldAnswer {
+        channel: over[0].channel.clone(),
+        choice: HoldChoice::WidenTolerance {
+            gate_pct: 0.5 * (over[0].unreachable_pct + over[0].out_of_reach_pct()),
+        },
+    };
+    assert_eq!(e.resolve_hold(&[low]).unwrap_err().reason(), "hold_answer");
+    // A gate over the two together is taken.
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: c.out_of_reach_pct() + 0.5,
+            },
+        })
+        .collect();
+    assert!(!e.resolve_hold(&answers).unwrap().held);
+    assert_eq!(e.state().1, Phase::AwaitingReview);
+    // Or each is judged against its reachable reference.
+    let (mut e, _) = held();
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::JudgeReachable,
+        })
+        .collect();
+    assert!(!e.resolve_hold(&answers).unwrap().held);
 }
 
 #[test]
@@ -444,11 +526,13 @@ fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
     ended_cleanly(&e, &end);
 }
 
-/// Blocker 1 stays closed on the 24 x 12: with the reachable reference zero
-/// on each control's untrusted lines, no control's reachable reference
-/// outgrows its reference (the total it leaves out is at most 100 percent),
-/// the three numbers agree (the untrusted share and the part unreachable on
-/// trusted lines make the total), and the first play plays whole.
+/// Blocker 1 stays closed on the 24 x 12: with each control's reachable
+/// reference on its untrusted lines held to the reference's own magnitude
+/// there (zero where no control is trusted), no control's reachable
+/// reference outgrows its reference (the total it leaves out is under 100
+/// percent), the three numbers agree (the total is at least the part
+/// unreachable on trusted lines, and at most that with twice the untrusted
+/// share), and the first play plays whole.
 #[test]
 fn mimo_twr_on_the_24x12_no_reachable_reference_outgrows_its_reference() {
     let s = TwrStructure::Linear24x12;
@@ -466,10 +550,10 @@ fn mimo_twr_on_the_24x12_no_reachable_reference_outgrows_its_reference() {
             c.channel, c.unreachable_pct, c.not_judged_pct, c.unreachable_total_pct, c.held
         );
         let (t, u, all) = (c.unreachable_pct, c.not_judged_pct, c.unreachable_total_pct);
-        assert!(all <= 100.0 + 1e-9, "{c:?}");
-        assert!(t <= all + 1e-9 && u <= all + 1e-9, "{c:?}");
+        assert!(all < 100.0, "{c:?}");
+        assert!(t <= all + 1e-9, "{c:?}");
         assert!(
-            (all * all - (t * t + u * u)).abs() <= 1e-6 * all.max(1.0).powi(2),
+            all * all <= t * t + 4.0 * u * u + 1e-6 * all.max(1.0).powi(2),
             "{c:?}"
         );
         if u > 0.0 {

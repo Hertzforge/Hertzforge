@@ -31,46 +31,46 @@
       {
         "channel": "1",
         "unreachable_pct": 0.05405672699750293,
-        "untrusted_pct": 0.036535223548781144,
+        "untrusted_pct": 0.03653522354878152,
         "unreachable_total_pct": 0.06524532392012129,
         "gate_pct": 25,
         "held": false,
         "peak_velocity": 0.008978165478479213,
         "displacement_pkpk": 9.679314662993232e-6,
-        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
       },
       {
         "channel": "2",
         "unreachable_pct": 0.014376650575058771,
-        "untrusted_pct": 0.029495206464227926,
+        "untrusted_pct": 0.029495206464228353,
         "unreachable_total_pct": 0.03281242578847389,
         "gate_pct": 25,
         "held": false,
         "peak_velocity": 0.008985950394052136,
         "displacement_pkpk": 9.148559167483928e-6,
-        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
       },
       {
         "channel": "3",
         "unreachable_pct": 0.034574371810068755,
-        "untrusted_pct": 0.03250582903680755,
+        "untrusted_pct": 0.03250582903680789,
         "unreachable_total_pct": 0.047455411782328726,
         "gate_pct": 25,
         "held": false,
         "peak_velocity": 0.008994400975458026,
         "displacement_pkpk": 9.327819214608253e-6,
-        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
       },
       {
         "channel": "4",
         "unreachable_pct": 0.06516837208440167,
-        "untrusted_pct": 0.03981125633732502,
+        "untrusted_pct": 0.03981125633732531,
         "unreachable_total_pct": 0.07636656893750636,
         "gate_pct": 25,
         "held": false,
         "peak_velocity": 0.008983970296449824,
         "displacement_pkpk": 9.847080979104696e-6,
-        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there and its reachable reference there is zero; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
+        "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
       }
     ],
     "drives": [

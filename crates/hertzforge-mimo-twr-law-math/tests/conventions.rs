@@ -515,15 +515,22 @@ fn peak(x: &[f64]) -> f64 {
 }
 
 #[test]
-fn mimo_twr_an_untrusted_line_is_not_judged_and_the_reachable_reference_is_zero_there() {
+fn mimo_twr_an_untrusted_control_reaches_the_model_s_response_held_to_its_reference() {
     // Control 0 of a tall 6x3 untrusted on grid lines 20 to 40 (80 to 160
-    // Hz): nothing is claimed about what it can reach there, so its
-    // reachable reference there is zero and that content is the untrusted
-    // share.
+    // Hz) while the other five are trusted there, and every control
+    // untrusted on grid lines 60 to 70 (240 to 280 Hz). Where the law drives
+    // (the five trusted), control 0's reachable reference is the model's
+    // response to the drive the trusted controls ask for, its magnitude held
+    // to its reference's own; where no control is trusted it is zero. The
+    // untrusted share is the reference's own content on control 0's
+    // untrusted lines in either case.
     let (fs, nr) = (1024.0, 1024usize);
     let s = Structure::seeded(31, 6, 3, 4, 40.0, 300.0, 0.002);
     let mut model = s.model(fs / 256.0, 129);
     model.trusted[20..=40].fill(false);
+    for c in 0..6 {
+        model.trusted[c * 129 + 60..=c * 129 + 70].fill(false);
+    }
     let band = (20.0, 400.0);
     let reference = reference_in_band(34, 6, nr, fs, band);
     let pred = predict(&model, &ctx(fs, band, 6), settle(), &reference).unwrap();
@@ -535,39 +542,83 @@ fn mimo_twr_an_untrusted_line_is_not_judged_and_the_reachable_reference_is_zero_
     let r = channels_rfft(&reference, 6, nr).unwrap();
     let y = channels_rfft(&pred.reachable, 6, nr).unwrap();
     let u = channels_rfft(&pred.untrusted, 6, nr).unwrap();
-    let mut seen = 0;
+    let grid = ModelGrid::new(&model).unwrap();
+    let mut h = vec![C64::new(0.0, 0.0); 18];
+    let w = [0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+    let exact = Regularization::Truncate {
+        condition_limit: f64::INFINITY,
+    };
+    let (mut driven, mut held, mut none) = (0, 0, 0);
+    // The reference on control 0's untrusted lines, for its share.
+    let mut on_untrusted = vec![C64::new(0.0, 0.0); lines];
     for k in 0..lines {
         let f = k as f64 * fs / nr as f64;
-        if f > 84.0 && f < 156.0 {
-            seen += 1;
+        let tol = |x: C64| 1e-9 * x.norm().max(1.0);
+        let in_band = f >= band.0 && f <= band.1;
+        if in_band && !grid.trusted_at(f, 0) {
+            on_untrusted[k] = r[k];
+        }
+        if in_band && !grid.trusted_at(f, 0) && (1..6).all(|c| grid.trusted_at(f, c)) {
+            grid.response_at(f, &mut h);
+            let rv: Vec<C64> = (0..6).map(|c| r[c * lines + k]).collect();
+            let inv = line_inverse(&h, 6, 3, &w, exact, 0.0).unwrap();
+            let mut dv = vec![C64::new(0.0, 0.0); 3];
+            let mut yv = vec![C64::new(0.0, 0.0); 6];
+            mat_vec(&inv.z, 3, 6, &rv, &mut dv);
+            mat_vec(&h, 6, 3, &dv, &mut yv);
+            let want = if yv[0].norm() > r[k].norm() {
+                held += 1;
+                yv[0] * (r[k].norm() / yv[0].norm())
+            } else {
+                yv[0]
+            };
             assert!(
-                y[k].norm() <= 1e-9 * r[k].norm().max(1.0),
-                "line {k}: {}",
+                (y[k] - want).norm() <= tol(r[k]),
+                "line {k}: {} against {want}",
                 y[k]
             );
-            let d = (u[k] - r[k]).norm();
-            assert!(d <= 1e-9 * r[k].norm().max(1.0), "line {k}: {d}");
+            assert!(y[k].norm() <= r[k].norm() * (1.0 + 1e-9), "line {k}");
+            assert!((u[k] - (r[k] - y[k])).norm() <= tol(r[k]), "line {k}");
+            if y[k].norm() > 1e-6 * r[k].norm() {
+                driven += 1;
+            }
+        }
+        if in_band && (0..6).all(|c| !grid.trusted_at(f, c)) {
+            none += 1;
+            for c in 0..6 {
+                let i = c * lines + k;
+                assert!(y[i].norm() <= tol(r[i]), "control {c} line {k}: {}", y[i]);
+                assert!((u[i] - r[i]).norm() <= tol(r[i]), "control {c} line {k}");
+            }
         }
     }
-    assert!(seen > 0);
-    assert!(pred.not_judged_pct[0] > 1.0, "{:?}", pred.not_judged_pct);
-    assert!(pred.not_judged_pct[1..].iter().all(|v| *v == 0.0));
-    assert!(pred.untrusted[nr..].iter().all(|v| *v == 0.0));
-
+    eprintln!("{driven} lines driven for control 0, {held} held to its reference, {none} undriven");
+    assert!(driven > 0 && none > 0);
+    // The untrusted share is the reference's own content on those lines.
+    let share = rms(&hertzforge_mimo_twr_law_math::spectrum::irfft(&on_untrusted, nr).unwrap());
+    let want = 100.0 * share / rms(&reference[..nr]);
+    assert!(
+        (pred.not_judged_pct[0] - want).abs() <= 1e-9 * want.max(1.0),
+        "{} against {want}",
+        pred.not_judged_pct[0]
+    );
     for c in 0..6 {
-        // The three numbers: the untrusted share and the part unreachable
-        // on trusted lines make the total, their squares adding.
+        // The three numbers: the total's square is the trusted part's and
+        // that of the reference less the reachable reference on the
+        // untrusted lines; the latter is at most twice the untrusted share.
         let (t, nj, all) = (
             pred.unreachable_pct[c],
             pred.not_judged_pct[c],
             pred.unreachable_total_pct[c],
         );
-        assert!(
-            (all * all - (t * t + nj * nj)).abs() <= 1e-6 * all.max(1.0).powi(2),
-            "control {c}: {t} and {nj} against {all}"
-        );
-        assert!(all <= 100.0 + 1e-9, "control {c}: {all}");
         let rr = rms(&reference[c * nr..(c + 1) * nr]);
+        let uu = 100.0 * rms(&pred.untrusted[c * nr..(c + 1) * nr]) / rr;
+        assert!(
+            (all * all - (t * t + uu * uu)).abs() <= 1e-6 * all.max(1.0).powi(2),
+            "control {c}: {t} and {uu} against {all}"
+        );
+        assert!(uu <= 2.0 * nj + 1e-9, "control {c}: {uu} against {nj}");
+        assert!(nj > 1.0, "control {c}: {nj}");
         let ry = rms(&pred.reachable[c * nr..(c + 1) * nr]);
         assert!(
             ry <= 2.0 * rr,

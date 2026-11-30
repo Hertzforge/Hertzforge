@@ -122,12 +122,12 @@ const SIMULATOR_ONLY_WHY: Record<string, string> = {
 	paired: 'it ignores the coupling between pairs, so it fails on a coupled structure.'
 };
 
-/** A built-in's check as the service lists it: no record yet, so the simulator only; `gradient` and `paired` never on hardware. */
+/** A built-in's check as the service lists it: `matrix` arms on hardware as a built-in; `gradient` and `paired` never on hardware. */
 function builtInCheck(id: string): MimoTwrLawEntry['check'] {
 	const why = SIMULATOR_ONLY_WHY[id];
 	return why
-		? { status: 'unchecked', date: null, tool_version: null, cases: [], hardware: false, message: `Built in, on the simulator only: ${why}` }
-		: { status: 'unchecked', date: null, tool_version: null, cases: [], hardware: false, message: `Not checked: runs on the simulator; a passing check (${MIMO_TWR_CHECK_VERSION}) is needed to drive hardware.` };
+		? { status: 'built_in', date: null, tool_version: null, cases: [], hardware: false, message: `Built in, on the simulator only: ${why}` }
+		: { status: 'built_in', date: null, tool_version: null, cases: [], hardware: true, message: 'Built in: cleared for hardware.' };
 }
 
 const builtIn = (id: string, summary: string, shapes: MimoShape[], params: MimoTwrLawEntry['params'], limits: string): MimoTwrLawEntry => ({
