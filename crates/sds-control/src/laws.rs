@@ -176,8 +176,8 @@ fn entry_json_common(e: &CatalogEntry) -> Value {
 }
 
 /// The `laws.list` result for `world` (`None`: every world, single-output Random
-/// first, then multiple-output Random, then MIMO Shock, then MIMO Sine, then classical
-/// shock, then SRS shock, then Sine, then TWR).
+/// first, then multiple-output Random, then MIMO Shock, then MIMO Sine, then MIMO TWR,
+/// then classical shock, then SRS shock, then Sine, then TWR).
 pub fn list_json(catalog: &LawCatalog, world: Option<LawWorld>) -> Value {
     let mut laws = Vec::new();
     for w in [
@@ -185,11 +185,11 @@ pub fn list_json(catalog: &LawCatalog, world: Option<LawWorld>) -> Value {
         LawWorld::Mimo,
         LawWorld::ShockMimo,
         LawWorld::SineMimo,
+        LawWorld::TwrMimo,
         LawWorld::ShockClassical,
         LawWorld::ShockSrs,
         LawWorld::Sine,
         LawWorld::Twr,
-        LawWorld::TwrMimo,
     ] {
         if world.is_none_or(|x| x == w) {
             if w == LawWorld::TwrMimo {
