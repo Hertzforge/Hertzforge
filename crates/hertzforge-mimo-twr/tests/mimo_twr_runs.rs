@@ -261,6 +261,71 @@ fn mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on
     }
 }
 
+/// Answering the hold is all or nothing: answers the engine refuses change
+/// no gate, not even the gate of a control answered well before the one
+/// refused. On the tall 6x3 every held control but the last is given a
+/// widened gate that is taken on its own and the last a gate under its out
+/// of reach part; that is refused. Every held control is then judged against
+/// its reachable reference, and the first play's setup carries the gates the
+/// run was configured with.
+#[test]
+fn mimo_twr_a_refused_hold_answer_changes_no_gate() {
+    let s = TwrStructure::Tall6x3;
+    let r = reference(s, SECTION, 11);
+    let cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    let over: Vec<_> = p.controls.iter().filter(|c| c.held).cloned().collect();
+    assert!(over.len() > 1, "the tall 6x3 holds one control only: {p:?}");
+    let last = over.len() - 1;
+    let mixed: Vec<HoldAnswer> = over
+        .iter()
+        .enumerate()
+        .map(|(k, c)| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::WidenTolerance {
+                gate_pct: if k == last {
+                    c.out_of_reach_pct() - 1.0
+                } else {
+                    c.out_of_reach_pct() + 20.0
+                },
+            },
+        })
+        .collect();
+    let err = e.resolve_hold(&mixed).unwrap_err();
+    assert_eq!(err.reason(), "hold_answer", "{err}");
+    assert!(
+        err.to_string()
+            .contains(&format!("is not over {}'s", over[last].channel)),
+        "{err}"
+    );
+    assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
+    assert_eq!(e.prediction(), Some(&p));
+    let answers: Vec<HoldAnswer> = over
+        .iter()
+        .map(|c| HoldAnswer {
+            channel: c.channel.clone(),
+            choice: HoldChoice::JudgeReachable,
+        })
+        .collect();
+    assert!(!e.resolve_hold(&answers).unwrap().held);
+    e.play().unwrap();
+    let gates = e.setup().expect("the first play built the setup");
+    for (k, c) in p.controls.iter().enumerate() {
+        assert_eq!(
+            gates.tolerance.gate_pct[k], c.gate_pct,
+            "{}: a refused answer changed its gate",
+            c.channel
+        );
+    }
+    assert_eq!(e.record().hold_answers, answers);
+}
+
 /// The hold counts what the identification cannot see: on the linear 4x4 at
 /// a 5 % gate every control is reachable on its trusted lines (about 1 %),
 /// but some of its reference lies on lines the model does not trust (about

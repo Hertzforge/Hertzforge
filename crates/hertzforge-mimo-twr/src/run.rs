@@ -1519,12 +1519,14 @@ impl MimoTwrEngine {
     /// must be over what is out of reach for the control (the part
     /// unreachable on the trusted lines and the untrusted share together,
     /// [`ControlPrediction::out_of_reach_pct`]); a control held for its
-    /// velocity or displacement cannot be answered here.
+    /// velocity or displacement cannot be answered here. The answers are
+    /// taken whole or not at all: a refused answer changes no gate.
     pub fn resolve_hold(&mut self, answers: &[HoldAnswer]) -> Result<&Prediction, EngineError> {
         if self.phase != Phase::PredictionHold {
             return Err(self.wrong_state());
         }
         let mut p = self.prediction.clone().expect("held implies a prediction");
+        let mut gates = self.gates.clone();
         for a in answers {
             let c = p
                 .controls
@@ -1551,7 +1553,7 @@ impl MimoTwrEngine {
                         a.channel, cp.unreachable_pct, cp.not_judged_pct
                     )));
                 }
-                self.gates[c] = gate_pct;
+                gates[c] = gate_pct;
                 cp.gate_pct = gate_pct;
             }
             cp.choice = Some(a.choice);
@@ -1561,6 +1563,7 @@ impl MimoTwrEngine {
             return Err(EngineError::Hold("a held control has no answer".into()));
         }
         p.held = false;
+        self.gates = gates;
         self.hold_answers.extend_from_slice(answers);
         self.prediction = Some(p);
         self.state = RunState::Review;
