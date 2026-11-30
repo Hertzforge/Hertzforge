@@ -287,9 +287,9 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 
 	function stateOf(r: Run | null): MimoTwrState {
 		if (!r) {
-			const st = host.station();
+			// As the service sends it: every member, empty, and no station until a run is configured.
 			return {
-				run_id: null, state: 'unconfigured', phase: 'idle', title: '', source: st.source, station: st.ref, structure: null, grid: null, clock: 'unknown',
+				run_id: null, state: 'unconfigured', phase: 'idle', title: '', source: null, station: null, structure: null, grid: null, clock: 'unknown',
 				shape: null, controls: 0, drives: 0, limits: 0, monitors: 0, mode: 'auto', levels_db: [], level_db: null, rung: null,
 				plays: { done: 0, at_rung: 0, of_rung: 0, repeats: 0, of_repeats: null }, progress: null, t_s: null, alarm: false,
 				identification: null, prediction: null, segmenting: null, last_play: null, law: null, misses: 0, record: null, end: null

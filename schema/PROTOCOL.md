@@ -6415,8 +6415,10 @@ Replication" and "MIMO Shock" unless this section says otherwise.
 "state" is the `mimo_twr.state` object below. A run is live while it is armed, running, held, in
 review or stopping. `mimo_twr.configure` replaces a run that is not live; `mimo_twr.reset`
 configures the present run's configuration again on the present table and station;
-`mimo_twr.clear` forgets it (`unconfigured`). A result that carries views travels as a binary
-frame. The laws are listed with `laws.list` and `{"world":"twr_mimo"}`: the built-in laws first
+`mimo_twr.clear` forgets it (`unconfigured`). The unconfigured state carries every member a
+run's does, empty: `title` `""`, `source`, `station` and the rest null, the counts 0, `clock`
+`"unknown"`, `mode` `"auto"`, `levels_db` `[]`, the plays counted 0, `alarm` false. A result that
+carries views travels as a binary frame. The laws are listed with `laws.list` and `{"world":"twr_mimo"}`: the built-in laws first
 (`matrix`, then `gradient`, `paired`), then the imported files. A law is checked with `laws.check`
 as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
 shared with other worlds). An imported law without a passed check for its exact file, at the

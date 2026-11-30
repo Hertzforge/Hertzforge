@@ -423,8 +423,9 @@ export interface MimoTwrState {
 	state: MimoTwrRunState;
 	phase: MimoTwrPhase;
 	title: string;
-	source: DataSource;
-	station: StationRef;
+	/** Null before a run is configured. */
+	source: DataSource | null;
+	station: StationRef | null;
 	/** The simulator structure the run is on; null on hardware. */
 	structure: string | null;
 	grid: MimoTwrGrid | null;

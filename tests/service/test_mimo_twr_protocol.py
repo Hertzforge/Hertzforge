@@ -109,3 +109,17 @@ def test_a_plot_names_its_channel_by_table_id_and_the_state_its_armed_law(valida
     del bad['misses']
     with pytest.raises(jsonschema.ValidationError):
         validate(bad, 'mimoTwrState')
+
+
+def test_the_unconfigured_state_carries_every_member_empty(validate):
+    # As the service sends it before a run is configured (view::state_json(None)).
+    state = _text('event_mimo_twr_state')['data']
+    empty = {k: None for k in state}
+    empty.update(state='unconfigured', phase='idle', title='', clock='unknown', controls=0,
+                 drives=0, limits=0, monitors=0, mode='auto', levels_db=[], alarm=False,
+                 misses=0, plays={'done': 0, 'at_rung': 0, 'of_rung': 0, 'repeats': 0,
+                                  'of_repeats': None})
+    validate(empty, 'mimoTwrState')
+    del empty['levels_db']
+    with pytest.raises(jsonschema.ValidationError):
+        validate(empty, 'mimoTwrState')

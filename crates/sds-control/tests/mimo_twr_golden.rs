@@ -258,6 +258,20 @@ fn mimo_twr_golden_the_review_state_is_the_service_object() {
     same(&message, &read_json("event_mimo_twr_state.json"), "state");
 }
 
+/// The shell reads every member of a state before any run is configured, as
+/// TWR's and MIMO Shock's do: the unconfigured state carries them all, empty.
+#[test]
+fn mimo_twr_golden_the_unconfigured_state_carries_every_member_of_a_run() {
+    let none = view::state_json(None);
+    let run = view::state_json(Some(&review_view()));
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    assert_eq!(keys(&none), keys(&run), "{none}");
+    assert_eq!(none["state"], "unconfigured");
+    assert_eq!(none["levels_db"], json!([]));
+    assert_eq!(none["plays"]["done"], 0);
+    assert_eq!(none["structure"], Value::Null);
+}
+
 #[test]
 fn mimo_twr_golden_the_live_and_data_frames_are_the_service_frames() {
     let v = running_view();

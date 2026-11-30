@@ -147,10 +147,19 @@ pub struct MtView {
     pub progress: Option<(u64, u64)>,
 }
 
-/// `mimo_twr.state`: the run's view, or the unconfigured state.
+/// `mimo_twr.state`: the run's view, or the unconfigured state, which carries
+/// every member of a run's, empty, as TWR's does.
 pub fn state_json(v: Option<&MtView>) -> Value {
     let Some(v) = v else {
-        return json!({"run_id": null, "state": "unconfigured", "phase": "idle", "end": null});
+        return json!({
+            "run_id": null, "state": "unconfigured", "phase": "idle", "title": "",
+            "source": null, "station": null, "structure": null, "grid": null,
+            "clock": "unknown", "shape": null, "controls": 0, "drives": 0, "limits": 0,
+            "monitors": 0, "mode": "auto", "levels_db": [], "level_db": null, "rung": null,
+            "plays": plays_json(&Plays::default()), "progress": null, "t_s": null,
+            "alarm": false, "identification": null, "prediction": null, "segmenting": null,
+            "last_play": null, "law": null, "misses": 0, "record": null, "end": null,
+        });
     };
     json!({
         "run_id": v.run_id, "state": v.state.name(), "phase": v.phase, "title": v.title,
