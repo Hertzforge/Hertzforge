@@ -521,6 +521,18 @@ impl MimoTwrEngine {
         &self.ref_full
     }
 
+    /// Each monitor's reference, conditioned as the controls' are and at
+    /// full level, `record_len` frames, for the monitors that were given
+    /// one, in channel order: what the monitor's readings are taken
+    /// against, scaled to the rung as a control's are.
+    pub fn monitor_references_full(&self) -> Vec<(&str, &[f64])> {
+        self.monitor_ids
+            .iter()
+            .zip(&self.monitor_ref)
+            .filter_map(|(id, r)| Some((id.as_str(), r.as_deref()?)))
+            .collect()
+    }
+
     /// Record the law check's result with the law (the caller's, from the
     /// laws crate's check).
     pub fn set_law_check(&mut self, check: serde_json::Value) {

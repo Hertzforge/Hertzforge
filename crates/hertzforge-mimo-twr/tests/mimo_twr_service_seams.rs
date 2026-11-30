@@ -1,14 +1,16 @@
 //! What the service needs of the engine beyond a run to its end: each play's
 //! measured records handed over between plays, held to a bound; the
-//! operator's moves on the ladder.
+//! operator's moves on the ladder; the monitors' references.
 
 mod common;
 
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
-    LadderMode, LevelRule, MimoTwrConfig, Outcome, Phase, RunState, RungRule,
+    ChannelRole, ColumnAssignment, LadderMode, LevelRule, MimoTwrConfig, MimoTwrEngine, Outcome,
+    Phase, ReferenceColumn, RunState, RungRule,
 };
+use std::sync::Arc;
 
 fn cfg_of(s: TwrStructure) -> MimoTwrConfig {
     let r = reference(s, SECTION, 11);
@@ -186,4 +188,38 @@ fn mimo_twr_an_automatic_ladder_takes_a_rung_down_between_plays() {
     assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
     let up = e.next_rung_db() + 3.0;
     refused(e.jump_to_rung(up));
+}
+
+#[test]
+fn mimo_twr_a_monitor_given_a_reference_has_it_conditioned_as_a_control_s_is() {
+    let s = TwrStructure::BaseArticle5x4;
+    let mut r = reference(s, SECTION, 11);
+    // The article's response is a monitor here, given the first control's
+    // column under its own name.
+    let mut col: ReferenceColumn = r.columns[0].clone();
+    col.name = "m".into();
+    r.columns.push(col);
+    let mut cfg = cfg_of(s);
+    cfg.reference.sha256 = r.sha256.clone();
+    let m = s.limit_outputs().start.to_string();
+    for c in cfg.channels.iter_mut().filter(|c| c.channel == m) {
+        c.role = ChannelRole::Monitor;
+        c.limit = None;
+    }
+    let bare =
+        MimoTwrEngine::new(cfg.clone(), Arc::new(r.clone()), builtin("matrix"), whole).unwrap();
+    assert!(
+        bare.monitor_references_full().is_empty(),
+        "a monitor with no column has no reference"
+    );
+    cfg.reference.columns.push(ColumnAssignment {
+        column: "m".into(),
+        channel: Some(m.clone()),
+    });
+    let e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
+    let n = e.record().record_len;
+    let got = e.monitor_references_full();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, m);
+    assert_eq!(got[0].1, &e.reference_full()[..n]);
 }
