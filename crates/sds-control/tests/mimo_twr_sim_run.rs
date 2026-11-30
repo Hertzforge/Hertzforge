@@ -755,6 +755,183 @@ async fn mimo_twr_a_dropped_controller_ends_in_the_safe_stop() {
     assert_eq!(end["end"]["reason"], "orphan", "{end}");
 }
 
+/// The record's timeline entries.
+fn log_lines(dir: &Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// A panic on the run thread outside an engine call, injected as the first
+/// play is recorded (a test-only hook, built only into debug builds and
+/// honoured only on the simulator), ends the run as a fault that names the
+/// run thread: the state leaves running, stop and abort answer with the end,
+/// the engine's emergency stop is on the timeline, the record is closed with
+/// the reason, and the next configure and run complete without a restart.
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_panic_on_the_run_thread_ends_the_run_by_name_and_the_next_run_completes() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a run whose thread panics");
+    sds_control::mimo_twr::run::fault_injection::panic_in_record_play("a run whose thread panics");
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let i = c
+        .wait_for("the run thread's end", Duration::from_secs(60), |e| {
+            e.topic() == "mimo_twr.state"
+                && e.data()["run_id"] == id
+                && e.data()["state"] == "finished"
+        })
+        .await;
+    let end = c.events[i].data().clone();
+    assert_eq!(end["end"]["outcome"], "fault", "{end}");
+    assert_eq!(end["end"]["reason"], "run_thread", "{end}");
+    let message = end["end"]["message"].as_str().unwrap();
+    assert!(message.contains("run thread"), "{message}");
+    assert!(message.contains("injected"), "{message}");
+    // Stop and abort say the run is over; nothing says it is stopping.
+    for verb in ["mimo_twr.stop", "mimo_twr.abort"] {
+        let r = c.ok(verb, json!({})).await;
+        assert_eq!(r["state"], "finished", "{verb}: {r}");
+        assert_eq!(r["end"]["reason"], "run_thread", "{verb}: {r}");
+    }
+    let now = c.ok("mimo_twr.state", json!({})).await;
+    assert_eq!(now["state"], "finished", "{now}");
+    // The record is closed with the reason, and the timeline has the
+    // engine's emergency stop.
+    let dir = folder(&end);
+    let run = complete(&dir).await;
+    assert_eq!(run["complete"], true);
+    let ended = read_json(&dir.join("end.json"));
+    assert_eq!(ended["end"]["outcome"], "fault", "{ended}");
+    assert_eq!(ended["end"]["reason"], "run_thread", "{ended}");
+    let trip = log_lines(&dir)
+        .into_iter()
+        .find(|l| l["kind"] == "trip" && l["data"]["reason"] == "run_thread")
+        .expect("the run thread's fault on the timeline");
+    assert_eq!(trip["data"]["emergency_stop"], "taken", "{trip}");
+    let _ = std::fs::remove_dir_all(dir);
+    // The service takes the next run without a restart.
+    let next = configure(&mut c, config(s, &sha)).await;
+    assert_ne!(next, id);
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &next, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &next, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let dir = folder(&end);
+    complete(&dir).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Run `cfg`, titled `title`, to its end, after `hook` is given the title;
+/// the end as published, and the end's timeline entry from the record, which
+/// says how the outputs were let go.
+async fn ends(
+    c: &mut Client,
+    mut cfg: Value,
+    title: &str,
+    hook: impl FnOnce(&str),
+) -> (Value, Value) {
+    cfg["title"] = json!(title);
+    hook(title);
+    let id = configure(c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(c, &id, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(c, &id, "finished").await;
+    let dir = folder(&end);
+    complete(&dir).await;
+    let ended = log_lines(&dir)
+        .into_iter()
+        .find(|l| l["kind"] == "state" && l["text"].as_str().unwrap().starts_with("ended ("))
+        .expect("the end on the timeline");
+    assert_eq!(
+        read_json(&dir.join("end.json"))["end"]["outcome"],
+        end["end"]["outcome"]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+    (end, ended)
+}
+
+/// A law fault, a station fault mid-play and an error the engine returns each
+/// end the run by name, with the outputs let go, and the next run completes.
+/// The station fault and the engine error are injected by test-only hooks
+/// (debug builds, the simulator only).
+#[cfg(debug_assertions)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_law_fault_a_station_fault_and_an_engine_error_each_end_the_run_by_name() {
+    use sds_control::mimo_twr::run::fault_injection as inject;
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    // A law that refuses to be built ends the run as a law fault.
+    let law = import_law(&mut c, "law_fixture_twr_mimo_misbehave").await;
+    let mut cfg = config(s, &sha);
+    cfg["law"] = json!({"id": law["id"], "params": {"mode": "new_error"}});
+    let (end, ended) = ends(&mut c, cfg, "a law fault", |_| {}).await;
+    assert_eq!(end["end"]["outcome"], "law_fault", "{end}");
+    assert_eq!(end["end"]["reason"], "law_fault", "{end}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("could not be built"),
+        "{end}"
+    );
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+    // The station's reads fail part way through the first play.
+    let (end, ended) = ends(
+        &mut c,
+        config(s, &sha),
+        "a station fault",
+        inject::fail_station_reads_in_first_play,
+    )
+    .await;
+    assert_eq!(end["end"]["outcome"], "fault", "{end}");
+    assert_eq!(end["end"]["reason"], "station", "{end}");
+    assert_eq!(end["end"]["trip"]["kind"], "station", "{end}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("read failed"),
+        "{end}"
+    );
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+    // The engine returns an error from the first play.
+    let (end, ended) = ends(
+        &mut c,
+        config(s, &sha),
+        "an engine error",
+        inject::engine_error_after_first_play,
+    )
+    .await;
+    assert_eq!(end["end"]["outcome"], "fault", "{end}");
+    assert_eq!(end["end"]["reason"], "config_invalid", "{end}");
+    assert!(
+        end["end"]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("The run stopped in a play: "),
+        "{end}"
+    );
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+    // The service takes the next run.
+    let (end, ended) = ends(&mut c, config(s, &sha), "the next run", |_| {}).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_eq!(ended["data"]["outputs"], "released", "{ended}");
+}
+
 /// Repeats at full level hold the passed drive and are counted as repeats.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_repeats_at_full_level_are_played_and_counted() {

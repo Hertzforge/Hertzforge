@@ -9,7 +9,10 @@
 //! [`Cmd`]s the thread takes between plays; stop and abort reach a play in
 //! flight through the engine's own flags, raised by [`super::MtRun::signal`].
 //! An absent controller holds the next play. Every engine call runs under
-//! `catch_unwind`; a panic ends the run in the emergency stop. At the end the
+//! `catch_unwind`; a panic ends the run in the emergency stop. The thread's
+//! whole loop runs under it too: a panic anywhere else on the thread (the
+//! record, the figures, the view) takes the engine's emergency stop and ends
+//! the run as a `fault` with the reason `run_thread`. At the end the
 //! station is released (by the engine, before it reports the end), the record
 //! is finished, then the hardware lock is dropped, and only then is the end
 //! published.
@@ -219,6 +222,9 @@ struct Actor {
     /// `results/prediction` is written: once, when the prediction is settled
     /// (not held, or the hold answered), or at the end as it stands.
     prediction_written: bool,
+    /// Test only: raised at the first play to fail the station's reads.
+    #[cfg(debug_assertions)]
+    fail_station: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is
@@ -232,6 +238,12 @@ pub fn spawn(
 ) -> std::io::Result<std::thread::JoinHandle<()>> {
     let name = format!("mimo-twr-{}", plan.run_id);
     std::thread::Builder::new().name(name).spawn(move || {
+        // Declared first, so dropped last: after the actor, whose engine
+        // takes its emergency stop and whose lock is let go as it drops.
+        let _last = LastWord {
+            shared: shared.clone(),
+            run_id: plan.run_id.clone(),
+        };
         let mut a = Actor {
             plan,
             shared,
@@ -258,19 +270,295 @@ pub fn spawn(
             records_dropped: 0,
             rung_moved_at: None,
             prediction_written: false,
+            #[cfg(debug_assertions)]
+            fail_station: None,
         };
-        a.run(rx);
+        a.serve(rx);
     })
 }
 
+/// The run thread's last word: if the thread leaves while its published state
+/// is still live (its own handling of a fault failed too), the state says the
+/// run ended on a fault of the run thread, so stop, abort and configure are
+/// answered truly. The actor, dropped before this, has already dropped the
+/// engine (which takes its emergency stop) and the hardware lock.
+struct LastWord {
+    shared: Arc<Shared<MtView>>,
+    run_id: String,
+}
+
+impl Drop for LastWord {
+    fn drop(&mut self) {
+        let v = self.shared.view();
+        if !v.state.is_live() {
+            return;
+        }
+        let mut v = (*v).clone();
+        v.progress = None;
+        v.end = Some(End {
+            outcome: "fault",
+            reason: RUN_THREAD.into(),
+            message: "The run thread stopped on a fault; the run is over.".into(),
+            trip: None,
+            at_s: v.t_s,
+        });
+        v.state = MtState::Finished;
+        v.phase = "aborted";
+        self.shared.publish(&self.run_id, v);
+    }
+}
+
+/// The reason of a run ended by a fault on the run thread outside an engine
+/// call.
+pub const RUN_THREAD: &str = "run_thread";
+
+/// Test only: faults a test injects into a simulator run, to prove each
+/// ends the run by name and lets the outputs go: a panic on the run thread
+/// outside an engine call, a station whose reads fail mid-play, and an error
+/// the engine returns from a play. Built into debug builds only (never a
+/// release), and honoured only on the simulator, never on a hardware station.
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub mod fault_injection {
+    use hertzforge_hal::{
+        AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
+    };
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    static RECORD_PLAY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static STATION_READS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    static ENGINE_ERROR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn add(list: &Mutex<Vec<String>>, title: &str) {
+        list.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(title.to_owned());
+    }
+
+    fn take(list: &Mutex<Vec<String>>, title: &str, station_kind: &str) -> bool {
+        if station_kind != "sim" {
+            return false;
+        }
+        let mut runs = list.lock().unwrap_or_else(|p| p.into_inner());
+        match runs.iter().position(|r| r == title) {
+            Some(i) => {
+                runs.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+
+    // Each is asked for by the run's title, which a test makes its own (run
+    // ids repeat across the services of one test process).
+
+    /// The next run titled `title` panics once on its thread as it records a
+    /// play.
+    pub fn panic_in_record_play(title: &str) {
+        add(&RECORD_PLAY, title);
+    }
+
+    /// The next run titled `title` has a station that fails its reads part
+    /// way through the first play.
+    pub fn fail_station_reads_in_first_play(title: &str) {
+        add(&STATION_READS, title);
+    }
+
+    /// The next run titled `title` has its first play return an engine error
+    /// after it plays.
+    pub fn engine_error_after_first_play(title: &str) {
+        add(&ENGINE_ERROR, title);
+    }
+
+    pub(super) fn at_record_play(title: &str, station_kind: &str) {
+        if take(&RECORD_PLAY, title, station_kind) {
+            panic!("a fault injected by a test as the play was recorded");
+        }
+    }
+
+    pub(super) fn engine_error(title: &str, station_kind: &str) -> bool {
+        take(&ENGINE_ERROR, title, station_kind)
+    }
+
+    /// The station, wrapped to fail its reads once `fail` is raised, when the
+    /// run asked for it; the flag the run raises at its first play.
+    pub(super) fn station(
+        title: &str,
+        station_kind: &str,
+        inner: Box<dyn Backend>,
+    ) -> (Box<dyn Backend>, Option<Arc<AtomicBool>>) {
+        if !take(&STATION_READS, title, station_kind) {
+            return (inner, None);
+        }
+        let fail = Arc::new(AtomicBool::new(false));
+        let b = FailingReads {
+            inner,
+            fail: fail.clone(),
+            reads: 0,
+        };
+        (Box::new(b), Some(fail))
+    }
+
+    /// A station whose reads fail from the 20th read of a start once `fail`
+    /// is raised.
+    struct FailingReads {
+        inner: Box<dyn Backend>,
+        fail: Arc<AtomicBool>,
+        reads: usize,
+    }
+
+    impl Backend for FailingReads {
+        fn caps(&self) -> Caps {
+            self.inner.caps()
+        }
+        fn open(&mut self) -> Result<(), HalError> {
+            self.inner.open()
+        }
+        fn close(&mut self) -> Result<(), HalError> {
+            self.inner.close()
+        }
+        fn take_warnings(&mut self) -> Vec<String> {
+            self.inner.take_warnings()
+        }
+        fn configure(
+            &mut self,
+            table: &hertzforge_channel_table::ChannelTable,
+            acq: &AcquisitionConfig,
+        ) -> Result<ConfiguredActual, HalError> {
+            self.inner.configure(table, acq)
+        }
+        fn arm(&mut self) -> Result<(), HalError> {
+            self.inner.arm()
+        }
+        fn start(&mut self) -> Result<(), HalError> {
+            self.reads = 0;
+            self.inner.start()
+        }
+        fn stop(&mut self) -> Result<(), HalError> {
+            self.inner.stop()
+        }
+        fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+            self.reads += 1;
+            if self.fail.load(Ordering::SeqCst) && self.reads >= 20 {
+                return Err(HalError::Io(
+                    "a fault injected by a test: the station's read failed".into(),
+                ));
+            }
+            self.inner.read_input(out)
+        }
+        fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+            self.inner.write_drive(drive)
+        }
+        fn output_space(&mut self) -> Option<usize> {
+            self.inner.output_space()
+        }
+        fn input_overloads(&mut self) -> Vec<bool> {
+            self.inner.input_overloads()
+        }
+        fn poll_status(&mut self) -> BackendStatus {
+            self.inner.poll_status()
+        }
+        fn emergency_stop(&mut self) -> Result<(), HalError> {
+            self.inner.emergency_stop()
+        }
+    }
+}
+
 impl Actor {
-    fn run(&mut self, rx: Receiver<Cmd>) {
+    /// The thread's loop, under `catch_unwind`: a panic outside an engine
+    /// call (the engine's own are caught in [`Self::call`]) ends the run on a
+    /// fault that names the run thread, and the thread goes on answering, so
+    /// the service is never left with a run that says it is live.
+    fn serve(&mut self, rx: Receiver<Cmd>) {
+        loop {
+            match guarded(|| self.run(&rx)) {
+                Ok(()) => return,
+                Err(words) => self.thread_fault(&words),
+            }
+        }
+    }
+
+    /// End the run after a panic on the run thread outside an engine call:
+    /// the drives first (the engine's emergency stop, confirmed by the engine
+    /// letting the outputs go, else the engine is dropped, which takes it),
+    /// then the end, the record closed with the reason, the lock, and the end
+    /// published. Each step is guarded on its own, so one that fails does not
+    /// keep the next from running.
+    fn thread_fault(&mut self, words: &str) {
+        let published_end = self.shared.view().state == MtState::Finished;
+        self.shared.signals.raise(true);
+        let held = |e: &MimoTwrEngine| guarded(|| e.holds_outputs()).unwrap_or(true);
+        let had_outputs = self.engine.as_ref().is_some_and(held);
+        if let Some(e) = self.engine.as_mut() {
+            if e.end().is_none() {
+                let _ = guarded(|| e.abort());
+            }
+        }
+        let still_held = self.engine.as_ref().is_some_and(held);
+        if still_held {
+            // Dropping the engine takes its emergency stop.
+            self.engine = None;
+        }
+        let drives = if had_outputs {
+            "every drive was taken to zero by the engine's emergency stop"
+        } else {
+            "no drive was held"
+        };
+        let _ = guarded(|| {
+            self.shared.add_log_data(
+                "trip",
+                format!("the run thread stopped on a fault outside the engine: {words}; {drives}"),
+                Some(
+                    json!({"outcome": "fault", "reason": RUN_THREAD, "fault": words,
+                            "emergency_stop": if had_outputs { "taken" } else { "not_needed" },
+                            "engine_dropped": still_held}),
+                ),
+            )
+        });
+        if published_end {
+            return;
+        }
+        let message = format!(
+            "The run thread stopped on a fault outside the engine: {}",
+            sentence(words)
+        );
+        if self.view.state != MtState::Finished {
+            let ended = guarded(|| self.end("fault", RUN_THREAD.into(), message.clone(), None));
+            if ended.is_ok() && self.shared.view().state == MtState::Finished {
+                return;
+            }
+        }
+        // The end began and did not finish: close what is left of it.
+        if self.view.end.is_none() {
+            self.view.end = Some(End {
+                outcome: "fault",
+                reason: RUN_THREAD.into(),
+                message,
+                trip: None,
+                at_s: self.ended_station_s,
+            });
+        }
+        self.view.progress = None;
+        self.view.state = MtState::Finished;
+        self.view.phase = "aborted";
+        if self.record.is_some() && guarded(|| self.finish_record()).is_err() {
+            self.record = None;
+        }
+        self.shared.detach_record();
+        self.lock = None;
+        if guarded(|| self.publish()).is_err() {
+            self.shared.publish(&self.plan.run_id, self.view.clone());
+        }
+    }
+
+    fn run(&mut self, rx: &Receiver<Cmd>) {
         loop {
             let auto = self.plan.cfg.config.ladder.mode == LadderMode::Auto;
             match (self.view.state, self.view.phase) {
                 (MtState::Running, "sysid") => self.identify(),
                 (MtState::Running, _) if auto || self.owed > 0 => {
-                    if !self.between_plays(&rx) {
+                    if !self.between_plays(rx) {
                         self.abandon();
                         return;
                     }
@@ -652,8 +940,21 @@ impl Actor {
         self.shots = Arc::new(AtomicU64::new(0));
         // The scope: every input the station reads, copied into a fixed ring
         // under a lock the loop only tries (MIMO Sine's time tap).
+        #[cfg(debug_assertions)]
+        let inner = {
+            let kind = if matches!(ctx.station, StationPlan::Sim { .. }) {
+                "sim"
+            } else {
+                "ni"
+            };
+            let (b, fail) = fault_injection::station(&self.view.title, kind, built.backend);
+            self.fail_station = fail;
+            b
+        };
+        #[cfg(not(debug_assertions))]
+        let inner = built.backend;
         let timed = crate::mimo_sine::time::TimeTap::wrap(
-            built.backend,
+            inner,
             self.data.scope.clone(),
             rec::input_rows(&ctx.table).len(),
         );
@@ -1083,7 +1384,22 @@ impl Actor {
         self.publish();
         let drive_full = self.engine.as_ref().and_then(|e| e.record().last_drive);
         let reports_before = self.engine.as_ref().map_or(0, |e| e.reports().len());
+        #[cfg(debug_assertions)]
+        if let Some(f) = self.fail_station.take() {
+            f.store(true, Ordering::SeqCst);
+        }
         let r = self.call("a play", |e| e.play().map(|p| p.play_index));
+        #[cfg(debug_assertions)]
+        let r = match r {
+            Some(Ok(_))
+                if fault_injection::engine_error(&self.view.title, self.view.station.kind) =>
+            {
+                Some(Err(EngineError::Config(
+                    "a fault injected by a test after the play".into(),
+                )))
+            }
+            r => r,
+        };
         self.view.progress = None;
         let Some(r) = r else {
             return;
@@ -1337,6 +1653,7 @@ impl Actor {
                 let _ = guarded(|| e.stop());
             }
         }
+        let outputs = self.let_outputs_go();
         self.ended_at = self.started.map(|t| t.elapsed().as_secs_f64());
         self.ended_station_s = self.started.map(|_| self.station_s());
         self.view.progress = None;
@@ -1358,12 +1675,31 @@ impl Actor {
         self.shared.add_log_data(
             "state",
             format!("ended ({outcome}): {message}"),
-            Some(json!({"outcome": outcome, "by": by,
+            Some(json!({"outcome": outcome, "by": by, "outputs": outputs,
                         "end": self.view.end.as_ref().map_or(Value::Null, End::to_json)})),
         );
         self.finish_record();
         let mut lock = self.lock.take();
         release_then_publish(&mut lock, || self.publish());
+    }
+
+    /// At the end: confirm the engine has let the station's outputs go. If it
+    /// still holds them, take its emergency stop; if that does not let them
+    /// go, drop the engine, which takes it. What it took: `released` (the
+    /// engine's own end let them go), `emergency_stop`, or `engine_dropped`.
+    fn let_outputs_go(&mut self) -> &'static str {
+        let held = |e: &MimoTwrEngine| guarded(|| e.holds_outputs()).unwrap_or(true);
+        if !self.engine.as_ref().is_some_and(held) {
+            return "released";
+        }
+        if let Some(e) = self.engine.as_mut() {
+            let _ = guarded(|| e.abort());
+        }
+        if !self.engine.as_ref().is_some_and(held) {
+            return "emergency_stop";
+        }
+        self.engine = None;
+        "engine_dropped"
     }
 
     // ---- the record ----------------------------------------------------------
@@ -1568,6 +1904,8 @@ impl Actor {
     }
 
     fn record_play(&mut self, p: &hertzforge_mimo_twr::PlayReport, facts: &view::PlayFacts) {
+        #[cfg(debug_assertions)]
+        fault_injection::at_record_play(&self.view.title, self.view.station.kind);
         let row = view::play_row(p, &self.view.levels_db, facts);
         self.data.add_row(row.clone());
         self.view.last_play = Some(row.clone());
