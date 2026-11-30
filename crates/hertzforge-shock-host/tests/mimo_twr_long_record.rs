@@ -103,18 +103,17 @@ fn mimo_twr_a_long_record_at_twelve_drives_plays_whole_under_a_watch() {
         count.fetch_add(b.frames(), Ordering::Relaxed);
         WatchVerdict::Continue
     })
-    // The simulator runs faster than real time, so the watch is behind in
-    // frames by design; a long budget keeps a loaded machine from ending the
-    // play late.
-    .with_budget(Duration::from_secs(30));
+    // Half a second: the play may run 32 blocks ahead of the watch.
+    .with_budget(Duration::from_millis(500));
 
     // What the fire is expected to hold at its peak: the record with its quiet
     // surrounds as f32 for the device, every input row as f64, and the watch's
-    // pool (64 blocks at this budget) and its one de-interleaved block.
+    // pool (the 32 blocks the play may run ahead, and two more) and its one
+    // de-interleaved block. The pool is the same for any record length.
     let frames = len + 2 * QUIET;
     let scratch = frames * n * 4;
     let rows = frames * n * 8;
-    let pool = 64 * BLOCK * n * 4 + BLOCK * n * 8;
+    let pool = (32 + 2) * BLOCK * n * 4 + BLOCK * n * 8;
     let expected = scratch + rows + pool;
 
     let before = HELD.load(Ordering::SeqCst);
@@ -134,6 +133,7 @@ fn mimo_twr_a_long_record_at_twelve_drives_plays_whole_under_a_watch() {
     );
 
     assert_eq!(shot.end, WatchEnd::Played);
+    assert_eq!(shot.ahead_blocks, 32);
     assert_eq!(shot.rows.frames, frames);
     assert_eq!(shot.rows.rows.len(), n);
     assert_eq!(frames_seen.load(Ordering::Relaxed), frames);

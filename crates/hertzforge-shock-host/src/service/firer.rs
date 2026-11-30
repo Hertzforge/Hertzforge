@@ -202,9 +202,17 @@ impl PulseRows {
 /// default (see [`InputWatch`]).
 pub const DEFAULT_WATCH_BUDGET: Duration = Duration::from_millis(100);
 
-/// Blocks the watch's queue holds before it has to grow, at most (see
+/// Buffers the watch's pool is filled with before a shot, at most (see
 /// [`InputWatch`]).
 const MAX_WATCH_POOL_BLOCKS: usize = 64;
+
+/// The most blocks a play may run ahead of its watch, whatever the budget: an
+/// hour of blocks at 1 MHz and a one-frame block, so only a budget no station
+/// could keep meets it.
+const MAX_AHEAD_BLOCKS: usize = u32::MAX as usize;
+
+/// How often a held play looks at the operator's cancel flag.
+const HOLD_POLL: Duration = Duration::from_millis(1);
 
 /// What a watch answers for each block of inputs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,54 +271,59 @@ pub type WatchFn = Box<dyn FnMut(&InputBlock<'_>) -> WatchVerdict + Send + 'stat
 /// a callback given each block of input frames as the device delivers it,
 /// that can end the play through the emergency stop.
 ///
-/// # Where it runs, and why the output cannot wait on it
+/// # Where it runs, and how long the output may wait on it
 ///
 /// The callback runs on a thread of its own, started before the shot is armed.
 /// The play thread copies each delivered block into a buffer from a pool and
-/// hands it over through a queue whose send never waits, then goes straight
-/// back to feeding the device. Nothing the callback does, however slow, can
-/// hold up a write: the play thread never waits on the watch while the drive
-/// plays. When the pool runs dry (the watch is more blocks behind than the
-/// pool holds) the play thread allocates another buffer rather than wait; the
-/// pool is sized at the shot to the blocks the device plays in the budget
-/// below, two more, and at most 64, so on a device that keeps real time it does
-/// not run dry before the budget ends the play.
+/// hands it over through a queue whose send never waits, then goes back to
+/// feeding the device. The play may run a stated number of blocks ahead of
+/// the blocks the watch has answered, the blocks the device plays in the
+/// budget below ([`WatchedShot::ahead_blocks`]); while that many wait for an
+/// answer it holds its next write, and never for longer than the budget (see
+/// [`BackendPulseFirer::fire_rows_watched`]). On a device that keeps real time
+/// a watch that keeps up never meets the hold; on one that runs faster (the
+/// simulator) the hold keeps the play to its watch.
+///
+/// # Memory
+///
+/// The queue therefore holds at most the blocks the play may run ahead, and
+/// the pool is that many buffers and two more (filled before the shot, at most
+/// 64 of them; past that a buffer is made when needed): `(A + 2) x B x inputs x
+/// 4` bytes, plus one de-interleaved block of `B x inputs x 8`, the same for a
+/// record of any length. At the default budget, 8192 Hz and a 128-frame block,
+/// `A` is 7: 9 buffers, 147 456 bytes at 32 inputs. Beside it the shot holds
+/// what an unwatched shot holds, the record as f32 for the device (4 bytes a
+/// drive a frame) and every input as f64 (8 bytes an input a frame).
 ///
 /// # The time it may take
 ///
 /// On average, less than one block of device time a block (at the default
-/// block, about 20 ms), or it falls further behind with every block. Any one
-/// block may be answered late by up to the watch's budget
+/// block, about 15.6 ms at 8192 Hz), or it falls further behind with every
+/// block. Any one block may be answered late by up to the watch's budget
 /// ([`DEFAULT_WATCH_BUDGET`], 100 ms, unless [`Self::with_budget`] says
 /// otherwise), counted on the wall clock from the moment the block was handed
 /// over.
 ///
 /// # When it takes longer
 ///
-/// At every block the play thread checks the oldest block the watch has not
-/// answered. Once it has waited longer than the budget, the play is ended
-/// exactly as a stop from the watch ends it, through the emergency stop, and
-/// the shot ends [`WatchEnd::Late`] naming that block. A watch still busy when
-/// the record has played whole is given the budget to finish; past it the
-/// shot ends [`WatchEnd::Late`] with the record played, and the thread is left
-/// to finish on its own, holding the callback (it is never joined, so a stuck
-/// callback cannot hold the run thread). A callback that panics ends the play
-/// the same way, [`WatchEnd::Failed`].
+/// At every block, and while the play is held, the play thread checks the
+/// oldest block the watch has not answered. Once it has waited longer than
+/// the budget, the play is ended exactly as a stop from the watch ends it,
+/// through the emergency stop, and the shot ends [`WatchEnd::Late`] naming
+/// that block. A watch still busy when the record has played whole is given
+/// the budget to finish; past it the shot ends [`WatchEnd::Late`] with the
+/// record played. A late thread is never joined, so a stuck callback cannot
+/// hold the run thread; once the fire has returned it calls the callback no
+/// more (a call already running finishes first). A callback that panics ends
+/// the play the same way, [`WatchEnd::Failed`], and so does a watch thread
+/// that ends without an answer.
 ///
 /// # What a stop costs, in frames
 ///
 /// A stop is seen at the play's next block boundary, the one place the device
-/// can be told anything (`play_block_wise`'s cancel check). From the last frame
-/// the watch had judged, the device clocks: the frames read while the watch
-/// decided (for a watch that keeps up, at most one block more); then, after
-/// the emergency stop, what that station takes to bring its outputs to zero.
-/// On the simulator the emergency ramp scales every drive, the frames still
-/// queued included, by 0.99 a frame until it is under 1e-4 and then holds it
-/// at exactly zero: 917 frames. On a station that cannot preempt a committed
-/// queue the frames already queued still play out first
-/// ([`WatchedShot::queued_at_stop`]) and then that station's own emergency
-/// taper. The safety tests measure it on the simulator at two and at twelve
-/// drives.
+/// can be told anything (`play_block_wise`'s cancel check before each write).
+/// [`BackendPulseFirer::fire_rows_watched`] states the bound as a formula in
+/// the budget, the block, the station's queue and its taper.
 ///
 /// # The lag
 ///
@@ -318,7 +331,8 @@ pub type WatchFn = Box<dyn FnMut(&InputBlock<'_>) -> WatchVerdict + Send + 'stat
 /// here: the frames the response trails the drive by on this station, which the
 /// caller measures (this firer does not). Stated wrongly, every index is off by
 /// the error, so record frame `k` of an input is no longer the response to drive
-/// frame `k`.
+/// frame `k`. A lag longer than the quiet lead-out, or as long as the record,
+/// is refused.
 pub struct InputWatch {
     lag_frames: usize,
     budget: Duration,
@@ -425,6 +439,14 @@ pub struct WatchedShot {
     /// short (0 when it was not): on a station that cannot preempt its queue,
     /// these still play before its emergency taper.
     pub queued_at_stop: usize,
+    /// How many blocks the play may run ahead of the blocks the watch has
+    /// answered (see [`BackendPulseFirer::fire_rows_watched`] for the bound
+    /// it sets on a stop).
+    pub ahead_blocks: usize,
+    /// A failure of the station that came after the watch had already ended
+    /// the play (the watch's end above still stands, and the play was still
+    /// torn down through the emergency stop). `None` otherwise.
+    pub fault: Option<String>,
 }
 
 /// The fire-path seam (see the module docs).
@@ -607,6 +629,11 @@ pub struct BackendPulseFirer<B: Backend> {
     /// alignment investigation asks and reconstructing it from a driver log is
     /// how the last two sittings were spent.
     last_committed: usize,
+    /// Set when a watched play ended in the emergency stop: why the next fire
+    /// is refused until [`PulseFirer::arm`] brings the station up again.
+    /// `None` for a firer no watch has stopped, so an unwatched caller never
+    /// sees it.
+    spent: Option<String>,
 }
 
 impl<B: Backend> BackendPulseFirer<B> {
@@ -662,6 +689,7 @@ impl<B: Backend> BackendPulseFirer<B> {
             drive_scratch: Vec::new(),
             pre_start_cap: None,
             last_committed: 0,
+            spent: None,
         })
     }
 
@@ -852,6 +880,68 @@ impl<B: Backend> BackendPulseFirer<B> {
     /// the operator's cancel flag is still [`ServiceError::Cancelled`] and a
     /// withheld shot still [`ServiceError::Withheld`], as from
     /// [`Self::fire_rows`].
+    ///
+    /// # The play is held to its watch
+    ///
+    /// The play runs at most `A` blocks ahead of the blocks the watch has
+    /// answered, `A = max(1, ceil(budget x rate / block))`: the blocks the
+    /// station plays in the watch's budget ([`WatchedShot::ahead_blocks`]; 7
+    /// at the default budget, 8192 Hz and a 128-frame block). While `A` blocks
+    /// wait for an answer the play holds its next write, until the watch
+    /// answers one, the operator cancels, or the oldest has waited the budget,
+    /// which ends the play [`WatchEnd::Late`] through the emergency stop. A
+    /// slow watch therefore holds the output for at most the budget. On a
+    /// station that keeps real time a watch that keeps up never meets the
+    /// hold: by the time `A` blocks wait, the oldest has waited about the
+    /// budget. On a station that runs faster than real time (the simulator)
+    /// the hold is what keeps the play to its watch, so a stop there cuts the
+    /// play short as it would on a real station, and a watch that keeps up
+    /// with real time is never late.
+    ///
+    /// # What a stop costs, in frames
+    ///
+    /// From the input frame that trips the watch (record frame `k`, the
+    /// response to drive frame `k`), the station clocks at most
+    /// `A x B - 1 + Q + R` frames before every drive is at zero. `B` is the
+    /// block. `A x B - 1` is the rest of the tripping block and the `A - 1`
+    /// blocks the play may read while the watch decides; with `A` as above it
+    /// is under `budget x rate + B`. `Q` is the frames the station still held
+    /// at the stop and cannot preempt ([`WatchedShot::queued_at_stop`] on such
+    /// a station; nothing on one whose emergency stop takes its queue down
+    /// with it). `R` is the station's emergency taper. Counted from drive
+    /// frame `k`, add the lag. On the simulator `Q` is 0 and `R` is 917
+    /// frames, so at the default budget, 8192 Hz and a 128-frame block a stop
+    /// costs at most 895 + 917 = 1812 frames from the tripping frame (1685 from
+    /// the last frame of its block), which the safety tests measure. The
+    /// bound is computed from the code's contract (the hold,
+    /// `play_block_wise`'s cancel check before every write, each station's
+    /// stated emergency stop) and is not measured on hardware.
+    ///
+    /// # The lag
+    ///
+    /// A lag longer than the quiet lead-out is refused by name before
+    /// anything is armed: the play reads the record and its two quiet
+    /// surrounds and no more, so the response to the record's last frames
+    /// would come after the last read and never be judged. A lag as long as
+    /// the record, or longer, is refused the same way. The fire does not
+    /// lengthen the capture to cover a longer lag, because the watched shot is
+    /// the unwatched shot frame for frame; a caller with a longer lag gives
+    /// the service a longer quiet surround.
+    ///
+    /// # After an emergency stop
+    ///
+    /// A play that ended in the emergency stop leaves the firer as the
+    /// single-drive player leaves its station after an abort: not brought up.
+    /// Every later fire, watched or not, is refused by name until
+    /// [`PulseFirer::arm`] has brought the station up again, on the simulator
+    /// as on hardware. That arm closes the station first and then opens,
+    /// configures and parks it as at the first arm; if the station cannot be
+    /// brought up after its emergency stop the arm fails, and the firer is
+    /// rebuilt. If the
+    /// emergency stop itself fails, the ordinary stop is used in its place and
+    /// the failure is returned. A station failure after the watch had already
+    /// ended the play still ends in the emergency stop, and is reported beside
+    /// the watch's end ([`WatchedShot::fault`]).
     pub fn fire_rows_watched(
         &mut self,
         drive: &[f64],
@@ -860,7 +950,59 @@ impl<B: Backend> BackendPulseFirer<B> {
         watch: InputWatch,
     ) -> Result<WatchedShot, ServiceError> {
         self.check_width(drive, n_drive)?;
+        self.refuse_if_spent()?;
+        self.check_lag(drive.len() / n_drive, watch.lag_frames)?;
         self.shoot_watched(drive, n_drive, ctl, watch)
+    }
+
+    /// A watched play's lag against the lead-out and the record (see
+    /// [`Self::fire_rows_watched`]).
+    fn check_lag(&self, record: usize, lag: usize) -> Result<(), ServiceError> {
+        let q = self.quiet_frames;
+        if lag > q {
+            return Err(ServiceError::Fire(format!(
+                "the watch's lag of {lag} frames is longer than the {q}-frame quiet lead-out: \
+                 the response to the record's last {} frames would never be judged",
+                lag - q
+            )));
+        }
+        if lag >= record {
+            return Err(ServiceError::Fire(format!(
+                "the watch's lag of {lag} frames is as long as the {record}-frame record or \
+                 longer: none of the record would be judged"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuse a fire after a watched play's emergency stop, until the firer is
+    /// armed again (see [`Self::fire_rows_watched`]).
+    fn refuse_if_spent(&self) -> Result<(), ServiceError> {
+        match &self.spent {
+            Some(why) => Err(ServiceError::Fire(format!(
+                "{why}; arm the firer again (a fresh bring-up) before the next fire"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// The emergency stop that ends a watched play, and the firer left needing
+    /// a fresh bring-up. When the emergency stop fails, the ordinary stop
+    /// takes its place and the failure is the answer.
+    fn watched_emergency_stop(&mut self) -> Result<(), ServiceError> {
+        self.spent = Some("a watched play ended in the emergency stop".into());
+        match self.backend.emergency_stop() {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let fallback = match self.backend.stop() {
+                    Ok(()) => "the ordinary stop was used in its place".to_string(),
+                    Err(s) => format!("the ordinary stop in its place failed too: {s}"),
+                };
+                Err(ServiceError::Fire(format!(
+                    "the emergency stop that ends a watched play failed: {e}; {fallback}"
+                )))
+            }
+        }
     }
 
     /// The width checks both multi-drive fires make before anything is armed.
@@ -893,6 +1035,7 @@ impl<B: Backend> BackendPulseFirer<B> {
         n_drive: usize,
         ctl: &mut FireControl<'_>,
     ) -> Result<(usize, usize), ServiceError> {
+        self.refuse_if_spent()?;
         let q = self.quiet_frames;
         let n_inputs = self.n_inputs;
 
@@ -1004,9 +1147,11 @@ impl<B: Backend> BackendPulseFirer<B> {
     /// [`Self::shoot`] with a watch (see [`InputWatch`] for where it runs and
     /// what it costs). The shot is the same, step for step: the same bring-up,
     /// the same play over the same record with the same commit, the same rows
-    /// read. Three things are added. Before the bring-up, the watch's thread
+    /// read. Four things are added. Before the bring-up, the watch's thread
     /// is started and its pool filled. In the play, each delivered block is
-    /// also copied to the watch and the watch's lateness checked. And the play
+    /// also copied to the watch and the watch's lateness checked, and the next
+    /// write is held while the play is its stated number of blocks ahead of
+    /// the watch (see [`Self::fire_rows_watched`]). And the play
     /// reads a flag of the watch's own in place of the operator's: the
     /// operator's flag is copied into it at every block (and once before the
     /// play), so an operator's cancel is seen at the same block boundary as on
@@ -1019,7 +1164,9 @@ impl<B: Backend> BackendPulseFirer<B> {
     /// and the operator both stopped the play, the watch's end is reported
     /// and the emergency stop used, the stronger of the two teardowns. A play
     /// the watch ended is torn down with the emergency stop instead of the
-    /// stop.
+    /// stop, and so is one the station failed after the watch had ended it.
+    /// While the play is held the operator's flag is looked at every
+    /// millisecond.
     fn shoot_watched(
         &mut self,
         drive: &[f64],
@@ -1039,18 +1186,22 @@ impl<B: Backend> BackendPulseFirer<B> {
         // The watch's thread and its pool, before anything is armed, so the
         // cost lands in the bring-up and never after the start.
         let block = self.block_frames.max(1);
-        let pool_blocks = watch_pool_blocks(budget, self.actual_fs_hz, block);
+        let ahead = watch_ahead_blocks(budget, self.actual_fs_hz, block);
         let (tx, rx) = mpsc::channel::<WatchMsg>();
         let (free_tx, free_rx) = mpsc::channel::<Vec<f32>>();
         let (done_tx, done_rx) = mpsc::channel::<()>();
-        for _ in 0..pool_blocks {
+        for _ in 0..watch_pool_blocks(ahead) {
             let _ = free_tx.send(Vec::with_capacity(block * n_inputs));
         }
-        let shared = Arc::new(WatchShared::default());
+        let shared = Arc::new(WatchShared {
+            alive: AtomicBool::new(true),
+            ..WatchShared::default()
+        });
         let theirs = Arc::clone(&shared);
+        let play_thread = std::thread::current();
         std::thread::Builder::new()
             .name("play-watch".into())
-            .spawn(move || run_watch(watch, rx, free_tx, done_tx, theirs, n_inputs))
+            .spawn(move || run_watch(watch, rx, free_tx, done_tx, theirs, play_thread, n_inputs))
             .map_err(|e| ServiceError::Fire(format!("the play's watch could not start: {e}")))?;
         let lead = i64::try_from(q.saturating_add(lag_frames)).unwrap_or(i64::MAX);
         let mut feed = Feed {
@@ -1059,7 +1210,8 @@ impl<B: Backend> BackendPulseFirer<B> {
             done: done_rx,
             shared,
             budget,
-            pending: VecDeque::with_capacity(pool_blocks),
+            ahead,
+            pending: VecDeque::with_capacity(watch_pool_blocks(ahead)),
             popped: 0,
             next_first: -lead,
             late: None,
@@ -1103,6 +1255,9 @@ impl<B: Backend> BackendPulseFirer<B> {
                 if let Some(obs) = observer.as_mut() {
                     obs(delivered, total);
                 }
+                // The next write waits here while the play is `ahead` blocks
+                // in front of its watch.
+                feed.hold(cancel);
             },
         );
 
@@ -1123,12 +1278,15 @@ impl<B: Backend> BackendPulseFirer<B> {
                 // abort. The HAL's emergency stop takes every drive down,
                 // what the device still holds included.
                 Some(end) => {
-                    self.backend.emergency_stop().map_err(hal_err)?;
+                    let rows = captured(rows, delivered);
+                    self.watched_emergency_stop()?;
                     Ok(WatchedShot {
-                        rows: captured(rows, delivered),
+                        rows,
                         record_frames,
                         end,
                         queued_at_stop: frames_committed.saturating_sub(frames_done),
+                        ahead_blocks: ahead,
+                        fault: None,
                     })
                 }
                 // 5, the operator's cancel: the park, as on every shot.
@@ -1141,11 +1299,28 @@ impl<B: Backend> BackendPulseFirer<B> {
                     })
                 }
             },
-            // 5: park, and the play's own failure is the answer.
-            Err(e) => {
-                let _ = self.backend.stop();
-                Err(stream_err(e))
-            }
+            Err(e) => match feed.cut_short_end() {
+                // 5, the station failed after the watch had ended the play:
+                // the watch's end stands, and so does its teardown. What the
+                // station still held is not known.
+                Some(end) => {
+                    let rows = captured(rows, delivered);
+                    self.watched_emergency_stop()?;
+                    Ok(WatchedShot {
+                        rows,
+                        record_frames,
+                        end,
+                        queued_at_stop: 0,
+                        ahead_blocks: ahead,
+                        fault: Some(stream_err(e).to_string()),
+                    })
+                }
+                // 5: park, and the play's own failure is the answer.
+                None => {
+                    let _ = self.backend.stop();
+                    Err(stream_err(e))
+                }
+            },
             // 5: park. The record played whole; the watch is given its budget
             // to answer the blocks it still holds.
             Ok(_) => {
@@ -1156,21 +1331,30 @@ impl<B: Backend> BackendPulseFirer<B> {
                     record_frames,
                     end,
                     queued_at_stop: 0,
+                    ahead_blocks: ahead,
+                    fault: None,
                 })
             }
         }
     }
 }
 
-/// The pool a watched shot starts with: the blocks the device plays in the
-/// budget, two more, at most [`MAX_WATCH_POOL_BLOCKS`].
-fn watch_pool_blocks(budget: Duration, fs_hz: Option<f64>, block: usize) -> usize {
-    let blocks = fs_hz
+/// The blocks a watched play may run ahead of its watch: the blocks the
+/// station plays in the budget, at least one (see
+/// [`BackendPulseFirer::fire_rows_watched`]). Before the rate is known, one.
+fn watch_ahead_blocks(budget: Duration, fs_hz: Option<f64>, block: usize) -> usize {
+    fs_hz
         .filter(|fs| fs.is_finite() && *fs > 0.0)
         .map(|fs| (budget.as_secs_f64() * fs / block.max(1) as f64).ceil())
-        .filter(|n| n.is_finite() && *n >= 0.0)
-        .map_or(0, |n| n.min(MAX_WATCH_POOL_BLOCKS as f64) as usize);
-    (blocks + 2).min(MAX_WATCH_POOL_BLOCKS)
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map_or(1, |n| n.min(MAX_AHEAD_BLOCKS as f64) as usize)
+}
+
+/// The buffers a watched shot starts its pool with: the most it can need
+/// (the blocks waiting for an answer, at most `ahead`, and one in hand), at
+/// most [`MAX_WATCH_POOL_BLOCKS`]; past that a buffer is made when needed.
+fn watch_pool_blocks(ahead: usize) -> usize {
+    ahead.saturating_add(2).min(MAX_WATCH_POOL_BLOCKS)
 }
 
 /// What the play thread and the watch's thread share.
@@ -1182,6 +1366,10 @@ struct WatchShared {
     answered: AtomicUsize,
     /// The watch's own end (a stop, or a failure), once.
     end: Mutex<Option<WatchEnd>>,
+    /// The watch's thread is running (it clears this however it ends).
+    alive: AtomicBool,
+    /// The fire has returned: the watch's thread calls the watch no more.
+    closed: AtomicBool,
 }
 
 impl WatchShared {
@@ -1206,6 +1394,8 @@ struct Feed {
     done: mpsc::Receiver<()>,
     shared: Arc<WatchShared>,
     budget: Duration,
+    /// The play holds while this many blocks wait for an answer.
+    ahead: usize,
     /// Blocks handed over and not yet answered: when, and their first frame.
     pending: VecDeque<(Instant, i64)>,
     /// Blocks taken off `pending` because the watch answered them.
@@ -1258,6 +1448,37 @@ impl Feed {
             }
         }
         self.check_late();
+    }
+
+    /// Hold the play while `ahead` blocks wait for an answer: until the watch
+    /// answers one, the oldest has waited the budget (late), the operator
+    /// cancels, or the watch's thread is gone. Returns at once when the play
+    /// is ending.
+    fn hold(&mut self, cancel: Option<&AtomicBool>) {
+        loop {
+            self.check_late();
+            if self.shared.halt.load(Ordering::SeqCst) || self.pending.len() < self.ahead {
+                return;
+            }
+            if !self.shared.alive.load(Ordering::SeqCst) {
+                if self.gone.is_none() && !self.has_end() {
+                    self.gone = Some(self.next_first - 1);
+                }
+                self.shared.halt.store(true, Ordering::SeqCst);
+                return;
+            }
+            self.copy_cancel(cancel);
+            if self.shared.halt.load(Ordering::SeqCst) {
+                return;
+            }
+            let Some(&(handed, _)) = self.pending.front() else {
+                return;
+            };
+            let left = self.budget.saturating_sub(handed.elapsed());
+            // Woken by each answer and by the thread's end; the poll is for
+            // the operator's flag, which wakes nobody.
+            std::thread::park_timeout(left.min(HOLD_POLL));
+        }
     }
 
     /// Drop the answered blocks from `pending`; end the play when the oldest
@@ -1341,6 +1562,13 @@ impl Feed {
     }
 }
 
+impl Drop for Feed {
+    /// The fire is returning: the watch is not called on its blocks again.
+    fn drop(&mut self) {
+        self.shared.closed.store(true, Ordering::SeqCst);
+    }
+}
+
 fn with_cut_short(end: WatchEnd, cut: bool) -> WatchEnd {
     match end {
         WatchEnd::Played => WatchEnd::Played,
@@ -1369,18 +1597,41 @@ fn with_cut_short(end: WatchEnd, cut: bool) -> WatchEnd {
 }
 
 /// The watch's thread: de-interleave each block, ask the watch, and answer.
-/// It ends on a stop, on a failure, or when the play closes the queue; a
-/// panic in the watch is caught here and is the watch's failure.
+/// It ends on a stop, on a failure, when the play is ending, when the fire has
+/// returned, or when the play closes the queue; a panic in the watch is caught
+/// here and is the watch's failure. Each answer, and the thread's end, wakes
+/// the play thread if it is held.
 fn run_watch(
     mut watch: WatchFn,
     rx: mpsc::Receiver<WatchMsg>,
     free: mpsc::Sender<Vec<f32>>,
     done: mpsc::Sender<()>,
     shared: Arc<WatchShared>,
+    play: std::thread::Thread,
     n_inputs: usize,
 ) {
+    /// However the thread ends: no longer alive, and the play told.
+    struct Ending<'a> {
+        shared: &'a WatchShared,
+        play: &'a std::thread::Thread,
+    }
+    impl Drop for Ending<'_> {
+        fn drop(&mut self) {
+            self.shared.alive.store(false, Ordering::SeqCst);
+            if !self.shared.closed.load(Ordering::SeqCst) {
+                self.play.unpark();
+            }
+        }
+    }
+    let _ending = Ending {
+        shared: &shared,
+        play: &play,
+    };
     let mut data: Vec<f64> = Vec::new();
     while let Ok(msg) = rx.recv() {
+        if shared.closed.load(Ordering::SeqCst) || shared.halt.load(Ordering::SeqCst) {
+            break;
+        }
         let frames = msg.frames;
         data.clear();
         data.resize(frames * n_inputs, 0.0);
@@ -1416,6 +1667,9 @@ fn run_watch(
             break;
         }
         shared.answered.fetch_add(1, Ordering::SeqCst);
+        if !shared.closed.load(Ordering::SeqCst) {
+            play.unpark();
+        }
         let _ = free.send(msg.buf);
     }
     let _ = done.send(());
@@ -1461,6 +1715,12 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
     /// idle-starvation the baseline actually measured ("drive output accepted
     /// nothing after 0 frames"). Parked tasks cannot do either.
     fn arm(&mut self) -> Result<(), ServiceError> {
+        // After a watched play's emergency stop, a fresh bring-up: closed
+        // first (safe from any state on every backend), then opened as at the
+        // first arm. A firer no watch has stopped never takes this branch.
+        if self.spent.is_some() {
+            self.backend.close().map_err(hal_err)?;
+        }
         self.backend.open().map_err(hal_err)?;
         let requested = self
             .requested_rate_hz
@@ -1525,6 +1785,8 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
         // and UNRESERVES them, which is the state every fire starts from.
         self.backend.arm().map_err(hal_err)?;
         self.backend.stop().map_err(hal_err)?;
+        // Brought up afresh: a watched play's emergency stop no longer holds.
+        self.spent = None;
         Ok(())
     }
 

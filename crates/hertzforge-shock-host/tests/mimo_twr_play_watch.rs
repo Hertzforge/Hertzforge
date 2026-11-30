@@ -2,17 +2,17 @@
 //! as the device delivers it, on its own thread, able to end the play through the
 //! emergency stop.
 //!
-//! Every test runs on the simulator. The structure is a flat, unit-gain FRF structure
-//! that routes each drive to one input and nothing else, so it is a pure delay
-//! (the FRF's partition latency plus any transport delay) and each input row is
-//! its drive, shifted: where a drive is, and when it reaches zero, is read
-//! straight off the inputs, on every drive at once.
+//! Every test runs on the plain simulator, which runs faster than real time:
+//! the firer itself holds the play to its watch, so no test paces the station.
+//! The structure is a flat, unit-gain FRF structure that routes each drive to
+//! one input and nothing else, so it is a pure delay (the FRF's partition
+//! latency plus any transport delay) and each input row is its drive, shifted:
+//! where a drive is, and when it reaches zero, is read straight off the inputs,
+//! on every drive at once.
 //!
-//! The station is wrapped so a test can see what it was given (the frames written
-//! after the start, the stops and emergency stops) and, where a test needs it,
-//! can run its clock in step with the watch (a gate: a watch that keeps up, so
-//! the stop latency is the firer's own) or at the wall clock (a device that keeps
-//! real time, for the budget).
+//! The station is wrapped so a test can see what it was given (the frames
+//! written after the start, the stops and emergency stops) and, where a test
+//! needs it, can fail a read or its emergency stop.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_hal::{
@@ -25,7 +25,7 @@ use hertzforge_shock_host::service::firer::{
 };
 use hertzforge_shock_host::{BackendPulseFirer, PulseFirer, ServiceError};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const FS: f64 = 8192.0;
@@ -36,11 +36,26 @@ const STRUCTURE_DELAY: usize = 32;
 const BLOCK: usize = 128;
 /// The simulator's emergency ramp: 0.99 a frame until under 1e-4, then exactly 0.
 const RAMP_FRAMES: usize = 917;
-/// The stop latency this firer states for a watch that keeps up: one block
-/// more read while the watch decides, then the station's emergency ramp.
-const STATED_STOP_FRAMES: usize = BLOCK + RAMP_FRAMES;
+/// The blocks a play may run ahead of its watch at the default budget:
+/// ceil(100 ms x 8192 Hz / 128).
+const DEFAULT_AHEAD: usize = 7;
 /// A drive below this is zero (the FRF's round-off is near 1e-16).
 const ZERO: f64 = 1e-9;
+/// How long a test waits on another thread before it gives up, so a defect
+/// fails the test instead of hanging it.
+const SAFETY: Duration = Duration::from_secs(20);
+/// What the stopping watches cost a block: sixteen times faster than a real
+/// station at `FS` needs (15.6 ms a block), and slower than the simulator
+/// delivers, so a play the firer did not hold to its watch would outrun it.
+const WATCH_COST: Duration = Duration::from_millis(1);
+
+/// The frames the firer states a stop may cost on the simulator, counted from
+/// the last frame of the block the watch stopped on: the blocks read ahead
+/// while the watch decided, then the simulator's emergency ramp (its queue is
+/// ramped with it, so it adds nothing).
+fn stated_stop_frames(ahead_blocks: usize) -> usize {
+    (ahead_blocks - 1) * BLOCK + RAMP_FRAMES
+}
 
 /// A block as a watch saw it: its first record frame, and each slot's frames.
 type SeenBlock = (i64, Vec<Vec<f64>>);
@@ -51,57 +66,25 @@ type SlotFrames = Vec<(i64, f64)>;
 // The station
 // ---------------------------------------------------------------------------
 
-/// Runs the station's clock in step with a watch: read `n` of a play waits until
-/// the watch has answered `n` blocks. A watch that has said stop no longer
-/// answers, so 50 ms after it does the gate opens for good, by which time the
-/// firer has seen the stop.
-#[derive(Default)]
-struct Gate {
-    answered: AtomicUsize,
-    stopped_at: Mutex<Option<Instant>>,
-}
-
-impl Gate {
-    fn answer(&self) {
-        self.answered.fetch_add(1, Ordering::SeqCst);
-    }
-
-    fn said_stop(&self) {
-        *self.stopped_at.lock().unwrap() = Some(Instant::now());
-    }
-
-    fn wait_for(&self, n: usize) {
-        let t0 = Instant::now();
-        loop {
-            if self.answered.load(Ordering::SeqCst) >= n {
-                return;
-            }
-            if let Some(at) = *self.stopped_at.lock().unwrap() {
-                if at.elapsed() >= Duration::from_millis(50) {
-                    return;
-                }
-            }
-            // A safety net so a watch that never answers cannot hang the test:
-            // the gate opens for good.
-            if t0.elapsed() > Duration::from_secs(2) {
-                self.answered.store(usize::MAX / 2, Ordering::SeqCst);
-                return;
-            }
-            std::thread::yield_now();
-        }
-    }
-}
-
 #[derive(Default, Debug)]
 struct Log {
     running: bool,
     reads: usize,
     frames_read: usize,
+    starts: usize,
     written_after_start: usize,
     stops: usize,
     emergency_stops: usize,
     /// Every drive sample the station accepted, in order.
     accepted: Vec<f32>,
+}
+
+/// A read that fails: on read `at` of a play, the station says it has entered
+/// the read, waits for `release`, then fails the read.
+struct ReadFault {
+    at: usize,
+    entered: Arc<AtomicBool>,
+    release: Arc<AtomicBool>,
 }
 
 /// The simulator behind a shared handle, so a test can keep its clock running
@@ -110,10 +93,9 @@ struct Log {
 struct Station {
     sim: Arc<Mutex<SimBackend>>,
     log: Arc<Mutex<Log>>,
-    gate: Option<Arc<Gate>>,
-    /// Keep the wall clock: a read returns no sooner than its frames' time.
-    real_time: bool,
-    started_at: Arc<Mutex<Option<Instant>>>,
+    read_fault: Option<Arc<ReadFault>>,
+    /// The emergency stop fails, without touching the simulator.
+    fail_emergency_stop: bool,
 }
 
 impl Station {
@@ -121,20 +103,9 @@ impl Station {
         Station {
             sim: Arc::new(Mutex::new(sim)),
             log: Arc::new(Mutex::new(Log::default())),
-            gate: None,
-            real_time: false,
-            started_at: Arc::new(Mutex::new(None)),
+            read_fault: None,
+            fail_emergency_stop: false,
         }
-    }
-
-    fn gated(mut self, gate: Arc<Gate>) -> Self {
-        self.gate = Some(gate);
-        self
-    }
-
-    fn real_time(mut self) -> Self {
-        self.real_time = true;
-        self
     }
 
     /// Run the clock on for `frames` after the fire: what the inputs read.
@@ -157,6 +128,18 @@ impl Station {
             }
         }
         rows
+    }
+
+    fn take_log(&self) -> Log {
+        std::mem::take(&mut *self.log.lock().unwrap())
+    }
+}
+
+/// Wait for `flag`, at most [`SAFETY`].
+fn wait_for(flag: &AtomicBool) {
+    let t0 = Instant::now();
+    while !flag.load(Ordering::SeqCst) && t0.elapsed() < SAFETY {
+        std::thread::sleep(Duration::from_micros(200));
     }
 }
 
@@ -183,9 +166,9 @@ impl Backend for Station {
     fn start(&mut self) -> Result<(), HalError> {
         let mut log = self.log.lock().unwrap();
         log.running = true;
+        log.starts += 1;
         log.reads = 0;
         log.frames_read = 0;
-        *self.started_at.lock().unwrap() = Some(Instant::now());
         self.sim.lock().unwrap().start()
     }
     fn stop(&mut self) -> Result<(), HalError> {
@@ -198,24 +181,21 @@ impl Backend for Station {
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let n = self.log.lock().unwrap().reads;
-        if let Some(g) = self.gate.as_ref() {
-            g.wait_for(n);
+        if let Some(fault) = self.read_fault.as_ref() {
+            if n == fault.at {
+                fault.entered.store(true, Ordering::SeqCst);
+                wait_for(&fault.release);
+                // Long enough for the watch's answer, given the moment before
+                // this, to be recorded.
+                std::thread::sleep(Duration::from_millis(100));
+                return Err(HalError::Io("a read fault, injected by the test".into()));
+            }
         }
         let r = self.sim.lock().unwrap().read_input(out)?;
         if let InputRead::Frames(f) = r {
             let mut log = self.log.lock().unwrap();
             log.reads += 1;
             log.frames_read += f;
-            if self.real_time {
-                let due = Duration::from_secs_f64(log.frames_read as f64 / FS);
-                drop(log);
-                if let Some(t0) = *self.started_at.lock().unwrap() {
-                    let now = t0.elapsed();
-                    if due > now {
-                        std::thread::sleep(due - now);
-                    }
-                }
-            }
         }
         Ok(r)
     }
@@ -239,6 +219,11 @@ impl Backend for Station {
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         let mut log = self.log.lock().unwrap();
         log.emergency_stops += 1;
+        if self.fail_emergency_stop {
+            return Err(HalError::Io(
+                "an emergency stop fault, injected by the test".into(),
+            ));
+        }
         log.running = false;
         self.sim.lock().unwrap().emergency_stop()
     }
@@ -358,15 +343,14 @@ fn join(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
 }
 
 /// A watch that answers continue until the block holding record frame
-/// `stop_at`, says stop there, and tells the gate as it goes.
-fn stopping_at(stop_at: i64, gate: Arc<Gate>, lag: usize) -> InputWatch {
+/// `stop_at`, and says stop there.
+fn stopping_at(stop_at: i64, lag: usize) -> InputWatch {
     InputWatch::new(lag, move |b| {
+        std::thread::sleep(WATCH_COST);
         let last = b.first_frame() + b.frames() as i64 - 1;
         if last >= stop_at {
-            gate.said_stop();
             WatchVerdict::Stop(format!("envelope at frame {stop_at}"))
         } else {
-            gate.answer();
             WatchVerdict::Continue
         }
     })
@@ -380,63 +364,67 @@ struct StopMeasure {
     drives_after_fire: usize,
 }
 
-/// Fire `rec` on `n` drives with a watch that stops at record frame `stop_at`,
-/// run the clock on, and measure when every drive reached zero.
-fn stop_mid_play(n: usize, rec: &[f64], stop_at: i64) -> (WatchedShot, StopMeasure, Log) {
-    let gate = Arc::new(Gate::default());
-    let r = route(n);
-    let station = Station::new(structure(&r, 0)).gated(Arc::clone(&gate));
-    let mut f = armed(n, station.clone());
-    let shot = f
-        .fire_rows_watched(
-            rec,
-            n,
-            &mut FireControl::none(),
-            stopping_at(stop_at, gate, STRUCTURE_DELAY),
-        )
-        .unwrap();
-    let after = station.run_on(4 * RAMP_FRAMES, n);
+/// Run the clock on after a shot the watch stopped, and measure when every
+/// drive reached zero.
+fn measure_stop(station: &Station, shot: &WatchedShot, r: &[usize]) -> StopMeasure {
+    let after = station.run_on(4 * RAMP_FRAMES, r.len());
     let rows = join(&shot.rows.rows, &after);
-    let drives = drives_seen(&rows, &r, STRUCTURE_DELAY);
+    let drives = drives_seen(&rows, r, STRUCTURE_DELAY);
     let judged_at = match &shot.end {
-        WatchEnd::Stopped { at_frame, .. } => *at_frame,
-        other => panic!("the watch's stop did not end the play: {other:?}"),
+        WatchEnd::Stopped { at_frame, .. } | WatchEnd::Failed { at_frame, .. } => *at_frame,
+        other => panic!("the watch did not end the play: {other:?}"),
     };
     // The station's clock when the watch last judged: the input frame it read.
     let judged_clock = (QUIET + STRUCTURE_DELAY) as i64 + judged_at;
     let z = zero_from(&drives);
-    let latency = (z as i64 - (judged_clock + 1)).max(0) as usize;
-    let log = std::mem::take(&mut *station.log.lock().unwrap());
-    (
-        shot,
-        StopMeasure {
-            judged_at,
-            latency,
-            drives_after_fire: z,
-        },
-        log,
-    )
+    StopMeasure {
+        judged_at,
+        latency: (z as i64 - (judged_clock + 1)).max(0) as usize,
+        drives_after_fire: z,
+    }
 }
 
+/// A watch stop past frame 1000 of an 8000-frame record, on `n` drives.
 fn assert_stop_mid_play(n: usize) {
-    let len = 16 * 1024;
+    let len = 8000;
     let rec = record(n, len);
-    let stop_at = 6000;
-    let (shot, m, log) = stop_mid_play(n, &rec, stop_at);
+    let stop_at = 1000;
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let shot = f
+        .fire_rows_watched(
+            &rec,
+            n,
+            &mut FireControl::none(),
+            stopping_at(stop_at, STRUCTURE_DELAY),
+        )
+        .unwrap();
+    let log = station.take_log();
+    let m = measure_stop(&station, &shot, &r);
+    let stated = stated_stop_frames(shot.ahead_blocks);
     println!(
         "{n} drives: the watch judged up to record frame {}; every drive at zero {} frames \
-         later (stated {STATED_STOP_FRAMES}); {} frames captured of {}; {} queued at the stop",
-        m.judged_at, m.latency, shot.rows.frames, shot.record_frames, shot.queued_at_stop
+         later (stated {stated}, {} blocks ahead); {} frames captured of {}; {} queued at the \
+         stop",
+        m.judged_at,
+        m.latency,
+        shot.ahead_blocks,
+        shot.rows.frames,
+        shot.record_frames,
+        shot.queued_at_stop
     );
+    assert_eq!(shot.ahead_blocks, DEFAULT_AHEAD);
     assert!(shot.end.cut_short(), "{:?}", shot.end);
     assert!(m.judged_at >= stop_at && m.judged_at < stop_at + BLOCK as i64);
     // Ended through the emergency stop, not the ramped stop.
     assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
+    assert_eq!(shot.fault, None);
     // Every drive at zero within the stated frames, and long before the record
     // would have ended (the drive never rests on its own).
     assert!(
-        m.latency <= STATED_STOP_FRAMES,
-        "{n} drives: at zero {} frames after the stop, stated {STATED_STOP_FRAMES}",
+        m.latency <= stated,
+        "{n} drives: at zero {} frames after the stop, stated {stated}",
         m.latency
     );
     assert!(m.drives_after_fire < QUIET + len / 2);
@@ -444,6 +432,26 @@ fn assert_stop_mid_play(n: usize) {
     assert!(shot.rows.frames < shot.record_frames);
     for row in &shot.rows.rows {
         assert_eq!(row.len(), shot.rows.frames);
+    }
+}
+
+/// Sent when dropped: a watch that holds one says when its thread has let it go.
+struct Gone(mpsc::Sender<()>);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
+}
+
+/// A panic payload whose own drop panics: the watch's thread catches the
+/// first panic, and the second, when it lets the payload go, ends the thread
+/// with no answer recorded.
+struct Bomb;
+
+impl Drop for Bomb {
+    fn drop(&mut self) {
+        panic!("the panic payload's own drop panicked");
     }
 }
 
@@ -471,7 +479,7 @@ fn mimo_twr_a_watch_that_never_fires_changes_nothing_sample_for_sample() {
         let plain = Station::new(structure(&r, 0));
         let mut f = armed(n, plain.clone());
         let unwatched = f.fire_rows(&rec, n, &mut FireControl::none()).unwrap();
-        let plain_log = std::mem::take(&mut *plain.log.lock().unwrap());
+        let plain_log = plain.take_log();
 
         let watched_station = Station::new(structure(&r, 0));
         let mut f = armed(n, watched_station.clone());
@@ -482,13 +490,13 @@ fn mimo_twr_a_watch_that_never_fires_changes_nothing_sample_for_sample() {
             into.lock().unwrap().push((b.first_frame(), rows));
             WatchVerdict::Continue
         })
-        // The simulator runs faster than real time; a long budget keeps a
-        // loaded test machine from ending this play late.
+        // Only a guard against a hang: the watch never stops this play, and
+        // the hold keeps the play to it, so the budget decides nothing here.
         .with_budget(Duration::from_secs(30));
         let watched = f
             .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
             .unwrap();
-        let watched_log = std::mem::take(&mut *watched_station.log.lock().unwrap());
+        let watched_log = watched_station.take_log();
 
         // The same shot: every input row, bit for bit, and every drive sample
         // the station was given, in order, with the same teardown.
@@ -496,6 +504,7 @@ fn mimo_twr_a_watch_that_never_fires_changes_nothing_sample_for_sample() {
         assert_eq!(watched.rows, unwatched, "{n} drives");
         assert_eq!(watched.record_frames, unwatched.frames);
         assert_eq!(watched.queued_at_stop, 0);
+        assert_eq!(watched.fault, None);
         assert_eq!(watched_log.accepted, plain_log.accepted, "{n} drives");
         assert_eq!(
             watched_log.written_after_start,
@@ -532,9 +541,8 @@ fn mimo_twr_a_stop_in_the_committed_part_before_streaming_still_ends_at_zero() {
     let n = 4;
     let len = 3000;
     let rec = record(n, len);
-    let gate = Arc::new(Gate::default());
     let r = route(n);
-    let station = Station::new(structure(&r, 0)).gated(Arc::clone(&gate));
+    let station = Station::new(structure(&r, 0));
     let mut f = armed(n, station.clone());
     // Stop on the first block of the record's response.
     let shot = f
@@ -542,38 +550,34 @@ fn mimo_twr_a_stop_in_the_committed_part_before_streaming_still_ends_at_zero() {
             &rec,
             n,
             &mut FireControl::none(),
-            stopping_at(0, gate, STRUCTURE_DELAY),
+            stopping_at(0, STRUCTURE_DELAY),
         )
         .unwrap();
-    let log = std::mem::take(&mut *station.log.lock().unwrap());
+    let log = station.take_log();
     assert_eq!(
         f.last_committed_frames(),
         len + 2 * QUIET,
         "the whole shot was committed before the start"
     );
     assert_eq!(log.written_after_start, 0, "nothing was streamed");
-    let after = station.run_on(4 * RAMP_FRAMES, n);
-    let drives = drives_seen(&join(&shot.rows.rows, &after), &r, STRUCTURE_DELAY);
-    let judged_at = match &shot.end {
-        WatchEnd::Stopped {
-            at_frame,
-            cut_short: true,
-            ..
-        } => *at_frame,
-        other => panic!("{other:?}"),
-    };
-    let judged_clock = (QUIET + STRUCTURE_DELAY) as i64 + judged_at;
-    let latency = zero_from(&drives) as i64 - (judged_clock + 1);
+    assert!(shot.end.cut_short(), "{:?}", shot.end);
+    let m = measure_stop(&station, &shot, &r);
+    let stated = stated_stop_frames(shot.ahead_blocks);
     println!(
-        "stop in the committed part: judged up to record frame {judged_at}; every drive at \
-         zero {latency} frames later; {} frames were still queued at the stop",
-        shot.queued_at_stop
+        "stop in the committed part: judged up to record frame {}; every drive at zero {} \
+         frames later (stated {stated}); {} frames were still queued at the stop",
+        m.judged_at, m.latency, shot.queued_at_stop
     );
     assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
-    assert!(latency <= STATED_STOP_FRAMES as i64, "{latency}");
-    // The committed drive did not play out: most of it was still queued.
+    assert!(m.latency <= stated, "{} > {stated}", m.latency);
+    // The committed drive did not play out: most of it was still queued, and
+    // every drive was at zero long before the record's end.
     assert!(shot.queued_at_stop > len / 2, "{}", shot.queued_at_stop);
-    assert!((zero_from(&drives) as i64) < (QUIET + len / 2) as i64);
+    assert!(
+        m.drives_after_fire < QUIET + len - 1000,
+        "{}",
+        m.drives_after_fire
+    );
 }
 
 #[test]
@@ -600,6 +604,7 @@ fn mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_dela
             }
             WatchVerdict::Continue
         })
+        // Only a guard against a hang, as above.
         .with_budget(Duration::from_secs(30));
         let shot = f
             .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
@@ -647,48 +652,126 @@ fn mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_dela
 }
 
 #[test]
-fn mimo_twr_a_slow_watch_ends_the_play_late_without_stalling_the_output() {
-    // A station that keeps real time, and a watch that takes 2 s on one block
-    // against a 100 ms budget.
+fn mimo_twr_a_lag_that_leaves_record_frames_unjudged_is_refused_by_name() {
     let n = 2;
-    let len = 2 * FS as usize;
-    let rec = record(n, len);
     let r = route(n);
-    let station = Station::new(structure(&r, 0)).real_time();
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let last_judged = Arc::new(Mutex::new(i64::MIN));
+    let watch = |lag: usize| {
+        let c = Arc::clone(&calls);
+        let last = Arc::clone(&last_judged);
+        InputWatch::new(lag, move |b| {
+            c.fetch_add(1, Ordering::SeqCst);
+            let mut l = last.lock().unwrap();
+            *l = (*l).max(b.first_frame() + b.frames() as i64 - 1);
+            WatchVerdict::Continue
+        })
+    };
+    let len = 2000;
+    let rec = record(n, len);
+
+    // Longer than the quiet lead-out: the response to the record's last frames
+    // would arrive after the play has read its last frame.
+    match f.fire_rows_watched(&rec, n, &mut FireControl::none(), watch(QUIET + 1)) {
+        Err(ServiceError::Fire(m)) => {
+            assert!(m.contains("lag") && m.contains("lead-out"), "{m}")
+        }
+        other => panic!("a lag past the lead-out must be refused: {other:?}"),
+    }
+    // As long as the record, even inside the lead-out: none of it is judged.
+    let short = record(n, 40);
+    match f.fire_rows_watched(&short, n, &mut FireControl::none(), watch(40)) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("lag") && m.contains("record"), "{m}"),
+        other => panic!("a lag as long as the record must be refused: {other:?}"),
+    }
+    // Refused before anything was armed or written, and the watch never ran.
+    let log = station.take_log();
+    assert_eq!((log.starts, log.accepted.len()), (0, 0), "{log:?}");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+    // A lag the length of the lead-out is the longest taken: the watch judges
+    // the record's last frame and no frame past it.
+    let shot = f
+        .fire_rows_watched(&rec, n, &mut FireControl::none(), watch(QUIET))
+        .unwrap();
+    assert_eq!(shot.end, WatchEnd::Played);
+    assert_eq!(*last_judged.lock().unwrap(), len as i64 - 1);
+}
+
+#[test]
+fn mimo_twr_a_fast_watch_is_never_late_on_the_plain_simulator() {
+    // A watch that takes 1 ms a block, far inside the 15.6 ms a real station
+    // takes to deliver one, on a simulator that delivers as fast as it is read:
+    // 128 blocks, longer in all than the budget.
+    let n = 2;
+    let rec = record(n, 2 * FS as usize);
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let c = Arc::clone(&calls);
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        std::thread::sleep(WATCH_COST);
+        c.fetch_add(1, Ordering::SeqCst);
+        WatchVerdict::Continue
+    });
+    let t0 = Instant::now();
+    let shot = f
+        .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
+        .unwrap();
+    println!(
+        "a 1 ms watch on the plain simulator: {:?} after {:.3} s, {} blocks judged",
+        shot.end,
+        t0.elapsed().as_secs_f64(),
+        calls.load(Ordering::SeqCst)
+    );
+    let log = station.take_log();
+    assert_eq!(shot.end, WatchEnd::Played);
+    assert_eq!(shot.rows.frames, shot.record_frames);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        shot.record_frames.div_ceil(BLOCK)
+    );
+    assert_eq!((log.stops, log.emergency_stops), (1, 0));
+}
+
+#[test]
+fn mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_its_budget() {
+    // A watch that never answers one block until the test lets it, against a
+    // one-second budget: 64 blocks of station time at 8192 Hz.
+    let n = 2;
+    let rec = record(n, 2 * FS as usize);
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
     let mut f = armed(n, station.clone());
     let slow_block = 5usize;
-    let handed: Arc<Mutex<Option<(Instant, usize)>>> = Arc::default();
-    let at_handover = Arc::clone(&handed);
-    let log_handle = Arc::clone(&station.log);
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
     let mut blocks = 0usize;
     let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
         if blocks == slow_block {
-            let read = log_handle.lock().unwrap().frames_read;
-            *at_handover.lock().unwrap() = Some((Instant::now(), read));
-            std::thread::sleep(Duration::from_secs(2));
+            wait_for(&held);
         }
         blocks += 1;
         WatchVerdict::Continue
     })
-    .with_budget(Duration::from_millis(100));
+    .with_budget(Duration::from_secs(1));
     let t0 = Instant::now();
     let shot = f
         .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
         .unwrap();
     let fire_s = t0.elapsed().as_secs_f64();
-    let log = std::mem::take(&mut *station.log.lock().unwrap());
-    assert!(
-        handed.lock().unwrap().is_some(),
-        "the slow block was reached"
-    );
-    // The slow block is handed over as soon as it is read: after read 6.
-    let read_after_slow = log.frames_read - (slow_block + 1) * BLOCK;
+    // The watch is still held: the fire returned without its answer.
+    release.store(true, Ordering::SeqCst);
+    let log = station.take_log();
     println!(
-        "slow watch: {:?}; the station read {read_after_slow} frames while the watch slept \
-         (budget 100 ms = {} frames); fire returned after {fire_s:.3} s",
-        shot.end,
-        (0.1 * FS) as usize
+        "slow watch: {:?}; the station read {} frames ({} blocks ahead); the fire returned \
+         after {fire_s:.3} s",
+        shot.end, log.frames_read, shot.ahead_blocks
     );
+    assert_eq!(shot.ahead_blocks, 64);
     match &shot.end {
         WatchEnd::Late {
             at_frame,
@@ -697,26 +780,16 @@ fn mimo_twr_a_slow_watch_ends_the_play_late_without_stalling_the_output() {
         } => {
             let first = -((QUIET + STRUCTURE_DELAY) as i64) + (slow_block * BLOCK) as i64;
             assert_eq!(*at_frame, first, "late on the slow block");
-            assert!(*waited > Duration::from_millis(100));
+            assert!(*waited > Duration::from_secs(1));
         }
         other => panic!("a slow watch must end the play late: {other:?}"),
     }
     assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
-    // The output was not held up. The fire returned long before the watch woke
-    // (a watch on the play thread would have held it the whole 2 s); the
-    // station read on after the slow block was handed over; and, since a paced
-    // station never runs ahead of the wall clock, no more than the time the
-    // block waited allows, so the late watch was caught at its budget.
-    assert!(fire_s < 1.5, "the fire waited on the watch: {fire_s} s");
-    let waited_s = match &shot.end {
-        WatchEnd::Late { waited, .. } => waited.as_secs_f64(),
-        _ => unreachable!(),
-    };
-    assert!(read_after_slow >= BLOCK, "{read_after_slow} frames");
-    assert!(
-        read_after_slow as f64 <= waited_s * FS + 2.0 * BLOCK as f64,
-        "the station read {read_after_slow} frames in {waited_s} s"
-    );
+    // The play read on past the slow block until it was the stated number of
+    // blocks ahead of it, then held the output there until the budget ended
+    // the play: not one block more.
+    assert_eq!(shot.rows.frames, (slow_block + shot.ahead_blocks) * BLOCK);
+    assert_eq!(log.frames_read, shot.rows.frames);
     // Every drive at zero within the ramp of the stop.
     let after = station.run_on(4 * RAMP_FRAMES, n);
     let drives = drives_seen(&join(&shot.rows.rows, &after), &r, STRUCTURE_DELAY);
@@ -730,28 +803,29 @@ fn mimo_twr_a_slow_watch_ends_the_play_late_without_stalling_the_output() {
 
 #[test]
 fn mimo_twr_a_watch_late_after_the_record_has_played_is_reported_and_not_waited_out() {
-    // The simulator plays this short record in far less than the budget; the
-    // watch is still asleep on its first block when it ends.
+    // A record shorter than the blocks the play may run ahead, and a watch
+    // that does not answer its first block until the test lets it.
     let n = 2;
     let rec = record(n, 512);
     let r = route(n);
     let station = Station::new(structure(&r, 0));
     let mut f = armed(n, station.clone());
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
     let mut first = true;
     let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
         if first {
             first = false;
-            std::thread::sleep(Duration::from_secs(2));
+            wait_for(&held);
         }
         WatchVerdict::Continue
-    })
-    .with_budget(Duration::from_millis(100));
-    let t0 = Instant::now();
+    });
     let shot = f
         .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
         .unwrap();
-    let fire_s = t0.elapsed().as_secs_f64();
-    let log = std::mem::take(&mut *station.log.lock().unwrap());
+    // Returned with the watch still held: it was not waited out.
+    release.store(true, Ordering::SeqCst);
+    let log = station.take_log();
     match &shot.end {
         WatchEnd::Late {
             at_frame,
@@ -763,32 +837,65 @@ fn mimo_twr_a_watch_late_after_the_record_has_played_is_reported_and_not_waited_
     // The record played whole and was parked as an unwatched one is.
     assert_eq!(shot.rows.frames, shot.record_frames);
     assert_eq!((log.stops, log.emergency_stops), (1, 0));
-    assert!(fire_s < 1.0, "the fire waited out the watch: {fire_s} s");
+}
+
+#[test]
+fn mimo_twr_a_late_watch_is_not_called_again_once_the_fire_has_returned() {
+    let n = 2;
+    let rec = record(n, 512);
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let release = Arc::new(AtomicBool::new(false));
+    let held = Arc::clone(&release);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let (gone_tx, gone_rx) = mpsc::channel();
+    let gone = Gone(gone_tx);
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        let _held_until_the_thread_lets_go = &gone;
+        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            wait_for(&held);
+        }
+        WatchVerdict::Continue
+    });
+    let shot = f
+        .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
+        .unwrap();
+    assert!(matches!(shot.end, WatchEnd::Late { .. }), "{:?}", shot.end);
+    // Four more blocks were queued for the watch when the fire returned.
+    assert!(shot.record_frames.div_ceil(BLOCK) > 1);
+    release.store(true, Ordering::SeqCst);
+    gone_rx
+        .recv_timeout(SAFETY)
+        .expect("the watch's thread let its callback go");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        1,
+        "the watch was called on the old play's blocks after the fire returned"
+    );
 }
 
 #[test]
 fn mimo_twr_a_watch_that_panics_ends_the_play_through_the_emergency_stop() {
     let n = 2;
     let rec = record(n, 8000);
-    let gate = Arc::new(Gate::default());
     let r = route(n);
-    let station = Station::new(structure(&r, 0)).gated(Arc::clone(&gate));
+    let station = Station::new(structure(&r, 0));
     let mut f = armed(n, station.clone());
-    let g = Arc::clone(&gate);
     let mut blocks = 0;
     let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        std::thread::sleep(WATCH_COST);
         blocks += 1;
         if blocks == 4 {
-            g.said_stop();
             panic!("a watch fault");
         }
-        g.answer();
         WatchVerdict::Continue
     });
     let shot = f
         .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
         .unwrap();
-    let log = std::mem::take(&mut *station.log.lock().unwrap());
+    let log = station.take_log();
     match &shot.end {
         WatchEnd::Failed {
             reason,
@@ -798,29 +905,59 @@ fn mimo_twr_a_watch_that_panics_ends_the_play_through_the_emergency_stop() {
         other => panic!("{other:?}"),
     }
     assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
-    let after = station.run_on(4 * RAMP_FRAMES, n);
-    let drives = drives_seen(&join(&shot.rows.rows, &after), &r, STRUCTURE_DELAY);
-    assert!(zero_from(&drives) <= shot.rows.frames + RAMP_FRAMES);
+    let m = measure_stop(&station, &shot, &r);
+    assert!(m.latency <= stated_stop_frames(shot.ahead_blocks));
+}
+
+#[test]
+fn mimo_twr_a_watch_thread_gone_without_an_answer_ends_the_play_through_the_emergency_stop() {
+    let n = 2;
+    let rec = record(n, 8000);
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let mut blocks = 0;
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        std::thread::sleep(WATCH_COST);
+        blocks += 1;
+        if blocks == 4 {
+            std::panic::panic_any(Bomb);
+        }
+        WatchVerdict::Continue
+    });
+    let shot = f
+        .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
+        .unwrap();
+    let log = station.take_log();
+    match &shot.end {
+        WatchEnd::Failed {
+            reason,
+            cut_short: true,
+            ..
+        } => assert!(reason.contains("without an answer"), "{reason}"),
+        other => panic!("a watch thread gone must end the play: {other:?}"),
+    }
+    assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
+    let m = measure_stop(&station, &shot, &r);
+    assert!(m.drives_after_fire < QUIET + 4000);
 }
 
 #[test]
 fn mimo_twr_the_operator_cancel_on_a_watched_play_is_the_unwatched_cancel() {
     let n = 2;
     let rec = record(n, 8000);
-    let gate = Arc::new(Gate::default());
     let r = route(n);
-    let station = Station::new(structure(&r, 0)).gated(Arc::clone(&gate));
+    let station = Station::new(structure(&r, 0));
     let mut f = armed(n, station.clone());
     let cancel = Arc::new(AtomicBool::new(false));
     let raise = Arc::clone(&cancel);
-    let g = Arc::clone(&gate);
     let mut blocks = 0;
     let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        std::thread::sleep(WATCH_COST);
         blocks += 1;
         if blocks == 4 {
             raise.store(true, Ordering::SeqCst);
         }
-        g.answer();
         WatchVerdict::Continue
     });
     let mut ctl = FireControl::with_cancel(Some(&cancel));
@@ -835,6 +972,136 @@ fn mimo_twr_the_operator_cancel_on_a_watched_play_is_the_unwatched_cancel() {
         other => panic!("{other:?}"),
     }
     // The ramped stop, as an operator's cancel always was.
-    let log = std::mem::take(&mut *station.log.lock().unwrap());
+    let log = station.take_log();
     assert_eq!((log.stops, log.emergency_stops), (1, 0), "{log:?}");
+}
+
+#[test]
+fn mimo_twr_a_fire_after_a_watch_stop_is_refused_until_the_firer_is_armed_again() {
+    let n = 2;
+    let rec = record(n, 8000);
+    let r = route(n);
+    let station = Station::new(structure(&r, 0));
+    let mut f = armed(n, station.clone());
+    let shot = f
+        .fire_rows_watched(
+            &rec,
+            n,
+            &mut FireControl::none(),
+            stopping_at(1000, STRUCTURE_DELAY),
+        )
+        .unwrap();
+    assert!(shot.end.cut_short(), "{:?}", shot.end);
+    station.take_log();
+
+    // The next fire, watched or not, is refused by name before the station is
+    // touched.
+    let refused = |e: Result<(), ServiceError>| match e {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("arm"), "{m}"),
+        other => panic!("a fire after a watch stop must be refused: {other:?}"),
+    };
+    refused(f.fire_rows(&rec, n, &mut FireControl::none()).map(|_| ()));
+    refused(
+        f.fire_rows_watched(
+            &rec,
+            n,
+            &mut FireControl::none(),
+            stopping_at(i64::MAX, STRUCTURE_DELAY),
+        )
+        .map(|_| ()),
+    );
+    let log = station.take_log();
+    assert_eq!((log.starts, log.accepted.len()), (0, 0), "{log:?}");
+
+    // A fresh bring-up, and the firer fires again, whole.
+    f.arm().unwrap();
+    let rows = f.fire_rows(&rec, n, &mut FireControl::none()).unwrap();
+    assert_eq!(rows.frames, 8000 + 2 * QUIET);
+    let peak = rows
+        .rows
+        .iter()
+        .flatten()
+        .fold(0.0f64, |m, v| m.max(v.abs()));
+    assert!(peak > 0.3, "{peak}");
+}
+
+#[test]
+fn mimo_twr_a_station_fault_after_a_watch_stop_keeps_the_watch_end_and_the_emergency_stop() {
+    let n = 2;
+    let rec = record(n, 8000);
+    let r = route(n);
+    let mut station = Station::new(structure(&r, 0));
+    // Read 20 of the play waits for the watch's stop, then fails.
+    let fault = Arc::new(ReadFault {
+        at: 20,
+        entered: Arc::new(AtomicBool::new(false)),
+        release: Arc::new(AtomicBool::new(false)),
+    });
+    station.read_fault = Some(Arc::clone(&fault));
+    let mut f = armed(n, station.clone());
+    let stop_block = 17usize;
+    let mut blocks = 0usize;
+    let watch = InputWatch::new(STRUCTURE_DELAY, move |_b| {
+        let this = blocks;
+        blocks += 1;
+        if this == stop_block {
+            // The play is in read 20, three blocks ahead.
+            wait_for(&fault.entered);
+            fault.release.store(true, Ordering::SeqCst);
+            return WatchVerdict::Stop("an envelope, with the station failing".into());
+        }
+        WatchVerdict::Continue
+    });
+    let shot = f
+        .fire_rows_watched(&rec, n, &mut FireControl::none(), watch)
+        .unwrap();
+    let log = station.take_log();
+    match &shot.end {
+        WatchEnd::Stopped {
+            at_frame,
+            cut_short: true,
+            ..
+        } => {
+            let last = -((QUIET + STRUCTURE_DELAY) as i64) + ((stop_block + 1) * BLOCK) as i64 - 1;
+            assert_eq!(*at_frame, last);
+        }
+        other => panic!("the watch's stop was lost: {other:?}"),
+    }
+    match &shot.fault {
+        Some(m) => assert!(m.contains("injected"), "{m}"),
+        None => panic!("the station's fault was not reported"),
+    }
+    assert_eq!((log.emergency_stops, log.stops), (1, 0), "{log:?}");
+}
+
+#[test]
+fn mimo_twr_an_emergency_stop_that_fails_falls_back_to_the_stop_and_returns_its_error() {
+    let n = 2;
+    let rec = record(n, 8000);
+    let r = route(n);
+    let mut station = Station::new(structure(&r, 0));
+    station.fail_emergency_stop = true;
+    let mut f = armed(n, station.clone());
+    match f.fire_rows_watched(
+        &rec,
+        n,
+        &mut FireControl::none(),
+        stopping_at(1000, STRUCTURE_DELAY),
+    ) {
+        Err(ServiceError::Fire(m)) => {
+            assert!(
+                m.contains("emergency stop") && m.contains("injected"),
+                "{m}"
+            )
+        }
+        other => panic!("a failed emergency stop must be returned: {other:?}"),
+    }
+    // The emergency stop was tried, then the ordinary stop in its place.
+    let log = station.take_log();
+    assert_eq!((log.emergency_stops, log.stops), (1, 1), "{log:?}");
+    // And the firer is left needing a fresh bring-up.
+    match f.fire_rows(&rec, n, &mut FireControl::none()) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("arm"), "{m}"),
+        other => panic!("{other:?}"),
+    }
 }
