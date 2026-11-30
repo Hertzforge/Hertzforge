@@ -143,7 +143,8 @@ pub enum RungRule {
     /// ([`crate::limits::DIVERGED_RISES`] rises in a row, each over
     /// [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] play over play, so
     /// noise on a flat error does not count; or
-    /// [`crate::limits::DIVERGED_FACTOR`]).
+    /// [`crate::limits::DIVERGED_FACTOR`] times the rung's best), judged
+    /// inside a rung only.
     WhenSettled,
 }
 

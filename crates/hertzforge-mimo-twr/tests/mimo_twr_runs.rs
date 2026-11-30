@@ -150,6 +150,16 @@ fn mimo_twr_the_softening_plates_under_each_level_rule_and_each_rung_rule_are_re
                     plays_line(&e)
                 );
                 ended_cleanly(&e, &end);
+                // A structure that changes with level runs to an honest end:
+                // its rung changes raise the first play's error, which is
+                // not divergence. It completes, or spends its plays.
+                assert!(
+                    matches!(end.outcome, Outcome::Completed | Outcome::NotConverged),
+                    "{}: {:?} {}",
+                    s.name(),
+                    end.outcome,
+                    end.detail
+                );
             }
         }
     }

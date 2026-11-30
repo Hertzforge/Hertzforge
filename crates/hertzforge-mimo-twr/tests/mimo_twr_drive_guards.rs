@@ -314,6 +314,15 @@ fn worst(e: &MimoTwrEngine) -> Vec<f64> {
 
 /// The reviewer's case: a law whose drive in force rises 2 dB a play, under
 /// the default rung rule, with the default envelope and with it set wide.
+/// The reviewer's case: a law that raises the drive 2 dB every play.
+/// Divergence is judged inside a rung only, so the jump from -12 dB (8.4 %)
+/// to the first play at -9 dB (24.4 %) does not end the run by itself; the
+/// next play at -9 dB does, and the run never steps up from -9 dB, the
+/// highest rung either case reaches. With the default envelope band the
+/// envelope aborts that play (the play is cut short before it is judged);
+/// with the band widened, the play is judged and the run ends as diverged
+/// over 1.5 times the rung's best: 55.5 % against 36.7 %. The largest error
+/// played is that play's.
 #[test]
 fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts() {
     let s = TwrStructure::Linear4x4;
@@ -329,29 +338,40 @@ fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth
         arm(&mut e, s, &st);
         e.identify().unwrap();
         let end = e.run_to_end().unwrap();
-        let w = worst(&e);
+        let w: Vec<f64> = worst(&e).into_iter().filter(|x| *x > 0.0).collect();
+        let top = w.iter().cloned().fold(0.0f64, f64::max);
+        let rungs: Vec<f64> = e.reports().iter().map(|p| p.rung_db).collect();
         eprintln!(
-            "wide {wide}: {:?} {}: {}\n{}",
+            "wide {wide}: {:?} {}: {}; {} plays, highest rung {} dB, largest error {top:.1} %\n{}",
             end.outcome,
             end.reason,
             end.detail,
+            rungs.len(),
+            rungs.last().unwrap(),
             plays_line(&e)
         );
-        assert_eq!(end.outcome, Outcome::SafeStop, "wide {wide}");
         let t = end.trip.clone().unwrap();
-        assert_eq!(t.kind, TripKind::Divergence);
-        // It ends where the growth starts: the first rung on which a play
-        // was worse than the one before, and never at a higher rung.
-        let rungs: Vec<f64> = e.reports().iter().map(|p| p.rung_db).collect();
-        let grows = (1..w.len()).find(|&i| w[i] > w[i - 1]).unwrap();
-        assert_eq!(*rungs.last().unwrap(), rungs[grows], "{rungs:?} {w:?}");
-        assert!(*rungs.last().unwrap() < 0.0);
-        assert_eq!(t.value, *w.last().unwrap());
-        assert!(
-            end.detail.contains(&format!("{:.1}", t.value)),
-            "{}",
-            end.detail
-        );
+        // Never past -9 dB, and never stepped up from it.
+        assert_eq!(*rungs.last().unwrap(), -9.0, "{rungs:?}");
+        assert!(rungs.iter().all(|r| *r <= -9.0), "{rungs:?}");
+        assert!(e.record().rung_drives.iter().all(|d| d.rung_db < -9.0));
+        assert_eq!(rungs.len(), 3, "{rungs:?}");
+        if wide {
+            assert_eq!(end.outcome, Outcome::SafeStop);
+            assert_eq!(t.kind, TripKind::Divergence);
+            assert_eq!(t.value, *w.last().unwrap());
+            assert_eq!(t.value, top);
+            assert!(t.value > 1.5 * w[1] && t.bound == 1.5 * w[1], "{w:?}");
+            assert!(
+                end.detail.contains(&format!("{:.1}", t.value)),
+                "{}",
+                end.detail
+            );
+        } else {
+            assert_eq!(end.outcome, Outcome::Aborted);
+            assert_eq!(t.kind, TripKind::Envelope);
+            assert_eq!(top, w[1]);
+        }
     }
 }
 

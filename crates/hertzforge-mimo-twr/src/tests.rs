@@ -962,49 +962,43 @@ fn mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference() {
 fn mimo_twr_a_lower_rung_is_left_only_on_a_plateau_and_growth_ends_the_run() {
     use crate::run::{rung_step, RungStep};
     let ws = RungRule::WhenSettled;
-    let step =
-        |w: &[f64], before: Option<f64>, last: bool| rung_step(ws, w, before, false, false, last);
+    let step = |w: &[f64], last: bool| rung_step(ws, w, false, false, last);
     // The reviewer's case: 24.4 % then 55.5 % at -9 dB is growth, not a
     // plateau.
     assert!(
-        matches!(step(&[24.4, 55.5], Some(8.4), false), RungStep::Diverged { error, .. } if error == 55.5)
+        matches!(step(&[24.4, 55.5], false), RungStep::Diverged { error, .. } if error == 55.5)
     );
     // Two rises in a row, each under the factor, end the run too.
     assert!(matches!(
-        step(&[10.0, 11.0, 12.5], None, false),
-        RungStep::Diverged { .. }
-    ));
-    // A rung's first play far over the best of the rung before.
-    assert!(matches!(
-        step(&[13.0], Some(8.0), false),
+        step(&[10.0, 11.0, 12.5], false),
         RungStep::Diverged { .. }
     ));
     // One play is not a plateau; two within 5 % are.
-    assert_eq!(step(&[10.0], None, false), RungStep::Stay);
-    assert_eq!(step(&[10.0, 10.3], None, false), RungStep::Leave);
-    assert_eq!(step(&[10.0, 9.7], None, false), RungStep::Leave);
+    assert_eq!(step(&[10.0], false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 10.3], false), RungStep::Leave);
+    assert_eq!(step(&[10.0, 9.7], false), RungStep::Leave);
     // Still improving by more than 5 % a play: stay, and at the last
     // allowed play leave if the last is the best.
-    assert_eq!(step(&[10.0, 8.0], None, false), RungStep::Stay);
-    assert_eq!(step(&[10.0, 8.0], None, true), RungStep::Leave);
+    assert_eq!(step(&[10.0, 8.0], false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 8.0], true), RungStep::Leave);
     // One bad play then a recovery: no end.
-    assert_eq!(step(&[10.0, 12.0], None, false), RungStep::Stay);
-    assert_eq!(step(&[10.0, 12.0, 10.2], None, false), RungStep::Leave);
+    assert_eq!(step(&[10.0, 12.0], false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 12.0, 10.2], false), RungStep::Leave);
     // A guard on the last play holds the rung; OnPass leaves on a pass only.
     assert_eq!(
-        rung_step(ws, &[10.0, 10.1], None, false, true, false),
+        rung_step(ws, &[10.0, 10.1], false, true, false),
         RungStep::Stay
     );
     assert_eq!(
-        rung_step(RungRule::OnPass, &[10.0, 10.1], None, false, false, false),
+        rung_step(RungRule::OnPass, &[10.0, 10.1], false, false, false),
         RungStep::Stay
     );
     assert_eq!(
-        rung_step(RungRule::OnPass, &[10.0, 10.1], None, true, false, false),
+        rung_step(RungRule::OnPass, &[10.0, 10.1], true, false, false),
         RungStep::Leave
     );
     assert_eq!(
-        rung_step(RungRule::OnPass, &[10.0, 9.0], None, false, false, true),
+        rung_step(RungRule::OnPass, &[10.0, 9.0], false, false, true),
         RungStep::Spent
     );
 }
@@ -1164,7 +1158,7 @@ fn mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence() {
     for rule in [RungRule::WhenSettled, RungRule::OnPass] {
         for k in 1..=wobble.len() {
             let last = k == wobble.len();
-            let got = rung_step(rule, &wobble[..k], Some(10.2), false, false, last);
+            let got = rung_step(rule, &wobble[..k], false, false, last);
             assert!(
                 !matches!(got, RungStep::Diverged { .. }),
                 "{rule:?}, play {k}: {got:?}"
@@ -1180,40 +1174,35 @@ fn mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence() {
     }
     // A rise over the fraction still counts: two of them in a row end it.
     assert!(matches!(
-        rung_step(
-            RungRule::OnPass,
-            &[10.0, 10.6, 11.2],
-            None,
-            false,
-            false,
-            false
-        ),
+        rung_step(RungRule::OnPass, &[10.0, 10.6, 11.2], false, false, false),
         RungStep::Diverged { .. }
     ));
 }
 
-/// Across a rung change only the factor applies: a rung's first play 20 %
-/// worse than the rung before's best goes on, one 60 % worse ends the run
-/// against 1.5 times that best. The rises that end a run are counted
-/// within a rung only: the first play of a rung is never one of them.
+/// Divergence is judged inside a rung only: a rung's first play sets that
+/// rung's best and is not compared with the rung before, so a first play 3
+/// times the rung before's best does not end the run by itself (on a
+/// structure that changes with level, runs that complete often step up so).
+/// The factor and the rises then act within the new rung.
 #[test]
-fn mimo_twr_a_rungs_first_play_is_held_to_the_factor_alone() {
+fn mimo_twr_a_rungs_first_play_is_not_compared_with_the_rung_before() {
     use crate::run::{rung_step, RungStep};
     for rule in [RungRule::WhenSettled, RungRule::OnPass] {
-        let step = |w: &[f64]| rung_step(rule, w, Some(10.0), false, false, false);
-        assert_eq!(step(&[12.0]), RungStep::Stay, "{rule:?}");
+        let step = |w: &[f64]| rung_step(rule, w, false, false, false);
+        // The rung before's best was 10 %: a first play at 30 % goes on.
+        assert_eq!(step(&[30.0]), RungStep::Stay, "{rule:?}");
+        // Within the rung, over 1.5 times its own best ends the run.
         assert_eq!(
-            step(&[16.0]),
+            step(&[30.0, 46.0]),
             RungStep::Diverged {
-                error: 16.0,
-                bound: 15.0
+                error: 46.0,
+                bound: 45.0
             },
             "{rule:?}"
         );
-        // 10 % over the rung before, then one rise of 6 % within the rung:
-        // one rise, not two.
+        // Two rises in a row within the rung, each over 5 %, end it.
         assert!(
-            !matches!(step(&[11.0, 11.7]), RungStep::Diverged { .. }),
+            matches!(step(&[30.0, 32.0, 34.0]), RungStep::Diverged { .. }),
             "{rule:?}"
         );
     }

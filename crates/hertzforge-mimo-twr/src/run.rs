@@ -162,8 +162,6 @@ pub struct MimoTwrEngine {
     /// The rung's best play so far: its worst control's error, its index
     /// and its drive at full level.
     rung_best: Option<(f64, u64, Vec<f64>)>,
-    /// The best worst-control error at the rung before.
-    prev_rung_best: Option<f64>,
     /// The ladder's step after the last play, decided when it was judged.
     pending_step: Option<RungStep>,
     /// A run ended at full level without a pass: its best play there.
@@ -439,7 +437,6 @@ impl MimoTwrEngine {
             plays_at_rung: 0,
             rung_worst: Vec::new(),
             rung_best: None,
-            prev_rung_best: None,
             pending_step: None,
             best_full_level: None,
             last_alarms: Vec::new(),
@@ -1839,7 +1836,6 @@ impl MimoTwrEngine {
             let step = rung_step(
                 self.config.ladder.rung_rule,
                 &self.rung_worst,
-                self.prev_rung_best,
                 verdict.passed,
                 guarded,
                 self.plays_at_rung >= self.config.ladder.max_plays_per_rung,
@@ -2073,8 +2069,7 @@ impl MimoTwrEngine {
     fn next_rung(&mut self) {
         self.rung += 1;
         self.plays_at_rung = 0;
-        // The new rung's first play is held to the best of this one.
-        self.prev_rung_best = self.rung_best.take().map(|b| b.0);
+        self.rung_best = None;
         self.rung_worst.clear();
         self.phase = Phase::Iterating;
     }
@@ -2294,14 +2289,11 @@ fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-/// How far the measured response sits from the model's prediction of it,
-/// frames: the lag of the summed correlation's peak within
-/// [`ALIGNMENT_SEARCH_FRAMES`] either side of zero. `None` when the record
-/// is too short or nothing correlates.
-/// What the ladder does after a lower-rung play, from the worst control's
-/// error on each play at the rung (`worst`, the last play last), the best
-/// at the rung before (`before`), whether the play passed or a guard acted
-/// on it, and whether it was the rung's last allowed play.
+/// What the ladder does after a play, from the worst control's error on
+/// each play at the rung (`worst`, the last play last; the rung's first
+/// play sets its best), whether the play passed or a guard acted on it, and
+/// whether it was the rung's last allowed play. Divergence is judged inside
+/// the rung only: a rung's first play is not compared with the rung before.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum RungStep {
     /// Stay and play again.
@@ -2317,7 +2309,6 @@ pub(crate) enum RungStep {
 pub(crate) fn rung_step(
     rule: RungRule,
     worst: &[f64],
-    before: Option<f64>,
     passed: bool,
     guarded: bool,
     last_allowed: bool,
@@ -2344,14 +2335,6 @@ pub(crate) fn rung_step(
             bound: DIVERGED_FACTOR * best,
         };
     }
-    if let (1, Some(b)) = (k, before) {
-        if e > DIVERGED_FACTOR * b {
-            return RungStep::Diverged {
-                error: e,
-                bound: DIVERGED_FACTOR * b,
-            };
-        }
-    }
     if passed {
         return RungStep::Leave;
     }
@@ -2371,7 +2354,6 @@ pub(crate) fn rung_step(
     }
 }
 
-/// The absolute peak of `x`, infinite when a sample is not finite.
 /// The station's time for the probe, `steps` check plays of the probe's
 /// length and the identification, each with its quiet frames before and
 /// after, seconds.
@@ -2387,6 +2369,7 @@ fn at_levels(unit: &[Vec<f64>], vrms: &[f64]) -> Vec<f64> {
         .collect()
 }
 
+/// The absolute peak of `x`, infinite when a sample is not finite.
 pub(crate) fn checked_peak(x: &[f64]) -> f64 {
     x.iter().fold(0.0f64, |m, v| {
         if v.is_finite() {
@@ -2428,6 +2411,10 @@ pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
     peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
 }
 
+/// How far the measured response sits from the model's prediction of it,
+/// frames: the lag of the summed correlation's peak within
+/// [`ALIGNMENT_SEARCH_FRAMES`] either side of zero. `None` when the record
+/// is too short or nothing correlates.
 fn alignment_deviation(measured: &[f64], predicted: &[f64], nc: usize, n: usize) -> Option<usize> {
     let s = ALIGNMENT_SEARCH_FRAMES;
     if n <= 4 * s {

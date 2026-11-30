@@ -83,8 +83,10 @@ pub const PLATEAU_MIN_PLAYS: u32 = 2;
 pub const DIVERGED_RISES: usize = 2;
 
 /// A run ends as diverged when the worst control's error after a play is
-/// more than this times the best at its rung, or, on a rung's first play,
-/// more than this times the best at the rung before.
+/// more than this times the best at its rung (the rung's first play sets
+/// that best). A rung's first play is not compared with the rung before: on
+/// a structure that changes with level it is often well over the rung
+/// before's best on runs that go on to complete.
 pub const DIVERGED_FACTOR: f64 = 1.5;
 
 /// The probe before identification plays every drive this far under the
