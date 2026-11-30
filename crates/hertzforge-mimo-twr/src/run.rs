@@ -159,6 +159,11 @@ pub struct MimoTwrEngine {
     reports: Vec<PlayReport>,
     rung_drives: Vec<RungDrive>,
     trips: Vec<Trip>,
+    /// What the station said when it ended a play itself.
+    station_detail: Option<String>,
+    /// The last play was cut short by the firer, whose emergency stop has
+    /// already taken every drive to zero.
+    cut_short: bool,
     end: Option<RunEnd>,
     handles: RunHandles,
     /// The seed's call, reported with the first play.
@@ -394,6 +399,8 @@ impl MimoTwrEngine {
             reports: Vec::new(),
             rung_drives: Vec::new(),
             trips: Vec::new(),
+            station_detail: None,
+            cut_short: false,
             end: None,
             handles: RunHandles {
                 abort: Arc::new(AtomicBool::new(false)),
@@ -781,17 +788,31 @@ impl MimoTwrEngine {
         );
         let g = log.lock().unwrap_or_else(|p| p.into_inner());
         let alarms = g.alarms.clone();
-        let station_trip = |detail: String| {
+        let aborted = self.handles.abort.load(Ordering::SeqCst);
+        let mut station_detail = None;
+        let mut station_trip = |detail: String| {
+            station_detail = Some(detail);
             Trip {
-                kind: TripKind::ResponseLost,
+                kind: TripKind::Station,
                 channel: None,
                 value: f64::NAN,
                 bound: f64::NAN,
                 at_frame: None,
             }
-            .with_detail(detail)
         };
-        match res {
+        self.cut_short = matches!(&res, Ok(shot) if !matches!(shot.end, WatchEnd::Played));
+        let out = match res {
+            // An operator's abort ends the play through the watch or the
+            // fire's cancel, whichever is first.
+            _ if aborted && g.trip.is_none() => Err(Trip::operator(match &res {
+                Ok(shot) => match shot.end {
+                    WatchEnd::Stopped { at_frame, .. }
+                    | WatchEnd::Late { at_frame, .. }
+                    | WatchEnd::Failed { at_frame, .. } => Some(at_frame),
+                    WatchEnd::Played => None,
+                },
+                Err(_) => None,
+            })),
             Err(e) => Err(station_trip(e)),
             Ok(shot) => match shot.end {
                 WatchEnd::Played => Ok((shot.rows.rows, alarms)),
@@ -799,7 +820,7 @@ impl MimoTwrEngine {
                     at_frame, reason, ..
                 } => match g.trip.clone() {
                     Some(t) => Err(t),
-                    None if reason == "operator abort" => Err(Trip::operator(at_frame)),
+                    None if reason == "operator abort" => Err(Trip::operator(Some(at_frame))),
                     None => Err(station_trip(reason)),
                 },
                 WatchEnd::Late { at_frame, .. } | WatchEnd::Failed { at_frame, .. } => {
@@ -810,7 +831,11 @@ impl MimoTwrEngine {
                     )))
                 }
             },
+        };
+        if station_detail.is_some() {
+            self.station_detail = station_detail;
         }
+        out
     }
 
     /// Identify the structure on the grid, then form the prediction. The
@@ -1924,11 +1949,16 @@ impl MimoTwrEngine {
         let (outcome, reason) = match t.kind {
             TripKind::LawFault => (Outcome::LawFault, "law_fault"),
             TripKind::Alignment | TripKind::Divergence => (Outcome::SafeStop, t.kind.as_str()),
-            _ if t.is_operator() => (Outcome::OperatorAbort, "operator"),
-            _ if t.channel.is_none() && t.value.is_nan() => (Outcome::Fault, "station"),
+            TripKind::Operator => (Outcome::OperatorAbort, "operator"),
+            TripKind::Station => (Outcome::Fault, "station"),
             _ => (Outcome::Aborted, t.kind.as_str()),
         };
         let detail = match &t.channel {
+            _ if t.kind == TripKind::Operator => "aborted by the operator".to_string(),
+            _ if t.kind == TripKind::Station => self
+                .station_detail
+                .clone()
+                .unwrap_or_else(|| "the station ended the play".into()),
             Some(c) => format!(
                 "{} on channel {c}: {} against {}",
                 t.kind.as_str(),
@@ -1941,7 +1971,9 @@ impl MimoTwrEngine {
             outcome,
             Outcome::Aborted | Outcome::OperatorAbort | Outcome::Fault
         );
-        if urgent {
+        // One emergency stop per trip: the firer's, when it cut the play
+        // short; the engine's otherwise.
+        if urgent && !self.cut_short {
             if let Some(mut shot) = self.shot.take() {
                 let _ = shot.emergency_stop();
             }
@@ -2015,26 +2047,16 @@ impl Drop for MimoTwrEngine {
 }
 
 impl Trip {
-    fn operator(at_frame: i64) -> Trip {
+    fn operator(at_frame: Option<i64>) -> Trip {
         Trip {
-            kind: TripKind::Envelope,
-            channel: Some(OPERATOR.into()),
+            kind: TripKind::Operator,
+            channel: None,
             value: f64::NAN,
             bound: f64::NAN,
-            at_frame: Some(at_frame.max(0) as usize),
+            at_frame: at_frame.map(|f| f.max(0) as usize),
         }
     }
-
-    fn is_operator(&self) -> bool {
-        self.channel.as_deref() == Some(OPERATOR)
-    }
-
-    fn with_detail(self, _detail: String) -> Trip {
-        self
-    }
 }
-
-const OPERATOR: &str = "operator";
 
 /// The prediction's law: `matrix` at its declared defaults (Tikhonov 0.01
 /// at gain 0.25, the owner's), whatever law the run uses, so the predicted

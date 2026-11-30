@@ -1,0 +1,464 @@
+//! The guards of a run on the simulator structures: a limit channel's trip,
+//! an envelope abort, an input overload and a lost response mid-play, each
+//! naming its channel and frame and ending every drive at zero inside the
+//! stated frames; an operator's stop and abort mid-play, a dropped
+//! controller; a law that misses its budget, traps or answers wrongly; and
+//! the order at the end of a run.
+//!
+//! The stop's frames: the firer stops the station within the blocks it may
+//! read ahead of its watch (7 at the default budget at 8192 Hz, 128-frame
+//! blocks) from the end of the block the watch stopped on, and the
+//! simulator's emergency ramp takes every drive to exactly zero 917 frames
+//! after that; the firer's own tests
+//! (`hertzforge-shock-host/tests/mimo_twr_play_watch.rs`) measure the ramp
+//! on the drives themselves. Here the station's log gives the first part,
+//! and that nothing more was written.
+
+mod common;
+
+use common::station::{Fault, Station};
+use common::*;
+use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_mimo_twr::{
+    LawCallReport, LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrConfig, MimoTwrEngine,
+    MimoTwrLaw, MimoTwrLawFactory, Outcome, PlayInputs, PlayOutputs, Setup, ShotPath, StationFacts,
+    TripKind,
+};
+use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
+use hertzforge_module_abi::StationClass;
+use hertzforge_shock_common::law_guard::LawClock;
+use hertzforge_shock_host::service::firer::{InputWatch, WatchedShot};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const BLOCK: usize = 128;
+const AHEAD: usize = 7;
+const RAMP_FRAMES: usize = 917;
+/// The read the faults start on in the first play: past the quiet frames
+/// and the lead-in, inside the section.
+const FAULT_READ: usize = 60;
+/// Starts: 1 the probe, 2 the identification, 3 the first play.
+const FIRST_PLAY: usize = 3;
+
+fn engine(s: TwrStructure, cfg: MimoTwrConfig, law: Arc<dyn MimoTwrLawFactory>) -> MimoTwrEngine {
+    MimoTwrEngine::new(cfg, Arc::new(reference(s, SECTION, 11)), law, whole).unwrap()
+}
+
+fn arm(e: &mut MimoTwrEngine, s: TwrStructure, st: &Station) {
+    e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+}
+
+/// The station was stopped hard in the first play within the stated read
+/// ahead of the trip's frame, and nothing was written after.
+fn stopped_within_bound(e: &MimoTwrEngine, st: &Station, at_frame: usize) -> usize {
+    let rec = e.record();
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
+    let (start, read) = log.at_emergency_stop[0];
+    assert_eq!(start, FIRST_PLAY);
+    let trip_row = rec.quiet_frames + rec.lag_frames + at_frame;
+    let past = read.saturating_sub(trip_row);
+    assert!(
+        past <= BLOCK + (AHEAD - 1) * BLOCK,
+        "{past} frames read past the trip's frame {at_frame}"
+    );
+    assert_eq!(log.written_after_emergency_stop, 0);
+    past
+}
+
+#[test]
+fn mimo_twr_a_limit_channel_on_the_article_trips_the_run_and_names_itself() {
+    let s = TwrStructure::BaseArticle5x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    let bound = s.full_level_g_rms();
+    for c in cfg.channels.iter_mut().filter(|c| c.channel == "4") {
+        c.limit.as_mut().unwrap().peak = Some(bound);
+    }
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    let tripped = match e.identify() {
+        Err(_) => true,
+        Ok(_) => {
+            e.run_to_end().unwrap();
+            false
+        }
+    };
+    let end = e.end().unwrap().clone();
+    let t = end.trip.clone().unwrap();
+    eprintln!(
+        "article limit: tripped in {}; {:?} at {:?}: {:.3} g against {bound:.3} g",
+        if tripped { "identification" } else { "a play" },
+        t.kind,
+        t.at_frame,
+        t.value
+    );
+    assert_eq!(end.outcome, Outcome::Aborted);
+    assert_eq!(t.kind, TripKind::LimitPeak);
+    assert_eq!(t.channel.as_deref(), Some("4"));
+    assert!(t.value > bound && t.bound == bound);
+    assert!(t.at_frame.is_some());
+    assert!(end.detail.contains("channel 4"), "{}", end.detail);
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 1);
+    assert_eq!(log.written_after_emergency_stop, 0);
+}
+
+#[test]
+fn mimo_twr_an_envelope_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    let kick = 3.0 * s.full_level_g_rms() as f32;
+    let st = Station::new(station(s)).with_fault(
+        FIRST_PLAY,
+        FAULT_READ,
+        Fault::Offset {
+            slot: 0,
+            value: kick,
+        },
+    );
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let rep = e.play().unwrap().clone();
+    let t = rep.trip.clone().expect("the play tripped");
+    assert_eq!(t.kind, TripKind::Envelope);
+    assert_eq!(t.channel.as_deref(), Some("0"));
+    let at = t.at_frame.unwrap();
+    assert!(t.value > t.bound);
+    let end = e.end().unwrap();
+    assert_eq!(end.outcome, Outcome::Aborted);
+    let past = stopped_within_bound(&e, &st, at);
+    eprintln!(
+        "envelope: frame {at}, {:.3} against {:.3}; stopped {past} frames past it, at zero \
+         {} frames after that",
+        t.value, t.bound, RAMP_FRAMES
+    );
+}
+
+#[test]
+fn mimo_twr_an_input_overload_mid_play_stops_the_run_and_names_the_input() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    // The table's range is 100 g on every input: 99 g more on input 1.
+    let st = Station::new(station(s)).with_fault(
+        FIRST_PLAY,
+        FAULT_READ,
+        Fault::Offset {
+            slot: 1,
+            value: 99.0,
+        },
+    );
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let t = e.play().unwrap().trip.clone().unwrap();
+    assert_eq!(t.kind, TripKind::InputOverload);
+    assert_eq!(t.channel.as_deref(), Some("1"));
+    assert_eq!(t.bound, 98.0);
+    assert!(t.value >= 98.0);
+    stopped_within_bound(&e, &st, t.at_frame.unwrap());
+}
+
+#[test]
+fn mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    // The envelope would see a lost response first; this test is of the
+    // loss rule alone.
+    cfg.tolerances.envelope_alarm_frac = 50.0;
+    cfg.tolerances.envelope_abort_frac = 100.0;
+    let st = Station::new(station(s)).with_fault(FIRST_PLAY, FAULT_READ, Fault::Lost { slot: 2 });
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let t = e.play().unwrap().trip.clone().unwrap();
+    assert_eq!(t.kind, TripKind::ResponseLost);
+    assert_eq!(t.channel.as_deref(), Some("2"));
+    stopped_within_bound(&e, &st, t.at_frame.unwrap());
+}
+
+#[test]
+fn mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+    let st = Station::new(station(s))
+        .with_fault(FIRST_PLAY, FAULT_READ, Fault::Raise)
+        .raising(e.handles().abort);
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let t = e.play().unwrap().trip.clone().unwrap();
+    assert_eq!(t.kind, TripKind::Operator);
+    assert_eq!(e.end().unwrap().outcome, Outcome::OperatorAbort);
+    // The abort is not on the record's time line: it is measured from the
+    // read the operator raised it on.
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
+    let (start, read) = log.at_emergency_stop[0];
+    assert_eq!(start, FIRST_PLAY);
+    let past = read.saturating_sub(log.raised_at.unwrap());
+    assert!(
+        past <= BLOCK + (AHEAD - 1) * BLOCK,
+        "{past} frames read past the abort"
+    );
+    assert_eq!(log.written_after_emergency_stop, 0);
+}
+
+#[test]
+fn mimo_twr_an_operator_stop_mid_play_lets_the_record_end_at_rest_then_parks() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+    let st = Station::new(station(s))
+        .with_fault(FIRST_PLAY, FAULT_READ, Fault::Raise)
+        .raising(e.handles().stop);
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let rep = e.play().unwrap().clone();
+    // The play was judged whole, then the run stopped.
+    assert!(rep.trip.is_none());
+    assert!(rep.verdict.global_rms_error_pct.is_finite());
+    assert_eq!(e.reports().len(), 1);
+    assert_eq!(e.end().unwrap().outcome, Outcome::OperatorStop);
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 0, "{:?}", log.events);
+    assert!(log.stops >= 1);
+}
+
+#[test]
+fn mimo_twr_a_dropped_controller_takes_every_drive_to_zero() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let st = Station::new(station(s));
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    e.play().unwrap();
+    assert_eq!(st.log.lock().unwrap().emergency_stops, 0);
+    drop(e);
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.emergency_stops, 1, "{:?}", log.events);
+    assert_eq!(log.written_after_emergency_stop, 0);
+}
+
+/// A clock on which every law call takes `step` seconds.
+struct Slow {
+    step: f64,
+    calls: AtomicUsize,
+}
+
+impl LawClock for Slow {
+    fn now_s(&self) -> f64 {
+        self.calls.fetch_add(1, Ordering::SeqCst) as f64 * self.step
+    }
+}
+
+fn calls(e: &MimoTwrEngine) -> Vec<LawCallReport> {
+    e.reports()
+        .iter()
+        .filter_map(|r| r.law_call.clone())
+        .collect()
+}
+
+#[test]
+fn mimo_twr_a_law_over_its_budget_misses_and_the_first_solve_has_its_own() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    // The record is 2 s: a call's budget 0.25 x 4 s = 1 s, the first
+    // solve's four times that. Every call takes 3 s.
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix")).with_clock(Arc::new(Slow {
+        step: 3.0,
+        calls: AtomicUsize::new(0),
+    }));
+    let st = Station::new(station(s));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    let c = calls(&e);
+    assert_eq!((c[0].call.as_str(), c[0].used), ("seed", true));
+    assert_eq!(c[0].budget_s, 4.0);
+    for k in &c[1..] {
+        assert_eq!(k.miss.as_deref(), Some("over_budget"));
+        assert_eq!(k.budget_s, 1.0);
+        assert!(!k.used);
+    }
+    // A miss holds the drive in force: every play played the seed's drive,
+    // and three misses in a row end the run.
+    assert_eq!(end.outcome, Outcome::LawFault);
+    assert_eq!(end.trip.unwrap().kind, TripKind::LawFault);
+    assert_eq!(e.reports().len(), 3);
+    let drives = &e.record().rung_drives;
+    assert!(drives.windows(2).all(|w| w[0].drive == w[1].drive));
+}
+
+fn misbehaving(mode: &str) -> Arc<dyn MimoTwrLawFactory> {
+    let law = law_host()
+        .load_twr_mimo(&law_file("law_fixture_twr_mimo_misbehave"))
+        .unwrap();
+    Arc::new(SeededBy {
+        seed: builtin("matrix"),
+        rest: Arc::new(WasmTwrMimoLawFactory::new(
+            law,
+            vec![hertzforge_law_host::Param {
+                key: "mode".into(),
+                value: hertzforge_law_host::ParamValue::Choice(mode.into()),
+            }],
+            Duration::from_secs(10),
+        )),
+    })
+}
+
+/// A law whose first drive is one law's and every later drive another's:
+/// the misbehaving fixture's seed is a constant, which the response guards
+/// would stop before any iterate was called.
+struct SeededBy {
+    seed: Arc<dyn MimoTwrLawFactory>,
+    rest: Arc<dyn MimoTwrLawFactory>,
+}
+
+struct SeededLaw {
+    seed: Box<dyn MimoTwrLaw + Send>,
+    rest: Box<dyn MimoTwrLaw + Send>,
+}
+
+impl MimoTwrLaw for SeededLaw {
+    fn name(&self) -> &str {
+        self.rest.name()
+    }
+    fn seed(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        self.seed.seed(inputs, out)
+    }
+    fn iterate(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        self.rest.iterate(inputs, out)
+    }
+}
+
+impl MimoTwrLawFactory for SeededBy {
+    fn build(&self, setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
+        Ok(Box::new(SeededLaw {
+            seed: self.seed.build(setup)?,
+            rest: self.rest.build(setup)?,
+        }))
+    }
+    fn describe(&self) -> LawDescriptor {
+        self.rest.describe()
+    }
+    fn manifest(&self) -> LawManifest {
+        // The values either law may report.
+        let mut m = self.rest.manifest();
+        for v in self.seed.manifest().values {
+            if !m.values.contains(&v) {
+                m.values.push(v);
+            }
+        }
+        m
+    }
+    fn kind(&self) -> LawKind {
+        self.rest.kind()
+    }
+}
+
+#[test]
+fn mimo_twr_a_law_that_traps_or_answers_wrongly_misses_by_name_and_ends_the_run() {
+    let s = TwrStructure::Linear4x4;
+    for (mode, reason) in [("trap", "panicked"), ("nan", "non_finite")] {
+        let r = reference(s, SECTION, 11);
+        let mut e = engine(s, config(s, &r, "matrix"), misbehaving(mode));
+        let st = Station::new(station(s));
+        arm(&mut e, s, &st);
+        e.identify().unwrap();
+        let end = e.run_to_end().unwrap();
+        let c = calls(&e);
+        eprintln!(
+            "{mode}: {} plays, misses {:?}; {:?} {}\n{}",
+            e.reports().len(),
+            c.iter().map(|k| k.miss.clone()).collect::<Vec<_>>(),
+            end.outcome,
+            end.detail,
+            plays_line(&e)
+        );
+        assert!(c[0].used, "{mode}: the guest misbehaves on iterate only");
+        assert!(
+            c[1..].iter().all(|k| k.miss.as_deref() == Some(reason)),
+            "{mode}"
+        );
+        assert_eq!(end.outcome, Outcome::LawFault, "{mode}");
+        assert_eq!(e.reports().len(), 3, "{mode}");
+        assert!(e
+            .reports()
+            .iter()
+            .skip(1)
+            .all(|p| p.law_fault.is_none() || p.law_fault.as_deref() == Some(reason)));
+        // The station was parked, not stopped hard: nothing was in danger.
+        assert_eq!(st.log.lock().unwrap().emergency_stops, 0, "{mode}");
+    }
+}
+
+/// A fire path that says when it is released.
+struct Told {
+    inner: Box<dyn ShotPath>,
+    log: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl ShotPath for Told {
+    fn arm(&mut self, fs_hz: f64) -> Result<StationFacts, String> {
+        self.inner.arm(fs_hz)
+    }
+    fn set_quiet_frames(&mut self, frames: usize) {
+        self.inner.set_quiet_frames(frames)
+    }
+    fn watch_budget(&self, requested: Duration) -> Result<Duration, String> {
+        self.inner.watch_budget(requested)
+    }
+    fn fire(
+        &mut self,
+        drive: &[f64],
+        n_drive: usize,
+        cancel: Option<&AtomicBool>,
+        watch: InputWatch,
+    ) -> Result<WatchedShot, String> {
+        self.inner.fire(drive, n_drive, cancel, watch)
+    }
+    fn stop(&mut self) -> Result<(), String> {
+        let r = self.inner.stop();
+        self.log.lock().unwrap().push("released");
+        r
+    }
+    fn emergency_stop(&mut self) -> Result<(), String> {
+        let r = self.inner.emergency_stop();
+        self.log.lock().unwrap().push("released hard");
+        r
+    }
+}
+
+#[test]
+fn mimo_twr_the_station_is_released_before_the_run_says_it_is_finished() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let l2 = Arc::clone(&log);
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"))
+        .with_publisher(Box::new(move |_| l2.lock().unwrap().push("finished")));
+    let firer = hertzforge_shock_host::BackendPulseFirer::new(
+        station(s),
+        table(s),
+        StationClass::HertzforgeSim,
+    )
+    .unwrap();
+    let told = Told {
+        inner: Box::new(hertzforge_mimo_twr::FirerShot::new(firer)),
+        log: Arc::clone(&log),
+    };
+    e.arm_with(Box::new(told), &table(s)).unwrap();
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    assert_eq!(end.outcome, Outcome::Completed, "{}", plays_line(&e));
+    assert_eq!(*log.lock().unwrap(), vec!["released", "finished"]);
+}

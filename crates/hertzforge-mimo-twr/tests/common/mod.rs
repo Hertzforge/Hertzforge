@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+pub mod station;
+
 use hertzforge_channel_table::{Channel, ChannelRole as TableRole, ChannelTable, Units};
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_hal_sim::{SimBackend, SimConfig};

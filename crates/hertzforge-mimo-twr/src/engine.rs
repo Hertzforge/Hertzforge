@@ -525,6 +525,11 @@ pub enum TripKind {
     NotConverged,
     /// The law gave no usable drive too many times in a row.
     LawFault,
+    /// The operator aborted the play.
+    Operator,
+    /// The station failed or ended the play itself (the run's detail says
+    /// how).
+    Station,
 }
 
 impl TripKind {
@@ -541,6 +546,8 @@ impl TripKind {
             TripKind::Divergence => "divergence",
             TripKind::NotConverged => "not_converged",
             TripKind::LawFault => "law_fault",
+            TripKind::Operator => "operator",
+            TripKind::Station => "station",
         }
     }
 }
