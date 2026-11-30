@@ -16,6 +16,9 @@
 //!   condition limit, and control weights.
 //! - [`matrix`]: `D+ = D + g Z (R - Y)` on trusted lines in the band, with the
 //!   growth clamp per line and on the peak. The default law.
+//! - [`followed`]: `matrix` whose model follows the plays: after each play
+//!   the model moves toward what the play measured (one play's spectral
+//!   estimate, or two plays' secant), then `matrix`'s step.
 //! - [`gradient`]: `D+ = D + g a H^H (R - Y)`, `a = 1 / s_max^2` per line. No
 //!   inverse is formed.
 //! - [`paired`]: each drive corrected from its paired control through that
@@ -55,6 +58,7 @@
 #![warn(missing_docs)]
 
 pub mod clamp;
+pub mod followed;
 pub mod gradient;
 pub mod inverse;
 pub mod law;
