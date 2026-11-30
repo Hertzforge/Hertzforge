@@ -108,9 +108,13 @@ def test_the_singular_values_are_stepped_across_their_bands_with_the_band_to_dra
     # dragged on the plot, the band is the form's own Band from and Band to, previewed again
     assert band['drag'] == {'op': 'project.geometry_from_motion', 'params': {}, 'low': 'low',
                             'high': 'high'}
-    # each band is four lines of the spectra, 1 Hz apart here
+    # each band is the fewest lines that hold 160 spectra, of lines 1 Hz apart here
+    from hertzforge.core.motion_geometry import BAND_SPECTRA
+
+    frames = project['Run'].default_averaging().frames
+    lines = int(np.ceil(BAND_SPECTRA / frames))
     edges = motions['series'][0]['edges']
-    assert edges[0] == 1.5 and np.allclose(np.diff(edges), 4.0)
+    assert lines == 5 and edges[0] == 1.5 and np.allclose(np.diff(edges), float(lines))
     # typed, the band is the one set, and is said as set
     _scene, again, _table, reading = run(project, low=20.0, high=60.0)
     (band,) = again['regions']
@@ -326,10 +330,11 @@ def test_it_is_under_averaging_and_reads_the_frames_set_there(project, measured)
             {'source': 'Run', 'frame_length': length, 'frames': 20},
             objects={name: projects.kind_of(obj) for name, obj in project.items()},
             verbs={name: projects.verbs_of(project, name) for name in project}))
-        # the bands are four lines of the frames set, from the second line up
+        # the bands are lines of the frames set, from the second line up: eight of them
+        # hold the 160 spectra of twenty frames
         bands = project.motion_sensors('Run').motion.bands
         assert bands[0] == pytest.approx(1.5 * rate / length)
-        assert np.diff(bands) == pytest.approx(4.0 * rate / length)
+        assert np.diff(bands) == pytest.approx(8.0 * rate / length)
     project.add('Second', TimeHistory(measured.abscissa, measured.ordinate,
                                       response_dof=list(measured.response_dof),
                                       ordinate_dim='acceleration', ordinate_unit='m/s**2'))

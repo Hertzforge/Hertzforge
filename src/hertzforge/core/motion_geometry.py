@@ -74,12 +74,15 @@ TRANSLATIONS = 3
 QUANTITIES = ('acceleration', 'velocity', 'displacement')
 #: how far a motion must stand above the next, in amplitude, to be counted
 CLEAR = 5.0
-#: the candidate bands the default band is chosen among: this many spectral lines each,
-#: the fewest a count of motions is steady on, so the singular values are read nearly
-#: line by line and the band can end close under the first mode
-BAND_LINES = 4
-#: and no more bands than this: they are widened to hold more lines where there would be
-MOST_BANDS = 256
+#: the candidate bands the default band is chosen among: the fewest lines that hold this
+#: many spectra, lines times frames, which a count of motions is steady on. Frames of a
+#: second or so are then read a line or a few at a time, so the band can end close under
+#: the first mode, and a record read as one frame in bands of that many lines
+BAND_SPECTRA = 160
+#: and no more bands than this, for the time they take: they are widened to hold more
+#: lines where there would be. A count that is reached at a few hertz a band throws away
+#: the low frequencies the rigid motion is read in
+MOST_BANDS = 2048
 #: how many bands above the lowest that moves the rigid band may start
 REACH = 3
 #: the parts a band is cut into to take its subspace to zero frequency, and
@@ -392,6 +395,8 @@ class _Pool:
         self.spacing: float = max(float(freq[1] - freq[0]) for freq, _s, _x in self.parts)
         self.top: float = min(float(freq[-1]) for freq, _s, _x in self.parts)
         self.frames: int = sum(lines.shape[1] for _f, _s, lines in self.parts)
+        #: the frames of the history with the fewest
+        self.fewest: int = min(lines.shape[1] for _f, _s, lines in self.parts)
 
     def lines_in(self, low: float, high: float) -> int:
         """The lines of the history with the fewest in [low, high)."""
@@ -407,9 +412,13 @@ class _Pool:
         count = self.parts[0][2].shape[0]
         out = np.zeros((count, count))
         for freq, scale, lines in self.parts:
-            keep = (freq >= low) & (freq < high) & (freq > 0)
-            if not keep.any():
+            # the lines are in order, so the band is a run of them: found, not searched for
+            # among every line, since there is a band for every few lines of a long record
+            first, last = np.searchsorted(freq, [low, high])
+            first = max(int(first), 1)
+            if last <= first:
                 continue
+            keep = slice(first, int(last))
             cut = lines[:, :, keep] * np.sqrt(scale[keep] * (freq[1] - freq[0]))
             flat = cut.reshape(count, -1)
             out += np.real(flat.conj() @ flat.T)
@@ -441,13 +450,15 @@ def clear_motions(values: np.ndarray) -> int:
 
 
 def _candidate_bands(pool: _Pool) -> np.ndarray:
-    """The edges of bands of `BAND_LINES` lines, of the history whose
+    """The edges of bands of the fewest lines that hold `BAND_SPECTRA`
+    spectra in the history with the fewest frames, of the history whose
     lines are farthest apart, from its second line to half the lowest top
     line; of more lines each where that would be more than `MOST_BANDS`
     bands. An edge lies midway between two lines, so no line is on one."""
     lowest = 1.5 * pool.spacing
     span = pool.top / 2 - lowest
-    lines = max(BAND_LINES, int(np.ceil(span / pool.spacing / MOST_BANDS)))
+    lines = max(int(np.ceil(BAND_SPECTRA / pool.fewest)),
+                int(np.ceil(span / pool.spacing / MOST_BANDS)))
     width = lines * pool.spacing
     return lowest + width * np.arange(max(int(np.floor(span / width)), 0) + 1)
 
@@ -462,8 +473,8 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     way together give the motions none has alone. The frames are each
     history's own averaging, or `averagings` where given.
 
-    With no `band`, it is the lowest run of bands of `BAND_LINES`
-    spectral lines in which six motions stand `CLEAR` times above the
+    With no `band`, it is the lowest run of bands of `BAND_SPECTRA`
+    spectra in which six motions stand `CLEAR` times above the
     seventh, read from the singular values of the channels' spectra band
     by band (`Motion.values`): below it the
     excitation has not started, and above it the structure bends. Where
@@ -518,7 +529,7 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
                 edges, values, [vectors[:, :TRANSLATIONS] for _a, vectors in found]
             ) if turned else None
             if translating is None:
-                band = _lowest_band(edges, values)
+                band = _lowest_band(edges, values, pool.spacing)
             else:
                 band, count, without_six = translating, TRANSLATIONS, str(six)
     low, high = float(band[0]), float(band[1])
@@ -581,11 +592,14 @@ def _unclear(values: np.ndarray, low: float, high: float) -> str:
             f'strongest motion is {ratio:.1f} times the seventh, and {CLEAR:g} times is needed.')
 
 
-def _lowest_band(edges: np.ndarray, values: np.ndarray) -> tuple[float, float]:
+def _lowest_band(edges: np.ndarray, values: np.ndarray, spacing: float) -> tuple[float, float]:
     """The band read when no run of bands holds six clear motions or three: `REACH` bands
-    on from the lowest in which anything stands clear, or from the lowest there is."""
+    on from the lowest in which anything stands clear, or from the lowest there is, and
+    as many more as hold the lines the bending is taken out with (`_at_zero`)."""
     start = next((k for k, row in enumerate(values) if clear_motions(row)), 0)
-    return float(edges[start]), float(edges[min(start + REACH + 1, len(edges) - 1)])
+    lines = max(round(float(edges[1] - edges[0]) / spacing), 1)
+    reach = max(REACH + 1, int(np.ceil(3 * SUB_BAND_LINES / lines)))
+    return float(edges[start]), float(edges[min(start + reach, len(edges) - 1)])
 
 
 def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[float, float]:
