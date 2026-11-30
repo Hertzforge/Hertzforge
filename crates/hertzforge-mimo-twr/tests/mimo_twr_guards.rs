@@ -627,6 +627,151 @@ fn mimo_twr_the_station_is_released_before_the_run_says_it_is_finished() {
     assert_eq!(*log.lock().unwrap(), vec!["released", "finished"]);
 }
 
+/// How a test's watch misbehaves on the first play.
+#[derive(Clone, Copy, Debug)]
+enum Misbehave {
+    /// It answers its first block later than its budget.
+    Late,
+    /// It panics on its first block.
+    Panics,
+}
+
+/// A fire path whose watch, on the fire numbered `at` (the first play),
+/// misbehaves on its first block; every other fire is the engine's own.
+struct BadWatch {
+    inner: Box<dyn ShotPath>,
+    at: usize,
+    fires: usize,
+    how: Misbehave,
+}
+
+impl ShotPath for BadWatch {
+    fn arm(&mut self, fs_hz: f64) -> Result<StationFacts, String> {
+        self.inner.arm(fs_hz)
+    }
+    fn set_quiet_frames(&mut self, frames: usize) {
+        self.inner.set_quiet_frames(frames)
+    }
+    fn watch_budget(&self, requested: Duration) -> Result<Duration, String> {
+        self.inner.watch_budget(requested)
+    }
+    fn fire(
+        &mut self,
+        drive: &[f64],
+        n_drive: usize,
+        cancel: Option<&AtomicBool>,
+        watch: InputWatch,
+    ) -> Result<WatchedShot, String> {
+        self.fires += 1;
+        if self.fires != self.at {
+            return self.inner.fire(drive, n_drive, cancel, watch);
+        }
+        let budget = watch.budget();
+        let how = self.how;
+        let mut first = true;
+        let bad = InputWatch::new(watch.lag_frames(), move |_| {
+            if std::mem::take(&mut first) {
+                match how {
+                    Misbehave::Late => std::thread::sleep(budget * 3 + Duration::from_millis(200)),
+                    Misbehave::Panics => panic!("the watch failed on its first block"),
+                }
+            }
+            hertzforge_shock_host::service::firer::WatchVerdict::Continue
+        })
+        .with_budget(budget);
+        self.inner.fire(drive, n_drive, cancel, bad)
+    }
+    fn stop(&mut self) -> Result<(), String> {
+        self.inner.stop()
+    }
+    fn emergency_stop(&mut self) -> Result<(), String> {
+        self.inner.emergency_stop()
+    }
+}
+
+/// The first play's end on a station whose play ends in a fault, and the
+/// station's log.
+fn first_play_ends_on_a_station_fault(
+    e: &mut MimoTwrEngine,
+    st: &Station,
+    what: &str,
+) -> hertzforge_mimo_twr::RunEnd {
+    e.identify().unwrap();
+    let rep = e.play().unwrap().clone();
+    let end = e.end().cloned().unwrap_or_else(|| {
+        panic!(
+            "{what}: the run did not end; play 1 {:?}\n{}",
+            rep.trip,
+            plays_line(e)
+        )
+    });
+    eprintln!("{what}: {:?} {} ({})", end.outcome, end.reason, end.detail);
+    // The play is reported as tripped on the station, not judged.
+    let t = rep.trip.expect("the play names its trip");
+    assert_eq!(t.kind, TripKind::Station, "{what}");
+    assert_eq!(end.outcome, Outcome::Fault, "{what}");
+    assert_eq!(end.reason, "station", "{what}");
+    assert_eq!(end.trip.as_ref().unwrap().kind, TripKind::Station, "{what}");
+    // The outputs are let go, taken to zero by an emergency stop, and
+    // nothing was written after it; nothing more plays.
+    assert!(!e.holds_outputs(), "{what}");
+    let log = st.log.lock().unwrap();
+    assert!(log.emergency_stops >= 1, "{what}: {:?}", log.events);
+    assert_eq!(log.written_after_emergency_stop, 0, "{what}");
+    let starts = log.starts;
+    drop(log);
+    assert!(e.play().is_err(), "{what}: a play after the end");
+    assert_eq!(st.log.lock().unwrap().starts, starts, "{what}");
+    end
+}
+
+/// A watch that answers late, or fails, on the first play ends the run on a
+/// station fault that says so; the play is not judged as if it had played.
+#[test]
+fn mimo_twr_a_late_or_failed_watch_mid_play_ends_the_run_on_a_station_fault() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    for how in [Misbehave::Late, Misbehave::Panics] {
+        let st = Station::new(station(s));
+        let mut e = engine(s, cfg.clone(), builtin("matrix"));
+        let firer = hertzforge_shock_host::BackendPulseFirer::new(
+            st.clone(),
+            table(s),
+            StationClass::HertzforgeSim,
+        )
+        .unwrap();
+        let path = BadWatch {
+            inner: Box::new(hertzforge_mimo_twr::FirerShot::new(firer)),
+            at: first_play(s, &cfg),
+            fires: 0,
+            how,
+        };
+        e.arm_with(Box::new(path), &table(s)).unwrap();
+        let what = format!("{how:?}");
+        let end = first_play_ends_on_a_station_fault(&mut e, &st, &what);
+        let word = match how {
+            Misbehave::Late => "Late",
+            Misbehave::Panics => "Failed",
+        };
+        assert!(end.detail.contains("watch"), "{what}: {}", end.detail);
+        assert!(end.detail.contains(word), "{what}: {}", end.detail);
+    }
+}
+
+/// A station whose read fails mid-play ends the run on a station fault.
+#[test]
+fn mimo_twr_a_station_that_fails_mid_play_ends_the_run_on_a_station_fault() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    let st = Station::new(station(s)).with_fault(first_play(s, &cfg), FAULT_READ, Fault::Fail);
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    let end = first_play_ends_on_a_station_fault(&mut e, &st, "a failed read");
+    assert!(end.detail.contains("read failed"), "{}", end.detail);
+}
+
 /// A station that declares no output cover cannot bound how long a play may
 /// hold a write, so it is refused when it is armed, by name, before
 /// anything plays: no start, no frame written, and the run is not armed.

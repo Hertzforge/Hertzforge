@@ -24,6 +24,8 @@ pub enum Fault {
     Raise,
     /// Every input reads `frames` late.
     Delay { frames: usize },
+    /// The read fails, as a station that has lost its device does.
+    Fail,
 }
 
 #[derive(Debug, Default)]
@@ -138,6 +140,12 @@ impl Backend for Station {
         self.sim.lock().unwrap().stop()
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        if let Some((at, from, Fault::Fail)) = self.fault {
+            let l = self.log.lock().unwrap();
+            if l.starts == at && l.reads + 1 >= from {
+                return Err(HalError::Io("the station's read failed".into()));
+            }
+        }
         let r = self.sim.lock().unwrap().read_input(out)?;
         if let InputRead::Frames(n) = r {
             let mut l = self.log.lock().unwrap();
@@ -166,6 +174,7 @@ impl Backend for Station {
                                 *v = l.delayed.pop_front().unwrap_or(0.0);
                             }
                         }
+                        Fault::Fail => {}
                         Fault::Raise => {
                             if l.raised_at.is_none() {
                                 l.raised_at = Some(l.frames_read);

@@ -595,6 +595,13 @@ impl MimoTwrEngine {
         self.end.as_ref()
     }
 
+    /// True while the engine holds the station's outputs: from arm until the
+    /// run's end has stopped them (parked, or taken to zero by the emergency
+    /// stop) and let them go.
+    pub fn holds_outputs(&self) -> bool {
+        self.shot.is_some()
+    }
+
     /// The prediction, once identification has run.
     pub fn prediction(&self) -> Option<&Prediction> {
         self.prediction.as_ref()
