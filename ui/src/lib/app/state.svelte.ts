@@ -793,11 +793,19 @@ class AnalyzeState {
 	/**
 	 * A span on a reading's plot let go at new edges (a band dragged on a preview): the form's fields
 	 * the span names take them, and the reading is drawn again from them. An operation that commits
-	 * is previewed, never applied, by a drag. A span of another operation than the one open is left.
+	 * is previewed, never applied, by a drag. A span of another operation than the one open (a shock
+	 * window on the Shocks reading, moved by Shock Window) has no fields here to take the edges: that
+	 * operation is run with them, and the views it answers with take the reading's place. It is left
+	 * on the reading of an operation that waits to be told, which may be a preview: what a preview
+	 * shows is not stored, and a span run from it would be.
 	 */
 	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
 		const op = this.op;
-		if (!op || !this.reading || drag.op !== op.id) return;
+		if (!this.reading) return;
+		if (drag.op !== op?.id) {
+			if (!op?.commits) await this.pickInReading({ op: drag.op, params: drag.params }, draggedEdges(drag, x0, x1));
+			return;
+		}
 		// the span is let go: what was asked for while it moved is not drawn over the answer
 		this.liveSeq++;
 		this.liveNext = null;

@@ -105,7 +105,7 @@ LIVE = frozenset({'project.set_averaging', 'project.set_projection',
 #: readings whose form has no Apply either: drawn as the form opens and again after each change,
 #: since running them changes nothing. Live rows that carry `shows`
 SHOWN_LIVE = frozenset({'project.wavelet', 'project.color_element_shapes',
-                        'project.play_element_shapes'})
+                        'project.play_element_shapes', 'project.shocks'})
 #: readings of one record that ask which, by name, when more than one is in play: the records
 #: picked under the object, or all of them when it is picked whole
 CHOOSES_RECORD = frozenset({'project.wavelet'})
@@ -914,6 +914,8 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill.update(_truncation_fill(project, fill.get('source')))
         if op.id == 'project.set_filter':
             fill.update(_filter_fill(project, fill.get('source')))
+        if op.id == 'project.set_shock':
+            fill.update(_shock_fill(project, fill.get('history')))
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:
@@ -1074,6 +1076,29 @@ def _filter_fill(project: Any, name: str | None) -> dict[str, str]:
                                                        history.sample_rate / 2.5)
     return {'kind': held.kind, 'low': f'{low:.12g}', 'high': f'{high:.12g}',
             'order': str(int(held.order))}
+
+
+def _shock_fill(project: Any, name: str | None) -> dict[str, str]:
+    """The Shock Window form's fields for the history `name`: its first window as it
+    stands, so the form opens on a window the record has and running it unchanged moves
+    nothing. With none marked it opens on shock 1 over the first tenth of the record, on
+    the record's own clock, which a record that does not start at zero needs. Nothing for
+    an object that is not a time history, or a record too short to hold a window."""
+    from hertzforge.core.data import TimeHistory
+
+    if name is None or name not in project or not isinstance(project[name], TimeHistory):
+        return {}
+    history = project[name]
+    times = history.abscissa
+    if len(times) < 2:
+        return {}
+    origin = float(times[0])
+    if history.shocks:
+        first = history.shocks[0]
+        start, stop = origin + first.start, origin + first.stop
+    else:
+        start, stop = origin, origin + (float(times[-1]) - origin) / 10.0
+    return {'shock': '1', 'start': f'{start:.12g}', 'stop': f'{stop:.12g}'}
 
 
 def _truncation_fill(project: Any, name: str | None) -> dict[str, str]:

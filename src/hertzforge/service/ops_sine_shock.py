@@ -1023,25 +1023,50 @@ def _shock_views(name: str, history: Any, params: dict[str, Any]) -> list[dict]:
     span (`ops_settings._trace`), the whole history on the stage with the
     same spans (`waterfalls.waterfall_view`), and the windows read. Dragging
     a window's middle slides it and an edge moves that edge, through Shock
-    Window; a record a file cut into captures has its events settled, and
-    its windows are shown but not dragged."""
+    Window. Each window says the gap it is held in, from where the window
+    before it closes to where the next one opens, or the record's end, so
+    it stops there while it is dragged as it will when it is let go
+    (`core.shocks.held_apart`), and the figures an edge let go is sent to
+    (`_clock_figures`). A record a file cut into captures has its events
+    settled, and its windows are shown but not dragged."""
     from .ops_settings import _trace
     from .waterfalls import waterfall_view
 
     record = _record(history, params.get('record', 1), name)
     origin = float(history.abscissa[0])
     settled = history.split_into_frames
+    shocks = tuple(history.shocks or ())
+    opens = [origin, *(origin + shock.stop for shock in shocks[:-1])]
+    closes = [*(origin + shock.start for shock in shocks[1:]), float(history.abscissa[-1])]
+    figures = _clock_figures(history)
     regions = [v.region(origin + shock.start, origin + shock.stop, 'span', f'Shock {k + 1}',
                         None if settled else v.dragging(
                             'project.set_shock', {'history': name, 'shock': k + 1,
-                                                  'record': record + 1}, 'start', 'stop'))
-               for k, shock in enumerate(history.shocks or ())]
+                                                  'record': record + 1}, 'start', 'stop'),
+                        between=None if settled else (opens[k], closes[k]),
+                        figures=None if settled else figures)
+               for k, shock in enumerate(shocks)]
     stage = waterfall_view(name, history)
     stage.pop('quantities', None)
     stage.pop('quantity', None)
     if regions:
         stage['regions'] = regions
     return [_trace(history, name, record, regions), stage, _shocks_reading(name, history)]
+
+
+def _clock_figures(history: Any) -> int | None:
+    """The significant figures that say a time anywhere on the record's
+    clock to within one sample, and to no less than a tenth of one: what an
+    edge let go on the plot is sent to. A pointer is let go at a pixel, many
+    samples wide, and the time it reads to sixteen figures is not one anyone
+    chose; rounded here, the window stored is the one its form then shows.
+    None for a record too short to have a sample spacing."""
+    times = np.asarray(history.abscissa, dtype=float)
+    if times.size < 2 or not times[-1] > times[0]:
+        return None
+    spacing = (times[-1] - times[0]) / (times.size - 1)
+    latest = max(abs(float(times[0])), abs(float(times[-1])))
+    return max(1, int(np.ceil(np.log10(latest / spacing))) + 1)
 
 
 def shocks(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1198,8 +1223,9 @@ OPERATIONS = (
         outputs=('waterfall', 'matrix', 'spectrum', 'reading'), run=wavelet),
     Operation(
         id='project.set_shock', title='Shock Window', workspace='shock',
-        summary='One shock window typed by its start and stop on the record\'s clock, held '
-                'off its neighbors; one past the last adds a window.',
+        summary='One shock window typed by its start and stop on the record\'s clock, or '
+                'dragged on the plot, held off its neighbors; one past the last adds a '
+                'window.',
         params=(HISTORY, SHOCK, START, STOP, SHOWN),
         outputs=('spectrum', 'waterfall', 'reading'), run=set_shock, edits=True),
     Operation(

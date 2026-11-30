@@ -269,6 +269,58 @@ describe('a span dragged on a preview', () => {
 	});
 });
 
+describe('a span of another operation dragged on a reading', () => {
+	// Brandon, 2026-11-29: a limit the plot shows is set by dragging it on the plot. The Shocks
+	// reading draws each window as a span that Shock Window moves.
+	const shocks = {
+		id: 'project.shocks',
+		title: 'Shocks',
+		workspace: 'shock',
+		modules: ['shock'],
+		outputs: ['spectrum', 'waterfall', 'reading'],
+		params: [geometry]
+	} as unknown as OperationDescriptor;
+	const window2 = { op: 'project.set_shock', params: { history: 'G', shock: 2, record: 1 }, low: 'start', high: 'stop' };
+
+	async function shown() {
+		const made = make();
+		made.app.catalog = { operations: [addBlock, editSolid, shocks] } as never;
+		await made.a.perform({ ...row(shocks), live: true, shows: true } as ActionRow, column);
+		return made;
+	}
+
+	it('runs the operation the span names, with its params and the edges let go', async () => {
+		const { a, runs } = await shown();
+		expect(a.reading?.title).toBe('Shocks');
+		const before = runs.length;
+		await a.spanOnReading(window2, 2.5, 2.9);
+		expect(runs.length).toBe(before + 1);
+		expect(runs.at(-1)).toEqual({ op: 'project.set_shock', params: { history: 'G', shock: 2, record: 1, start: 2.5, stop: 2.9 } });
+		// the views answered take the reading's place, under the reading's own title
+		expect(a.reading?.title).toBe('Shocks');
+		expect(said(a)).toBe('REAL');
+		expect(a.runError).toBeNull();
+	});
+
+	it('refused, says why and draws the span back where it was', async () => {
+		const { a, answers } = await shown();
+		const before = a.reading!.views[0];
+		answers.refuse = 'the events are settled';
+		await a.spanOnReading(window2, 2.5, 2.9);
+		expect(a.runError).toBe('the events are settled');
+		expect(a.reading!.views[0]).not.toBe(before);
+		expect(a.reading!.views[0]).toEqual(before);
+	});
+
+	it('runs nothing where no reading is drawn', async () => {
+		const { a, runs } = await shown();
+		a.endReading();
+		const before = runs.length;
+		await a.spanOnReading(window2, 2.5, 2.9);
+		expect(runs.length).toBe(before);
+	});
+});
+
 describe('a form with a Preview button', () => {
 	// Brandon, 2026-11-11: a Mesh tickbox meant "the preview until ticked"; Apply should mean do it.
 	const meshSolids = {

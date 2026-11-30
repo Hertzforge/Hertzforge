@@ -24,7 +24,7 @@
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
-	import { heldWithin, previewCuts, settled, spanText } from './keptSpan';
+	import { heldIn, heldWithin, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
@@ -1124,12 +1124,14 @@
 			if (part === 'move') [left, right] = [a + d, b + d];
 			else if (part === 'low') left = Math.min(a + d, right - 2);
 			else right = Math.max(b + d, left + 2);
-			if (region.within) {
-				// kept on the record, with the ends it would cut drawn as it is dragged, and where it stands
-				const kept = heldWithin(region.within, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'), logX);
+			const ends = heldIn(region);
+			if (ends) {
+				// held between its ends, and saying where it stands; a span that is what is kept of a
+				// record has the ends it would cut drawn as it is dragged
+				const kept = heldWithin(ends, part, region, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'), logX);
 				[left, right] = [plot.valToPos(kept.x0, 'x'), plot.valToPos(kept.x1, 'x')];
 				el.dataset.count = spanText(now(), view.x.unit, region.drag?.only);
-				drawRegions(previewCuts(shownRegions, region.within, kept), el);
+				if (region.within) drawRegions(previewCuts(shownRegions, region.within, kept), el);
 			}
 			el.style.left = `${left}px`;
 			el.style.width = `${right - left}px`;
