@@ -79,6 +79,7 @@ export const MODULE_STATES: readonly (readonly [string, readonly string[], strin
 	['twr.state', ['armed', 'running', 'review', 'held', 'stopping'], 'a TWR test'],
 	['mimo_shock.state', ['armed', 'running', 'review', 'stopping'], 'a MIMO Shock test'],
 	['mimo_sine.state', ['armed', 'running', 'review', 'stopping'], 'a MIMO Sine test'],
+	['mimo_twr.state', ['armed', 'running', 'review', 'held', 'stopping'], 'a MIMO TWR test'],
 	['explorer.state', ['starting', 'running', 'stopping'], 'an Explorer run'],
 	['recorder.state', ['starting', 'running', 'stopping'], 'a Recorder run'],
 	['modal_test.state', ['starting', 'idle', 'armed', 'captured', 'measuring', 'stopping', 'point_done'], 'a Modal Test']

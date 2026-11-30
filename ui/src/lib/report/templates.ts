@@ -54,6 +54,8 @@ const BY_TEST: Record<string, Template> = {
 	mimo_shock: 'mimo_shock',
 	// a MIMO Sine run's controls against their references, as the Sine sweep template reports them
 	mimo_sine: 'sine',
+	// a MIMO TWR run's plays against the reference set, as a TWR run's are reported
+	mimo_twr: 'transient',
 	// a Playback run is its time histories, as the analysis side's Signals reports them
 	playback: 'signals',
 	// a Modal Test's FRFs, as the modal fit reports them

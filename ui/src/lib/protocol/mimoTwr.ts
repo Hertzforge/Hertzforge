@@ -43,10 +43,23 @@ export type MimoTwrRefusalReason =
 	| 'law_segmenting_not_accepted'
 	| 'law_file_over_cap';
 
-/** A MIMO TWR law's catalog entry (PROTOCOL.md, "Control Laws"). */
+/**
+ * A MIMO TWR law's catalog entry (PROTOCOL.md, "Control Laws"). The section names `shapes` only;
+ * the rest are the facts the laws crate keeps for every entry (`changes_model`, `max_record_len`,
+ * `segmented`, and a built-in law's stated `limits`). They are optional here until the section
+ * names them: a screen shows them when an entry carries them.
+ */
 export type MimoTwrLawEntry = Omit<LawEntry, 'world' | 'shapes'> & {
 	world: typeof MIMO_TWR_WORLD;
 	shapes: MimoShape[];
+	/** The law moves its own model from play to play, and is not held to its whole-record form. */
+	changes_model?: boolean;
+	/** The longest record, in frames, the law takes. */
+	max_record_len?: number;
+	/** The law accepts a record split into segments, one call each. */
+	segmented?: boolean;
+	/** A built-in law's stated limit, in plain words; null for a law file. */
+	limits?: string | null;
 };
 
 // ---- References ----
@@ -71,6 +84,41 @@ export interface MimoTwrColumnAssignment {
 export interface MimoTwrReferenceSelection {
 	sha256: string;
 	columns: MimoTwrColumnAssignment[];
+}
+
+/**
+ * Not in PROTOCOL.md yet: the section says a set is "imported once" and stored under its SHA-256,
+ * but names no method. The shell sends `mimo_twr.reference.import {"path"}` (a set's folder, or
+ * its `reference_set.json`, as the analysis side's converter writes it; files reach the service
+ * by path, as law files do) and reads back the set's facts below. Refusals are the reference
+ * checks' (`MimoTwrReferenceRule`), with `column` when one column is at fault.
+ */
+export const MIMO_TWR_REFERENCE_IMPORT = 'mimo_twr.reference.import';
+
+export interface MimoTwrReferenceImportParams {
+	path: string;
+}
+
+export interface MimoTwrReferenceColumn {
+	name: string;
+	unit: string;
+	/** Largest magnitude about the mean, in the column's unit. */
+	peak: number;
+	/** Rms about the mean, in the column's unit. */
+	rms: number;
+}
+
+export interface MimoTwrReferenceFacts {
+	sha256: string;
+	rate_hz: number;
+	frames: number;
+	columns: MimoTwrReferenceColumn[];
+	/** Where it was imported from, as given. */
+	path: string;
+}
+
+export interface MimoTwrReferenceImportResult {
+	reference: MimoTwrReferenceFacts;
 }
 
 // ---- Configuration ----
@@ -166,7 +214,8 @@ export interface MimoTwrConfig {
 	notes?: string;
 	specification?: unknown;
 	record?: { streams: boolean };
-	metadata?: Record<string, unknown>;
+	/** Sent as TWR's and MIMO Shock's are: key, label and value rows. PROTOCOL does not yet say the form. */
+	metadata?: { key: string; label: string; value: string }[];
 }
 
 export interface MimoTwrConfigureParams {
@@ -373,6 +422,8 @@ export interface MimoTwrState {
 	last_play: MimoTwrPlayRow | null;
 	law: TwrLawRef | null;
 	end: MimoTwrEnd | null;
+	/** Not in the section's example: the run's folder from arm on, as every other run's state carries it. */
+	record?: RunRecordRef | null;
 }
 
 // ---- Plays ----

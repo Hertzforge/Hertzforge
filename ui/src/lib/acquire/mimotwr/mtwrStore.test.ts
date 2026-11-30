@@ -1,0 +1,213 @@
+/**
+ * The MIMO TWR store over the real client and codec, against the mock control service: the
+ * catalog of the twr_mimo world with a law refused for the setup's shape, a reference set imported
+ * and refused, a run from identification through the prediction and the ladder to a pass and its
+ * repeats, a hold on a tall setup answered both ways, an envelope abort and a limit trip in plain
+ * words naming the channel, a law file not checked refused on a hardware station, and a law whose
+ * record cap the setup is over.
+ */
+import { describe, expect, it } from 'vitest';
+import { ServiceClient } from '$lib/protocol/client.svelte';
+import { createControlServer, type ControlServerOptions } from '$lib/protocol/mock/control';
+import { mockSocketFactory } from '$lib/protocol/mock/socket';
+import type { ChannelRow } from '$lib/protocol/types';
+import { AcquireState } from '../store.svelte';
+import { MimoTwrStore } from './mtwrStore.svelte';
+import { endWords } from './mtwrWords';
+import { setInputRole } from './mtwrSetup';
+
+const until = async (cond: () => boolean, ms = 10000) => {
+	const t0 = Date.now();
+	while (!cond()) {
+		if (Date.now() - t0 > ms) throw new Error('timed out waiting');
+		await new Promise((r) => setTimeout(r, 5));
+	}
+};
+
+function row(index: number, role: ChannelRow['role']): ChannelRow {
+	return { index, enabled: true, description: `${role} ${index}`, role, physical: null, interface: 'single_ended', iepe_bias_v: null, units: role === 'drive' ? 'V' : 'g', sensitivity_mv_per_eu: role === 'drive' ? 1000 : 100, range_max: 10, polarity: 'positive', control_group: null, abort: { enabled: false } } as unknown as ChannelRow;
+}
+
+async function screen(options: ControlServerOptions = {}, controls = 2, drives = 2, monitors = 1) {
+	const client = new ServiceClient({ service: 'control', url: 'ws://mock/', socketFactory: mockSocketFactory(createControlServer({ speed: 40, ...options }), 1) });
+	const acq = new AcquireState(client, { session: null, local: null, checkDelayMs: 0 });
+	client.connect();
+	await client.whenOpen();
+	await acq.sync();
+	await acq.claim();
+	acq.rows = [
+		...Array.from({ length: controls }, (_, i) => row(i + 1, 'control')),
+		...Array.from({ length: drives }, (_, i) => row(controls + i + 1, 'drive')),
+		...Array.from({ length: monitors }, (_, i) => row(controls + drives + i + 1, 'monitor'))
+	];
+	expect(await acq.applyTable()).toBe(true);
+	const mt = new MimoTwrStore(acq, { local: null, checkDelayMs: 0 });
+	await mt.sync();
+	for (const x of mt.setup.drives) x.ceiling_vpk = 6;
+	return { client, acq, mt };
+}
+
+async function withReference(mt: MimoTwrStore, name = 'road_4096hz_4col') {
+	expect(await mt.importReference(`/data/${name}`)).toBe(true);
+	expect(mt.setup.fs_hz).toBe(4096);
+}
+
+async function apply(mt: MimoTwrStore) {
+	await mt.checkSetup();
+	expect(mt.check?.errors).toEqual([]);
+	expect(mt.actions.apply.reason).toBeNull();
+	expect(await mt.apply()).toBe(true);
+}
+
+describe('the MIMO TWR store', () => {
+	it("lists the twr_mimo world's laws, and refuses one for the setup's shape in plain words", async () => {
+		const { mt } = await screen({}, 2, 4);
+		expect(mt.laws?.map((l) => l.id)).toEqual(['matrix', 'gradient', 'paired']);
+		expect(mt.offeredLaws.map((l) => l.id)).toEqual(['matrix', 'gradient']);
+		expect(mt.refusedLaws.map((r) => [r.law.id, r.why])).toEqual([['paired', 'Not for fewer controls than drives: paired does not accept that shape.']]);
+		expect(mt.setup.law.id).toBe('matrix');
+		mt.chooseLaw('paired');
+		expect(mt.setup.law.id).toBe('matrix');
+	});
+
+	it("imports a reference set, offers its columns, and says why a set is refused", async () => {
+		const { mt } = await screen();
+		expect(mt.fieldErrors['reference.sha256']).toEqual(['Import the reference set.']);
+		await withReference(mt);
+		expect(mt.reference?.columns.length).toBe(4);
+		expect(mt.setup.reference.columns.filter((c) => c.channel !== null).map((c) => c.channel)).toEqual([1, 2]);
+		expect(await mt.importReference('/data/road_nonfinite')).toBe(false);
+		expect(mt.refusal?.message).toBe('Column rear_z holds a value that is not a finite number at frame 1204.');
+		expect(await mt.importReference('relative/path')).toBe(false);
+		expect(mt.refusal?.reason).toBe('bad_params');
+	});
+
+	it('runs a square setup: identification, the prediction, the ladder with falling errors, a pass and its repeats', async () => {
+		const { mt } = await screen();
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		mt.setup.ladder.repeats = { kind: 'count', count: 2, duration_s: 60 };
+		await apply(mt);
+		expect(await mt.start()).toBe(true);
+		await until(() => mt.status?.state === 'review');
+		expect(mt.status?.prediction?.held).toBe(false);
+		expect(await mt.proceed()).toBe(true);
+		await until(() => mt.status?.state === 'finished', 20000);
+		expect(mt.status?.end?.outcome).toBe('completed');
+		await mt.loadPlays(mt.status!.run_id);
+		const plays = mt.plays.filter((p) => p.kind === 'play');
+		expect(plays.length).toBeGreaterThan(1);
+		const first = plays.filter((p) => p.rung === 0).map((p) => p.verdict.global_rms_error_pct);
+		expect(first[first.length - 1]).toBeLessThan(first[0]);
+		expect(mt.plays.filter((p) => p.kind === 'repeat').length).toBe(2);
+	});
+
+	it('holds a tall setup on its prediction, and goes on once every held control is answered, either way', async () => {
+		const { mt } = await screen({}, 4, 2);
+		await withReference(mt);
+		await apply(mt);
+		expect(await mt.start()).toBe(true);
+		await until(() => mt.status?.state === 'held');
+		const held = mt.heldControls.map((c) => c.channel);
+		expect(held.length).toBe(2);
+		expect(mt.own.resolve.enabled).toBe(false);
+		expect(mt.own.resolve.reason).toBe(`Choose for control ${held[0]}: judge it against the reachable reference, or widen its gate.`);
+		expect(mt.actions.reset.enabled).toBe(true);
+		mt.choose(held[0], 'judge_reachable');
+		mt.choose(held[1], 'widen_tolerance', 1);
+		expect(mt.own.resolve.reason).toMatch(/widened gate is at least its unreachable part/);
+		const need = Math.ceil(mt.heldControls[1].unreachable_pct);
+		mt.choose(held[1], 'widen_tolerance', need);
+		expect(await mt.resolveHold()).toBe(true);
+		expect(mt.status?.state).toBe('review');
+		expect(mt.log.some((e) => e.text.includes('judged against the reachable reference'))).toBe(true);
+	});
+
+	it('passes a held control within its widened gate, and completes the run', async () => {
+		const { mt } = await screen({}, 4, 2);
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'held');
+		const [first, second] = mt.heldControls;
+		const unreachable = second.unreachable_pct;
+		mt.choose(first.channel, 'judge_reachable');
+		mt.choose(second.channel, 'widen_tolerance', 40);
+		expect(await mt.resolveHold()).toBe(true);
+		expect(await mt.proceed()).toBe(true);
+		await until(() => mt.status?.state === 'finished', 20000);
+		await mt.loadPlays(mt.status!.run_id);
+		const last = mt.plays[mt.plays.length - 1].verdict.controls.find((c) => c.channel === second.channel)!;
+		// the widened control's error falls to what no drive can reach, not to its new gate
+		expect(last.rms_error_pct).toBeLessThan(unreachable + 1);
+		expect(last.passed).toBe(true);
+		expect(mt.status?.end?.outcome).toBe('completed');
+	});
+
+	it('judges a tall setup against the reachable reference without holding when the setup says so', async () => {
+		const { mt } = await screen({}, 4, 2);
+		await withReference(mt);
+		mt.setup.prediction.judge_reachable = true;
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'review');
+	});
+
+	it("aborts on a control leaving its envelope, and says so naming the control", async () => {
+		const { mt } = await screen({ mimoTwrTrip: 'envelope' });
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'review');
+		await mt.proceed();
+		await until(() => mt.status?.state === 'finished', 20000);
+		expect(mt.status?.end?.outcome).toBe('aborted');
+		expect(endWords(mt.status!.end, mt.setup.fs_hz)).toMatch(/^Aborted by a Protection\. Control 1 left its envelope's abort band: .* s into the record\.$/);
+	});
+
+	it('trips on a limit channel over its bound, naming the channel', async () => {
+		const { mt } = await screen({ mimoTwrTrip: 'limit' });
+		setInputRole(mt.setup, 5, 'limit');
+		mt.setup.inputs[0].peak = 2;
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'review');
+		await mt.proceed();
+		await until(() => mt.status?.state === 'finished', 20000);
+		expect(mt.status?.end?.trip?.kind).toBe('limit_peak');
+		expect(endWords(mt.status!.end, mt.setup.fs_hz)).toMatch(/Limit channel 5 went over its peak bound/);
+	});
+
+	it('refuses to arm a law file not checked on a hardware station, and a setup over a law file\'s record cap', async () => {
+		const { client, acq, mt } = await screen({ niReal: true });
+		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });
+		await acq.sync();
+		acq.rows = [
+			{ ...row(1, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai0' } },
+			{ ...row(2, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai1' } },
+			{ ...row(3, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao0' } },
+			{ ...row(4, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao1' } }
+		] as ChannelRow[];
+		expect(await acq.applyTable()).toBe(true);
+		await mt.sync();
+		for (const x of mt.setup.drives) x.ceiling_vpk = 6;
+		await withReference(mt);
+		expect(await mt.importLaw('/laws/site_twr_mimo')).toBe(true);
+		expect(mt.setup.law.id).not.toBe('matrix');
+		await apply(mt);
+		expect(mt.source?.source).toBe('HARDWARE');
+		expect(await mt.arm()).toBe(false);
+		expect(mt.refusal?.reason).toBe('law_not_checked');
+		// a law file that takes records of at most 65536 frames, on a set whose record is longer
+		expect(await mt.importLaw('/laws/unsegmented_twr_mimo')).toBe(true);
+		expect(await mt.importReference('/data/road_8192hz_4col')).toBe(true);
+		await mt.checkSetup();
+		expect(mt.fieldErrors['law.id']?.[0]).toMatch(/takes records of at most 65536 frames; this record is 131072/);
+		expect(mt.fieldErrors['law.id']?.length).toBe(1);
+		expect(mt.counts.law.errors).toBe(1);
+	});
+});

@@ -13,6 +13,8 @@
 	import SrsScreen from '$lib/acquire/srs/SrsScreen.svelte';
 	import MimoShockScreen from '$lib/acquire/mimoshock/MimoShockScreen.svelte';
 	import MimoSineScreen from '$lib/acquire/mimosine/MimoSineScreen.svelte';
+	import MimoTwrScreen from '$lib/acquire/mimotwr/MimoTwrScreen.svelte';
+	import { MTWR_STATE_WORDS } from '$lib/acquire/mimotwr/mtwrWords';
 	import { MSINE_STATE_WORDS } from '$lib/acquire/mimosine/msineWords';
 	import MimoMixedScreen from '$lib/acquire/mimomixed/MimoMixedScreen.svelte';
 	import { MMIX_STATE_WORDS } from '$lib/acquire/mimomixed/mmixWords';
@@ -65,7 +67,9 @@
 													? MODAL_CHIP_WORDS[chipState(app.modalTest.now.state)]
 													: app.mimoMixed.isLive && app.mimoMixed.status
 														? MMIX_STATE_WORDS[app.mimoMixed.status.state]
-														: null
+														: app.mimoTwr.isLive && app.mimoTwr.status
+															? MTWR_STATE_WORDS[app.mimoTwr.status.state]
+															: null
 	);
 </script>
 
@@ -85,6 +89,8 @@
 	<MimoSineScreen {app} />
 {:else if tests.screen === 'mimo_mixed'}
 	<MimoMixedScreen {app} />
+{:else if tests.screen === 'mimo_twr'}
+	<MimoTwrScreen {app} />
 {:else if tests.screen === 'srs'}
 	<SrsScreen {app} />
 {:else if tests.screen === 'sine'}
