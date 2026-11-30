@@ -1348,6 +1348,122 @@ async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_me
     let _ = std::fs::remove_dir_all(&data_root);
 }
 
+/// On a hardware station a run with a drive that has no ceiling is refused
+/// at arm by name, before the station is opened, naming each such drive
+/// and its field; with every ceiling given the arm goes on to the station.
+/// The simulator arms a drive with no ceiling, as it did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_drive_with_no_ceiling_is_refused_at_arm_on_a_hardware_station_only() {
+    let s = TwrStructure::Linear4x4;
+    let (no, nd) = s.dims();
+    let o = options(
+        FixedScanner(Ok(test_station(no.max(nd)))),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let data_root = o.data_root.clone();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let sha = controller(&mut c, s, 17).await;
+    // The simulator: no ceiling on any drive still arms.
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a run with no ceilings on the simulator");
+    let drives: Vec<usize> = cfg["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter(|(_, ch)| ch["role"] == "drive")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(drives.len(), nd);
+    for &i in &drives {
+        cfg["channels"][i]["ceiling_vpk"] = Value::Null;
+    }
+    let id = configure(&mut c, cfg).await;
+    let armed = c.ok("mimo_twr.arm", json!({})).await;
+    assert_eq!(armed["state"], "armed", "{armed}");
+    c.ok("mimo_twr.stop", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    if let Some(f) = end["end"]["record"]["folder"].as_str() {
+        let _ = std::fs::remove_dir_all(f);
+    }
+    c.ok("mimo_twr.clear", json!({})).await;
+    // A hardware station.
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["TestStation9Mod1", "TestStation9Mod2"]}),
+    )
+    .await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let rows: Vec<Value> = (0..no)
+        .map(|i| {
+            let mut r = row(
+                i + 1,
+                if i < s.n_controls() {
+                    "control"
+                } else {
+                    "monitor"
+                },
+            );
+            r["physical"] = json!({"device": "TestStation9Mod1", "channel": format!("ai{i}")});
+            r
+        })
+        .chain((0..nd).map(|d| {
+            let mut r = row(no + d + 1, "drive");
+            r["physical"] = json!({"device": "TestStation9Mod2", "channel": format!("ao{d}")});
+            r
+        }))
+        .collect();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a run with two drives with no ceiling on hardware");
+    let (a, b) = (drives[1], drives[3]);
+    let names = [
+        cfg["channels"][a]["channel"].clone(),
+        cfg["channels"][b]["channel"].clone(),
+    ];
+    cfg["channels"][a]["ceiling_vpk"] = Value::Null;
+    cfg["channels"][b]["ceiling_vpk"] = Value::Null;
+    configure(&mut c, cfg.clone()).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "ceiling_missing", "{e}");
+    let m = e["message"].as_str().unwrap();
+    assert!(
+        m.contains("hardware station") && m.contains("ceiling"),
+        "{e}"
+    );
+    for n in &names {
+        assert!(m.contains(n.as_str().unwrap()), "{e}");
+    }
+    assert_eq!(e["detail"]["channels"], json!(names), "{e}");
+    let fields: Vec<&str> = e["detail"]["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            format!("config.channels[{a}].ceiling_vpk"),
+            format!("config.channels[{b}].ceiling_vpk"),
+        ],
+        "{e}"
+    );
+    assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+    c.ok("mimo_twr.clear", json!({})).await;
+    // Every ceiling given: the refusal is the station's own (no driver).
+    cfg["channels"][a]["ceiling_vpk"] = json!(10);
+    cfg["channels"][b]["ceiling_vpk"] = json!(10);
+    configure(&mut c, cfg).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "arm_refused", "{e}");
+    let _ = std::fs::remove_dir_all(&data_root);
+}
+
 /// Every play leaves its measured record: the row says each drive's peak
 /// (the seed play's too) and each limit channel's peak, the plots of the
 /// last play's response, error, envelope and limit channel are drawn,

@@ -90,7 +90,9 @@ The channel table holds the rows. Each enabled control row is a control, with it
 share in the error the law reduces) and its **gate**: the run's gate, or its own when you tick
 **Own**. A control row switched out of the controls becomes an input. Each drive row is a drive,
 with its **ceiling** in volts peak at full level; there is no default, as the ceiling is your
-amplifier's input. Arm is refused (`station_changed`) if the station's class when it opens is not the class the
+amplifier's input. On a hardware station (NI, real or simulated) a setup with a drive that has no
+ceiling is refused at Arm, naming each such drive and marking its ceiling; the simulator takes it.
+Arm is also refused (`station_changed`) if the station's class when it opens is not the class the
 law was cleared for a moment before, in the same Arm: select the station again. Each monitor row, and each control row taken out, is a **monitor**, a **limit**
 channel or **not used**. A limit channel is bounded by a peak, a running rms over a window, or
 both, each in the channel's units; each bound is switched on with its own **On**.

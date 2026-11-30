@@ -275,6 +275,35 @@ describe('the MIMO TWR store', () => {
 		expect(mt.counts.law.errors).toBe(1);
 	});
 
+	it("refuses to arm a drive with no ceiling on a hardware station, saying why and marking the drive's ceiling", async () => {
+		const { client, acq, mt } = await screen({ niReal: true });
+		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });
+		await acq.sync();
+		acq.rows = [
+			{ ...row(1, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai0' } },
+			{ ...row(2, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai1' } },
+			{ ...row(3, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao0' } },
+			{ ...row(4, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao1' } }
+		] as ChannelRow[];
+		expect(await acq.applyTable()).toBe(true);
+		await mt.sync();
+		for (const x of mt.setup.drives) x.ceiling_vpk = 6;
+		await withReference(mt);
+		await apply(mt);
+		// A setup sent by another screen, or kept from before, with the second drive's ceiling left out.
+		const config = structuredClone(mt.wire);
+		const i = config.channels.findIndex((x) => x.channel === '4');
+		config.channels[i] = { ...config.channels[i], ceiling_vpk: null };
+		await client.request('mimo_twr.configure', { config });
+		await mt.sync();
+		expect(await mt.arm()).toBe(false);
+		expect(mt.refusal?.reason).toBe('ceiling_missing');
+		expect(mt.refusal?.message).toMatch(/hardware station needs a ceiling on every drive; drive 4 has none/);
+		expect(mt.armFindings).toEqual({ 'drives.1.ceiling_vpk': ['Drive 4 has no ceiling; a hardware station needs one.'] });
+		expect(mt.fieldErrors['drives.1.ceiling_vpk']).toContain('Drive 4 has no ceiling; a hardware station needs one.');
+		expect(mt.counts.channels.errors).toBeGreaterThan(0);
+	});
+
 	it('lists matrix with growth limits of 120, 120 and 40 dB by default, and gradient and paired with 6, 6 and 40', async () => {
 		const { mt } = await screen();
 		const limits = (id: string) => {

@@ -423,7 +423,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			const r = rows.find((row) => String(row.index) === x.channel && row.enabled);
 			const fits = !!r && (x.role === 'drive' ? r.role === 'drive' : r.role === 'control' || r.role === 'monitor');
 			if (!fits) errors.push(item('bad_params', `Channel ${x.channel} is not an enabled ${x.role === 'drive' ? 'drive' : 'input'} row of the table.`, `config.channels[${i}].channel`));
-			if (x.role === 'drive' && !(typeof x.ceiling_vpk === 'number' && x.ceiling_vpk > 0 && x.ceiling_vpk <= 10)) errors.push(item('bad_params', 'The ceiling is above 0 and at most 10 V pk.', `config.channels[${i}].ceiling_vpk`));
+			if (x.role === 'drive' && (x.ceiling_vpk ?? null) !== null && !(typeof x.ceiling_vpk === 'number' && x.ceiling_vpk > 0 && x.ceiling_vpk <= 10)) errors.push(item('bad_params', 'The ceiling is above 0 and at most 10 V pk.', `config.channels[${i}].ceiling_vpk`));
 			if (x.role === 'control' && x.weight !== undefined && x.weight !== null && !(x.weight >= 0)) errors.push(item('bad_params', 'A weight is 0 or more.', `config.channels[${i}].weight`));
 			if (x.role === 'control' && x.gate_pct !== undefined && x.gate_pct !== null && !(x.gate_pct > 0 && x.gate_pct <= 100)) errors.push(item('bad_params', 'A gate is above 0 and at most 100 percent.', `config.channels[${i}].gate_pct`));
 			if (x.role === 'limit') {
@@ -1007,6 +1007,16 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
 		const p = lawProblem(r.law, r.config, r.derived);
 		if (p) refuse('refused', p.reason, p.message, { law: r.law.id });
+		if (st.ref.kind === 'ni') {
+			const missing = r.config.channels.map((x, i) => ({ x, i })).filter(({ x }) => x.role === 'drive' && (x.ceiling_vpk ?? null) === null);
+			if (missing.length) {
+				const names = missing.map(({ x }) => x.channel);
+				refuse('refused', 'ceiling_missing', `A run on a hardware station needs a ceiling on every drive; ${names.length === 1 ? 'drive' : 'drives'} ${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} none.`, {
+					channels: names,
+					errors: missing.map(({ x, i }) => ({ reason: 'ceiling_missing', field: `config.channels[${i}].ceiling_vpk`, message: `Drive ${x.channel} has no ceiling; a hardware station needs one.` }))
+				});
+			}
+		}
 		r.source = st.source;
 		r.station = st.ref;
 	}

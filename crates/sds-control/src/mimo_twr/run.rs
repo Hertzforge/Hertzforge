@@ -140,6 +140,46 @@ pub fn refuse(reason: &'static str, message: impl Into<String>) -> MethodError {
     MethodError::named(ErrorCode::Refused, reason, message)
 }
 
+/// On a hardware station every drive has a ceiling: without one the engine
+/// bounds the drive at the hardware's full scale only. The simulator takes
+/// a drive with none. Refused `ceiling_missing`, naming each drive and its
+/// field.
+pub fn every_drive_has_a_ceiling(
+    config: &hertzforge_mimo_twr::MimoTwrConfig,
+) -> Result<(), MethodError> {
+    let missing: Vec<(usize, &str)> = config
+        .channels
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.role == hertzforge_mimo_twr::ChannelRole::Drive && c.ceiling_vpk.is_none()
+        })
+        .map(|(i, c)| (i, c.channel.as_str()))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = missing.iter().map(|m| m.1).collect();
+    let message = format!(
+        "A run on a hardware station needs a ceiling on every drive; {} {} {} none.",
+        if names.len() == 1 { "drive" } else { "drives" },
+        names.join(", "),
+        if names.len() == 1 { "has" } else { "have" }
+    );
+    let errors: Vec<Value> = missing
+        .iter()
+        .map(|(i, ch)| {
+            json!({
+                "reason": "ceiling_missing",
+                "field": format!("config.channels[{i}].ceiling_vpk"),
+                "message": format!("Drive {ch} has no ceiling; a hardware station needs one."),
+            })
+        })
+        .collect();
+    Err(refuse("ceiling_missing", message)
+        .with_detail(json!({"channels": names, "errors": errors})))
+}
+
 /// The class that drives is the class the law gate read: a station that
 /// changed between the two (simulated devices found real at arm) could
 /// otherwise arm a law the gate passed for the other class. Refused
@@ -922,6 +962,9 @@ impl Actor {
             whole_call,
         )
         .map_err(|e| refuse("arm_refused", format!("The run could not be built: {e}.")))?;
+        if matches!(ctx.station, StationPlan::Ni { .. }) {
+            every_drive_has_a_ceiling(&cfg.config)?;
+        }
         let built = crate::station::build(&ctx.station, &*ctx.scanner)?;
         same_station_class(ctx.gate_class, built.station)?;
         let hardware = built.station.is_hardware();

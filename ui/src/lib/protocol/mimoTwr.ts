@@ -44,7 +44,9 @@ export type MimoTwrRefusalReason =
 	| 'law_shape_not_accepted'
 	| 'law_record_too_long'
 	| 'law_segmenting_not_accepted'
-	| 'law_file_over_cap';
+	| 'law_file_over_cap'
+	| 'ceiling_missing'
+	| 'station_changed';
 
 /**
  * A MIMO TWR law's catalog entry (PROTOCOL.md, "Control Laws"). The section names `shapes` only;
