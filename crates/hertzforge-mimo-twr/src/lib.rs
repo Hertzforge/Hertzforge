@@ -47,8 +47,8 @@ pub use limits::{
     MAX_LIMITS, MAX_RECORD_LEN,
 };
 pub use play::{
-    check_outputs, ControlVerdict, InputRule, LawFault, ModelChange, OutputRule, PlayInputs,
-    PlayKind, PlayOutputs, PlayVerdict,
+    check_outputs, drive_len_rule, ControlVerdict, InputRule, LawFault, ModelChange, OutputRule,
+    PlayInputs, PlayKind, PlayOutputs, PlayVerdict,
 };
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};

@@ -15,7 +15,7 @@ use hertzforge_law_host::{
     LawError, LoadedTwrMimoLaw, Param, ParamValue, TwrMimoLawInstance, TwrMimoOutputRule,
 };
 use hertzforge_mimo_twr::{
-    LawDescriptor, LawFault, LawKind, LawManifest, LawValue, MimoShape, MimoTwrLaw,
+    drive_len_rule, LawDescriptor, LawFault, LawKind, LawManifest, LawValue, MimoShape, MimoTwrLaw,
     MimoTwrLawFactory, ModelChange, OutputRule, PlayInputs, PlayKind, PlayOutputs, Setup,
 };
 use hertzforge_sdm::C64;
@@ -27,9 +27,7 @@ use std::time::Duration;
 pub const DEFAULT_BUILD_BUDGET_S: f64 = 60.0;
 
 /// A law host error as the core's [`LawFault`]. A refused output keeps the
-/// host's rule by the core's name; the host's wrong drive count is the
-/// core's wrong length (the drive is not one record per drive of the call's
-/// length either way).
+/// host's rule by the core's name, the wrong drive count under its own.
 pub fn twr_mimo_law_fault(e: &LawError) -> LawFault {
     match e {
         LawError::Deadline { budget } => LawFault::OverBudget {
@@ -46,9 +44,8 @@ pub fn twr_mimo_law_fault(e: &LawError) -> LawFault {
 /// The host's output rule as the core's.
 pub fn output_rule(r: TwrMimoOutputRule) -> OutputRule {
     match r {
-        TwrMimoOutputRule::WrongDriveCount | TwrMimoOutputRule::WrongLength => {
-            OutputRule::WrongLength
-        }
+        TwrMimoOutputRule::WrongDriveCount => OutputRule::WrongDriveCount,
+        TwrMimoOutputRule::WrongLength => OutputRule::WrongLength,
         TwrMimoOutputRule::NonFinite => OutputRule::NonFinite,
         TwrMimoOutputRule::TooManyValues => OutputRule::TooManyValues,
         TwrMimoOutputRule::UndeclaredValue => OutputRule::UndeclaredValue,
@@ -239,8 +236,9 @@ impl WasmTwrMimoLaw {
                 return Err(f);
             }
         };
-        if o.drive.len() != out.drive.len() {
-            return Err(LawFault::BadOutput(OutputRule::WrongLength));
+        let drives = (self.instance.setup().drives as usize).max(1);
+        if let Some(rule) = drive_len_rule(o.drive.len(), drives, out.drive.len() / drives) {
+            return Err(LawFault::BadOutput(rule));
         }
         out.drive.copy_from_slice(&o.drive);
         out.fault = o.fault;

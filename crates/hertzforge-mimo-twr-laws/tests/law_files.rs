@@ -281,8 +281,9 @@ fn mimo_twr_a_fault_in_any_segment_is_a_miss_for_the_whole_call() {
         ..seed
     };
     let miss = call_whole(law.as_mut(), &s, &keys, &play).unwrap_err();
+    // Two whole records per drive where one is due: the wrong drive count.
     assert_eq!(miss.segment, 1);
-    assert_eq!(miss.fault, LawFault::BadOutput(OutputRule::WrongLength));
+    assert_eq!(miss.fault, LawFault::BadOutput(OutputRule::WrongDriveCount));
     // A whole record unsplit is the one-segment case.
     let whole = setup(2, 2, 1024, None);
     let mut ok = FaultsIn {
@@ -298,6 +299,56 @@ fn mimo_twr_a_fault_in_any_segment_is_a_miss_for_the_whole_call() {
     };
     let a = call_whole(&mut ok, &s, &[], &seed).unwrap();
     assert!(a.drive.iter().all(|v| (v - 0.1).abs() < 1e-15));
+}
+
+#[test]
+fn mimo_twr_a_law_file_with_the_wrong_drive_count_is_refused_by_its_own_name() {
+    let s = setup(2, 2, 1024, None);
+    let r = reference(2, 1024);
+    let seed = PlayInputs {
+        play_index: 0,
+        rung_db: -6.0,
+        plays_at_rung: 0,
+        kind: PlayKind::Seed,
+        segment_index: 0,
+        reference: &r,
+        response: &[],
+        limits: &[],
+        drive_in_force: &[],
+        limited: false,
+        verdict: None,
+    };
+    let keys = ["calls".to_string()];
+    for (mode, rule) in [
+        ("wrong_drive_count", OutputRule::WrongDriveCount),
+        ("wrong_length", OutputRule::WrongLength),
+    ] {
+        let file = WasmTwrMimoLawFactory::new(
+            host()
+                .load_twr_mimo(&law_bytes("law_fixture_twr_mimo_misbehave"))
+                .unwrap(),
+            vec![choice("mode", mode)],
+            BUDGET,
+        );
+        let mut law = file.build(&s).unwrap();
+        // The fixture misbehaves on a play, not on the seed.
+        let d = call_whole(law.as_mut(), &s, &keys, &seed).unwrap().drive;
+        let (y, z) = respond(&s, &d);
+        let v = verdict(2);
+        let play = PlayInputs {
+            play_index: 1,
+            kind: PlayKind::Play,
+            plays_at_rung: 1,
+            response: &y,
+            limits: &z,
+            drive_in_force: &d,
+            verdict: Some(&v),
+            ..seed
+        };
+        let miss = call_whole(law.as_mut(), &s, &keys, &play).unwrap_err();
+        assert_eq!(miss.fault, LawFault::BadOutput(rule), "{mode}");
+        assert_eq!(miss.fault.reason(), mode);
+    }
 }
 
 #[test]

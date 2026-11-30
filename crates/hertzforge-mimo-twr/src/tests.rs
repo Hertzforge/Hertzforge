@@ -392,7 +392,8 @@ fn mimo_twr_every_answer_refusal_is_named() {
     check_outputs(&good(), &s, &declared).unwrap();
 
     let cases: Vec<(&str, Edit<PlayOutputs>)> = vec![
-        ("wrong_length", Box::new(|o| o.drive.truncate(N))),
+        ("wrong_length", Box::new(|o| o.drive.truncate(N + 1))),
+        ("wrong_drive_count", Box::new(|o| o.drive.truncate(N))),
         ("non_finite", Box::new(|o| o.drive[5] = f64::INFINITY)),
         ("non_finite", Box::new(|o| o.values[0].value = f64::NAN)),
         (
@@ -448,11 +449,48 @@ fn mimo_twr_every_answer_refusal_is_named() {
     check_outputs(&PlayOutputs::new(2, 512), &seg, &declared).unwrap();
     assert_eq!(
         check_outputs(&PlayOutputs::new(2, N), &seg, &declared).unwrap_err(),
+        OutputRule::WrongDriveCount
+    );
+    assert_eq!(
+        check_outputs(&PlayOutputs::new(2, 500), &seg, &declared).unwrap_err(),
         OutputRule::WrongLength
     );
     let mut o = good();
     o.reset();
     assert_eq!(o, PlayOutputs::new(2, N));
+}
+
+#[test]
+fn mimo_twr_a_wrong_drive_count_is_refused_by_its_own_name() {
+    let s = setup();
+    // Whole records of the call's length, one short and one over the drives.
+    for records in [1, 3] {
+        let o = PlayOutputs::new(records, N);
+        assert_eq!(
+            check_outputs(&o, &s, &[]).unwrap_err(),
+            OutputRule::WrongDriveCount,
+            "{records} records"
+        );
+    }
+    // Not whole records: still the wrong length. No drive at all is too.
+    let mut o = PlayOutputs::new(2, N);
+    o.drive.pop();
+    assert_eq!(
+        check_outputs(&o, &s, &[]).unwrap_err(),
+        OutputRule::WrongLength
+    );
+    o.drive.clear();
+    assert_eq!(
+        check_outputs(&o, &s, &[]).unwrap_err(),
+        OutputRule::WrongLength
+    );
+    let r = OutputRule::WrongDriveCount;
+    assert_eq!(r.as_str(), "wrong_drive_count");
+    assert_eq!(
+        serde_json::to_value(r).unwrap(),
+        serde_json::json!("wrong_drive_count")
+    );
+    assert_eq!(LawFault::BadOutput(r).reason(), "wrong_drive_count");
 }
 
 #[test]

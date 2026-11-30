@@ -217,7 +217,10 @@ impl PlayOutputs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OutputRule {
-    /// The drive is not `drives * len` samples.
+    /// The drive is whole records of the call's length, but not one per
+    /// drive.
+    WrongDriveCount,
+    /// The drive is not a whole number of records of the call's length.
     WrongLength,
     /// A drive sample, a value or a model change that is not finite.
     NonFinite,
@@ -244,6 +247,7 @@ impl OutputRule {
     /// The stable wire and record name.
     pub fn as_str(self) -> &'static str {
         match self {
+            OutputRule::WrongDriveCount => "wrong_drive_count",
             OutputRule::WrongLength => "wrong_length",
             OutputRule::NonFinite => "non_finite",
             OutputRule::TooManyValues => "too_many_values",
@@ -261,8 +265,9 @@ impl OutputRule {
 impl fmt::Display for OutputRule {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            OutputRule::WrongDriveCount => "the drive was not one record per drive",
             OutputRule::WrongLength => {
-                "the drive was not one record per drive of the call's length"
+                "the drive was not a whole number of records of the call's length"
             }
             OutputRule::NonFinite => "the answer held a value that is not a finite number",
             OutputRule::TooManyValues => "the law reported more values than allowed",
@@ -338,8 +343,24 @@ impl fmt::Display for LawFault {
 
 impl std::error::Error for LawFault {}
 
+/// The rule a drive of `samples` samples breaks when the call wants one
+/// record of `len` per drive of `drives`, or `None` when it is that long.
+/// Whole records but not one per drive is [`OutputRule::WrongDriveCount`];
+/// anything else, an empty drive included, is [`OutputRule::WrongLength`].
+pub fn drive_len_rule(samples: usize, drives: usize, len: usize) -> Option<OutputRule> {
+    if samples == drives * len {
+        None
+    } else if samples > 0 && len > 0 && samples.is_multiple_of(len) {
+        Some(OutputRule::WrongDriveCount)
+    } else {
+        Some(OutputRule::WrongLength)
+    }
+}
+
 /// Check one call's answer for `setup`, whose manifest declares the value
-/// keys `declared`: the drive one record per drive of the call's length,
+/// keys `declared`: the drive one record per drive of the call's length
+/// (whole records but not one per drive is the wrong drive count; anything
+/// else the wrong length),
 /// every sample finite, at most [`MAX_LAW_VALUES`] values each under a
 /// declared key and each once, and a model report, when given, naming each
 /// line of the grid at most once with a finite change of 0 or more. The
@@ -351,8 +372,8 @@ pub fn check_outputs(
     setup: &Setup,
     declared: &[String],
 ) -> Result<(), OutputRule> {
-    if out.drive.len() != setup.drives * setup.call_len() {
-        return Err(OutputRule::WrongLength);
+    if let Some(rule) = drive_len_rule(out.drive.len(), setup.drives, setup.call_len()) {
+        return Err(rule);
     }
     if !out.drive.iter().all(|x| x.is_finite()) {
         return Err(OutputRule::NonFinite);

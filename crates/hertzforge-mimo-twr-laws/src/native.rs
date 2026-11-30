@@ -13,8 +13,8 @@ use hertzforge_law_sdk::twr_mimo::builtin::{self, BuiltLaw, Config, LawDecl};
 use hertzforge_law_sdk::twr_mimo::{self as sdk, Outputs};
 use hertzforge_law_sdk::Params;
 use hertzforge_mimo_twr::{
-    check_law_accepts, LawDescriptor, LawFault, LawKind, LawManifest, LawValue, MimoShape,
-    MimoTwrLaw, MimoTwrLawFactory, OutputRule, PlayInputs, PlayKind, PlayOutputs, Setup,
+    check_law_accepts, drive_len_rule, LawDescriptor, LawFault, LawKind, LawManifest, LawValue,
+    MimoShape, MimoTwrLaw, MimoTwrLawFactory, PlayInputs, PlayKind, PlayOutputs, Setup,
 };
 use hertzforge_mimo_twr_law_math::{Context, Model, RecordLaw, Shape};
 
@@ -120,6 +120,7 @@ impl MimoTwrLawFactory for BuiltinFactory {
         Ok(Box::new(NativeLaw {
             name: self.decl.name,
             law,
+            drives: setup.drives.max(1),
         }))
     }
 
@@ -150,6 +151,7 @@ impl MimoTwrLawFactory for BuiltinFactory {
 pub struct NativeLaw {
     name: &'static str,
     law: BuiltLaw,
+    drives: usize,
 }
 
 impl NativeLaw {
@@ -159,8 +161,9 @@ impl NativeLaw {
     }
 
     fn answer(&self, step: Outputs, out: &mut PlayOutputs) -> Result<(), LawFault> {
-        if step.drive.len() != out.drive.len() {
-            return Err(LawFault::BadOutput(OutputRule::WrongLength));
+        let len = out.drive.len() / self.drives;
+        if let Some(rule) = drive_len_rule(step.drive.len(), self.drives, len) {
+            return Err(LawFault::BadOutput(rule));
         }
         out.drive.copy_from_slice(&step.drive);
         out.values = step
