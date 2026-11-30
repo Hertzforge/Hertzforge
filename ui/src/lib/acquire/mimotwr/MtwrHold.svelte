@@ -32,7 +32,8 @@
 			{#each held as c (c.channel)}
 				{@const a = mt.holdChoices[c.channel]}
 				<li data-testid="mtwr-hold-{c.channel}">
-					<p class="who"><strong>Control {c.channel}</strong> <span class="num">{formatNumber(c.unreachable_pct, 3)} % out of reach, gate {formatNumber(c.gate_pct, 3)} %</span></p>
+					<p class="who"><strong>Control {c.channel}</strong></p>
+					<p class="aq-small">{formatNumber(c.unreachable_pct, 3)} % of its rms out of reach; its gate is {formatNumber(c.gate_pct, 3)} %.</p>
 					<fieldset>
 						<legend class="sr">Control {c.channel}'s choice</legend>
 						<label><input type="radio" name="mtwr-hold-{c.channel}" checked={a?.choice === 'judge_reachable'} disabled={off} onchange={() => mt.choose(c.channel, 'judge_reachable')} data-testid="mtwr-hold-{c.channel}-reachable" /> Judge it against the reachable reference</label>

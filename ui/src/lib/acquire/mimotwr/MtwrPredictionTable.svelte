@@ -20,6 +20,8 @@
 
 	const f = (v: number | null, d = 3) => (v === null ? '-' : formatNumber(v, d));
 	const over = (v: number | null, limit: number | null) => v !== null && limit !== null && v > limit;
+	// The velocity and displacement columns only when a limit was entered or the service gave a figure.
+	const motion = $derived(!compact && (velocity !== null || displacement !== null || prediction.controls.some((c) => c.peak_velocity !== null || c.displacement_pkpk !== null)));
 </script>
 
 {#snippet mark(bad: boolean, words: string)}
@@ -38,7 +40,7 @@
 <div class="pt" class:compact data-testid="mtwr-prediction-table">
 	<table class="aq-table">
 		<caption class="aq-small">Controls</caption>
-		<thead><tr><th>Control</th><th class="num">Unreachable</th><th class="num">Gate</th><th>Against the gate</th>{#if !compact}<th class="num">Peak velocity</th><th class="num">Displacement</th>{/if}</tr></thead>
+		<thead><tr><th>Control</th><th class="num">Unreachable</th><th class="num">Gate</th><th>Against the gate</th>{#if motion}<th class="num">Peak velocity</th><th class="num">Displacement</th>{/if}</tr></thead>
 		<tbody>
 			{#each prediction.controls as c (c.channel)}
 				<tr data-testid="mtwr-pred-control-{c.channel}">
@@ -46,7 +48,7 @@
 					<td class="num">{f(c.unreachable_pct)} %</td>
 					<td class="num">{f(c.gate_pct)} %</td>
 					<td>{@render mark(c.unreachable_pct > c.gate_pct, c.held ? 'Over: held' : c.unreachable_pct > c.gate_pct ? 'Over: answered' : 'Within')}</td>
-					{#if !compact}
+					{#if motion}
 						<td class="num">{f(c.peak_velocity)}{velocity !== null ? ` of ${f(velocity)} in/s` : ''}{#if over(c.peak_velocity, velocity)} {@render mark(true, 'Over')}{/if}</td>
 						<td class="num">{f(c.displacement_pkpk, 4)}{displacement !== null ? ` of ${f(displacement)} in` : ''}{#if over(c.displacement_pkpk, displacement)} {@render mark(true, 'Over')}{/if}</td>
 					{/if}
@@ -79,6 +81,11 @@
 		gap: var(--sp-2);
 		min-width: 0;
 		overflow-x: auto;
+	}
+
+	td.num,
+	th {
+		white-space: nowrap;
 	}
 
 	caption {

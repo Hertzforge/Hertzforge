@@ -44,7 +44,7 @@
 			{@const e = tw(entry)}
 			<div><dt>Shapes</dt><dd data-testid="mtwr-law-shapes">{e.shapes.map((s) => SHAPE_WORDS[s]).join('; ')}</dd></div>
 			{#if e.changes_model !== undefined}<div><dt>Its model</dt><dd data-testid="mtwr-law-model">{e.changes_model ? 'Updated by the law from each play' : 'The identification, fixed for the run'}</dd></div>{/if}
-			{#if e.max_record_len}<div><dt>Records</dt><dd class="num">Up to {e.max_record_len} frames{e.segmented === false ? ', in one call' : e.segmented ? ', in segments when longer than one call takes' : ''}</dd></div>{/if}
+			{#if e.max_record_len}<div><dt>Records</dt><dd>Up to {e.max_record_len} frames{entry.builtin ? ', whole' : e.segmented === false ? ', in one call only' : e.segmented ? ', in segments when one call cannot take the record' : ''}</dd></div>{/if}
 			{#if e.limits}<div><dt>Stated limit</dt><dd class="limit" data-testid="mtwr-law-limit">{e.limits}</dd></div>{/if}
 		{/snippet}
 		{#snippet notice(entry)}

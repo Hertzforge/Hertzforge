@@ -59,7 +59,19 @@
 									</label>
 								</td>
 								<td>{#if ci >= 0}<NumberField compact id="mtwr-weight-{ci}" label="Control {r.index} weight" step={0.1} min={0} bind:value={d.controls[ci].weight} errors={errs(`controls.${ci}.weight`)} disabled={locked} testid="mtwr-weight-{r.index}" />{/if}</td>
-								<td>{#if ci >= 0}<NumberField compact id="mtwr-gate-{ci}" label="Control {r.index} gate" unit="%" nullable="The run's" fallback={d.tolerances.gate_pct} step={1} min={0} max={100} bind:value={d.controls[ci].gate_pct} errors={errs(`controls.${ci}.gate_pct`)} disabled={locked} testid="mtwr-gate-{r.index}" />{/if}</td>
+								<td>
+									{#if ci >= 0}
+										{@const own = d.controls[ci].gate_pct !== null}
+										<div class="cellpair">
+											<label class="own"><input type="checkbox" checked={own} disabled={locked} onchange={(e) => (d.controls[ci].gate_pct = e.currentTarget.checked ? d.tolerances.gate_pct : null)} data-testid="mtwr-gate-own-{r.index}" /> Own</label>
+											{#if own}
+												<NumberField compact id="mtwr-gate-{ci}" label="Control {r.index} gate" unit="%" step={1} min={0} max={100} value={d.controls[ci].gate_pct ?? NaN} onchange={(v) => (d.controls[ci].gate_pct = v ?? NaN)} errors={errs(`controls.${ci}.gate_pct`)} disabled={locked} testid="mtwr-gate-{r.index}" />
+											{:else}
+												<span class="aq-small aq-muted">The run's, {d.tolerances.gate_pct} %</span>
+											{/if}
+										</div>
+									{/if}
+								</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -109,8 +121,26 @@
 									</select>
 								</td>
 								{#if x.role === 'limit'}
-									<td><NumberField compact id="mtwr-lim-peak-{x.channel}" label="Channel {x.channel} peak bound" unit={unit(x.channel)} nullable="None" fallback={1} step={1} min={0} bind:value={x.peak} errors={errs(`inputs.${x.channel}.peak`)} disabled={locked} testid="mtwr-limit-peak-{x.channel}" /></td>
-									<td><NumberField compact id="mtwr-lim-rms-{x.channel}" label="Channel {x.channel} running rms bound" unit={unit(x.channel)} nullable="None" fallback={1} step={1} min={0} bind:value={x.running_rms} errors={errs(`inputs.${x.channel}.running_rms`)} disabled={locked} testid="mtwr-limit-rms-{x.channel}" /></td>
+									<td>
+										<div class="cellpair">
+											<label class="own"><input type="checkbox" checked={x.peak !== null} disabled={locked} onchange={(e) => (x.peak = e.currentTarget.checked ? NaN : null)} aria-label="Channel {x.channel} has a peak bound" data-testid="mtwr-limit-peak-on-{x.channel}" /> On</label>
+											{#if x.peak !== null}
+												<NumberField compact id="mtwr-lim-peak-{x.channel}" label="Channel {x.channel} peak bound" unit={unit(x.channel)} step={1} min={0} value={x.peak} onchange={(v) => (x.peak = v ?? NaN)} errors={errs(`inputs.${x.channel}.peak`)} disabled={locked} testid="mtwr-limit-peak-{x.channel}" />
+											{:else}
+												<span class="aq-small aq-muted">None</span>
+											{/if}
+										</div>
+									</td>
+									<td>
+										<div class="cellpair">
+											<label class="own"><input type="checkbox" checked={x.running_rms !== null} disabled={locked} onchange={(e) => (x.running_rms = e.currentTarget.checked ? NaN : null)} aria-label="Channel {x.channel} has a running rms bound" data-testid="mtwr-limit-rms-on-{x.channel}" /> On</label>
+											{#if x.running_rms !== null}
+												<NumberField compact id="mtwr-lim-rms-{x.channel}" label="Channel {x.channel} running rms bound" unit={unit(x.channel)} step={1} min={0} value={x.running_rms} onchange={(v) => (x.running_rms = v ?? NaN)} errors={errs(`inputs.${x.channel}.running_rms`)} disabled={locked} testid="mtwr-limit-rms-{x.channel}" />
+											{:else}
+												<span class="aq-small aq-muted">None</span>
+											{/if}
+										</div>
+									</td>
 									<td><NumberField compact id="mtwr-lim-win-{x.channel}" label="Channel {x.channel} rms window" unit="s" step={0.05} min={0} bind:value={x.rms_window_s} errors={errs(`inputs.${x.channel}.rms_window_s`)} disabled={locked} testid="mtwr-limit-window-{x.channel}" /></td>
 								{:else}
 									<td colspan="3" class="aq-muted aq-small">{x.role === 'monitor' ? 'Measured; no bound.' : 'Not in the run.'}</td>
@@ -133,6 +163,25 @@
 </div>
 
 <style>
+	.cellpair {
+		display: flex;
+		align-items: center;
+		gap: var(--sp-2);
+	}
+
+	.cellpair > :global(.nf) {
+		flex: 1;
+		min-width: 5rem;
+	}
+
+	.own {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-size: var(--text-xs);
+		white-space: nowrap;
+	}
+
 	.stack {
 		display: flex;
 		flex-direction: column;

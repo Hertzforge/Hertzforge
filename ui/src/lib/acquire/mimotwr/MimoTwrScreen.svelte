@@ -3,7 +3,7 @@
 	 * The operator's screen for MIMO TWR, on the test screen's frame: Setup in sections with its
 	 * summary beside every one, then Run with its pages of plots and the control dock. The header
 	 * carries the rung and the plays. A prediction hold, and the review after the prediction, bring
-	 * the identification page forward, once per run.
+	 * the identification page (with the prediction) forward, once per run.
 	 */
 	import { untrack } from 'svelte';
 	import type { AppState } from '$lib/app/state.svelte';
@@ -38,7 +38,7 @@
 		reviewed = s.run_id;
 		untrack(() => {
 			mt.step = 'run';
-			views.bringForward('identification');
+			views.bringForward('prediction');
 		});
 	});
 
@@ -76,8 +76,11 @@
 {/snippet}
 
 {#snippet summary(open: (id: string) => void)}
-	<SetupFileBar {app} module="mimo_twr" />
-	<MtwrSummary {mt} onopen={(s: MtwrSection) => open(s)} />
+	<!-- One element: the frame lays the summary beside the section as its second column. -->
+	<div class="side">
+		<SetupFileBar {app} module="mimo_twr" />
+		<MtwrSummary {mt} onopen={(s: MtwrSection) => open(s)} />
+	</div>
 {/snippet}
 
 {#snippet run()}
@@ -101,3 +104,12 @@
 	proceedTitle="Apply the setup and show the run: start identification from there."
 	{abortKeys}
 />
+
+<style>
+	.side {
+		display: flex;
+		flex-direction: column;
+		gap: var(--sp-3);
+		min-width: 0;
+	}
+</style>

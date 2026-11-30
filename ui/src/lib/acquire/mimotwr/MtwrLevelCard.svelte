@@ -7,7 +7,7 @@
 	import type { MimoTwrPlayRow, MimoTwrState } from '$lib/protocol/mimoTwr';
 	import { formatNumber } from '$lib/viz/format';
 	import { db } from '../words';
-	import { endWords, ladderRungs, MTWR_PHASE_WORDS, repeatWords } from './mtwrWords';
+	import { endWords, ladderRungs, MTWR_PHASE_WORDS, repeatWords, rungVerdict } from './mtwrWords';
 
 	interface Props {
 		status: MimoTwrState | null;
@@ -23,10 +23,10 @@
 </script>
 
 <div class="lc" data-testid="mtwr-level-card">
-	<dl class="now">
+	<dl class="facts">
 		<div><dt>Phase</dt><dd data-testid="mtwr-phase">{status ? (MTWR_PHASE_WORDS[status.phase] ?? status.phase) : '-'}</dd></div>
 		<div><dt>Repeats</dt><dd class="num" data-testid="mtwr-repeats-done">{repeatWords(status)}</dd></div>
-		{#if id}<div><dt>Identification</dt><dd class="num">{id.passed ? 'Passed' : 'Not passed'}, {id.grid_points} points, {formatNumber(id.grid_df_hz, 3)} Hz</dd></div>{/if}
+		{#if id}<div><dt>Identification</dt><dd>{id.passed ? 'Passed' : 'Not passed'}, {id.grid_points} points, {formatNumber(id.grid_df_hz, 3)} Hz</dd></div>{/if}
 		{#if status?.alarm}<div><dt>Envelope</dt><dd class="alarm" data-testid="mtwr-alarm">A control is outside its alarm band</dd></div>{/if}
 	</dl>
 
@@ -45,10 +45,10 @@
 			<tbody>
 				{#each rungs as r, i (i)}
 					<tr class:now={r.now} aria-current={r.now ? 'step' : undefined}>
-						<td>{r.now ? '▶ ' : ''}{i + 1}</td>
+						<td><span class="here" aria-hidden="true">{r.now ? '▶' : ''}</span>{i + 1}</td>
 						<td class="num">{db(r.db)}</td>
-						<td class="num">{r.plays}{maxPlays ? ` of ${maxPlays}` : ''}</td>
-						<td>{r.passed ? 'Passed' : r.plays ? (r.now ? 'Correcting' : 'Not passed') : r.now ? 'Starting' : '-'}</td>
+						<td class="num">{r.plays}{maxPlays ? `/${maxPlays}` : ''}</td>
+						<td>{rungVerdict(r, !!status?.end)}</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -64,14 +64,14 @@
 		min-width: 0;
 	}
 
-	.now {
+	.facts {
 		display: grid;
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 4px var(--sp-3);
 		margin: 0;
 	}
 
-	.now div {
+	.facts div {
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
@@ -111,8 +111,15 @@
 	}
 
 	.ladder {
+		width: 100%;
 		border-collapse: collapse;
 		font-size: var(--text-xs);
+	}
+
+	.here {
+		display: inline-block;
+		width: 1.1em;
+		font-size: var(--text-2xs);
 	}
 
 	.ladder th,
@@ -120,6 +127,7 @@
 		padding: 2px 6px;
 		border-bottom: 1px solid var(--line-1);
 		text-align: left;
+		white-space: nowrap;
 	}
 
 	.ladder .num {

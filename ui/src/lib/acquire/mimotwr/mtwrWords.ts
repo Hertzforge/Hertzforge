@@ -114,6 +114,13 @@ export function ladderRungs(levels: readonly number[], rows: readonly MimoTwrPla
 	});
 }
 
+/** A rung's verdict in words; the rung a run ended on was stopped there, whatever its plays. */
+export function rungVerdict(r: { plays: number; passed: boolean; now: boolean }, ended: boolean): string {
+	if (r.passed) return 'Passed';
+	if (r.now) return ended ? 'Stopped here' : r.plays ? 'Correcting' : 'Starting';
+	return r.plays ? 'Not passed' : '-';
+}
+
 /** The repeats played and asked for. */
 export function repeatWords(s: Pick<MimoTwrState, 'plays'> | null): string {
 	if (!s) return '-';

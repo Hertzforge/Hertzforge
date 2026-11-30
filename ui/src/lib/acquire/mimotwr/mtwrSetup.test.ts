@@ -11,7 +11,7 @@ import type { LawEntry } from '$lib/protocol/mimo';
 import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
 import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
-import { endWords, ladderRungs } from './mtwrWords';
+import { endWords, ladderRungs, rungVerdict } from './mtwrWords';
 import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
 import { holdAnswers } from './mtwrStore.svelte';
 
@@ -203,6 +203,16 @@ describe('the error grid and the readings', () => {
 			{ db: -6, plays: 2, passed: true, now: false },
 			{ db: 0, plays: 2, passed: true, now: true }
 		]);
+	});
+
+	it("says a rung the run ended on was stopped, not that it is still correcting", () => {
+		const r = { db: -9, plays: 1, passed: false, now: true };
+		expect(rungVerdict(r, false)).toBe('Correcting');
+		expect(rungVerdict(r, true)).toBe('Stopped here');
+		expect(rungVerdict({ ...r, plays: 0 }, true)).toBe('Stopped here');
+		expect(rungVerdict({ ...r, now: false }, true)).toBe('Not passed');
+		expect(rungVerdict({ ...r, now: false, plays: 0 }, true)).toBe('-');
+		expect(rungVerdict({ ...r, passed: true }, true)).toBe('Passed');
 	});
 });
 

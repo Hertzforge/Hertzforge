@@ -19,6 +19,7 @@
 	import MtwrErrorGrid from './MtwrErrorGrid.svelte';
 	import MtwrHold from './MtwrHold.svelte';
 	import MtwrLevelCard from './MtwrLevelCard.svelte';
+	import MtwrPredictionTable from './MtwrPredictionTable.svelte';
 	import MtwrReadings from './MtwrReadings.svelte';
 	import { driveBars, limitBars } from './mtwrGrid';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
@@ -45,7 +46,7 @@
 	const fsHz = $derived(mt.runConfig?.fs_hz ?? mt.setup.fs_hz);
 	const maxPlays = $derived(mt.runConfig?.ladder.max_plays_per_rung ?? mt.setup.ladder.max_plays_per_rung);
 
-	const bodies: PlotBodies = { prediction: tableBody, law: tableBody, readings: tableBody, plays: tableBody };
+	const bodies: PlotBodies = { prediction: predictionBody, law: tableBody, readings: tableBody, plays: tableBody };
 
 	function empty(p: PlotPanel): string {
 		if (!streaming) return 'Appears when a run starts.';
@@ -67,7 +68,7 @@
 </script>
 
 {#snippet tableBody(panel: BodyPanel)}
-	{@const tables = views.views(panel.id).filter((v) => v.view === 'table')}
+	{@const tables = views.views(panel.id).filter((v) => v.view === 'table' || v.view === 'reading')}
 	<div class="tables" data-testid="mtwr-table-{panel.plot.quantity}">
 		{#if tables.length}
 			{#each tables as v, i (i)}<ViewRenderer view={v} showTitle={tables.length > 1} />{/each}
@@ -75,6 +76,17 @@
 			<p class="aq-small aq-muted empty">{empty(panel as unknown as PlotPanel)}</p>
 		{/if}
 	</div>
+{/snippet}
+
+{#snippet predictionBody(panel: BodyPanel)}
+	{#if status?.prediction}
+		{@const p = mt.runConfig?.prediction ?? mt.setup.prediction}
+		<div class="tables" data-testid="mtwr-table-prediction">
+			<MtwrPredictionTable prediction={status.prediction} velocity={p.peak_velocity} displacement={p.displacement_pkpk} condition={status.identification?.condition_max ?? null} />
+		</div>
+	{:else}
+		{@render tableBody(panel)}
+	{/if}
 {/snippet}
 
 {#snippet verb(id: 'iterate' | 'play' | 'rung_down' | 'rung_up', words: string, title: string, go: () => void)}
