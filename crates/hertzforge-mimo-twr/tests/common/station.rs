@@ -62,6 +62,8 @@ pub struct Station {
     pub log: Arc<Mutex<StationLog>>,
     fault: Option<(usize, usize, Fault)>,
     flag: Option<Arc<AtomicBool>>,
+    /// The station declares no output buffer contract.
+    no_cover: bool,
 }
 
 impl Station {
@@ -71,6 +73,7 @@ impl Station {
             log: Arc::new(Mutex::new(StationLog::default())),
             fault: None,
             flag: None,
+            no_cover: false,
         }
     }
 
@@ -83,11 +86,21 @@ impl Station {
         self.flag = Some(flag);
         self
     }
+
+    /// A station that declares no output cover.
+    pub fn without_cover(mut self) -> Self {
+        self.no_cover = true;
+        self
+    }
 }
 
 impl Backend for Station {
     fn caps(&self) -> Caps {
-        self.sim.lock().unwrap().caps()
+        let mut c = self.sim.lock().unwrap().caps();
+        if self.no_cover {
+            c.output_buffer = None;
+        }
+        c
     }
     fn open(&mut self) -> Result<(), HalError> {
         self.sim.lock().unwrap().open()

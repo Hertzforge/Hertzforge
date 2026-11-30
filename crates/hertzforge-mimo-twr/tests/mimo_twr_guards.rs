@@ -625,3 +625,24 @@ fn mimo_twr_the_station_is_released_before_the_run_says_it_is_finished() {
     assert_eq!(end.outcome, Outcome::Completed, "{}", plays_line(&e));
     assert_eq!(*log.lock().unwrap(), vec!["released", "finished"]);
 }
+
+/// A station that declares no output cover cannot bound how long a play may
+/// hold a write, so it is refused when it is armed, by name, before
+/// anything plays: no start, no frame written, and the run is not armed.
+#[test]
+fn mimo_twr_a_station_with_no_declared_output_cover_is_refused_before_anything_plays() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let st = Station::new(station(s)).without_cover();
+    let mut e = engine(s, config(s, &r, "matrix"), builtin("matrix"));
+    let got = e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim);
+    let err = got.expect_err("a station with no cover was armed");
+    eprintln!("{err}");
+    assert_eq!(err.reason(), "station", "{err}");
+    assert!(err.to_string().contains("no output cover"), "{err}");
+    assert_ne!(e.state().0, hertzforge_mimo_twr::RunState::Armed);
+    assert!(e.identify().is_err());
+    let log = st.log.lock().unwrap();
+    assert_eq!(log.starts, 0, "{:?}", log.events);
+    assert!(log.peak_written.is_empty());
+}
