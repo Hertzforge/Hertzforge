@@ -1246,6 +1246,17 @@ impl MimoTwrEngine {
             model: model.clone(),
         });
         let _ = nl;
+        self.take_model(model, &trusted_share)
+    }
+
+    /// Take the identified model (each control's trusted share of the band
+    /// beside it), form the prediction, and hold the run or put it up for
+    /// review on what the prediction says.
+    pub(crate) fn take_model(
+        &mut self,
+        model: Model,
+        trusted_share: &[f64],
+    ) -> Result<&Prediction, EngineError> {
         self.proj = projection(&model);
         self.model = Some(model);
         if trusted_share.iter().any(|s| *s < MIN_TRUSTED_SHARE) {

@@ -1418,3 +1418,106 @@ fn mimo_twr_an_envelope_end_says_the_first_sample_over_and_the_worst() {
          against 0.5 (3.00 times the band) on channel 4 at frame 530"
     );
 }
+
+/// The 2 x 2 setup's model on the default grid (1024 points at 1024 Hz,
+/// 1 Hz): each drive moves its own control alone, every line trusted, and
+/// the matrix zero, which gives no inverse, on the grid lines of `zero`
+/// (none when `None`).
+fn model_zero_on(zero: Option<std::ops::RangeInclusive<usize>>) -> crate::setup::Model {
+    let lines = 513;
+    let mut response = MatrixStack::identity(lines, 2);
+    for k in zero.into_iter().flatten() {
+        for i in 0..2 {
+            response.set(k, i, i, C64::new(0.0, 0.0));
+        }
+    }
+    crate::setup::Model {
+        grid_df_hz: 1.0,
+        response,
+        limit_response: MatrixStack::zeros(lines, 0, 2),
+        coherence: vec![1.0; 2 * lines],
+        limit_coherence: vec![],
+        trusted: vec![true; 2 * lines],
+        condition: vec![1.0; lines],
+    }
+}
+
+/// A record line whose model gives no inverse is taken as untrusted for
+/// every control: the prediction's note counts it, its reference content
+/// is in each control's untrusted share, and it holds the run when it takes
+/// the share over the gate. The 2 x 2 setup's reference is a tone near
+/// 163 Hz: a hole in the model over it holds the run; a hole far from it
+/// is counted and does not.
+#[test]
+fn mimo_twr_a_line_with_no_inverse_is_counted_in_the_untrusted_share_and_can_hold_the_run() {
+    let record_lines_in = |e: &MimoTwrEngine, lo: f64, hi: f64| {
+        let r = e.record();
+        let df = r.fs_hz / r.record_len as f64;
+        (0..=r.record_len / 2)
+            .map(|k| k as f64 * df)
+            .filter(|f| *f >= lo && *f <= hi && *f >= r.band_hz[0] && *f <= r.band_hz[1])
+            .count()
+    };
+
+    // No hole: nothing dropped, nothing untrusted, not held.
+    let (mut e, _) = armed_on_record();
+    let p = e
+        .take_model(model_zero_on(None), &[1.0, 1.0])
+        .unwrap()
+        .clone();
+    assert!(!p.held);
+    for c in &p.controls {
+        assert!(c.not_judged_pct < 1e-9, "{c:?}");
+        assert!(c.note.is_none(), "{c:?}");
+    }
+    assert_eq!(e.state().1, Phase::AwaitingReview);
+
+    // A hole far from the tone: counted, a small share, not held.
+    let (mut e, _) = armed_on_record();
+    let far = record_lines_in(&e, 350.0, 360.0);
+    assert!(far > 0);
+    let p = e
+        .take_model(model_zero_on(Some(350..=360)), &[1.0, 1.0])
+        .unwrap()
+        .clone();
+    assert!(!p.held, "{p:?}");
+    for c in &p.controls {
+        let note = c.note.as_deref().unwrap_or("");
+        assert!(
+            note.contains(&format!(
+                "{far} record lines of the band give the model no inverse and are taken as \
+                 untrusted"
+            )),
+            "{note}"
+        );
+        assert!(
+            c.not_judged_pct > 0.0 && c.not_judged_pct < c.gate_pct,
+            "{c:?}"
+        );
+        assert!(!c.held);
+    }
+    assert_eq!(e.state(), (RunState::Review, Phase::AwaitingReview));
+
+    // A hole over the tone: most of each reference is on the dropped lines,
+    // so the untrusted share is over the gate and the run is held.
+    let (mut e, _) = armed_on_record();
+    let over = record_lines_in(&e, 120.0, 210.0);
+    let p = e
+        .take_model(model_zero_on(Some(120..=210)), &[1.0, 1.0])
+        .unwrap()
+        .clone();
+    assert!(p.held, "{p:?}");
+    for c in &p.controls {
+        let note = c.note.as_deref().unwrap_or("");
+        assert!(
+            note.contains(&format!(
+                "{over} record lines of the band give the model no inverse"
+            )),
+            "{note}"
+        );
+        assert!(c.not_judged_pct > c.gate_pct, "{c:?}");
+        assert!(c.held, "{c:?}");
+        assert!(note.contains("over its 10 % gate"), "{note}");
+    }
+    assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
+}
