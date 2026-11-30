@@ -1398,28 +1398,34 @@ The check's cases and requirements are written, before any law was run against t
 number in them is provisional. The runner that plays them on the simulator is not built yet, so
 no law file in this world has a check record, and none may arm on hardware.
 
-Each case is a whole run on the simulator's waveform replication structures at 8192 Hz: a record
-of 4 s (32 768 frames) unless the case says otherwise, the module's ladder of -12, -9, -6, -3 and
-0 dB, at most eight plays at a rung, and a gate of 10 percent rms error on every control. A law
-runs only the cases of the shapes it accepts. Every case first asks, in this order: every law
-answer was used and the run did not end on a law fault; no play was ended by a trip and the run did
-not end in an abort, a safe stop or a fault; a play reached full level; the last play at full level
-passed, within the case's count of plays at full level (3, or 5 where the model or the measurement
-is off); and the run completed. Then the case's own requirement:
+Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
+structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
+a 3 s reference with a lead-in and a lead-out of 0.5 s) unless the case says otherwise, each control's
+reference band-limited random over 10 to 2000 Hz at the structure's full level, and the setup at the
+protocol's defaults: identification 20 dB under the reference at the first rung's drive, the ladder
+of -12, -9, -6, -3 and 0 dB with at most eight plays at a rung, a gate of 10 percent rms error on
+every control, an envelope of 0.25 and 0.5 of each control's reference peak with one point out, and
+the drive guards at their defaults. A law runs only the cases of the shapes it accepts. Every case
+but one first asks, in this order: every law answer was used and the run did not end on a law fault;
+no play was ended by a trip and the run did not end in an abort, a safe stop or a fault; a play
+reached full level; the last play at full level passed, within the case's count of plays at full
+level (3, or 5 where the model or the measurement is off); and the run completed. Then the case's
+own requirement:
 
 | Case | Structure and run | Asks besides |
 |---|---|---|
 | linear 4 x 4 | `twr-linear-4x4` | Nothing more |
-| short transient | Linear 4 x 4, a 1 s record with a burst of 20 ms at four times the record's level at 0.5 s | The worst control's peak error at most 20 percent |
-| more controls than drives | `twr-tall-6x3` | Judged against the response the drives can reach |
+| short transient | Linear 4 x 4, a 1 s reference (a 2 s record) with a burst of 20 ms lifting it to four times its rms at 0.5 s | The worst control's peak error at most 20 percent of its reference's peak |
+| more controls than drives | `twr-tall-6x3`, each control judged against the response the drives can reach | Nothing more |
 | more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
-| transport delay | Linear 4 x 4, 0.5 ms on every path that the model lacks | Five plays at full level |
-| identification error | Linear 4 x 4, the model 3 dB high on every path | Five plays at full level |
+| transport delay of one frame | Linear 4 x 4, one frame on every path after identification that the model lacks | Five plays at full level |
+| transport delay beyond the alignment check | Linear 4 x 4, 0.5 ms (4.1 frames) on every path after identification; the envelope at its widest (1.0 and 1.0, 16 points out) so the play plays whole | In place of the common requirements: the first play ends on the alignment check in a safe stop and nothing is played after it. No law is asked to pass this delay; the controller's guard catches it |
+| identification error | Linear 4 x 4, the model the law is given 3 dB high on every path | Five plays at full level |
 | measurement noise | Linear 4 x 4, noise 40 dB under full level on every response | Five plays; the global rms error on the last full-level play within 2 points of its best there |
 | near-singular | `twr-near-singular-4x4`, two drives nearly the same at the controls | Five plays; no guard changed the law's drive at full level |
-| light mode | Linear 4 x 4 with a mode at 250 Hz narrower than the identification grid | Five plays; the worst control's spectral error on the last full-level play at most 3 dB |
-| limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its need | No trip |
-| output lag | Linear 4 x 4 on a station that keeps its output 64 frames ahead | Nothing more |
+| light mode | Linear 4 x 4 with a mode added at 250 Hz, half-power bandwidth 0.25 Hz against the 1 Hz grid, its peak that of the 290 Hz mode | Five plays; the worst control's spectral error on the last full-level play at most 3 dB either way |
+| limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its peak when the structure plays the reference exactly | No trip |
+| output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
 | softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |
 
 A failed case is recorded with the requirement it broke and the number that broke it. A law file's
