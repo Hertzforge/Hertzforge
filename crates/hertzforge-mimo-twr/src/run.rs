@@ -674,7 +674,7 @@ impl MimoTwrEngine {
         })
     }
 
-    fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
+    pub(crate) fn watch_plan(&self, scale: Option<f64>) -> WatchPlan {
         let t = &self.config.tolerances;
         let n = self.rec.record_len;
         let controls = match scale {
@@ -749,16 +749,17 @@ impl MimoTwrEngine {
     /// the simulator both ramps are the same, so the tests tell the paths
     /// apart by the order of the station's calls. Neither was measured on
     /// hardware.
-    fn fire(
+    pub(crate) fn fire(
         &mut self,
         drive: &[f64],
         len: usize,
         plan: WatchPlan,
     ) -> Result<(Vec<Vec<f64>>, Vec<Trip>), Trip> {
         let nd = self.drive_ids.len();
-        // The drive against its ceiling before anything plays.
+        // The drive against its ceiling before anything plays; a sample that
+        // is not finite is over every ceiling.
         for (d, ceil) in self.ceilings.iter().enumerate() {
-            let p = peak(&drive[d * len..(d + 1) * len]);
+            let p = checked_peak(&drive[d * len..(d + 1) * len]);
             if p > *ceil {
                 return Err(Trip {
                     kind: TripKind::DriveVpk,
@@ -1397,6 +1398,11 @@ impl MimoTwrEngine {
         let nd = self.drive_ids.len();
         let lim = self.config.limits.clone();
         self.limited = false;
+        // The engine's own check, whatever the call path checked: every
+        // guard below compares, and a NaN passes every comparison.
+        if cand.iter().any(|v| !v.is_finite()) {
+            return Err(LawFault::BadOutput(OutputRule::NonFinite));
+        }
         if let Some(old) = self.drive.clone() {
             let (Ok(os), Ok(mut cs)) = (channels_rfft(&old, nd, n), channels_rfft(&cand, nd, n))
             else {
@@ -2235,6 +2241,17 @@ pub(crate) fn rung_step(
     }
 }
 
+/// The absolute peak of `x`, infinite when a sample is not finite.
+pub(crate) fn checked_peak(x: &[f64]) -> f64 {
+    x.iter().fold(0.0f64, |m, v| {
+        if v.is_finite() {
+            m.max(v.abs())
+        } else {
+            f64::INFINITY
+        }
+    })
+}
+
 /// Before a step up: the drive carried up (`drives x n`, full level) under
 /// each ceiling at full level and at the next rung.
 pub(crate) fn step_up_check(
@@ -2244,13 +2261,7 @@ pub(crate) fn step_up_check(
     next_db: f64,
 ) -> Result<(), String> {
     for (d, c) in ceilings.iter().enumerate() {
-        let pk = drive[d * n..(d + 1) * n].iter().fold(0.0f64, |m, v| {
-            if v.is_finite() {
-                m.max(v.abs())
-            } else {
-                f64::INFINITY
-            }
-        });
+        let pk = checked_peak(&drive[d * n..(d + 1) * n]);
         if pk > *c {
             return Err(format!(
                 "the drive carried up would be {pk} V at full level on drive {d}, over its {c} V ceiling"

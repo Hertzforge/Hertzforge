@@ -10,7 +10,7 @@ use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
     LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrConfig, MimoTwrEngine, MimoTwrLaw,
-    MimoTwrLawFactory, Outcome, PlayInputs, PlayOutputs, RungRule, Setup, TripKind,
+    MimoTwrLawFactory, Outcome, PlayInputs, PlayKind, PlayOutputs, RungRule, Setup, TripKind,
 };
 use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
 use hertzforge_module_abi::StationClass;
@@ -250,6 +250,51 @@ fn mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run() {
     assert_eq!(t.value, 4.0);
     assert_eq!(end.outcome, Outcome::SafeStop);
     assert_eq!(e.reports().len(), 1);
+}
+
+/// The laws crate's whole-record call, but with its answer check skipped
+/// for one sample: every later drive comes back with one NaN.
+fn whole_with_a_nan(
+    law: &mut dyn MimoTwrLaw,
+    setup: &Setup,
+    declared: &[String],
+    inputs: &PlayInputs<'_>,
+) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)> {
+    let (mut d, outs) = whole(law, setup, declared, inputs)?;
+    if inputs.kind == PlayKind::Play {
+        d[5] = f64::NAN;
+    }
+    Ok((d, outs))
+}
+
+#[test]
+fn mimo_twr_a_non_finite_drive_sample_is_refused_by_the_engine_whatever_the_call_path() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    let st = Station::new(station(s));
+    let mut e = MimoTwrEngine::new(
+        cfg,
+        Arc::new(reference(s, SECTION, 11)),
+        builtin("matrix"),
+        whole_with_a_nan,
+    )
+    .unwrap();
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    let misses: Vec<_> = e
+        .reports()
+        .iter()
+        .filter_map(|p| p.law_call.as_ref().and_then(|c| c.miss.clone()))
+        .collect();
+    eprintln!("{:?}: {}; misses {misses:?}", end.outcome, end.detail);
+    assert_eq!(end.outcome, Outcome::LawFault);
+    assert!(
+        !misses.is_empty() && misses.iter().all(|m| m == "non_finite"),
+        "{misses:?}"
+    );
+    assert_eq!(st.log.lock().unwrap().non_finite_written, 0);
 }
 
 /// The worst control's error on each play.

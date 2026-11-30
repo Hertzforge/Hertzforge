@@ -1023,3 +1023,130 @@ fn mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling() {
     d[n + 3] = f64::NAN;
     assert!(step_up_check(&d, n, &[1.0, 1.0], -12.0).is_err());
 }
+
+#[test]
+fn mimo_twr_a_drive_sample_that_is_not_finite_is_over_every_ceiling() {
+    use crate::run::checked_peak;
+    assert_eq!(checked_peak(&[0.5, -2.0, 1.0]), 2.0);
+    assert_eq!(checked_peak(&[0.5, f64::NAN, 1.0]), f64::INFINITY);
+    assert_eq!(checked_peak(&[f64::NEG_INFINITY]), f64::INFINITY);
+}
+
+/// A station path that records whether anything was fired.
+struct Recorded {
+    fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl crate::shot::ShotPath for Recorded {
+    fn arm(&mut self, fs_hz: f64) -> Result<crate::shot::StationFacts, String> {
+        Ok(crate::shot::StationFacts {
+            fs_hz,
+            block_frames: 128,
+            cover_frames: Some(4096),
+            derived_lag_frames: 0,
+        })
+    }
+    fn set_quiet_frames(&mut self, _frames: usize) {}
+    fn watch_budget(&self, requested: std::time::Duration) -> Result<std::time::Duration, String> {
+        Ok(requested)
+    }
+    fn fire(
+        &mut self,
+        _drive: &[f64],
+        _n_drive: usize,
+        _cancel: Option<&std::sync::atomic::AtomicBool>,
+        _watch: hertzforge_shock_host::service::firer::InputWatch,
+    ) -> Result<hertzforge_shock_host::service::firer::WatchedShot, String> {
+        self.fired.store(true, std::sync::atomic::Ordering::SeqCst);
+        Err("the test station plays nothing".into())
+    }
+    fn stop(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+    fn emergency_stop(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// An engine of two controls and two drives, each drive's ceiling 1 V,
+/// armed on a station path that records whether it fired.
+fn armed_on_record() -> (MimoTwrEngine, std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    use hertzforge_channel_table::{Channel, ChannelRole as TableRole, ChannelTable};
+    let mut c = config();
+    let reference = reference_set();
+    c.reference.sha256 = reference.sha256.clone();
+    let use_ = |id: &str, role: ChannelRole, ceiling: Option<f64>| ChannelUse {
+        channel: id.into(),
+        role,
+        weight: None,
+        gate_pct: None,
+        ceiling_vpk: ceiling,
+        limit: None,
+    };
+    c.channels = vec![
+        use_("0", ChannelRole::Control, None),
+        use_("1", ChannelRole::Control, None),
+        use_("2", ChannelRole::Drive, Some(1.0)),
+        use_("3", ChannelRole::Drive, Some(1.0)),
+    ];
+    c.reference.columns = vec![
+        ColumnAssignment {
+            column: "front".into(),
+            channel: Some("0".into()),
+        },
+        ColumnAssignment {
+            column: "rear".into(),
+            channel: Some("1".into()),
+        },
+    ];
+    let mut e = MimoTwrEngine::new(
+        c,
+        std::sync::Arc::new(reference),
+        std::sync::Arc::new(Silent),
+        no_whole_call,
+    )
+    .unwrap();
+    let mut t = ChannelTable::new();
+    for (i, role) in [
+        TableRole::Control,
+        TableRole::Control,
+        TableRole::Drive,
+        TableRole::Drive,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut ch = Channel::new(i as u32);
+        ch.role = role;
+        t.channels.push(ch);
+    }
+    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    e.arm_with(
+        Box::new(Recorded {
+            fired: std::sync::Arc::clone(&fired),
+        }),
+        &t,
+    )
+    .unwrap();
+    (e, fired)
+}
+
+#[test]
+fn mimo_twr_a_drive_over_its_ceiling_or_not_finite_never_reaches_the_station() {
+    let len = 256;
+    for (bad, what) in [(1.5, "over"), (f64::NAN, "not finite")] {
+        let (mut e, fired) = armed_on_record();
+        let mut drive = vec![0.25; 2 * len];
+        drive[len + 7] = bad;
+        let plan = e.watch_plan(None);
+        let t = e.fire(&drive, len, plan).unwrap_err();
+        assert_eq!(t.kind, TripKind::DriveVpk, "{what}");
+        assert_eq!(t.channel.as_deref(), Some("3"), "{what}");
+        assert!(!fired.load(std::sync::atomic::Ordering::SeqCst), "{what}");
+        // Under the ceiling, the drive is fired.
+        let (mut e, fired) = armed_on_record();
+        let plan = e.watch_plan(None);
+        let _ = e.fire(&vec![0.25; 2 * len], len, plan);
+        assert!(fired.load(std::sync::atomic::Ordering::SeqCst));
+    }
+}

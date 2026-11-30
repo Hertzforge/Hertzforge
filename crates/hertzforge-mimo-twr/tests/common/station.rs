@@ -48,6 +48,8 @@ pub struct StationLog {
     /// The largest drive sample written in each start, volts (index 0 the
     /// first start).
     pub peak_written: Vec<f32>,
+    /// Drive samples written that were not finite.
+    pub non_finite_written: usize,
     /// The inputs held back by a delay.
     delayed: VecDeque<f32>,
     /// What happened, in order: `start`, `stop`, `emergency_stop`, `close`.
@@ -171,6 +173,7 @@ impl Backend for Station {
         if l.stopped_hard {
             l.written_after_emergency_stop += n;
         }
+        l.non_finite_written += drive.iter().filter(|v| !v.is_finite()).count();
         let pk = drive.iter().fold(0.0f32, |m, v| m.max(v.abs()));
         if let Some(p) = l.peak_written.last_mut() {
             *p = p.max(pk);
