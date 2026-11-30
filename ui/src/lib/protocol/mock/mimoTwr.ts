@@ -25,6 +25,7 @@ import type { MimoShape } from '../mimo';
 import type {
 	MimoTwrChannelVerdict,
 	MimoTwrConfig,
+	MimoTwrControlPrediction,
 	MimoTwrDerived,
 	MimoTwrEnd,
 	MimoTwrIdentificationFacts,
@@ -532,7 +533,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 	function predict(r: Run) {
 		const peakV = r.config.prediction.peak_velocity;
 		const dispV = r.config.prediction.displacement_pkpk;
-		const controls = r.controls.map((ch, i) => {
+		const controls = r.controls.map((ch, i): MimoTwrControlPrediction => {
 			const unreachable = unreachableOf(r, i);
 			const gate = gateOf(r, ch);
 			// As the engine: the share on untrusted lines, and the two together (their squares add).
