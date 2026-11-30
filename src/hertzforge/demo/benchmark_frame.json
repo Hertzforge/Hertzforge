@@ -2699,5 +2699,19 @@
    0.006510038573681033,
    0.006510038573681033
   ]
+ },
+ "reference": {
+  "file": "target_line.c16",
+  "sha256": "c8f361c5dc3bf37a4475304a91028dc27fb56e1ba2911631606f1c282d55e25d",
+  "shape": [
+   3961,
+   12,
+   12
+  ],
+  "units": "(m/s^2)^2/Hz, one-sided",
+  "df_hz": 0.5,
+  "first_hz": 20.0,
+  "convention": "G[line, i, j] = E[Y_i conj(Y_j)], the controls in the order of outputs c01 to c12",
+  "what": "unit A in service: the full spectral matrix at the controls, (lines, controls, controls). The line target, and the scorer's source for what the rig can reach"
  }
 }

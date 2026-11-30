@@ -28,9 +28,11 @@ The simulated benchmark rig (`benchmark-frame`, 2026-11-30) is the Open
 Benchmark Set's structure `frame-12x6-realistic_s00` as
 `benchmark_frame.project` builds it from the set's own definition: beams,
 lumped masses and suspension, its 125 modes to 4000 Hz with the set's
-damping, and a channel table set up as the problem's test (six drives,
+damping, a channel table set up as the problem's test (six drives,
 twelve control channels, twelve held-out gauge channels, twelve component tip
-channels). It takes about a second.
+channels) and the problem's reference on the control channels. It reads the
+reference from the set: OBS_SET names the folder holding the set's problems/.
+It takes a few seconds.
 
     python scripts/make_examples.py OUT_DIR [--only NAME ...]
 
@@ -274,8 +276,15 @@ def rc_plate_modal_test() -> Any:
 
 
 def benchmark_frame() -> Any:
+    import os
+
     from hertzforge.demo import benchmark_frame
-    return benchmark_frame.project(solved=True)
+    root = os.environ.get('OBS_SET')
+    if not root:
+        raise SystemExit('benchmark-frame needs the Open Benchmark Set: set OBS_SET to the folder '
+                         'holding its problems/ (https://doi.org/10.5281/zenodo.24310742)')
+    problem = Path(root) / 'problems' / benchmark_frame.definition()['problem']
+    return benchmark_frame.project(solved=True, problem=problem)
 
 
 def plate_random_run() -> Any:

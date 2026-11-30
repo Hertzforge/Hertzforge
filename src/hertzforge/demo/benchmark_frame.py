@@ -39,7 +39,12 @@ The channel table is the problem's test, set up to run:
   controlled.
 
 The table names its control loop, 'MIMO Random', with those controls and
-drives. Test geometry nodes are numbered 1000 plus the node's number in the
+drives. Built with the set's problem folder at hand (`project(problem=...)`),
+the project also holds the problem's reference, 'Benchmark Frame Reference':
+the full spectral matrix the control channels are to reach, 20 to 2000 Hz on
+0.5 Hz lines, in g^2/Hz, the structure's motion in service. It carries no
+alarm or abort lines, since the set's tolerance is a line on the scorecard,
+not a stop during a run. The downloadable example holds it. Test geometry nodes are numbered 1000 plus the node's number in the
 set's files, so node 1013 is the set's node 13; the finite element model's
 nodes are the set's plus one.
 
@@ -54,6 +59,7 @@ Run it directly to print the model and compare its modes with the set's:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from functools import cache
@@ -78,6 +84,8 @@ COLORS = {'chassis': 1, 'stalk': 2, 'strip': 4, 'bracket': 0, 'link': 0}
 VIEW = View(eye=(1.0, -1.3, 0.9), up=(0.0, 0.0, 1.0))
 #: the outputs of the set's problem by group, as the channel table states them
 KINDS = {'control': 'control', 'gauge': 'held-out gauge', 'tip': 'component tip'}
+#: standard gravity, m/s^2: the set's spectra are in (m/s^2)^2/Hz
+G0 = 9.80665
 
 
 @cache
@@ -208,16 +216,69 @@ def channels(model: Any) -> tuple[Any, Any]:
     return geometry, table
 
 
-def project(solved: bool = False) -> Any:
+def reference(problem: str | Path, table: Any) -> Any:
+    """The problem's reference as a specification on `table`'s control
+    channels: its full spectral matrix, read from the set's problem folder
+    `problem` (the file the set names, checked against the hash it records),
+    in g^2/Hz, every pair of controls, no limits.
+
+    The set writes a pair as E[Y_i conj(Y_j)]; a Hertzforge cross term,
+    response i against reference j, is E[conj(Y_i) Y_j], so each term is the
+    conjugate of the set's.
+
+    Returns
+    -------
+    Specification
+    """
+    from hertzforge.core.data import Psd
+
+    meta = definition()['reference']
+    path = Path(problem) / meta['file']
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != meta['sha256']:
+        raise ValueError(f"{path} is not the set's {meta['file']} for {definition()['problem']}: "
+                         'its SHA-256 differs from the one the set records')
+    lines, n, _ = meta['shape']
+    target = np.frombuffer(data, dtype='<c16').reshape(lines, n, n) / G0 ** 2
+    frequency = meta['first_hz'] + meta['df_hz'] * np.arange(lines)
+    frame = table.frame
+    controls = [dof for dof, flag in zip(table.dof_strings(), frame['control'], strict=True)
+                if flag == 'True']
+    if len(controls) != n:
+        raise ValueError(f'the table has {len(controls)} control channels; the reference {n}')
+    rows, responses, references = [], [], []
+    for i in range(n):
+        for j in range(n):
+            rows.append(np.conj(target[:, i, j]))
+            responses.append(controls[i])
+            references.append(controls[j])
+    density = Psd(frequency, np.asarray(rows), response_dof=responses,
+                  reference_dof=references, ordinate_dim='acceleration**2/frequency',
+                  ordinate_unit='g', reference_unit='g',
+                  comment=f"the reference of {definition()['problem']}")
+    return density.as_specification()
+
+
+def project(solved: bool = False, problem: str | Path | None = None) -> Any:
     """A project to open in the app: the structure, its test geometry and
     channel table linked as the Basis group.
 
-        benchmark_frame.project(solved=True).save('benchmark-frame.hforge')
+        benchmark_frame.project(solved=True, problem='problems/frame-12x6-realistic_s00')
 
     With `solved`, the modes are solved to `SOLVE_TO`, given the set's
     published damping mode by mode, and projected onto every channel's DOF
-    ('Benchmark Frame Modes @ Test DOFs', in the Basis group). That is the
+    ('Benchmark Frame Modes @ Test DOFs', in the Basis group). With
+    `problem`, the set's folder of this problem, the problem's reference is
+    added ('Benchmark Frame Reference', `reference`). Both together are the
     example project the downloads page offers.
+
+    Parameters
+    ----------
+    solved : bool, default False
+        Solve the modes and project them as well.
+    problem : str or Path, optional
+        The set's problem folder `frame-12x6-realistic_s00`, from the set's
+        record (problems/ in its download).
 
     Returns
     -------
@@ -232,6 +293,8 @@ def project(solved: bool = False) -> Any:
     out.add('Benchmark Frame Test Geometry', geometry)
     out.add('Benchmark Frame Channels', table)
     out.set_basis('Benchmark Frame Test Geometry', 'Benchmark Frame Channels')
+    if problem is not None:
+        out.add('Benchmark Frame Reference', reference(problem, table))
     if solved:
         name = out.solve_modes('Benchmark Frame', maximum_frequency=SOLVE_TO)
         modes = out[name]
