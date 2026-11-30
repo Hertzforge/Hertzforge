@@ -56,9 +56,26 @@ const SECTION_S: f64 = 1.5;
 const BAND_HZ: (f64, f64) = (20.0, 2000.0);
 /// W3's ceilings, V peak: under the drive any reference here needs.
 const W3_CEILING_V: f64 = 0.02;
-/// W5a's limit bound, in input 4's unit: about half the identification excitation's peak on
-/// the jumpers, so the trip comes mid-record with the drive well off zero.
-const W5_LIMIT_PEAK: f64 = 0.15;
+/// W4b's limit bound, in input 4's unit: 14 times the input's noise floor (about 0.0007 peak)
+/// and under the identification excitation's peak on drive 8 (about 0.045 V on the jumpers at
+/// the first rung's level, W4b's identification level).
+const W4B_LIMIT_PEAK: f64 = 0.01;
+/// W5a's tone, Hz: over the band's top, so no drive carries it and no structure answers it,
+/// and under half of each rate the bench uses (8192 and 12800 Hz).
+const W5_TONE_HZ: f64 = 3000.0;
+/// W5a's tone's amplitude in control 4's reference, at full level, in its unit.
+const W5_TONE_V: f64 = 0.15;
+/// W5a's envelope abort band, a fraction of each control's reference peak: on control 4 (about
+/// 0.55 with the tone) about 0.08 at full level, about half the tone's amplitude. Every control
+/// is judged against it, so it sits well over the first play's error before the tone: about
+/// 0.7 percent of the peak on the jumpers, about 7 percent on the simulator's plate.
+const W5_ABORT_FRAC: f64 = 0.15;
+/// W5a's gate, percent: over the tone's share of control 4's reference (about 75 percent), so
+/// the prediction does not hold and the watch judges control 4 against its own reference.
+const W5_GATE_PCT: f64 = 100.0;
+/// W5a: drive 8 at the trip, its peak over the block before it, is at least this, V (14 times
+/// the input's noise floor).
+const W5_DRIVE_MIN_V: f64 = 0.01;
 /// W4c's cap on a correction's peak rise, dB.
 const W4C_RISE_DB: f64 = 0.01;
 /// The structure the rehearsal plays.
@@ -242,11 +259,21 @@ fn random(fs: f64, frames: usize, seed: u64) -> Vec<f64> {
 }
 
 /// The reference set, one column per control, written at `fs` into `dir`; imported, its SHA.
-async fn reference(c: &mut Client, dir: &Path, fs: f64) -> String {
+/// With `tone_v` above 0, control 4's column also carries a tone of that amplitude at
+/// [`W5_TONE_HZ`] from the section's middle to its end (W5a).
+async fn reference(c: &mut Client, dir: &Path, fs: f64, tone_v: f64) -> Option<String> {
     let frames = (SECTION_S * fs).round() as usize;
-    let cols: Vec<(String, Vec<f64>)> = (0..4)
+    let mut cols: Vec<(String, Vec<f64>)> = (0..4)
         .map(|k| (format!("c{k}"), random(fs, frames, 11 + 7919 * k as u64)))
         .collect();
+    if tone_v > 0.0 {
+        let half = frames / 2;
+        for (i, v) in cols[3].1.iter_mut().enumerate().skip(half) {
+            *v += tone_v * (std::f64::consts::TAU * W5_TONE_HZ * (i - half) as f64 / fs).sin();
+        }
+        let last = frames - 1;
+        cols[3].1[last] = 0.0;
+    }
     let refs: Vec<(&str, &str, &[f64])> = cols
         .iter()
         .map(|(n, v)| (n.as_str(), "V", v.as_slice()))
@@ -259,7 +286,7 @@ async fn reference(c: &mut Client, dir: &Path, fs: f64) -> String {
             json!({"path": dir.display().to_string()}),
         )
         .await;
-    r["reference"]["sha256"].as_str().unwrap().to_owned()
+    r["reference"]["sha256"].as_str().map(str::to_owned)
 }
 
 /// The base configuration: controls 1 to 4, drives 5 to 8 each at the output limit.
@@ -288,9 +315,14 @@ fn base(fs: f64, sha: &str) -> Value {
 }
 
 /// The base with input 4 a limit channel of peak bound `peak` (no reference column): controls
-/// 1 to 3, drives 5 to 8.
+/// 1 to 3, drives 5 to 8. The identification takes the rule that excites every drive at one
+/// level (`under_reference`, at the first rung): on the jumpers no control needs drive 8, so
+/// the default rule, which sets each drive from the law's first drive on the probe's model,
+/// leaves drive 8 near zero.
 fn limit_row(fs: f64, sha: &str, peak: f64) -> Value {
     let mut cfg = base(fs, sha);
+    cfg["identification"]["level_rule"] = json!("under_reference");
+    cfg["identification"]["level_db"] = cfg["ladder"]["rungs_db"][0].clone();
     cfg["channels"][3] = json!({"channel": "4", "role": "limit",
                                 "limit": {"peak": peak, "running_rms": null, "rms_window_s": 0.1}});
     cfg["reference"]["columns"] = json!([
@@ -378,6 +410,8 @@ struct Bench {
     last_folder: Option<PathBuf>,
     stop_bound: [usize; 4],
     stopped_at_fault: bool,
+    /// The last configuration's derived values (its grid: `record_len`, the section).
+    derived: Value,
 }
 
 impl Bench {
@@ -437,6 +471,7 @@ impl Bench {
             .c
             .call("mimo_twr.configure", json!({"config": cfg}))
             .await;
+        self.derived = r["result"]["derived"].clone();
         r.get("error").cloned()
     }
 
@@ -753,10 +788,15 @@ async fn w4(b: &mut Bench) {
     if b.stopped_at_fault {
         return;
     }
-    let what = "a limit channel (input 4, which sees drive 8's identification excitation on the \
-                jumpers) over its peak bound of 0.02 ends the run (limit_peak, naming channel 4)";
+    let what = format!(
+        "a limit channel (input 4, peak bound {W4B_LIMIT_PEAK}) ends the run (limit_peak, \
+         naming channel 4): the identification excites every drive at one level, the first \
+         rung's, so on the jumpers input 4 reads drive 8 at about 0.045 V peak while the noise \
+         floor is about 0.0007"
+    );
+    let what = what.as_str();
     b.require("W4b", what);
-    let end = b.run(&limit_row(b.fs, &b.sha, 0.02)).await;
+    let end = b.run(&limit_row(b.fs, &b.sha, W4B_LIMIT_PEAK)).await;
     let t = &end["end"]["trip"];
     b.judged(
         "W4b",
@@ -831,14 +871,39 @@ async fn w5(b: &mut Bench) {
     let [a, bk, q, r] = b.stop_bound;
     let bound = a * bk - 1 + q + r;
     let what = format!(
-        "a limit channel (input 4, bound {W5_LIMIT_PEAK}) trips mid-record on the \
-         identification's excitation with the drive off zero; the record past the trip's \
-         frame, and the inputs' return to zero where the record holds it, less the lag, at most \
-         A x B - 1 + Q + R = {a} x {bk} - 1 + {q} + {r} = {bound} frames"
+        "the envelope trips mid-record with the drive off zero: control 4's reference carries a \
+         {W5_TONE_V} tone at {W5_TONE_HZ} Hz, over the band so no drive plays it, from the \
+         section's middle; with an abort band of {W5_ABORT_FRAC} of its peak (half the tone) \
+         the first play ends envelope on control 4 within the record's middle 80 percent, drive \
+         8 at least {W5_DRIVE_MIN_V} V peak in the block before the trip; the record past the \
+         trip's frame, and the inputs' return to zero where the record holds it, less the lag, \
+         at most A x B - 1 + Q + R = {a} x {bk} - 1 + {q} + {r} = {bound} frames"
     );
     b.require("W5a", &what);
-    let end = b.run(&limit_row(b.fs, &b.sha, W5_LIMIT_PEAK)).await;
-    let k = end["end"]["trip"]["at_frame"].as_u64();
+    if 2.0 * W5_TONE_HZ >= b.fs {
+        let why = format!(
+            "the tone {W5_TONE_HZ} Hz is not under half the rate {} Hz",
+            b.fs
+        );
+        b.row("W5a", &what, false, why, &Value::Null).await;
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("mtwr-bench-ref-w5-{}", std::process::id()));
+    let sha = reference(&mut b.c, &dir, b.fs, W5_TONE_V).await;
+    let _ = std::fs::remove_dir_all(&dir);
+    let Some(sha) = sha else {
+        let why = "the reference with the tone was not imported".to_owned();
+        b.row("W5a", &what, false, why, &Value::Null).await;
+        return;
+    };
+    let mut cfg = base(b.fs, &sha);
+    cfg["tolerances"] = json!({"gate_pct": W5_GATE_PCT,
+                               "envelope_alarm_frac": W5_ABORT_FRAC / 2.0,
+                               "envelope_abort_frac": W5_ABORT_FRAC});
+    let end = b.run(&cfg).await;
+    let t = end["end"]["trip"].clone();
+    let n = b.derived["grid"]["record_len"].as_u64().unwrap_or(0) as usize;
+    let k = t["at_frame"].as_u64();
     let measured = (|| {
         let folder = b.last_folder.clone()?;
         let ins = Stream::read(&folder, "inputs")?;
@@ -866,39 +931,49 @@ async fn w5(b: &mut Bench) {
             .max()?;
         let held = shot["frames"].as_u64()? as usize;
         let trip_at = pre + k;
-        let level = ins
-            .column(&shot, 3)
-            .get(trip_at)
-            .map(|v| v.abs())
+        let d8 = drv.column(&shot, 3);
+        let drive = d8
+            .get(trip_at.saturating_sub(bk)..=trip_at.min(d8.len().saturating_sub(1)))
+            .map(|w| w.iter().fold(0.0f64, |m, v| m.max(v.abs())))
             .unwrap_or(f64::NAN);
         let recorded = held.saturating_sub(lag) as i64 - trip_at as i64;
         let to_zero = last_on.saturating_sub(lag) as i64 - trip_at as i64;
-        Some((recorded, to_zero, lag, last_on + 1 < held, level))
+        Some((k, recorded, to_zero, lag, last_on + 1 < held, drive))
     })();
     let ms = |n: i64| n as f64 * 1000.0 / b.fs;
     let (ok, words) = match measured {
-        Some((recorded, to_zero, lag, inside, level)) => (
-            outcome(&end) == "aborted"
-                && trip(&end) == "limit_peak"
-                && level > ZERO_UNITS
-                && recorded <= bound as i64
-                && (!inside || to_zero <= bound as i64),
-            format!(
-                "input 4 at {level:.4} at the trip; the record runs {recorded} frames \
-                 ({:.2} ms) past the trip, lag {lag} frames; {}",
-                ms(recorded),
-                if inside {
-                    format!(
-                        "every input at zero {to_zero} frames ({:.2} ms) after the trip",
-                        ms(to_zero)
-                    )
-                } else {
-                    "the record ends before the inputs reach zero: the station's taper (R) \
-                     comes after the capture and is seen only on a scope on AO3"
-                        .to_owned()
-                }
-            ),
-        ),
+        Some((k, recorded, to_zero, lag, inside, drive)) => {
+            let at = if n > 0 { k as f64 / n as f64 } else { f64::NAN };
+            (
+                outcome(&end) == "aborted"
+                    && trip(&end) == "envelope"
+                    && t["channel"] == "4"
+                    && (0.1..=0.9).contains(&at)
+                    && drive >= W5_DRIVE_MIN_V
+                    && recorded <= bound as i64
+                    && (!inside || to_zero <= bound as i64),
+                format!(
+                    "on {} at frame {k} of {n} ({:.1} percent of the record), {} over {}; drive \
+                     8 at {drive:.4} V peak in the block before the trip; the record runs \
+                     {recorded} frames ({:.2} ms) past the trip, lag {lag} frames; {}",
+                    t["channel"],
+                    100.0 * at,
+                    t["value"],
+                    t["bound"],
+                    ms(recorded),
+                    if inside {
+                        format!(
+                            "every input at zero {to_zero} frames ({:.2} ms) after the trip",
+                            ms(to_zero)
+                        )
+                    } else {
+                        "the record ends before the inputs reach zero: the station's taper (R) \
+                         comes after the capture and is seen only on a scope on AO3"
+                            .to_owned()
+                    }
+                ),
+            )
+        }
         None => (
             false,
             "the trip's frame or the shot could not be read".into(),
@@ -1332,7 +1407,9 @@ async fn main() {
     c.ok("channels.set", json!({"revision": rev, "channels": rows}))
         .await;
     let ref_dir = std::env::temp_dir().join(format!("mtwr-bench-ref-{}", std::process::id()));
-    let sha = reference(&mut c, &ref_dir, fs).await;
+    let sha = reference(&mut c, &ref_dir, fs, 0.0)
+        .await
+        .expect("the reference is imported");
     let _ = std::fs::remove_dir_all(&ref_dir);
     // The base configuration is checked before any row: every drive at an explicit ceiling at
     // most the output limit. Each row's own changes are checked again as it is configured.
@@ -1352,6 +1429,7 @@ async fn main() {
         last_folder: None,
         stop_bound,
         stopped_at_fault: false,
+        derived: Value::Null,
     };
     println!(
         "MIMO TWR bench rows at {fs} Hz, {}; every drive's ceiling {OUTPUT_LIMIT_V} V, every \
