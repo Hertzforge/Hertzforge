@@ -532,6 +532,7 @@ hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_statio
 hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_run_changed_for_the_law_check_is_refused_on_a_hardware_station  arm-gate  a MIMO TWR run changed for the law check never arms on a hardware station
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_lag_that_leaves_record_frames_unjudged_is_refused_by_name  arm-gate  a play watch lag that leaves frames unjudged is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without_one  arm-gate  a watched fire on a station with no output cover is refused
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_with_no_output_cover_is_refused_by_the_firer_and_plays_nothing  arm-gate  the firer refuses a watched fire on a station that declares no output cover
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_fire_after_a_watch_stop_is_refused_until_the_firer_is_armed_again  arm-gate  a fire after a watch stop is refused until the firer is armed again
 
 # -------------------------------------------------------------- checked input

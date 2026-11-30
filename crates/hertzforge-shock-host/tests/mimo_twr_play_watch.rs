@@ -118,6 +118,8 @@ struct Station {
     read_fault: Option<Arc<ReadFault>>,
     /// The emergency stop fails, without touching the simulator.
     fail_emergency_stop: bool,
+    /// The station declares no output cover (no output buffer contract).
+    no_cover: bool,
 }
 
 impl Station {
@@ -127,6 +129,7 @@ impl Station {
             log: Arc::new(Mutex::new(Log::default())),
             read_fault: None,
             fail_emergency_stop: false,
+            no_cover: false,
         }
     }
 
@@ -167,7 +170,11 @@ fn wait_for(flag: &AtomicBool) {
 
 impl Backend for Station {
     fn caps(&self) -> Caps {
-        self.sim.lock().unwrap().caps()
+        let mut c = self.sim.lock().unwrap().caps();
+        if self.no_cover {
+            c.output_buffer = None;
+        }
+        c
     }
     fn open(&mut self) -> Result<(), HalError> {
         self.sim.lock().unwrap().open()
@@ -1182,6 +1189,34 @@ fn mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without
     ) {
         Err(ServiceError::Fire(m)) => assert!(m.contains("covers"), "{m}"),
         other => panic!("a station that covers no hold must be refused: {other:?}"),
+    }
+    let log = station.take_log();
+    assert_eq!((log.starts, log.accepted.len()), (0, 0), "{log:?}");
+}
+
+/// A station that declares no output cover at all (no output buffer
+/// contract) gives a watch no time to answer: the firer's own budget and
+/// its watched fire refuse it by name, and nothing starts or is written.
+#[test]
+fn mimo_twr_a_station_with_no_output_cover_is_refused_by_the_firer_and_plays_nothing() {
+    let n = 2;
+    let r = route(n);
+    let mut station = Station::new(structure(&r, 0));
+    station.no_cover = true;
+    let mut f = armed(n, station.clone());
+    match f.watch_budget(Duration::from_millis(100)) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("no output cover"), "{m}"),
+        other => panic!("a station with no output cover must be refused: {other:?}"),
+    }
+    let rec = record(n, 2000);
+    match f.fire_rows_watched(
+        &rec,
+        n,
+        &mut FireControl::none(),
+        stopping_at(i64::MAX, STRUCTURE_DELAY),
+    ) {
+        Err(ServiceError::Fire(m)) => assert!(m.contains("no output cover"), "{m}"),
+        other => panic!("a station with no output cover must be refused: {other:?}"),
     }
     let log = station.take_log();
     assert_eq!((log.starts, log.accepted.len()), (0, 0), "{log:?}");

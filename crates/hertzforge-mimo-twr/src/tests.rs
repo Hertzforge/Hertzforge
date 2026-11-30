@@ -946,15 +946,20 @@ fn mimo_twr_the_owners_defaults_are_the_first_rung_level_and_leaving_a_settled_r
     assert_eq!(c.ladder.rung_rule, RungRule::OnPass);
 }
 
+/// A reachable target 6.75 times its reference's peak gives the envelope
+/// of the reference's own peak, not more: asserted against the peak
+/// itself, so any factor over 1 fails it.
 #[test]
 fn mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference() {
-    use crate::limits::REACHABLE_BAND_FACTOR;
     use crate::run::envelope_peak;
     let reference: Vec<f64> = (0..64).map(|k| (k as f64 * 0.3).sin()).collect();
     let wide: Vec<f64> = reference.iter().map(|v| 6.75 * v).collect();
     let narrow: Vec<f64> = reference.iter().map(|v| 0.5 * v).collect();
-    let own = envelope_peak(&reference, &reference);
-    assert!(envelope_peak(&wide, &reference) <= REACHABLE_BAND_FACTOR * own);
+    let m = reference.iter().sum::<f64>() / reference.len() as f64;
+    let own = reference.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
+    assert!(own > 0.9, "{own}");
+    assert_eq!(envelope_peak(&reference, &reference), own);
+    assert_eq!(envelope_peak(&wide, &reference), own);
     assert_eq!(envelope_peak(&narrow, &reference), 0.5 * own);
 }
 
@@ -1003,19 +1008,36 @@ fn mimo_twr_a_lower_rung_is_left_only_on_a_plateau_and_growth_ends_the_run() {
     );
 }
 
+/// The step up's ceiling check, through the check the ladder calls before
+/// it leaves a rung (`leave_check`, from `after_play` on the rule's step
+/// and so before the operator's jump up), with the rung's errors inside
+/// their bound: a drive carried up over a ceiling is refused, naming the
+/// drive. Through the engine it cannot be reached, since every drive the
+/// law gives is refused over its ceiling at full level before it is in
+/// force; this is the check behind that one.
 #[test]
 fn mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling() {
-    use crate::run::step_up_check;
+    use crate::run::{leave_check, LeaveRefused};
     let n = 8;
+    let within = [5.0, 5.0];
+    let gates = [10.0, 10.0];
     let mut d = vec![0.5; 2 * n];
-    assert!(step_up_check(&d, n, &[1.0, 1.0], -6.0).is_ok());
+    assert_eq!(
+        leave_check(&within, &gates, &d, n, &[1.0, 1.0], -6.0),
+        Ok(())
+    );
     // Over the ceiling at full level, though under it at the next rung.
     d[n + 3] = 1.5;
-    let e = step_up_check(&d, n, &[1.0, 1.0], -6.0).unwrap_err();
-    assert!(e.contains("drive 1"), "{e}");
+    match leave_check(&within, &gates, &d, n, &[1.0, 1.0], -6.0) {
+        Err(LeaveRefused::Ceiling(e)) => assert!(e.contains("drive 1"), "{e}"),
+        other => panic!("a drive over its ceiling was carried up: {other:?}"),
+    }
     // A non-finite sample is over every ceiling.
     d[n + 3] = f64::NAN;
-    assert!(step_up_check(&d, n, &[1.0, 1.0], -12.0).is_err());
+    assert!(matches!(
+        leave_check(&within, &gates, &d, n, &[1.0, 1.0], -12.0),
+        Err(LeaveRefused::Ceiling(_))
+    ));
 }
 
 #[test]
