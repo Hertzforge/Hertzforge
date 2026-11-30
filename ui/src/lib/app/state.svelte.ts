@@ -809,7 +809,9 @@ class AnalyzeState {
 		// the span is let go: what was asked for while it moved is not drawn over the answer
 		this.liveSeq++;
 		this.liveNext = null;
-		const patch = { ...drag.params, ...draggedEdges(drag, x0, x1) } as ParamValues;
+		// four figures: an edge let go on a plot is not known closer, and the field shows what was sent
+		const edge = (x: number) => Number(x.toPrecision(4));
+		const patch = { ...drag.params, ...draggedEdges(drag, edge(x0), edge(x1)) } as ParamValues;
 		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
 		await this.run(!!op.commits);
 		// a form that previews as it is typed has now drawn what it holds: the same preview is not

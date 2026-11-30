@@ -260,6 +260,12 @@ describe('a span dragged on a preview', () => {
 		expect(a.reading?.title).toBe('Infer Geometry, preview');
 	});
 
+	it('keeps four figures of an edge let go', async () => {
+		const { a, runs } = await opened();
+		await a.spanOnReading(band, 1.5, 60.84947765721793);
+		expect(runs.at(-1)?.params).toMatchObject({ low: 1.5, high: 60.85 });
+	});
+
 	it('of another operation than the one open runs nothing', async () => {
 		const { a, runs } = await opened();
 		const before = runs.length;
