@@ -858,6 +858,9 @@ impl MimoTwrEngine {
         let ref_rms: Vec<f64> = (0..nc)
             .map(|c| rms_about_mean(&self.ref_full[c * n..(c + 1) * n]))
             .collect();
+        let probe_control_level_db: Vec<f64> = (0..nc)
+            .map(|c| 20.0 * (rms_about_mean(&resp[c]) / ref_rms[c]).log10())
+            .collect();
         let first_rung = self.config.ladder.rungs_db[0];
         let crest_cap = |d: usize| (self.ceilings[d] / EXCITATION_CREST).min(id.max_drive_vrms);
         let drive_vrms: Vec<f64> = match id.level_rule {
@@ -890,11 +893,7 @@ impl MimoTwrEngine {
                 .map_err(cfg_err)?;
                 let p = self.law_math_prediction(&pm.model, nc, nd)?;
                 (0..nd)
-                    .map(|d| {
-                        (p.drive_rms[d] * db(first_rung))
-                            .max(probe_v)
-                            .min(crest_cap(d))
-                    })
+                    .map(|d| (p.drive_rms[d] * db(first_rung)).min(crest_cap(d)))
                     .collect()
             }
         };
@@ -937,6 +936,7 @@ impl MimoTwrEngine {
             level_rule: id.level_rule,
             level_db_setting: id.level_db,
             probe_drive_vrms: probe_v,
+            probe_control_level_db,
             drive_vrms,
             control_level_db,
             level_db,
@@ -1523,6 +1523,34 @@ impl MimoTwrEngine {
         // The alignment check: the response against the model's prediction
         // of it at the lag in force.
         let predicted: Vec<f64> = self.model_response(&at_rung);
+        if std::env::var("DIAG").is_ok() {
+            for c in 0..nc {
+                let y = &resp[c * n..(c + 1) * n];
+                let p = &predicted[c * n..(c + 1) * n];
+                let r: Vec<f64> = self.ref_full[c * n..(c + 1) * n]
+                    .iter()
+                    .map(|v| v * s)
+                    .collect();
+                let e = |a: &[f64], b: &[f64]| {
+                    (a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>()
+                        / b.iter().map(|y| y * y).sum::<f64>())
+                    .sqrt()
+                };
+                let best = (0..8)
+                    .map(|sh| e(&y[sh..], &p[..n - sh]))
+                    .collect::<Vec<_>>();
+                let best2 = (0..8)
+                    .map(|sh| e(&p[sh..], &y[..n - sh]))
+                    .collect::<Vec<_>>();
+                eprintln!(
+                    "DIAG c{c}: model vs meas {:.3} pred vs ref {:.3} shifts {:.2?} {:.2?}",
+                    e(y, p),
+                    e(p, &r),
+                    best,
+                    best2
+                );
+            }
+        }
         if let Some(dev) = alignment_deviation(&resp, &predicted, nc, n) {
             if dev > ALIGNMENT_FRAMES {
                 let t = Trip {

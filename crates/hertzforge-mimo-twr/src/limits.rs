@@ -72,8 +72,10 @@ pub const SETTLED_IMPROVEMENT_FRACTION: f64 = 0.05;
 
 /// The probe before identification plays every drive this far under the
 /// identification's highest drive, dB. It measures the pipeline lag and
-/// gives each level rule what it needs.
-pub const PROBE_LEVEL_DB: f64 = -20.0;
+/// gives each level rule what it needs. Nothing is known of the structure's
+/// gain before it plays, so it is low: at -20 dB the first simulator plate
+/// read 9 dB over its full level.
+pub const PROBE_LEVEL_DB: f64 = -60.0;
 
 /// The probe's length in grid blocks.
 pub const PROBE_BLOCKS: usize = 16;

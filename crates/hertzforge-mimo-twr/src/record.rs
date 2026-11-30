@@ -31,6 +31,8 @@ pub struct IdentificationRecord {
     pub level_db_setting: f64,
     /// The probe's drive, volts rms, every drive.
     pub probe_drive_vrms: f64,
+    /// Each control's rms in the probe against its reference's, dB.
+    pub probe_control_level_db: Vec<f64>,
     /// Each drive's level in the identification, volts rms.
     pub drive_vrms: Vec<f64>,
     /// Each control's rms against its reference's, dB, as measured; and
