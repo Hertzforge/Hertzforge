@@ -75,9 +75,15 @@ fn mimo_twr_segment_windows_sum_to_one_and_pass_a_drive_through() {
 }
 
 #[test]
-fn mimo_twr_segment_for_cap_gives_the_design_segment() {
-    // 24 controls, 8 limits, 12 drives against the law-file cap: 65 536.
-    let plan = SegmentPlan::for_cap(1 << 20, 24 + 8 + 2 * 12, 4_194_304).unwrap();
+fn mimo_twr_segment_for_cap_gives_the_law_file_segment_at_the_weight_in_force() {
+    // 24 controls, 8 limits, 12 drives against the law-file cap, each frame
+    // weighing 2 x controls + limits + 2 x drives = 80: 32 768.
+    let plan = SegmentPlan::for_cap(1 << 20, 2 * 24 + 8 + 2 * 12, 4_194_304).unwrap();
+    assert_eq!(plan.segment_len, 32_768);
+    assert_eq!(plan.count(), 63);
+    // The function is arithmetic on its arguments: a weight of 56 halves the
+    // frame's cost and doubles the segment.
+    let plan = SegmentPlan::for_cap(1 << 20, 56, 4_194_304).unwrap();
     assert_eq!(plan.segment_len, 65_536);
     assert_eq!(plan.count(), 31);
     // A record under the cap is not split.

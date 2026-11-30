@@ -52,7 +52,8 @@ impl SegmentPlan {
 
     /// The largest power-of-two segment with `weight x segment_len <= cap`
     /// (the whole record when it fits). `weight` is what one frame costs,
-    /// for a law file `controls + limits + 2 x drives`.
+    /// for a law file `2 x controls + limits + 2 x drives`, since each call
+    /// carries its segment's reference beside the response.
     pub fn for_cap(record_len: usize, weight: usize, cap: usize) -> Result<Self, Refusal> {
         if weight == 0 {
             return Err(Refusal::Segment("a frame weight of zero".into()));
