@@ -167,9 +167,25 @@
 		if (e.key === 'c' || e.key === 'C') {
 			if (p.copySelection()) e.preventDefault();
 		} else if (e.key === 'v' || e.key === 'V') {
-			e.preventDefault();
-			void p.paste();
+			// the paste lands in a hidden field, which gets the clipboard's text with it (a column of
+			// DOFs from a spreadsheet); reading the clipboard from a key press is refused, or asked
+			// about, by the webview. Without a paste to it soon, the paste goes ahead without text
+			pasteDone = false;
+			pasteCatch?.focus();
+			setTimeout(() => {
+				if (!pasteDone) catchPaste('');
+			}, 250);
 		}
+	}
+
+	let pasteCatch = $state<HTMLTextAreaElement | null>(null);
+	let pasteDone = false;
+	function catchPaste(text: string) {
+		if (pasteDone) return;
+		pasteDone = true;
+		if (pasteCatch) pasteCatch.value = '';
+		treeBox?.focus();
+		void p.paste(text);
 	}
 
 	/**
@@ -519,6 +535,9 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys and the pointer act on the rows inside) -->
 <div class="tree" class:bracketed={painted.length > 0 || striped.length > 0} class:dragging={!!dragging} class:place-end={place === null} class:picking={!!picking} role="tree" tabindex="-1" aria-label="Project objects" data-testid="project-tree" bind:this={treeBox} onkeydown={treeKey} onpointermove={dragMove} onpointerup={dragUp} onpointercancel={() => { dragging = null; dropOn = null; dragFrom = null; }}>
+	<textarea class="paste-catch" tabindex="-1" aria-hidden="true" data-testid="paste-catch" bind:this={pasteCatch}
+		onpaste={(e) => { e.preventDefault(); catchPaste(e.clipboardData?.getData('text/plain') ?? ''); }}
+		onblur={() => { if (pasteCatch) pasteCatch.value = ''; }}></textarea>
 	{#if painted.length || striped.length}
 		<svg class="gutter" width="14" height={treeHeight} aria-hidden="true" data-testid="link-brackets">
 			{#each painted as span (span.rows.join('\u0000'))}
@@ -977,6 +996,17 @@
 
 	.mark.stale {
 		color: var(--status-warn);
+	}
+
+	/* where Cmd-V lands, so the paste brings the clipboard's text; off screen and never in the way */
+	.paste-catch {
+		position: fixed;
+		left: -10000px;
+		top: 0;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
 	}
 
 	.rename {

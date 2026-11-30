@@ -30,6 +30,8 @@ from .descriptors import TREE_PICKS, Operation, Option, Param, Workspace
 from .mesh import drawn_mesh, element_colors
 from .ops_files import SAVED_KINDS
 from .ops_project import DATA_KINDS
+from .ops_project import MORE as MORE_HISTORIES
+from .ops_project import MORE_RECORDS as MORE_PICKS
 from .parsing import each_picked, parse_id_runs, parse_optional_picks
 from .protocol import refused
 
@@ -1498,6 +1500,101 @@ def rename_dof(project: Any, params: dict[str, Any]) -> list[dict]:
                                          for changed_name in changed])]
 
 
+DOF_LABELS = Param('dofs', 'DOF labels, top to bottom (one a line, or comma separated)',
+                   'string', default='')
+PASTE_RECORDS = Param('records', 'Channels (blank: all)', 'string', default='')
+
+
+def dof_labels(text: str) -> list[str]:
+    """DOF labels pasted or typed: one a line, or separated by commas, semicolons, tabs or
+    spaces, as a column copied from a spreadsheet or the tree gives them; each refused by
+    its place when it is not a DOF."""
+    import re
+
+    from hertzforge.core.validate import dofs
+
+    labels = [part for part in re.split(r'[,;\s]+', str(text).strip()) if part]
+    if not labels:
+        raise refused('no DOF labels: copy the DOFs of the channels picked under another '
+                      'object (Cmd-C), or a column of them, then paste (Cmd-V)')
+    for place, label in enumerate(labels, start=1):
+        try:
+            dofs([label], 'DOF')
+        except ValueError:
+            raise refused(f'label {place}, {label!r}, is not a DOF such as 101Z+') from None
+    return labels
+
+
+def paste_channels(obj: Any, records: list[int] | None) -> list[tuple[str, str]]:
+    """The channels a paste relabels, as (DOF, quantity) in the order the project tree lists
+    them: a data object's rows (`tree.grid`) holding a record picked, every row when none
+    is, or a channel table's rows picked. Two channels the tree tells apart only by their
+    order (the same DOF and quantity) are refused, since a DOF names one of them."""
+    from hertzforge.core.channel_table import ChannelTable
+
+    from .tree import grid
+
+    if isinstance(obj, ChannelTable):
+        quantities = obj.row_quantities()
+        rows = range(len(quantities)) if records is None else sorted(set(records))
+        channels = [(obj.dof_strings()[i], quantities[i]) for i in rows]
+    else:
+        held = grid(obj)
+        picked = None if records is None else set(records)
+        channels = [(row['dof'], row['quantity'])
+                    for row, cells in zip(held['rows'], held['cells'], strict=True)
+                    if picked is None or picked & {i for i in cells if i >= 0}]
+    seen: set[tuple[str, str]] = set()
+    for channel in channels:
+        if channel in seen:
+            raise refused(f'two {channel[1]} channels are at {channel[0]}, which a DOF cannot '
+                          'tell apart: rename one of them alone first')
+        seen.add(channel)
+    return channels
+
+
+def rename_dofs(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.rename_dofs`: DOF labels pasted onto the channels picked under one or more
+    objects, the first label on the first channel the tree lists and so on, every object
+    and what derives from it at once (`Project.rename_dofs`). Each object must have as many
+    channels picked as there are labels."""
+    from hertzforge.core.channel_table import ChannelTable
+
+    from .ops_project import _more_picks, more_histories
+
+    labels = dof_labels(params['dofs'])
+    first = params['source']
+    more = more_histories(params)
+    count = (len(project[first].dof_strings()) if isinstance(project[first], ChannelTable)
+             else project[first].num_records)
+    picked = parse_optional_picks(params.get('records', ''), count, 'channel')
+    picks = _more_picks(project, first, picked, more, params.get('more_records', ''))
+    plans = []
+    for name in [first, *more]:
+        if name not in project:
+            raise refused(f'there is no object named {name}')
+        channels = paste_channels(project[name], picks.get(name))
+        if len(channels) != len(labels):
+            raise refused(f'{len(labels)} DOF label{"s" * (len(labels) != 1)} to paste and '
+                          f'{len(channels)} channel{"s" * (len(channels) != 1)} picked under '
+                          f'{name}: pick as many channels as there are labels')
+        plans.append((name, [(dof, new, quantity or None)
+                             for (dof, quantity), new in zip(channels, labels, strict=True)]))
+    # every object is checked before any is changed
+    try:
+        for name, changes in plans:
+            project.rename_dofs(name, changes, check=True)
+        changed = [other for name, changes in plans
+                   for other in project.rename_dofs(name, changes)]
+    except (ValueError, TypeError) as error:
+        raise refused(str(error)) from None
+    said = (f'{len(labels)} DOF label{"s" * (len(labels) != 1)} pasted onto '
+            f'{", ".join(name for name, _c in plans)}')
+    return [channels_table(project, first, said),
+            v.reading('DOF labels pasted', [v.row('Changed', name, None, 'info')
+                                            for name in dict.fromkeys(changed)])]
+
+
 # ---- a channel table's control loops ------------------------------------------------
 
 ENVIRONMENT = Param('environment', 'Environment (blank: the first)', 'string', default='')
@@ -1762,6 +1859,12 @@ OPERATIONS = (
              (RENAME_SOURCE, OLD, RENAME_QUANTITY, NEW,
               Param('source_records', 'Records (blank: all)', 'string', default='')),
              ('table', 'reading'), rename_dof),
+    _shared('project.rename_dofs', 'Paste Labels',
+             'DOF labels, copied from the channels picked under another object or from a '
+             'column of a spreadsheet, given to the channels picked, in the order the tree '
+             'lists them, on each object picked and on everything derived from it.',
+             (RENAME_SOURCE, PASTE_RECORDS, MORE_HISTORIES, MORE_PICKS, DOF_LABELS),
+             ('table', 'reading'), rename_dofs),
     _shared('project.channel_table_view', 'Channel Table View',
              'A channel table in one control loop: its channels with that loop\'s Control '
              'column, or the loop\'s response or reference transformation.',

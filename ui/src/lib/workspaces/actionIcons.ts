@@ -248,6 +248,7 @@ export const ROW_GLYPHS: Record<string, string> = {
 	'project.remove_controller_settings': 'channel_table',
 	'project.remove_shock': 'trash',
 	'project.rename_dof': 'dofs',
+	'project.rename_dofs': 'dofs',
 	'project.reorder_solids': 'down',
 	'project.replication_fit': 'replication_fit',
 	'project.replication_segments': 'segments',

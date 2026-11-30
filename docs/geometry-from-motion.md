@@ -359,6 +359,15 @@ the three do not make a right-handed set in the view. The coordinate system it i
 keeps its X and Y and has its Z reversed, which is one of the corrections and may not be the right
 one: correct the DOF with **Rename DOF** and run again.
 
+Channels relabeled among themselves, such as two axes exchanged or a set of channels wired one
+off, cannot be corrected one rename at a time, since each rename would put two channels at one
+DOF on the way. Correct them together: copy the right labels, either with Cmd-C on the channels of
+a history that has them or as a column of DOFs from a spreadsheet, then pick the channels under the
+history to correct and paste with Cmd-V. The labels go to the channels in the order the project
+tree lists them, all at once, on every history picked and on everything computed from it, and a
+paste that would put two channels of one quantity at one DOF is refused whole. **Paste Labels**,
+under Rename DOF, does the same from a form.
+
 Some mistakes leave a layout that fits as well as the right one, and are not found:
 
 - the axes of a tri-axial sensor renamed in a cycle (X to Y, Y to Z, Z to X);
