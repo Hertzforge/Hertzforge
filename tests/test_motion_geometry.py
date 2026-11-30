@@ -1282,7 +1282,13 @@ def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(l
     project.add('Layout', layout.geometry(some))
     told = project.motion_sensors(*names, known='Layout')
     assert told.agree == (12, 12) and max(told.off.values()) < 0.25
-    assert [one.node for one in told.sensors if one.placed] == list(some)
+    # the five the geometry holds are at their nodes. The table does not turn the structure,
+    # so the six it does not hold are placed at a guess, and that is said
+    assert all(one.placed for one in told.sensors) and not told.turned_only and not told.relied
+    assert [one.node for one in told.as_turned.sensors if one.placed] == list(some)
+    assert all(np.array_equal(told.sensor(node).position, layout.position[node]) for node in some)
+    assert told.notes[-1].startswith('the position of the 6 sensors the known geometry does not '
+                                     'hold is a guess and not to be relied on')
     before = list(project)
     with pytest.raises(ValueError, match='set at their nodes in the known geometry: there is '
                                          'no layout for Mirror to reflect'):
@@ -1291,9 +1297,49 @@ def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(l
         project.motion_sensors(*names, known='Table X')
     assert list(project) == before
     made = project.geometry_from_motion(*names, known='Layout')
-    assert made == 'Table X Sensors' and list(project[made].node_id) == list(some)
-    assert np.allclose(project[made].node_xyz, [layout.position[node] for node in some])
-    assert np.degrees(np.arccos(project[made].dof_direction('30Z+') @ layout.frame[30][2])) < 0.25
+    assert made == 'Table X Sensors' and list(project[made].node_id) == layout.nodes
+    held = [layout.nodes.index(node) for node in some]
+    assert np.allclose(project[made].node_xyz[held], [layout.position[node] for node in some])
+    for dof in ('30Z+', '40X+', '110Y+'):
+        node, axis = int(dof[:-2]), 'XYZ'.index(dof[-2])
+        along = project[made].dof_direction(dof)
+        assert np.degrees(np.arccos(along @ layout.frame[node][axis])) < 0.25, dof
+
+
+def test_a_geometry_of_two_nodes_turns_the_sensors_and_places_only_those(layout, on_table):
+    """Two nodes set no frame for the others to be placed in: they are turned, left without
+    a place and out of the geometry made, and the note says what is needed."""
+    project = Project()
+    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
+    project.add('Two', layout.geometry((10, 20)))
+    told = project.motion_sensors(*names, known='Two')
+    assert told.turned_only and [one.node for one in told.sensors if one.placed] == [10, 20]
+    assert 'it holds 2 of the sensors, and three that are not in a line are needed' \
+        in told.notes[-1]
+    made = project.geometry_from_motion(*names, known='Two')
+    assert list(project[made].node_id) == [10, 20]
+
+
+def test_where_the_six_motions_cannot_be_read_the_others_are_left_without_a_place(
+        layout, on_table, monkeypatch):
+    """The three translations are read in a band of their own. Where the six strongest
+    motions cannot be read in theirs, what the translations gave is kept and the reason is
+    said, in place of a refusal of all of it."""
+    project = Project()
+    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
+    project.add('Layout', layout.geometry((10, 20, 30, 40)))
+    read = mg.rigid_motion
+
+    def refuses_six(*given, turned=True, **more):
+        if not turned:
+            raise ValueError('80Z+ does not move in 1.5 to 17.5 Hz')
+        return read(*given, turned=turned, **more)
+
+    monkeypatch.setattr(mg, 'rigid_motion', refuses_six)
+    told = project.motion_sensors(*names, known='Layout')
+    assert told.turned_only and sum(one.placed for one in told.sensors) == 4
+    assert told.notes[-1] == ('the six strongest motions could not be read to place the sensors '
+                              'Layout does not hold: 80Z+ does not move in 1.5 to 17.5 Hz')
 
 
 def test_a_node_in_a_cylindrical_system_is_placed_and_not_compared(layout, on_table):

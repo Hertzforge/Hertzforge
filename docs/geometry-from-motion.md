@@ -159,11 +159,12 @@ such tests, one along each axis, hold the three translations and no rotation. A 
 d . a0(t) and nothing of r, so the data says how each sensor is turned and not where it is.
 
 With a geometry that holds the nodes, Infer Geometry reads the data this way when six motions do
-not stand clear and three do. The preview says the sensors are turned and not placed. Its table
-gives the direction each channel reads along in place of a position, and the 3-D view draws each
-sensor's arrows at its node. With no such geometry the sensors are placed on the six strongest
-motions as above, their directions the same ones. One such test is one motion, and two tests are
-two; both are placed as a guess.
+not stand clear and three do. Where the geometry holds every sensor, the preview says the sensors
+are turned and not placed. Its table gives the direction each channel reads along in place of a
+position, and the 3-D view draws each sensor's arrows at its node. Where it holds only some of
+them, the others are placed as well (see The sensors the geometry does not hold). With no such
+geometry the sensors are placed on the six strongest motions as above, their directions the same
+ones. One such test is one motion, and two tests are two; both are placed as a guess.
 
 The band is the lowest run of bands in which the third strongest motion is at least five times the
 fourth. Tests with one drive each hold three motions at every frequency, the bending
@@ -206,12 +207,45 @@ When fewer than half of the channels agree under any one turn, the reading says 
 is not to be relied on. A geometry whose nodes are all measured in the global system, with sensors
 that are in fact turned every way, reads like this.
 
-**Apply** then makes a geometry of the sensors the known geometry holds, each at its node's
-position with a coordinate system whose axes are the ones the data gives. A sensor with one axis
-keeps the geometry's other two axes, turned the least that brings the measured axis into line.
-The span and the other mirror image have nothing to act on here, since the geometry gives the
-layout, and are refused. Without a geometry that holds the nodes, Apply makes the geometry of the
-sensors as the data placed them.
+**Apply** then makes a geometry of the sensors, those the known geometry holds each at its node's
+position, and every one with a coordinate system whose axes are the ones the data gives. A sensor
+with one axis that the geometry holds keeps the geometry's other two axes, turned the least that
+brings the measured axis into line. The span and the other mirror image have nothing to act on
+here, since the geometry gives the layout, and are refused. Without a geometry that holds the
+nodes, Apply makes the geometry of the sensors as the data placed them.
+
+### The sensors the geometry does not hold
+
+A geometry that holds some of the sensors, such as the few whose places were measured, leaves the
+others to be found. Three translations do not place them. What does is the rotation the tests have
+under their translations, which is in the motions below the three strongest. So the six strongest
+motions are read as they are with no geometry, in the lowest bands the data moves in, and the
+sensors are fitted to them with the known ones kept at their nodes. The known nodes give the frame
+and the size, and the fit looks only for where the other sensors are. A known sensor keeps the
+axes the three translations gave it.
+
+This takes three known nodes that are not in a line. With fewer, the others are turned and left
+without a place, the reading says what is needed, and Apply makes a geometry of the known nodes
+alone.
+
+The reading says what the positions found rest on, as it does without a geometry. Where the layout
+gives at least 98 % of the three weaker motions back as rigid motion, they are the body turning,
+and the positions rest on them. In the synthetic case above, three table tests with rocking of
+their own at 0.3 % of the translation, with four of the tri-axial sensors known, the other sensors
+of two and three axes were placed within 30 mm in the known geometry's frame, and every axis was
+within 0.2 degrees.
+
+Where the weaker motions are less than that, the positions of the other sensors are a guess. The
+reading and the table say so, each such sensor is put where it fits best no further along any
+axis than twice the spread of the known nodes from their middle, and its axes are the ones the
+three translations gave, which do not depend on where it is. A table that only translates, or that rocks only in step with its
+drive, is such a case: the positions are not in that data, and a geometry made from it has the
+right coordinate systems at places that are still to be measured.
+
+The table has a row for every sensor, with its position, how far its channels read from the
+geometry's directions where it holds the node, and whether it is at its node, placed from the
+data, or a guess. The reading has the band the directions were read in beside the band the
+positions were.
 
 ### A table that rocks
 
@@ -252,7 +286,7 @@ sensors with two or three axes.
 | Four not in a plane | The mirror image as well |
 
 A one-axis sensor whose node is in that geometry is slid along its axis to the point nearest the
-node. When no node is known, type the span between the two sensors the reading names to give the
+node, or put at the node where the sensors were turned by three translations. When no node is known, type the span between the two sensors the reading names to give the
 size. Select the geometry with the time histories in the tree, or choose it in the form.
 
 ## Sliding a sensor of one axis
