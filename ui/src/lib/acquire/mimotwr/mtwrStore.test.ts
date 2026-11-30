@@ -13,7 +13,7 @@ import { mockSocketFactory } from '$lib/protocol/mock/socket';
 import type { ChannelRow } from '$lib/protocol/types';
 import { AcquireState } from '../store.svelte';
 import { MimoTwrStore, widenedGateMin } from './mtwrStore.svelte';
-import { endWords } from './mtwrWords';
+import { endWords, gateWords } from './mtwrWords';
 import { fromMtwrConfig, mtwrSectionOf, setInputRole } from './mtwrSetup';
 
 const until = async (cond: () => boolean, ms = 10000) => {
@@ -170,6 +170,12 @@ describe('the MIMO TWR store', () => {
 		await apply(mt);
 		await mt.start();
 		await until(() => mt.status?.state === 'review');
+		// The prediction says which holds the switch skipped, by its name, and marks those controls over their gate.
+		const controls = mt.status?.prediction?.controls ?? [];
+		expect(controls.every((c) => c.choice === 'judge_reachable' && !c.held)).toBe(true);
+		const skipped = controls.filter((c) => c.note?.includes('prediction.judge_reachable'));
+		expect(skipped.length).toBeGreaterThan(0);
+		for (const c of skipped) expect(gateWords(c).words).toBe('Over its gate: judged on the reachable reference');
 	});
 
 	it("aborts on a control leaving its envelope, and says so naming the control", async () => {

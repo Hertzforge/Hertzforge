@@ -545,13 +545,18 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 				const ceiling = x.ceiling_vpk ?? 5;
 				return { channel: x.channel, peak_v: round(ceiling * (0.48 + 0.04 * k), 2), rms_v: round(ceiling * (0.12 + 0.01 * k), 2), ceiling_v: ceiling, over_ceiling: false };
 			});
-		// The setup's own choice: judge a short setup against what it can reach, said on the record.
-		if (r.config.prediction.judge_reachable && r.controls.length > r.drives.length)
-			for (const c of controls)
+		// The setup's own choice, on any shape as the engine takes it: every control is judged against
+		// what it can reach, and each it would have held says so, said on the record.
+		if (r.config.prediction.judge_reachable)
+			for (const c of controls) {
+				c.choice = 'judge_reachable';
 				if (c.held) {
 					c.held = false;
 					r.reachableOnly.add(c.channel);
+					const out = round(Math.hypot(c.unreachable_pct, c.untrusted_pct), 1);
+					c.note = `${out} % of its reference is out of reach, over its ${c.gate_pct} % gate: judged against its reachable reference by the setup (prediction.judge_reachable), with no hold`;
 				}
+			}
 		const held = controls.some((c) => c.held);
 		const condition = r.identification?.condition_max ?? 10;
 		r.prediction = { held, grid_df_hz: r.derived.grid_df_hz, trusted_pct: 99, condition_max: condition, controls: controls.sort((a, b) => Number(b.held) - Number(a.held)), drives };

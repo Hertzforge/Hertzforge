@@ -1458,10 +1458,19 @@ impl MimoTwrEngine {
                          or widen its gate over {out:.1} %"
                     )
                 });
-                let note = match (seen, hold) {
-                    (Some(a), Some(b)) => Some(format!("{a}. {b}")),
-                    (a, b) => a.or(b),
-                };
+                // The setup's switch skips the hold: the prediction says so
+                // for each control it would have held.
+                let skipped = (out > gate && ps.judge_reachable).then(|| {
+                    format!(
+                        "{out:.1} % of its reference is out of reach, over its {gate} % gate: \
+                         judged against its reachable reference by the setup \
+                         (prediction.judge_reachable), with no hold"
+                    )
+                });
+                let note = [seen, hold, skipped]
+                    .into_iter()
+                    .flatten()
+                    .reduce(|a, b| format!("{a}. {b}"));
                 let h = over || kinematics_over;
                 held |= h;
                 ControlPrediction {

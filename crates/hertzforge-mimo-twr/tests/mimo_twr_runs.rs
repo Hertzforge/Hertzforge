@@ -374,6 +374,47 @@ fn rms_about_mean(x: &[f64]) -> f64 {
 /// and 6 to 7 %, so a widening that took in the untrusted share would be
 /// several times too wide. The envelope the engine gives a display is the
 /// one its watch is given.
+/// The setup's switch `prediction.judge_reachable` skips the hold: the
+/// prediction says so on each control it would have held, by the switch's
+/// name, and records the choice on every control; a control within its
+/// gate carries no such words.
+#[test]
+fn mimo_twr_the_judge_reachable_switch_says_in_the_prediction_which_holds_it_skipped() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = cfg_of(
+        s,
+        "matrix",
+        RungRule::WhenSettled,
+        LevelRule::UnderReference,
+    );
+    cfg.tolerances.gate_pct = 5.0;
+    let mut held = armed(s, cfg.clone(), r.clone(), builtin("matrix"));
+    let would: Vec<String> = held
+        .identify()
+        .unwrap()
+        .controls
+        .iter()
+        .filter(|c| c.held)
+        .map(|c| c.channel.clone())
+        .collect();
+    assert!(!would.is_empty(), "nothing would be held");
+    cfg.prediction.judge_reachable = true;
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    assert!(!p.held, "the switch holds nothing");
+    for c in &p.controls {
+        assert!(!c.held, "{}", c.channel);
+        assert_eq!(c.choice, Some(HoldChoice::JudgeReachable), "{}", c.channel);
+        let note = c.note.clone().unwrap_or_default();
+        let said = note.contains("prediction.judge_reachable") && note.contains("with no hold");
+        assert_eq!(said, would.contains(&c.channel), "{}: {note}", c.channel);
+        if said {
+            assert!(note.contains("over its 5 % gate"), "{}: {note}", c.channel);
+        }
+    }
+}
+
 #[test]
 fn mimo_twr_a_widened_control_s_envelope_grows_by_its_unreachable_part_alone() {
     let s = TwrStructure::Linear4x4;

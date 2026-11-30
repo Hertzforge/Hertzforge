@@ -54,7 +54,7 @@
 					<td class="num">{cells.unreachable}</td>
 					<td class="num" data-testid="mtwr-pred-total-{c.channel}">{cells.total}</td>
 					<td class="num">{f(c.gate_pct)} %</td>
-					<td data-testid="mtwr-pred-answer-{c.channel}">{@render mark(gateWords(c).over, gateWords(c).words)}</td>
+					<td data-testid="mtwr-pred-answer-{c.channel}" title={c.note ?? undefined}>{@render mark(gateWords(c).over, gateWords(c).words)}</td>
 					{#if motion}
 						<td class="num">{f(c.peak_velocity)}{velocity !== null ? ` of ${f(velocity)} in/s` : ''}{#if over(c.peak_velocity, velocity)} {@render mark(true, 'Over')}{/if}</td>
 						<td class="num">{f(c.displacement_pkpk, 4)}{displacement !== null ? ` of ${f(displacement)} in` : ''}{#if over(c.displacement_pkpk, displacement)} {@render mark(true, 'Over')}{/if}</td>

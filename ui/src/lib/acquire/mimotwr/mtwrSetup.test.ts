@@ -329,7 +329,8 @@ describe('the end and the verbs', () => {
 	it("says each control's place against its gate, and the hold's answer once given", () => {
 		const c = { channel: '4', unreachable_pct: 84, untrusted_pct: 0, unreachable_total_pct: 84, gate_pct: 10, held: true, peak_velocity: null, displacement_pkpk: null, note: null };
 		expect(gateWords(c)).toEqual({ over: true, words: 'Over: held' });
-		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
+		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Over its gate: judged on the reachable reference' });
+		expect(gateWords({ ...c, held: false, unreachable_pct: 2, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
 		expect(gateWords({ ...c, held: false, gate_pct: 94, choice: 'widen_tolerance' })).toEqual({ over: false, words: 'Gate widened to 94 %' });
 		expect(gateWords({ ...c, held: false, unreachable_pct: 2 })).toEqual({ over: false, words: 'Within' });
 	});

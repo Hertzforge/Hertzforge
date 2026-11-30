@@ -126,9 +126,11 @@ is expected to take.
 ### Prediction
 
 Whether a control the drives cannot fully reach is judged against the reachable reference (the
-same choice as at the hold, made beforehand), and the most velocity and pk-pk displacement the
+same choice as at the hold, made beforehand, for every control and on any shape), and the most velocity and pk-pk displacement the
 references may ask for at full level, each optional. The section shows the last prediction once
-there is one.
+there is one. With the switch on, a control the run would have held reads **Over its gate: judged
+on the reachable reference**, and its note (on the record, and over the answer in the table) says
+the setup's switch skipped the hold.
 
 ### Tolerances and Limits
 
