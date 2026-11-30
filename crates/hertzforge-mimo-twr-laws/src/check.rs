@@ -594,7 +594,32 @@ impl MimoTwrCheckCase {
             full_level_plays: self.full_level_plays(),
             requirement: self.requirement(),
             scored: self.scored(),
-            seed: 0x7e17_0000 + self as u64,
+            seed: 0x7e17_0000 + self.seed_index(),
+        }
+    }
+
+    /// The case's own seed offset: each case's place in version 2's order,
+    /// kept when cases were added (band_dynamic_range keeps near_singular's),
+    /// and the new case after them, so a row that did not change runs on the
+    /// draws it ran on before.
+    fn seed_index(self) -> u64 {
+        match self {
+            MimoTwrCheckCase::Linear4x4 => 0,
+            MimoTwrCheckCase::ShortTransient => 1,
+            MimoTwrCheckCase::Tall6x3 => 2,
+            MimoTwrCheckCase::Wide3x6 => 3,
+            MimoTwrCheckCase::TransportDelayOneFrame => 4,
+            MimoTwrCheckCase::TransportDelayOneFrameFullBand => 5,
+            MimoTwrCheckCase::TransportDelayBeyondAlignment => 6,
+            MimoTwrCheckCase::IdentificationError => 7,
+            MimoTwrCheckCase::MeasurementNoise => 8,
+            MimoTwrCheckCase::BandDynamicRange => 9,
+            MimoTwrCheckCase::LightMode => 10,
+            MimoTwrCheckCase::LimitChannel => 11,
+            MimoTwrCheckCase::OutputLag => 12,
+            MimoTwrCheckCase::SofteningMild => 13,
+            MimoTwrCheckCase::SofteningModerate => 14,
+            MimoTwrCheckCase::NearSingularLines => 15,
         }
     }
 }
@@ -1261,6 +1286,19 @@ mod tests {
         );
         assert_eq!(ns.requirement, CaseRequirement::None);
         assert_eq!(ns.full_level_plays, FULL_LEVEL_PLAYS_PERTURBED);
+        // Each case has its own seed, and the cases version 2 had keep theirs.
+        let mut seeds: Vec<u64> = MimoTwrCheckCase::ALL
+            .iter()
+            .map(|c| c.spec().seed)
+            .collect();
+        seeds.sort();
+        seeds.dedup();
+        assert_eq!(seeds.len(), MimoTwrCheckCase::ALL.len());
+        assert_eq!(MimoTwrCheckCase::OutputLag.spec().seed, 0x7e17_0000 + 12);
+        assert_eq!(
+            MimoTwrCheckCase::BandDynamicRange.spec().seed,
+            0x7e17_0000 + 9
+        );
         // Every structure the design names is used, and only those.
         let mut used: Vec<&str> = MimoTwrCheckCase::ALL
             .iter()
