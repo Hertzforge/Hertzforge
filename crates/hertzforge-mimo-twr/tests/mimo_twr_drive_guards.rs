@@ -188,44 +188,47 @@ fn mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it
 
 #[test]
 fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
-    // The setup's own count: an error that creeps up on every play, too
-    // slowly for the plateau rule's growth or factor, is stopped after
-    // `divergence_plays` rises in a row.
+    // The setup's own count, `divergence_plays`, counts a rise only when it
+    // is over the plateau fraction, 5 % play over play, as the plateau
+    // rule's rises do: noise on a flat error, or a creep under it, is not
+    // growth. With the count at 1, one rise over it ends the run there.
     let s = TwrStructure::Linear4x4;
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
-    cfg.tolerances.envelope_alarm_frac = 50.0;
-    cfg.tolerances.envelope_abort_frac = 100.0;
-    // No pass, and a rung left on a pass only: every play at the first rung.
     cfg.tolerances.gate_pct = 1.0;
     cfg.prediction.judge_reachable = true;
+    cfg.ladder.rungs_db = vec![-12.0, 0.0];
     cfg.ladder.rung_rule = RungRule::OnPass;
-    let k = cfg.limits.divergence_plays as usize;
+    cfg.ladder.max_plays_per_rung = 3;
+    cfg.limits.divergence_plays = 1;
     let st = Station::new(station(s));
-    // Every iterate 1 % over the drive in force.
+    let mut e = engine(s, cfg.clone(), Arc::new(OneBad { bad: 1.08 }));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
+    assert_eq!(end.outcome, Outcome::SafeStop, "{}", end.detail);
+    let t = end.trip.clone().unwrap();
+    assert_eq!(t.kind, TripKind::Divergence);
+    let g = worst(&e);
+    assert_eq!(g.len(), 2, "{g:?}");
+    assert!(g[1] > 1.05 * g[0], "{g:?}");
+    assert_eq!((t.value, t.bound), (g[1], g[0]));
+    // Nothing was in danger: the station was parked, not stopped hard.
+    assert_eq!(st.log.lock().unwrap().emergency_stops, 0);
+    // A creep of 1 % a play on the drive in force, and the default count:
+    // every play at the rung is played and the run ends not converged.
+    cfg.limits.divergence_plays = 3;
+    cfg.ladder.max_plays_per_rung = 8;
+    cfg.ladder.rungs_db = vec![-12.0, -9.0, -6.0, -3.0, 0.0];
+    let st = Station::new(station(s));
     let mut e = engine(s, cfg, scaled(1.0, 1.01));
     arm(&mut e, s, &st);
     e.identify().unwrap();
     let end = e.run_to_end().unwrap();
-    eprintln!("{}", plays_line(&e));
-    assert_eq!(end.outcome, Outcome::SafeStop);
-    assert_eq!(end.trip.as_ref().unwrap().kind, TripKind::Divergence);
-    // The plays at the rung the run stopped on: the last k + 1 each worse
-    // than the one before.
-    let last = e.reports().last().unwrap().rung_db;
-    let errs: Vec<f64> = e
-        .reports()
-        .iter()
-        .filter(|p| p.rung_db == last)
-        .map(|p| p.verdict.global_rms_error_pct)
-        .collect();
-    assert!(errs.len() > k, "{errs:?}");
-    let tail = &errs[errs.len() - k - 1..];
-    assert!(tail.windows(2).all(|w| w[1] > w[0]), "{errs:?}");
-    // The run was not stopped on the plays before those rises.
-    assert!(errs[errs.len() - k - 2] >= tail[0], "{errs:?}");
-    // Nothing was in danger: the station was parked, not stopped hard.
-    assert_eq!(st.log.lock().unwrap().emergency_stops, 0);
+    eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
+    assert_eq!(end.outcome, Outcome::NotConverged, "{}", end.detail);
+    assert_eq!(e.reports().len(), 8);
 }
 
 #[test]

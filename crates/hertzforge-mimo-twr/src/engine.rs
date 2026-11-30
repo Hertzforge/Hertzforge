@@ -277,8 +277,10 @@ pub struct DriveLimits {
     /// The first drive's predicted response peak, at most this times the
     /// first rung's reference peak.
     pub first_drive_ratio: f64,
-    /// Plays in a row at one rung, each worse than the last, that end the
-    /// run.
+    /// Plays in a row at one rung, each with the worst control's error more
+    /// than [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] over the play
+    /// before, that end the run (a smaller rise is noise on a flat error,
+    /// not growth).
     pub divergence_plays: u32,
     /// Unusable law calls in a row that end the run `law_fault`.
     pub law_misses: u32,

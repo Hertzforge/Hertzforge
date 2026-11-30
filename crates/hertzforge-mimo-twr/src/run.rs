@@ -157,7 +157,6 @@ pub struct MimoTwrEngine {
     misses: MissCounter,
     rung: usize,
     plays_at_rung: u32,
-    errors_at_rung: Vec<f64>,
     /// The worst control's error on each play at the rung.
     rung_worst: Vec<f64>,
     /// The rung's best play so far: its worst control's error, its index
@@ -438,7 +437,6 @@ impl MimoTwrEngine {
             misses,
             rung: 0,
             plays_at_rung: 0,
-            errors_at_rung: Vec::new(),
             rung_worst: Vec::new(),
             rung_best: None,
             prev_rung_best: None,
@@ -1860,14 +1858,17 @@ impl MimoTwrEngine {
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
             }
-            self.errors_at_rung.push(verdict.global_rms_error_pct);
+            // The setup's count, on the worst control's error: a rise counts
+            // only when it is over the plateau fraction, so noise on a flat
+            // error is not growth.
             let k = self.config.limits.divergence_plays as usize;
-            let e = &self.errors_at_rung;
-            if k > 0 && e.len() > k && e[e.len() - k - 1..].windows(2).all(|w| w[1] > w[0]) {
+            let e = &self.rung_worst;
+            let f = 1.0 + SETTLED_IMPROVEMENT_FRACTION;
+            if k > 0 && e.len() > k && e[e.len() - k - 1..].windows(2).all(|w| w[1] > w[0] * f) {
                 let t = Trip {
                     kind: TripKind::Divergence,
                     channel: None,
-                    value: verdict.global_rms_error_pct,
+                    value: w,
                     bound: e[e.len() - k - 1],
                     at_frame: None,
                 };
@@ -2072,7 +2073,6 @@ impl MimoTwrEngine {
     fn next_rung(&mut self) {
         self.rung += 1;
         self.plays_at_rung = 0;
-        self.errors_at_rung.clear();
         // The new rung's first play is held to the best of this one.
         self.prev_rung_best = self.rung_best.take().map(|b| b.0);
         self.rung_worst.clear();
