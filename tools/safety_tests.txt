@@ -324,6 +324,7 @@ hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_widene
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control  envelope  a widened MIMO TWR control is watched about its full reference with its unreachable part allowed
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, or an alarm over the abort, is refused
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_count_of_points_out_over_its_most_is_refused_by_name  envelope  a MIMO TWR envelope count of points allowed out over 64 is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits

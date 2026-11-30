@@ -1294,6 +1294,35 @@ fn mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refus
     }
 }
 
+/// The envelope's count of points allowed out is the second way to set it
+/// aside once the abort band is capped, so a count over
+/// [`MAX_ENVELOPE_POINTS_OUT`] is refused by name. The default is 1; 64 is
+/// the most accepted.
+#[test]
+fn mimo_twr_an_envelope_count_of_points_out_over_its_most_is_refused_by_name() {
+    use crate::limits::MAX_ENVELOPE_POINTS_OUT;
+    assert_eq!(MAX_ENVELOPE_POINTS_OUT, 64);
+    let built = |points: u32| {
+        let (mut c, reference) = config_2x2();
+        c.tolerances.envelope_points_out = points;
+        MimoTwrEngine::new(
+            c,
+            std::sync::Arc::new(reference),
+            std::sync::Arc::new(Silent),
+            no_whole_call,
+        )
+        .map(|_| ())
+    };
+    for ok in [1, 16, MAX_ENVELOPE_POINTS_OUT] {
+        assert!(built(ok).is_ok(), "{ok}");
+    }
+    for bad in [MAX_ENVELOPE_POINTS_OUT + 1, 1000, u32::MAX] {
+        let e = built(bad).unwrap_err();
+        assert_eq!(e.reason(), "config_invalid", "{bad}");
+        assert!(e.to_string().contains("points allowed out"), "{bad}: {e}");
+    }
+}
+
 /// A rung below full level is left only when every control's error on its
 /// best play is at most [`RUNG_LEAVE_MAX_TOLERANCES`] times its own gate
 /// (50 % at the default 10 %), a value that is not a number counting as

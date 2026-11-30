@@ -334,6 +334,14 @@ impl MimoTwrEngine {
                 t.envelope_alarm_frac, t.envelope_abort_frac
             )));
         }
+        // With the abort band capped, a large count of points allowed out
+        // would be a second way to set the envelope aside.
+        if t.envelope_points_out > MAX_ENVELOPE_POINTS_OUT {
+            return Err(cfg_err(format!(
+                "the envelope's {} points allowed out are more than {MAX_ENVELOPE_POINTS_OUT}",
+                t.envelope_points_out
+            )));
+        }
         let limit_bounds: Vec<LimitBound> = ls
             .iter()
             .map(|l| {
