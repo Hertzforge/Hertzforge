@@ -930,7 +930,10 @@ fn mimo_twr_the_owners_defaults_are_the_first_rung_level_and_leaving_a_settled_r
     assert_eq!(crate::limits::DEFAULT_RUNG_RULE, RungRule::WhenSettled);
     // A setup that names neither rule takes them; both others stay named.
     let mut v = serde_json::to_value(config()).unwrap();
-    v["identification"].as_object_mut().unwrap().remove("level_rule");
+    v["identification"]
+        .as_object_mut()
+        .unwrap()
+        .remove("level_rule");
     v["ladder"].as_object_mut().unwrap().remove("rung_rule");
     let c: MimoTwrConfig = serde_json::from_value(v).unwrap();
     assert_eq!(c.identification.level_rule, LevelRule::FirstRungDrive);

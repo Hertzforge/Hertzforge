@@ -895,9 +895,24 @@ impl MimoTwrEngine {
                 )
                 .map_err(cfg_err)?;
                 let p = self.law_math_prediction(&pm.model, nc, nd)?;
-                (0..nd)
+                let v: Vec<f64> = (0..nd)
                     .map(|d| (p.drive_rms[d] * db(first_rung)).min(crest_cap(d)))
-                    .collect()
+                    .collect();
+                // The first drive's rms played as flat random is not its
+                // spectrum: through the resonances it can read well over
+                // the first rung. The probe is linear in level, so no
+                // control is let past the first rung's level by it.
+                let k = v.iter().fold(0.0f64, |m, x| m.max(x / probe_v));
+                let worst = probe_control_level_db
+                    .iter()
+                    .fold(f64::NEG_INFINITY, |m, l| m.max(*l))
+                    + 20.0 * k.log10();
+                let back = if worst > first_rung {
+                    db(first_rung - worst)
+                } else {
+                    1.0
+                };
+                v.iter().map(|x| x * back).collect()
             }
         };
         // The identification.
@@ -1001,7 +1016,7 @@ impl MimoTwrEngine {
         hertzforge_mimo_twr_law_math::predict::predict(
             &m,
             &ctx,
-            MatrixParams::default(),
+            prediction_params(),
             &self.ref_full,
         )
         .map_err(|r| cfg_err(format!("the prediction was refused: {r}")))
@@ -2020,6 +2035,19 @@ impl Trip {
 }
 
 const OPERATOR: &str = "operator";
+
+/// The prediction's law: `matrix` at its declared defaults (Tikhonov 0.01
+/// at gain 0.25, the owner's), whatever law the run uses, so the predicted
+/// first drive and the first-rung level are the default law's.
+fn prediction_params() -> MatrixParams {
+    MatrixParams {
+        gain: 0.25,
+        regularization: hertzforge_mimo_twr_law_math::inverse::Regularization::Tikhonov {
+            floor: 0.01,
+        },
+        ..MatrixParams::default()
+    }
+}
 
 fn peak_about_mean(x: &[f64]) -> f64 {
     let m = x.iter().sum::<f64>() / x.len().max(1) as f64;

@@ -81,7 +81,8 @@ fn mimo_twr_the_time_identification_takes_is_known_before_it_starts_and_the_lag_
         (plan.probe_frames, plan.frames)
     );
     assert_eq!(id.seconds, plan.seconds);
-    assert_eq!(id.level_rule, LevelRule::UnderReference);
+    // The owner's default.
+    assert_eq!(id.level_rule, LevelRule::FirstRungDrive);
     // The structure's step is two samples late and the first output has no
     // delay of its own: the lag the probe finds.
     assert_eq!(rec.lag_source, LagSource::Measured);
