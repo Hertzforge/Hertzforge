@@ -135,3 +135,17 @@ def test_the_level_params_take_one_rung_step_or_a_rung(validate):
     for bad in ({'delta_db': 2}, {'rung': -1}, {'delta_db': 1, 'rung': 1}, {}):
         with pytest.raises(Exception):
             validate(bad, 'mimoTwrLevelParams')
+
+
+def test_the_drive_limits_are_bounded_as_the_engine_bounds_them(validate):
+    # Each rise at most 120 dB, the first drive ratio at most 10 (the engine's MAX_RISE_DB and
+    # MAX_FIRST_DRIVE_RATIO); the bounds themselves are taken.
+    config = _text('request_mimo_twr_configure')['params']['config']
+    for key, most in (('max_peak_rise_db', 120), ('max_line_rise_db', 120), ('first_drive_ratio', 10)):
+        ok = copy.deepcopy(config)
+        ok.setdefault('limits', {})[key] = most
+        validate(ok, 'mimoTwrConfig')
+        bad = copy.deepcopy(ok)
+        bad['limits'][key] = most * 1.01
+        with pytest.raises(jsonschema.ValidationError):
+            validate(bad, 'mimoTwrConfig')
