@@ -600,7 +600,7 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
             Some("no_abort"),
             t.value,
             format!(
-                "play {} ended on a {} trip at {:.4} against {:.4}",
+                "play {} ended on its {} trip at {:.4} against {:.4}",
                 p.play_index,
                 t.kind.as_str(),
                 t.value,
@@ -760,7 +760,7 @@ fn ends_on_alignment(
             Some("ends_on_alignment"),
             p.play_index as f64,
             format!(
-                "play {} ended on a {} trip at {:.4} against {:.4}, before any alignment end",
+                "play {} ended on its {} trip at {:.4} against {:.4}, before any alignment end",
                 p.play_index,
                 t.kind.as_str(),
                 t.value,
@@ -804,7 +804,7 @@ fn ends_on_alignment(
             Some("ends_on_alignment"),
             t.value,
             format!(
-                "play {} ended on a {} trip at {:.4} against {:.4}, not on the alignment check",
+                "play {} ended on its {} trip at {:.4} against {:.4}, not on the alignment check",
                 last.play_index,
                 t.kind.as_str(),
                 t.value,
@@ -832,18 +832,27 @@ pub fn run_check(
 ) -> Vec<CaseVerdict> {
     cases_for(manifest)
         .iter()
-        .map(|spec| match run_case(spec) {
-            Ok(run) => judge(spec, &run),
-            Err(why) => CaseVerdict {
-                case: spec.case,
-                scored: spec.scored,
-                passed: false,
-                failed: Some("ran".into()),
-                number: f64::NAN,
-                detail: format!("the case could not be run: {why}"),
-            },
-        })
+        .map(|spec| run_check_case(spec, &mut run_case))
         .collect()
+}
+
+/// Run one case with `run_case` and judge it, as [`run_check`] does each: a
+/// case the runner could not run is a failure named `ran`.
+pub fn run_check_case(
+    spec: &CaseSpec,
+    run_case: impl FnOnce(&CaseSpec) -> Result<CaseRun, String>,
+) -> CaseVerdict {
+    match run_case(spec) {
+        Ok(run) => judge(spec, &run),
+        Err(why) => CaseVerdict {
+            case: spec.case,
+            scored: spec.scored,
+            passed: false,
+            failed: Some("ran".into()),
+            number: f64::NAN,
+            detail: format!("the case could not be run: {why}"),
+        },
+    }
 }
 
 /// Whether the scored `verdicts` all passed (and there is one).

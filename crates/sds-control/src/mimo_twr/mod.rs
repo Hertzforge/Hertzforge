@@ -5,6 +5,7 @@
 
 pub mod config;
 
+pub mod law_check;
 pub mod laws;
 pub mod record;
 pub mod reference;
