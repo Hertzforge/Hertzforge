@@ -154,6 +154,15 @@ pub struct MimoTwrEngine {
     rung: usize,
     plays_at_rung: u32,
     errors_at_rung: Vec<f64>,
+    /// The worst control's error on each play at the rung.
+    rung_worst: Vec<f64>,
+    /// The rung's best play so far: its worst control's error, its index
+    /// and its drive at full level.
+    rung_best: Option<(f64, u64, Vec<f64>)>,
+    /// The best worst-control error at the rung before.
+    prev_rung_best: Option<f64>,
+    /// The ladder's step after the last play, decided when it was judged.
+    pending_step: Option<RungStep>,
     repeats_done: u32,
     repeat_s: f64,
     reports: Vec<PlayReport>,
@@ -394,6 +403,10 @@ impl MimoTwrEngine {
             rung: 0,
             plays_at_rung: 0,
             errors_at_rung: Vec::new(),
+            rung_worst: Vec::new(),
+            rung_best: None,
+            prev_rung_best: None,
+            pending_step: None,
             repeats_done: 0,
             repeat_s: 0.0,
             reports: Vec::new(),
@@ -1652,6 +1665,10 @@ impl MimoTwrEngine {
         self.response = resp.iter().map(|v| v / s).collect();
         self.limit_response = lim.iter().map(|v| v / s).collect();
         self.verdict = Some(verdict.clone());
+        let guarded = law_call
+            .as_ref()
+            .map(|c| !c.used || !c.limited_by.is_empty())
+            .unwrap_or(false);
         let mut report = PlayReport {
             play_index,
             kind,
@@ -1667,8 +1684,38 @@ impl MimoTwrEngine {
             law_call,
             lag_frames: self.lag,
         };
-        // After the play: the divergence stop.
+        // After the play: the divergence stops.
         if !repeat {
+            let w = verdict
+                .controls
+                .iter()
+                .fold(0.0f64, |m, c| m.max(c.rms_error_pct));
+            self.rung_worst.push(w);
+            if self.rung_best.as_ref().is_none_or(|b| w < b.0) {
+                self.rung_best = Some((w, play_index, drive_full.clone()));
+            }
+            let step = rung_step(
+                self.config.ladder.rung_rule,
+                &self.rung_worst,
+                self.prev_rung_best,
+                verdict.passed,
+                guarded,
+                self.plays_at_rung >= self.config.ladder.max_plays_per_rung,
+            );
+            self.pending_step = Some(step);
+            if let RungStep::Diverged { error, bound } = step {
+                let t = Trip {
+                    kind: TripKind::Divergence,
+                    channel: None,
+                    value: error,
+                    bound,
+                    at_frame: None,
+                };
+                report.trip = Some(t.clone());
+                self.reports.push(report);
+                let _ = self.trip_end(t);
+                return Ok(self.reports.last().expect("pushed"));
+            }
             self.errors_at_rung.push(verdict.global_rms_error_pct);
             let k = self.config.limits.divergence_plays as usize;
             let e = &self.errors_at_rung;
@@ -1738,62 +1785,58 @@ impl MimoTwrEngine {
         } else {
             let full = rung_db == 0.0;
             let p = self.plays_at_rung;
-            let last_guarded = self
-                .reports
-                .last()
-                .and_then(|r| r.law_call.as_ref())
-                .map(|c| !c.used || !c.limited_by.is_empty())
-                .unwrap_or(false);
-            let settled = {
-                let e: Vec<f64> = self
-                    .reports
-                    .iter()
-                    .rev()
-                    .take(p as usize)
-                    .map(|r| {
-                        r.verdict
-                            .controls
-                            .iter()
-                            .fold(0.0f64, |m, c| m.max(c.rms_error_pct))
-                    })
-                    .collect();
-                e.len() >= 2 && (e[1] - e[0]) < SETTLED_IMPROVEMENT_FRACTION * e[1]
-            };
-            let advance = if verdict.passed {
-                true
-            } else if full {
-                false
-            } else {
-                lad.rung_rule == RungRule::WhenSettled
-                    && !last_guarded
-                    && (settled || p >= lad.max_plays_per_rung)
-            };
-            if advance {
-                if verdict.passed || !full {
-                    self.rung_drives.push(RungDrive {
-                        rung_db,
-                        play_index,
-                        drive: drive_full.to_vec(),
-                    });
+            let step = self.pending_step.take().unwrap_or(RungStep::Stay);
+            if full && verdict.passed {
+                self.rung_drives.push(RungDrive {
+                    rung_db,
+                    play_index,
+                    drive: drive_full.to_vec(),
+                });
+                if lad.repeats == Repeats::Once {
+                    self.finish(
+                        Outcome::Completed,
+                        "completed",
+                        "full level passed".into(),
+                        None,
+                    );
+                    return;
                 }
-                if lad.mode == LadderMode::Manual && !full {
+                self.phase = Phase::Playing;
+                correct = lad.correct_between_repeats;
+            } else if !full && step == RungStep::Leave {
+                // Up from the rung's best play, its drive checked against
+                // the ceilings at full level and at the next rung first.
+                let (_, best_play, best) = self.rung_best.clone().expect("a play was judged");
+                let next_db = lad.rungs_db[self.rung + 1];
+                if let Err(why) = step_up_check(&best, n, &self.ceilings, next_db) {
+                    let t = Trip {
+                        kind: TripKind::DriveVpk,
+                        channel: None,
+                        value: f64::NAN,
+                        bound: f64::NAN,
+                        at_frame: None,
+                    };
+                    self.trips.push(t.clone());
+                    self.finish(Outcome::SafeStop, "drive_vpk", why, Some(t));
+                    return;
+                }
+                self.rung_drives.push(RungDrive {
+                    rung_db,
+                    play_index: best_play,
+                    drive: best.clone(),
+                });
+                // The best play the last: the law corrects it as ever. An
+                // earlier one: its drive is played as it was.
+                if best_play != play_index {
+                    self.drive = Some(best);
+                    correct = false;
+                }
+                if lad.mode == LadderMode::Manual {
                     self.phase = Phase::Holding;
-                } else if full {
-                    if lad.repeats == Repeats::Once {
-                        self.finish(
-                            Outcome::Completed,
-                            "completed",
-                            "full level passed".into(),
-                            None,
-                        );
-                        return;
-                    }
-                    self.phase = Phase::Playing;
-                    correct = lad.correct_between_repeats;
                 } else {
                     self.next_rung();
                 }
-            } else if p >= lad.max_plays_per_rung {
+            } else if (full && p >= lad.max_plays_per_rung) || step == RungStep::Spent {
                 let t = Trip {
                     kind: TripKind::NotConverged,
                     channel: None,
@@ -1876,6 +1919,9 @@ impl MimoTwrEngine {
         self.rung += 1;
         self.plays_at_rung = 0;
         self.errors_at_rung.clear();
+        // The new rung's first play is held to the best of this one.
+        self.prev_rung_best = self.rung_best.take().map(|b| b.0);
+        self.rung_worst.clear();
         self.phase = Phase::Iterating;
     }
 
@@ -1956,6 +2002,12 @@ impl MimoTwrEngine {
             _ => (Outcome::Aborted, t.kind.as_str()),
         };
         let detail = match &t.channel {
+            _ if t.kind == TripKind::Divergence => format!(
+                "divergence: the worst control's error is {:.1} % at {} dB, against {:.1} %",
+                t.value,
+                self.config.ladder.rungs_db[self.rung.min(self.config.ladder.rungs_db.len() - 1)],
+                t.bound
+            ),
             _ if t.kind == TripKind::Operator => "aborted by the operator".to_string(),
             _ if t.kind == TripKind::Station => self
                 .station_detail
@@ -2092,6 +2144,109 @@ fn panic_text(p: Box<dyn std::any::Any + Send>) -> String {
 /// frames: the lag of the summed correlation's peak within
 /// [`ALIGNMENT_SEARCH_FRAMES`] either side of zero. `None` when the record
 /// is too short or nothing correlates.
+/// What the ladder does after a lower-rung play, from the worst control's
+/// error on each play at the rung (`worst`, the last play last), the best
+/// at the rung before (`before`), whether the play passed or a guard acted
+/// on it, and whether it was the rung's last allowed play.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum RungStep {
+    /// Stay and play again.
+    Stay,
+    /// Leave the rung, from the drive of its best play.
+    Leave,
+    /// The rung's plays are spent without a pass or a plateau.
+    Spent,
+    /// The error grows: end the run here, at this error against this bound.
+    Diverged { error: f64, bound: f64 },
+}
+
+pub(crate) fn rung_step(
+    rule: RungRule,
+    worst: &[f64],
+    before: Option<f64>,
+    passed: bool,
+    guarded: bool,
+    last_allowed: bool,
+) -> RungStep {
+    let Some(&e) = worst.last() else {
+        return RungStep::Stay;
+    };
+    let best = worst.iter().cloned().fold(f64::INFINITY, f64::min);
+    let grew = |a: f64, b: f64| b > a * (1.0 + SETTLED_IMPROVEMENT_FRACTION);
+    let k = worst.len();
+    if k > DIVERGED_RISES
+        && worst[k - DIVERGED_RISES - 1..]
+            .windows(2)
+            .all(|w| grew(w[0], w[1]))
+    {
+        return RungStep::Diverged {
+            error: e,
+            bound: worst[k - DIVERGED_RISES - 1],
+        };
+    }
+    if e > DIVERGED_FACTOR * best {
+        return RungStep::Diverged {
+            error: e,
+            bound: DIVERGED_FACTOR * best,
+        };
+    }
+    if let (1, Some(b)) = (k, before) {
+        if e > DIVERGED_FACTOR * b {
+            return RungStep::Diverged {
+                error: e,
+                bound: DIVERGED_FACTOR * b,
+            };
+        }
+    }
+    if passed {
+        return RungStep::Leave;
+    }
+    if rule == RungRule::WhenSettled && !guarded {
+        let prior = worst[..k - 1].iter().cloned().fold(f64::INFINITY, f64::min);
+        let f = SETTLED_IMPROVEMENT_FRACTION;
+        let plateau =
+            k as u32 >= PLATEAU_MIN_PLAYS && e > (1.0 - f) * prior && e <= (1.0 + f) * prior;
+        if plateau || (last_allowed && e <= best) {
+            return RungStep::Leave;
+        }
+    }
+    if last_allowed {
+        RungStep::Spent
+    } else {
+        RungStep::Stay
+    }
+}
+
+/// Before a step up: the drive carried up (`drives x n`, full level) under
+/// each ceiling at full level and at the next rung.
+pub(crate) fn step_up_check(
+    drive: &[f64],
+    n: usize,
+    ceilings: &[f64],
+    next_db: f64,
+) -> Result<(), String> {
+    for (d, c) in ceilings.iter().enumerate() {
+        let pk = drive[d * n..(d + 1) * n].iter().fold(0.0f64, |m, v| {
+            if v.is_finite() {
+                m.max(v.abs())
+            } else {
+                f64::INFINITY
+            }
+        });
+        if pk > *c {
+            return Err(format!(
+                "the drive carried up would be {pk} V at full level on drive {d}, over its {c} V ceiling"
+            ));
+        }
+        if pk * db(next_db) > *c {
+            return Err(format!(
+                "the drive carried up would be over drive {d}'s {c} V ceiling at {next_db} dB"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The peak about the mean the envelope of a control is built on: its
 /// target's, never more than [`REACHABLE_BAND_FACTOR`] times its own
 /// reference's.

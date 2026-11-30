@@ -129,10 +129,16 @@ pub enum RungRule {
     /// a rung that spends its plays without one ends the run
     /// `not_converged`.
     OnPass,
-    /// On a pass, or once the worst control's error has stopped falling
-    /// ([`crate::limits::SETTLED_IMPROVEMENT_FRACTION`]) or the rung's plays
-    /// are spent, with no guard on the last play: the lower rungs are an
-    /// approach and only full level is judged.
+    /// On a pass, or on a plateau: at least
+    /// [`crate::limits::PLATEAU_MIN_PLAYS`] plays at the rung and the worst
+    /// control's error on the last within
+    /// [`crate::limits::SETTLED_IMPROVEMENT_FRACTION`] of the rung's best,
+    /// with no guard on the last play; or, at the rung's last allowed play,
+    /// still improving, when the last is the best. The next rung starts
+    /// from the drive of the rung's best play. The lower rungs are an
+    /// approach and only full level is judged. Under either rule, growth
+    /// ends the run as diverged where it starts
+    /// ([`crate::limits::DIVERGED_RISES`], [`crate::limits::DIVERGED_FACTOR`]).
     WhenSettled,
 }
 

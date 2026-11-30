@@ -957,3 +957,69 @@ fn mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference() {
     assert!(envelope_peak(&wide, &reference) <= REACHABLE_BAND_FACTOR * own);
     assert_eq!(envelope_peak(&narrow, &reference), 0.5 * own);
 }
+
+#[test]
+fn mimo_twr_a_lower_rung_is_left_only_on_a_plateau_and_growth_ends_the_run() {
+    use crate::run::{rung_step, RungStep};
+    let ws = RungRule::WhenSettled;
+    let step =
+        |w: &[f64], before: Option<f64>, last: bool| rung_step(ws, w, before, false, false, last);
+    // The reviewer's case: 24.4 % then 55.5 % at -9 dB is growth, not a
+    // plateau.
+    assert!(
+        matches!(step(&[24.4, 55.5], Some(8.4), false), RungStep::Diverged { error, .. } if error == 55.5)
+    );
+    // Two rises in a row, each under the factor, end the run too.
+    assert!(matches!(
+        step(&[10.0, 11.0, 12.5], None, false),
+        RungStep::Diverged { .. }
+    ));
+    // A rung's first play far over the best of the rung before.
+    assert!(matches!(
+        step(&[13.0], Some(8.0), false),
+        RungStep::Diverged { .. }
+    ));
+    // One play is not a plateau; two within 5 % are.
+    assert_eq!(step(&[10.0], None, false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 10.3], None, false), RungStep::Leave);
+    assert_eq!(step(&[10.0, 9.7], None, false), RungStep::Leave);
+    // Still improving by more than 5 % a play: stay, and at the last
+    // allowed play leave if the last is the best.
+    assert_eq!(step(&[10.0, 8.0], None, false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 8.0], None, true), RungStep::Leave);
+    // One bad play then a recovery: no end.
+    assert_eq!(step(&[10.0, 12.0], None, false), RungStep::Stay);
+    assert_eq!(step(&[10.0, 12.0, 10.2], None, false), RungStep::Leave);
+    // A guard on the last play holds the rung; OnPass leaves on a pass only.
+    assert_eq!(
+        rung_step(ws, &[10.0, 10.1], None, false, true, false),
+        RungStep::Stay
+    );
+    assert_eq!(
+        rung_step(RungRule::OnPass, &[10.0, 10.1], None, false, false, false),
+        RungStep::Stay
+    );
+    assert_eq!(
+        rung_step(RungRule::OnPass, &[10.0, 10.1], None, true, false, false),
+        RungStep::Leave
+    );
+    assert_eq!(
+        rung_step(RungRule::OnPass, &[10.0, 9.0], None, false, false, true),
+        RungStep::Spent
+    );
+}
+
+#[test]
+fn mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling() {
+    use crate::run::step_up_check;
+    let n = 8;
+    let mut d = vec![0.5; 2 * n];
+    assert!(step_up_check(&d, n, &[1.0, 1.0], -6.0).is_ok());
+    // Over the ceiling at full level, though under it at the next rung.
+    d[n + 3] = 1.5;
+    let e = step_up_check(&d, n, &[1.0, 1.0], -6.0).unwrap_err();
+    assert!(e.contains("drive 1"), "{e}");
+    // A non-finite sample is over every ceiling.
+    d[n + 3] = f64::NAN;
+    assert!(step_up_check(&d, n, &[1.0, 1.0], -12.0).is_err());
+}

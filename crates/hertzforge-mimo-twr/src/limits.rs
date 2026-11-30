@@ -67,11 +67,25 @@ pub const DEFAULT_LEVEL_RULE: LevelRule = LevelRule::FirstRungDrive;
 /// one place the default is set.
 pub const DEFAULT_RUNG_RULE: RungRule = RungRule::WhenSettled;
 
-/// [`RungRule::WhenSettled`]: a lower rung is left once the worst control's
-/// rms error improved by less than this fraction of itself from the play
-/// before to the last play (at least two plays made at the rung, and no
-/// guard changed or refused the drive on the last).
+/// [`RungRule::WhenSettled`]: a lower rung is left on a plateau, when the
+/// worst control's rms error on the last play is within this fraction
+/// (relative) of the best seen at the rung, or improved on it by less than
+/// this fraction. A rise of more than this fraction from one play to the
+/// next is growth; a smaller one is the plateau's own scatter.
 pub const SETTLED_IMPROVEMENT_FRACTION: f64 = 0.05;
+
+/// [`RungRule::WhenSettled`]: the fewest plays at a rung before its plateau
+/// may be left.
+pub const PLATEAU_MIN_PLAYS: u32 = 2;
+
+/// A run whose worst control's error has grown on this many plays in a row
+/// at one rung ends there as diverged.
+pub const DIVERGED_RISES: usize = 2;
+
+/// A run ends as diverged when the worst control's error after a play is
+/// more than this times the best at its rung, or, on a rung's first play,
+/// more than this times the best at the rung before.
+pub const DIVERGED_FACTOR: f64 = 1.5;
 
 /// The probe before identification plays every drive this far under the
 /// identification's highest drive, dB. It measures the pipeline lag and

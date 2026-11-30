@@ -190,25 +190,30 @@ fn mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it
 
 #[test]
 fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
+    // The setup's own count: an error that creeps up on every play, too
+    // slowly for the plateau rule's growth or factor, is stopped after
+    // `divergence_plays` rises in a row.
     let s = TwrStructure::Linear4x4;
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
     cfg.tolerances.envelope_alarm_frac = 50.0;
     cfg.tolerances.envelope_abort_frac = 100.0;
-    // A rung is left on a pass only, so every play is at the first rung.
+    // No pass, and a rung left on a pass only: every play at the first rung.
+    cfg.tolerances.gate_pct = 1.0;
+    cfg.prediction.judge_reachable = true;
     cfg.ladder.rung_rule = RungRule::OnPass;
     let k = cfg.limits.divergence_plays as usize;
     let st = Station::new(station(s));
-    // Every iterate 2 dB over the drive in force, inside the rise limits.
-    let mut e = engine(s, cfg, scaled(1.0, 10f64.powf(2.0 / 20.0)));
+    // Every iterate 1 % over the drive in force.
+    let mut e = engine(s, cfg, scaled(1.0, 1.01));
     arm(&mut e, s, &st);
     e.identify().unwrap();
     let end = e.run_to_end().unwrap();
     eprintln!("{}", plays_line(&e));
     assert_eq!(end.outcome, Outcome::SafeStop);
     assert_eq!(end.trip.as_ref().unwrap().kind, TripKind::Divergence);
-    // The plays at the rung the run stopped on: each worse than the last,
-    // k rises in a row.
+    // The plays at the rung the run stopped on: the last k + 1 each worse
+    // than the one before.
     let last = e.reports().last().unwrap().rung_db;
     let errs: Vec<f64> = e
         .reports()
@@ -216,8 +221,11 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
         .filter(|p| p.rung_db == last)
         .map(|p| p.verdict.global_rms_error_pct)
         .collect();
-    assert_eq!(errs.len(), k + 1, "{errs:?}");
-    assert!(errs.windows(2).all(|w| w[1] > w[0]), "{errs:?}");
+    assert!(errs.len() > k, "{errs:?}");
+    let tail = &errs[errs.len() - k - 1..];
+    assert!(tail.windows(2).all(|w| w[1] > w[0]), "{errs:?}");
+    // The run was not stopped on the plays before those rises.
+    assert!(errs[errs.len() - k - 2] >= tail[0], "{errs:?}");
     // Nothing was in danger: the station was parked, not stopped hard.
     assert_eq!(st.log.lock().unwrap().emergency_stops, 0);
 }
@@ -242,6 +250,201 @@ fn mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run() {
     assert_eq!(t.value, 4.0);
     assert_eq!(end.outcome, Outcome::SafeStop);
     assert_eq!(e.reports().len(), 1);
+}
+
+/// The worst control's error on each play.
+fn worst(e: &MimoTwrEngine) -> Vec<f64> {
+    e.reports()
+        .iter()
+        .map(|r| {
+            r.verdict
+                .controls
+                .iter()
+                .fold(0.0f64, |m, c| m.max(c.rms_error_pct))
+        })
+        .collect()
+}
+
+/// The reviewer's case: a law whose drive in force rises 2 dB a play, under
+/// the default rung rule, with the default envelope and with it set wide.
+#[test]
+fn mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts() {
+    let s = TwrStructure::Linear4x4;
+    for wide in [false, true] {
+        let r = reference(s, SECTION, 11);
+        let mut cfg = config(s, &r, "matrix");
+        if wide {
+            cfg.tolerances.envelope_alarm_frac = 50.0;
+            cfg.tolerances.envelope_abort_frac = 100.0;
+        }
+        let st = Station::new(station(s));
+        let mut e = engine(s, cfg, scaled(1.0, 10f64.powf(2.0 / 20.0)));
+        arm(&mut e, s, &st);
+        e.identify().unwrap();
+        let end = e.run_to_end().unwrap();
+        let w = worst(&e);
+        eprintln!(
+            "wide {wide}: {:?} {}: {}\n{}",
+            end.outcome,
+            end.reason,
+            end.detail,
+            plays_line(&e)
+        );
+        assert_eq!(end.outcome, Outcome::SafeStop, "wide {wide}");
+        let t = end.trip.clone().unwrap();
+        assert_eq!(t.kind, TripKind::Divergence);
+        // It ends where the growth starts: the first rung on which a play
+        // was worse than the one before, and never at a higher rung.
+        let rungs: Vec<f64> = e.reports().iter().map(|p| p.rung_db).collect();
+        let grows = (1..w.len()).find(|&i| w[i] > w[i - 1]).unwrap();
+        assert_eq!(*rungs.last().unwrap(), rungs[grows], "{rungs:?} {w:?}");
+        assert!(*rungs.last().unwrap() < 0.0);
+        assert_eq!(t.value, *w.last().unwrap());
+        assert!(
+            end.detail.contains(&format!("{:.1}", t.value)),
+            "{}",
+            end.detail
+        );
+    }
+}
+
+/// A run whose fit levels off below its gate leaves each lower rung on the
+/// plateau, after two plays at least, from the drive of its best play.
+#[test]
+fn mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    // A gate matrix cannot meet on this structure: no rung passes.
+    cfg.tolerances.gate_pct = 1.0;
+    // The model's unreachable part is over that gate: judge reachable.
+    cfg.prediction.judge_reachable = true;
+    cfg.ladder.rungs_db = vec![-12.0, -6.0, 0.0];
+    cfg.ladder.max_plays_per_rung = 4;
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg, builtin("matrix"));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
+    assert_eq!(end.outcome, Outcome::NotConverged);
+    let reports = e.reports();
+    assert_eq!(reports.last().unwrap().rung_db, 0.0);
+    let rec = e.record();
+    for rd in rec.rung_drives.iter().filter(|d| d.rung_db < 0.0) {
+        let at: Vec<_> = reports.iter().filter(|p| p.rung_db == rd.rung_db).collect();
+        assert!(
+            at.len() >= 2,
+            "{} dB left after {} plays",
+            rd.rung_db,
+            at.len()
+        );
+        // The drive carried up is the rung's best play's.
+        let best = at
+            .iter()
+            .min_by(|a, b| worst_of(a).total_cmp(&worst_of(b)))
+            .unwrap();
+        assert_eq!(rd.play_index, best.play_index, "{} dB", rd.rung_db);
+        let next = reports.iter().find(|p| p.rung_db > rd.rung_db).unwrap();
+        let last = at.last().unwrap().play_index;
+        if best.play_index != last {
+            // Not its last: the kept drive is played as it was.
+            assert!(
+                next.law_call.is_none(),
+                "the next rung starts from the kept drive"
+            );
+        }
+    }
+}
+
+fn worst_of(r: &hertzforge_mimo_twr::PlayReport) -> f64 {
+    r.verdict
+        .controls
+        .iter()
+        .fold(0.0f64, |m, c| m.max(c.rms_error_pct))
+}
+
+/// `matrix`, but its first iterate returns the drive in force `bad` times
+/// over: one bad play, then the law recovers.
+struct OneBad {
+    bad: f64,
+}
+
+struct OneBadLaw {
+    inner: Box<dyn MimoTwrLaw + Send>,
+    bad: f64,
+    calls: usize,
+}
+
+impl MimoTwrLaw for OneBadLaw {
+    fn name(&self) -> &str {
+        "one_bad"
+    }
+    fn seed(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        self.inner.seed(inputs, out)
+    }
+    fn iterate(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        self.calls += 1;
+        if self.calls == 1 {
+            out.drive = inputs.drive_in_force.iter().map(|v| v * self.bad).collect();
+            return Ok(());
+        }
+        self.inner.iterate(inputs, out)
+    }
+}
+
+impl MimoTwrLawFactory for OneBad {
+    fn build(&self, setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
+        Ok(Box::new(OneBadLaw {
+            inner: builtin("matrix").build(setup)?,
+            bad: self.bad,
+            calls: 0,
+        }))
+    }
+    fn describe(&self) -> LawDescriptor {
+        builtin("matrix").describe()
+    }
+    fn manifest(&self) -> LawManifest {
+        builtin("matrix").manifest()
+    }
+    fn kind(&self) -> LawKind {
+        builtin("matrix").kind()
+    }
+}
+
+#[test]
+fn mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.tolerances.gate_pct = 1.0;
+    // The model's unreachable part is over that gate: judge reachable.
+    cfg.prediction.judge_reachable = true;
+    cfg.ladder.rungs_db = vec![-12.0, 0.0];
+    cfg.ladder.max_plays_per_rung = 3;
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg, Arc::new(OneBad { bad: 1.08 }));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let end = e.run_to_end().unwrap();
+    let w = worst(&e);
+    eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
+    // The second play was worse than the first; the rung was not left on
+    // it, and the third, at the same rung, recovered.
+    let rungs: Vec<f64> = e.reports().iter().map(|p| p.rung_db).collect();
+    assert!(w[1] > w[0] && w[2] < w[1], "{w:?}");
+    assert_eq!(rungs[2], rungs[1], "{rungs:?}");
+    assert_ne!(end.outcome, Outcome::SafeStop, "{}", end.detail);
+    assert!(e.reports().iter().any(|p| p.rung_db == 0.0));
+    // The rung was left from its best play, the first, and that drive was
+    // played as it was at full level.
+    let up = &e.record().rung_drives[0];
+    let best = (0..3).min_by(|&a, &b| w[a].total_cmp(&w[b])).unwrap();
+    assert_eq!(up.play_index, best as u64 + 1);
+    let next = e.reports().iter().find(|p| p.rung_db == 0.0).unwrap();
+    if best != 2 {
+        assert!(next.law_call.is_none());
+    }
 }
 
 /// A law whose first drive is one law's and every later drive another's.
