@@ -6579,7 +6579,9 @@ the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_n
 
 `structure` is the simulator structure the run is on (null on hardware); `shape` is `square`,
 `tall` (more controls than drives) or `wide` (more drives than controls). `progress` gives the
-frames the station has delivered of the play in flight, null between plays. `law` names the law
+frames the station has delivered of the play in flight, null between plays. `t_s` is the station
+time since arm, the frames the station has clocked over the rate, as TWR's is (null before the
+run starts); on the simulator it runs ahead of the wall clock. `law` names the law
 by `id` with its parameters as configured, and from arm on its `name`, `version` and `sha256`
 (the law file's, null for a built-in); `misses` is the unusable law calls in a row now. `record`
 is the run's folder from arm on, null before, as every run's state carries it.

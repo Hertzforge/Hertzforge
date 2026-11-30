@@ -383,6 +383,7 @@ export class MimoTwrStore {
 	readonly phaseWords: Record<string, string> = MTWR_PHASE_WORDS;
 	readonly stateWords: Record<string, string> = MTWR_STATE_WORDS;
 
+	/** Station time since the run armed. */
 	get elapsed(): number | null {
 		return this.status && this.status.state !== 'unconfigured' && this.status.state !== 'configured' ? this.status.t_s : null;
 	}

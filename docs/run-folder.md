@@ -634,7 +634,7 @@ folder (`schema/golden/runs/mimo_twr/`) by
 | `results/law_calls` | Every call of the control law: seed or iterate, the play it followed, whether it was used and why not, its time, its values and its model report (`kind` `law_calls`, one record per call) |
 | `results/drives` | The passing drive of each rung, with the rung and play (`kind` `mimo_twr_drives`, kept as arrays) |
 | `results/last_drive` | The last drive in force at full level (`kind` `mimo_twr_drives`, kept as arrays) |
-| `end.json` | The end, as the run's state reports it, its summary, and the engine's own record of the run (every play's report, the identification's facts, the prediction, the hold's answers, the law's calls and the trips) |
+| `end.json` | The end, as the run's state reports it, its summary, and the engine's own record of the run (every play's report, the identification's facts, the prediction, the hold's answers, the law's calls and the trips). Two times: `end.at_s` is the time on the station (`station_frames` over the rate), and `summary.elapsed_s` the wall time from start to the end, which includes any hold or review and on the simulator is shorter |
 
 Each play's results are written when the play is judged, and each law call as
 the module makes it; the drives are written at the end. A run that ends before

@@ -189,7 +189,10 @@ struct Actor {
     rows_recorded: u64,
     law_calls_recorded: u64,
     started: Option<Instant>,
+    /// Wall time from start to the end, s: the record's `summary.elapsed_s`.
     ended_at: Option<f64>,
+    /// Station time at the end, s: the end's `at_s`.
+    ended_station_s: Option<f64>,
     stop_outcome: &'static str,
     stopped_by: String,
     /// Plays the operator has asked for in `manual` and the thread owes.
@@ -228,6 +231,7 @@ pub fn spawn(
             law_calls_recorded: 0,
             started: None,
             ended_at: None,
+            ended_station_s: None,
             stop_outcome: "operator_stop",
             stopped_by: "the operator".into(),
             owed: 0,
@@ -321,6 +325,18 @@ impl Actor {
         self.record = None;
     }
 
+    /// Station time since arm, s: the frames the station has clocked over the
+    /// rate, as TWR's elapsed time is. On the simulator it runs ahead of the
+    /// wall clock.
+    fn station_s(&self) -> f64 {
+        let f = self.shared.station_frame.load(Ordering::Relaxed);
+        if f == NO_FRAME || self.view.fs_hz <= 0.0 {
+            0.0
+        } else {
+            f as f64 / self.view.fs_hz
+        }
+    }
+
     fn publish(&mut self) {
         if let (Some(status), Some(Value::Object(r))) =
             (self.record_status.as_ref(), self.view.record.as_mut())
@@ -330,8 +346,8 @@ impl Actor {
                 status.problem().map_or(Value::Null, Value::from),
             );
         }
-        if let Some(t0) = self.started {
-            self.view.t_s = Some(self.ended_at.unwrap_or_else(|| t0.elapsed().as_secs_f64()));
+        if self.started.is_some() {
+            self.view.t_s = Some(self.ended_station_s.unwrap_or_else(|| self.station_s()));
         }
         self.position();
         self.shared.publish(&self.plan.run_id, self.view.clone());
@@ -1186,6 +1202,7 @@ impl Actor {
             }
         }
         self.ended_at = self.started.map(|t| t.elapsed().as_secs_f64());
+        self.ended_station_s = self.started.map(|_| self.station_s());
         self.view.progress = None;
         self.position();
         self.view.end = Some(End {
@@ -1193,7 +1210,7 @@ impl Actor {
             reason,
             message: message.clone(),
             trip,
-            at_s: self.ended_at,
+            at_s: self.ended_station_s,
         });
         self.name_shots("unjudged", None);
         self.set(MtState::Finished, phase);

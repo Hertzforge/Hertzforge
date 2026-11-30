@@ -298,6 +298,20 @@ async fn mimo_twr_the_linear_4x4_run_reaches_a_full_level_pass_and_a_finished_re
         ended["engine"]["plays"].as_array().unwrap().len(),
         rows.len()
     );
+    // The elapsed time and the end's time are the time on the station, as
+    // TWR's are: the frames it clocked over the rate, not the wall clock (the
+    // simulator runs faster than real time). The wall time is kept apart.
+    let fs = end["grid"]["fs_hz"].as_f64().unwrap();
+    let station_s = ended["station_frames"].as_f64().unwrap() / fs;
+    for (what, t) in [("t_s", &end["t_s"]), ("end.at_s", &end["end"]["at_s"])] {
+        let t = t.as_f64().unwrap_or_else(|| panic!("{what}: {end}"));
+        assert!(
+            (t - station_s).abs() < 1e-3,
+            "{what} {t} s against {station_s} s on the station"
+        );
+    }
+    assert_eq!(ended["end"]["at_s"], end["end"]["at_s"]);
+    assert!(ended["summary"]["elapsed_s"].as_f64().unwrap() < station_s);
     let _ = std::fs::remove_dir_all(dir);
 }
 
