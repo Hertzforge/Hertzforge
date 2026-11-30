@@ -388,7 +388,8 @@ async fn mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law
 
 /// The hardware arming gate reads the catalog's record of a MIMO TWR law
 /// file: no record, a failing one, or one at another check version is
-/// refused by name; a passed record at `mimo-twr-check 1` is taken. The
+/// refused by name (the first version's record is old since the amendment
+/// of 2026-11-30); a passed record at the check in force is taken. The
 /// simulator takes the file in every state.
 #[test]
 fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_passed_one() {
@@ -432,8 +433,10 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
         .unwrap();
     assert_eq!(arm(&cat), Some("law_not_checked"), "a failing record armed");
     assert!(sim(&cat));
-    cat.record_check(&record("mimo-twr-check 0", true)).unwrap();
-    assert_eq!(arm(&cat), Some("law_not_checked"), "an old record armed");
+    for old in ["mimo-twr-check 0", "mimo-twr-check 1"] {
+        cat.record_check(&record(old, true)).unwrap();
+        assert_eq!(arm(&cat), Some("law_not_checked"), "{old} armed");
+    }
     cat.record_check(&record(MIMO_TWR_CHECK_VERSION, true))
         .unwrap();
     assert_eq!(arm(&cat), None, "a passed record was refused");

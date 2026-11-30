@@ -529,6 +529,12 @@ pub struct PlayReport {
     pub law_call: Option<LawCallReport>,
     /// The pipeline lag the play was aligned by, frames.
     pub lag_frames: usize,
+    /// The rms over every drive and frame of the drive the play was given,
+    /// at full level (before the rung's scale), V: one play's drive against
+    /// another's whatever their rungs. `None` for a report from before it was
+    /// kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_level_drive_rms: Option<f64>,
 }
 
 /// One law call's diagnostics, for the run record.

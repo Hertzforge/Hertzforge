@@ -1817,6 +1817,8 @@ impl MimoTwrEngine {
         let s = db(rung_db);
         let n = self.rec.record_len;
         let drive_full = self.drive.clone().expect("a play implies a drive");
+        let drive_rms =
+            (drive_full.iter().map(|v| v * v).sum::<f64>() / drive_full.len().max(1) as f64).sqrt();
         let at_rung: Vec<f64> = drive_full.iter().map(|v| v * s).collect();
         // The law check's delay after identification: the drive the station
         // plays, checked against the ceilings as any is, while the engine's
@@ -1843,7 +1845,8 @@ impl MimoTwrEngine {
         let (rows, alarms) = match self.fire(&played, n, plan) {
             Ok(r) => r,
             Err(t) => {
-                let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
+                let report =
+                    self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -1889,7 +1892,8 @@ impl MimoTwrEngine {
                     at_frame: None,
                     worst: None,
                 };
-                let report = self.tripped_report(play_index, kind, rung_db, t.clone(), law_call);
+                let report =
+                    self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -1982,6 +1986,7 @@ impl MimoTwrEngine {
             alarms,
             law_call,
             lag_frames: self.lag,
+            full_level_drive_rms: Some(drive_rms),
         };
         // After the play: the divergence stops.
         if !repeat {
@@ -2393,6 +2398,7 @@ impl MimoTwrEngine {
         rung_db: f64,
         t: Trip,
         law_call: Option<LawCallReport>,
+        drive_rms: f64,
     ) -> PlayReport {
         PlayReport {
             play_index,
@@ -2418,6 +2424,7 @@ impl MimoTwrEngine {
             alarms: self.last_alarms.clone(),
             law_call,
             lag_frames: self.lag,
+            full_level_drive_rms: Some(drive_rms),
         }
     }
 

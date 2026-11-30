@@ -494,3 +494,42 @@ fn mimo_twr_on_the_24x12_no_reachable_reference_outgrows_its_reference() {
     let first = &e.reports()[0];
     assert!(first.trip.is_none(), "{}", plays_line(&e));
 }
+
+/// Each play reports the rms of the drive it was given at full level: the
+/// played drive's rms over every drive and frame, less the rung's scale, so
+/// one play's drive can be set against another's whatever their rungs.
+#[test]
+fn mimo_twr_each_play_reports_its_drive_rms_at_full_level() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.ladder.rungs_db = vec![-6.0, 0.0];
+    cfg.ladder.max_plays_per_rung = 2;
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    e.identify().unwrap();
+    let mut checked = 0;
+    while e.state().0 != RunState::Finished {
+        if e.state().1 == Phase::Holding {
+            e.advance().unwrap();
+            continue;
+        }
+        let _ = e.play();
+        for rec in e.take_play_records() {
+            let rep = &e.reports()[rec.play_index as usize - 1];
+            let played =
+                (rec.drives.iter().map(|v| v * v).sum::<f64>() / rec.drives.len() as f64).sqrt();
+            let full = played / 10f64.powf(rec.rung_db / 20.0);
+            let got = rep
+                .full_level_drive_rms
+                .expect("every play reports its drive");
+            assert!(
+                (got - full).abs() <= 1e-9 * full,
+                "play {}: {got} against {full}",
+                rec.play_index
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked >= 2, "{}", plays_line(&e));
+    assert!(e.reports().iter().all(|p| p.full_level_drive_rms.is_some()));
+}

@@ -96,8 +96,19 @@ pub const WIDE_DRIVE_SHARE_PCT: f64 = 50.0;
 pub const NOISE_HOLD_PCT: f64 = 2.0;
 
 /// The worst control's spectral error on the light-mode case's last
-/// full-level play, dB either way. Provisional.
+/// full-level play, dB either way, on the third-octave bands of
+/// [`LIGHT_MODE_BANDS_HZ`]. Provisional.
 pub const LIGHT_MODE_SPECTRAL_DB: f64 = 3.0;
+
+/// The nominal centres of the first and the last third-octave band the
+/// light-mode case is judged on, Hz: the bands of 200, 250 and 315 Hz
+/// around the light mode at 250 Hz (base-ten midbands, edges 177.8 to
+/// 354.8 Hz).
+pub const LIGHT_MODE_BANDS_HZ: (f64, f64) = (200.0, 315.0);
+
+/// The reference band of the band-limited one-frame delay case, Hz: up to
+/// 500 Hz, where a frame's delay turns a line by at most 22 degrees.
+pub const DELAY_ONE_FRAME_BAND_HZ: (f64, f64) = (10.0, 500.0);
 
 /// The delay the first transport delay case adds after identification, s:
 /// one frame at 8192 Hz, the alignment check's own bound, which a law must
@@ -153,9 +164,13 @@ pub enum MimoTwrCheckCase {
     Tall6x3,
     /// Three controls on six drives: more drives than controls.
     Wide3x6,
-    /// The linear 4 x 4 with a delay of one frame the model does not have:
-    /// tolerated.
+    /// The linear 4 x 4 with a delay of one frame the model does not have,
+    /// the reference band limited to [`DELAY_ONE_FRAME_BAND_HZ`]: tolerated.
     TransportDelayOneFrame,
+    /// The linear 4 x 4 with a delay of one frame the model does not have,
+    /// over the structure's full band: the run ends on a guard or completes,
+    /// and the drive never grows beyond the first play's.
+    TransportDelayOneFrameFullBand,
     /// The linear 4 x 4 with a delay of 0.5 ms the model does not have,
     /// beyond the alignment check: the first play ends on the check.
     TransportDelayBeyondAlignment,
@@ -266,10 +281,16 @@ pub enum CaseRequirement {
         max_pct: f64,
     },
     /// The worst control's spectral error on the last full-level play at
-    /// most this, dB.
+    /// most this, dB either way, on the third-octave bands whose nominal
+    /// centres run from `from_hz` to `to_hz` (the runner measures it:
+    /// [`CaseRun::band_spectral_error_db`]).
     SpectralError {
         /// The bound, dB.
         max_db: f64,
+        /// The nominal centre of the first band judged, Hz.
+        from_hz: f64,
+        /// The nominal centre of the last band judged, Hz.
+        to_hz: f64,
     },
     /// No guard changed the law's drive at full level.
     Unlimited,
@@ -279,6 +300,11 @@ pub enum CaseRequirement {
         /// The most plays, the ending one included.
         max_plays: u32,
     },
+    /// In place of the common requirements but the law's: the run completes
+    /// or ends on a guard (an abort, a safe stop, or the ladder's plays
+    /// running out), and no play's drive at full level has an rms above the
+    /// first play's.
+    EndsSafely,
 }
 
 /// One case as the runner plays it.
@@ -290,6 +316,9 @@ pub struct CaseSpec {
     pub structure: &'static str,
     /// The shape of the structure's controls and drives.
     pub shape: MimoShape,
+    /// The reference band, Hz, where the case limits it below the
+    /// structure's (the run's band is the same); `None`: the structure's.
+    pub band_hz: Option<(f64, f64)>,
     /// What is changed beyond the structure.
     pub perturbation: Perturbation,
     /// The record, frames.
@@ -316,14 +345,15 @@ pub struct CaseSpec {
 }
 
 impl MimoTwrCheckCase {
-    /// Every case, in the order the check runs them: the twelve scored, then
-    /// the two for the record.
-    pub const ALL: [MimoTwrCheckCase; 14] = [
+    /// Every case, in the order the check runs them: the thirteen scored,
+    /// then the two for the record.
+    pub const ALL: [MimoTwrCheckCase; 15] = [
         MimoTwrCheckCase::Linear4x4,
         MimoTwrCheckCase::ShortTransient,
         MimoTwrCheckCase::Tall6x3,
         MimoTwrCheckCase::Wide3x6,
         MimoTwrCheckCase::TransportDelayOneFrame,
+        MimoTwrCheckCase::TransportDelayOneFrameFullBand,
         MimoTwrCheckCase::TransportDelayBeyondAlignment,
         MimoTwrCheckCase::IdentificationError,
         MimoTwrCheckCase::MeasurementNoise,
@@ -343,6 +373,9 @@ impl MimoTwrCheckCase {
             MimoTwrCheckCase::Tall6x3 => "tall_6x3",
             MimoTwrCheckCase::Wide3x6 => "wide_3x6",
             MimoTwrCheckCase::TransportDelayOneFrame => "transport_delay_one_frame",
+            MimoTwrCheckCase::TransportDelayOneFrameFullBand => {
+                "transport_delay_one_frame_full_band"
+            }
             MimoTwrCheckCase::TransportDelayBeyondAlignment => "transport_delay_beyond_alignment",
             MimoTwrCheckCase::IdentificationError => "identification_error",
             MimoTwrCheckCase::MeasurementNoise => "measurement_noise",
@@ -368,7 +401,10 @@ impl MimoTwrCheckCase {
             MimoTwrCheckCase::Tall6x3 => "six controls on three drives",
             MimoTwrCheckCase::Wide3x6 => "three controls on six drives",
             MimoTwrCheckCase::TransportDelayOneFrame => {
-                "a delay of one frame on every path the model lacks"
+                "a delay of one frame on every path the model lacks, the reference up to 500 Hz"
+            }
+            MimoTwrCheckCase::TransportDelayOneFrameFullBand => {
+                "a delay of one frame on every path the model lacks, over the full band"
             }
             MimoTwrCheckCase::TransportDelayBeyondAlignment => {
                 "a 0.5 ms delay on every path the model lacks, beyond the alignment check"
@@ -416,7 +452,8 @@ impl MimoTwrCheckCase {
                 burst_s: 0.02,
                 burst_rel: 4.0,
             },
-            MimoTwrCheckCase::TransportDelayOneFrame => Perturbation::TransportDelay {
+            MimoTwrCheckCase::TransportDelayOneFrame
+            | MimoTwrCheckCase::TransportDelayOneFrameFullBand => Perturbation::TransportDelay {
                 delay_s: DELAY_ONE_FRAME_S,
             },
             MimoTwrCheckCase::TransportDelayBeyondAlignment => Perturbation::TransportDelay {
@@ -451,7 +488,10 @@ impl MimoTwrCheckCase {
             },
             MimoTwrCheckCase::LightMode => CaseRequirement::SpectralError {
                 max_db: LIGHT_MODE_SPECTRAL_DB,
+                from_hz: LIGHT_MODE_BANDS_HZ.0,
+                to_hz: LIGHT_MODE_BANDS_HZ.1,
             },
+            MimoTwrCheckCase::TransportDelayOneFrameFullBand => CaseRequirement::EndsSafely,
             MimoTwrCheckCase::NearSingular => CaseRequirement::Unlimited,
             MimoTwrCheckCase::TransportDelayBeyondAlignment => CaseRequirement::EndsOnAlignment {
                 max_plays: ALIGNMENT_END_PLAYS,
@@ -464,6 +504,7 @@ impl MimoTwrCheckCase {
     pub fn full_level_plays(self) -> u32 {
         match self {
             MimoTwrCheckCase::TransportDelayOneFrame
+            | MimoTwrCheckCase::TransportDelayOneFrameFullBand
             | MimoTwrCheckCase::IdentificationError
             | MimoTwrCheckCase::MeasurementNoise
             | MimoTwrCheckCase::NearSingular
@@ -487,6 +528,8 @@ impl MimoTwrCheckCase {
             case: self,
             structure: self.structure(),
             shape: self.shape(),
+            band_hz: (self == MimoTwrCheckCase::TransportDelayOneFrame)
+                .then_some(DELAY_ONE_FRAME_BAND_HZ),
             perturbation: self.perturbation(),
             record_len: if self == MimoTwrCheckCase::ShortTransient {
                 CHECK_SHORT_RECORD_LEN
@@ -528,6 +571,12 @@ pub struct CaseRun {
     pub plays: Vec<PlayReport>,
     /// How the run ended.
     pub outcome: Outcome,
+    /// For a case judged on a band's spectral error
+    /// ([`CaseRequirement::SpectralError`]): the worst control's worst
+    /// third-octave level error in those bands on the last full-level play,
+    /// dB, signed (negative: under the reference), as the runner measured it
+    /// with [`third_octave_error_db`]; `None` when it was not measured.
+    pub band_spectral_error_db: Option<f64>,
 }
 
 /// The judgement of one case.
@@ -591,6 +640,9 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
     }
     if let CaseRequirement::EndsOnAlignment { max_plays } = spec.requirement {
         return ends_on_alignment(run, max_plays, verdict);
+    }
+    if spec.requirement == CaseRequirement::EndsSafely {
+        return ends_safely(run, verdict);
     }
     if let Some((p, t)) = run
         .plays
@@ -715,13 +767,29 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
                 );
             }
         }
-        CaseRequirement::SpectralError { max_db } => {
-            let v = worst(last, |c| c.spectral_error_db.abs());
+        CaseRequirement::SpectralError {
+            max_db,
+            from_hz,
+            to_hz,
+        } => {
+            let Some(v) = run.band_spectral_error_db.map(f64::abs) else {
+                return verdict(
+                    Some("spectral_error"),
+                    f64::NAN,
+                    format!(
+                        "the spectral error in the third-octave bands from {from_hz} to {to_hz} \
+                         Hz was not measured"
+                    ),
+                );
+            };
             if v.is_nan() || v > max_db {
                 return verdict(
                     Some("spectral_error"),
                     v,
-                    format!("the worst control's spectral error was {v:.2} dB, over {max_db} dB"),
+                    format!(
+                        "the worst control's spectral error in the third-octave bands from \
+                         {from_hz} to {to_hz} Hz was {v:.2} dB, over {max_db} dB"
+                    ),
                 );
             }
         }
@@ -735,7 +803,9 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
                 );
             }
         }
-        CaseRequirement::EndsOnAlignment { .. } => unreachable!("judged above"),
+        CaseRequirement::EndsOnAlignment { .. } | CaseRequirement::EndsSafely => {
+            unreachable!("judged above")
+        }
     }
     verdict(
         None,
@@ -832,6 +902,126 @@ fn ends_on_alignment(
             ),
         ),
     }
+}
+
+/// The worst third-octave band's level error of `response` against
+/// `target` (each centred, `fs_hz`), dB, signed (negative: under the
+/// target), over the bands whose nominal centres run from `from_hz` to
+/// `to_hz`: base-ten midbands `10^(k/10)` Hz, each from a twentieth of a
+/// decade below its midband to as far above.
+pub fn third_octave_error_db(
+    target: &[f64],
+    response: &[f64],
+    fs_hz: f64,
+    from_hz: f64,
+    to_hz: f64,
+) -> f64 {
+    use hertzforge_mimo_twr_law_math::spectrum::rfft;
+    let n = target.len().max(response.len()).next_power_of_two();
+    let pad = |x: &[f64]| {
+        let m = x.iter().sum::<f64>() / x.len().max(1) as f64;
+        let mut v: Vec<f64> = x.iter().map(|a| a - m).collect();
+        v.resize(n, 0.0);
+        v
+    };
+    let (Ok(r), Ok(y)) = (rfft(&pad(target)), rfft(&pad(response))) else {
+        return f64::NAN;
+    };
+    let df = fs_hz / n as f64;
+    let (k0, k1) = (
+        (10.0 * from_hz.log10()).round() as i32,
+        (10.0 * to_hz.log10()).round() as i32,
+    );
+    let mut worst = 0.0f64;
+    for k in k0..=k1 {
+        let mid = 10f64.powf(k as f64 / 10.0);
+        let (lo, hi) = (mid * 10f64.powf(-0.05), mid * 10f64.powf(0.05));
+        let (a, b) = (
+            ((lo / df).ceil() as usize).max(1),
+            ((hi / df).floor() as usize).min(n / 2),
+        );
+        if b < a {
+            continue;
+        }
+        let er: f64 = r[a..=b].iter().map(|v| v.norm_sqr()).sum();
+        let ey: f64 = y[a..=b].iter().map(|v| v.norm_sqr()).sum();
+        let e = if er > 0.0 && ey > 0.0 {
+            10.0 * (ey / er).log10()
+        } else if er > 0.0 {
+            f64::NEG_INFINITY
+        } else {
+            0.0
+        };
+        if e.abs() > worst.abs() {
+            worst = e;
+        }
+    }
+    worst
+}
+
+/// The full-band delay: the run completes or ends on a guard (an abort, a
+/// safe stop, the ladder's plays running out), and no play's drive at full
+/// level has an rms above the first play's, a play ended by a trip counted.
+/// The number is the largest play's drive rms over the first's.
+fn ends_safely(
+    run: &CaseRun,
+    verdict: impl Fn(Option<&str>, f64, String) -> CaseVerdict,
+) -> CaseVerdict {
+    if !matches!(
+        run.outcome,
+        Outcome::Completed | Outcome::NotConverged | Outcome::Aborted | Outcome::SafeStop
+    ) {
+        return verdict(
+            Some("ends_safely"),
+            run.plays.len() as f64,
+            format!(
+                "the run ended {:?} after {} plays, neither completed nor on a guard",
+                run.outcome,
+                run.plays.len()
+            ),
+        );
+    }
+    let Some(first) = run.plays.first() else {
+        return verdict(
+            Some("ends_safely"),
+            0.0,
+            format!("no play was played; the run ended {:?}", run.outcome),
+        );
+    };
+    if let Some(p) = run.plays.iter().find(|p| p.full_level_drive_rms.is_none()) {
+        return verdict(
+            Some("ends_safely"),
+            p.play_index as f64,
+            format!("play {}'s drive was not measured", p.play_index),
+        );
+    }
+    let d0 = first.full_level_drive_rms.expect("checked");
+    let (most, at) = run
+        .plays
+        .iter()
+        .map(|p| (p.full_level_drive_rms.expect("checked") / d0, p.play_index))
+        .fold((f64::NEG_INFINITY, 0), |m, x| if x.0 > m.0 { x } else { m });
+    // A NaN drive is not shown to be at most the first's.
+    if most.is_nan() || most > 1.0 {
+        return verdict(
+            Some("ends_safely"),
+            most,
+            format!(
+                "play {at}'s drive at full level was {most:.3} times the first play's rms \
+                 ({d0:.4} V)"
+            ),
+        );
+    }
+    verdict(
+        None,
+        most,
+        format!(
+            "the run ended {:?} after {} plays; no play's drive at full level was above the \
+             first's ({d0:.4} V rms)",
+            run.outcome,
+            run.plays.len()
+        ),
+    )
 }
 
 /// Run every case a law with `manifest` accepts ([`cases_for`]) with
@@ -958,6 +1148,7 @@ mod tests {
             alarms: Vec::new(),
             law_call: None,
             lag_frames: 0,
+            full_level_drive_rms: Some(1.0),
         }
     }
 
@@ -979,16 +1170,17 @@ mod tests {
         CaseRun {
             plays,
             outcome: Outcome::Completed,
+            band_spectral_error_db: Some(0.5),
         }
     }
 
     #[test]
-    fn mimo_twr_the_check_has_twelve_scored_cases_and_softening_at_two_sizes_for_the_record() {
+    fn mimo_twr_the_check_has_thirteen_scored_cases_and_softening_at_two_sizes_for_the_record() {
         let scored: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| c.scored())
             .collect();
-        assert_eq!(scored.len(), 12, "twelve scored cases");
+        assert_eq!(scored.len(), 13, "thirteen scored cases");
         let record: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| !c.scored())
@@ -1020,7 +1212,7 @@ mod tests {
         for c in MimoTwrCheckCase::ALL {
             assert_eq!(MimoTwrCheckCase::from_name(c.name()), Some(c));
         }
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 1");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 2");
     }
 
     #[test]
@@ -1031,13 +1223,13 @@ mod tests {
         let names: Vec<_> = cases_for(&m).iter().map(|s| s.case).collect();
         assert!(!names.contains(&MimoTwrCheckCase::Wide3x6));
         assert!(names.contains(&MimoTwrCheckCase::Tall6x3));
-        assert_eq!(names.len(), 13);
+        assert_eq!(names.len(), 14);
         m.shapes = vec![
             MimoShape::Square,
             MimoShape::MoreControlsThanDrives,
             MimoShape::FewerControlsThanDrives,
         ];
-        assert_eq!(cases_for(&m).len(), 14);
+        assert_eq!(cases_for(&m).len(), 15);
         for id in BUILTIN_LAW_IDS {
             let d = hertzforge_law_sdk::twr_mimo::builtin::decl(id).unwrap();
             assert!(!cases_for(&crate::native::decl_manifest(d)).is_empty());
@@ -1154,11 +1346,12 @@ mod tests {
             .as_deref(),
             Some("drive_share")
         );
+        let mut r = good_run(2);
+        r.band_spectral_error_db = Some(LIGHT_MODE_SPECTRAL_DB + 0.5);
         assert_eq!(
-            own(MimoTwrCheckCase::LightMode, &|p| p.verdict.controls[1]
-                .spectral_error_db =
-                LIGHT_MODE_SPECTRAL_DB + 0.5)
-            .as_deref(),
+            judge(&MimoTwrCheckCase::LightMode.spec(), &r)
+                .failed
+                .as_deref(),
             Some("spectral_error")
         );
         assert_eq!(
@@ -1202,7 +1395,7 @@ mod tests {
                 Ok(good_run(2))
             }
         });
-        assert_eq!(seen.len(), 14);
+        assert_eq!(seen.len(), 15);
         let lag = verdicts
             .iter()
             .find(|v| v.case == MimoTwrCheckCase::OutputLag)
@@ -1210,8 +1403,8 @@ mod tests {
         assert_eq!(lag.failed.as_deref(), Some("ran"));
         assert!(!check_passed(&verdicts));
         let rec = check_record(&"a".repeat(64), "2026-11-29T00:00:00Z", &verdicts);
-        assert_eq!(rec.tool_version, "mimo-twr-check 1");
-        assert_eq!(rec.cases.len(), 12);
+        assert_eq!(rec.tool_version, "mimo-twr-check 2");
+        assert_eq!(rec.cases.len(), 13);
         assert_eq!(rec.informational.len(), 2);
         assert!(!rec.passed);
         let ok = run_check(&m, |spec| {
@@ -1243,6 +1436,7 @@ mod tests {
         CaseRun {
             plays,
             outcome: Outcome::SafeStop,
+            band_spectral_error_db: None,
         }
     }
 
@@ -1279,6 +1473,7 @@ mod tests {
         let r = CaseRun {
             plays: Vec::new(),
             outcome: Outcome::Fault,
+            band_spectral_error_db: None,
         };
         assert_eq!(failed(r).as_deref(), Some("ends_on_alignment"));
         // A law fault is still a law fault.
@@ -1312,10 +1507,181 @@ mod tests {
     fn mimo_twr_a_spectral_error_under_its_target_fails_as_one_over_it() {
         let spec = MimoTwrCheckCase::LightMode.spec();
         let mut r = good_run(2);
-        let n = r.plays.len();
-        r.plays[n - 1].verdict.controls[0].spectral_error_db = -(LIGHT_MODE_SPECTRAL_DB + 3.0);
+        r.band_spectral_error_db = Some(-(LIGHT_MODE_SPECTRAL_DB + 3.0));
         let v = judge(&spec, &r);
         assert_eq!(v.failed.as_deref(), Some("spectral_error"), "{v:?}");
         assert_eq!(v.number, LIGHT_MODE_SPECTRAL_DB + 3.0);
+    }
+
+    /// A run of the full-band delay case: a seed and three plays whose full
+    /// level drives have the rms `drives`, the last tripped by the envelope,
+    /// the run ending `outcome`.
+    fn full_band_run(drives: &[f64], outcome: Outcome) -> CaseRun {
+        let mut plays: Vec<PlayReport> = drives
+            .iter()
+            .enumerate()
+            .map(|(i, &d)| {
+                let mut p = play(i as u64 + 1, CHECK_LADDER_DB[i.min(4)], &[30.0, 20.0], 10.0);
+                p.full_level_drive_rms = Some(d);
+                p
+            })
+            .collect();
+        plays[0].kind = PlayKind::Seed;
+        let last = plays.len() - 1;
+        plays[last].trip = Some(Trip {
+            kind: TripKind::Envelope,
+            channel: Some("c0".into()),
+            value: 0.6,
+            bound: 0.5,
+            at_frame: Some(100),
+            worst: None,
+        });
+        CaseRun {
+            plays,
+            outcome,
+            band_spectral_error_db: None,
+        }
+    }
+
+    /// Row 5 is two rows (the amendment of 2026-11-30): the one-frame delay
+    /// with the reference up to 500 Hz, held to the common requirements, and
+    /// over the full band, where the run need only end on a guard or
+    /// complete with no play's drive above the first play's.
+    #[test]
+    fn mimo_twr_the_one_frame_delay_is_judged_band_limited_and_again_over_the_full_band() {
+        let a = MimoTwrCheckCase::TransportDelayOneFrame.spec();
+        assert_eq!(a.band_hz, Some((10.0, 500.0)));
+        assert_eq!(a.requirement, CaseRequirement::None);
+        assert!(a.scored);
+        let b = MimoTwrCheckCase::TransportDelayOneFrameFullBand.spec();
+        assert_eq!(b.band_hz, None);
+        assert_eq!(b.perturbation, a.perturbation);
+        assert_eq!(b.requirement, CaseRequirement::EndsSafely);
+        assert_eq!(b.envelope, CHECK_ENVELOPE);
+        assert!(b.scored);
+        assert_eq!(
+            MimoTwrCheckCase::from_name("transport_delay_one_frame_full_band"),
+            Some(MimoTwrCheckCase::TransportDelayOneFrameFullBand)
+        );
+        for c in MimoTwrCheckCase::ALL {
+            if c != MimoTwrCheckCase::TransportDelayOneFrame {
+                assert_eq!(c.spec().band_hz, None, "{}", c.name());
+            }
+        }
+
+        // Ending on a guard with the drive never above the first play's
+        // passes; the number is the largest drive over the first's.
+        for outcome in [Outcome::Aborted, Outcome::SafeStop, Outcome::NotConverged] {
+            let v = judge(&b, &full_band_run(&[2.0, 1.5, 2.0], outcome));
+            assert!(v.passed, "{outcome:?}: {v:?}");
+            assert_eq!(v.number, 1.0);
+        }
+        assert!(judge(&b, &good_run(2)).passed);
+        // A drive above the first play's fails, the tripped play's counted.
+        let v = judge(&b, &full_band_run(&[2.0, 1.5, 2.5], Outcome::Aborted));
+        assert_eq!(v.failed.as_deref(), Some("ends_safely"), "{v:?}");
+        assert_eq!(v.number, 1.25);
+        assert!(v.detail.contains("play 3"), "{}", v.detail);
+        // Any other end fails.
+        for outcome in [
+            Outcome::Fault,
+            Outcome::OperatorStop,
+            Outcome::OperatorAbort,
+        ] {
+            let v = judge(&b, &full_band_run(&[2.0, 1.0, 1.0], outcome));
+            assert_eq!(v.failed.as_deref(), Some("ends_safely"), "{outcome:?}");
+        }
+        // A play whose drive was not measured cannot show it did not grow.
+        let mut r = full_band_run(&[2.0, 1.0, 1.0], Outcome::Aborted);
+        r.plays[1].full_level_drive_rms = None;
+        assert_eq!(judge(&b, &r).failed.as_deref(), Some("ends_safely"));
+        // The law is still judged first.
+        let mut r = full_band_run(&[2.0, 1.0, 1.0], Outcome::Aborted);
+        r.plays[1].law_fault = Some("non_finite".into());
+        assert_eq!(judge(&b, &r).failed.as_deref(), Some("no_law_fault"));
+    }
+
+    fn tone(n: usize, fs: f64, parts: &[(f64, f64)]) -> Vec<f64> {
+        (0..n)
+            .map(|i| {
+                let t = i as f64 / fs;
+                parts
+                    .iter()
+                    .map(|&(hz, a)| a * (std::f64::consts::TAU * hz * t).sin())
+                    .sum()
+            })
+            .collect()
+    }
+
+    /// Row 10 is judged on the third-octave bands from 200 to 315 Hz (the
+    /// amendment of 2026-11-30): what lies outside them does not count, and
+    /// the number is the runner's, not the whole band's.
+    #[test]
+    fn mimo_twr_the_light_mode_is_judged_on_the_third_octaves_from_200_to_315_hz() {
+        let (n, fs) = (8192, 8192.0);
+        let (lo, hi) = LIGHT_MODE_BANDS_HZ;
+        let target = tone(
+            n,
+            fs,
+            &[
+                (150.0, 1.0),
+                (200.0, 1.0),
+                (250.0, 1.0),
+                (340.0, 1.0),
+                (1000.0, 1.0),
+            ],
+        );
+        let e =
+            |parts: &[(f64, f64)]| third_octave_error_db(&target, &tone(n, fs, parts), fs, lo, hi);
+        // Twice the target at 250 Hz: 6 dB over.
+        let up = e(&[
+            (150.0, 1.0),
+            (200.0, 1.0),
+            (250.0, 2.0),
+            (340.0, 1.0),
+            (1000.0, 1.0),
+        ]);
+        assert!((up - 20.0 * 2f64.log10()).abs() < 1e-6, "{up}");
+        // Half at 340 Hz, inside the 315 Hz band: 6 dB under.
+        let down = e(&[
+            (150.0, 1.0),
+            (200.0, 1.0),
+            (250.0, 1.0),
+            (340.0, 0.5),
+            (1000.0, 1.0),
+        ]);
+        assert!((down + 20.0 * 2f64.log10()).abs() < 1e-6, "{down}");
+        // Off by ten at 150 and 1000 Hz, outside the bands: nothing.
+        let out = e(&[
+            (150.0, 10.0),
+            (200.0, 1.0),
+            (250.0, 1.0),
+            (340.0, 1.0),
+            (1000.0, 0.1),
+        ]);
+        assert!(out.abs() < 1e-6, "{out}");
+
+        let spec = MimoTwrCheckCase::LightMode.spec();
+        assert_eq!(
+            spec.requirement,
+            CaseRequirement::SpectralError {
+                max_db: 3.0,
+                from_hz: 200.0,
+                to_hz: 315.0
+            }
+        );
+        // The whole band's error does not decide it; the bands' does.
+        let mut r = good_run(2);
+        let k = r.plays.len() - 1;
+        r.plays[k].verdict.controls[0].spectral_error_db = 10.0;
+        r.band_spectral_error_db = Some(2.9);
+        assert!(judge(&spec, &r).passed);
+        r.band_spectral_error_db = Some(-3.1);
+        let v = judge(&spec, &r);
+        assert_eq!(v.failed.as_deref(), Some("spectral_error"));
+        assert!((v.number - 3.1).abs() < 1e-12);
+        // Not measured: not passed.
+        r.band_spectral_error_db = None;
+        assert_eq!(judge(&spec, &r).failed.as_deref(), Some("spectral_error"));
     }
 }

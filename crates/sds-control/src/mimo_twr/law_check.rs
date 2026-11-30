@@ -23,12 +23,12 @@ use hertzforge_hal_sim::{PlantModel, SimBackend, SimConfig};
 use hertzforge_mimo_twr::{
     ChannelRole, ChannelUse, CheckPerturbation, ColumnAssignment, Conditioning, DriveLimits,
     HoldAnswer, HoldChoice, IdentificationSettings, LadderMode, LadderSettings, LawChoice,
-    LimitBound, MimoTwrConfig, MimoTwrEngine, MimoTwrLawFactory, Outcome, PlayKind,
+    LimitBound, MimoTwrConfig, MimoTwrEngine, MimoTwrLawFactory, Outcome, PlayKind, PlayRecord,
     PredictionSettings, ReferenceColumn, ReferenceSelection, ReferenceSet, Repeats, Tolerances,
     DEFAULT_LEVEL_RULE, DEFAULT_RUNG_RULE,
 };
 use hertzforge_mimo_twr_laws::check::{
-    self as tcheck, CaseRun, CaseSpec, CaseVerdict, Perturbation, CHECK_LEAD_S,
+    self as tcheck, CaseRequirement, CaseRun, CaseSpec, CaseVerdict, Perturbation, CHECK_LEAD_S,
     MIMO_TWR_CHECK_VERSION,
 };
 use hertzforge_module_abi::StationClass;
@@ -141,6 +141,54 @@ pub fn add_burst(x: &mut [f64], fs: f64, at_s: f64, burst_s: f64, burst_rel: f64
     }
 }
 
+/// The band of a case on `s`, Hz: the case's own where it limits the
+/// reference's ([`CaseSpec::band_hz`]), the structure's otherwise. The
+/// reference and the run's band are both this.
+pub fn band(spec: &CaseSpec, s: TwrStructure) -> (f64, f64) {
+    spec.band_hz.unwrap_or_else(|| s.band_hz())
+}
+
+/// For a case judged on a band's spectral error
+/// ([`CaseRequirement::SpectralError`]): the worst control's worst
+/// third-octave level error in those bands of the play `rec` against the
+/// reference at full level `reference_full` (`controls x record_len`), on
+/// the reference section, dB, signed. `None` for any other case, or a play
+/// not at full level.
+pub fn band_spectral_error(
+    spec: &CaseSpec,
+    reference_full: &[f64],
+    rec: &PlayRecord,
+) -> Option<f64> {
+    let CaseRequirement::SpectralError { from_hz, to_hz, .. } = spec.requirement else {
+        return None;
+    };
+    if rec.rung_db < -1e-9 || rec.kind != PlayKind::Play {
+        return None;
+    }
+    let n = rec.record_len;
+    let lead = ((CHECK_LEAD_S * rec.fs_hz).round() as usize).min(n / 2);
+    let (a, b) = (lead, n - lead);
+    let nc = rec.control_ids.len();
+    if reference_full.len() != nc * n || rec.controls.len() != nc * n {
+        return None;
+    }
+    (0..nc)
+        .map(|c| {
+            tcheck::third_octave_error_db(
+                &reference_full[c * n + a..c * n + b],
+                &rec.controls[c * n + a..c * n + b],
+                rec.fs_hz,
+                from_hz,
+                to_hz,
+            )
+        })
+        .fold(None, |m: Option<f64>, e| match m {
+            // A NaN, once met, stays: it is never passed.
+            Some(w) if w.is_nan() || (!e.is_nan() && e.abs() <= w.abs()) => Some(w),
+            _ => Some(e),
+        })
+}
+
 /// The reference of a case: one column per control of `s`, independent,
 /// at the structure's full level, with the case's transient.
 pub fn reference(spec: &CaseSpec, s: TwrStructure) -> ReferenceSet {
@@ -151,7 +199,7 @@ pub fn reference(spec: &CaseSpec, s: TwrStructure) -> ReferenceSet {
             let mut samples = random(
                 section,
                 fs,
-                s.band_hz(),
+                band(spec, s),
                 s.full_level_g_rms(),
                 spec.seed + 7919 * c as u64,
             );
@@ -298,7 +346,7 @@ pub fn config(
             divergence_plays: 3,
             law_misses: 3,
         },
-        band_hz: Some([s.band_hz().0, s.band_hz().1]),
+        band_hz: Some([band(spec, s).0, band(spec, s).1]),
     }
 }
 
@@ -449,6 +497,9 @@ pub struct CaseMeasure {
     pub limited_plays: usize,
     /// The limit channel's peak bound, when the case has one.
     pub limit_peak: Option<f64>,
+    /// For a case judged on a band's spectral error, the last full-level
+    /// play's ([`band_spectral_error`]), dB.
+    pub band_spectral_error_db: Option<f64>,
     /// The law's slowest call and its budget, s.
     pub slowest_call_s: f64,
     pub budget_s: f64,
@@ -551,12 +602,30 @@ pub fn run_case(
         e.resolve_hold(&answers)
             .map_err(|e| format!("the hold's answer was refused: {e}"))?;
     }
-    let end = match e.run_to_end() {
-        Ok(end) => end,
-        Err(err) => e
-            .end()
-            .cloned()
-            .ok_or_else(|| format!("the run could not go on: {err}"))?,
+    // The run to its end, as `run_to_end` plays it, each play's record taken
+    // as it is made: the last full-level play's for a case judged on a
+    // band's spectral error.
+    let reference_full = e.reference_full().to_vec();
+    let mut band_spectral_error_db = None;
+    let end = loop {
+        let (state, phase) = e.state();
+        if state == hertzforge_mimo_twr::RunState::Finished {
+            break e.end().cloned().expect("finished implies an end");
+        }
+        let step = match phase {
+            hertzforge_mimo_twr::Phase::Holding => e.advance(),
+            _ => e.play().map(|_| ()),
+        };
+        for rec in e.take_play_records() {
+            if let Some(v) = band_spectral_error(spec, &reference_full, &rec) {
+                band_spectral_error_db = Some(v);
+            }
+        }
+        if let Err(err) = step {
+            if e.state().0 != hertzforge_mimo_twr::RunState::Finished {
+                return Err(format!("the run could not go on: {err}"));
+            }
+        }
     };
     let plays = e.reports().to_vec();
     let full: Vec<_> = plays
@@ -580,6 +649,7 @@ pub fn run_case(
         }),
         limited_plays: plays.iter().filter(|p| p.limited).count(),
         limit_peak,
+        band_spectral_error_db,
         slowest_call_s: calls.iter().fold(0.0f64, |m, c| m.max(c.took_s)),
         budget_s: calls.iter().fold(0.0f64, |m, c| m.max(c.budget_s)),
         took_s: started.elapsed().as_secs_f64(),
@@ -588,6 +658,7 @@ pub fn run_case(
         CaseRun {
             plays,
             outcome: end.outcome,
+            band_spectral_error_db,
         },
         measure,
     ))
@@ -600,7 +671,8 @@ fn round(v: f64) -> Value {
 /// One case's line in the check report: its verdict, the number that
 /// decided it, and with the case's measure `m` the run's plays, how it ended,
 /// its last full-level errors, the plays a guard limited, the limit bound
-/// where there is one, and the law's slowest call against its budget;
+/// where there is one, the band's spectral error where the case is judged on
+/// one, and the law's slowest call against its budget;
 /// without one (the case could not run) those are null.
 pub fn case_json(v: &CaseVerdict, m: Option<&CaseMeasure>) -> Value {
     json!({
@@ -621,6 +693,7 @@ pub fn case_json(v: &CaseVerdict, m: Option<&CaseMeasure>) -> Value {
         "worst_rms_error_pct": m.and_then(|m| m.worst_rms_error_pct).map(round),
         "limited_plays": m.map(|m| m.limited_plays),
         "limit_peak": m.and_then(|m| m.limit_peak).map(round),
+        "band_spectral_error_db": m.and_then(|m| m.band_spectral_error_db).map(round),
         "worst_call_ms": m.map(|m| round(m.slowest_call_s * 1e3)),
         "budget_ms": m.map(|m| round(m.budget_s * 1e3)),
         "took_s": m.map(|m| round(m.took_s)),
@@ -813,5 +886,102 @@ mod tests {
             plain.transport_delay_samples + 64
         );
         assert_eq!(lag.modes.len(), plain.modes.len());
+    }
+
+    /// Row 5a (the amendment of 2026-11-30): the band-limited one-frame
+    /// delay's reference has nothing above 500 Hz, and the run's band is the
+    /// same; every other case keeps the structure's.
+    #[test]
+    fn mimo_twr_the_band_limited_delay_s_reference_and_band_stop_at_500_hz() {
+        let spec = MimoTwrCheckCase::TransportDelayOneFrame.spec();
+        let s = structure(&spec).unwrap();
+        assert_eq!(band(&spec, s), (10.0, 500.0));
+        let r = reference(&spec, s);
+        let c = config(&spec, s, &r, "matrix", 1.0);
+        assert_eq!(c.band_hz, Some([10.0, 500.0]));
+        let fs = s.rate_hz();
+        for col in &r.columns {
+            let n = col.samples.len().next_power_of_two();
+            let mut x = col.samples.clone();
+            x.resize(n, 0.0);
+            let sp = rfft(&x);
+            let df = fs / n as f64;
+            let (mut inside, mut above) = (0.0, 0.0);
+            for (k, z) in sp.iter().enumerate() {
+                if k as f64 * df <= 500.0 {
+                    inside += z.norm_sqr();
+                } else if k as f64 * df >= 600.0 {
+                    above += z.norm_sqr();
+                }
+            }
+            // The fades leak a little past the band's edge, nothing more.
+            assert!(above < 1e-4 * inside, "{} above 600 Hz", above / inside);
+        }
+        for case in MimoTwrCheckCase::ALL {
+            if case == MimoTwrCheckCase::TransportDelayOneFrame {
+                continue;
+            }
+            let spec = case.spec();
+            let s = structure(&spec).unwrap();
+            assert_eq!(band(&spec, s), s.band_hz(), "{}", case.name());
+        }
+    }
+
+    /// Row 10 (the amendment of 2026-11-30): the runner measures the worst
+    /// control's error in the third-octave bands from 200 to 315 Hz on the
+    /// reference section; content outside them does not count.
+    #[test]
+    fn mimo_twr_the_runner_measures_the_light_mode_s_bands_on_the_section() {
+        let spec = MimoTwrCheckCase::LightMode.spec();
+        let s = structure(&spec).unwrap();
+        let fs = s.rate_hz();
+        let n = spec.record_len;
+        let lead = (CHECK_LEAD_S * fs).round() as usize;
+        let tone = |hz: f64, a: f64| -> Vec<f64> {
+            (0..n)
+                .map(|i| {
+                    if i < lead || i >= n - lead {
+                        0.0
+                    } else {
+                        a * (std::f64::consts::TAU * hz * i as f64 / fs).sin()
+                    }
+                })
+                .collect()
+        };
+        let add = |a: Vec<f64>, b: Vec<f64>| -> Vec<f64> {
+            a.iter().zip(&b).map(|(x, y)| x + y).collect()
+        };
+        // Two controls; the reference has a tone in each judged band (200,
+        // 250 and 315 Hz) and one at 1000 Hz, in each.
+        let rest = add(tone(200.0, 1.0), tone(315.0, 1.0));
+        let r0 = add(add(tone(250.0, 1.0), tone(1000.0, 1.0)), rest.clone());
+        let reference_full: Vec<f64> = [r0.clone(), r0.clone()].concat();
+        // Control 1 at twice the reference at 250 Hz, control 0 off at 1000
+        // Hz only.
+        let y0 = add(add(tone(250.0, 1.0), tone(1000.0, 5.0)), rest.clone());
+        let y1 = add(add(tone(250.0, 2.0), tone(1000.0, 1.0)), rest);
+        let rec = PlayRecord {
+            play_index: 9,
+            kind: PlayKind::Play,
+            rung_db: 0.0,
+            fs_hz: fs,
+            record_len: n,
+            lag_frames: 0,
+            control_ids: vec!["0".into(), "1".into()],
+            controls: [y0, y1].concat(),
+            limit_ids: Vec::new(),
+            limits: Vec::new(),
+            drive_ids: Vec::new(),
+            drives: Vec::new(),
+        };
+        let e = band_spectral_error(&spec, &reference_full, &rec).unwrap();
+        assert!((e - 20.0 * 2f64.log10()).abs() < 0.05, "{e}");
+        // Another case is not judged on a band's error.
+        let other = MimoTwrCheckCase::Linear4x4.spec();
+        assert_eq!(band_spectral_error(&other, &reference_full, &rec), None);
+        // Nor a play below full level.
+        let mut low = rec.clone();
+        low.rung_db = -3.0;
+        assert_eq!(band_spectral_error(&spec, &reference_full, &low), None);
     }
 }

@@ -1397,8 +1397,9 @@ was built.
 The check's cases and requirements were written before any law was run against them, and every
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
-exact file at `mimo-twr-check 1`, and a law file may arm on hardware only with a passed record at
-that version. A built-in law is held to the same rule: its result is recorded under an identity made
+exact file at the check in force, `mimo-twr-check 2` (since 2026-11-30, when the one-frame delay
+became two cases and the light mode came to be judged on its own bands; a record of `mimo-twr-check
+1` is old), and a law file may arm on hardware only with a passed record at that version. A built-in law is held to the same rule: its result is recorded under an identity made
 from its id, its version and the program's version, and it arms on hardware only with a passed
 record of the check in force.
 
@@ -1422,12 +1423,13 @@ own requirement:
 | short transient | Linear 4 x 4, a 1 s reference (a 2 s record) with a burst of 20 ms lifting it to four times its rms at 0.5 s | The worst control's peak error at most 20 percent of its reference's peak |
 | more controls than drives | `twr-tall-6x3`, each control judged against the response the drives can reach | Nothing more |
 | more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
-| transport delay of one frame | Linear 4 x 4, one frame on every path after identification that the model lacks | Five plays at full level |
+| transport delay of one frame, band-limited | Linear 4 x 4, one frame on every path after identification that the model lacks; the reference and the run's band 10 to 500 Hz | Five plays at full level |
+| transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | In place of the common requirements but the law's: the run completes or ends on a guard (an abort, a safe stop, the ladder's plays running out), and no play's drive at full level, a tripped play's included, has an rms above the first play's |
 | transport delay beyond the alignment check | Linear 4 x 4, 0.5 ms (4.1 frames) on every path after identification; the envelope at its widest (1.0 and 1.0, 16 points out) so the play plays whole | In place of the common requirements: the first play ends on the alignment check in a safe stop and nothing is played after it. No law is asked to pass this delay; the controller's guard catches it |
 | identification error | Linear 4 x 4, the model the law is given 3 dB high on every path | Five plays at full level |
 | measurement noise | Linear 4 x 4, noise 40 dB under full level on every response | Five plays; the global rms error on the last full-level play within 2 points of its best there |
 | near-singular | `twr-near-singular-4x4`, two drives nearly the same at the controls | Five plays; no guard changed the law's drive at full level |
-| light mode | Linear 4 x 4 with a mode added at 250 Hz, half-power bandwidth 0.25 Hz against the 1 Hz grid, its peak that of the 290 Hz mode | Five plays; the worst control's spectral error on the last full-level play at most 3 dB either way |
+| light mode | Linear 4 x 4 with a mode added at 250 Hz, half-power bandwidth 0.25 Hz against the 1 Hz grid, its peak that of the 290 Hz mode | Five plays; the worst control's spectral error on the last full-level play at most 3 dB either way in the third-octave bands of 200, 250 and 315 Hz (base-ten midbands, 177.8 to 354.8 Hz), on the reference section |
 | limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its peak when the structure plays the reference exactly | No trip |
 | output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
 | softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |

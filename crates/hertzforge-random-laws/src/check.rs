@@ -232,8 +232,10 @@ pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 
 /// The version of the MIMO TWR law check in force, held from the world's
 /// first day: a MIMO TWR law file is cleared for hardware only by a record of
-/// this check.
-pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 1";
+/// this check. Version 2 (2026-11-30): the one-frame delay as two cases, band
+/// limited and full band, and the light mode judged on its own third-octave
+/// bands.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 2";
 
 /// The check version a world's records are held to, or `None` for a world
 /// whose records are not held to their version yet.

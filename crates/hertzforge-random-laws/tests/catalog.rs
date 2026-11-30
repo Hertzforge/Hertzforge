@@ -851,11 +851,11 @@ fn mimo_twr_the_world_is_named_and_its_law_files_are_imported_by_path() {
 fn mimo_twr_a_record_clears_a_file_only_at_its_check_in_force() {
     assert_eq!(
         hertzforge_random_laws::TWR_MIMO_CHECK_VERSION,
-        "mimo-twr-check 1"
+        "mimo-twr-check 2"
     );
     assert_eq!(
         hertzforge_random_laws::check_version_in_force(LawWorld::TwrMimo),
-        Some("mimo-twr-check 1")
+        Some("mimo-twr-check 2")
     );
     assert_eq!(
         hertzforge_random_laws::check_version_in_force(LawWorld::SineMimo),
@@ -883,6 +883,7 @@ fn mimo_twr_a_record_clears_a_file_only_at_its_check_in_force() {
     for old in [
         hertzforge_random_laws::TWR_CHECK_VERSION,
         "mimo-twr-check 0",
+        "mimo-twr-check 1",
     ] {
         let rec = CheckRecord::new(
             file.id.clone(),
@@ -897,7 +898,7 @@ fn mimo_twr_a_record_clears_a_file_only_at_its_check_in_force() {
                 current,
             }) => {
                 assert_eq!(tool_version, old);
-                assert_eq!(current, "mimo-twr-check 1");
+                assert_eq!(current, "mimo-twr-check 2");
             }
             other => panic!("{old}: {other:?}"),
         }

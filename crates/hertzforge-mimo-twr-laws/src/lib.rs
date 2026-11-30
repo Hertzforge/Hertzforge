@@ -74,6 +74,6 @@ mod tests {
             assert_eq!(builtin_id(id), None);
         }
         assert_eq!(default_law(), "matrix");
-        assert_eq!(TWR_MIMO_CHECK_VERSION, "mimo-twr-check 1");
+        assert_eq!(TWR_MIMO_CHECK_VERSION, "mimo-twr-check 2");
     }
 }
