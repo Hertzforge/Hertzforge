@@ -116,7 +116,9 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
            label: str | None = None, drag: dict[str, Any] | None = None,
            window: Sequence[float] | None = None, level: int = 0, rows: int = 1,
            snap: dict[str, float] | None = None,
-           within: tuple[float, float] | None = None) -> dict[str, Any]:
+           within: tuple[float, float] | None = None,
+           between: tuple[float, float] | None = None,
+           figures: int | None = None) -> dict[str, Any]:
     """A span of x behind a spectrum's curves: a `frame` averaged from, a
     `cut` left out, a `span` (its edges drawn, nothing shaded), or lines `over` or
     `under` an abort limit, shaded in the limit's color. With
@@ -131,7 +133,14 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
     A dragged span that is what is kept of a record carries `within`, the
     record's ends: the span stays between them while it is dragged, and the
     `cut` regions drawn with it follow its edges, one from the low end to its
-    x0 and one from its x1 to the high end."""
+    x0 and one from its x1 to the high end. A dragged span that only has to
+    stay clear of what is beside it carries `between`, the ends of the gap it
+    may be dragged in (a shock window, from where the window before it closes
+    to where the next one opens): it stays between them while it is dragged,
+    and nothing else on the plot moves with it. With `figures` an edge let go is
+    sent rounded to that many significant figures: a pointer is let go at a
+    pixel, and a frequency read off one to twelve figures is not a setting
+    anyone chose."""
     out: dict[str, Any] = {'x0': float(x0), 'x1': float(x1), 'kind': kind}
     if label:
         out['label'] = label
@@ -145,17 +154,32 @@ def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', '
         out['snap'] = {key: float(value) for key, value in snap.items()}
     if within is not None:
         out['within'] = {'low': float(within[0]), 'high': float(within[1])}
+    if between is not None:
+        out['between'] = {'low': float(between[0]), 'high': float(between[1])}
+    if figures is not None:
+        out['figures'] = int(figures)
     return out
 
 
-def dragging(op: str, params: dict[str, Any], low: str, high: str | None = None
-             ) -> dict[str, Any]:
+def dragging(op: str, params: dict[str, Any], low: str, high: str | None = None,
+             only: Literal['low', 'high'] | None = None,
+             live: dict[str, Any] | None = None) -> dict[str, Any]:
     """What makes a region draggable: the operation that sets the span,
     run with `params` and the new x0 as `low` and, when `high` is given,
-    the new x1 as `high`. Without `high` only the whole span slides."""
+    the new x1 as `high`. Without `high` only the whole span slides. With
+    `only` that edge alone is dragged, and only its param is sent: the
+    other edge is not a setting (a low-pass has no low edge). `live`
+    ({'op', 'params'}) is a reading that changes nothing, run with the
+    edges as they stand while the span is still being dragged: its
+    `spectrum` view's curves take the place of the curves on the plot
+    dragged on, so what the edge does is seen before it is let go."""
     out: dict[str, Any] = {'op': op, 'params': dict(params), 'low': low}
     if high is not None:
         out['high'] = high
+    if only is not None:
+        out['only'] = only
+    if live is not None:
+        out['live'] = {'op': live['op'], 'params': dict(live['params'])}
     return out
 
 
@@ -199,13 +223,17 @@ def reading(title: str, rows: Sequence[dict]) -> dict[str, Any]:
 
 
 def gizmo(origin: Sequence[float], axes: Sequence[Sequence[float]], slide: dict[str, Any],
-          turn: dict[str, Any]) -> dict[str, Any]:
+          turn: dict[str, Any] | None = None) -> dict[str, Any]:
     """Arrows and rings at `origin`, along the three `axes`, to drag in a `shape3d` view:
     letting go runs `slide` or `turn`, each {'op', 'params', 'values', 'adds'}: `values` names
     the param a drag along an axis goes in, in meters or degrees, and `adds` (optional) the
-    other params that axis adds."""
-    return {'origin': [float(v) for v in origin], 'axes': [[float(v) for v in row] for row in axes],
-            'slide': slide, 'turn': turn}
+    other params that axis adds. An axis `values` does not name has no arrow or ring, and with
+    no `turn` there are arrows alone."""
+    out = {'origin': [float(v) for v in origin], 'axes': [[float(v) for v in row] for row in axes],
+           'slide': slide}
+    if turn is not None:
+        out['turn'] = turn
+    return out
 
 
 def shape3d(title: str, unit: str, nodes: np.ndarray,

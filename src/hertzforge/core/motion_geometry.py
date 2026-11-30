@@ -74,12 +74,15 @@ TRANSLATIONS = 3
 QUANTITIES = ('acceleration', 'velocity', 'displacement')
 #: how far a motion must stand above the next, in amplitude, to be counted
 CLEAR = 5.0
-#: the candidate bands the default band is chosen among: this many spectral lines each,
-#: the fewest a count of motions is steady on, so the singular values are read nearly
-#: line by line and the band can end close under the first mode
-BAND_LINES = 4
-#: and no more bands than this: they are widened to hold more lines where there would be
-MOST_BANDS = 256
+#: the candidate bands the default band is chosen among: the fewest lines that hold this
+#: many spectra, lines times frames, which a count of motions is steady on. Frames of a
+#: second or so are then read a line or a few at a time, so the band can end close under
+#: the first mode, and a record read as one frame in bands of that many lines
+BAND_SPECTRA = 160
+#: and no more bands than this, for the time they take: they are widened to hold more
+#: lines where there would be. A count that is reached at a few hertz a band throws away
+#: the low frequencies the rigid motion is read in
+MOST_BANDS = 2048
 #: how many bands above the lowest that moves the rigid band may start
 REACH = 3
 #: the parts a band is cut into to take its subspace to zero frequency, and
@@ -392,6 +395,8 @@ class _Pool:
         self.spacing: float = max(float(freq[1] - freq[0]) for freq, _s, _x in self.parts)
         self.top: float = min(float(freq[-1]) for freq, _s, _x in self.parts)
         self.frames: int = sum(lines.shape[1] for _f, _s, lines in self.parts)
+        #: the frames of the history with the fewest
+        self.fewest: int = min(lines.shape[1] for _f, _s, lines in self.parts)
 
     def lines_in(self, low: float, high: float) -> int:
         """The lines of the history with the fewest in [low, high)."""
@@ -407,9 +412,13 @@ class _Pool:
         count = self.parts[0][2].shape[0]
         out = np.zeros((count, count))
         for freq, scale, lines in self.parts:
-            keep = (freq >= low) & (freq < high) & (freq > 0)
-            if not keep.any():
+            # the lines are in order, so the band is a run of them: found, not searched for
+            # among every line, since there is a band for every few lines of a long record
+            first, last = np.searchsorted(freq, [low, high])
+            first = max(int(first), 1)
+            if last <= first:
                 continue
+            keep = slice(first, int(last))
             cut = lines[:, :, keep] * np.sqrt(scale[keep] * (freq[1] - freq[0]))
             flat = cut.reshape(count, -1)
             out += np.real(flat.conj() @ flat.T)
@@ -441,13 +450,15 @@ def clear_motions(values: np.ndarray) -> int:
 
 
 def _candidate_bands(pool: _Pool) -> np.ndarray:
-    """The edges of bands of `BAND_LINES` lines, of the history whose
+    """The edges of bands of the fewest lines that hold `BAND_SPECTRA`
+    spectra in the history with the fewest frames, of the history whose
     lines are farthest apart, from its second line to half the lowest top
     line; of more lines each where that would be more than `MOST_BANDS`
     bands. An edge lies midway between two lines, so no line is on one."""
     lowest = 1.5 * pool.spacing
     span = pool.top / 2 - lowest
-    lines = max(BAND_LINES, int(np.ceil(span / pool.spacing / MOST_BANDS)))
+    lines = max(int(np.ceil(BAND_SPECTRA / pool.fewest)),
+                int(np.ceil(span / pool.spacing / MOST_BANDS)))
     width = lines * pool.spacing
     return lowest + width * np.arange(max(int(np.floor(span / width)), 0) + 1)
 
@@ -462,8 +473,8 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
     way together give the motions none has alone. The frames are each
     history's own averaging, or `averagings` where given.
 
-    With no `band`, it is the lowest run of bands of `BAND_LINES`
-    spectral lines in which six motions stand `CLEAR` times above the
+    With no `band`, it is the lowest run of bands of `BAND_SPECTRA`
+    spectra in which six motions stand `CLEAR` times above the
     seventh, read from the singular values of the channels' spectra band
     by band (`Motion.values`): below it the
     excitation has not started, and above it the structure bends. Where
@@ -518,7 +529,7 @@ def rigid_motion(histories: Sequence[Any], band: tuple[float, float] | None = No
                 edges, values, [vectors[:, :TRANSLATIONS] for _a, vectors in found]
             ) if turned else None
             if translating is None:
-                band = _lowest_band(edges, values)
+                band = _lowest_band(edges, values, pool.spacing)
             else:
                 band, count, without_six = translating, TRANSLATIONS, str(six)
     low, high = float(band[0]), float(band[1])
@@ -581,11 +592,14 @@ def _unclear(values: np.ndarray, low: float, high: float) -> str:
             f'strongest motion is {ratio:.1f} times the seventh, and {CLEAR:g} times is needed.')
 
 
-def _lowest_band(edges: np.ndarray, values: np.ndarray) -> tuple[float, float]:
+def _lowest_band(edges: np.ndarray, values: np.ndarray, spacing: float) -> tuple[float, float]:
     """The band read when no run of bands holds six clear motions or three: `REACH` bands
-    on from the lowest in which anything stands clear, or from the lowest there is."""
+    on from the lowest in which anything stands clear, or from the lowest there is, and
+    as many more as hold the lines the bending is taken out with (`_at_zero`)."""
     start = next((k for k, row in enumerate(values) if clear_motions(row)), 0)
-    return float(edges[start]), float(edges[min(start + REACH + 1, len(edges) - 1)])
+    lines = max(round(float(edges[1] - edges[0]) / spacing), 1)
+    reach = max(REACH + 1, int(np.ceil(3 * SUB_BAND_LINES / lines)))
+    return float(edges[start]), float(edges[min(start + reach, len(edges) - 1)])
 
 
 def _clear_band(edges: np.ndarray, values: np.ndarray, histories: int) -> tuple[float, float]:
@@ -697,9 +711,40 @@ def _symmetric(upper: np.ndarray) -> np.ndarray:
     return out + np.triu(out, 1).T
 
 
+def _conditions(basis: np.ndarray, sensors: Mapping[int, list]) -> tuple[np.ndarray, np.ndarray]:
+    """The linear conditions of `_linear_start`, a row for every pair of
+    channels of one sensor, and what each equals."""
+    rows, ones = [], []
+    for members in sensors.values():
+        for i, (ri, _ai, _si) in enumerate(members):
+            for rj, _aj, _sj in members[i:]:
+                rows.append(_row_of(basis[ri], basis[rj]))
+                ones.append(1.0 if ri == rj else 0.0)
+    return np.array(rows), np.array(ones)
+
+
+def _settles(sensors: Mapping[int, list]) -> bool:
+    """Whether the linear conditions of these sensors settle their lines:
+    whether, on a layout of the same sensors that is exactly rigid, they
+    leave nothing unsettled but G2.
+
+    The conditions of one sensor are not independent of the others', so
+    their count does not say it: three tri-axial sensors give eighteen
+    that settle fifteen numbers, four give twenty-four that settle
+    eighteen, and five settle the twenty there are. On measured motion
+    the ones that settle nothing do not show as zeros, only as singular
+    values as small as the noise, so they are counted here on a layout
+    with none: the same sensors at places and turns drawn once."""
+    count = 1 + max(row for members in sensors.values() for row, _axis, _sign in members)
+    drawn = np.random.default_rng(0).standard_normal(6 * len(sensors))
+    conditions = _conditions(_lines(drawn, sensors, count), sensors)[0]
+    singular = np.linalg.svd(conditions, compute_uv=False)
+    return int(np.count_nonzero(singular > 1e-9 * singular[0])) >= len(_UPPER[0]) - 1
+
+
 def _linear_start(basis: np.ndarray, sensors: Mapping[int, list]) -> np.ndarray | None:
     """The lines [d, r x d] of every channel from the linear conditions,
-    or None when the sensors give too few to settle them.
+    or None when the sensors give too few to settle them (`_settles`).
 
     With lines = basis M, the conditions on a pair of rows of one sensor
     are linear in two symmetric matrices: G1 = M J1 M' (d_i . d_j, one for
@@ -709,15 +754,9 @@ def _linear_start(basis: np.ndarray, sensors: Mapping[int, list]) -> np.ndarray 
     leaves it of rank three, since d has three components. M follows from
     the two up to a rigid move, a scale and the mirror image.
     """
-    rows, ones = [], []
-    for members in sensors.values():
-        for i, (ri, _ai, _si) in enumerate(members):
-            for rj, _aj, _sj in members[i:]:
-                rows.append(_row_of(basis[ri], basis[rj]))
-                ones.append(1.0 if ri == rj else 0.0)
-    if len(rows) < len(_UPPER[0]):
+    conditions, target = _conditions(basis, sensors)
+    if len(conditions) < len(_UPPER[0]) or not _settles(sensors):
         return None
-    conditions, target = np.array(rows), np.array(ones)
     _u, singular, vt = np.linalg.svd(conditions)
     if singular[-2] < 1e-9 * singular[0]:
         return None
@@ -948,11 +987,10 @@ def _looked_into(basis: np.ndarray, groups: Mapping[int, list], poses: np.ndarra
                  for inner, inner_members in (
                      [((key, axis), [(row, axis, sign)]) for row, axis, sign in members]
                      if key == worst else [(key, members)])}
-        # Released, four sensors of three axes leave exactly as many linear conditions as
-        # unknowns, so the linear start is set by the noise and the refine from it can settle
-        # in a minimum near POOR_MISFIT that depends on the last digits of the data. The lines
-        # of a partial fit say nothing about the released channels: that minimum once called
-        # every axis of a sound sensor wrong. A random start is kept only when it fits: while
+        # The refine from a release's linear start can settle in a minimum near POOR_MISFIT.
+        # The lines of a partial fit say nothing about the released channels: such a minimum
+        # once called every axis of a sound sensor wrong. A random start is kept only when it
+        # fits: while
         # another sensor is still wrong, random starts find layouts that fit the rest better
         # than the linear start and point the next release at a sound sensor.
         fit = _started(basis, trial, None)
@@ -1049,7 +1087,9 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     The channels of one node are one sensor: its axes at right angles
     and its lines through one point. The fit starts from the linear
     conditions (`_linear_start`) where the sensors give enough of them,
-    about twenty, and is taken unless it leaves more than `POOR_MISFIT`
+    twenty that are independent (`_settles`: five tri-axial sensors, or
+    three and two of two axes), and is taken unless it leaves more than
+    `POOR_MISFIT`
     of the motion unexplained. A poor one is looked into for DOFs labeled
     wrong (`_looked_into`), and what is found is in the notes: a sensor
     whose axes are a left-handed set, and a channel that does not measure
@@ -1060,8 +1100,8 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     Without a linear start, or when a poor fit is not explained by its
     labels, the fit is started from random poses, `STARTS` times or
     `AFTER_LINEAR`, stopping at the first that leaves under
-    `GOOD_MISFIT`, and the best is taken; three tri-axial sensors alone
-    are placed this way. Every start is run, not only until some agree:
+    `GOOD_MISFIT`, and the best is taken; three or four tri-axial sensors
+    alone are placed this way. Every start is run, not only until some agree:
     a wrong layout that fits partly is found from more starts than the
     right one.
 

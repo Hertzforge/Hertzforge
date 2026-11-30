@@ -215,11 +215,21 @@
           "type": "object", "required": ["low", "high"], "additionalProperties": false,
           "properties": {"low": {"type": "number"}, "high": {"type": "number"}}
         },
+        "between": {
+          "type": "object", "required": ["low", "high"], "additionalProperties": false,
+          "properties": {"low": {"type": "number"}, "high": {"type": "number"}}
+        },
+        "figures": {"type": "integer", "minimum": 1},
         "drag": {
           "type": "object", "required": ["op", "params", "low"], "additionalProperties": false,
           "properties": {
             "op": {"type": "string"}, "params": {"type": "object"},
-            "low": {"type": "string"}, "high": {"type": "string"}
+            "low": {"type": "string"}, "high": {"type": "string"},
+            "only": {"enum": ["low", "high"]},
+            "live": {
+              "type": "object", "required": ["op", "params"], "additionalProperties": false,
+              "properties": {"op": {"type": "string"}, "params": {"type": "object"}}
+            }
           }
         }
       }
@@ -349,7 +359,7 @@
         "link": {"type": "string"},
         "note": {"type": "string"},
         "gizmo": {
-          "type": "object", "required": ["origin", "axes", "slide", "turn"],
+          "type": "object", "required": ["origin", "axes", "slide"],
           "properties": {
             "origin": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
             "axes": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "minItems": 3, "maxItems": 3},

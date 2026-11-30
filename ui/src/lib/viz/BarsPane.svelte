@@ -8,7 +8,7 @@
 	 * plots shade their abort zones. A row with no number draws no bar and keeps its name and its note.
 	 */
 	import type { BarsView } from '$lib/protocol/types';
-	import { barSpan, barsAxis, barText, place } from './bars';
+	import { barSpan, barsAxis, barsSummary, barText, place } from './bars';
 
 	interface Props {
 		view: BarsView;
@@ -31,7 +31,6 @@
 	const height = $derived(TOP + BOTTOM + view.labels.length * ROW);
 	const x = (v: number) => place(axis, left, plotW, v);
 	const unit = $derived(view.value.unit ? ` (${view.value.unit})` : '');
-	const outCount = $derived(view.states.filter((s) => s !== null).length);
 </script>
 
 <div class="bars" data-testid="view-bars">
@@ -39,7 +38,7 @@
 		<h3 class="title">{view.title}</h3>
 	{/if}
 	<p class="summary" aria-live="polite">
-		{outCount === 0 ? `All ${view.labels.length} within limits` : `${outCount} of ${view.labels.length} outside limits`}
+		{barsSummary(view)}
 	</p>
 	<div class="plot" bind:clientWidth={width}>
 		{#if width > 0}

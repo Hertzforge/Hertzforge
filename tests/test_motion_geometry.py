@@ -664,10 +664,66 @@ def test_labels_that_leave_a_layout_that_fits_are_not_found(layout, history, cha
     assert _places_off(layout, found) < 2e-3
 
 
+def _sensors(three, two, one):
+    """Groups as `_sensors_of` gives them, for sensors of three, two and
+    one axis."""
+    out, row = {}, 0
+    for node, axes in enumerate([3] * three + [2] * two + [1] * one, start=1):
+        out[node] = [(row + axis, axis, 1.0) for axis in range(axes)]
+        row += axes
+    return out
+
+
+@pytest.mark.parametrize('three, two, one, settled', [
+    (3, 0, 0, False), (4, 0, 0, False), (5, 0, 0, True),      # 15, 18 and 20 of 18, 24 and 30
+    (3, 1, 0, False), (3, 1, 1, False), (3, 2, 0, True),      # 18, 19 and 20 of 21, 22 and 24
+    (4, 0, 1, False), (4, 0, 2, True), (4, 1, 0, True),
+    (2, 3, 0, True), (2, 2, 2, False), (0, 7, 0, True), (0, 6, 1, False),
+])
+def test_the_linear_start_counts_the_conditions_that_are_independent(three, two, one, settled):
+    """Sensors of three axes settle 6, 11, 15, 18 and 20 numbers for one to
+    five of them, one of two axes three more and one of one axis one more:
+    twenty are needed, and the count of conditions does not say whether
+    they are there."""
+    sensors = _sensors(three, two, one)
+    assert mg._settles(sensors) is settled
+    # on exact motion a start is given where they settle, and it is the layout
+    count = 3 * three + 2 * two + one
+    lines = mg._lines(np.random.default_rng(5).standard_normal(6 * len(sensors)), sensors, count)
+    basis = np.linalg.qr(lines)[0]
+    start = mg._linear_start(basis, sensors)
+    assert (start is not None) is settled
+    if settled:
+        poses = mg._poses_from(start, sensors)
+        assert np.linalg.norm(mg._left_over(basis, sensors, poses)) < 1e-6
+
+
+def test_sensors_short_of_independent_conditions_get_no_start_from_measured_motion():
+    """Three tri-axial sensors and one of two axes give twenty-one
+    conditions that settle eighteen numbers. On measured motion the three
+    that settle nothing are not zeros: they are singular values as small
+    as the noise, and a start taken from them is set by the last digits
+    of the data. There is none, and the fit from random starts is the
+    same from any basis of the motion."""
+    from dataclasses import replace
+
+    from scipy.stats import special_ortho_group
+
+    layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XY'), seed=2)
+    motion = mg.rigid_motion([layout.history()], averagings=[FRAMES])
+    sensors = mg._sensors_of(motion.channels)
+    singular = np.linalg.svd(mg._conditions(motion.basis, sensors)[0], compute_uv=False)
+    assert len(singular) == 21 and singular[-3] < 1e-3 * singular[0] < singular[-4]
+    assert mg._linear_start(motion.basis, sensors) is None
+    misfits = [mg.fit_poses(replace(motion, basis=motion.basis @ special_ortho_group.rvs(
+        mg.MOTIONS, random_state=seed))).misfit for seed in range(8)]
+    assert max(misfits) < mg.GOOD_MISFIT, misfits
+
+
 def test_too_few_sensors_to_look_into_a_poor_fit_say_only_that_it_is_poor():
-    """Three tri-axial sensors and one of two axes give just the conditions a
-    linear start needs. With one sensor released there are too few, so its
-    wrong label is not named: the fit is said to be poor."""
+    """Three tri-axial sensors and one of two axes have no linear start, so
+    a poor fit of them is not looked into and a wrong label is not named:
+    the fit is said to be poor."""
     layout = Layout(kinds=('XYZ', 'XYZ', 'XYZ', 'XY'), seed=2)
     measured = layout.history()
     assert mg.recover([measured], averagings=[FRAMES]).misfit < 0.01
@@ -676,6 +732,130 @@ def test_too_few_sensors_to_look_into_a_poor_fit_say_only_that_it_is_poor():
     assert found.misfit > mg.POOR_MISFIT and not found.left_out
     assert [note for note in found.notes if 'left-handed' in note] == []
     assert any('not explained by rigid sensors' in note for note in found.notes)
+
+
+# ---- the bands the singular values are read in ----------------------------
+
+
+def _pool(spacing, top, fewest):
+    """What `_candidate_bands` reads of a pool."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(spacing=spacing, top=top, fewest=fewest)
+
+
+@pytest.mark.parametrize('frames, lines', [(1, 160), (20, 8), (46, 4), (80, 2), (159, 2),
+                                           (160, 1), (400, 1)])
+def test_a_band_is_the_fewest_lines_that_hold_the_spectra(frames, lines):
+    """A band holds `BAND_SPECTRA` spectra, lines times frames, and no more
+    lines than that takes: four of 46 frames, one of 160, and 160 of a
+    record read as one frame."""
+    edges = mg._candidate_bands(_pool(0.5, 500.0, frames))
+    assert edges[0] == pytest.approx(0.75)
+    assert np.diff(edges) == pytest.approx(0.5 * lines)
+    assert edges[-1] <= 250.0 < edges[-1] + 0.5 * lines
+
+
+def test_a_band_is_no_wider_for_a_faster_sample_rate():
+    """Lines 1 Hz apart to 10 kHz are read four at a time with 46 frames,
+    as they are to 500 Hz. Widened to keep 256 bands they were 20 Hz
+    each, and the low frequencies the rigid motion is read in were three
+    or four steps of the plot."""
+    slow = mg._candidate_bands(_pool(1.0, 500.0, 46))
+    fast = mg._candidate_bands(_pool(1.0, 10000.0, 46))
+    assert np.diff(fast) == pytest.approx(4.0) and len(fast) == 1250
+    np.testing.assert_allclose(fast[:len(slow)], slow)
+
+
+def test_bands_are_widened_only_past_the_most_there_may_be():
+    edges = mg._candidate_bands(_pool(0.01, 1000.0, 400))
+    # 50 000 lines to half the top one: 25 lines a band keeps them under the most
+    assert np.diff(edges) == pytest.approx(0.25)
+    assert mg.MOST_BANDS - 50 < len(edges) - 1 <= mg.MOST_BANDS
+    within = mg._candidate_bands(_pool(0.01, 40.0, 400))
+    assert np.diff(within) == pytest.approx(0.01) and len(within) - 1 <= mg.MOST_BANDS
+
+
+#: frames with lines 0.5 Hz apart, so a level that forgot the spacing would show
+HALVES = Averaging(frame_length=2048, overlap=0.5, window='hann', frames=20)
+
+
+def test_a_record_with_no_room_for_a_band_has_none():
+    """One frame of lines 1 Hz apart to 300 Hz has 148 lines from its second
+    to half its top one, short of the 160 a band of it holds: there is no
+    band, and with 15 Hz more there is one."""
+    assert len(mg._candidate_bands(_pool(1.0, 300.0, 1))) == 1
+    np.testing.assert_allclose(mg._candidate_bands(_pool(1.0, 330.0, 1)), [1.5, 161.5])
+
+
+@pytest.mark.parametrize('low, high', [(0.75, 2.75), (0.0, 1.25), (1.5, 3.5), (20.0, 20.25),
+                                       (-1.0, 0.25), (511.75, 600.0)])
+def test_a_band_takes_the_lines_from_its_lower_edge_up_to_its_upper_one(history, low, high):
+    """The lines of a band are found as a run of them: a line on the lower
+    edge is in it, one on the upper edge is not, and the line at zero
+    frequency is in none."""
+    channels = mg.motion_channels(history)[0]
+    pool = mg._Pool([history], channels, [HALVES])
+    freq, scale, lines = pool.parts[0]
+    keep = (freq >= low) & (freq < high) & (freq > 0)
+    flat = (lines[:, :, keep] * np.sqrt(scale[keep] * (freq[1] - freq[0]))).reshape(len(channels), -1)
+    expected = np.real(flat.conj() @ flat.T) / lines.shape[1]
+    assert keep.sum() == {(0.75, 2.75): 4, (0.0, 1.25): 2, (1.5, 3.5): 4, (20.0, 20.25): 1,
+                          (-1.0, 0.25): 0, (511.75, 600.0): 1}[low, high]
+    np.testing.assert_allclose(pool.cospectrum(low, high), expected, rtol=1e-12, atol=0.0)
+
+
+def test_the_cospectrum_over_every_line_holds_each_channels_mean_square(history):
+    """Its diagonal is a channel's mean square in the band, whatever the
+    lines are apart: over every line it is the mean square of the record."""
+    channels = mg.motion_channels(history)[0]
+    pool = mg._Pool([history], channels, [HALVES])
+    whole = np.diag(pool.cospectrum(0.0, 1e9))
+    np.testing.assert_allclose(whole, np.var(np.asarray(history.ordinate), axis=1), rtol=0.05)
+
+
+@pytest.mark.parametrize('averaging', [
+    FRAMES, None, Averaging(frame_length=256, overlap=0.5, window='hann', frames=160),
+    Averaging(frame_length=2048, overlap=0.5, window='hann', frames=20)],
+    ids=['46 frames', 'one frame', '160 frames', '20 frames'])
+def test_the_motions_are_counted_the_same_however_the_record_is_framed(layout, history, averaging):
+    """Bands of four lines, of one line, of eight and of 160 lines of one
+    frame each hold the spectra a count is steady on: six motions stand
+    clear to where the body starts to bend, the sensors are placed as
+    well, and noise alone has no band in which anything stands clear."""
+    motion = mg.rigid_motion([history], averagings=[averaging])
+    spacing = (motion.bands[1] - motion.bands[0]) / {'46': 4, 'on': 160, '16': 1, '20': 8}[
+        ('one' if averaging is None else str(averaging.frames))[:2]]
+    assert motion.bands[0] == pytest.approx(1.5 * spacing)
+    assert motion.band[0] <= 6.0 and 76.0 < motion.band[1] < 86.0
+    found = mg.fit_poses(motion)
+    assert found.misfit < 2e-3 and not found.notes
+    assert layout.errors(mg.place(found, known=layout.known(FOUR), length_unit='m'))[0] < 2e-3
+    rng = np.random.default_rng(0)
+    noise = TimeHistory(history.abscissa, rng.standard_normal(history.ordinate.shape),
+                        response_dof=layout.dofs, ordinate_dim='acceleration',
+                        ordinate_unit='m/s**2')
+    pool = mg._Pool([noise], mg.motion_channels(noise)[0], [averaging])
+    values = np.array([mg._amplitudes(pool.cospectrum(a, b))[0][:8]
+                       for a, b in itertools.pairwise(mg._candidate_bands(pool))])
+    assert len(values) > 30 and not any(mg.clear_motions(row) for row in values)
+    # a motion stands clear at five times the next; noise alone comes nowhere near
+    assert (values[:, :-1] / values[:, 1:]).max() < 1.5
+
+
+@pytest.mark.parametrize('lines, bands', [(4, 4), (1, 12), (2, 6), (3, 4), (160, 4)])
+def test_the_lowest_band_holds_the_lines_the_bending_is_taken_out_with(lines, bands):
+    """Where neither six motions nor three stand clear the lowest bands
+    are read: three on from the first, and of bands of a line or two as
+    many as hold the twelve lines the bending is taken out with."""
+    spacing = 0.5
+    edges = 0.75 + spacing * lines * np.arange(40)
+    quiet = np.tile(np.linspace(1.0, 0.9, 8), (39, 1))
+    assert mg._lowest_band(edges, quiet, spacing) == (edges[0], edges[bands])
+    moving = quiet.copy()
+    moving[5, 0] = 100.0
+    assert mg._lowest_band(edges, moving, spacing) == (edges[5], edges[5 + bands])
+    assert mg._lowest_band(edges[:3], quiet[:2], spacing) == (edges[0], edges[2])
 
 
 # ---- the geometry ---------------------------------------------------------

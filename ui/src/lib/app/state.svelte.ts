@@ -40,6 +40,7 @@ import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
 import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
+import { draggedEdges } from '$lib/viz/keptSpan';
 import { liveTestOf, TestTypeView, type LiveTest, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createAnalysisServer } from '$lib/protocol/mock/analysis';
@@ -85,6 +86,15 @@ function message(err: unknown): string {
 	if (err instanceof RequestError) return err.message;
 	if (err instanceof Error) return err.message;
 	return String(err);
+}
+
+/**
+ * Whether a row holds a param so that its form does not ask it: an object the tree's selection
+ * names, a field the row leaves out, the solid a form that applies as it goes is editing.
+ */
+function heldByRow(row: ActionRow | null, p: ParamDescriptor): boolean {
+	if (!row) return false;
+	return (!!p.options_from && !!row.fill && p.name in row.fill) || (!!row.live && p.name === 'solid') || !!row.omit?.includes(p.name);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -233,7 +243,7 @@ class AnalyzeState {
 		return this.params
 			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
 			.filter((p) => p.name !== this.op?.commits)
-			.filter((p) => !p.in_view && !(p.options_from && row?.fill && p.name in row.fill) && !(row?.live && p.name === 'solid') && !row?.omit?.includes(p.name))
+			.filter((p) => !p.in_view && !heldByRow(row, p))
 			.map((p) => (p.name === 'format' && row?.formats ? { ...p, options: row.formats.map(({ value, label }) => ({ value, label })) } : p))
 			.map((p) => {
 				// the row's own words for a param's options, and the options it offers: DOF Mapping's
@@ -445,12 +455,12 @@ class AnalyzeState {
 	}
 
 	/** A draggable span on what the selection shows let go at new edges: its operation runs with them, and what it stored is drawn. */
-	async spanOnSelection(drag: { op: string; params: Record<string, unknown>; low: string; high?: string }, x0: number, x1: number): Promise<void> {
+	async spanOnSelection(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
 		this.runError = null;
 		// a field being typed in keeps its own text; let go of it, so it shows what the drag stores
 		if (typeof document !== 'undefined' && document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, [drag.low]: x0, ...(drag.high ? { [drag.high]: x1 } : {}) } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, ...draggedEdges(drag, x0, x1) } }, { timeoutMs: RUN_TIMEOUT_MS });
 			// the plot is the same records: only the regions over it are drawn again, below
 			if (res.project) this.app.project.apply(res.project, !this.settingDraft);
 		} catch (err) {
@@ -586,11 +596,27 @@ class AnalyzeState {
 
 	/** A row's operation, filled from the selection, with a format the object can be written in. */
 	private openRow(row: ActionRow): void {
-		this.pickAction({ id: row.id, fill: row.fill ?? {} });
+		this.fillFrom(row, row.fill ?? {});
 		this.formRow = row;
+	}
+
+	/** A row's operation takes `fill`, and holds a format the row's object can be written in. */
+	private fillFrom(row: ActionRow, fill: Record<string, string>): void {
+		this.pickAction({ id: row.id, fill });
 		const formats = row.formats;
 		if (formats && !formats.some((f) => f.value === this.currentValues.format)) {
 			this.pickAction({ id: row.id, fill: { format: formats[0].value } });
+		}
+	}
+
+	/**
+	 * A choice the row offers by name holds one of them: where the form holds none of them, `fill`
+	 * takes the one the row fills, or else the first it offers.
+	 */
+	private keepOffered(row: ActionRow, fill: Record<string, string>): void {
+		for (const [key, words] of Object.entries(row.labels ?? {})) {
+			const param = this.op?.params.find((p) => p.name === key);
+			if (param && !param.options && !(String(this.currentValues[key]) in words) && !(key in fill)) fill[key] = row.fill?.[key] ?? Object.keys(words)[0];
 		}
 	}
 
@@ -605,11 +631,8 @@ class AnalyzeState {
 		const given = row.fill ?? {};
 		const moved = (this.op?.params ?? []).some((p) => p.options_from?.startsWith('objects:') && p.name in given && was[p.name] !== given[p.name]);
 		const fill = moved ? { ...given } : Object.fromEntries(Object.entries(given).filter(([key, text]) => was[key] !== text));
-		// a choice the row offers by name holds one of them: a record no longer picked gives way to the first that is
-		for (const [key, words] of Object.entries(row.labels ?? {})) {
-			const param = this.op?.params.find((p) => p.name === key);
-			if (param && !param.options && !(String(this.currentValues[key]) in words) && !(key in fill)) fill[key] = row.fill?.[key] ?? Object.keys(words)[0];
-		}
+		// a record no longer picked gives way to the first that is
+		this.keepOffered(row, fill);
 		const before = JSON.stringify(this.currentValues);
 		this.pickAction({ id: row.id, fill });
 		this.formRow = row;
@@ -794,14 +817,76 @@ class AnalyzeState {
 	/**
 	 * A span on a reading's plot let go at new edges (a band dragged on a preview): the form's fields
 	 * the span names take them, and the reading is drawn again from them. An operation that commits
-	 * is previewed, never applied, by a drag. A span of another operation than the one open is left.
+	 * is previewed, never applied, by a drag. A span of another operation than the one open (a shock
+	 * window on the Shocks reading, moved by Shock Window) has no fields here to take the edges: that
+	 * operation is run with them, and the views it answers with take the reading's place. It is left
+	 * on the reading of an operation that waits to be told, which may be a preview: what a preview
+	 * shows is not stored, and a span run from it would be.
 	 */
-	async spanOnReading(drag: { op: string; params: Record<string, unknown>; low: string; high?: string }, x0: number, x1: number): Promise<void> {
+	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
 		const op = this.op;
-		if (!op || !this.reading || drag.op !== op.id) return;
-		const patch = { ...drag.params, [drag.low]: x0, ...(drag.high ? { [drag.high]: x1 } : {}) } as ParamValues;
+		if (!this.reading) return;
+		if (drag.op !== op?.id) {
+			if (!op?.commits) await this.pickInReading({ op: drag.op, params: drag.params }, draggedEdges(drag, x0, x1));
+			return;
+		}
+		// the span is let go: what was asked for while it moved is not drawn over the answer
+		this.liveSeq++;
+		this.liveNext = null;
+		// four figures: an edge let go on a plot is not known closer, and the field shows what was sent
+		const edge = (x: number) => Number(x.toPrecision(4));
+		const patch = { ...drag.params, ...draggedEdges(drag, edge(x0), edge(x1)) } as ParamValues;
 		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
 		await this.run(!!op.commits);
+		// a form that previews as it is typed has now drawn what it holds: the same preview is not
+		// asked for again, and Back takes it off the stage as it does any preview
+		if (op.previews && this.reading && !this.runError) {
+			this.stopPreview();
+			this.previewKey = `${op.id}\u0000${JSON.stringify(this.currentValues)}`;
+			this.previewDrawn = this.reading;
+		}
+	}
+
+	/** The span last reported moving, while the reading asked for it is still out. */
+	private liveNext: { view: number; drag: NonNullable<Region['drag']>; x0: number; x1: number } | null = null;
+	private liveBusy = false;
+	private liveSeq = 0;
+
+	/**
+	 * A span on a reading's plot moved, still held, over the view at `view` in the reading: when
+	 * the span names a reading to draw while it moves (`drag.live`), that reading is run with the
+	 * edges as they stand and its curves are drawn in place of the view's, whose axes and regions
+	 * stay. One request is out at a time, and the newest edges go next, so the curves keep up
+	 * with the pointer however fast it moves.
+	 */
+	spanMovingOnReading(view: number, drag: NonNullable<Region['drag']>, x0: number, x1: number): void {
+		if (!drag.live || !this.reading) return;
+		this.liveNext = { view, drag, x0, x1 };
+		if (!this.liveBusy) void this.drawLive();
+	}
+
+	private async drawLive(): Promise<void> {
+		this.liveBusy = true;
+		try {
+			while (this.liveNext) {
+				const { view, drag, x0, x1 } = this.liveNext;
+				this.liveNext = null;
+				const seq = this.liveSeq;
+				try {
+					const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.live!.op, params: { ...drag.live!.params, ...draggedEdges(drag, x0, x1) } });
+					const got = res.views.find((v) => v.view === 'spectrum');
+					const was = this.reading;
+					const at = was?.views[view];
+					if (seq !== this.liveSeq || !got || got.view !== 'spectrum' || !was || at?.view !== 'spectrum') continue;
+					this.reading = { ...was, views: was.views.map((v, i) => (i === view ? { ...at, series: got.series } : v)) };
+					if (was === this.previewDrawn) this.previewDrawn = this.reading;
+				} catch {
+					// an edge passing through a place the reading refuses: the curves stay until it moves on
+				}
+			}
+		} finally {
+			this.liveBusy = false;
+		}
 	}
 
 	private previewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -939,10 +1024,23 @@ class AnalyzeState {
 		if (op && !this.values[op.id]) this.values[op.id] = defaultValues(this.paramsOf(op));
 	}
 
+	/**
+	 * Defaults: every field the form asks goes back to the operation's default. What its row holds
+	 * without asking stays as the tree's selection filled it (the objects, records and parts
+	 * picked), so the form is still on what is picked and not on the first object of the kind; a
+	 * choice the row offers by name holds one it offers, and a format one the object can be written in.
+	 */
 	resetParams(): void {
 		const op = this.op;
-		if (op) this.values[op.id] = defaultValues(this.paramsOf(op));
+		if (!op) return;
+		const params = this.paramsOf(op);
+		this.values[op.id] = defaultValues(params);
 		this.triedRun = false;
+		const row = this.formRow;
+		if (!row) return;
+		const fill = Object.fromEntries(Object.entries(row.fill ?? {}).filter(([key]) => params.some((p) => p.name === key && heldByRow(row, p))));
+		this.keepOffered(row, fill);
+		this.fillFrom(row, fill);
 	}
 
 	/**

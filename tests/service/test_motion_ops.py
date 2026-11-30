@@ -64,10 +64,10 @@ def test_the_preview_draws_the_sensors_and_changes_nothing(project, validate):
     assert [param.name for param in OP.params] == ['source', 'low', 'high', 'known', 'span',
                                                    'mirror', 'model', 'records', 'more',
                                                    'more_records', 'slides', 'x', 'y', 'z',
-                                                   'seen', 'keep']
-    # what a click in the 3-D view sets is kept with the form and not asked on it
-    assert [param.name for param in OP.params if param.in_view] == ['slides', 'x', 'y', 'z',
-                                                                    'seen']
+                                                   'seen', 'handle', 'slide_by', 'keep']
+    # what a click or a drag in the 3-D view sets is kept with the form and not asked on it
+    assert [param.name for param in OP.params if param.in_view] == [
+        'slides', 'x', 'y', 'z', 'seen', 'handle', 'slide_by']
     assert OP.commits == 'keep' and OP.opens_previewed
     # a point a sensor, an arrow a channel, and a line through each one-axis sensor
     assert scene['unit'] == 'undefined' and scene['nodes'].shape == (11, 3)
@@ -108,9 +108,13 @@ def test_the_singular_values_are_stepped_across_their_bands_with_the_band_to_dra
     # dragged on the plot, the band is the form's own Band from and Band to, previewed again
     assert band['drag'] == {'op': 'project.geometry_from_motion', 'params': {}, 'low': 'low',
                             'high': 'high'}
-    # each band is four lines of the spectra, 1 Hz apart here
+    # each band is the fewest lines that hold 160 spectra, of lines 1 Hz apart here
+    from hertzforge.core.motion_geometry import BAND_SPECTRA
+
+    frames = project['Run'].default_averaging().frames
+    lines = int(np.ceil(BAND_SPECTRA / frames))
     edges = motions['series'][0]['edges']
-    assert edges[0] == 1.5 and np.allclose(np.diff(edges), 4.0)
+    assert lines == 5 and edges[0] == 1.5 and np.allclose(np.diff(edges), float(lines))
     # typed, the band is the one set, and is said as set
     _scene, again, _table, reading = run(project, low=20.0, high=60.0)
     (band,) = again['regions']
@@ -326,10 +330,11 @@ def test_it_is_under_averaging_and_reads_the_frames_set_there(project, measured)
             {'source': 'Run', 'frame_length': length, 'frames': 20},
             objects={name: projects.kind_of(obj) for name, obj in project.items()},
             verbs={name: projects.verbs_of(project, name) for name in project}))
-        # the bands are four lines of the frames set, from the second line up
+        # the bands are lines of the frames set, from the second line up: eight of them
+        # hold the 160 spectra of twenty frames
         bands = project.motion_sensors('Run').motion.bands
         assert bands[0] == pytest.approx(1.5 * rate / length)
-        assert np.diff(bands) == pytest.approx(4.0 * rate / length)
+        assert np.diff(bands) == pytest.approx(8.0 * rate / length)
     project.add('Second', TimeHistory(measured.abscissa, measured.ordinate,
                                       response_dof=list(measured.response_dof),
                                       ordinate_dim='acceleration', ordinate_unit='m/s**2'))
@@ -568,9 +573,9 @@ def test_a_click_slides_the_nearest_one_axis_sensor_and_the_form_keeps_how_far(
     wire_views(views, validate)
     pick = views[0]['pick']
     assert pick['op'] == OP.id and pick['target'] == 'point' and 'in_display' not in pick
-    assert pick['hint'] == ('Click where a one-axis sensor sits: the nearest slides along its '
-                            'axis to there')
-    assert pick['params']['keep'] is False and pick['params']['seen'] == 'none'
+    assert pick['hint'] == ('Click where a one-axis sensor sits and it slides along its axis '
+                            'to there, or drag the arrow on one')
+    assert pick['params']['keep'] is False and pick['params']['seen'] == '0, 0, 0'
     assert pick['params']['slides'] == '' and 'span' not in pick['params']
     before = next(row for row in views[2]['rows'] if row[0] == '90')
     assert before[-1] == 'anywhere along its Z'
@@ -584,7 +589,8 @@ def test_a_click_slides_the_nearest_one_axis_sensor_and_the_form_keeps_how_far(
     assert np.linalg.norm(np.array(after[2:5], dtype=float) - layout.position[90]) < 2e-3
     assert np.linalg.norm(np.array(before[2:5], dtype=float) - layout.position[90]) > 0.02
     kept = clicked[0]['pick']['params']
-    assert kept['slides'].startswith('90: ') and kept['seen'] != 'none'
+    assert kept['slides'].startswith('90: ') and kept['seen'] != '0, 0, 0'
+    assert kept['handle'] == 90, 'the sensor clicked to its place has the arrow'
     assert _rows(clicked[-1])['One-axis sensors'][0].endswith('Slid: 90')
     # the form holds those params now: run again, the click is not acted on again
     again = run(project, **{**kept, 'x': x, 'y': y, 'z': z})
@@ -612,3 +618,54 @@ def test_a_place_already_seen_is_not_a_click_and_a_frame_of_its_own_takes_none(p
         run(project, known='Some Nodes', slides='90 0.05')
     typed = run(project, known='Some Nodes', slides='90: 0.05')
     assert _rows(typed[-1])['One-axis sensors'][0].endswith('Slid: 90')
+
+
+def test_the_arrow_on_a_one_axis_sensor_slides_it_and_no_other_way(project, layout, validate):
+    """One arrow, along the sensor's axis, with nothing to turn: a drag of it slides the
+    sensor it is on by that much. It starts on the first one-axis sensor and goes to the one
+    a click put in its place."""
+    views = run(project, known='Some Nodes')
+    wire_views(views, validate)
+    gizmo = views[0]['gizmo']
+    assert 'turn' not in gizmo and gizmo['slide']['values'] == {'x': 'slide_by'}
+    assert gizmo['slide']['op'] == OP.id and gizmo['slide']['params']['handle'] == 90
+    assert gizmo['slide']['params']['keep'] is False
+    before = next(row for row in views[2]['rows'] if row[0] == '90')
+    assert np.allclose(gizmo['origin'], np.array(before[2:5], dtype=float), atol=1e-5)
+    axes = np.array(gizmo['axes'])
+    assert np.allclose(axes @ axes.T, np.eye(3), atol=1e-9), 'three axes at right angles'
+    journal = list(project.journal)
+    dragged = run(project, **{**gizmo['slide']['params'], 'slide_by': 0.03})
+    wire_views(dragged, validate)
+    assert project.journal == journal, 'a drag previews'
+    after = next(row for row in dragged[2]['rows'] if row[0] == '90')
+    moved = np.array(after[2:5], dtype=float) - np.array(before[2:5], dtype=float)
+    assert np.allclose(moved, 0.03 * axes[0], atol=1e-5), 'along the arrow, by what it was dragged'
+    assert after[-1] == 'slid along its Z to where it was put'
+    kept = dragged[0]['pick']['params']
+    assert kept['slides'] == '90: 0.03' and kept['handle'] == 90
+    assert np.allclose(dragged[0]['gizmo']['origin'], np.array(after[2:5], dtype=float), atol=1e-5)
+    # the form holds what the drag left and not the drag: run again, nothing slides further
+    again = run(project, **kept)
+    assert next(row for row in again[2]['rows'] if row[0] == '90') == after
+    # a second drag adds to the first, and a click near another sensor moves the arrow to it
+    twice = run(project, **{**dragged[0]['gizmo']['slide']['params'], 'slide_by': -0.01})
+    assert twice[0]['pick']['params']['slides'] == '90: 0.02'
+    x, y, z = (float(value) for value in layout.position[100])
+    clicked = run(project, **{**twice[0]['pick']['params'], 'x': x, 'y': y, 'z': z})
+    assert clicked[0]['gizmo']['slide']['params']['handle'] == 100
+    assert clicked[0]['pick']['params']['slides'].startswith('90: 0.02, 100: ')
+    # in a frame of the sensors' own there is nothing to drag
+    assert 'gizmo' not in run(project)[0]
+
+
+def test_the_forms_open_on_a_few_lines_and_the_guides_hold_the_rest():
+    """A form's description is what is read before its fields: a few sentences, with what a
+    click and a drag do in it. The reasoning is in the guides."""
+    from hertzforge.service.ops_rigid_check import OPERATIONS as CHECK
+
+    for op in (OP, *CHECK):
+        assert len(op.summary) < 420, op.id
+        assert op.summary.count('. ') <= 4, op.id
+    assert 'Drag the band on the singular values' in OP.summary
+    assert 'click or drag the arrow' in OP.summary

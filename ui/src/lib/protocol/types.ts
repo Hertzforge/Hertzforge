@@ -178,8 +178,17 @@ export interface Region {
 	snap?: { frame: number; hop: number; low: number; high: number };
 	/** A dragged span that is what is kept of a record, with the record's ends: it stays between them while dragged, and the `cut` regions drawn with it follow its edges. */
 	within?: { low: number; high: number };
-	/** Present when the span is dragged: `op` runs with `params`, the new x0 as `low`, x1 as `high`. */
-	drag?: { op: string; params: Record<string, unknown>; low: string; high?: string };
+	/** The gap a dragged span may be dragged in, when it only has to stay clear of what is beside it. */
+	between?: { low: number; high: number };
+	/** A dragged edge is sent rounded to this many significant figures. */
+	figures?: number;
+	/**
+	 * Present when the span is dragged: `op` runs with `params`, the new x0 as `low`, x1 as `high`.
+	 * With `only`, that edge alone is dragged and only its param is sent. `live` is a reading that
+	 * changes nothing, run with the edges as they stand while the span is dragged: the curves of the
+	 * `spectrum` view it answers are drawn in place of the plot's.
+	 */
+	drag?: { op: string; params: Record<string, unknown>; low: string; high?: string; only?: 'low' | 'high'; live?: { op: string; params: Record<string, unknown> } };
 }
 
 export type Status = 'pass' | 'warn' | 'fail' | 'info';
@@ -363,8 +372,8 @@ export interface MarkSet {
 export interface GizmoAct {
 	op: string;
 	params: Record<string, unknown>;
-	/** The param a drag along each axis goes in. */
-	values: Record<'x' | 'y' | 'z', string>;
+	/** The param a drag along each axis goes in. An axis it does not name has no arrow or ring. */
+	values: Partial<Record<'x' | 'y' | 'z', string>>;
 	/** What else each axis adds. */
 	adds?: Record<'x' | 'y' | 'z', Record<string, unknown>>;
 }
@@ -374,7 +383,8 @@ export interface Gizmo3D {
 	origin: [number, number, number];
 	axes: [number, number, number][];
 	slide: GizmoAct;
-	turn: GizmoAct;
+	/** Absent where nothing turns: the gizmo is arrows alone. */
+	turn?: GizmoAct;
 	/** A drag's length in the view's unit, to meters; absent where the service takes it in the view's unit. */
 	to_si?: number;
 }

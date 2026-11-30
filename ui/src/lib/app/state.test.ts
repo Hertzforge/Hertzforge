@@ -260,12 +260,70 @@ describe('a span dragged on a preview', () => {
 		expect(a.reading?.title).toBe('Infer Geometry, preview');
 	});
 
+	it('keeps four figures of an edge let go', async () => {
+		const { a, runs } = await opened();
+		await a.spanOnReading(band, 1.5, 60.84947765721793);
+		expect(runs.at(-1)?.params).toMatchObject({ low: 1.5, high: 60.85 });
+	});
+
 	it('of another operation than the one open runs nothing', async () => {
 		const { a, runs } = await opened();
 		const before = runs.length;
 		await a.spanOnReading({ ...band, op: 'project.set_truncation' }, 1, 2);
 		expect(runs.length).toBe(before);
 		expect(a.currentValues).toMatchObject({ low: 0, high: 0 });
+	});
+});
+
+describe('a span of another operation dragged on a reading', () => {
+	// Brandon, 2026-11-29: a limit the plot shows is set by dragging it on the plot. The Shocks
+	// reading draws each window as a span that Shock Window moves.
+	const shocks = {
+		id: 'project.shocks',
+		title: 'Shocks',
+		workspace: 'shock',
+		modules: ['shock'],
+		outputs: ['spectrum', 'waterfall', 'reading'],
+		params: [geometry]
+	} as unknown as OperationDescriptor;
+	const window2 = { op: 'project.set_shock', params: { history: 'G', shock: 2, record: 1 }, low: 'start', high: 'stop' };
+
+	async function shown() {
+		const made = make();
+		made.app.catalog = { operations: [addBlock, editSolid, shocks] } as never;
+		await made.a.perform({ ...row(shocks), live: true, shows: true } as ActionRow, column);
+		return made;
+	}
+
+	it('runs the operation the span names, with its params and the edges let go', async () => {
+		const { a, runs } = await shown();
+		expect(a.reading?.title).toBe('Shocks');
+		const before = runs.length;
+		await a.spanOnReading(window2, 2.5, 2.9);
+		expect(runs.length).toBe(before + 1);
+		expect(runs.at(-1)).toEqual({ op: 'project.set_shock', params: { history: 'G', shock: 2, record: 1, start: 2.5, stop: 2.9 } });
+		// the views answered take the reading's place, under the reading's own title
+		expect(a.reading?.title).toBe('Shocks');
+		expect(said(a)).toBe('REAL');
+		expect(a.runError).toBeNull();
+	});
+
+	it('refused, says why and draws the span back where it was', async () => {
+		const { a, answers } = await shown();
+		const before = a.reading!.views[0];
+		answers.refuse = 'the events are settled';
+		await a.spanOnReading(window2, 2.5, 2.9);
+		expect(a.runError).toBe('the events are settled');
+		expect(a.reading!.views[0]).not.toBe(before);
+		expect(a.reading!.views[0]).toEqual(before);
+	});
+
+	it('runs nothing where no reading is drawn', async () => {
+		const { a, runs } = await shown();
+		a.endReading();
+		const before = runs.length;
+		await a.spanOnReading(window2, 2.5, 2.9);
+		expect(runs.length).toBe(before);
 	});
 });
 
@@ -504,6 +562,123 @@ describe('the Averaging form, another history picked', () => {
 		expect(a.currentValues.source).toBe('Y');
 		expect(a.currentValues.frame_length, "X's typed frame must not stay on Y's form").toBe(1024);
 		expect(a.currentValues.frames).toBe(25);
+	});
+});
+
+describe('Defaults on an open form', () => {
+	// three histories picked, Infer Geometry opened, Defaults, Preview: the preview read the
+	// project's first history while the stage still named the three picked
+	const history = { name: 'source', label: 'Time history', type: 'enum', options_from: 'objects:time_history' };
+	const infer = {
+		id: 'project.geometry_from_motion',
+		title: 'Infer Geometry',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		commits: 'keep',
+		params: [
+			history,
+			{ name: 'more', label: 'More', type: 'string', default: '' },
+			{ name: 'low', label: 'From', type: 'number', default: 0 },
+			{ name: 'keep', label: 'Keep', type: 'boolean', default: false }
+		]
+	} as unknown as OperationDescriptor;
+	const filter = {
+		id: 'project.set_filter',
+		title: 'Filter',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		params: [history, { name: 'records', label: 'Records', type: 'string', default: '' }, { name: 'low', label: 'From', type: 'number', default: 1 }]
+	} as unknown as OperationDescriptor;
+	const wavelet = {
+		id: 'project.wavelet',
+		title: 'Wavelet',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['reading'],
+		params: [{ ...history, name: 'history' }, { name: 'record', label: 'Record', type: 'integer', default: 1, min: 1 }, { name: 'per_octave', label: 'Per octave', type: 'integer', default: 12 }]
+	} as unknown as OperationDescriptor;
+	const write = {
+		id: 'project.export_object',
+		title: 'Export',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: [],
+		params: [
+			{ name: 'object', label: 'Object', type: 'enum', options_from: 'objects:time_history' },
+			{ name: 'format', label: 'Format', type: 'enum', default: 'unv', options: ['unv', 'csv', 'mat'].map((value) => ({ value, label: value })) },
+			{ name: 'path', label: 'File', type: 'string', default: 'out' }
+		]
+	} as unknown as OperationDescriptor;
+	const histories = { ...summary, objects: ['Run', 'Table X', 'Table Y', 'Table Z'].map((name) => ({ name, kind: 'time_history', records: 3, groups: [], verbs: [] })) } as unknown as ProjectSummary;
+
+	function picked() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const runs: Sent[] = [];
+		const request = vi.fn(async (method: string, params: Sent) => {
+			if (method === 'op.run') {
+				runs.push(params);
+				return { views: [{ view: 'reading', title: 'r', rows: [] }] };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [] }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		app.catalog = { operations: [infer, filter, wavelet, write] } as never;
+		app.project.summary = histories;
+		return { a: app.analyze, runs };
+	}
+	const opened = (op: OperationDescriptor, more: Partial<ActionRow>) => ({ id: op.id, verb: op.title, kind: 'run', ready: true, ...more }) as unknown as ActionRow;
+
+	it('leaves the form on the several objects picked, and Preview reads them', async () => {
+		const { a, runs } = picked();
+		await a.perform(opened(infer, { fill: { source: 'Table X', more: 'Table Y\nTable Z' }, omit: ['source', 'more'] }), column);
+		a.values = { ...a.values, [infer.id]: { ...a.currentValues, low: 40 } };
+		a.resetParams();
+		expect(a.currentValues).toEqual({ source: 'Table X', more: 'Table Y\nTable Z', low: 0, keep: false });
+		await a.run(true);
+		expect(runs.at(-1)?.params).toMatchObject({ source: 'Table X', more: 'Table Y\nTable Z', low: 0 });
+	});
+
+	it('leaves the form on one object that is not the first of its kind, and on the records picked under it', async () => {
+		const { a } = picked();
+		// the row fills the edge too, which the form asks: that field goes back to the operation's default
+		await a.perform(opened(filter, { fill: { source: 'Table Y', records: '2-3', low: '10' }, omit: ['records'] }), column);
+		expect(a.currentValues).toEqual({ source: 'Table Y', records: '2-3', low: 10 });
+		a.resetParams();
+		expect(a.currentValues).toEqual({ source: 'Table Y', records: '2-3', low: 1 });
+	});
+
+	it('holds a record its row offers by name, where the default is not one picked', async () => {
+		const { a } = picked();
+		const labels = { record: { '2': '2Z+', '3': '3Z+' } };
+		await a.perform(opened(wavelet, { fill: { history: 'Table Z', record: '3' }, labels }), column);
+		a.values = { ...a.values, [wavelet.id]: { ...a.currentValues, per_octave: 24 } };
+		a.resetParams();
+		expect(a.currentValues).toEqual({ history: 'Table Z', record: 3, per_octave: 12 });
+		// with nothing filled for it, the first record offered
+		await a.perform(opened(wavelet, { fill: { history: 'Table Z' }, labels }), column);
+		a.resetParams();
+		expect(a.currentValues.record).toBe(2);
+	});
+
+	it('holds a format the object can be written in', async () => {
+		const { a } = picked();
+		const formats = [{ value: 'csv', label: 'CSV', suffix: '.csv' }];
+		await a.perform(opened(write, { fill: { object: 'Table Y' }, formats }), column);
+		expect(a.formOpen).toBe(true);
+		a.resetParams();
+		expect(a.currentValues).toEqual({ object: 'Table Y', format: 'csv', path: 'out' });
+	});
+
+	it('resets every field of a form no row opened', () => {
+		const { a } = picked();
+		a.selectOp(filter.id);
+		a.values = { ...a.values, [filter.id]: { source: 'Table Y', records: '2', low: 10 } };
+		a.resetParams();
+		expect(a.currentValues).toEqual({ source: 'Run', records: '', low: 1 });
 	});
 });
 
@@ -1257,5 +1432,149 @@ describe("the Truncation form, on the history's own plot", () => {
 		expect(a.runError).toBe('not inside it');
 		expect([a.currentValues.start, a.currentValues.stop]).toEqual([0, 12]);
 		expect(of('project.truncation').at(-1)!.params).toEqual({ name: 'Run', truncation: { start: 0, stop: 12 } });
+	});
+});
+
+describe('the Filter form, its pass band dragged on the plot', () => {
+	beforeEach(() => void vi.useFakeTimers());
+	afterEach(() => void vi.useRealTimers());
+
+	const filter = {
+		id: 'project.set_filter',
+		title: 'Filter',
+		workspace: 'signals',
+		modules: ['signals'],
+		outputs: ['spectrum', 'reading', 'waterfall'],
+		commits: 'keep',
+		previews: true,
+		params: [
+			{ name: 'source', label: 'Time history', type: 'enum', options_from: 'objects:time_history' },
+			{ name: 'kind', label: 'Filter', type: 'enum', default: 'low-pass', options: [{ value: 'low-pass', label: 'Low-pass' }, { value: 'band-pass', label: 'Band-pass' }] },
+			{ name: 'low', label: 'Low edge', type: 'number', default: 10 },
+			{ name: 'high', label: 'High edge', type: 'number', default: 1000 },
+			{ name: 'keep', label: 'Add the filtered record', type: 'boolean', default: false }
+		]
+	} as unknown as OperationDescriptor;
+	const theRow = { id: filter.id, verb: 'Filter', kind: 'run', ready: true, fill: { source: 'Run', kind: 'low-pass', low: '40', high: '400' } } as unknown as ActionRow;
+	const held = { source: 'Run', kind: 'low-pass' };
+	const lowPass = { op: filter.id, params: held, low: 'low', high: 'high', only: 'high' as const, live: { op: 'project.filter_response', params: held } };
+	const curves = (edge: number) => [{ name: 'response', role: 'reference', x: [1, 2], y: [edge, edge] }];
+	const views = (edge: number) => [
+		{ view: 'spectrum', title: 'FREQUENCY', x: {}, y: {}, series: curves(edge), regions: [{ x0: 1, x1: edge, kind: 'span', drag: lowPass }] },
+		{ view: 'spectrum', title: 'TIME', x: {}, y: {}, series: [] }
+	];
+
+	function made() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		/** The live readings asked for and not yet answered, each answered by hand. */
+		const waiting: { edge: number; answer: () => void }[] = [];
+		const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			sent.push({ method, params });
+			if (method === 'op.run' && params.op === 'project.filter_response') {
+				const edge = (params.params as { high: number }).high;
+				await new Promise<void>((answer) => waiting.push({ edge, answer }));
+				return { views: [{ view: 'spectrum', title: 'LIVE', x: {}, y: {}, series: curves(edge) }] };
+			}
+			if (method === 'op.run') {
+				const given = params.params as { high: number; keep?: boolean };
+				return { views: views(given.high), project: params.preview ? undefined : { ...summary, objects: [{ name: 'Run', kind: 'time_history' }] } };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_history'], current: true, rows: [theRow] }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [filter] } as never;
+		app.project.summary = { ...summary, objects: [{ name: 'Run', kind: 'time_history' }] } as never;
+		app.project.selection = { objects: ['Run'], records: {} } as never;
+		const runs = () => sent.filter((s) => s.method === 'op.run').map((s) => s.params as { op: string; params: Record<string, unknown>; preview?: boolean });
+		return { app, a: app.analyze, runs, waiting };
+	}
+
+	/** The form opened, its preview drawn once the debounce has run. */
+	async function opened() {
+		const m = made();
+		await m.a.perform(theRow, column);
+		m.a.followPreview();
+		await rest();
+		return m;
+	}
+	const edgeDrawn = (a: ReturnType<typeof made>['a']) => (a.reading?.views[0] as unknown as { series: { y: number[] }[] }).series[0].y[0];
+
+	it('opens on its preview, drawn as the form opens with nothing pressed', async () => {
+		const { a, runs } = await opened();
+		expect(runs()).toEqual([{ op: filter.id, params: { source: 'Run', kind: 'low-pass', low: 40, high: 400, keep: false }, preview: true }]);
+		expect(edgeDrawn(a)).toBe(400);
+	});
+
+	it('an edge let go goes into its field alone, is previewed and never applied', async () => {
+		const { a, runs } = await opened();
+		await a.spanOnReading(lowPass, 1, 250);
+		// a low-pass has no low edge: where the pass band starts on the plot is not typed into Low edge
+		expect([a.currentValues.low, a.currentValues.high]).toEqual([40, 250]);
+		const run = runs().at(-1)!;
+		expect(run.params).toMatchObject({ source: 'Run', kind: 'low-pass', low: 40, high: 250, keep: false });
+		expect(edgeDrawn(a)).toBe(250);
+		expect(a.formOpen).toBe(true);
+		// what it drew is the form's preview: not asked for again, and Back takes it away
+		const before = runs().length;
+		a.followPreview();
+		await rest();
+		expect(runs()).toHaveLength(before);
+		a.closeForm();
+		expect(a.reading).toBeNull();
+	});
+
+	it('a band dragged whole sends both edges', async () => {
+		const { a, runs } = await opened();
+		await a.spanOnReading({ ...lowPass, only: undefined, params: { source: 'Run', kind: 'band-pass' } }, 20, 300);
+		expect(runs().at(-1)!.params).toMatchObject({ kind: 'band-pass', low: 20, high: 300 });
+		expect([a.currentValues.kind, a.currentValues.low, a.currentValues.high]).toEqual(['band-pass', 20, 300]);
+	});
+
+	it('draws the curves of the edge as it moves, one reading out at a time and the newest next', async () => {
+		const { a, runs, waiting } = await opened();
+		const before = runs().length;
+		a.spanMovingOnReading(0, lowPass, 1, 390);
+		a.spanMovingOnReading(0, lowPass, 1, 380);
+		a.spanMovingOnReading(0, lowPass, 1, 370);
+		await rest();
+		// the first is out; the two that came while it was are one request to come, the last
+		expect(waiting.map((w) => w.edge)).toEqual([390]);
+		expect(runs().at(-1)).toEqual({ op: 'project.filter_response', params: { source: 'Run', kind: 'low-pass', high: 390 } });
+		waiting[0].answer();
+		await rest();
+		expect(edgeDrawn(a)).toBe(390);
+		expect(waiting.map((w) => w.edge)).toEqual([390, 370]);
+		waiting[1].answer();
+		await rest();
+		expect(edgeDrawn(a)).toBe(370);
+		expect(runs()).toHaveLength(before + 2);
+		// the curves alone were drawn again: the plot's title, its regions and the other views stand
+		const drawn = a.reading!.views as { title: string; regions?: unknown[] }[];
+		expect([drawn[0].title, drawn[1].title]).toEqual(['FREQUENCY', 'TIME']);
+		expect(drawn[0].regions).toHaveLength(1);
+	});
+
+	it('does not draw a moving edge over the answer once the span is let go', async () => {
+		const { a, waiting } = await opened();
+		a.spanMovingOnReading(0, lowPass, 1, 390);
+		await rest();
+		await a.spanOnReading(lowPass, 1, 250);
+		expect(edgeDrawn(a)).toBe(250);
+		// the reading asked for while it moved comes back late
+		waiting[0].answer();
+		await rest();
+		expect(edgeDrawn(a)).toBe(250);
+	});
+
+	it('asks nothing while a span that names no reading moves', async () => {
+		const { a, runs } = await opened();
+		const before = runs().length;
+		a.spanMovingOnReading(0, { ...lowPass, live: undefined }, 1, 300);
+		await rest();
+		expect(runs()).toHaveLength(before);
 	});
 });

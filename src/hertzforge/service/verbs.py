@@ -33,6 +33,8 @@ HIDDEN = frozenset(f'project.{name}' for name in (
     # dragged on the plot
     'drag_averaging',
     'set_band_edge',
+    # drawn while a filter's pass-band edge is dragged
+    'filter_response',
     # the table's own rows
     'link', 'unlink', 'set_basis', 'name_object_group',
 ))

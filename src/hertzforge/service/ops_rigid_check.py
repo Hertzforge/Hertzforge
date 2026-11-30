@@ -134,15 +134,10 @@ def rigid_body_check(project: Any, params: dict[str, Any]) -> list[dict]:
 OPERATIONS = (
     Operation(
         id='project.rigid_body_check', title='Rigid Body Check', workspace='signals',
-        summary='A geometry checked against the motion its sensors measured. Below its first '
-                'elastic mode a structure moves as a rigid body: the channels, filtered to a '
-                'band below that mode, are taken to the six rigid motions of the geometry and '
-                'back, and each channel is scored against what the others give it. A low TRAC '
-                'is a sensor in the wrong place or turned the wrong way, or a part that moves '
-                'on its own. An sTRAC away from 1 with a TRAC near 1 is a channel that reads '
-                'more or less than it should, as with a sensitivity entered wrong, and an '
-                'sTRAC near -1 a reversed polarity. A sensor\'s position is checked only as '
-                'far as the test turns the structure. Nothing is added to the project.',
+        summary='A geometry checked against the motion its sensors measured: each channel, in '
+                'a band below the first elastic mode, against the rigid motion the others give '
+                'it. A low TRAC is a sensor placed or turned wrong. An sTRAC away from 1 is a '
+                'channel that reads too much or too little, and near -1 a reversed polarity.',
         params=(_source('rigid_body_check', 'Time history'), GEOMETRY, LOW, HIGH, RECORDS,
                 STATION),
         outputs=('bars', 'bars', 'spectrum', 'table', 'reading'), run=rigid_body_check),

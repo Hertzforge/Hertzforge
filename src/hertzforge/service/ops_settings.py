@@ -4,7 +4,9 @@ PSDs, the filtered history and the truncated one then read. Each is an
 operation whose params open on the history's own settings (`setting`)
 and whose result draws the setting on one record, and reads back what was
 stored. Filter and Truncation are each set and applied in one: with `keep`
-they add the filtered or the truncated history and draw that. An averaging
+they add the filtered or the truncated history and draw that. A filter is
+stored only then: until it is applied it is a preview, drawn in frequency
+with its pass band to drag. An averaging
 and a truncation are also drawn on the history's own plot while their form
 is open (`averaging_regions`, `truncation_regions`), where their span is
 dragged.
@@ -20,7 +22,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import MORE, derived_set, more_histories
 from .protocol import refused
-from .waterfalls import axes
+from .waterfalls import axes, unit_text
 
 HISTORY = Param('source', 'Time history', 'enum', options_from='objects:time_history')
 #: the channel the setting is drawn on; not a setting itself
@@ -367,56 +369,222 @@ def detect_averaging(project: Any, params: dict[str, Any]) -> list[dict]:
             _averaging_reading(name, history)]
 
 
-def set_filter(project: Any, params: dict[str, Any]) -> list[dict]:
-    """`project.set_filter`: a time history's filter, set and applied in
-    one place (Brandon, 2026-11-17: Set Filter and Apply Filter were two
-    actions for one thing). A low-pass takes the high edge, a high-pass the
-    low edge and a band-pass both. The settings are stored on the history
-    either way. Without `keep` the picked record is drawn as recorded and
-    as the filter would leave it; with it the filtered history is added
-    (`Project.filter_data`), every channel at zero phase. With several
-    histories picked (`more`) the first is previewed, and Apply filters each
-    the same way into a group of their own (`Project.filter_histories`)."""
+#: a pass-band edge let go on the plot is taken to this many figures
+EDGE_FIGURES = 3
+
+
+def _filtering(history: Any, params: dict[str, Any]) -> Any:
+    """The filter a form's fields describe: a low-pass takes the high edge, a
+    high-pass the low edge and a band-pass both. Refused when an edge is not
+    below half the sample rate, or the core will not take it."""
     from hertzforge.core.filters import Filtering
 
-    name, kind = params['source'], params['kind']
-    history = project[name]
     edges = {'low-pass': {'high': params['high']},
              'high-pass': {'low': params['low']},
-             'band-pass': {'low': params['low'], 'high': params['high']}}[kind]
+             'band-pass': {'low': params['low'], 'high': params['high']}}[params['kind']]
     nyquist = _rate(history) / 2
     for edge, hz in edges.items():
         if not hz < nyquist:
             raise refused(f'the {edge} edge ({hz:g} Hz) must be below half the '
                           f'sample rate ({nyquist:g} Hz)')
-    record = _shown(history, name, params)
     try:
-        filtering = Filtering(order=params['order'], **edges)
+        return Filtering(order=params['order'], **edges)
     except ValueError as error:
         raise refused(str(error)) from None
-    history.filtering = filtering
-    project.record_setting(name, 'filtering', filtering)
+
+
+def band_regions(name: str, filtering: Any, record: int, bottom: float, top: float,
+                 more: str = '') -> list[dict]:
+    """What draws a filter's pass band on a frequency plot that runs from
+    `bottom` to `top`: the stop band on each side shaded, then the pass band,
+    its edges dragged (`project.set_filter`, the fields of whose form take
+    them). A low-pass has its high edge to drag and a high-pass its low edge,
+    each alone; a band-pass has both, and its middle slides it. The band
+    carries the plot's ends (`within`), so an edge stays on the plot and the
+    stop bands follow it while it is dragged, and the reading that draws the
+    filter's response at the edges as they stand (`live`,
+    `project.filter_response`). `record` is the record drawn, from 1."""
+    low = bottom if filtering.low is None else filtering.low
+    high = top if filtering.high is None else filtering.high
+    held = {'source': name, 'kind': filtering.kind, 'order': filtering.order, 'record': record}
+    regions = [v.region(a, b, 'cut', label) for a, b, label in (
+        (bottom, low, f'Stop band, below {low:g} Hz'),
+        (high, top, f'Stop band, above {high:g} Hz')) if b > a]
+    only = {'low-pass': 'high', 'high-pass': 'low', 'band-pass': None}[filtering.kind]
+    said = {'low-pass': 'Pass band. Drag its edge',
+            'high-pass': 'Pass band. Drag its edge',
+            'band-pass': 'Pass band. Drag an edge, or the middle to slide it'}[filtering.kind]
+    regions.append(v.region(
+        low, high, 'span', said,
+        v.dragging('project.set_filter', {**held, **({'more': more} if more else {})},
+                   'low', 'high', only=only,
+                   live={'op': 'project.filter_response', 'params': held}),
+        within=(bottom, top), figures=EDGE_FIGURES))
+    return regions
+
+
+def _through(history: Any, name: str, record: int, filtering: Any) -> tuple[Any, Any]:
+    """(the record alone, the same record through the filter): what Apply
+    makes of it, by the function Apply calls (`TimeHistory.filter`)."""
+    one = history.kept([record])
+    try:
+        return one, one.filter(filtering)
+    except ValueError as error:
+        # the core numbers the record in the history it was handed, which holds one
+        said = str(error).replace('record 1 ', f'record {record + 1} ', 1)
+        raise refused(f'{name}: {said}') from None
+
+
+def filter_spectrum(name: str, history: Any, record: int, filtering: Any,
+                    more: str = '') -> tuple[dict, list[dict]]:
+    """(view, rows) of a filter on one record in frequency: the record's
+    amplitude spectrum as recorded and through the filter, and the filter's
+    response over them (`filters.response`, the zero-phase response the
+    record is given, read at the spectrum's own lines), drawn from the
+    tallest line of the record down, so its 0 dB lies on that line and the
+    axis's decades are its decibels, 20 to the decade. The pass band is a
+    span to drag (`band_regions`). A record with nothing above zero has the
+    response alone, from 1, and the rows say so."""
+    from hertzforge.core.filters import response
+
+    one, through = _through(history, name, record, filtering)
+    try:
+        recorded, passed = one.amplitude_spectrum(), through.amplitude_spectrum()
+    except ValueError as error:
+        raise refused(str(error)) from None
+    f = np.asarray(recorded.frequencies, dtype=float)
+    lines = f > 0
+    f = f[lines]
+    before = np.asarray(recorded.amplitude[0], dtype=float)[lines]
+    after = np.asarray(passed.amplitude[0], dtype=float)[lines]
+    _f, decibels = response(filtering, _rate(history), frequencies=f)
+    label = history.record_label(record)
+    seen = np.isfinite(before) & (before > 0)
+    rows = []
+    if seen.any():
+        peak = float(before[seen].max())
+        floor = float(before[seen].min())
+    else:
+        peak, floor = 1.0, 1e-6
+        rows.append(v.row('Note', f'{label} is zero on every line above 0 Hz, so only the '
+                          "filter's response is drawn", None, 'warn'))
+    # a record's mean is at 0 Hz, which a log axis does not hold, but the window spreads it onto
+    # the lines just above: there it reads as a tone that is not in the record
+    leveled = np.asarray(recorded.leveled[0], dtype=float)[lines]
+    if before[0] > 0 and before[0] > 2.0 * leveled[0]:
+        # in words alone: a number said here would stay in SI while the plot beside it is
+        # drawn in the display units
+        rows.append(v.row('Note', f"{label}'s mean reads on the first lines above 0 Hz under "
+                          f'the {recorded.window} window: a peak there is the mean, and a '
+                          'high-pass takes it out', None, 'warn'))
+    gain = peak * 10.0 ** (decibels / 20.0)
+    # the response and the filtered record are drawn down to a tenth of the record's own
+    # floor: below it there is nothing of the record to read them against, and curves that
+    # fall to -240 dB would stretch the axis until the record was a line along its top
+    least = floor * 0.1
+    # every curve on the same lines, a gap where it is not drawn: the plot then takes new
+    # curves in place while an edge is dragged, where curves of another length would have it
+    # built again under the pointer
+    drawn = [v.series(f'{label}, as recorded', 'drive', f, np.where(seen, before, np.nan)),
+             v.series(f'{label}, filtered', 'measured', f,
+                      np.where(np.isfinite(after) & (after >= least), after, np.nan)),
+             v.series("Filter's response, 0 dB at the tallest line", 'reference', f,
+                      np.where(gain >= least, gain, np.nan))]
+    unit = unit_text(str(one.ordinate_dim[0]))
+    view = v.spectrum(f'{name}, {label}: {filtering.describe()}, order {filtering.order}',
+                      v.axis('Frequency', 'Hz', 'log'), v.axis('Amplitude, peak', unit, 'log'),
+                      drawn, link='frequency',
+                      regions=band_regions(name, filtering, record + 1, float(f[0]),
+                                           float(f[-1]), more))
+    # the last line is half the sample rate, which no edge may reach: an edge stops a line short
+    view['regions'][-1]['within']['high'] = float(f[-2])
+    for edge, hz in (('low', filtering.low), ('high', filtering.high)):
+        if hz is not None:
+            _at, at_edge = response(filtering, _rate(history), frequencies=[hz])
+            rows.append(v.row(f'Response at the {edge} edge', float(at_edge[0]), 'dB', 'info'))
+    return view, rows
+
+
+def spectra_stage(name: str, history: Any, record: int, regions: list[dict]) -> dict | None:
+    """Every channel's amplitude spectrum on a stage, the channels of the
+    quantity `record` holds, with `regions` across it: the pass band dragged
+    by the handles on the floor, as it is on the flat plot. None when the
+    spectra cannot be read, which the flat plot's refusal has said."""
+    try:
+        spectrum = history.amplitude_spectrum()
+    except ValueError:
+        return None
+    f = np.asarray(spectrum.frequencies, dtype=float)
+    lines = f > 0
+    quantity = spectrum.ordinate_dim[record]
+    rows = [k for k in range(len(spectrum.response_dof)) if spectrum.ordinate_dim[k] == quantity]
+    curves = []
+    for k in rows:
+        level = np.asarray(spectrum.amplitude[k], dtype=float)[lines]
+        # a line at zero has no place on a log axis: a gap
+        curves.append((f[lines], np.where(np.isfinite(level) & (level > 0), level, np.nan)))
+    title = f'{name}: amplitude spectra'
+    if len(rows) < len(spectrum.response_dof):
+        title += f' ({len(spectrum.response_dof) - len(rows)} of another quantity left out)'
+    stage = v.waterfall(title, v.axis('Frequency', 'Hz', 'log'),
+                        v.axis('Amplitude, peak', unit_text(str(quantity)), 'log'),
+                        [spectrum.label(k) for k in rows], curves,
+                        (float(f[lines][0]), float(f[lines][-1])))
+    stage['regions'] = [dict(region) for region in regions]
+    return stage
+
+
+def filter_response(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.filter_response`: a filter on one record in frequency, and
+    nothing else (`filter_spectrum`): its spectrum as recorded and through
+    the filter, and the filter's response. It changes nothing. The shell runs
+    it while a pass-band edge is being dragged, so the curves follow the
+    edge."""
+    name = params['source']
+    history = project[name]
+    record = _shown(history, name, params)
+    view, _rows = filter_spectrum(name, history, record, _filtering(history, params))
+    return [view]
+
+
+def set_filter(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.set_filter`: a time history's filter, set and applied in
+    one place (Set Filter and Apply Filter were two actions for one thing). A
+    low-pass takes the high edge, a high-pass the low edge and a band-pass
+    both. Without `keep` it is a preview that changes nothing: the picked
+    record's spectrum as recorded and through the filter, with the filter's
+    response over them and the pass band to drag (`filter_spectrum`), the
+    record in time as recorded and as the filter would leave it, and every
+    channel's spectrum on a stage with the same pass band to drag. With
+    `keep` the settings are stored on the history and the filtered history is
+    added (`Project.filter_data`), every channel at zero phase. With several
+    histories picked (`more`) the first is previewed, and Apply filters each
+    the same way into a group of their own (`Project.filter_histories`)."""
+    name = params['source']
+    history = project[name]
+    filtering = _filtering(history, params)
+    record = _shown(history, name, params)
     more = more_histories(params)
-    if params.get('keep') and more:
-        return derived_set(project, lambda: project.filter_histories(name, *more,
-                                                                     filtering=filtering))
     if params.get('keep'):
+        history.filtering = filtering
+        project.record_setting(name, 'filtering', filtering)
+        if more:
+            return derived_set(project, lambda: project.filter_histories(name, *more,
+                                                                         filtering=filtering))
         from .ops_project import _derived
 
         return _derived(project, lambda: project.filter_data(name))
+    view, read = filter_spectrum(name, history, record, filtering, params.get('more', ''))
     # the preview is what Apply will make of this record: the same design, zero phase
-    from scipy.signal import sosfiltfilt
-
-    from hertzforge.core.filters import design
-
-    preview = sosfiltfilt(design(filtering, _rate(history)),
-                          np.real(np.asarray(history.ordinate[record])))
-    rows = [v.row('Filter', history.filtering.describe(), None, 'info'),
-            v.row('Order', float(history.filtering.order), '', 'info')]
+    _one, through = _through(history, name, record, filtering)
+    rows = [v.row('Filter', filtering.describe(), None, 'info'),
+            v.row('Order', float(filtering.order), '', 'info'), *read]
     if more:
         rows.append(v.row('Histories', f'{name} and {len(more)} more, each filtered by Apply',
                           None, 'info'))
-    return [_trace(history, name, record, [], filtered=preview),
+    stage = spectra_stage(name, history, record, view['regions'])
+    return [view, _trace(history, name, record, [], filtered=np.real(through.ordinate[0])),
+            *([stage] if stage is not None else []),
             v.reading(f'Filter of {name}', rows)]
 
 
@@ -543,13 +711,23 @@ OPERATIONS = (
         params=(HISTORY, SHOWN), outputs=('spectrum', 'reading'), run=detect_averaging, edits=True),
     Operation(
         id='project.set_filter', title='Filter', workspace='signals', everywhere=True,
-        summary='A time history filtered to a pass band at zero phase: Preview draws a '
-                'record as the filter would leave it, and Apply adds the filtered history. '
-                'With several histories picked, the first is previewed and each is filtered '
-                'into a group of their own.',
+        summary='A time history filtered to a pass band at zero phase. The plot draws the '
+                'filter\'s response over a record\'s spectrum: drag the edges of the pass '
+                'band on it, or type them, and Apply adds the filtered history. With several '
+                'histories picked, the first is drawn and each is filtered into a group of '
+                'their own.',
         params=(HISTORY, PASS, LOW, HIGH, ORDER, SHOWN, MORE, FILTER_KEEP),
         outputs=('spectrum', 'reading', 'waterfall'), run=set_filter, edits=True,
-        commits='keep'),
+        edits_when=lambda params: params['keep'], commits='keep', previews=True,
+        previews_in_place=True),
+    Operation(
+        id='project.filter_response', title='Filter Response', workspace='signals',
+        everywhere=True,
+        summary='A filter on one record in frequency: its spectrum as recorded and through '
+                'the filter, with the filter\'s response over them. It changes nothing, and '
+                'is what the Filter plot draws while an edge of the pass band is dragged.',
+        params=(HISTORY, PASS, LOW, HIGH, ORDER, SHOWN), outputs=('spectrum',),
+        run=filter_response),
     Operation(
         id='project.set_truncation', title='Truncation', workspace='signals', everywhere=True,
         summary='A time history cut to a span of its record: drag the span\'s edges on the '

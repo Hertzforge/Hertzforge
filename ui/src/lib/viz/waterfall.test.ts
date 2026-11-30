@@ -226,6 +226,9 @@ describe('the handles of a draggable region', () => {
 
 	it('gives a span that only slides its middle handle alone', () => {
 		expect(regionHandles(0.4, 1.2, false)).toEqual([{ part: 'move', at: [0.8, 0, 0] }]);
+		// a span with one edge to drag has that edge's handle and no other
+		expect(regionHandles(0.4, 1.2, true, 'high')).toEqual([{ part: 'high', at: [1.2, 0, 0] }]);
+		expect(regionHandles(1.2, 0.4, true, 'low')).toEqual([{ part: 'low', at: [0.4, 0, 0] }]);
 	});
 
 	it('keeps the handles of a span that runs past the stage on the part that shows', () => {

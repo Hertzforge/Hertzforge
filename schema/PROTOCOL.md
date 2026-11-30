@@ -95,7 +95,21 @@ discards; a `span` draws its edges alone. `label` is said when the span is hover
 with `"within":{"low","high"}` is what is kept of a record that runs from `low` to `high`: it
 stays between them while it is dragged, and the `cut` regions drawn with it follow its edges, one
 from `low` to its x0 and one from its x1 to `high`, so the plot shows what would be kept before
-the pointer lets go. They are not listed in the legend; the
+the pointer lets go. A dragged span with `"between":{"low","high"}` only has to stay clear of
+what is beside it: it stays between `low` and `high` while it is dragged, and nothing else on the
+plot moves with it (a shock window, held in the gap from where the window before it closes to
+where the next one opens). A drag with `"only":"low"` or `"only":"high"` moves that edge alone: the
+other edge stays, the span does not slide, and only that edge's param is sent (a low-pass filter's
+pass band has a high edge to drag and no low one). A region with `figures` has a dragged edge
+sent rounded to that many significant figures, then held inside `within`. A span of another
+operation than the one whose reading it is drawn on (a shock window on the Shocks reading, moved
+by `project.set_shock`) is run the same way when it is let go; on the reading of an operation
+with `commits`, which may be its preview, it is left. A drag with
+`"live":{"op","params"}` names a reading that changes nothing: while the span is being dragged
+the shell runs it with `params` and the edges as they stand, one request at a time and the newest
+edges next, and draws the `series` of the `spectrum` view it answers in place of those on the
+plot dragged on, whose axes and regions stay. On a stage the span is dragged by its handles and
+the curves stay as they are until it is let go. They are not listed in the legend; the
 result's reading says what they are. A frame with `window` (its weights from 0 to 1, evenly spaced
 from x0 to x1) has that window drawn in a slot on a rail along the top of the plot, on the back wall
 of a stage, and its shading follows the window on the plot and on the stage's floor and wall alike,
@@ -704,7 +718,9 @@ projects downloaded from hertzforge.com and opened like any other file.
 
 **Gizmos.** A `shape3d` with `gizmo` draws arrows and rings at `origin`, along the three `axes`.
 Letting go of one runs `slide` or `turn`: its `op` with its `params`, the amount in meters or degrees
-in the param `values` names for that axis, and what `adds` (optional) gives for that axis. `origin` is
+in the param `values` names for that axis, and what `adds` (optional) gives for that axis. An axis
+`values` does not name has no arrow or ring, and a gizmo with no `turn` is arrows alone: a sensor of
+one axis is slid by one arrow along it. `origin` is
 in the view's `unit`; `to_si` (optional) is what a length dragged is multiplied by to send it in meters. A `slide` with `"in_display":true` takes the length as dragged, in the view's unit, since its `op` takes it as a length typed in the display system; the view then has no `to_si`.
 
 **File Dialogs.** A browser never gives a page the path of a file it picks, and the service reads a
@@ -719,7 +735,14 @@ and the shell then asks for a typed path. The desktop app uses its own dialogs a
 **Previews.** An operation with `previews` can be shown while its form is typed: `op.run` with
 `"preview": true` runs it on copies of the objects it takes (a geometry, a shape set) and answers `{"views"}`, with no `project`.
 Nothing reaches the project or its journal. A reading's `Added` row says `Would add`. `preview` on an
-operation without `previews` is a `bad_request`, and nothing runs.
+operation without `previews` is a `bad_request`, and nothing runs. Filter previews this way: its
+preview changes nothing (its settings are stored when it is applied, with the filtered history),
+so the service runs it on the project itself and copies no time history for it. It answers the
+picked record's amplitude spectrum as recorded and through the filter with the filter's response
+over them, the record in time, and every channel's spectrum on a stage; the pass band is a span on
+both plots in frequency, dragged by its high edge for a low-pass, its low edge for a high-pass and
+either edge or its middle for a band-pass, and its `live` reading is `project.filter_response`,
+which answers the first of those views alone and changes nothing.
 
 **Commits.** An operation with `commits` names a boolean param that says go ahead. Run with it
 false, the operation answers with what it would do and changes nothing; run with it true, it does

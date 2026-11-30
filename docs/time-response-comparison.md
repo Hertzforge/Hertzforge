@@ -43,7 +43,7 @@ change, and keeps its scoring window when the window still fits the new shared c
 The pairs are put on the coarsest of the two clocks, inside the time both cover, and the other
 trace is interpolated linearly onto it. Nothing else is done to them: no lag is removed, no sign
 or gain is fitted, and no filter is applied. A source sampled much faster than the shared clock
-is interpolated without an anti-alias filter, so filter it first (Filter, then Apply Filter) if
+is interpolated without an anti-alias filter, so filter it first (Filter, then its Apply) if
 it holds content above the coarser clock's Nyquist frequency. A model whose response lags the
 test's by a few milliseconds scores low, and the overlay shows the lag.
 

@@ -56,8 +56,12 @@ beyond), with an arrow along each channel: X red, Y green and Z blue. A gray lin
 one axis.
 
 The plot under it shows the eight largest singular values of the channels' spectra against
-frequency, each over a band of four spectral lines, relative to the largest. It is the mode
-indicator function of the response data. Where the structure moves as a rigid body, six of them
+frequency, relative to the largest. It is the mode indicator function of the response data. Each
+value is read over a narrow band: the fewest spectral lines that hold 160 spectra, counting every
+frame of the history's averaging, which is the fewest a count of motions is steady on. With 46
+frames a band is four lines, with 160 frames or more it is one line, and a record read as one
+frame has bands of 160 lines. The width follows from the frames and not from the sample rate; only
+past 2048 bands are they made wider. Where the structure moves as a rigid body, six of them
 stand above the other two, and the first elastic mode shows where they rise together. The band
 that was read is marked on the plot. Drag an edge of it, or the whole of it, to read another band:
 Band from and Band to take the new edges and the preview is drawn again.
@@ -77,8 +81,8 @@ mirror image.
 
 ### The band
 
-When no band is set, it is chosen on those singular values: the lowest run of bands of four lines
-in which the sixth is at least five times the seventh. The run has to start within three bands of
+When no band is set, it is chosen on those singular values: the lowest run of bands in which the
+sixth is at least five times the seventh. The run has to start within three bands of
 the lowest one in which anything stands clear of the noise. A band higher up in which six motions happen to
 stand clear among the elastic modes is not taken.
 
@@ -154,11 +158,10 @@ sensor's arrows at its node. With no such geometry the sensors are placed on the
 motions as above, their directions the same ones. One such test is one motion, and two tests are
 two; both are placed as a guess.
 
-The band is the lowest run of bands of four lines in which the third strongest motion is at least
-five times the fourth. Tests with one drive each hold three motions at every frequency, the bending
+The band is the lowest run of bands in which the third strongest motion is at least five times the
+fourth. Tests with one drive each hold three motions at every frequency, the bending
 they drive included, so counting motions does not end the band below the first elastic mode. The
-band ends at the first band of four lines whose three motions are no longer the three it started
-with.
+band ends at the first band whose three motions are no longer the three it started with.
 
 A channel that does not read at right angles to the other channels of its node is not an axis of
 that sensor, whatever its DOF says. Left in, it spoils the fit of every sensor, so a fit that leaves
@@ -255,8 +258,10 @@ Otherwise, in the frame of a known geometry, click in the 3-D view where the sen
 surface of a model drawn behind the sensors, or beside it. The one-axis sensor whose line passes
 nearest the place slides along its axis to the point of the line nearest it. Its row in the table
 then says it was slid, the reading lists the sensors slid, and **Apply** makes the geometry with
-them there. Click again to move it again. Without a known geometry the sensors are in a frame of
-their own, where a place means nothing, and no click is taken.
+them there. Click again to move it again. The sensor last clicked, or the first one-axis sensor
+before any click, also has an arrow along its axis: drag the arrow to slide the sensor by hand,
+which is the way to bring it onto a surface seen in the model. Without a known geometry the sensors
+are in a frame of their own, where a place means nothing, and there is no click or arrow.
 
 From a script, `slides` gives the distance along each sensor's axis:
 
@@ -359,9 +364,9 @@ when the sensors are placed by six motions, since only its position is compared.
 the three translations alone are compared with the coordinate systems of such a geometry, and do
 show them (see Tests on a table).
 
-Releasing a sensor needs about twenty conditions left among the others, which three tri-axial
-sensors and one more give only just. With fewer the mistake is not named, and the reading says only
-that the motion is not explained by rigid sensors.
+Releasing a sensor needs twenty independent conditions left among the others (see Reading the
+result), which five tri-axial sensors give once one of them is released. With fewer the mistake is
+not named, and the reading says only that the motion is not explained by rigid sensors.
 
 ## Reading the result
 
@@ -371,7 +376,9 @@ rigid sensors is fitted to them. It is a fraction of a percent on the example. W
 label: a sensor on a part that moves on its own in the band, or a band that reaches into the
 bending.
 
-A set of sensors with fewer than about twenty conditions between them (three tri-axial sensors
-give eighteen) is fitted from random starting layouts instead of from a direct solution. When those
-starts do not reach a close fit, the reading says the layout may not be the right one. Sets with no
-tri-axial sensor at all are the hardest to place, and more sensors with two or three axes settle it.
+A direct solution needs twenty independent conditions among the sensors. Tri-axial sensors give 6,
+11, 15, 18 and 20 for one to five of them, a sensor of two axes three more and a sensor of one axis
+one more. A set with fewer (four tri-axial sensors alone, or three and one of two axes) is fitted
+from random starting layouts instead. When those starts do not reach a close fit, the reading says
+the layout may not be the right one. Sets with no tri-axial sensor at all are the hardest to place,
+and more sensors with two or three axes settle it.

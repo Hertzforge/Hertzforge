@@ -14,7 +14,7 @@ read and written by path beside it, without touching it.
 A plain HTTP request, one that does not ask to upgrade to WebSocket, is
 answered with the shell's built pages when the package carries them
 (`shell_folder`), so `hertzforge` with no command can open the interface in
-a browser from a pip install.
+a browser from a pip install, or from a source checkout whose shell is built.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import asyncio
 import copy
 import importlib
 import itertools
+import json
 import logging
 import pkgutil
 import time
@@ -592,9 +593,14 @@ class Connection:
             if params.get('preview') and not op.previews:
                 raise bad_request(f'{op.id} does not preview')
             if params.get('preview'):
-                scratch = _preview_copy(project, *(
-                    values[p.name] for p in op.params
-                    if (p.kinds or p.verb) and values.get(p.name) in project))
+                if op.previews_in_place and op.edits_when is not None \
+                        and not op.edits_when(values):
+                    # a preview that changes nothing needs no copy to change
+                    scratch = project
+                else:
+                    scratch = _preview_copy(project, *(
+                        values[p.name] for p in op.params
+                        if (p.kinds or p.verb) and values.get(p.name) in project))
                 views, thinned = await self._ran(op, scratch, values, span=span)
                 if thinned:
                     zoom.mark(views, 'op.run', params)
@@ -944,16 +950,69 @@ _SHELL_TYPES = {
 }
 
 
+#: the folder of the `hertzforge` package this module was loaded from
+_PACKAGE = Path(__file__).resolve().parents[1]
+
+
+def _built(folder: Path) -> float | None:
+    """When the shell in `folder` was built, in seconds since the epoch, or
+    None when it holds no `index.html`."""
+    index = folder / 'index.html'
+    if not index.is_file():
+        return None
+    # SvelteKit names every build by the clock when it started, in
+    # milliseconds, in _app/version.json. A copy of the build keeps that
+    # name while its files take the time of the copy (as `cp -R ui/build
+    # src/hertzforge/shell` gives them), so the name is read first and the
+    # page's own time only where there is none.
+    try:
+        return int(json.loads((folder / '_app' / 'version.json').read_text())['version']) / 1000
+    except (OSError, ValueError, KeyError, TypeError):
+        return index.stat().st_mtime
+
+
 def shell_folder() -> Path | None:
     """The shell's built pages: `hertzforge/shell` in an installed package
-    (the release workflow builds it into the wheel), else `ui/build` in a
+    (the release workflow builds it into the wheel), or `ui/build` in a
     source checkout after `npm --prefix ui run build`. None when neither
-    holds an `index.html`."""
-    package = Path(__file__).resolve().parents[1]
-    for folder in (package / 'shell', package.parents[1] / 'ui' / 'build'):
-        if (folder / 'index.html').is_file():
-            return folder
-    return None
+    holds an `index.html`.
+
+    A source checkout can hold both, and neither is rebuilt when the
+    sources change, so the one built last is served: the build
+    `shell_stale` asks for is then the one that opens, whatever older copy
+    lies in the package. Of two builds of one time it is the package's."""
+    folders = (_PACKAGE / 'shell', _PACKAGE.parents[1] / 'ui' / 'build')
+    built = [(when, folder) for folder in folders if (when := _built(folder)) is not None]
+    # max keeps the first of equal times
+    return max(built, key=lambda pair: pair[0])[1] if built else None
+
+
+def shell_stale(folder: Path) -> str | None:
+    """One line saying the shell built in `folder` is older than the shell's
+    sources, with the command that builds it again, or None when it is not.
+    The sources are the files of `ui/src` and `ui/static` in a source
+    checkout; an installed package has none beside it, so nothing is said
+    there.
+
+    A source checkout runs the service's Python as it stands and the shell
+    from its last build, so once the sources have changed the service can
+    send the built shell a view it draws only in part, and nothing on the
+    screen says why."""
+    root = _PACKAGE.parents[1]
+    # Judged by the files' own times, not by the commit: git gives every file
+    # it changes on a pull or a checkout the time it wrote it, an edit that is
+    # not committed counts too, and it needs neither git on the path, nor the
+    # network, nor a build that records its commit.
+    changed = max((entry.stat().st_mtime for part in ('src', 'static')
+                   for entry in (root / 'ui' / part).rglob('*') if entry.is_file()),
+                  default=None)
+    built = _built(folder)
+    if changed is None or built is None or changed <= built:
+        return None
+    where = folder.relative_to(root).as_posix() if folder.is_relative_to(root) else str(folder)
+    return (f'The interface in {where} was built before the latest change to its sources in '
+            'ui/src, so parts of it may not work with this code. Build it again with '
+            '`npm --prefix ui run build`, then start hertzforge again.')
 
 
 def shell_response(folder: Path, request: Request) -> Response | None:
