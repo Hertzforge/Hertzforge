@@ -373,6 +373,7 @@ hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive  divergence  a MIMO TWR rung is left on a plateau from its best play's drive
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run  divergence  one bad MIMO TWR play then a recovery does not end the run
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive  divergence  a flat MIMO TWR error at full level plays to its limit and keeps its best drive
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rungs_first_play_is_held_to_the_factor_alone  divergence  a MIMO TWR rung's first play is held to 1.5 times the rung before's best alone
 
 # -------------------------------------------------------------------- overload
 hertzforge-hal          src/lib.rs                             an_input_overloads_at_98_percent_of_its_own_range         overload       an input overloads at 98 percent of its range

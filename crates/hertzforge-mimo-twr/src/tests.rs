@@ -1191,3 +1191,30 @@ fn mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence() {
         RungStep::Diverged { .. }
     ));
 }
+
+/// Across a rung change only the factor applies: a rung's first play 20 %
+/// worse than the rung before's best goes on, one 60 % worse ends the run
+/// against 1.5 times that best. The rises that end a run are counted
+/// within a rung only: the first play of a rung is never one of them.
+#[test]
+fn mimo_twr_a_rungs_first_play_is_held_to_the_factor_alone() {
+    use crate::run::{rung_step, RungStep};
+    for rule in [RungRule::WhenSettled, RungRule::OnPass] {
+        let step = |w: &[f64]| rung_step(rule, w, Some(10.0), false, false, false);
+        assert_eq!(step(&[12.0]), RungStep::Stay, "{rule:?}");
+        assert_eq!(
+            step(&[16.0]),
+            RungStep::Diverged {
+                error: 16.0,
+                bound: 15.0
+            },
+            "{rule:?}"
+        );
+        // 10 % over the rung before, then one rise of 6 % within the rung:
+        // one rise, not two.
+        assert!(
+            !matches!(step(&[11.0, 11.7]), RungStep::Diverged { .. }),
+            "{rule:?}"
+        );
+    }
+}

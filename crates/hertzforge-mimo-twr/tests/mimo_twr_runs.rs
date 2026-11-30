@@ -141,12 +141,13 @@ fn mimo_twr_the_softening_plates_under_each_level_rule_and_each_rung_rule_are_re
                 let (e, end) = run(s, cfg, "matrix");
                 let id = e.record().identification.unwrap();
                 eprintln!(
-                    "{}, {}, {}: identification at {:.1?} dB; {}",
+                    "{}, {}, {}: identification at {:.1?} dB; {}\n{}",
                     s.name(),
                     level.as_str(),
                     rung.as_str(),
                     id.control_level_db,
-                    summary(&e, &end)
+                    summary(&e, &end),
+                    plays_line(&e)
                 );
                 ended_cleanly(&e, &end);
             }
