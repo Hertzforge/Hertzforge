@@ -576,6 +576,76 @@ async fn mimo_twr_an_envelope_abort_mid_play_names_its_control_and_frame() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// An envelope trip's worst excursion over the play reaches the state's end,
+/// the play's row and the run folder's `end.json` and plays, beside the
+/// sample that tripped; each play's drive rms at full level reaches its row
+/// and the record; and the prediction's three numbers per control reach the
+/// state and `results/prediction`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_trip_s_worst_the_play_s_drive_and_the_prediction_s_three_numbers_reach_the_wire_and_the_record(
+) {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["tolerances"] = json!({"envelope_alarm_frac": 0.001, "envelope_abort_frac": 0.002});
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    let review = wait_state(&mut c, &id, "review").await;
+    let three = |p: &Value| {
+        for k in p["controls"].as_array().expect("controls") {
+            let (u, n, t) = (
+                k["unreachable_pct"].as_f64().expect("unreachable_pct"),
+                k["untrusted_pct"].as_f64().expect("untrusted_pct"),
+                k["unreachable_total_pct"]
+                    .as_f64()
+                    .expect("unreachable_total_pct"),
+            );
+            assert!(
+                (t - u.hypot(n)).abs() <= 1e-6 * t.max(1.0),
+                "the total is the two together: {k}"
+            );
+        }
+    };
+    three(&review["prediction"]);
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    let rows = plays(&mut c).await;
+    let t = &end["end"]["trip"];
+    assert_eq!(t["kind"], "envelope", "{end}");
+    let w = &t["worst"];
+    let ratio = |x: &Value| x["value"].as_f64().unwrap() / x["bound"].as_f64().unwrap();
+    assert!(w["channel"].is_string() && w["at_frame"].is_u64(), "{t}");
+    assert!(
+        ratio(w) >= ratio(t),
+        "the worst is at least the sample that tripped: {t}"
+    );
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(&rows[0]["trip"]["worst"], w);
+    let d = rows[0]["full_level_drive_rms"]
+        .as_f64()
+        .expect("the play's drive at full level");
+    assert!(d > 0.0, "{}", rows[0]);
+    let dir = folder(&end);
+    complete(&dir).await;
+    let ej = read_json(&dir.join("end.json"));
+    assert_eq!(&ej["end"]["trip"]["worst"], w, "{}", ej["end"]);
+    let line: Value = serde_json::from_str(
+        std::fs::read_to_string(dir.join("results/plays.jsonl"))
+            .unwrap()
+            .lines()
+            .next()
+            .expect("a play's line"),
+    )
+    .unwrap();
+    assert_eq!(&line["row"]["trip"]["worst"], w);
+    assert_eq!(line["row"]["full_level_drive_rms"].as_f64(), Some(d));
+    let pj = read_json(&dir.join("results/prediction.json"));
+    three(&pj["prediction"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// The base article's limit response over its peak bound trips the run, which
 /// names the limit channel.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

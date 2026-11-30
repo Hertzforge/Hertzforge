@@ -24,6 +24,20 @@ use std::path::Path;
 /// ignores the coupling between pairs.
 pub const SIMULATOR_ONLY: [&str; 2] = ["gradient", "paired"];
 
+/// Why a built-in of [`SIMULATOR_ONLY`] stays off hardware, in words that
+/// follow "on the simulator only: ", or `None` for any other law.
+pub fn simulator_only_reason(id: &str) -> Option<&'static str> {
+    match id {
+        "gradient" => {
+            Some("its first step is too small: it reaches full level but stays far over the gate")
+        }
+        "paired" => {
+            Some("it ignores the coupling between pairs, so it fails on a coupled structure")
+        }
+        _ => None,
+    }
+}
+
 /// A built-in declaration as the host's manifest.
 pub fn host_manifest(d: &LawDecl) -> Manifest {
     Manifest {

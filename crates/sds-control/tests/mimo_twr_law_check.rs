@@ -537,3 +537,38 @@ fn mimo_twr_a_built_in_arms_on_hardware_only_with_a_passed_record_of_the_check_i
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The picker and the arm refusal say why each simulator-only built-in stays
+/// off hardware, as MIMO sine says it of its own: built in, on the simulator
+/// only, and the law's own reason.
+#[test]
+fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
+    use hertzforge_random_laws::LawCatalog;
+    use sds_control::mimo_twr::laws as tlaws;
+    let dir = std::env::temp_dir().join(format!("mtwr-builtin-why-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let cat = LawCatalog::open(&dir).unwrap();
+    let listed = tlaws::list(&cat);
+    for (id, why) in [
+        ("gradient", "its first step is too small"),
+        ("paired", "it ignores the coupling between pairs"),
+    ] {
+        let check = listed
+            .iter()
+            .find(|l| l["id"] == id)
+            .map(|l| l["check"].clone())
+            .unwrap();
+        assert_eq!(check["hardware"], false);
+        let msg = check["message"].as_str().unwrap();
+        assert!(
+            msg.starts_with("Built in, on the simulator only: "),
+            "{msg}"
+        );
+        assert!(msg.contains(why), "{msg}");
+        let f = tlaws::facts(&cat, id).unwrap();
+        let e = tlaws::hardware_refusal(&cat, &f).expect("refused on hardware");
+        assert_eq!(e.reason, Some("law_simulator_only"));
+        assert!(e.message.contains(why), "{}", e.message);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

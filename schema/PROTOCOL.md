@@ -6421,10 +6421,13 @@ configures the present run's configuration again on the present table and statio
 run's does, empty: `title` `""`, `source`, `station` and the rest null, the counts 0, `clock`
 `"unknown"`, `mode` `"auto"`, `levels_db` `[]`, the plays counted 0, `alarm` false. A result that
 carries views travels as a binary frame. The laws are listed with `laws.list` and `{"world":"twr_mimo"}`: the built-in laws first
-(`matrix`, then `gradient`, `paired`), then the imported files. A law is checked with `laws.check`
+(`matrix`, then `gradient`, `paired`), then the imported files. Each built-in carries its
+`check` as a law file's does; `gradient` and `paired` carry `"hardware": false` and a `message`
+that begins "Built in, on the simulator only: " and gives the law's own reason, which the
+`law_simulator_only` refusal also gives. A law is checked with `laws.check`
 as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
 shared with other worlds). An imported law without a passed check for its exact file, at the
-check in force (`mimo-twr-check 2`), is refused `law_not_checked` by `mimo_twr.arm` and
+check in force (`mimo-twr-check 3`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
 says which check replaced it. The simulator takes any law. The simulator's structure is chosen
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
@@ -6586,7 +6589,8 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
                    "coherence_mean":[0.98,0.97],"trusted_frac":[0.99,0.98],"condition_max":12.5,
                    "lag_frames":0},
  "prediction":{"held":false,"grid_df_hz":1.0,"trusted_pct":98.5,"condition_max":12.5,
-               "controls":[{"channel":"a1","unreachable_pct":2.1,"gate_pct":10,"held":false,
+               "controls":[{"channel":"a1","unreachable_pct":2.1,"untrusted_pct":4.4,
+                            "unreachable_total_pct":4.88,"gate_pct":10,"held":false,
                             "peak_velocity":null,"displacement_pkpk":null,"note":null}],
                "drives":[{"channel":"o1","peak_v":2.4,"rms_v":0.6,"ceiling_v":5,
                           "over_ceiling":false}]},
@@ -6598,7 +6602,11 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
  "end":null}
 ```
 
-`structure` is the simulator structure the run is on (null on hardware); `shape` is `square`,
+`structure` is the simulator structure the run is on (null on hardware); `prediction` gives per
+control three numbers, each percent of its reference's rms: `unreachable_pct`, the part the drives
+cannot reach on the lines the identification trusts for that control (the hold and a widened gate
+are judged on it); `untrusted_pct`, the part on the band's lines it does not trust, where the
+reachable reference is zero; and `unreachable_total_pct`, the two together (their squares add); `shape` is `square`,
 `tall` (more controls than drives) or `wide` (more drives than controls). `progress` gives the
 frames the station has delivered of the play in flight, null between plays. `t_s` is the station
 time since arm, the frames the station has clocked over the rate, as TWR's is (null before the
@@ -6627,8 +6635,12 @@ time at the end, null when the run ended before it started. `trip` is null or
 `not_converged`, `law_fault`, `operator` (the operator's stop or abort reached the play in flight)
 and `station` (the station stopped delivering frames); `channel` the channel table id at fault
 (null for a trip of the whole run); `value` and `bound` in that channel's units; `at_frame` the
-record frame it tripped at when found during a play, else null. A `law_fault` end gives the last
-miss in `message`.
+record frame it tripped at when found during a play, else null. An `envelope` trip found during a
+play also carries `worst`, `{"channel","value","bound","at_frame"}`: the play's largest excursion
+against the abort band over every control from the play's start to the end of the block that
+tripped, which may be larger and later than the sample that tripped; `value` over `bound` is how
+many times the band. Any other trip has no `worst`. A `law_fault` end gives the last miss in
+`message`.
 
 ### MIMO TWR Plays
 
@@ -6646,7 +6658,8 @@ series; empty once the record is no longer kept. The screens number plays from 1
  "monitors":[{"channel":"a3","passed":false,"rms_error_pct":14.2,"peak_error_pct":21.0,
               "spectral_error_db":1.1,"short_time_rms_db":1.4,"correlation":0.97}],
  "readings":{"opposition_ratio":0.05,"max_drive_share_pct":61,"condition_max":12.5},
- "limited":false,"drive_vpk":[2.1,1.9],"limit_peak":[null],"law_misses":0,"law_fault":null,
+ "limited":false,"drive_vpk":[2.1,1.9],"limit_peak":[null],"full_level_drive_rms":0.62,
+ "law_misses":0,"law_fault":null,
  "law":{"used":true,"miss":null,"miss_segment":null,"call":"iterate","segments":1,"call_ms":41.0,
         "values":{},"model_changed_lines":null,"law_flagged":false},
  "trip":null,"alarms":[],"lag_frames":0,"start_frame":1310720,"frames":270336,"at_s":160.0}
@@ -6666,7 +6679,10 @@ series; empty once the record is no longer kept. The screens number plays from 1
 - `limited` is true when a guard changed the law's drive before it played. `drive_vpk` is each
   drive's peak as played, V, in drive order (empty when the play's drive is not known: a seed play
   that did not pass). `limit_peak` is each limit channel's peak about its mean in limit order,
-  from the play's record (null when the record was dropped).
+  from the play's record (null when the record was dropped). `full_level_drive_rms` is the rms
+  over every drive and frame of the drive the play was given, at full level (before the rung's
+  scale), V, so one play's drive compares with another's whatever their rungs, a tripped play's
+  included (null when the engine did not report it).
 - `law` is the call behind the drive this play played: `call` what it was asked, `segments` the
   calls it took, `miss_segment` the segment a segmented call missed in, `model_changed_lines` the
   count of lines the law reported moving its model (null when it reported none), `law_flagged`

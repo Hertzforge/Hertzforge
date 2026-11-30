@@ -6845,9 +6845,10 @@ MTWR_STATE_REVIEW = {
                        'condition_max': 2.5, 'lag_frames': 0},
     'prediction': {
         'held': False, 'grid_df_hz': 1, 'trusted_pct': 75, 'condition_max': 2.5,
-        'controls': [{'channel': c, 'unreachable_pct': u, 'gate_pct': 25, 'held': False,
+        'controls': [{'channel': c, 'unreachable_pct': u, 'untrusted_pct': n,
+                      'unreachable_total_pct': t, 'gate_pct': 25, 'held': False,
                       'peak_velocity': None, 'displacement_pkpk': None, 'note': None}
-                     for c, u in [('1', 0.5), ('2', 1.25)]],
+                     for c, u, n, t in [('1', 0.5, 1.2, 1.3), ('2', 1.25, 3, 3.25)]],
         'drives': [{'channel': d, 'peak_v': p, 'rms_v': r, 'ceiling_v': 10, 'over_ceiling': False}
                    for d, p, r in [('3', 1.5, 0.5), ('4', 2.25, 0.75)]]},
     'segmenting': None, 'last_play': None,

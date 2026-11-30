@@ -90,8 +90,15 @@ impl End {
 }
 
 pub fn trip_json(t: &Trip) -> Value {
-    json!({"kind": t.kind.as_str(), "channel": t.channel, "value": num(t.value),
-           "bound": num(t.bound), "at_frame": t.at_frame})
+    let mut v = json!({"kind": t.kind.as_str(), "channel": t.channel, "value": num(t.value),
+                       "bound": num(t.bound), "at_frame": t.at_frame});
+    // An envelope trip carries the play's worst excursion, which may be
+    // another control's, judged to the end of the record.
+    if let Some(w) = &t.worst {
+        v["worst"] = json!({"channel": w.channel, "value": num(w.value),
+                            "bound": num(w.bound), "at_frame": w.at_frame});
+    }
+    v
 }
 
 /// The play counts.
@@ -317,6 +324,7 @@ pub fn play_row(p: &PlayReport, levels_db: &[f64], facts: &PlayFacts) -> Value {
         "trip": p.trip.as_ref().map_or(Value::Null, trip_json),
         "alarms": p.alarms.iter().map(trip_json).collect::<Vec<_>>(),
         "lag_frames": p.lag_frames,
+        "full_level_drive_rms": p.full_level_drive_rms.map(num),
         "start_frame": facts.start_frame,
         "frames": facts.frames,
         "at_s": facts.start_frame.map(|f| num(f as f64 / facts.fs_hz)),
@@ -334,6 +342,8 @@ pub fn prediction_json(p: &Prediction) -> Value {
         "controls": controls.iter().map(|c| {
             let mut row = json!({
                 "channel": c.channel, "unreachable_pct": num(c.unreachable_pct),
+                "untrusted_pct": num(c.not_judged_pct),
+                "unreachable_total_pct": num(c.unreachable_total_pct),
                 "gate_pct": num(c.gate_pct), "held": c.held,
                 "peak_velocity": c.peak_velocity.map(num),
                 "displacement_pkpk": c.displacement_pkpk.map(num), "note": c.note});

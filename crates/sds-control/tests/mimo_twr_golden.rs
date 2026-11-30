@@ -133,9 +133,11 @@ fn review_view() -> MtView {
         prediction: Some(json!({
             "held": false, "grid_df_hz": 1, "trusted_pct": 75, "condition_max": 2.5,
             "controls": [
-                {"channel": "1", "unreachable_pct": 0.5, "gate_pct": 25, "held": false,
+                {"channel": "1", "unreachable_pct": 0.5, "untrusted_pct": 1.2,
+                 "unreachable_total_pct": 1.3, "gate_pct": 25, "held": false,
                  "peak_velocity": null, "displacement_pkpk": null, "note": null},
-                {"channel": "2", "unreachable_pct": 1.25, "gate_pct": 25, "held": false,
+                {"channel": "2", "unreachable_pct": 1.25, "untrusted_pct": 3,
+                 "unreachable_total_pct": 3.25, "gate_pct": 25, "held": false,
                  "peak_velocity": null, "displacement_pkpk": null, "note": null}],
             "drives": [
                 {"channel": "3", "peak_v": 1.5, "rms_v": 0.5, "ceiling_v": 10,

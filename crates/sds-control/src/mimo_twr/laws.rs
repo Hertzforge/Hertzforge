@@ -71,9 +71,10 @@ pub fn hardware_refusal(cat: &LawCatalog, f: &LawFacts) -> Option<MethodError> {
             ErrorCode::Refused,
             "law_simulator_only",
             format!(
-                "The control law \"{}\" runs on the simulator only: the law check found it \
-                 unfit for hardware.",
-                f.id
+                "The control law \"{}\" runs on the simulator only: {}.",
+                f.id,
+                mtl::facts::simulator_only_reason(&f.id)
+                    .unwrap_or("the law check found it unfit for hardware")
             ),
         ));
     }
@@ -169,14 +170,12 @@ fn builtin_check_json(cat: &LawCatalog, id: &str) -> Value {
         return Value::Null;
     };
     let mut v = crate::laws::check_json(&gate);
-    if mtl::SIMULATOR_ONLY.contains(&id) {
+    if let Some(why) = mtl::facts::simulator_only_reason(id) {
         if let Value::Object(m) = &mut v {
             m.insert("hardware".into(), Value::Bool(false));
             m.insert(
                 "message".into(),
-                Value::from(
-                    "Runs on the simulator only: the law check found it unfit for hardware.",
-                ),
+                Value::from(format!("Built in, on the simulator only: {why}.")),
             );
         }
     }
