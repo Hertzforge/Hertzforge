@@ -6,6 +6,7 @@
 
 mod support;
 
+use hertzforge_hal::{DiscoveredChannel, DiscoveredDevice};
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_station::StationBuildError;
 use sds_control::server::{Service, ServiceOptions};
@@ -829,4 +830,168 @@ async fn mimo_twr_the_default_subscription_brings_the_live_frame_back() {
     if let Some(f) = end["end"]["record"]["folder"].as_str() {
         let _ = std::fs::remove_dir_all(f);
     }
+}
+
+/// The law file `<name>.wasm` built by scripts/build_laws.sh.
+fn law_file(name: &str) -> PathBuf {
+    let file = format!("{name}.wasm");
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .skip(1)
+        .map(|d| d.join("wasm32-wasip2").join("release").join(&file))
+        .find(|p| p.is_file())
+        .unwrap_or_else(|| panic!("{file} is not built; run scripts/build_laws.sh"))
+}
+
+async fn import_law(c: &mut Client, name: &str) -> Value {
+    c.ok(
+        "laws.import",
+        json!({"path": law_file(name).display().to_string()}),
+    )
+    .await["law"]
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_law_file_runs_the_simulator_to_full_level_and_is_kept_in_the_record() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 13).await;
+    let law = import_law(&mut c, "hertzforge_law_twr_mimo_matrix").await;
+    assert_eq!(law["world"], "twr_mimo", "{law}");
+    assert_eq!(law["builtin"], false, "{law}");
+    let id = law["id"].as_str().unwrap().to_owned();
+    let listed = c.ok("laws.list", json!({"world": "twr_mimo"})).await["laws"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == id.as_str())
+        .cloned()
+        .expect("the imported law is listed");
+    assert_eq!(listed["check"]["hardware"], false, "{listed}");
+    // The simulator takes a law file that has not been checked.
+    let mut cfg = config(s, &sha);
+    cfg["law"] = json!({"id": id, "params": {}});
+    let run = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    wait_state(&mut c, &run, "review").await;
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &run, "finished").await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    let rows = plays(&mut c).await;
+    let last = rows.last().unwrap();
+    assert_eq!(last["rung_db"], 0, "{last}");
+    assert_eq!(last["verdict"]["passed"], true, "{last}");
+    assert!(
+        rows.iter().any(|r| r["law"].is_object()),
+        "the file's law was called: {rows:?}"
+    );
+    let dir = folder(&end);
+    complete(&dir).await;
+    let kept = read_json(&dir.join("law/law.json"));
+    assert_eq!(kept["sha256"], id.as_str(), "{kept}");
+    assert_eq!(kept["builtin"], false, "{kept}");
+    let bytes = std::fs::read(law_file("hertzforge_law_twr_mimo_matrix")).unwrap();
+    let copies: Vec<PathBuf> = std::fs::read_dir(dir.join("law"))
+        .unwrap()
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "wasm"))
+        .collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(&copies[0]).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A fictional NI station: one input module, one output module, no driver to open them.
+fn test_station(n: usize) -> Vec<DiscoveredDevice> {
+    let dev = |id: &str, product: &str, n_in: usize, n_out: usize, slot: Option<u32>| {
+        let mut d = DiscoveredDevice::new(id, product);
+        d.serial = format!("T-{id}");
+        if slot.is_some() {
+            d.parent = Some("TestStation9".into());
+            d.slot = slot;
+        }
+        d.inputs = (0..n_in)
+            .map(|k| DiscoveredChannel::new(format!("{id}/ai{k}"), format!("ai{k}")))
+            .collect();
+        d.outputs = (0..n_out)
+            .map(|k| DiscoveredChannel::new(format!("{id}/ao{k}"), format!("ao{k}")))
+            .collect();
+        d
+    };
+    vec![
+        dev("TestStation9", "test chassis", 0, 0, None),
+        dev("TestStation9Mod1", "test input module", n, 0, Some(1)),
+        dev("TestStation9Mod2", "test output module", 0, n, Some(2)),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_meets_the_station() {
+    let s = TwrStructure::Linear4x4;
+    let (no, nd) = s.dims();
+    let o = options(
+        FixedScanner(Ok(test_station(no.max(nd)))),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    // The reference is imported on the simulator, then the station changes.
+    let sha = controller(&mut c, s, 17).await;
+    let law = import_law(&mut c, "hertzforge_law_twr_mimo_matrix").await;
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["TestStation9Mod1", "TestStation9Mod2"]}),
+    )
+    .await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let rows: Vec<Value> = (0..no)
+        .map(|i| {
+            let mut r = row(
+                i + 1,
+                if i < s.n_controls() {
+                    "control"
+                } else {
+                    "monitor"
+                },
+            );
+            r["physical"] = json!({"device": "TestStation9Mod1", "channel": format!("ai{i}")});
+            r
+        })
+        .chain((0..nd).map(|d| {
+            let mut r = row(no + d + 1, "drive");
+            r["physical"] = json!({"device": "TestStation9Mod2", "channel": format!("ao{d}")});
+            r
+        }))
+        .collect();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    let mut cfg = config(s, &sha);
+    cfg["law"] = json!({"id": law["id"], "params": {}});
+    configure(&mut c, cfg.clone()).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "law_not_checked", "{e}");
+    assert_eq!(
+        e["detail"]["check_version"],
+        hertzforge_mimo_twr_laws::TWR_MIMO_CHECK_VERSION,
+        "{e}"
+    );
+    assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+    c.ok("mimo_twr.clear", json!({})).await;
+    // The built-in passes the law gate to the station's own refusal: the
+    // station's missing driver refuses the arm before anything is driven.
+    cfg["law"] = json!({"id": hertzforge_mimo_twr_laws::default_law(), "params": {}});
+    configure(&mut c, cfg).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "arm_refused", "{e}");
+    assert!(
+        e["message"]
+            .as_str()
+            .is_some_and(|m| m.starts_with("The station could not be armed: ")),
+        "{e}"
+    );
+    assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
 }
