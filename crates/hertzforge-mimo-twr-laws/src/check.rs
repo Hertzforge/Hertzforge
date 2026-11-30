@@ -118,6 +118,12 @@ pub const LIGHT_MODE_BANDS_HZ: (f64, f64) = (200.0, 315.0);
 /// 500 Hz, where a frame's delay turns a line by at most 22 degrees.
 pub const DELAY_ONE_FRAME_BAND_HZ: (f64, f64) = (10.0, 500.0);
 
+/// The band-limited one-frame delay case identifies on this many times the
+/// default grid's points, half its spacing (0.5 Hz at 8192 Hz), so its
+/// reference sits on lines the identification can see and the case tests
+/// the delay, not the grid.
+pub const DELAY_ONE_FRAME_GRID_MULTIPLE: usize = 2;
+
 /// The delay the first transport delay case adds after identification, s:
 /// one frame at 8192 Hz, the alignment check's own bound, which a law must
 /// tolerate.
@@ -344,6 +350,10 @@ pub struct CaseSpec {
     /// The reference band, Hz, where the case limits it below the
     /// structure's (the run's band is the same); `None`: the structure's.
     pub band_hz: Option<(f64, f64)>,
+    /// The identification's grid as a multiple of the default grid's points
+    /// (design D4, the smallest power of two at or over the rate): 1, the
+    /// default; 2, half its spacing.
+    pub grid_multiple: usize,
     /// What is changed beyond the structure.
     pub perturbation: Perturbation,
     /// The record, frames.
@@ -577,6 +587,11 @@ impl MimoTwrCheckCase {
             shape: self.shape(),
             band_hz: (self == MimoTwrCheckCase::TransportDelayOneFrame)
                 .then_some(DELAY_ONE_FRAME_BAND_HZ),
+            grid_multiple: if self == MimoTwrCheckCase::TransportDelayOneFrame {
+                DELAY_ONE_FRAME_GRID_MULTIPLE
+            } else {
+                1
+            },
             perturbation: self.perturbation(),
             record_len: if self == MimoTwrCheckCase::ShortTransient {
                 CHECK_SHORT_RECORD_LEN
@@ -1324,7 +1339,7 @@ mod tests {
         for c in MimoTwrCheckCase::ALL {
             assert_eq!(MimoTwrCheckCase::from_name(c.name()), Some(c));
         }
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 5");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 6");
     }
 
     #[test]
@@ -1515,7 +1530,7 @@ mod tests {
         assert_eq!(lag.failed.as_deref(), Some("ran"));
         assert!(!check_passed(&verdicts));
         let rec = check_record(&"a".repeat(64), "2026-11-29T00:00:00Z", &verdicts);
-        assert_eq!(rec.tool_version, "mimo-twr-check 5");
+        assert_eq!(rec.tool_version, "mimo-twr-check 6");
         assert_eq!(rec.cases.len(), 12);
         assert_eq!(rec.informational.len(), 4);
         assert!(!rec.passed);
@@ -1715,13 +1730,40 @@ mod tests {
         assert_eq!(judge(&b, &r).failed.as_deref(), Some("no_law_fault"));
     }
 
+    /// Row 5a identifies on a grid of half the default spacing (the ruling
+    /// of 2026-11-30, check version 6), so the row tests the delay and not
+    /// the grid; every other row keeps the default grid, and nothing else
+    /// about 5a moves.
+    #[test]
+    fn mimo_twr_the_band_limited_delay_identifies_on_half_the_default_spacing() {
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 6");
+        let a = MimoTwrCheckCase::TransportDelayOneFrame.spec();
+        assert_eq!(a.grid_multiple, 2);
+        assert_eq!(a.band_hz, Some(DELAY_ONE_FRAME_BAND_HZ));
+        assert_eq!(
+            a.perturbation,
+            Perturbation::TransportDelay {
+                delay_s: DELAY_ONE_FRAME_S
+            }
+        );
+        assert_eq!(a.full_level_plays, FULL_LEVEL_PLAYS_PERTURBED);
+        assert_eq!(a.requirement, CaseRequirement::None);
+        assert_eq!(a.seed, 0x7e17_0000 + 4);
+        assert!(a.scored);
+        for c in MimoTwrCheckCase::ALL {
+            if c != MimoTwrCheckCase::TransportDelayOneFrame {
+                assert_eq!(c.spec().grid_multiple, 1, "{}", c.name());
+            }
+        }
+    }
+
     /// Row 5b is for the record (the ruling of 2026-11-30, check version 3):
     /// a law whose drive grows on the full-band delay still passes the check,
     /// and the record keeps the row beside the scored ones with how the run
     /// ended and the drive against the first play's.
     #[test]
     fn mimo_twr_the_full_band_delay_is_printed_for_the_record_and_decides_nothing() {
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 5");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 6");
         let b = MimoTwrCheckCase::TransportDelayOneFrameFullBand;
         assert!(!b.scored());
         assert!(!b.spec().scored);

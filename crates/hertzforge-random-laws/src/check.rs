@@ -241,8 +241,9 @@ pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 /// one for the record across the band, and a case the prediction holds
 /// failing on `ran`. Version 5 (2026-11-30): version 4's cases, raised over
 /// both 3 and 4 because each was built on its own line of work and a record
-/// of either could exist.
-pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 5";
+/// of either could exist. Version 6 (2026-11-30): the band-limited one-frame
+/// delay case identifies on a grid of half the default spacing.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 6";
 
 /// The check version a world's records are held to, or `None` for a world
 /// whose records are not held to their version yet.

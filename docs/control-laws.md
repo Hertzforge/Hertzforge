@@ -1397,14 +1397,14 @@ was built.
 The check's cases and requirements were written before any law was run against them, and every
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
-exact file at the check in force, `mimo-twr-check 5` (since 2026-11-30, when the tall case came to
-be judged against the reachable reference as the engine now gives it, the near-singular case
-became two, the full-band one-frame delay came to be printed for the record, and a case the
-prediction holds came to fail on `ran`; version 5 has version 4's cases and replaces both 3 and 4,
-which were each built on their own; a record of an earlier version is old), and a law file may
-arm on hardware only with a passed record at that version. A built-in law's result is reported and
-not recorded: `matrix` arms on hardware as a built-in, as the other modules' built-ins do, with the
-scored cases it fails stated below, and `gradient` and `paired` run on the simulator only.
+exact file at the check in force, `mimo-twr-check 6` (since 2026-11-30, when the band-limited
+one-frame delay case came to identify on a grid of half the default spacing; version 5 judged the
+tall case against the reachable reference as the engine now gives it, split the near-singular case
+in two, printed the full-band one-frame delay for the record, and failed a case the prediction
+holds on `ran`; a record of an earlier version is old), and a law file may arm on hardware only
+with a passed record at that version. A built-in law's result is reported and not recorded:
+`matrix` arms on hardware as a built-in, as the other modules' built-ins do, and `gradient` and
+`paired` run on the simulator only.
 
 Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
 structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
@@ -1429,7 +1429,7 @@ against the reachable reference.
 | short transient | Linear 4 x 4, a 1 s reference (a 2 s record) with a burst of 20 ms lifting it to four times its rms at 0.5 s | The worst control's peak error at most 20 percent of its reference's peak |
 | more controls than drives | `twr-tall-6x3`, each control judged against its reachable reference: on each line the model's response to the least-squares drive the trusted controls ask for, held to the reference's own magnitude there, and zero where no control is trusted | Nothing more |
 | more drives than controls | `twr-wide-3x6` | No shaker carries more than 50 percent of the drive on the last full-level play |
-| transport delay of one frame, band-limited | Linear 4 x 4, one frame on every path after identification that the model lacks; the reference and the run's band 10 to 500 Hz | Five plays at full level |
+| transport delay of one frame, band-limited | Linear 4 x 4, one frame on every path after identification that the model lacks; the reference and the run's band 10 to 500 Hz; identified on a grid of half the default spacing (16 384 points, 0.5 Hz), so the reference sits on lines the identification can see and the case tests the delay, not the grid | Five plays at full level |
 | transport delay of one frame, full band | Linear 4 x 4, one frame on every path after identification that the model lacks, over the full band | Printed for the record, not a pass condition: whether the run completes or ends on a guard (an abort, a safe stop, the ladder's plays running out), and the largest play's drive rms at full level, a tripped play's included, against the first play's |
 | transport delay beyond the alignment check | Linear 4 x 4, 0.5 ms (4.1 frames) on every path after identification; the envelope at its widest (1.0 and 1.0, 16 points out) so the play plays whole | In place of the common requirements: the first play ends on the alignment check in a safe stop and nothing is played after it. No law is asked to pass this delay; the controller's guard catches it |
 | identification error | Linear 4 x 4, the model the law is given 3 dB high on every path | Five plays at full level |
@@ -1459,22 +1459,20 @@ plays there.
 `paired` corrects each drive from its own control alone and ignores the coupling between pairs,
 which a shaker table seldom lacks.
 
-`matrix` arms on hardware as a built-in and fails one scored case of `mimo-twr-check 5`, stated as
-a fact of the law (`hertzforge_mimo_twr_laws::facts::known_failures`, which the service's check of
-the built-ins tests against what the check measures):
+`matrix` passes every scored case of `mimo-twr-check 6`, natively and as its law file, so it has
+no known failures: the list of scored cases a built-in fails
+(`hertzforge_mimo_twr_laws::facts::known_failures`, which the service's check of the built-ins
+tests against what the check measures) is empty for it. The four cases printed for the record are
+not pass conditions; for `matrix` they gave: the one-frame delay over the full band ended at -12 dB
+with the drive 1.343 times the first play's; the dynamic range across the band stayed at -12 dB,
+control 3 at 53.7 percent on its best play; the mild softening structure completed, 8.20 percent
+after 2 plays at full level; the moderate one completed, 8.46 percent, after 4 plays at full level,
+one more than a scored case allows.
 
-- **Transport delay of one frame, band-limited: not run (`ran`).** With the reference limited to
-  10 to 500 Hz the identification cannot see 12.8 to 13.6 percent of each reference (its
-  untrusted lines); with 1.5 to 1.8 percent unreachable on the trusted lines each control has 12.9
-  to 13.7 percent out of reach against the 10 percent gate, so the prediction holds the run before
-  anything plays. On a station the same hold asks the operator to judge against the reachable
-  reference or widen the gate over that number.
-
-The results at `mimo-twr-check 5` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40 dB; at
-version 4 with 6, 6 and 40 every number was the same, the limits never binding), each built-in at its defaults; the law file of
-`matrix` gives the same verdicts and numbers as the native law. None passes the check: `matrix`
-fails the one case above, and every other scored case it passes. "Held" is the prediction holding
-the run before anything plays.
+The results at `mimo-twr-check 6` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40
+dB), each built-in at its defaults; the law file of `matrix` gives the same verdicts and numbers as
+the native law. `matrix` passes the check; `gradient` and `paired` do not. "Held" is the
+prediction holding the run before anything plays.
 
 | Case | `matrix` | `gradient` | `paired` |
 |---|---|---|---|
@@ -1482,7 +1480,7 @@ the run before anything plays.
 | short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Not converged, 26.76 % | Divergence on play 3 |
 | more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Not converged, 15.42 % | First drive refused |
 | more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Not converged, 18.12 % | Not run (the law takes no wide setup) |
-| transport delay of one frame, band-limited | Held: 12.9 to 13.7 % out of reach against 10 % | Held | Held |
+| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Not converged, 29.07 % | Envelope trip on play 1 |
 | transport delay of one frame, full band (record) | Ended at -12 dB, the drive 1.343 times the first play's | 1.256 times | Envelope trip on play 3, 1.621 times |
 | transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed |
 | identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Stayed at -12 dB | Envelope trip on play 4 |

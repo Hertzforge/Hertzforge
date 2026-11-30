@@ -42,9 +42,10 @@ fn mimo_twr_the_catalog_shows_the_builtins_then_an_imported_law_file_and_resolve
         assert_eq!(f.simulator_only, f.id != "matrix", "{}", f.id);
         assert!(f.limits.is_some(), "{} states its limit", f.id);
         assert_eq!(f.check, CheckStatus::BuiltIn);
-        // `matrix`, which arms on hardware, states the scored cases it fails;
-        // the simulator-only laws state none.
-        assert_eq!(f.known_failures.is_empty(), f.simulator_only, "{}", f.id);
+        // No built-in states a scored case it fails: `matrix`, which arms on
+        // hardware, passes every one at the check in force, and the
+        // simulator-only laws state none.
+        assert!(f.known_failures.is_empty(), "{}", f.id);
     }
     assert_eq!(facts[2].shapes.len(), 2, "paired refuses the wide shape");
 

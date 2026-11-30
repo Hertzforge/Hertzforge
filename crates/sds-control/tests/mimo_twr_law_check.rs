@@ -367,8 +367,8 @@ async fn mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law
     assert_eq!(bad["law"]["check"]["status"], "failed", "{}", bad["law"]);
     assert_eq!(bad["law"]["check"]["hardware"], false);
     // Every case fails on the law's fault before anything plays, but one the
-    // prediction holds before the law is called (the one-frame delay row,
-    // whose untrusted share is over the gate), which fails on `ran`.
+    // prediction holds before the law is called, which fails on `ran` (the
+    // one-frame delay row did until it identified on the finer grid).
     for k in bad["report"]["cases"].as_array().unwrap() {
         assert_eq!(k["passed"], false, "{k}");
         if k["failed"] == "ran" {
@@ -462,6 +462,7 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
         "mimo-twr-check 2",
         "mimo-twr-check 3",
         "mimo-twr-check 4",
+        "mimo-twr-check 5",
     ] {
         cat.record_check(&record(old, true)).unwrap();
         assert_eq!(arm(&cat), Some("law_not_checked"), "{old} armed");

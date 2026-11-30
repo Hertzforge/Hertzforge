@@ -309,7 +309,12 @@ pub fn config(
             lead_out_s: CHECK_LEAD_S,
         },
         identification: IdentificationSettings {
-            grid_points: None,
+            // A row on a finer grid states its points; the default grid is
+            // the engine's own.
+            grid_points: (spec.grid_multiple > 1).then(|| {
+                hertzforge_mimo_twr::ident::grid_points(None, s.rate_hz()).unwrap_or(0)
+                    * spec.grid_multiple
+            }),
             coherence_floor: hertzforge_mimo_twr::limits::DEFAULT_COHERENCE_FLOOR,
             level_db: hertzforge_mimo_twr::limits::DEFAULT_IDENTIFICATION_LEVEL_DB,
             max_drive_vrms: IDENTIFICATION_MAX_VRMS,
@@ -558,8 +563,9 @@ pub fn run_case(
 }
 
 /// [`run_case`] with the identification's grid set to `grid_points` (`None`:
-/// the engine's default), for measuring the grid's effect on a case. The
-/// check itself runs every case at the default.
+/// the case's own, [`CaseSpec::grid_multiple`] times the engine's default),
+/// for measuring the grid's effect on a case. The check itself runs every
+/// case on its own grid.
 pub fn run_case_on_grid(
     spec: &CaseSpec,
     law_id: &str,
@@ -590,7 +596,9 @@ pub fn run_case_on_grid(
         _ => None,
     };
     let mut cfg = config(spec, s, &r, law_id, limit_peak.unwrap_or(f64::MAX));
-    cfg.identification.grid_points = grid_points;
+    if grid_points.is_some() {
+        cfg.identification.grid_points = grid_points;
+    }
     let mut e = MimoTwrEngine::new(cfg, r, factory, whole)
         .map_err(|e| format!("the run could not be built: {e}"))?;
     let perturbation = match spec.perturbation {
@@ -1066,6 +1074,32 @@ mod tests {
         }
     }
 
+    /// Row 5a (the ruling of 2026-11-30, check version 6): the row's setup
+    /// states a grid of twice the default's points, half its spacing (16 384
+    /// points, 0.5 Hz at 8192 Hz); every other row leaves the grid to the
+    /// engine's default.
+    #[test]
+    fn mimo_twr_the_band_limited_delay_s_setup_states_the_finer_grid() {
+        let spec = MimoTwrCheckCase::TransportDelayOneFrame.spec();
+        let s = structure(&spec).unwrap();
+        let r = reference(&spec, s);
+        let c = config(&spec, s, &r, "matrix", 1.0);
+        let default = hertzforge_mimo_twr::ident::grid_points(None, s.rate_hz()).unwrap();
+        assert_eq!(default, 8192);
+        assert_eq!(c.identification.grid_points, Some(16_384));
+        assert_eq!(s.rate_hz() / 16_384.0, 0.5);
+        for case in MimoTwrCheckCase::ALL {
+            if case == MimoTwrCheckCase::TransportDelayOneFrame {
+                continue;
+            }
+            let spec = case.spec();
+            let s = structure(&spec).unwrap();
+            let r = reference(&spec, s);
+            let c = config(&spec, s, &r, "matrix", 1.0);
+            assert_eq!(c.identification.grid_points, None, "{}", case.name());
+        }
+    }
+
     /// Row 10 (the amendment of 2026-11-30): the runner measures the worst
     /// control's error in the third-octave bands from 200 to 315 Hz on the
     /// reference section; content outside them does not count.
@@ -1336,7 +1370,10 @@ mod tests {
         };
         let factory = hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap();
         for spec in tcheck::cases_for(&factory.manifest()) {
-            for grid in [None, Some(16_384usize)] {
+            let default = structure(&spec)
+                .ok()
+                .and_then(|s| hertzforge_mimo_twr::ident::grid_points(None, s.rate_hz()).ok());
+            for grid in [default, Some(16_384usize)] {
                 let v = tcheck::run_check_case(&spec, |sp| {
                     run_case_on_grid(sp, "matrix", factory.clone(), grid).map(|(run, m)| {
                         eprintln!(

@@ -6427,7 +6427,7 @@ that begins "Built in, on the simulator only: " and gives the law's own reason, 
 `law_simulator_only` refusal also gives. A law is checked with `laws.check`
 as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
 shared with other worlds). An imported law without a passed check for its exact file, at the
-check in force (`mimo-twr-check 5`), is refused `law_not_checked` by `mimo_twr.arm` and
+check in force (`mimo-twr-check 6`), is refused `law_not_checked` by `mimo_twr.arm` and
 `mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
 says which check replaced it. The simulator takes any law. The simulator's structure is chosen
 with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;

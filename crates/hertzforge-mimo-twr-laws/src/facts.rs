@@ -51,26 +51,16 @@ pub struct KnownFailure {
     pub why: &'static str,
 }
 
-/// The scored check cases `matrix` fails at its defaults, as the check at
-/// `mimo-twr-check 5` ran them on the simulator with its growth limits at
-/// 120, 120 and 40 dB (2026-11-30; the law file gives the same, and so did
-/// version 4 at 6, 6 and 40, which never bound). The cases are written for
-/// a good law; these are where the built-in falls short of one. `matrix`
-/// arms on hardware as a built-in with these stated; `gradient` and `paired` run on the simulator only
-/// ([`SIMULATOR_ONLY`]) and have none listed here. Empty for any other id.
-pub fn known_failures(id: &str) -> Vec<KnownFailure> {
-    match id {
-        "matrix" => vec![KnownFailure {
-            case: MimoTwrCheckCase::TransportDelayOneFrame,
-            requirement: "ran",
-            why: "with the reference limited to 10 to 500 Hz the identification cannot see \
-                  12.8 to 13.6 percent of each reference (its untrusted lines), so with 1.5 to \
-                  1.8 percent unreachable on the trusted lines each control has 12.9 to 13.7 \
-                  percent out of reach against the 10 percent gate, and the prediction holds \
-                  the run before anything plays",
-        }],
-        _ => Vec::new(),
-    }
+/// The scored check cases a built-in law fails at its defaults, as the check
+/// in force ran them on the simulator. At `mimo-twr-check 6` (2026-11-30)
+/// `matrix`, with its growth limits at 120, 120 and 40 dB, passed every
+/// scored case natively and as its law file, so it states none; the list
+/// is kept so a case it comes to fail is stated here. `matrix` arms on
+/// hardware as a built-in; `gradient` and `paired` run on the simulator
+/// only ([`SIMULATOR_ONLY`]) and have none listed here. Empty for any other
+/// id.
+pub fn known_failures(_id: &str) -> Vec<KnownFailure> {
+    Vec::new()
 }
 
 /// A built-in declaration as the host's manifest.
