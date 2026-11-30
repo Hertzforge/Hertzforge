@@ -73,7 +73,7 @@ const NO_MODELS: SimulatorChoice = { shock_plant: null, sine_structure: null };
 
 function sameModels(a: SimulatorChoice, b: SimulatorChoice | undefined): boolean {
 	const o = b ?? NO_MODELS;
-	return a.shock_plant === o.shock_plant && a.sine_structure === o.sine_structure;
+	return a.shock_plant === o.shock_plant && a.sine_structure === o.sine_structure && (a.twr_structure ?? null) === (o.twr_structure ?? null);
 }
 
 /** The draft for a selected station; on NI the simulator's models already drafted are kept. */
@@ -222,7 +222,7 @@ export class AcquireState {
 	// ---- station ----------------------------------------------------------------------------
 	stations = $state.raw<StationList | null>(null);
 	/** The station the operator is choosing in Configure, before it is sent: its kind, NI devices and the simulator's models. */
-	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { shock_plant: null, sine_structure: null } });
+	stationDraft = $state<StationDraft>({ kind: 'sim', devices: [], simulator: { ...NO_MODELS } });
 	scanning = $state(false);
 
 	// ---- channel table ----------------------------------------------------------------------

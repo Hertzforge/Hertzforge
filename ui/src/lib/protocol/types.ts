@@ -1277,7 +1277,8 @@ export interface SimStation {
 
 /**
  * A simulator model and the table size it plays. For a shock plant, `inputs` counts the enabled
- * control and monitor rows; for a sine structure, every enabled row that is not a drive.
+ * control and monitor rows; for a sine structure, every enabled row that is not a drive; for a TWR
+ * structure, every response it gives, its controls then its limit channels.
  */
 export interface SimModel {
 	name: string;
@@ -1288,12 +1289,16 @@ export interface SimModel {
 export interface SimModels {
 	shock_plant: SimModel[];
 	sine_structure: SimModel[];
+	/** MIMO TWR's structures; older services do not list them. */
+	twr_structure?: SimModel[];
 }
 
 /** The simulator's models a station names; null is "sized to the channel table". */
 export interface SimulatorChoice {
 	shock_plant: string | null;
 	sine_structure: string | null;
+	/** MIMO TWR's structure; the service names it only when it is set. */
+	twr_structure?: string | null;
 }
 
 export interface NiStation {

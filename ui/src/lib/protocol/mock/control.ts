@@ -380,7 +380,17 @@ export const SIM_MODELS: SimModels = {
 	sine_structure: MOCK_STRUCTURES.map((name) => {
 		const [inputs, drives] = structureSize(name);
 		return { name, inputs, drives };
-	})
+	}),
+	twr_structure: [
+		{ name: 'twr-linear-4x4', inputs: 4, drives: 4 },
+		{ name: 'twr-softening-4x4-mild', inputs: 4, drives: 4 },
+		{ name: 'twr-softening-4x4-moderate', inputs: 4, drives: 4 },
+		{ name: 'twr-tall-6x3', inputs: 6, drives: 3 },
+		{ name: 'twr-wide-3x6', inputs: 3, drives: 6 },
+		{ name: 'twr-base-article-5x4', inputs: 5, drives: 4 },
+		{ name: 'twr-near-singular-4x4', inputs: 4, drives: 4 },
+		{ name: 'twr-linear-24x12', inputs: 24, drives: 12 }
+	]
 };
 
 /**
@@ -392,17 +402,19 @@ function simModelsOf(v: unknown): SimulatorChoice {
 	if (v === undefined || v === null) return none;
 	if (typeof v !== 'object' || Array.isArray(v)) refuse('bad_request', 'bad_params', '"simulator" is an object of model names.', { param: 'simulator' });
 	const m = v as Record<string, unknown>;
-	const extra = Object.keys(m).find((k) => k !== 'shock_plant' && k !== 'sine_structure');
+	const extra = Object.keys(m).find((k) => k !== 'shock_plant' && k !== 'sine_structure' && k !== 'twr_structure');
 	if (extra) refuse('bad_request', 'bad_params', `"simulator" has no member "${extra}".`, { param: 'simulator' });
 	const name = (key: keyof SimModels): string | null => {
 		const n = m[key];
 		if (n === undefined || n === null) return null;
-		const known = SIM_MODELS[key].map((x) => x.name);
+		const known = (SIM_MODELS[key] ?? []).map((x) => x.name);
 		if (typeof n !== 'string') refuse('bad_request', 'bad_params', "A model is named by its text, or null for the table's size.", { param: `simulator.${key}` });
 		if (!known.includes(n)) refuse('bad_request', 'bad_params', `The simulator has no model "${n}"; it has ${known.join(', ')}.`, { param: `simulator.${key}` });
 		return n;
 	};
-	return { shock_plant: name('shock_plant'), sine_structure: name('sine_structure') };
+	const twr = name('twr_structure');
+	// The service names MIMO TWR's structure only when it is set.
+	return { shock_plant: name('shock_plant'), sine_structure: name('sine_structure'), ...(twr ? { twr_structure: twr } : {}) };
 }
 
 export interface Selection {
@@ -1156,6 +1168,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			const devices = scan.filter((d) => sel.devices.includes(d.id)).map((d) => ({ id: d.id, serial: d.serial }));
 			return { source: sel.source, ref: { kind: sel.kind, class: sel.class, devices } };
 		},
+		structure: () => (selection.kind === 'sim' ? (simModels.twr_structure ?? null) : null),
 		clientName,
 		trip: options.mimoTwrTrip,
 		record: options.record,
