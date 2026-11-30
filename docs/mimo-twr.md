@@ -15,8 +15,10 @@ three built-in control laws and when to pick which, what the verdict checks, wha
 ladder, imported laws, what a run saves, and the limits of what has been shown. It shares its
 channel table, run bar, setup bar and control-law panel with the other test types.
 
-**Not offered yet.** The MIMO TWR card is shown as coming: the screens are built against a
-simulated control service, and the control service's own MIMO TWR run is not served yet.
+**Not offered yet.** The control service runs MIMO TWR tests, on the simulator and on an NI
+station, and records each run as this guide describes; the screens are built and work with it.
+The MIMO TWR card is still shown as coming, and cannot be chosen from the test list, until the
+module's tests on hardware and its review are accepted.
 
 ## What a MIMO TWR Test Holds
 

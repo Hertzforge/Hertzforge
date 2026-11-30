@@ -719,6 +719,23 @@ every control's and limit channel's response to every drive and a
 other array stay in the run record (`docs/run-folder.md`, "What a MIMO Sine Run
 Saves").
 
+## MIMO TWR Runs
+
+A MIMO TWR run is a run folder and converts as one ("Run Folders and Their
+Conversion"), its project's type `Transient`. Its streams are time histories of one
+record per channel and shot, a history for each kind of shot: `inputs identification`
+and `drives identification` (blocks `probe`, `check 1` and on, `estimate`) and
+`inputs play` and `drives play` (blocks `play 1` and on, each comment naming the
+play's kind and rung), each shot timed from its section's start, and a play cut short
+in a history of its own. Its reference (`results/reference`, kind
+`transient_reference`) becomes a `TransientSpecification` with a record for each
+control and each monitor that has a reference, conditioned and at full level, time
+from the record's start; it has no limits, so the gates and envelope bands stay in the
+setup. Its identification is an `Frf` of every control's response to every drive and a
+`MultipleCoherence` of every control. The identification's facts, the prediction with
+the hold's answers, the plays, the law's calls and the drives stay in the run record
+as named arrays (`docs/run-folder.md`, "What a MIMO TWR Run Saves").
+
 ## Reading One Without Hertzforge
 
 Because the layout is documented HDF5, this works:
