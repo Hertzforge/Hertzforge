@@ -1,11 +1,14 @@
 //! What the service needs of the engine beyond a run to its end: each play's
-//! measured records handed over between plays, held to a bound.
+//! measured records handed over between plays, held to a bound; the
+//! operator's moves on the ladder.
 
 mod common;
 
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
-use hertzforge_mimo_twr::{LevelRule, MimoTwrConfig, Outcome, RunState, RungRule};
+use hertzforge_mimo_twr::{
+    LadderMode, LevelRule, MimoTwrConfig, Outcome, Phase, RunState, RungRule,
+};
 
 fn cfg_of(s: TwrStructure) -> MimoTwrConfig {
     let r = reference(s, SECTION, 11);
@@ -110,4 +113,77 @@ fn mimo_twr_a_play_record_not_taken_is_dropped_and_counted_not_held() {
     assert_eq!(got.len(), 1, "the engine holds one play");
     assert_eq!(got[0].play_index, 3, "the latest");
     assert_eq!(e.play_records_dropped(), 2);
+}
+
+fn refused(r: Result<(), hertzforge_mimo_twr::EngineError>) -> String {
+    let e = r.expect_err("the move is refused");
+    assert_eq!(e.reason(), "ladder_move", "{e}");
+    e.to_string()
+}
+
+#[test]
+fn mimo_twr_a_manual_ladder_goes_down_to_any_rung_and_up_only_as_the_automatic_step_does() {
+    let s = TwrStructure::Linear4x4;
+    let mut cfg = cfg_of(s);
+    cfg.ladder.mode = LadderMode::Manual;
+    let r = reference(s, SECTION, 11);
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    // No move before the run plays.
+    assert_eq!(e.rung_down().unwrap_err().reason(), "wrong_state");
+    e.identify().unwrap();
+    assert_eq!(e.jump_to_rung(-12.0).unwrap_err().reason(), "wrong_state");
+    // The first play passes the first rung: the manual ladder holds.
+    let first = e.play().unwrap().clone();
+    assert_eq!(first.rung_db, -12.0);
+    assert_eq!(e.state().1, Phase::Holding, "{}", plays_line(&e));
+    // Down from the lowest rung, to the rung in force, to no rung, and up
+    // past the next rung: each refused, nothing moved.
+    refused(e.rung_down());
+    refused(e.jump_to_rung(-12.0));
+    refused(e.jump_to_rung(-5.0));
+    let why = refused(e.jump_to_rung(-6.0));
+    assert!(why.contains("-9"), "{why}");
+    assert_eq!(e.state().1, Phase::Holding);
+    // Up to the next rung from the hold: the automatic step's move.
+    e.jump_to_rung(-9.0).unwrap();
+    assert_eq!(e.state().1, Phase::Iterating);
+    assert_eq!(e.play().unwrap().rung_db, -9.0);
+    // Down again to a named rung, then up from a rung not yet left.
+    if e.state().1 == Phase::Holding {
+        e.jump_to_rung(-12.0).unwrap();
+    } else {
+        e.rung_down().unwrap();
+    }
+    assert_eq!(e.state().1, Phase::Iterating);
+    let why = refused(e.jump_to_rung(-9.0));
+    assert!(why.contains("not been left"), "{why}");
+    let again = e.play().unwrap().clone();
+    assert_eq!(again.rung_db, -12.0);
+    assert_eq!(again.plays_at_rung, 1, "the rung starts afresh");
+}
+
+#[test]
+fn mimo_twr_an_automatic_ladder_takes_a_rung_down_between_plays() {
+    let s = TwrStructure::Linear4x4;
+    let cfg = cfg_of(s);
+    let r = reference(s, SECTION, 11);
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    e.identify().unwrap();
+    assert_eq!(e.play().unwrap().rung_db, -12.0);
+    // The first rung passed and the automatic ladder stepped up.
+    assert_eq!(e.state().1, Phase::Iterating);
+    assert_eq!(e.next_rung_db(), -9.0);
+    e.play().unwrap();
+    let rungs = [-12.0, -9.0, -6.0, -3.0, 0.0];
+    let at = e.next_rung_db();
+    let i = rungs.iter().position(|r| *r == at).unwrap();
+    assert!(i >= 1, "{}", plays_line(&e));
+    e.rung_down().unwrap();
+    assert_eq!(e.next_rung_db(), rungs[i - 1]);
+    let p = e.play().unwrap().clone();
+    assert_eq!((p.rung_db, p.plays_at_rung), (rungs[i - 1], 1));
+    // An automatic ladder never holds, so an operator never jumps it up.
+    assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
+    let up = e.next_rung_db() + 3.0;
+    refused(e.jump_to_rung(up));
 }

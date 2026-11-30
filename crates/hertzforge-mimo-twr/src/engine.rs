@@ -620,6 +620,8 @@ pub enum EngineError {
     Setup(SetupError),
     /// The law does not accept the run.
     Law(LawError),
+    /// An operator's move on the ladder was refused.
+    Ladder(String),
 }
 
 impl EngineError {
@@ -633,6 +635,7 @@ impl EngineError {
             EngineError::Hold(_) => "hold_answer",
             EngineError::Setup(e) => e.rule.as_str(),
             EngineError::Law(e) => e.rule.as_str(),
+            EngineError::Ladder(_) => "ladder_move",
         }
     }
 }
@@ -650,6 +653,7 @@ impl fmt::Display for EngineError {
             EngineError::Hold(m) => write!(f, "the hold answer was refused: {m}"),
             EngineError::Setup(e) => write!(f, "the setup was refused: {e}"),
             EngineError::Law(e) => write!(f, "the law does not accept the run: {e}"),
+            EngineError::Ladder(m) => write!(f, "the ladder move was refused: {m}"),
         }
     }
 }

@@ -80,6 +80,7 @@ hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_non_fi
 hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_an_identification_level_over_the_first_rung_is_refused_by_name  drive-ceiling  a MIMO TWR identification level over the first rung is refused
 hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_a_drive_ceiling_near_the_identification_level_still_identifies_under_it  drive-ceiling  MIMO TWR identification holds each excitation's measured peak under its ceiling
 hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_identification_rises_from_the_probe_in_bounded_checked_steps  drive-ceiling  MIMO TWR identification rises from the probe in bounded, checked steps
+hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_manual_ladder_goes_down_to_any_rung_and_up_only_as_the_automatic_step_does  drive-ceiling  a MIMO TWR operator jump up goes only where the automatic step would
 
 # ------------------------------------------------------------------ drive abort
 hertzforge-random       tests/service_acceptance.rs            acceptance_i_drive_vrms_abort                             drive-abort    a Random drive past its RMS abort ends the run

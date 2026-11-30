@@ -2116,6 +2116,89 @@ impl MimoTwrEngine {
         Ok(())
     }
 
+    /// The rung the next play plays at, dB (full level in the repeats).
+    pub fn next_rung_db(&self) -> f64 {
+        if self.phase == Phase::Playing {
+            0.0
+        } else {
+            self.config.ladder.rungs_db[self.rung]
+        }
+    }
+
+    /// One rung down, between plays, in either ladder mode: the next play
+    /// is at the rung below with the drive in force, and that rung starts
+    /// afresh (its plays, its best and its divergence history). Refused at
+    /// the lowest rung.
+    pub fn rung_down(&mut self) -> Result<(), EngineError> {
+        self.between_plays()?;
+        if self.rung == 0 {
+            return Err(EngineError::Ladder(format!(
+                "{} dB is the lowest rung",
+                self.config.ladder.rungs_db[0]
+            )));
+        }
+        self.enter_rung(self.rung - 1);
+        Ok(())
+    }
+
+    /// Move to the rung at `rung_db`, between plays. Down: to any lower
+    /// rung, as [`Self::rung_down`]. Up: only what the automatic step
+    /// allows, so only to the next rung and only once the rung in force has
+    /// been left by its rule with the drive carried up checked against the
+    /// ceilings (the manual ladder's hold), as [`Self::advance`]. A jump of
+    /// more than one rung up, or up from a rung not yet left, is refused.
+    pub fn jump_to_rung(&mut self, rung_db: f64) -> Result<(), EngineError> {
+        self.between_plays()?;
+        let rungs = &self.config.ladder.rungs_db;
+        let i = rungs
+            .iter()
+            .position(|r| (r - rung_db).abs() <= 1e-9)
+            .ok_or_else(|| {
+                EngineError::Ladder(format!("{rung_db} dB is not a rung of {rungs:?}"))
+            })?;
+        let now = rungs[self.rung];
+        if i < self.rung {
+            self.enter_rung(i);
+            return Ok(());
+        }
+        if i == self.rung {
+            return Err(EngineError::Ladder(format!("the run is at {now} dB")));
+        }
+        if i > self.rung + 1 {
+            return Err(EngineError::Ladder(format!(
+                "a jump up goes one rung at a time, as the automatic step does: the next is {} dB",
+                rungs[self.rung + 1]
+            )));
+        }
+        if self.phase != Phase::Holding {
+            return Err(EngineError::Ladder(format!(
+                "the rung at {now} dB has not been left by its rule"
+            )));
+        }
+        self.advance()
+    }
+
+    /// Between plays of a run on the ladder (not in its repeats).
+    fn between_plays(&self) -> Result<(), EngineError> {
+        if self.state != RunState::Running
+            || !matches!(self.phase, Phase::Iterating | Phase::Holding)
+        {
+            return Err(self.wrong_state());
+        }
+        Ok(())
+    }
+
+    /// Start rung `i` afresh: its plays, its best and its divergence
+    /// history.
+    fn enter_rung(&mut self, i: usize) {
+        self.rung = i;
+        self.plays_at_rung = 0;
+        self.rung_best = None;
+        self.rung_worst.clear();
+        self.pending_step = None;
+        self.phase = Phase::Iterating;
+    }
+
     /// Play until the run ends; how it ended.
     pub fn run_to_end(&mut self) -> Result<RunEnd, EngineError> {
         while self.state != RunState::Finished {
