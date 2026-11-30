@@ -28,6 +28,7 @@ use hertzforge_mimo_twr::{
     Tolerance, LAW_FILE_SAMPLE_CAP,
 };
 use hertzforge_mimo_twr_laws::call_whole;
+use hertzforge_mimo_twr_laws::choice::builtin_factory;
 use hertzforge_mimo_twr_laws::wasm::WasmTwrMimoLawFactory;
 use hertzforge_sdm::{MatrixStack, C64};
 use std::time::{Duration, Instant};
@@ -223,4 +224,94 @@ fn mimo_twr_a_law_file_at_the_largest_setup_stays_within_its_memory_figure() {
     );
     assert_eq!(most, built, "the calls add nothing over the build");
     assert!(most <= figure + law_copy);
+}
+
+/// The value `key` of a whole-record call, summed over its segments.
+fn summed(a: &hertzforge_mimo_twr_laws::segment::WholeAnswer, key: &str) -> f64 {
+    a.segments
+        .iter()
+        .flat_map(|s| s.values.iter())
+        .filter(|v| v.key == key)
+        .map(|v| v.value)
+        .sum()
+}
+
+/// `matrix` on the regular model over 20 to 2000 Hz, where the record lines
+/// fall on 0.25 Hz and so take in 1317.75 Hz, a line whose matrix the shared
+/// decomposition takes natively only on its second try: natively and as its
+/// law file, one call of 32 768 frames gives the same drive on a seed and an
+/// iterate with every line of the band corrected; natively, the whole setup
+/// (1 048 576 frames in 63 segments) seeds and iterates.
+#[test]
+fn mimo_twr_matrix_takes_every_line_of_the_regular_model_natively_and_as_a_law_file() {
+    let run = |law: &mut dyn hertzforge_mimo_twr::MimoTwrLaw, s: &Setup, keys: &[String]| {
+        let record = s.record_len;
+        let r = tone(N, record, 1317.75, 1.0);
+        let y = tone(N, record, 1317.75, 0.7);
+        let z = tone(L, record, 1317.75, 0.2);
+        let d = tone(M, record, 1317.75, 0.05);
+        let v = verdict(N);
+        let seed = PlayInputs {
+            play_index: 0,
+            rung_db: -6.0,
+            plays_at_rung: 0,
+            kind: PlayKind::Seed,
+            segment_index: 0,
+            reference: &r,
+            response: &[],
+            limits: &[],
+            drive_in_force: &[],
+            limited: false,
+            verdict: None,
+        };
+        let play = PlayInputs {
+            play_index: 1,
+            plays_at_rung: 1,
+            kind: PlayKind::Play,
+            response: &y,
+            limits: &z,
+            drive_in_force: &d,
+            verdict: Some(&v),
+            ..seed
+        };
+        let a = call_whole(law, s, keys, &seed).unwrap_or_else(|e| panic!("the seed: {e}"));
+        let b = call_whole(law, s, keys, &play).unwrap_or_else(|e| panic!("the iterate: {e}"));
+        [a, b]
+    };
+    // 20 to 2000 Hz on 0.25 Hz lines.
+    let band_lines = 7921.0;
+    let mut one = largest(LINES, SEGMENT, 2000.0);
+    one.segmenting = None;
+    let native = builtin_factory("matrix", &[]).unwrap();
+    let keys = native.manifest().values;
+    let mut law = native.build(&one).unwrap();
+    let n = run(law.as_mut(), &one, &keys);
+    let file = WasmTwrMimoLawFactory::new(load("matrix"), Vec::new(), Duration::from_secs(600));
+    let mut law = file.build_file(&one).unwrap();
+    let f = run(&mut law, &one, &keys);
+    for (k, (a, b)) in ["seed", "iterate"].iter().zip(n.iter().zip(&f)) {
+        let worst = diff(&a.drive, &b.drive);
+        println!(
+            "{k}: native and law file drives within {worst:e} V; lines corrected {} and {}",
+            summed(a, "corrected_lines"),
+            summed(b, "corrected_lines")
+        );
+        assert!(worst <= 1e-12, "{k}: {worst:e}");
+        assert_eq!(summed(a, "corrected_lines"), band_lines, "{k}");
+        assert_eq!(summed(b, "corrected_lines"), band_lines, "{k}");
+    }
+    let whole = largest(LINES, RECORD, 2000.0);
+    assert_eq!(whole.segment_count(), 63);
+    let mut law = native.build(&whole).unwrap();
+    let t0 = Instant::now();
+    let w = run(law.as_mut(), &whole, &keys);
+    println!(
+        "native, the whole setup: seed and iterate of 63 segments in {:.1} s, lines corrected {} \
+         and {}",
+        t0.elapsed().as_secs_f64(),
+        summed(&w[0], "corrected_lines"),
+        summed(&w[1], "corrected_lines")
+    );
+    assert_eq!(summed(&w[0], "corrected_lines"), 63.0 * band_lines);
+    assert!(w[1].drive.iter().all(|x| x.is_finite()));
 }

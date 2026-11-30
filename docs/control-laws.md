@@ -1502,7 +1502,10 @@ All three share these parameters:
 Each reports `corrected_lines` (the record lines it changed on this call), `clamped_lines` (the
 lines whose growth hit the line limit) and `peak_scale` (the smallest factor a drive's step was
 scaled by to meet the peak limit, 1 where none was). Under a segmented call each count is the
-segment's.
+segment's. `matrix` and `gradient` leave a line whose model gives no inverse there (a value that
+is not finite, a model of zero on the line, or a decomposition that does not converge) as they
+leave a line with no trusted control: the drive in force is kept on it, and it is not among the
+lines corrected. The call goes on over the other lines.
 
 **`matrix`** (the default; every shape). After each play it adds to the drive the gain times the
 regularized inverse of the model applied to the error, line by line: the inverse on a square
