@@ -301,6 +301,8 @@ export interface MimoTwrControlPrediction {
 	peak_velocity: number | null;
 	displacement_pkpk: number | null;
 	note: string | null;
+	/** The hold's answer for this control, once given. */
+	choice?: 'judge_reachable' | 'widen_tolerance';
 }
 
 export interface MimoTwrDrivePrediction {

@@ -5,7 +5,7 @@
  * counts from 0. Channels are named by their channel table id ("Control 3" is the table's row 3).
  */
 
-import type { MimoTwrEnd, MimoTwrOutcome, MimoTwrPhase, MimoTwrPlayRow, MimoTwrPrediction, MimoTwrRunState, MimoTwrState, MimoTwrTrip, MimoTwrTripKind } from '$lib/protocol/mimoTwr';
+import type { MimoTwrControlPrediction, MimoTwrEnd, MimoTwrOutcome, MimoTwrPhase, MimoTwrPlayRow, MimoTwrPrediction, MimoTwrRunState, MimoTwrState, MimoTwrTrip, MimoTwrTripKind } from '$lib/protocol/mimoTwr';
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
 
@@ -90,6 +90,14 @@ export function heldControls(p: MimoTwrPrediction | null | undefined): string[] 
 }
 
 /** The run holds for the operator's choice on every held control. */
+/** A control's place against its gate in the prediction, and the hold's answer once given. */
+export function gateWords(c: MimoTwrControlPrediction): { over: boolean; words: string } {
+	if (c.held) return { over: true, words: 'Over: held' };
+	if (c.choice === 'judge_reachable') return { over: false, words: 'Judged on the reachable reference' };
+	if (c.choice === 'widen_tolerance') return { over: false, words: `Gate widened to ${formatNumber(c.gate_pct, 3)} %` };
+	return c.unreachable_pct > c.gate_pct ? { over: true, words: 'Over: answered' } : { over: false, words: 'Within' };
+}
+
 export function isPredictionHold(s: Pick<MimoTwrState, 'state' | 'phase'> | null | undefined): boolean {
 	return s?.state === 'held' && s.phase === 'prediction_hold';
 }

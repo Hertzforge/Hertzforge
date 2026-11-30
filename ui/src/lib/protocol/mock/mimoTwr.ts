@@ -1071,6 +1071,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 					addLog('override', `Control ${c.channel}: judged against the reachable reference, said on the record.`);
 				}
 				c.held = false;
+				c.choice = a.choice === 'widen_tolerance' ? 'widen_tolerance' : 'judge_reachable';
 			}
 			r.prediction = { ...r.prediction, held: false };
 			r.state = 'review';

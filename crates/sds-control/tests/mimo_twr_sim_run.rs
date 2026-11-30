@@ -411,6 +411,27 @@ async fn mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer() {
             .await;
         let r = wait_state(&mut c, &id, "review").await;
         assert_eq!(r["prediction"]["held"], false, "{r}");
+        // Each answer is on the state, by its control; a control not held has none.
+        for p in r["prediction"]["controls"].as_array().unwrap() {
+            let answered = over.iter().any(|(c, _)| p["channel"] == c.as_str());
+            let want = match (answered, widen) {
+                (false, _) => Value::Null,
+                (true, true) => json!("widen_tolerance"),
+                (true, false) => json!("judge_reachable"),
+            };
+            assert_eq!(p["choice"], want, "{p}");
+        }
+        // The plots of the first held control, drawn from the last play.
+        let first = over[0].0.clone();
+        c.ok(
+            "mimo_twr.subscribe",
+            json!({"rate_hz": 2, "plots": [
+                {"id": "resp", "quantity": "response", "channel": first, "points": 256},
+                {"id": "env", "quantity": "envelope", "channel": first, "points": 256},
+                {"id": "conv", "quantity": "error_by_play"},
+            ]}),
+        )
+        .await;
         if widen {
             for (ch, u) in &over {
                 let p = r["prediction"]["controls"]
@@ -444,9 +465,64 @@ async fn mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer() {
             assert!(["completed", "not_converged"].contains(&outcome), "{end}");
             assert!(rows.iter().all(|r| r["trip"].is_null()), "{rows:?}");
         }
+        let i = c
+            .wait_for("mimo_twr.data when finished", LONG, |e| {
+                e.topic() == "mimo_twr.data" && e.data()["state"] == "finished"
+            })
+            .await;
+        let e = &c.events[i];
+        // The response is drawn against what the control is judged on.
+        let resp = views_of(&plot(e, "resp"))[0].clone();
+        let names: Vec<&str> = resp["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["name"].as_str().unwrap())
+            .collect();
+        let judged_on = if widen {
+            "Reference"
+        } else {
+            "Reachable reference"
+        };
+        assert!(names.contains(&judged_on), "{names:?}");
+        // The envelope: a widened control's alarm band grows with its
+        // unreachable part, so its width moves along the record; a control
+        // judged on its reachable reference keeps the entered band.
+        let env = views_of(&plot(e, "env"))[0].clone();
+        let width: Vec<f64> = values(&env["series"][1]["y"])
+            .iter()
+            .zip(values(&env["series"][2]["y"]))
+            .map(|(hi, lo)| hi - lo)
+            .collect();
+        let (wmin, wmax) = width
+            .iter()
+            .fold((f64::MAX, 0.0f64), |(a, b), w| (a.min(*w), b.max(*w)));
+        if widen {
+            assert!(wmax > 1.01 * wmin, "{wmin} to {wmax}");
+        } else {
+            assert!(wmax - wmin <= 1e-9 * wmax, "{wmin} to {wmax}");
+        }
+        // The convergence plot's gate for that control is its own.
+        let conv = views_of(&plot(e, "conv"))[0].clone();
+        let gate = conv["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == format!("Gate {first}"))
+            .map(|x| values(&x["y"])[0])
+            .unwrap();
+        let want = if widen { over[0].1 + 10.0 } else { 10.0 };
+        assert!((gate - want).abs() <= 1e-6 * want, "{gate} against {want}");
         let dir = folder(&end);
         complete(&dir).await;
         let ended = read_json(&dir.join("end.json"));
+        // The record keeps each answer with the prediction it answered.
+        let pred = read_json(&dir.join("results").join("prediction.json"));
+        assert_eq!(
+            pred["hold_answers"].as_array().map(Vec::len),
+            Some(over.len()),
+            "{pred}"
+        );
         assert_eq!(
             ended["engine"]["hold_answers"].as_array().unwrap().len(),
             over.len(),
@@ -671,6 +747,17 @@ fn plot(e: &support::Event, id: &str) -> Value {
 
 fn views_of(p: &Value) -> &Vec<Value> {
     p["views"].as_array().unwrap()
+}
+
+/// A series' numbers, as an array in place or a plain list.
+fn values(v: &Value) -> Vec<f64> {
+    v.get("values")
+        .unwrap_or(v)
+        .as_array()
+        .unwrap_or_else(|| panic!("no numbers in {v}"))
+        .iter()
+        .map(|x| x.as_f64().unwrap_or(f64::NAN))
+        .collect()
 }
 
 /// A subscribed screen gets `mimo_twr.data` in place of `mimo_twr.live`: once
@@ -1283,5 +1370,59 @@ async fn mimo_twr_the_operator_steps_the_manual_ladder_down_up_and_to_a_rung() {
             ("rung_jump".to_owned(), -6, -12),
         ]
     );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A monitor with a column has its reference conditioned with the controls':
+/// the record's reference holds it after the controls, and its Reference plot
+/// is drawn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_monitors_reference_is_recorded_after_the_controls() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let mut cfg = config(s, &sha);
+    cfg["channels"][3]["role"] = json!("monitor");
+    let id = configure(&mut c, cfg).await;
+    c.ok(
+        "mimo_twr.subscribe",
+        json!({"rate_hz": 2, "plots": [
+            {"id": "mon", "quantity": "reference", "channel": "4", "points": 256},
+        ]}),
+    )
+    .await;
+    c.ok("mimo_twr.start", json!({})).await;
+    let r = wait_state(&mut c, &id, "review").await;
+    assert_eq!(r["monitors"], 1, "{r}");
+    let i = c
+        .wait_for("mimo_twr.data in review", LONG, |e| {
+            e.topic() == "mimo_twr.data" && e.data()["state"] == "review"
+        })
+        .await;
+    let mon = views_of(&plot(&c.events[i], "mon"))[0].clone();
+    assert!(
+        values(&mon["series"][0]["y"]).iter().any(|v| v.abs() > 0.0),
+        "{mon}"
+    );
+    c.ok("mimo_twr.stop", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    let dir = folder(&end);
+    complete(&dir).await;
+    let reference = read_json(&dir.join("results").join("reference.json"));
+    assert_eq!(
+        reference["channels"]["responses"],
+        json!(["1", "2", "3", "4"]),
+        "{reference}"
+    );
+    let n = r["grid"]["record_len"].as_u64().unwrap();
+    assert_eq!(
+        reference["arrays"][0]["shape"],
+        json!([4, n]),
+        "{reference}"
+    );
+    // The prediction held nothing, so it was written when it was made.
+    let pred = read_json(&dir.join("results").join("prediction.json"));
+    assert_eq!(pred["hold_answers"], json!([]), "{pred}");
     let _ = std::fs::remove_dir_all(dir);
 }

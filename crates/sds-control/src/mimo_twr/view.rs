@@ -331,11 +331,21 @@ pub fn prediction_json(p: &Prediction) -> Value {
         "held": p.held, "grid_df_hz": num(p.grid_df_hz), "trusted_pct": num(p.trusted_pct),
         "condition_max": num(p.condition.iter().copied().filter(|x| x.is_finite())
                                  .fold(f64::NAN, f64::max)),
-        "controls": controls.iter().map(|c| json!({
-            "channel": c.channel, "unreachable_pct": num(c.unreachable_pct),
-            "gate_pct": num(c.gate_pct), "held": c.held,
-            "peak_velocity": c.peak_velocity.map(num),
-            "displacement_pkpk": c.displacement_pkpk.map(num), "note": c.note})).collect::<Vec<_>>(),
+        "controls": controls.iter().map(|c| {
+            let mut row = json!({
+                "channel": c.channel, "unreachable_pct": num(c.unreachable_pct),
+                "gate_pct": num(c.gate_pct), "held": c.held,
+                "peak_velocity": c.peak_velocity.map(num),
+                "displacement_pkpk": c.displacement_pkpk.map(num), "note": c.note});
+            // The hold's answer for this control, once given.
+            if let Some(choice) = &c.choice {
+                row["choice"] = json!(match choice {
+                    hertzforge_mimo_twr::HoldChoice::JudgeReachable => "judge_reachable",
+                    hertzforge_mimo_twr::HoldChoice::WidenTolerance { .. } => "widen_tolerance",
+                });
+            }
+            row
+        }).collect::<Vec<_>>(),
         "drives": p.drives.iter().map(|d| json!({
             "channel": d.channel, "peak_v": num(d.peak_v), "rms_v": num(d.rms_v),
             "ceiling_v": num(d.ceiling_v), "over_ceiling": d.over_ceiling})).collect::<Vec<_>>(),

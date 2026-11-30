@@ -11,7 +11,7 @@ import type { LawEntry } from '$lib/protocol/mimo';
 import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
 import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
-import { endWords, ladderRungs, rungVerdict } from './mtwrWords';
+import { endWords, gateWords, ladderRungs, rungVerdict } from './mtwrWords';
 import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
 import { holdAnswers } from './mtwrStore.svelte';
 
@@ -265,5 +265,13 @@ describe('the end and the verbs', () => {
 		expect(mtwrOwnActions(ctx({ mode: 'manual', state: 'review', phase: 'awaiting_review' })).rung_down.visible).toBe(false);
 		expect(mtwrOwnActions(ctx({ mode: 'auto', phase: 'holding' })).rung_to.visible).toBe(false);
 		expect(mtwrOwnActions(ctx({ mode: 'manual', phase: 'iterating', rung: 1 })).rung_down.reason).toBe('A play is in flight.');
+	});
+
+	it("says each control's place against its gate, and the hold's answer once given", () => {
+		const c = { channel: '4', unreachable_pct: 84, gate_pct: 10, held: true, peak_velocity: null, displacement_pkpk: null, note: null };
+		expect(gateWords(c)).toEqual({ over: true, words: 'Over: held' });
+		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
+		expect(gateWords({ ...c, held: false, gate_pct: 94, choice: 'widen_tolerance' })).toEqual({ over: false, words: 'Gate widened to 94 %' });
+		expect(gateWords({ ...c, held: false, unreachable_pct: 2 })).toEqual({ over: false, words: 'Within' });
 	});
 });

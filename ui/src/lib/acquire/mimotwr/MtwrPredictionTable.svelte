@@ -1,12 +1,14 @@
 <script lang="ts">
 	/**
 	 * The prediction in two tables: each control's unreachable part against its gate, with the
-	 * velocity and displacement its reference asks for against the limits entered; each drive's
+	 * velocity and displacement its reference asks for against the limits entered, and the hold's
+	 * answer for it once given (judged on the reachable reference, or its gate widened); each drive's
 	 * predicted peak and rms against its ceiling. Every row over its bound says so in words and with
 	 * a mark, never by color alone.
 	 */
 	import type { MimoTwrPrediction } from '$lib/protocol/mimoTwr';
 	import { formatNumber } from '$lib/viz/format';
+	import { gateWords } from './mtwrWords';
 
 	interface Props {
 		prediction: MimoTwrPrediction;
@@ -47,7 +49,7 @@
 					<td>{c.channel}</td>
 					<td class="num">{f(c.unreachable_pct)} %</td>
 					<td class="num">{f(c.gate_pct)} %</td>
-					<td>{@render mark(c.unreachable_pct > c.gate_pct, c.held ? 'Over: held' : c.unreachable_pct > c.gate_pct ? 'Over: answered' : 'Within')}</td>
+					<td data-testid="mtwr-pred-answer-{c.channel}">{@render mark(gateWords(c).over, gateWords(c).words)}</td>
 					{#if motion}
 						<td class="num">{f(c.peak_velocity)}{velocity !== null ? ` of ${f(velocity)} in/s` : ''}{#if over(c.peak_velocity, velocity)} {@render mark(true, 'Over')}{/if}</td>
 						<td class="num">{f(c.displacement_pkpk, 4)}{displacement !== null ? ` of ${f(displacement)} in` : ''}{#if over(c.displacement_pkpk, displacement)} {@render mark(true, 'Over')}{/if}</td>

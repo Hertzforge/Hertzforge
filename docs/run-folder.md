@@ -629,11 +629,11 @@ folder (`schema/golden/runs/mimo_twr/`) by
 |---|---|
 | `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each of the identification's records (`what` `identification`, `step` `probe`, then `check 1`, `check 2` and on for each step up it took, then `estimate`) and one for each play (`play`, counted from 0; `kind` `play` or `repeat`; its rung as `level_db`; `lag_frames`, the output lag it was aligned with; `outcome` `judged` or `tripped`, and `cancelled` for a play stopped before it was judged) (`kind` `inputs`) |
 | `streams/drives` | Every drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
-| `results/reference` | Each control's reference as conditioned, at full level, on the record's samples from its start (`kind` `transient_reference`) |
+| `results/reference` | Each control's reference as conditioned, then each monitor's that has a column, at full level, on the record's samples from its start (`kind` `transient_reference`) |
 | `results/identification_frf` | The identification's transfer function matrix, each drive to each control, on its grid (`kind` `frf`) |
 | `results/identification_coherence` | Each control's multiple coherence with the drives, and whether each line is trusted (`kind` `coherence`) |
 | `results/identification` | The model's condition number on each line, with the identification's grid, level, level rule and lag (`kind` `identification`, kept as arrays) |
-| `results/prediction` | Before the first play, each control's unreachable share against its gate and whether it holds the run, and each drive's predicted peak and rms at full level against its ceiling (`kind` `mimo_twr_prediction`, kept as arrays) |
+| `results/prediction` | Before the first play, each control's unreachable share against its gate and whether it holds the run, each drive's predicted peak and rms at full level against its ceiling, and the hold's answers (`hold_answers`), written once the hold is answered (`kind` `mimo_twr_prediction`, kept as arrays) |
 | `results/plays` | Each play as judged: its rung, kind and verdict; per control its rms, peak and spectral errors and whether it passed; its readings, law call, alarms and trip (`kind` `mimo_twr_plays`, kept as arrays, one record per play) |
 | `results/law_calls` | Every call of the control law: seed or iterate, the play it followed, whether it was used and why not, its time, its values and its model report (`kind` `law_calls`, one record per call) |
 | `results/drives` | The passing drive of each rung, with the rung and play (`kind` `mimo_twr_drives`, kept as arrays) |

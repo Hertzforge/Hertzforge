@@ -216,6 +216,9 @@ struct Actor {
     /// The plays judged when the operator last moved the rung: until the
     /// next play is judged, the rung is the one moved to, with no plays.
     rung_moved_at: Option<usize>,
+    /// `results/prediction` is written: once, when the prediction is settled
+    /// (not held, or the hold answered), or at the end as it stands.
+    prediction_written: bool,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is
@@ -254,6 +257,7 @@ pub fn spawn(
             law_segments: 1,
             records_dropped: 0,
             rung_moved_at: None,
+            prediction_written: false,
         };
         a.run(rx);
     })
@@ -1430,10 +1434,13 @@ impl Actor {
             );
         }
         let names = mrec::Names::of(&cfg, table, er.fs_hz, er.record_len);
-        for (name, d, arrays) in mrec::reference_results(engine.reference_full(), &names) {
+        let monitors = engine.monitor_references_full();
+        for (name, d, arrays) in mrec::reference_results(engine.reference_full(), &monitors, &names)
+        {
             record.put_result(&name, d, arrays, None);
         }
         self.names = Some(names);
+        self.prediction_written = false;
         self.shots_named = 0;
         self.rows_recorded = 0;
         self.law_calls_recorded = 0;
@@ -1518,7 +1525,7 @@ impl Actor {
         }
     }
 
-    fn record_prediction(&self) {
+    fn record_prediction(&mut self) {
         // The display's envelope and gates follow the prediction and the
         // hold's answers.
         if let Some(e) = self.engine.as_ref() {
@@ -1541,6 +1548,22 @@ impl Actor {
                 }
             });
         }
+        // A held prediction is written once answered, with its answers (the
+        // record writes a result once), or at the end as it stands.
+        if self
+            .engine
+            .as_ref()
+            .and_then(|e| e.prediction())
+            .is_some_and(|p| !p.held)
+        {
+            self.write_prediction();
+        }
+    }
+
+    fn write_prediction(&mut self) {
+        if self.prediction_written {
+            return;
+        }
         let (Some(r), Some(e)) = (self.record.as_ref(), self.engine.as_ref()) else {
             return;
         };
@@ -1548,6 +1571,7 @@ impl Actor {
         if let Some(p) = &er.prediction {
             let (name, d, arrays) = mrec::prediction_result(p, &er.hold_answers);
             r.put_result(&name, d, arrays, None);
+            self.prediction_written = true;
         }
     }
 
@@ -1600,6 +1624,7 @@ impl Actor {
     /// End the record: the drives, `end.json` with the run's end and the
     /// engine's record of the run, then `complete`.
     fn finish_record(&mut self) {
+        self.write_prediction();
         self.shared.detach_record();
         let Some(r) = self.record.take() else {
             return;

@@ -202,7 +202,11 @@ When a control's unreachable part is over its gate, the run holds before anythin
 level and lists each held control with its unreachable part and its gate. Each needs one of two
 answers: **judge it against the reachable reference** (the part the drives can reach; the record
 says so), or **widen its gate** to at least its unreachable part. **Resolve the Hold** sends every
-answer at once and is refused until every held control has one; the run then goes to review.
+answer at once and is refused until every held control has one; the run then goes to review,
+where the prediction table says each control's answer. A control judged against the reachable
+reference is drawn against it, and its envelope follows it. A widened control keeps its envelope on
+its full reference, with the bands grown by the part it cannot reach, so a run doing what was chosen
+is not stopped for it. The Convergence plot draws each control's own gate.
 
 ## What the Verdict Checks
 

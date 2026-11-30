@@ -230,18 +230,36 @@ impl Names {
 }
 
 /// The reference: each control's column of the stored set as imported, then
-/// as conditioned at full level (`target`), on the record's grid.
-pub fn reference_results(reference_full: &[f64], names: &Names) -> Vec<Described> {
+/// as conditioned at full level (`target`), on the record's grid; after the
+/// controls, each monitor that has a column (`monitors`, by channel, each
+/// `record_len` samples).
+pub fn reference_results(
+    reference_full: &[f64],
+    monitors: &[(&str, &[f64])],
+    names: &Names,
+) -> Vec<Described> {
     let (nc, n) = (names.controls.len(), names.record_len);
-    if reference_full.len() != nc * n {
+    if reference_full.len() != nc * n || monitors.iter().any(|(_, m)| m.len() != n) {
         return Vec::new();
+    }
+    let mut responses = names.controls.clone();
+    responses.extend(monitors.iter().map(|(c, _)| (*c).to_owned()));
+    let mut values = reference_full.to_vec();
+    for (_, m) in monitors {
+        values.extend_from_slice(m);
     }
     let mut d = described(
         "transient_reference",
         sample_axis(names.fs_hz),
-        json!({"responses": names.controls}),
-        "each control's reference as conditioned (mean removed, filtered, ends fixed, the \
-         quiet lead-in and lead-out added), at full level, time from the record's start",
+        json!({"responses": responses}),
+        if monitors.is_empty() {
+            "each control's reference as conditioned (mean removed, filtered, ends fixed, the \
+             quiet lead-in and lead-out added), at full level, time from the record's start"
+        } else {
+            "each control's reference as conditioned (mean removed, filtered, ends fixed, the \
+             quiet lead-in and lead-out added), then each monitor's that has one, at full level, \
+             time from the record's start"
+        },
     );
     d.insert("level_db".into(), num(0.0));
     vec![(
@@ -249,9 +267,9 @@ pub fn reference_results(reference_full: &[f64], names: &Names) -> Vec<Described
         d,
         vec![f64s(
             "reference",
-            vec![nc, n],
+            vec![responses.len(), n],
             names.unit(),
-            reference_full.to_vec(),
+            values,
         )],
     )]
 }

@@ -6537,7 +6537,14 @@ the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_n
   against the reachable reference, said on the record) or `widen_tolerance` with its new
   `gate_pct` (at least its unreachable part). An answer for a control that is not held, or one
   missing, is `bad_params` naming it. When every held control has its choice the run goes to
-  `review`. A predicted drive over its ceiling refuses `proceed` (`drive_vpk`).
+  `review`. Each answered control's row in the state's `prediction.controls` then carries
+  `choice` (`judge_reachable` or `widen_tolerance`, absent until answered) and its `gate_pct` as
+  answered; the answers are on the timeline and in the record with the prediction they answered
+  (`results/prediction`, written once the prediction holds nothing, or at the end). Under
+  `judge_reachable` the control's response is judged and drawn against its reachable reference and
+  its envelope is centered on it; under `widen_tolerance` the envelope stays on its reference and
+  its bands grow, sample by sample, by the size of its unreachable part. The Convergence plot draws
+  each control's own gate. A predicted drive over its ceiling refuses `proceed` (`drive_vpk`).
 - `mimo_twr.proceed` plays the first rung. In `auto` the ladder walks itself: a rung is left on a
   pass (every control at or under its gate), and a rung that spends `max_plays_per_rung` without
   one ends the run `not_converged`. In `manual` each play is `mimo_twr.iterate` (a correction play)
