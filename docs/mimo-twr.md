@@ -37,10 +37,10 @@ The first version runs up to 24 controls, 12 drives and 8 limit channels, on rec
 drives, the drives cannot in general produce every combination of motions the records ask for:
 part of each reference is out of reach whatever the law does. The run says how much before
 anything plays at test level. After identification it predicts, for each control, the share of its
-reference's rms that no drive can reach, against that control's gate; and for each drive, the peak
-and rms voltage it would need at full level, against its ceiling. When a control's unreachable part
-is over its gate the run holds and asks you (see "The Prediction Hold"). A drive predicted over
-its ceiling refuses Proceed.
+reference's rms that no drive can reach or that the identification cannot see, against that
+control's gate; and for each drive, the peak and rms voltage it would need at full level, against
+its ceiling. When that share is over a control's gate the run holds and asks you (see "The
+Prediction Hold"). A drive predicted over its ceiling refuses Proceed.
 
 On a frequency line where the identification does not trust a control, nothing is claimed about
 the model's response for that control there. Where the law drives that line (some other control is
@@ -49,8 +49,9 @@ most the reference's own magnitude on that line, so it can never outgrow the ref
 control is trusted, the law drives nothing and the reachable reference is zero. Each control then
 has three numbers: the share of its reference on its untrusted lines (what the identification
 cannot see), the part unreachable on the lines it trusts, and the total the reachable reference
-leaves out. The hold and a widened gate go by the part unreachable on trusted lines; a widened
-control's envelope grows by that part only.
+leaves out. The hold and a widened gate go by the first two together (the root of the sum of
+their squares), so a reference the identification cannot see holds the run as an unreachable one
+does; a widened control's envelope grows by the part unreachable on trusted lines only.
 
 The prediction is the identification's own: on a structure that changes with level it is a
 prediction for the structure as identified, at low level.
@@ -208,10 +209,11 @@ drives and controls pair up with little coupling. The law reference is in
 
 ## The Prediction Hold
 
-When a control's unreachable part is over its gate, the run holds before anything plays at test
-level and lists each held control with its unreachable part and its gate. Each needs one of two
+When the part of a control's reference that is out of reach (unreachable on its trusted lines and
+its untrusted share, together) is over its gate, the run holds before anything plays at test level
+and lists each held control with the two parts, their total and its gate. Each needs one of two
 answers: **judge it against the reachable reference** (the part the drives can reach; the record
-says so), or **widen its gate** to at least its unreachable part. **Resolve the Hold** sends every
+says so), or **widen its gate** to over that total. **Resolve the Hold** sends every
 answer at once and is refused until every held control has one; the run then goes to review.
 
 ## What the Verdict Checks

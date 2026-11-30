@@ -505,6 +505,16 @@ pub struct CaseMeasure {
     pub budget_s: f64,
     /// The wall-clock time the case took, s.
     pub took_s: f64,
+    /// The identification's grid, points, and the station's time it plans
+    /// for the probe, its check plays and the identification, s.
+    pub grid_points: usize,
+    pub identification_s: f64,
+    /// The wall-clock time identification and the prediction took, s.
+    pub identify_took_s: f64,
+    /// Per control, the prediction's untrusted share and its part
+    /// unreachable on trusted lines, percent of the reference's rms.
+    pub untrusted_share_pct: Vec<f64>,
+    pub unreachable_pct: Vec<f64>,
 }
 
 fn outcome_name(o: Outcome) -> &'static str {
@@ -587,22 +597,45 @@ pub fn run_case_on_grid(
         StationClass::HertzforgeSim,
     )
     .map_err(|e| format!("the run could not arm: {e}"))?;
-    let held: Vec<String> = {
+    let plan = e
+        .identification_plan()
+        .map_err(|e| format!("the identification could not be planned: {e}"))?;
+    let identify_started = Instant::now();
+    let shares: (Vec<f64>, Vec<f64>);
+    let (held, why): (Vec<String>, Vec<String>) = {
         let p = e
             .identify()
             .map_err(|e| format!("the identification ended the run: {e}"))?;
+        shares = (
+            p.controls.iter().map(|c| c.not_judged_pct).collect(),
+            p.controls.iter().map(|c| c.unreachable_pct).collect(),
+        );
         p.controls
             .iter()
             .filter(|c| c.held)
-            .map(|c| c.channel.clone())
-            .collect()
+            .map(|c| {
+                (
+                    c.channel.clone(),
+                    format!(
+                        "{} ({:.1} % unreachable on trusted lines, {:.1} % on untrusted lines, \
+                         {:.1} % together against {} %)",
+                        c.channel,
+                        c.unreachable_pct,
+                        c.not_judged_pct,
+                        c.out_of_reach_pct(),
+                        c.gate_pct
+                    ),
+                )
+            })
+            .unzip()
     };
+    let identify_took_s = identify_started.elapsed().as_secs_f64();
     if !held.is_empty() {
         if !spec.judge_reachable {
             return Err(format!(
                 "the prediction held the run on controls {}: the drives cannot reach their \
-                 references within the gate",
-                held.join(", ")
+                 references within the gate, or the identification cannot see enough of them",
+                why.join(", ")
             ));
         }
         let answers: Vec<HoldAnswer> = held
@@ -666,6 +699,11 @@ pub fn run_case_on_grid(
         slowest_call_s: calls.iter().fold(0.0f64, |m, c| m.max(c.took_s)),
         budget_s: calls.iter().fold(0.0f64, |m, c| m.max(c.budget_s)),
         took_s: started.elapsed().as_secs_f64(),
+        grid_points: plan.grid_points,
+        identification_s: plan.seconds,
+        identify_took_s,
+        untrusted_share_pct: shares.0,
+        unreachable_pct: shares.1,
     };
     Ok((
         CaseRun {
@@ -1189,6 +1227,133 @@ mod tests {
         eprintln!("the law's fixed point against the reachable reference: {fixed:.2?} %");
         for (c, v) in fixed.iter().enumerate() {
             assert!(*v <= CHECK_GATE_PCT_FOR_TEST, "control {c}: {v:.2} %");
+        }
+    }
+
+    /// The identification's grid on every case of the check for `matrix`:
+    /// the default (the smallest power of two at or over the rate, 8192
+    /// points at 8192 Hz, 1 Hz) against half its spacing (16 384 points,
+    /// 0.5 Hz). For each, the case's verdict, each control's untrusted share
+    /// and unreachable part, and the identification's planned station time
+    /// and its wall-clock time; then the planned time at 12 800 Hz and the
+    /// law file's figure at the largest setup on each grid. A measurement,
+    /// run by hand: `cargo test -p sds-control --lib
+    /// mimo_twr_measure_the_identification_grid -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, minutes long"]
+    fn mimo_twr_measure_the_identification_grid_on_every_row() {
+        use hertzforge_mimo_twr::limits::{
+            law_file_lowered_bytes, LAW_FILE_MEMORY_BYTES, MAX_CONTROLS, MAX_DRIVES, MAX_LIMITS,
+            MAX_RECORD_LEN,
+        };
+        let factory = hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap();
+        for spec in tcheck::cases_for(&factory.manifest()) {
+            for grid in [None, Some(16_384usize)] {
+                let v = tcheck::run_check_case(&spec, |sp| {
+                    run_case_on_grid(sp, "matrix", factory.clone(), grid).map(|(run, m)| {
+                        eprintln!(
+                            "{} grid {}: identification {:.2} s planned, {:.2} s to compute; \
+                             untrusted share {:.2?} %; unreachable on trusted lines {:.2?} %; \
+                             {} plays ({} at full level), ended {:?}, last full-level {:?} \
+                             (worst {:?}); took {:.1} s",
+                            sp.case.name(),
+                            m.grid_points,
+                            m.identification_s,
+                            m.identify_took_s,
+                            m.untrusted_share_pct,
+                            m.unreachable_pct,
+                            m.plays,
+                            m.full_level_plays,
+                            m.outcome,
+                            m.global_rms_error_pct,
+                            m.worst_rms_error_pct,
+                            m.took_s
+                        );
+                        run
+                    })
+                });
+                eprintln!(
+                    "{} grid {grid:?}: passed {}, failed {:?}, {:.3}: {}",
+                    spec.case.name(),
+                    v.passed,
+                    v.failed,
+                    v.number,
+                    v.detail
+                );
+            }
+        }
+        // The station's time identification plans at 12 800 Hz.
+        for case in [
+            MimoTwrCheckCase::Linear4x4,
+            MimoTwrCheckCase::Tall6x3,
+            MimoTwrCheckCase::Wide3x6,
+            MimoTwrCheckCase::LimitChannel,
+        ] {
+            let spec = case.spec();
+            let s = structure(&spec).unwrap();
+            for fs in [8192.0, 12_800.0] {
+                let section = (2.0 * fs) as usize;
+                let r = ReferenceSet {
+                    sha256: "b".repeat(64),
+                    fs_hz: fs,
+                    frames: section,
+                    columns: (0..s.n_controls())
+                        .map(|c| ReferenceColumn {
+                            name: format!("c{c}"),
+                            units: "g".into(),
+                            samples: random(section, fs, (10.0, 2000.0), 1.0, 3 + c as u64),
+                        })
+                        .collect(),
+                };
+                for grid in [None, Some(16_384usize), Some(32_768)] {
+                    let mut cfg = config(&spec, s, &r, "matrix", f64::MAX);
+                    cfg.fs_hz = fs;
+                    cfg.identification.grid_points = grid;
+                    let e = MimoTwrEngine::new(
+                        cfg,
+                        Arc::new(r.clone()),
+                        factory.clone(),
+                        crate::mimo_twr::run::whole_call,
+                    );
+                    let plan = e
+                        .map_err(|e| e.to_string())
+                        .and_then(|e| e.identification_plan().map_err(|e| e.to_string()));
+                    match plan {
+                        Ok(p) => eprintln!(
+                            "{} at {fs} Hz, grid {grid:?}: {} points, {} blocks, {} frames, \
+                             {:.2} s planned (quiet {} frames before arming)",
+                            case.name(),
+                            p.grid_points,
+                            p.blocks,
+                            p.frames,
+                            p.seconds,
+                            p.quiet_frames
+                        ),
+                        Err(why) => {
+                            eprintln!("{} at {fs} Hz, grid {grid:?}: refused: {why}", case.name())
+                        }
+                    }
+                }
+            }
+        }
+        // The law file's figure at the largest setup on each grid.
+        let seg = hertzforge_mimo_twr::Segmenting::for_law_file(
+            MAX_CONTROLS,
+            MAX_LIMITS,
+            MAX_DRIVES,
+            MAX_RECORD_LEN,
+        )
+        .map(|s| s.segment_len)
+        .unwrap_or(MAX_RECORD_LEN);
+        for points in [8192usize, 16_384, 32_768] {
+            let bytes =
+                law_file_lowered_bytes(MAX_CONTROLS, MAX_LIMITS, MAX_DRIVES, points / 2 + 1, seg);
+            eprintln!(
+                "largest setup, grid {points}: {bytes} bytes ({:.1} MiB) against the cap of {} \
+                 MiB, one call {seg} frames",
+                bytes as f64 / (1 << 20) as f64,
+                LAW_FILE_MEMORY_BYTES >> 20
+            );
         }
     }
 

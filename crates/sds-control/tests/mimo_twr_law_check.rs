@@ -352,10 +352,19 @@ async fn mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law
     assert_eq!(bad["law"]["world"], "twr_mimo");
     assert_eq!(bad["law"]["check"]["status"], "failed", "{}", bad["law"]);
     assert_eq!(bad["law"]["check"]["hardware"], false);
+    // Every case fails on the law's fault before anything plays, but one the
+    // prediction holds before the law is called (the one-frame delay row,
+    // whose untrusted share is over the gate), which fails on `ran`.
     for k in bad["report"]["cases"].as_array().unwrap() {
         assert_eq!(k["passed"], false, "{k}");
-        assert_eq!(k["failed"], "no_law_fault", "{k}");
-        assert_eq!(k["plays"], 0, "{k}");
+        if k["failed"] == "ran" {
+            let why = k["detail"].as_str().unwrap_or("");
+            assert!(why.contains("the prediction held the run"), "{k}");
+            assert_eq!(k["case"], "transport_delay_one_frame", "{k}");
+        } else {
+            assert_eq!(k["failed"], "no_law_fault", "{k}");
+            assert_eq!(k["plays"], 0, "{k}");
+        }
     }
     let e = arm_on_hardware(&mut c, s, &sha, &bad["law"]["id"]).await;
     assert_eq!(e["reason"], "law_not_checked", "{e}");

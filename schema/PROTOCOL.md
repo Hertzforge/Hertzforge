@@ -6528,11 +6528,13 @@ the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_n
   reference the drives cannot reach by the model, percent of the reference's rms, against its
   gate; per drive, the predicted full-level peak and rms voltage against its ceiling; per control,
   the velocity and displacement the reference asks for; by line, the condition number.
-- **The prediction hold.** When a control's unreachable part is over its gate, the run holds
+- **The prediction hold.** When a control's unreachable part (`unreachable_pct`) and its
+  untrusted share (`not_judged_pct`) together, the root of the sum of their squares, are over its
+  gate, the run holds
   before anything plays at test level (`held`, `prediction_hold`) with the numbers shown. Each held
   control needs one of two choices through `mimo_twr.resolve_hold`: `judge_reachable` (judge it
   against the reachable reference, said on the record) or `widen_tolerance` with its new
-  `gate_pct` (at least its unreachable part). An answer for a control that is not held, or one
+  `gate_pct` (over the two together). An answer for a control that is not held, or one
   missing, is `bad_params` naming it. When every held control has its choice the run goes to
   `review`. A predicted drive over its ceiling refuses `proceed` (`drive_vpk`).
 - `mimo_twr.proceed` plays the first rung. In `auto` the ladder walks itself: a rung is left on a
@@ -6593,7 +6595,7 @@ is the run's folder from arm on, null before, as every run's state carries it.
 | `blocked` | `feasibility_blocked` | A check before arming failed; arming needs an acknowledgement |
 | `armed` | `armed` | Station open and gated; nothing driven yet |
 | `running` | `sysid`, `predicting`, `iterating`, `playing`, `waiting`, `holding` | Identification; the prediction; a correction play; a repeat after full level passed; between plays; a rung that did not pass, held for a verb |
-| `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part is over its gate (nothing plays until `mimo_twr.resolve_hold`) |
+| `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part and untrusted share together are over its gate (nothing plays until `mimo_twr.resolve_hold`) |
 | `review` | `awaiting_review` | The prediction is shown; nothing plays until `mimo_twr.proceed` |
 | `stopping` | `stopping` | A stop or an abort is bringing the play in flight to rest |
 | `finished` | `stopped`, `aborted` | Ended; `end` says how |
