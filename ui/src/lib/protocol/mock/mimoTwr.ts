@@ -427,7 +427,11 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		}
 		const t = c.tolerances;
 		if (!(t.gate_pct > 0 && t.gate_pct <= 100)) errors.push(item('bad_params', 'The gate is above 0 and at most 100 percent.', 'config.tolerances.gate_pct'));
-		if (!(t.envelope_alarm_frac > 0 && t.envelope_alarm_frac <= t.envelope_abort_frac)) errors.push(item('bad_params', 'The alarm band is above 0 and at most the abort band.', 'config.tolerances.envelope_alarm_frac'));
+		const abortOk = t.envelope_abort_frac > 0 && t.envelope_abort_frac <= 1;
+		if (!abortOk) errors.push(item('out_of_range', 'The abort band is above 0 and at most 1 of the reference\'s peak.', 'config.tolerances.envelope_abort_frac'));
+		if (!(t.envelope_alarm_frac > 0)) errors.push(item('out_of_range', 'The alarm band is above 0.', 'config.tolerances.envelope_alarm_frac'));
+		else if (abortOk && t.envelope_alarm_frac > t.envelope_abort_frac) errors.push(item('alarm_wider_than_abort', 'The alarm band is wider than the abort band; the alarm comes first.', 'config.tolerances.envelope_alarm_frac'));
+		if (!(Number.isInteger(t.envelope_points_out) && t.envelope_points_out >= 1 && t.envelope_points_out <= 64)) errors.push(item('out_of_range', 'Samples out in a row run from 1 to 64.', 'config.tolerances.envelope_points_out'));
 		const l = c.ladder;
 		if (!l.rungs_db.length) errors.push(item('bad_params', 'Give at least one rung.', 'config.ladder.rungs_db'));
 		else if (l.rungs_db.some((v, i) => i > 0 && v <= l.rungs_db[i - 1]) || l.rungs_db[l.rungs_db.length - 1] !== 0) errors.push(item('bad_params', 'The rungs rise to 0 dB.', 'config.ladder.rungs_db'));

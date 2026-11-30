@@ -8,13 +8,18 @@ use super::reference::ReadSet;
 use crate::protocol::{num, MethodError};
 use crate::table::{Item, Report};
 use hertzforge_channel_table::{ChannelRole as TableRole, ChannelTable};
-use hertzforge_mimo_twr::limits::{builtin_samples, LAW_FILE_SAMPLE_CAP};
+use hertzforge_mimo_twr::limits::{builtin_samples, LAW_FILE_SAMPLE_CAP, MAX_ENVELOPE_ABORT_FRAC};
 use hertzforge_mimo_twr::{
     ChannelRole, MimoShape, MimoTwrConfig, MimoTwrEngine, Segmenting, BUILTIN_SAMPLE_CAP,
 };
 use hertzforge_mimo_twr_laws::LawFacts;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
+
+/// The most samples in a row a setup may allow outside the envelope's abort
+/// band before it aborts. The engine states the same bound under the same
+/// name; the service names it here so a count over it is refused by its key.
+pub const MAX_ENVELOPE_POINTS_OUT: u32 = 64;
 
 /// Every key a configuration may have.
 pub const KEYS: [&str; 18] = [
@@ -388,6 +393,9 @@ pub fn check(
             r.errors.push(Item::field("law_params", "law.params", why));
         }
     }
+    if envelope(&c.tolerances, &mut r) {
+        return (r, None);
+    }
     // The engine reads the configuration and the set as typed values and
     // conditions the reference: the grid comes from it.
     let probe = hertzforge_mimo_twr_laws::resolve_builtin(hertzforge_mimo_twr_laws::default_law());
@@ -498,6 +506,57 @@ pub fn check(
         reference_full: Arc::new(engine.reference_full().to_vec()),
     });
     (r, derived)
+}
+
+/// The envelope's bounds, each refused by its key: the abort band above 0
+/// and at most [`MAX_ENVELOPE_ABORT_FRAC`] of the reference's peak, the alarm
+/// band above 0 and at most the abort band, and 1 to
+/// [`MAX_ENVELOPE_POINTS_OUT`] samples out in a row. True when any is refused.
+fn envelope(t: &hertzforge_mimo_twr::Tolerances, r: &mut Report) -> bool {
+    let before = r.errors.len();
+    let abort_ok = t.envelope_abort_frac > 0.0 && t.envelope_abort_frac <= MAX_ENVELOPE_ABORT_FRAC;
+    if !abort_ok {
+        r.errors.push(Item::field(
+            "out_of_range",
+            "tolerances.envelope_abort_frac",
+            format!(
+                "The abort band ({}) is above 0 and at most {} of the reference's peak.",
+                num(t.envelope_abort_frac),
+                num(MAX_ENVELOPE_ABORT_FRAC)
+            ),
+        ));
+    }
+    if t.envelope_alarm_frac.is_nan() || t.envelope_alarm_frac <= 0.0 {
+        r.errors.push(Item::field(
+            "out_of_range",
+            "tolerances.envelope_alarm_frac",
+            format!(
+                "The alarm band ({}) is above 0.",
+                num(t.envelope_alarm_frac)
+            ),
+        ));
+    } else if abort_ok && t.envelope_alarm_frac > t.envelope_abort_frac {
+        r.errors.push(Item::field(
+            "alarm_wider_than_abort",
+            "tolerances.envelope_alarm_frac",
+            format!(
+                "The alarm band ({}) is wider than the abort band ({}); the alarm comes first.",
+                num(t.envelope_alarm_frac),
+                num(t.envelope_abort_frac)
+            ),
+        ));
+    }
+    if !(1..=MAX_ENVELOPE_POINTS_OUT).contains(&t.envelope_points_out) {
+        r.errors.push(Item::field(
+            "out_of_range",
+            "tolerances.envelope_points_out",
+            format!(
+                "{} samples out in a row: it runs from 1 to {MAX_ENVELOPE_POINTS_OUT}.",
+                t.envelope_points_out
+            ),
+        ));
+    }
+    r.errors.len() > before
 }
 
 fn capital(s: &str) -> String {

@@ -116,6 +116,19 @@ describe('the MIMO TWR setup', () => {
 		expect(localErrors(d, set)['tolerances.envelope_alarm_frac']).toEqual(['The alarm band is at most the abort band.']);
 	});
 
+	it('names an abort band over 1 and more than 64 samples out', () => {
+		const d = ready();
+		d.tolerances.envelope_abort_frac = 1.5;
+		d.tolerances.envelope_points_out = 65;
+		const e = localErrors(d, set);
+		expect(e['tolerances.envelope_abort_frac']).toEqual(["The abort band is above 0 and at most 1 of the reference's peak."]);
+		expect(e['tolerances.envelope_points_out']).toEqual(['Samples out in a row run from 1 to 64.']);
+		d.tolerances.envelope_abort_frac = 1;
+		d.tolerances.envelope_points_out = 64;
+		expect(localErrors(d, set)['tolerances.envelope_abort_frac']).toBeUndefined();
+		expect(localErrors(d, set)['tolerances.envelope_points_out']).toBeUndefined();
+	});
+
 	it('sends every item of the screen, and reads back to the same draft', () => {
 		const d = ready();
 		setInputRole(d, 7, 'limit');

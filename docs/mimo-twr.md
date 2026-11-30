@@ -119,8 +119,9 @@ there is one.
 ### Tolerances and Limits
 
 The run's gate (every control's, unless it has its own), the envelope's alarm and abort bands as a
-share of each control's reference peak at the rung, how many samples in a row outside the abort
-band abort, and the guards on any law's drive: how far a drive's peak and any line may rise in one
+share of each control's reference peak at the rung (the abort band at most 1, the alarm band at
+most the abort band), how many samples in a row outside the abort band abort (1 to 64), and the
+guards on any law's drive: how far a drive's peak and any line may rise in one
 play, the first drive's predicted response against the first rung's reference, the plays that
 diverge before the run stops, and the law misses in a row that end the run.
 

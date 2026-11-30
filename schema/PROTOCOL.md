@@ -6505,7 +6505,7 @@ what the analysis side recorded of how it made the set, or null.
 | `prediction` | as shown | `judge_reachable`: with more controls than drives, judge each control against the reachable reference and say so on the record; `peak_velocity` and `displacement_pkpk` the most the reference may ask for at full level (null for no check) |
 | `ladder` | as shown | `rungs_db` ascending to 0; `mode` `auto` or `manual`; at most `max_plays_per_rung` (1 to 8) at a rung; `repeats` after full level passes: `{"kind":"once"}`, `{"kind":"count","count"}` or `{"kind":"duration","duration_s"}`; `correct_between_repeats` (off holds the passed drive); `end_on_repeat_miss` (off raises the alarm and goes on under the abort bands) |
 | `law` | `{"id":"matrix","params":{}}` | The law by catalog `id` with its declared parameters, as MIMO Shock's |
-| `tolerances` | as shown | `gate_pct` every control's gate unless it has its own, percent rms error about the mean; the envelope's alarm and abort bands, a fraction of each control's reference peak at the rung (alarm at most abort); `envelope_points_out` samples in a row outside the abort band that abort |
+| `tolerances` | as shown | `gate_pct` every control's gate unless it has its own, percent rms error about the mean; the envelope's alarm and abort bands, a fraction of each control's reference peak at the rung, each above 0, the abort at most 1 (`out_of_range`) and the alarm at most the abort (`alarm_wider_than_abort`); `envelope_points_out` samples in a row outside the abort band that abort, 1 to 64 (`out_of_range`) |
 | `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB; the first drive's predicted response peak over the first rung's reference peak; `divergence_plays`; `law_misses` |
 | `band_hz` | null | `[low, high]`, Hz: the band the spectral error, the trusted lines and the condition number are taken over; null for the whole identification grid above 0 Hz |
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Random's | The run's record; none changes how the run drives |
@@ -6521,7 +6521,8 @@ at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `re
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
 segments a law file would be called in (`segmenting`: `{"segment_len","overlap","count"}` or null)
 and the time the identification is expected to take. Refusals are `bad_params` naming the key;
-the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_not_accepted` and
+content errors are `config_invalid` with the items, located by `field` (the envelope's bounds
+under their own keys, as the `tolerances` row states); the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_not_accepted` and
 `law_file_over_cap`.
 
 ### Running a MIMO TWR Test

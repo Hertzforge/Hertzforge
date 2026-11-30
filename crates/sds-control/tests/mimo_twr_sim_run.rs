@@ -1426,3 +1426,62 @@ async fn mimo_twr_a_monitors_reference_is_recorded_after_the_controls() {
     assert_eq!(pred["hold_answers"], json!([]), "{pred}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The (reason, field) of every item of a `config_invalid` refusal.
+fn items(e: &Value) -> Vec<(String, String)> {
+    e["detail"]["errors"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no items: {e}"))
+        .iter()
+        .map(|x| {
+            (
+                x["reason"].as_str().unwrap_or("").to_owned(),
+                x["field"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_envelopes_bounds_are_refused_by_name() {
+    let addr = serve(Service::with_options(opts(Duration::from_secs(60)))).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear4x4;
+    let sha = controller(&mut c, s, 11).await;
+    let refused = |t: Value| {
+        let mut cfg = config(s, &sha);
+        cfg["tolerances"] = t;
+        cfg
+    };
+    let cases = [
+        (
+            json!({"envelope_alarm_frac": 0.5, "envelope_abort_frac": 1.5}),
+            ("out_of_range", "tolerances.envelope_abort_frac"),
+        ),
+        (
+            json!({"envelope_alarm_frac": 0.6, "envelope_abort_frac": 0.4}),
+            ("alarm_wider_than_abort", "tolerances.envelope_alarm_frac"),
+        ),
+        (
+            json!({"envelope_points_out": 65}),
+            ("out_of_range", "tolerances.envelope_points_out"),
+        ),
+        (
+            json!({"envelope_points_out": 0}),
+            ("out_of_range", "tolerances.envelope_points_out"),
+        ),
+    ];
+    for (t, (reason, field)) in cases {
+        let e = c
+            .refused("mimo_twr.configure", json!({"config": refused(t.clone())}))
+            .await;
+        assert_eq!(e["reason"], "config_invalid", "{t}: {e}");
+        let got = items(&e);
+        assert_eq!(got, vec![(reason.to_owned(), field.to_owned())], "{t}: {e}");
+    }
+    // The bounds themselves are accepted.
+    let ok = json!({"envelope_alarm_frac": 1.0, "envelope_abort_frac": 1.0,
+                    "envelope_points_out": 64});
+    c.ok("mimo_twr.configure", json!({"config": refused(ok)}))
+        .await;
+}
