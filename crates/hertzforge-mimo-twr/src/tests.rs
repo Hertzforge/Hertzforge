@@ -1207,3 +1207,23 @@ fn mimo_twr_a_rungs_first_play_is_not_compared_with_the_rung_before() {
         );
     }
 }
+
+/// A widened control's bands grow at each frame by the absolute value of
+/// its unreachable part (its reference less its reachable reference), taken
+/// about that part's mean as every envelope is.
+#[test]
+fn mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean() {
+    use crate::run::unreachable_widening;
+    let reference = [1.0, -2.0, 3.0, 0.5];
+    let reachable = [0.5, -1.0, 1.0, 0.5];
+    // Unreachable part 0.5, -1.0, 2.0, 0.0; its mean 0.375.
+    let w = unreachable_widening(&reference, &reachable);
+    let want = [0.125, 1.375, 1.625, 0.375];
+    for (g, x) in w.iter().zip(want) {
+        assert!((g - x).abs() < 1e-12, "{w:?}");
+    }
+    // A reachable reference that is the reference: no growth.
+    assert!(unreachable_widening(&reference, &reference)
+        .iter()
+        .all(|v| *v == 0.0));
+}

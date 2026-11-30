@@ -319,6 +319,10 @@ hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watc
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference  envelope  a MIMO TWR reachable target never widens the envelope past its reference's
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_tripped_plays_report_keeps_its_alarms  envelope  a tripped MIMO TWR play's report keeps its alarms
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_limit_channels_running_rms_trips_the_run_by_name  envelope  a MIMO TWR limit channel past its running rms ends the run
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_grows_a_widened_controls_bands_sample_by_sample  envelope  the MIMO TWR watch grows a widened control's bands frame by frame and trips past them
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean  envelope  a widened MIMO TWR control's bands grow by its unreachable part and no more
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control  envelope  a widened MIMO TWR control is watched about its full reference with its unreachable part allowed
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits

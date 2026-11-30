@@ -20,9 +20,9 @@ use common::station::{Fault, Station};
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
-    LawCallReport, LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrConfig, MimoTwrEngine,
-    MimoTwrLaw, MimoTwrLawFactory, Outcome, PlayInputs, PlayOutputs, Setup, ShotPath, StationFacts,
-    TripKind,
+    HoldAnswer, HoldChoice, LawCallReport, LawDescriptor, LawFault, LawKind, LawManifest,
+    MimoTwrConfig, MimoTwrEngine, MimoTwrLaw, MimoTwrLawFactory, Outcome, PlayInputs, PlayOutputs,
+    Setup, ShotPath, StationFacts, TripKind,
 };
 use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
 use hertzforge_module_abi::StationClass;
@@ -717,4 +717,132 @@ fn mimo_twr_a_limit_channels_running_rms_trips_the_run_by_name() {
     let log = st.log.lock().unwrap();
     assert_eq!(log.emergency_stops, 1);
     assert_eq!(log.written_after_emergency_stop, 0);
+}
+
+/// The tall 6x3, held at its prediction, with the controls in `widen`
+/// answered "widen that control's tolerance" (a gate 10 points over the
+/// unreachable part) and every other held control "judge against the
+/// reachable reference", armed on `st` and ready for its first play. The
+/// widened channels come back with the engine.
+fn tall_answered(
+    cfg: &MimoTwrConfig,
+    st: &Station,
+    widen: &[usize],
+) -> (MimoTwrEngine, Vec<String>) {
+    let s = TwrStructure::Tall6x3;
+    let mut e = engine(s, cfg.clone(), builtin("matrix"));
+    arm(&mut e, s, st);
+    let p = e.identify().unwrap().clone();
+    assert!(p.held);
+    let mut widened = Vec::new();
+    let answers: Vec<HoldAnswer> = p
+        .controls
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.held)
+        .map(|(i, c)| {
+            let choice = if widen.contains(&i) {
+                widened.push(c.channel.clone());
+                HoldChoice::WidenTolerance {
+                    gate_pct: c.unreachable_pct + 10.0,
+                }
+            } else {
+                HoldChoice::JudgeReachable
+            };
+            HoldAnswer {
+                channel: c.channel.clone(),
+                choice,
+            }
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
+    (e, widened)
+}
+
+/// The abort band entered for a control watched about its full reference:
+/// the abort fraction of its reference's peak about the mean, at the rung.
+fn entered_abort_band(e: &MimoTwrEngine, cfg: &MimoTwrConfig, c: usize, rung_db: f64) -> f64 {
+    let all = e.reference_full();
+    let n = all.len() / e.prediction().unwrap().controls.len();
+    let own = &all[c * n..(c + 1) * n];
+    let m = own.iter().sum::<f64>() / n as f64;
+    let pk = own.iter().fold(0.0f64, |a, v| a.max((v - m).abs()));
+    cfg.tolerances.envelope_abort_frac * pk * 10f64.powf(rung_db / 20.0)
+}
+
+/// A control whose tolerance was widened at the hold is watched about its
+/// full reference with both bands grown, frame by frame, by its unreachable
+/// part: a run doing what was chosen is not aborted on it. On the tall
+/// 6x3 with every held control widened, no play trips the envelope on a
+/// widened control.
+#[test]
+fn mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control() {
+    let s = TwrStructure::Tall6x3;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    let st = Station::new(station(s));
+    let (mut e, widened) = tall_answered(&cfg, &st, &[0, 1, 2, 3, 4, 5]);
+    assert!(!widened.is_empty());
+    let end = e.run_to_end().unwrap();
+    eprintln!(
+        "tall 6x3, widened {widened:?}: {:?} ({}: {})\n{}",
+        end.outcome,
+        end.reason,
+        end.detail,
+        plays_line(&e)
+    );
+    assert!(!e.reports().is_empty());
+    for rep in e.reports() {
+        if let Some(t) = &rep.trip {
+            assert!(
+                !(t.kind == TripKind::Envelope
+                    && widened
+                        .iter()
+                        .any(|w| Some(w.as_str()) == t.channel.as_deref())),
+                "play {}: {t:?}",
+                rep.play_index
+            );
+        }
+    }
+}
+
+/// In one tall 6x3 run with controls 0 to 2 widened and 3 to 5 judged
+/// against their reachable reference: a kick on control 4, not widened,
+/// trips the envelope at the band entered, the same band as when no
+/// control is widened; a kick on control 1, widened, past its grown band
+/// still trips it, against a band over the one entered.
+#[test]
+fn mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band(
+) {
+    let s = TwrStructure::Tall6x3;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    let kick = 3.0 * s.full_level_g_rms() as f32;
+    let kicked = |slot: usize, widen: &[usize]| {
+        let st = Station::new(station(s)).with_fault(
+            first_play(s, &cfg),
+            FAULT_READ,
+            Fault::Offset { slot, value: kick },
+        );
+        let (mut e, _) = tall_answered(&cfg, &st, widen);
+        let rep = e.play().unwrap().clone();
+        let t = rep.trip.clone().expect("the play tripped");
+        eprintln!(
+            "kick on {slot}, widened {widen:?}: {:?} on {:?} at {:?}, {:.4} against {:.4}",
+            t.kind, t.channel, t.at_frame, t.value, t.bound
+        );
+        assert_eq!(t.kind, TripKind::Envelope);
+        assert_eq!(t.channel.as_deref(), Some(slot.to_string().as_str()));
+        assert!(t.value > t.bound);
+        assert_eq!(e.end().unwrap().outcome, Outcome::Aborted);
+        (e, rep.rung_db, t)
+    };
+    // Not widened: the band entered, whatever is widened elsewhere.
+    let (_, _, mixed) = kicked(4, &[0, 1, 2]);
+    let (_, _, none) = kicked(4, &[]);
+    assert_eq!(mixed.bound, none.bound);
+    // Widened: still aborts, against a band grown past the one entered.
+    let (e, rung_db, t) = kicked(1, &[0, 1, 2]);
+    let entered = entered_abort_band(&e, &cfg, 1, rung_db);
+    assert!(t.bound > entered, "{} against {entered}", t.bound);
 }

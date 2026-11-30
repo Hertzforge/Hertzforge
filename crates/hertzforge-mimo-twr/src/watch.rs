@@ -25,6 +25,10 @@ pub struct WatchedControl {
     /// peak about its mean at the rung.
     pub alarm_band: f64,
     pub abort_band: f64,
+    /// How far both bands grow at each record frame, in the control's
+    /// units at the rung: a control whose tolerance was widened at the
+    /// prediction's hold grows by its unreachable part. Empty: no growth.
+    pub widening: Vec<f64>,
 }
 
 /// One limit channel as the watch sees it.
@@ -237,18 +241,20 @@ impl BlockJudge {
                 let ym = st.sum / st.seen as f64;
                 let rm = st.ref_sum / st.seen as f64;
                 let e = ((v - ym) - (r - rm)).abs();
-                if e > c.abort_band {
+                let grow = c.widening.get(at as usize).copied().unwrap_or(0.0);
+                let (abort, alarm) = (c.abort_band + grow, c.alarm_band + grow);
+                if e > abort {
                     st.out_in_a_row += 1;
                     if st.out_in_a_row >= self.plan.points_out.max(1) {
-                        return Some(trip(TripKind::Envelope, &c.channel, e, c.abort_band, at));
+                        return Some(trip(TripKind::Envelope, &c.channel, e, abort, at));
                     }
                 } else {
                     st.out_in_a_row = 0;
                 }
-                if e > c.alarm_band && !st.alarmed {
+                if e > alarm && !st.alarmed {
                     st.alarmed = true;
                     self.alarms
-                        .push(trip(TripKind::Envelope, &c.channel, e, c.alarm_band, at));
+                        .push(trip(TripKind::Envelope, &c.channel, e, alarm, at));
                 }
                 st.win_y += (v - ym) * (v - ym);
                 st.win_r += (r - rm) * (r - rm);
@@ -294,6 +300,7 @@ mod tests {
                 reference,
                 alarm_band: 0.25,
                 abort_band: 0.5,
+                widening: Vec::new(),
             }],
             limits: vec![WatchedLimit {
                 channel: "7".into(),
@@ -357,6 +364,60 @@ mod tests {
         assert_eq!(t.channel.as_deref(), Some("3"));
         assert_eq!(t.at_frame, Some(501));
         assert!(t.value > 0.5 && t.bound == 0.5);
+    }
+
+    /// A widened control's bands grow at each frame by that frame's
+    /// widening: an error inside the grown band neither alarms nor trips,
+    /// and one over it trips against the grown band. A control with no
+    /// widening keeps the bands entered.
+    #[test]
+    fn mimo_twr_the_watch_grows_a_widened_controls_bands_sample_by_sample() {
+        let r = sine(1000);
+        let widening: Vec<f64> = (0..1000).map(|k| 0.002 * k as f64).collect();
+        let widened = |p: &mut WatchPlan| {
+            p.controls[0].widening = widening.clone();
+            p.points_out = 1;
+        };
+        // A step of 0.9 at frame 500: over the entered 0.5, under 0.5 + 1.0.
+        let mut y = r.clone();
+        y[500..].iter_mut().for_each(|v| *v += 0.9);
+        let mut p = plan(r.clone());
+        widened(&mut p);
+        let mut j = BlockJudge::new(p);
+        assert_eq!(feed(&mut j, &[y.clone(), vec![0.0; 1000]], 0), None);
+        assert!(j.alarms.is_empty(), "{:?}", j.alarms);
+        // The same step with no widening trips at the entered band.
+        let mut p = plan(r.clone());
+        p.points_out = 1;
+        let mut j = BlockJudge::new(p);
+        let t = feed(&mut j, &[y, vec![0.0; 1000]], 0).unwrap();
+        assert_eq!(
+            (t.kind, t.at_frame, t.bound),
+            (TripKind::Envelope, Some(500), 0.5)
+        );
+        // A step of 0.9 at frame 100, where the band is 0.5 + 0.2: over the
+        // grown band, so it trips there, against the grown band.
+        let mut y = r.clone();
+        y[100..].iter_mut().for_each(|v| *v += 0.9);
+        let mut p = plan(r);
+        widened(&mut p);
+        let mut j = BlockJudge::new(p);
+        let t = feed(&mut j, &[y, vec![0.0; 1000]], 0).unwrap();
+        assert_eq!((t.kind, t.at_frame), (TripKind::Envelope, Some(100)));
+        assert!((t.bound - (0.5 + widening[100])).abs() < 1e-12, "{t:?}");
+        assert!(t.value > t.bound);
+        // The alarm grew the same way: a step of 0.5 at frame 100 is over
+        // the grown alarm band (0.25 + 0.2), under the grown abort band.
+        let r = sine(1000);
+        let mut y = r.clone();
+        y[100..].iter_mut().for_each(|v| *v += 0.5);
+        let mut p = plan(r);
+        widened(&mut p);
+        let mut j = BlockJudge::new(p);
+        assert_eq!(feed(&mut j, &[y, vec![0.0; 1000]], 0), None);
+        assert_eq!(j.alarms.len(), 1);
+        assert_eq!(j.alarms[0].at_frame, Some(100));
+        assert!((j.alarms[0].bound - (0.25 + widening[100])).abs() < 1e-12);
     }
 
     #[test]

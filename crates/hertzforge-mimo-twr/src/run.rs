@@ -794,12 +794,22 @@ impl MimoTwrEngine {
                     };
                     let r: Vec<f64> = target.iter().map(|v| v * s).collect();
                     let pk = envelope_peak(target, own) * s;
+                    // A widened control: about its full reference, both
+                    // bands grown at each frame by its unreachable part.
+                    let widening = match (&self.reachable, self.widened(c)) {
+                        (Some(rr), true) => unreachable_widening(own, &rr[c * n..(c + 1) * n])
+                            .into_iter()
+                            .map(|v| v * s)
+                            .collect(),
+                        _ => Vec::new(),
+                    };
                     WatchedControl {
                         channel: ch.id.clone(),
                         slot: ch.slot,
                         reference: r,
                         alarm_band: t.envelope_alarm_frac * pk,
                         abort_band: t.envelope_abort_frac * pk,
+                        widening,
                     }
                 })
                 .collect(),
@@ -1380,6 +1390,14 @@ impl MimoTwrEngine {
             .and_then(|p| p.controls[c].choice)
             .map(|ch| ch == HoldChoice::JudgeReachable)
             .unwrap_or(false)
+    }
+
+    /// Whether control `c`'s tolerance was widened at the hold.
+    fn widened(&self, c: usize) -> bool {
+        self.prediction
+            .as_ref()
+            .and_then(|p| p.controls[c].choice)
+            .is_some_and(|ch| matches!(ch, HoldChoice::WidenTolerance { .. }))
     }
 
     fn build_setup(&self) -> Result<Setup, EngineError> {
@@ -2594,6 +2612,20 @@ pub(crate) fn step_up_check(
 /// reference's.
 pub(crate) fn envelope_peak(target: &[f64], reference: &[f64]) -> f64 {
     peak_about_mean(target).min(REACHABLE_BAND_FACTOR * peak_about_mean(reference))
+}
+
+/// How far a widened control's envelope bands grow at each frame, at full
+/// level: the absolute value of its unreachable part (its reference less
+/// its reachable reference, the prediction's), about that part's mean as
+/// the watch judges every control about the mean.
+pub(crate) fn unreachable_widening(reference: &[f64], reachable: &[f64]) -> Vec<f64> {
+    let u: Vec<f64> = reference
+        .iter()
+        .zip(reachable)
+        .map(|(a, b)| a - b)
+        .collect();
+    let m = u.iter().sum::<f64>() / u.len().max(1) as f64;
+    u.iter().map(|v| (v - m).abs()).collect()
 }
 
 /// The largest model error the law check may set, dB.
