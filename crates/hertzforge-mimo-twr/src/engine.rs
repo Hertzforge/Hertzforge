@@ -269,8 +269,10 @@ impl Default for Tolerances {
 }
 
 /// The guards on the drive the core applies to any law. Each rise and the
-/// ratio must be finite and above 0, and each count at least 1: a setup
-/// otherwise is refused, naming the field.
+/// ratio must be finite and above 0, each rise at most
+/// [`crate::limits::MAX_RISE_DB`], the ratio at most
+/// [`crate::limits::MAX_FIRST_DRIVE_RATIO`], and each count at least 1: a
+/// setup otherwise is refused, naming the field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveLimits {
     /// The most the drive's peak may rise from one call to the next, dB.

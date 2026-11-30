@@ -422,14 +422,18 @@ impl MimoTwrEngine {
             )));
         }
         let lim = &config.limits;
-        for (name, v) in [
-            ("max_peak_rise_db", lim.max_peak_rise_db),
-            ("max_line_rise_db", lim.max_line_rise_db),
-            ("first_drive_ratio", lim.first_drive_ratio),
+        for (name, v, most) in [
+            ("max_peak_rise_db", lim.max_peak_rise_db, MAX_RISE_DB),
+            ("max_line_rise_db", lim.max_line_rise_db, MAX_RISE_DB),
+            (
+                "first_drive_ratio",
+                lim.first_drive_ratio,
+                MAX_FIRST_DRIVE_RATIO,
+            ),
         ] {
-            if !(v.is_finite() && v > 0.0) {
+            if !(v.is_finite() && v > 0.0 && v <= most) {
                 return Err(cfg_err(format!(
-                    "drive limit {name} is {v}, not a finite value above 0"
+                    "drive limit {name} is {v}, not a finite value above 0 and at most {most}"
                 )));
             }
         }

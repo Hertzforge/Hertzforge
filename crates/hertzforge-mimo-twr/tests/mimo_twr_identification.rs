@@ -157,6 +157,22 @@ fn mimo_twr_a_drive_limit_not_finite_or_not_positive_is_refused_by_name() {
             assert!(m.contains(name), "{name} = {v}: {m}");
         }
     }
+    for (name, set) in fields {
+        let most = if name == "first_drive_ratio" {
+            hertzforge_mimo_twr::limits::MAX_FIRST_DRIVE_RATIO
+        } else {
+            hertzforge_mimo_twr::limits::MAX_RISE_DB
+        };
+        for v in [most * 1.01, 1000.0] {
+            let mut cfg = config(s, &r, "matrix");
+            set(&mut cfg.limits, v);
+            let m = refusal(cfg, r.clone());
+            assert!(
+                m.contains(name) && m.contains("at most"),
+                "{name} = {v}: {m}"
+            );
+        }
+    }
     for (name, n) in [("divergence_plays", 0u32), ("law_misses", 0)] {
         let mut cfg = config(s, &r, "matrix");
         match name {
@@ -165,6 +181,29 @@ fn mimo_twr_a_drive_limit_not_finite_or_not_positive_is_refused_by_name() {
         }
         let m = refusal(cfg, r.clone());
         assert!(m.contains(name), "{name} = {n}: {m}");
+    }
+}
+
+/// The bounds on the drive limits admit the defaults and every value the
+/// engine tests, the bench driver and the law check use: rises of 0.01, 6,
+/// 10, 60 and 120 dB, and ratios of 0.1, 1, 2 and 10.
+#[test]
+fn mimo_twr_the_drive_limits_bounds_admit_the_defaults_and_today_s_uses() {
+    use hertzforge_mimo_twr::limits::{MAX_FIRST_DRIVE_RATIO, MAX_RISE_DB};
+    assert_eq!((MAX_RISE_DB, MAX_FIRST_DRIVE_RATIO), (120.0, 10.0));
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    for rise in [0.01, 6.0, 10.0, 60.0, 120.0] {
+        for ratio in [0.1, 1.0, 2.0, 10.0] {
+            let mut cfg = config(s, &r, "matrix");
+            cfg.limits.max_peak_rise_db = rise;
+            cfg.limits.max_line_rise_db = rise;
+            cfg.limits.first_drive_ratio = ratio;
+            assert!(
+                MimoTwrEngine::new(cfg, Arc::new(r.clone()), builtin("matrix"), whole).is_ok(),
+                "{rise} dB, ratio {ratio}"
+            );
+        }
     }
 }
 

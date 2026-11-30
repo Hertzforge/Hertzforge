@@ -135,6 +135,22 @@ describe('the MIMO TWR setup', () => {
 		expect(localErrors(d, set)['tolerances.envelope_points_out']).toBeUndefined();
 	});
 
+	it('names a rise over 120 dB and a first drive bound over 10, and takes 120 dB and 10', () => {
+		const d = ready();
+		d.limits.max_peak_rise_db = 121;
+		d.limits.max_line_rise_db = 1000;
+		d.limits.first_drive_ratio = 10.5;
+		const e = localErrors(d, set);
+		expect(e['limits.max_peak_rise_db']).toEqual(['A rise a play is at most 120 dB.']);
+		expect(e['limits.max_line_rise_db']).toEqual(['A rise a play is at most 120 dB.']);
+		expect(e['limits.first_drive_ratio']).toEqual(['The first drive bound is at most 10 times the reference.']);
+		d.limits.max_peak_rise_db = 120;
+		d.limits.max_line_rise_db = 120;
+		d.limits.first_drive_ratio = 10;
+		const ok = localErrors(d, set);
+		expect([ok['limits.max_peak_rise_db'], ok['limits.max_line_rise_db'], ok['limits.first_drive_ratio']]).toEqual([undefined, undefined, undefined]);
+	});
+
 	it('sends every item of the screen, and reads back to the same draft', () => {
 		const d = ready();
 		setInputRole(d, 7, 'limit');

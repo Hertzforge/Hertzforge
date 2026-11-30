@@ -452,6 +452,11 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		if (!(t.envelope_alarm_frac > 0)) errors.push(item('out_of_range', 'The alarm band is above 0.', 'config.tolerances.envelope_alarm_frac'));
 		else if (abortOk && t.envelope_alarm_frac > t.envelope_abort_frac) errors.push(item('alarm_wider_than_abort', 'The alarm band is wider than the abort band; the alarm comes first.', 'config.tolerances.envelope_alarm_frac'));
 		if (!(Number.isInteger(t.envelope_points_out) && t.envelope_points_out >= 1 && t.envelope_points_out <= 64)) errors.push(item('out_of_range', 'Samples out in a row run from 1 to 64.', 'config.tolerances.envelope_points_out'));
+		const lim = { ...MIMO_TWR_DEFAULT_LIMITS, ...c.limits };
+		for (const [k, most] of [['max_peak_rise_db', 120], ['max_line_rise_db', 120], ['first_drive_ratio', 10]] as const) {
+			const v = lim[k];
+			if (!(Number.isFinite(v) && v > 0 && v <= most)) errors.push(item('config_invalid', `Drive limit ${k} is ${v}, not a finite value above 0 and at most ${most}.`, 'config'));
+		}
 		const l = c.ladder;
 		if (!l.rungs_db.length) errors.push(item('bad_params', 'Give at least one rung.', 'config.ladder.rungs_db'));
 		else if (l.rungs_db.some((v, i) => i > 0 && v <= l.rungs_db[i - 1]) || l.rungs_db[l.rungs_db.length - 1] !== 0) errors.push(item('bad_params', 'The rungs rise to 0 dB.', 'config.ladder.rungs_db'));

@@ -162,7 +162,7 @@ with why.
 | Prediction | `prediction.judge_reachable`, `peak_velocity`, `displacement_pkpk` |
 | Ladder and repeats | `ladder.rungs_db`, `mode`, `max_plays_per_rung`, `repeats`, `correct_between_repeats`, `end_on_repeat_miss` |
 | Tolerances | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` (default 8, at most 64) |
-| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2), `divergence_plays`, `law_misses` |
+| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2, at most 10; each rise at most 120 dB), `divergence_plays`, `law_misses` |
 | Control law and its parameters | `law.id`, `law.params` |
 | Run record | `operator`, `article`, `notes`, `specification`, `record`, `metadata` |
 
