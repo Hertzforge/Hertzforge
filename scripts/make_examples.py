@@ -24,9 +24,9 @@ specification on the MIMO Random engine (`rc-plate-random-test`), and a
 burst random modal test of the RC plate with an accelerometer at every
 drive (`rc-plate-modal-test`). No other program made any of their numbers.
 
-The simulated benchmark rig (`benchmark-frame`, 2026-11-30) is the Open
+The simulated benchmark rig (`simulated-benchmark-rig`, 2026-11-30) is the Open
 Benchmark Set's structure `frame-12x6-realistic_s00` as
-`benchmark_frame.project` builds it from the set's own definition: beams,
+`simulated_rig.project` builds it from the set's own definition: beams,
 lumped masses and suspension, its 125 modes to 4000 Hz with the set's
 damping, a channel table set up as the problem's test (six drives,
 twelve control channels, twelve held-out gauge channels, twelve component tip
@@ -282,16 +282,16 @@ def rc_plate_modal_test() -> Any:
     return project
 
 
-def benchmark_frame() -> Any:
+def simulated_rig() -> Any:
     import os
 
-    from hertzforge.demo import benchmark_frame
+    from hertzforge.demo import simulated_rig
     root = os.environ.get('OBS_SET')
     if not root:
-        raise SystemExit('benchmark-frame needs the Open Benchmark Set: set OBS_SET to the folder '
+        raise SystemExit('simulated-benchmark-rig needs the Open Benchmark Set: set OBS_SET to the folder '
                          'holding its problems/ (https://doi.org/10.5281/zenodo.24310742)')
-    problem = Path(root) / 'problems' / benchmark_frame.definition()['problem']
-    return benchmark_frame.project(solved=True, problem=problem)
+    problem = Path(root) / 'problems' / simulated_rig.definition()['problem']
+    return simulated_rig.project(solved=True, problem=problem)
 
 
 def benchmark_rig() -> Any:
@@ -326,8 +326,8 @@ EXAMPLES: dict[str, Callable[[], Any]] = {
     'barc-random-specification': barc_random_specification,
     'rc-plate-random-test': rc_plate_random_test,
     'rc-plate-modal-test': rc_plate_modal_test,
-    'benchmark-frame': benchmark_frame,
     'benchmark-rig': benchmark_rig,
+    'simulated-benchmark-rig': simulated_rig,
     'plate-random-run': plate_random_run,
     'plate-modal-run': plate_modal_run,
 }
