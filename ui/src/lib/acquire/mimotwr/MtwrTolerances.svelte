@@ -25,7 +25,7 @@
 	const GUARDS: { key: Guard; label: string; unit?: string; integer?: boolean; step: number; min?: number; help: string }[] = [
 		{ key: 'max_peak_rise_db', label: "A drive's peak rise a play", unit: 'dB', step: 1, min: 0, help: "The most a drive's peak may rise from one play to the next beyond the rung step. A correction over it is not played." },
 		{ key: 'max_line_rise_db', label: "A line's rise a play", unit: 'dB', step: 1, min: 0, help: 'The same for any line of a drive.' },
-		{ key: 'first_drive_ratio', label: 'First drive bound, times the prediction', step: 0.25, min: 1, help: "The first play's drives are at most this times the predicted drives." },
+		{ key: 'first_drive_ratio', label: 'First drive bound, times the reference', step: 0.25, min: 1, help: "The first play's predicted response at each control is at most this times its reference's peak; a first drive over it is not played." },
 		{ key: 'divergence_plays', label: 'Plays with a growing error', integer: true, step: 1, min: 1, help: 'Plays in a row at one rung with the error rising that stop the run.' },
 		{ key: 'law_misses', label: 'Law misses before a stop', integer: true, step: 1, min: 1, help: 'Unusable answers in a row (late, failed, or refused by these guards) that stop the run.' }
 	];
@@ -49,7 +49,7 @@
 			<NumberField id="mtwr-gate" label="Gate, every control" unit="% rms" step={1} min={0} max={100} bind:value={t.gate_pct} errors={errs('tolerances.gate_pct')} help="A control with its own gate in Channels uses that one. Usual: {DEF.tolerances.gate_pct}." disabled={locked} testid="mtwr-gate" />
 			<NumberField id="mtwr-env-alarm" label="Envelope alarm band" step={0.05} min={0} max={1} bind:value={t.envelope_alarm_frac} errors={errs('tolerances.envelope_alarm_frac')} help="Around the reference, as a share of its peak. Outside it the run alarms and goes on. Usual: {DEF.tolerances.envelope_alarm_frac}." disabled={locked} testid="mtwr-env-alarm" />
 			<NumberField id="mtwr-env-abort" label="Envelope abort band" step={0.05} min={0} max={1} bind:value={t.envelope_abort_frac} errors={errs('tolerances.envelope_abort_frac')} help="Outside it the run aborts. Usual: {DEF.tolerances.envelope_abort_frac}." disabled={locked} testid="mtwr-env-abort" />
-			<NumberField id="mtwr-env-points" label="Points outside before an abort" integer step={1} min={1} bind:value={t.envelope_points_out} errors={errs('tolerances.envelope_points_out')} help="Usual: {DEF.tolerances.envelope_points_out}." disabled={locked} testid="mtwr-env-points" />
+			<NumberField id="mtwr-env-points" label="Points outside before an abort" integer step={1} min={1} max={64} bind:value={t.envelope_points_out} errors={errs('tolerances.envelope_points_out')} help="Usual: {DEF.tolerances.envelope_points_out}." disabled={locked} testid="mtwr-env-points" />
 		</div>
 	</section>
 	<section class="aq-panel" aria-labelledby="mtwr-guard-title" data-testid="mtwr-guards">

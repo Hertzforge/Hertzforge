@@ -42,6 +42,7 @@ import type {
 	MimoTwrSubscribePlot,
 	MimoTwrTrip
 } from '../mimoTwr';
+import { MIMO_TWR_CHECK_VERSION, MIMO_TWR_DEFAULT_LIMITS, MIMO_TWR_DEFAULT_TOLERANCES } from '../mimoTwr';
 import { MockError, type MockConnection, type MockMethod } from './socket';
 
 export interface MimoTwrMockHost {
@@ -115,6 +116,20 @@ const VALUES: MimoTwrLawEntry['diagnostics'] = [
 ];
 const ALL_SHAPES: MimoShape[] = ['square', 'more_controls_than_drives', 'fewer_controls_than_drives'];
 
+/** Why each simulator-only built-in never drives hardware, as the service says it. */
+const SIMULATOR_ONLY_WHY: Record<string, string> = {
+	gradient: "its first step is too small: it reaches full level but stays far over the gate.",
+	paired: 'it ignores the coupling between pairs, so it fails on a coupled structure.'
+};
+
+/** A built-in's check as the service lists it: no record yet, so the simulator only; `gradient` and `paired` never on hardware. */
+function builtInCheck(id: string): MimoTwrLawEntry['check'] {
+	const why = SIMULATOR_ONLY_WHY[id];
+	return why
+		? { status: 'unchecked', date: null, tool_version: null, cases: [], hardware: false, message: `Built in, on the simulator only: ${why}` }
+		: { status: 'unchecked', date: null, tool_version: null, cases: [], hardware: false, message: `Not checked: runs on the simulator; a passing check (${MIMO_TWR_CHECK_VERSION}) is needed to drive hardware.` };
+}
+
 const builtIn = (id: string, summary: string, shapes: MimoShape[], params: MimoTwrLawEntry['params'], limits: string): MimoTwrLawEntry => ({
 	id,
 	world: 'twr_mimo',
@@ -124,7 +139,7 @@ const builtIn = (id: string, summary: string, shapes: MimoShape[], params: MimoT
 	author: 'Hertzforge',
 	summary,
 	sha256: null,
-	check: { status: 'built_in', date: null, tool_version: null, cases: [], hardware: true, message: 'Built in: cleared for hardware.' },
+	check: builtInCheck(id),
 	params,
 	diagnostics: VALUES,
 	shapes,
@@ -141,9 +156,10 @@ const BUILTINS: MimoTwrLawEntry[] = [
 		'Corrects the drive between plays through the regularized inverse of the identification on every trusted line in the band (the inverse on a square setup, weighted least squares with more controls than drives, least norm with more drives), with a growth limit per line and on each drive\'s peak.',
 		ALL_SHAPES,
 		[
-			GAIN,
+			{ ...GAIN, default: 0.25 },
 			{ key: 'regularization', label: 'Regularization', help: '`tikhonov` shrinks every direction by s / (s^2 + mu^2), mu the floor times the band\'s largest singular value; `truncate` drops the directions under the largest over the condition limit.', kind: 'choice', options: ['tikhonov', 'truncate'], default: 'tikhonov' },
-			{ key: 'floor', label: 'Tikhonov floor', help: "With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3.", kind: 'number', unit: '', min: 0.01, max: 0.3, step: 0.01, default: 0.05 },
+			{ key: 'floor', label: 'Tikhonov floor', help: "With `tikhonov`, mu as a fraction of the band's largest singular value, 0.01 to 0.3.", kind: 'number', unit: '', min: 0.01, max: 0.3, step: 0.01, default: 0.01 },
+			{ key: 'floor_relative_to', label: 'Floor relative to', help: "With `tikhonov`, what the floor is a fraction of: `band`, the band's largest singular value, one mu on every line; or `line`, each line's own largest, so a weak line is regularized relative to itself.", kind: 'choice', options: ['band', 'line'], default: 'band' },
 			{ key: 'condition_limit', label: 'Condition limit', help: 'With `truncate`, the largest ratio of the largest singular value to one kept, 10 to 10000.', kind: 'number', unit: '', min: 10, max: 10000, step: 10, default: 1000 },
 			START,
 			LINE,
@@ -510,7 +526,9 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		const controls = r.controls.map((ch, i) => {
 			const unreachable = unreachableOf(r, i);
 			const gate = gateOf(r, ch);
-			return { channel: ch, unreachable_pct: unreachable, gate_pct: gate, held: unreachable > gate, peak_velocity: peakV === null ? null : round(peakV * (0.4 + 0.05 * i), 3), displacement_pkpk: dispV === null ? null : round(dispV * (0.35 + 0.05 * i), 3), note: null };
+			// As the engine: the share on untrusted lines, and the two together (their squares add).
+			const untrusted = round(4.4 + 0.3 * i, 1);
+			return { channel: ch, unreachable_pct: unreachable, untrusted_pct: untrusted, unreachable_total_pct: round(Math.hypot(unreachable, untrusted), 2), gate_pct: gate, held: unreachable > gate, peak_velocity: peakV === null ? null : round(peakV * (0.4 + 0.05 * i), 3), displacement_pkpk: dispV === null ? null : round(dispV * (0.35 + 0.05 * i), 3), note: null };
 		});
 		const drives = r.config.channels
 			.filter((x) => x.role === 'drive')
@@ -577,7 +595,8 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		if (host.trip && rung === 1 && kind === 'play' && r.atRung === 0) {
 			if (host.trip === 'envelope') {
 				const bound = round((r.config.tolerances.envelope_abort_frac ?? 0.5) * 2.4 * scale, 3);
-				trip = { kind: 'envelope', channel: r.controls[0], value: round(bound * 1.12, 3), bound, at_frame: Math.round(frames * 0.41) };
+				// The sample that tripped, and the play's worst excursion later in the same block.
+				trip = { kind: 'envelope', channel: r.controls[0], value: round(bound * 1.12, 3), bound, at_frame: Math.round(frames * 0.41), worst: { channel: r.controls[r.controls.length - 1], value: round(bound * 1.37, 3), bound, at_frame: Math.round(frames * 0.41) + 24 } };
 			} else if (r.limits.length) {
 				const bound = limitBounds[0];
 				trip = { kind: 'limit_peak', channel: r.limits[0], value: round(bound * 1.08, 3), bound, at_frame: Math.round(frames * 0.57) };
@@ -597,6 +616,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			limited: k === 0 && rung === 0,
 			drive_vpk: predicted.map((d) => round(d.peak_v * scale * (1 + 0.03 * (k % 2)), 3)),
 			limit_peak: limitBounds.map((b, j) => round(b * (0.38 + 0.04 * j) * scale, 3)),
+			full_level_drive_rms: predicted.length ? round(Math.sqrt(predicted.reduce((a, d) => a + d.rms_v ** 2, 0) / predicted.length) * (1 + 0.03 * (k % 2)), 4) : null,
 			law_misses: 0,
 			law_fault: null,
 			law: r.rows.length === 0 ? null : { used: true, miss: null, miss_segment: null, call: 'iterate', segments: r.derived.segmenting?.count ?? 1, call_ms: round(38 + 4 * r.controls.length, 1), values, model_changed_lines: r.law.changes_model ? 120 - 30 * k : null, law_flagged: false },
@@ -972,8 +992,10 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		const other = host.otherRun();
 		if (other) refuse('refused', 'run_active', `Run ${other} holds the station.`, { run_id: other });
 		const st = host.station();
-		if (st.source === 'HARDWARE' && !r.law.builtin && !r.law.check.hardware)
-			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (mimo-twr-check 1) for this exact file, so it may not drive hardware. Check it, or run it on the simulator.`, { law: r.law.id });
+		if (st.source === 'HARDWARE' && r.law.builtin && SIMULATOR_ONLY_WHY[r.law.id])
+			refuse('refused', 'law_simulator_only', `The control law "${r.law.id}" runs on the simulator only: ${SIMULATOR_ONLY_WHY[r.law.id]}`, { law: r.law.id });
+		if (st.source === 'HARDWARE' && !r.law.check.hardware)
+			refuse('refused', 'law_not_checked', `${r.law.name} ${r.law.version} has not passed the law check (${MIMO_TWR_CHECK_VERSION})${r.law.builtin ? '' : ' for this exact file'}, so it may not drive hardware. Check it, or run it on the simulator.`, { law: r.law.id, check_version: MIMO_TWR_CHECK_VERSION });
 		const p = lawProblem(r.law, r.config, r.derived);
 		if (p) refuse('refused', p.reason, p.message, { law: r.law.id });
 		r.source = st.source;
@@ -1004,7 +1026,9 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		},
 		'mimo_twr.configure': (params, conn) => {
 			if (!isObject(params.config)) refuse('bad_request', 'bad_params', 'Give the configuration.', { param: 'config' });
-			const config = params.config as unknown as MimoTwrConfig;
+			// As the service: the tolerances and the guards left out take the protocol's defaults.
+			const given = params.config as unknown as MimoTwrConfig;
+			const config: MimoTwrConfig = { ...given, tolerances: { ...MIMO_TWR_DEFAULT_TOLERANCES, ...given.tolerances }, limits: { ...MIMO_TWR_DEFAULT_LIMITS, ...given.limits } };
 			const dry = params.dry_run === true;
 			if (!dry) host.own(conn);
 			if (!dry && isLive()) wrong(run as Run, 'Configure');
@@ -1240,7 +1264,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 				author: 'Imported',
 				summary: 'A law file imported from the data folder.',
 				sha256,
-				check: { status: 'unchecked', date: null, tool_version: null, cases: [], hardware: false, message: 'Not checked: runs on the simulator; a passing check (mimo-twr-check 1) for this exact file is needed to drive hardware.' },
+				check: { status: 'unchecked', date: null, tool_version: null, cases: [], hardware: false, message: `Not checked: runs on the simulator; a passing check (${MIMO_TWR_CHECK_VERSION}) for this exact file is needed to drive hardware.` },
 				params: [GAIN] as MimoTwrLawEntry['params'],
 				diagnostics: VALUES,
 				shapes: ALL_SHAPES,

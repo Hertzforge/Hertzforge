@@ -80,8 +80,16 @@ export function endWords(end: MimoTwrEnd | null, fsHz: number | null = null): st
 	const head = MTWR_OUTCOME_WORDS[end.outcome] ?? end.outcome;
 	const t = end.trip;
 	if (!t) return `${head}. ${end.message}`.trim();
-	const at = t.at_frame !== null && fsHz ? `, ${formatNumber(t.at_frame / fsHz, 4)} s into the record` : '';
-	return `${head}. ${TRIP_WORDS[t.kind]?.(t) ?? t.kind}${at}.`;
+	const where = (frame: number | null) => (frame !== null && fsHz ? `, ${formatNumber(frame / fsHz, 4)} s into the record` : '');
+	const w = t.worst;
+	const worst = w ? `; the play's worst was ${num(w.value)} against ${num(w.bound)}, ${formatNumber(w.value / w.bound, 3)} times the band, on control ${w.channel}${where(w.at_frame)}` : '';
+	return `${head}. ${TRIP_WORDS[t.kind]?.(t) ?? t.kind}${where(t.at_frame)}${worst}.`;
+}
+
+/** A control's three numbers from the prediction, each percent of its reference's rms: the share on lines the model does not trust, the part unreachable on the lines it trusts, and the two together. */
+export function predictionCells(c: Pick<MimoTwrControlPrediction, 'unreachable_pct' | 'untrusted_pct' | 'unreachable_total_pct'>): { untrusted: string; unreachable: string; total: string } {
+	const pct = (v: number) => `${formatNumber(v, 3)} %`;
+	return { untrusted: pct(c.untrusted_pct), unreachable: pct(c.unreachable_pct), total: pct(c.unreachable_total_pct) };
 }
 
 /** The held controls of a prediction, held first. */

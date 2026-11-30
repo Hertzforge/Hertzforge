@@ -157,8 +157,8 @@ with why.
 | Identification | `identification.grid_points`, `level_db`, `max_drive_vrms`, `coherence_floor` |
 | Prediction | `prediction.judge_reachable`, `peak_velocity`, `displacement_pkpk` |
 | Ladder and repeats | `ladder.rungs_db`, `mode`, `max_plays_per_rung`, `repeats`, `correct_between_repeats`, `end_on_repeat_miss` |
-| Tolerances | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` |
-| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio`, `divergence_plays`, `law_misses` |
+| Tolerances | `tolerances.gate_pct`, `envelope_alarm_frac`, `envelope_abort_frac`, `envelope_points_out` (default 8, at most 64) |
+| Guards | `limits.max_peak_rise_db`, `max_line_rise_db`, `first_drive_ratio` (default 2), `divergence_plays`, `law_misses` |
 | Control law and its parameters | `law.id`, `law.params` |
 | Run record | `operator`, `article`, `notes`, `specification`, `record`, `metadata` |
 
@@ -201,7 +201,9 @@ directly.
 
 **Choosing.** Start with `matrix`. If the identification's condition number is high, or the run
 corrects some frequencies wildly from play to play, try `gradient`. Use `paired` only where the
-drives and controls pair up with little coupling. The law reference is in
+drives and controls pair up with little coupling. `gradient` and `paired` run on the simulator
+only: a hardware station refuses them, and the law picker says why beside each. `matrix` arms on
+hardware only once its check has passed, as a law file does. The law reference is in
 [control-laws.md](control-laws.md), "MIMO TWR laws".
 
 ## The Prediction Hold
@@ -242,7 +244,8 @@ After a play: **the alignment check** (the response no longer lines up with the 
 set number of times in a row (a late, failed, refused or unusable answer is a miss and the drive in
 force plays again), and a rung that spent its plays without a pass in the automatic mode ends the
 run not converged. Every trip names its channel where it has one, with the value against the bound
-and where in the record it happened. **Stop** brings the play in flight to rest; **Abort** ends it
+and where in the record it happened; an envelope trip also gives the play's worst excursion, judged
+to the end of the record, which may be another control's and is shown on the end line. **Stop** brings the play in flight to rest; **Abort** ends it
 at once. Every connected screen may stop or abort.
 
 ## The Ladder
@@ -293,8 +296,8 @@ switch), the channel table as it was used, and the law. Then:
 | `results/reference` | Each control's and each monitor's reference record |
 | `results/target` | The reference as conditioned and scaled |
 | `results/identification_frf`, `results/identification_coherence`, `results/identification` | Every control's and limit channel's response to every drive, the coherences, the grid, the level, the condition number and the lines trusted |
-| `results/prediction` | Each control's unreachable part and each drive's predicted peak and rms |
-| `results/plays` | Every play: its rung, each channel's readings, the global readings and the verdict |
+| `results/prediction` | Each control's unreachable part on its trusted lines, its share on untrusted lines and the two together, and each drive's predicted peak and rms |
+| `results/plays` | Every play: its rung, each channel's readings, the global readings, the verdict and the rms of its drive at full level |
 | `results/drives` | The passing drive of each rung, and the last |
 | `results/law_calls` | Each law call's diagnostics, and any model report |
 

@@ -19,6 +19,7 @@
 import type { ChannelRow, LadderMode, ReportItem } from '$lib/protocol/types';
 import type { LawEntry, MimoShape } from '$lib/protocol/mimo';
 import type { MimoTwrChannel, MimoTwrConfig, MimoTwrConditioning, MimoTwrLawEntry, MimoTwrLimits, MimoTwrPredictionSettings, MimoTwrReferenceFacts, MimoTwrTolerances } from '$lib/protocol/mimoTwr';
+import { MIMO_TWR_DEFAULT_LIMITS, MIMO_TWR_DEFAULT_TOLERANCES } from '$lib/protocol/mimoTwr';
 import { lawWireParams, type LawDraft } from '../law/lawForm';
 import { defaultRecord, type FieldErrors, type RecordDraft } from '../setup';
 
@@ -113,8 +114,8 @@ export function defaultMtwrSetup(): MtwrDraft {
 		prediction: { judge_reachable: false, peak_velocity: null, displacement_pkpk: null },
 		ladder: { rungs_db: [-12, -9, -6, -3, 0], mode: 'auto', max_plays_per_rung: 8, repeats: { kind: 'once', count: 2, duration_s: 60 }, correct_between_repeats: false, end_on_repeat_miss: false },
 		law: { id: '', params: {} },
-		tolerances: { gate_pct: 10, envelope_alarm_frac: 0.25, envelope_abort_frac: 0.5, envelope_points_out: 1 },
-		limits: { max_peak_rise_db: 10, max_line_rise_db: 10, first_drive_ratio: 1, divergence_plays: 3, law_misses: 3 },
+		tolerances: { ...MIMO_TWR_DEFAULT_TOLERANCES },
+		limits: { ...MIMO_TWR_DEFAULT_LIMITS },
 		band_hz: null,
 		record: defaultRecord(),
 		metadata: [{ key: 'run_number', label: 'Run Number', value: '' }]

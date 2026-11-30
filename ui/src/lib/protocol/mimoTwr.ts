@@ -32,8 +32,11 @@ export const MIMO_TWR_WORLD = 'twr_mimo';
 /** The built-in laws, the default first. */
 export const MIMO_TWR_BUILTIN_LAWS = ['matrix', 'gradient', 'paired'] as const;
 
-/** The law check a law file must have passed, at this version, to drive hardware. */
-export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 1';
+/** The law check a law, a file or a built-in, must have passed, at this version, to drive hardware. */
+export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 3';
+
+/** The built-in laws that run on the simulator only, whatever their check record. */
+export const MIMO_TWR_SIMULATOR_ONLY = ['gradient', 'paired'] as const;
 
 /** Refusals of the `mimo_twr.*` methods: TWR's, and the law's refusals of the run. */
 export type MimoTwrRefusalReason =
@@ -197,6 +200,12 @@ export interface MimoTwrLimits {
 	law_misses: number;
 }
 
+/** The protocol's tolerances when a configuration leaves them out: 8 points out, single-output TWR's debounce. */
+export const MIMO_TWR_DEFAULT_TOLERANCES: MimoTwrTolerances = { gate_pct: 10, envelope_alarm_frac: 0.25, envelope_abort_frac: 0.5, envelope_points_out: 8 };
+
+/** The protocol's guards when a configuration leaves them out: the first drive may predict twice the reference's peak. */
+export const MIMO_TWR_DEFAULT_LIMITS: MimoTwrLimits = { max_peak_rise_db: 10, max_line_rise_db: 10, first_drive_ratio: 2, divergence_plays: 3, law_misses: 3 };
+
 export interface MimoTwrConfig {
 	title: string;
 	fs_hz: number;
@@ -295,7 +304,12 @@ export interface MimoTwrResolveHoldParams {
 
 export interface MimoTwrControlPrediction {
 	channel: string;
+	/** The part of the reference the drives cannot reach on the lines the model trusts for this control, percent of its rms. The hold and a widened gate are judged on it. */
 	unreachable_pct: number;
+	/** The part of the reference on lines the model does not trust for this control, percent of its rms: the reachable reference is zero there. */
+	untrusted_pct: number;
+	/** The two together, percent of the reference's rms (their squares add). */
+	unreachable_total_pct: number;
 	gate_pct: number;
 	held: boolean;
 	peak_velocity: number | null;
@@ -368,6 +382,16 @@ export type MimoTwrTripKind =
 	| 'operator'
 	| 'station';
 
+/** One sample's excursion against its abort band. */
+export interface MimoTwrExcursion {
+	/** The control's channel table id. */
+	channel: string;
+	/** The error about the mean and the band it was judged against, in the control's units. */
+	value: number;
+	bound: number;
+	at_frame: number;
+}
+
 export interface MimoTwrTrip {
 	kind: MimoTwrTripKind;
 	/** The channel table id at fault; null for a trip of the whole run. */
@@ -375,6 +399,8 @@ export interface MimoTwrTrip {
 	value: number;
 	bound: number;
 	at_frame: number | null;
+	/** On an envelope trip, the play's worst excursion against the band from the play's start; `value` and `bound` are the sample that tripped. */
+	worst?: MimoTwrExcursion;
 }
 
 export interface MimoTwrEnd {
@@ -513,6 +539,8 @@ export interface MimoTwrPlayRow {
 	drive_vpk: number[];
 	/** Each limit channel's peak, in limit order; null until the station reports it. */
 	limit_peak: (number | null)[];
+	/** The rms over every drive and frame of the play's drive at full level (before the rung's scale), V; null when not known. */
+	full_level_drive_rms: number | null;
 	law_misses: number;
 	law_fault: string | null;
 	law: MimoTwrLawCall | null;

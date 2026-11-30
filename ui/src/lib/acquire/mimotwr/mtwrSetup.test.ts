@@ -11,7 +11,7 @@ import type { LawEntry } from '$lib/protocol/mimo';
 import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
 import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
-import { endWords, gateWords, ladderRungs, rungVerdict } from './mtwrWords';
+import { endWords, gateWords, ladderRungs, predictionCells, rungVerdict } from './mtwrWords';
 import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
 import { holdAnswers } from './mtwrStore.svelte';
 
@@ -114,6 +114,12 @@ describe('the MIMO TWR setup', () => {
 		d.ladder.rungs_db = [-6, 0];
 		d.tolerances.envelope_alarm_frac = 0.6;
 		expect(localErrors(d, set)['tolerances.envelope_alarm_frac']).toEqual(['The alarm band is at most the abort band.']);
+	});
+
+	it("starts from the protocol's defaults: 8 points out of the envelope and a first drive bound of 2", () => {
+		const d = defaultMtwrSetup();
+		expect(d.tolerances.envelope_points_out).toBe(8);
+		expect(d.limits.first_drive_ratio).toBe(2);
 	});
 
 	it('names an abort band over 1 and more than 64 samples out', () => {
@@ -280,8 +286,20 @@ describe('the end and the verbs', () => {
 		expect(mtwrOwnActions(ctx({ mode: 'manual', phase: 'iterating', rung: 1 })).rung_down.reason).toBe('A play is in flight.');
 	});
 
+	it("says an envelope trip's worst excursion beside the sample that tripped", () => {
+		const trip = { kind: 'envelope', channel: '1', value: 0.6, bound: 0.5, at_frame: 4096, worst: { channel: '2', value: 0.9, bound: 0.5, at_frame: 4915 } };
+		expect(endWords({ outcome: 'aborted', trip, message: '' } as never, 4096)).toBe("Aborted by a Protection. Control 1 left its envelope's abort band: 0.6 against 0.5, 1 s into the record; the play's worst was 0.9 against 0.5, 1.8 times the band, on control 2, 1.2 s into the record.");
+		// A trip with no worst reads as before.
+		expect(endWords({ outcome: 'aborted', trip: { ...trip, worst: undefined }, message: '' } as never, 4096)).toBe("Aborted by a Protection. Control 1 left its envelope's abort band: 0.6 against 0.5, 1 s into the record.");
+	});
+
+	it("gives the prediction's three numbers for each control: untrusted, unreachable on trusted lines, and the total", () => {
+		const c = { channel: '4', unreachable_pct: 49.83, untrusted_pct: 6.1, unreachable_total_pct: 50.2, gate_pct: 10, held: true, peak_velocity: null, displacement_pkpk: null, note: null };
+		expect(predictionCells(c)).toEqual({ untrusted: '6.1 %', unreachable: '49.8 %', total: '50.2 %' });
+	});
+
 	it("says each control's place against its gate, and the hold's answer once given", () => {
-		const c = { channel: '4', unreachable_pct: 84, gate_pct: 10, held: true, peak_velocity: null, displacement_pkpk: null, note: null };
+		const c = { channel: '4', unreachable_pct: 84, untrusted_pct: 0, unreachable_total_pct: 84, gate_pct: 10, held: true, peak_velocity: null, displacement_pkpk: null, note: null };
 		expect(gateWords(c)).toEqual({ over: true, words: 'Over: held' });
 		expect(gateWords({ ...c, held: false, choice: 'judge_reachable' })).toEqual({ over: false, words: 'Judged on the reachable reference' });
 		expect(gateWords({ ...c, held: false, gate_pct: 94, choice: 'widen_tolerance' })).toEqual({ over: false, words: 'Gate widened to 94 %' });

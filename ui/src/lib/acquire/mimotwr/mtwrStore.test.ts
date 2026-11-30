@@ -181,6 +181,52 @@ describe('the MIMO TWR store', () => {
 		expect(endWords(mt.status!.end, mt.setup.fs_hz)).toMatch(/^Aborted by a Protection\. Control 1 left its envelope's abort band: .* s into the record\.$/);
 	});
 
+	it("reports the play's worst excursion on an envelope trip, in the end and the play's row", async () => {
+		const { mt } = await screen({ mimoTwrTrip: 'envelope' });
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'review');
+		await mt.proceed();
+		await until(() => mt.status?.state === 'finished', 20000);
+		const w = mt.status?.end?.trip?.worst;
+		expect(w).toBeTruthy();
+		expect(w!.value / w!.bound).toBeGreaterThanOrEqual(mt.status!.end!.trip!.value / mt.status!.end!.trip!.bound);
+		expect(endWords(mt.status!.end, mt.setup.fs_hz)).toMatch(/; the play's worst was .* times the band, on control \d+, .* s into the record\.$/);
+		expect(mt.plays.at(-1)?.trip?.worst).toEqual(w);
+	});
+
+	it("gives each play's drive rms at full level in its row, and the prediction's three numbers per control", async () => {
+		const { mt } = await screen();
+		await withReference(mt);
+		mt.setup.ladder.rungs_db = [-6, 0];
+		await apply(mt);
+		await mt.start();
+		await until(() => mt.status?.state === 'review');
+		for (const c of mt.status!.prediction!.controls) {
+			expect(c.untrusted_pct).toBeGreaterThanOrEqual(0);
+			expect(c.unreachable_total_pct).toBeCloseTo(Math.hypot(c.unreachable_pct, c.untrusted_pct), 1);
+		}
+		await mt.proceed();
+		await until(() => mt.status?.state === 'finished', 20000);
+		expect(mt.plays.length).toBeGreaterThan(0);
+		for (const r of mt.plays) expect(r.full_level_drive_rms).toBeGreaterThan(0);
+	});
+
+	it('takes a configuration that leaves the tolerances and guards out, at 8 points out and a first drive bound of 2', async () => {
+		const { client, mt } = await screen();
+		await withReference(mt);
+		const config = JSON.parse(JSON.stringify(mt.wire));
+		delete config.tolerances;
+		delete config.limits;
+		const res = await client.request('mimo_twr.configure', { config });
+		expect(res).toBeTruthy();
+		const back = (await client.request('mimo_twr.config', {})) as { config: { tolerances: { envelope_points_out: number }; limits: { first_drive_ratio: number } } };
+		expect(back.config.tolerances.envelope_points_out).toBe(8);
+		expect(back.config.limits.first_drive_ratio).toBe(2);
+	});
+
 	it('trips on a limit channel over its bound, naming the channel', async () => {
 		const { mt } = await screen({ mimoTwrTrip: 'limit' });
 		setInputRole(mt.setup, 5, 'limit');
@@ -223,5 +269,38 @@ describe('the MIMO TWR store', () => {
 		expect(mt.fieldErrors['law.id']?.[0]).toMatch(/takes records of at most 65536 frames; this record is 131072/);
 		expect(mt.fieldErrors['law.id']?.length).toBe(1);
 		expect(mt.counts.law.errors).toBe(1);
+	});
+
+	it('arms a built-in on hardware only with a passed check, and keeps gradient and paired on the simulator, saying why', async () => {
+		const { client, acq, mt } = await screen({ niReal: true });
+		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });
+		await acq.sync();
+		acq.rows = [
+			{ ...row(1, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai0' } },
+			{ ...row(2, 'control'), physical: { device: 'cDAQ1Mod1', channel: 'ai1' } },
+			{ ...row(3, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao0' } },
+			{ ...row(4, 'drive'), physical: { device: 'cDAQ1Mod2', channel: 'ao1' } }
+		] as ChannelRow[];
+		expect(await acq.applyTable()).toBe(true);
+		await mt.sync();
+		for (const x of mt.setup.drives) x.ceiling_vpk = 6;
+		await withReference(mt);
+		const byId = Object.fromEntries((mt.laws ?? []).map((l) => [l.id, l.check]));
+		expect(byId.matrix.hardware).toBe(false);
+		expect(byId.matrix.status).toBe('unchecked');
+		expect(byId.matrix.message).toMatch(/mimo-twr-check 3/);
+		for (const id of ['gradient', 'paired']) {
+			expect(byId[id].hardware).toBe(false);
+			expect(byId[id].message).toMatch(/^Built in, on the simulator only: /);
+		}
+		expect(byId.gradient.message).not.toBe(byId.paired.message);
+		await apply(mt);
+		expect(mt.source?.source).toBe('HARDWARE');
+		expect(await mt.arm()).toBe(false);
+		expect(mt.refusal?.reason).toBe('law_not_checked');
+		mt.chooseLaw('gradient');
+		await apply(mt);
+		expect(await mt.arm()).toBe(false);
+		expect(mt.refusal?.reason).toBe('law_simulator_only');
 	});
 });
