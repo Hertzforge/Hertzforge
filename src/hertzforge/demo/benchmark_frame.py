@@ -22,6 +22,9 @@ of a second unit built to the same drawing, so each is an element group of its
 own. A lumped mass with rotary inertia is a cloud of eight point masses joined
 rigidly to its node (`_cloud`), since a point mass carries none.
 
+The set is published under CC BY 4.0, DOI 10.5281/zenodo.24310742; the
+definition here is derived from it, and the JSON names the set and its DOI.
+
 The model is linear: the structure at small level. How the set's modes soften
 and stiffen with level is in the problem's own files, not here. The modes take
 the set's published damping, mode by mode.
