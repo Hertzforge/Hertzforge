@@ -174,6 +174,7 @@ impl LineWalk {
             drive: channels_irfft(&d, m, nr)?,
             corrected_lines: corrected,
             clamped_lines: 0,
+            dropped_lines: 0,
             peak_scale: vec![1.0; m],
         })
     }
@@ -267,6 +268,7 @@ impl LineWalk {
             drive: next,
             corrected_lines: corrected,
             clamped_lines: clamped,
+            dropped_lines: 0,
             peak_scale,
         })
     }

@@ -64,6 +64,12 @@ pub struct Step {
     pub corrected_lines: usize,
     /// Record lines whose growth hit the per-line clamp.
     pub clamped_lines: usize,
+    /// Record lines in the band, with a trusted control, that the law left
+    /// as it leaves a line with no trusted control (no correction there)
+    /// because the model's matrix there gives no inverse: an entry not
+    /// finite, the weighted matrix zero, or the decomposition not converging
+    /// ([`crate::inverse::Dropped`]).
+    pub dropped_lines: usize,
     /// Per drive, the factor its step was scaled by to meet the peak clamp
     /// (1 where it was not).
     pub peak_scale: Vec<f64>,
@@ -224,6 +230,7 @@ pub(crate) fn seed_with(
         drive: channels_irfft(&d, m, nr)?,
         corrected_lines: corrected,
         clamped_lines: 0,
+        dropped_lines: 0,
         peak_scale: vec![1.0; m],
     })
 }
@@ -314,6 +321,7 @@ pub(crate) fn iterate_with(
         drive: next,
         corrected_lines: corrected,
         clamped_lines: clamped,
+        dropped_lines: 0,
         peak_scale,
     })
 }

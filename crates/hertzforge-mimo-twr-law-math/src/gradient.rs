@@ -16,7 +16,7 @@
 //! falls short in the others; that is the safe first drive with no inverse.
 
 use crate::clamp::GrowthLimits;
-use crate::inverse::{mat_h_vec, singular_values};
+use crate::inverse::{mat_h_vec, try_singular_values};
 use crate::law::{check_gain, iterate_with, seed_with, Context, Prepared, RecordLaw, Step};
 use crate::model::Model;
 use crate::refusal::Refusal;
@@ -64,8 +64,9 @@ impl GradientLaw {
         })
     }
 
-    /// `scale x a H^H W x` on one line; `false` where the line's largest
-    /// singular value is zero.
+    /// `scale x a H^H W x` on one line; `false`, and the line counted in
+    /// `dropped`, where the line has no largest singular value above zero
+    /// ([`crate::inverse::Dropped`]).
     fn line(
         &self,
         h: &[C64],
@@ -73,12 +74,16 @@ impl GradientLaw {
         x: &[C64],
         scale: f64,
         out: &mut [C64],
+        dropped: &mut usize,
     ) -> Result<bool, Refusal> {
         let (n, m) = (self.p.n(), self.p.m());
-        let smax = singular_values(h, n, m, w)?.first().copied().unwrap_or(0.0);
-        if smax <= 0.0 {
-            return Ok(false);
-        }
+        let smax = match try_singular_values(h, n, m, w)? {
+            Ok(s) => s.first().copied().unwrap_or(0.0),
+            Err(_) => {
+                *dropped += 1;
+                return Ok(false);
+            }
+        };
         let wx: Vec<C64> = x.iter().zip(w).map(|(v, s)| v * (s * s)).collect();
         mat_h_vec(h, n, m, &wx, out);
         let a = scale / (smax * smax);
@@ -104,20 +109,26 @@ impl RecordLaw for GradientLaw {
 
     fn seed(&self, reference: &[f64]) -> Result<Step, Refusal> {
         let scale = 10f64.powf(self.params.start_scale_db / 20.0);
-        seed_with(&self.p, reference, scale, &mut |_, h, w, r, d| {
-            self.line(h, w, r, 1.0, d)
-        })
+        let mut dropped = 0;
+        let mut step = seed_with(&self.p, reference, scale, &mut |_, h, w, r, d| {
+            self.line(h, w, r, 1.0, d, &mut dropped)
+        })?;
+        step.dropped_lines = dropped;
+        Ok(step)
     }
 
     fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
         let g = self.params.gain;
-        iterate_with(
+        let mut dropped = 0;
+        let mut step = iterate_with(
             &self.p,
             &self.params.limits,
             reference,
             response,
             drive,
-            &mut |_, h, w, e, d| self.line(h, w, e, g, d),
-        )
+            &mut |_, h, w, e, d| self.line(h, w, e, g, d, &mut dropped),
+        )?;
+        step.dropped_lines = dropped;
+        Ok(step)
     }
 }

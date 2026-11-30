@@ -9,8 +9,10 @@
 //! control weights, and with an untrusted control's weight set to zero on
 //! that line (the mask across a matrix: a square line with one untrusted
 //! control is solved least-norm over the others). A line with no trusted
-//! control, and every line outside the band, keeps the drive in force. Then
-//! the growth clamps of [`crate::clamp`].
+//! control, and every line outside the band, keeps the drive in force, and so
+//! does a line whose matrix gives no inverse ([`crate::inverse::Dropped`]),
+//! counted in the step's `dropped_lines`. Then the growth clamps of
+//! [`crate::clamp`].
 //!
 //! With the model's eigenvalue `lambda = rho e^{j phi}` (structure over
 //! model) the error on a line falls as `|1 - g lambda|` per play, which is
@@ -18,7 +20,7 @@
 //! model's phase is 90 degrees or more out (`mimo_twr_gain_limit_*`).
 
 use crate::clamp::GrowthLimits;
-use crate::inverse::{line_inverse, mat_vec, tikhonov_mu, Regularization};
+use crate::inverse::{mat_vec, tikhonov_mu, try_line_inverse, Regularization};
 use crate::law::{check_gain, iterate_with, seed_with, Context, Prepared, RecordLaw, Step};
 use crate::model::Model;
 use crate::refusal::Refusal;
@@ -70,12 +72,27 @@ impl MatrixLaw {
         Ok(MatrixLaw { p, params, mu })
     }
 
-    /// The step on one line: `Z x`, scaled by `scale`.
-    fn line(&self, h: &[C64], w: &[f64], x: &[C64], out: &mut [C64]) -> Result<bool, Refusal> {
+    /// The step on one line, `Z x`; `false`, and the line counted in
+    /// `dropped`, where the line gives no inverse.
+    fn line(
+        &self,
+        h: &[C64],
+        w: &[f64],
+        x: &[C64],
+        out: &mut [C64],
+        dropped: &mut usize,
+    ) -> Result<bool, Refusal> {
         let (n, m) = (self.p.n(), self.p.m());
-        let inv = line_inverse(h, n, m, w, self.params.regularization, self.mu)?;
-        mat_vec(&inv.z, m, n, x, out);
-        Ok(true)
+        match try_line_inverse(h, n, m, w, self.params.regularization, self.mu)? {
+            Ok(inv) => {
+                mat_vec(&inv.z, m, n, x, out);
+                Ok(true)
+            }
+            Err(_) => {
+                *dropped += 1;
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -94,26 +111,34 @@ impl RecordLaw for MatrixLaw {
 
     fn seed(&self, reference: &[f64]) -> Result<Step, Refusal> {
         let scale = 10f64.powf(self.params.start_scale_db / 20.0);
-        seed_with(&self.p, reference, scale, &mut |_, h, w, r, d| {
-            self.line(h, w, r, d)
-        })
+        let mut dropped = 0;
+        let mut step = seed_with(&self.p, reference, scale, &mut |_, h, w, r, d| {
+            self.line(h, w, r, d, &mut dropped)
+        })?;
+        step.dropped_lines = dropped;
+        Ok(step)
     }
 
     fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
         let g = self.params.gain;
-        iterate_with(
+        let mut dropped = 0;
+        let mut step = iterate_with(
             &self.p,
             &self.params.limits,
             reference,
             response,
             drive,
             &mut |_, h, w, e, d| {
-                self.line(h, w, e, d)?;
+                if !self.line(h, w, e, d, &mut dropped)? {
+                    return Ok(false);
+                }
                 for v in d.iter_mut() {
                     *v *= g;
                 }
                 Ok(true)
             },
-        )
+        )?;
+        step.dropped_lines = dropped;
+        Ok(step)
     }
 }

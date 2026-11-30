@@ -158,6 +158,7 @@ impl SegmentPlan {
 fn joined(plan: &SegmentPlan, steps: Vec<Step>, drives: usize) -> Result<Step, Refusal> {
     let corrected_lines = steps.iter().map(|s| s.corrected_lines).sum();
     let clamped_lines = steps.iter().map(|s| s.clamped_lines).sum();
+    let dropped_lines = steps.iter().map(|s| s.dropped_lines).sum();
     let mut peak_scale = vec![1.0f64; drives];
     for s in &steps {
         for (p, v) in peak_scale.iter_mut().zip(&s.peak_scale) {
@@ -169,6 +170,7 @@ fn joined(plan: &SegmentPlan, steps: Vec<Step>, drives: usize) -> Result<Step, R
         drive: plan.join(&drives_out, drives)?,
         corrected_lines,
         clamped_lines,
+        dropped_lines,
         peak_scale,
     })
 }
