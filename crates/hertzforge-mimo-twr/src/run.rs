@@ -144,6 +144,10 @@ pub struct MimoTwrEngine {
     proj: Option<hertzforge_sdm::MatrixStack>,
     prediction: Option<Prediction>,
     reachable: Option<Vec<f64>>,
+    /// The reachable reference with each control's untrusted lines filled
+    /// by its reference: what a widened control's bands grow from, so the
+    /// untrusted share never widens an envelope.
+    widen_from: Option<Vec<f64>>,
     hold_answers: Vec<HoldAnswer>,
     setup: Option<Setup>,
     law: Option<Box<dyn MimoTwrLaw + Send>>,
@@ -445,6 +449,7 @@ impl MimoTwrEngine {
             proj: None,
             prediction: None,
             reachable: None,
+            widen_from: None,
             hold_answers: Vec::new(),
             setup: None,
             law: None,
@@ -815,7 +820,7 @@ impl MimoTwrEngine {
                     let pk = envelope_peak(target, own) * s;
                     // A widened control: about its full reference, both
                     // bands grown at each frame by its unreachable part.
-                    let widening = match (&self.reachable, self.widened(c)) {
+                    let widening = match (&self.widen_from, self.widened(c)) {
                         (Some(rr), true) => unreachable_widening(own, &rr[c * n..(c + 1) * n])
                             .into_iter()
                             .map(|v| v * s)
@@ -1313,10 +1318,13 @@ impl MimoTwrEngine {
                 };
                 let untrusted = (lo..=hi).filter(|&k| !model.trusted[c * lines + k]).count();
                 let nj = p.not_judged_pct[c];
+                let total = p.unreachable_total_pct[c];
                 let note = (untrusted > 0).then(|| {
                     format!(
                         "{untrusted} of the band's {} lines are not trusted for this control: \
-                         {nj:.1} % of its reference is there and is not judged for reach",
+                         {nj:.1} % of its reference is there and its reachable reference \
+                         there is zero; {u:.1} % is unreachable on the trusted lines, \
+                         {total:.1} % in all",
                         hi + 1 - lo
                     )
                 });
@@ -1327,6 +1335,7 @@ impl MimoTwrEngine {
                     channel: self.control_ids[c].clone(),
                     unreachable_pct: u,
                     not_judged_pct: nj,
+                    unreachable_total_pct: total,
                     gate_pct: self.gates[c],
                     held: h,
                     peak_velocity: kin.map(|k| k.0),
@@ -1346,6 +1355,13 @@ impl MimoTwrEngine {
                 over_ceiling: p.drive_peak[d] > self.ceilings[d],
             })
             .collect();
+        self.widen_from = Some(
+            p.reachable
+                .iter()
+                .zip(&p.untrusted)
+                .map(|(a, b)| a + b)
+                .collect(),
+        );
         self.reachable = Some(p.reachable.clone());
         Ok(Prediction {
             controls,

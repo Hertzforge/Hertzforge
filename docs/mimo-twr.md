@@ -42,6 +42,13 @@ and rms voltage it would need at full level, against its ceiling. When a control
 is over its gate the run holds and asks you (see "The Prediction Hold"). A drive predicted over
 its ceiling refuses Proceed.
 
+On a frequency line where the identification does not trust a control, nothing is claimed about
+what the drives reach there: that control's reachable reference is zero on that line. Each control
+then has three numbers: the share of its reference on its untrusted lines, the part unreachable on
+the lines it trusts, and the total the reachable reference leaves out (the first two together). The
+hold and a widened gate go by the part unreachable on trusted lines; a widened control's envelope
+grows by that part only.
+
 The prediction is the identification's own: on a structure that changes with level it is a
 prediction for the structure as identified, at low level.
 

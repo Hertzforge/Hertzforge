@@ -409,15 +409,21 @@ pub struct HoldAnswer {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ControlPrediction {
     pub channel: String,
-    /// The part of the reference the drives cannot reach by the model,
-    /// percent of the reference's rms.
+    /// The part of the reference the drives cannot reach by the model on
+    /// the lines it trusts for this control (and outside the band), percent
+    /// of the reference's rms. The hold and a widened gate are judged on it.
     pub unreachable_pct: f64,
-    /// The part of the reference on lines of the band where the model does
-    /// not trust this control, percent of the reference's rms: nothing is
-    /// claimed about what the drives reach there, and it is not in
-    /// `unreachable_pct`.
+    /// The untrusted share: the part of the reference on lines of the band
+    /// where the model does not trust this control, percent of the
+    /// reference's rms. Nothing is claimed about what the drives reach
+    /// there: the reachable reference is zero on those lines.
     #[serde(default)]
     pub not_judged_pct: f64,
+    /// The total the reachable reference leaves out, percent of the
+    /// reference's rms: `unreachable_pct` and `not_judged_pct` together
+    /// (their squares add).
+    #[serde(default)]
+    pub unreachable_total_pct: f64,
     /// The control's gate, percent.
     pub gate_pct: f64,
     /// The unreachable part is over the gate: the control holds the run.

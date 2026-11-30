@@ -200,7 +200,10 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
     cfg.tolerances.gate_pct = 1.0;
-    cfg.prediction.judge_reachable = true;
+    // Judged against the reference: the hold is answered by widening each
+    // held control's gate just over its part unreachable on trusted lines,
+    // and the error levels off at the content of the untrusted lines, which
+    // the reachable reference leaves out.
     cfg.ladder.rungs_db = vec![-12.0, 0.0];
     cfg.ladder.rung_rule = RungRule::OnPass;
     cfg.ladder.max_plays_per_rung = 3;
@@ -209,6 +212,7 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
     let mut e = engine(s, cfg.clone(), Arc::new(OneBad { bad: 1.08 }));
     arm(&mut e, s, &st);
     e.identify().unwrap();
+    widen_held(&mut e);
     let end = e.run_to_end().unwrap();
     eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
     assert_eq!(end.outcome, Outcome::SafeStop, "{}", end.detail);
@@ -229,6 +233,7 @@ fn mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence() {
     let mut e = engine(s, cfg, scaled(1.0, 1.01));
     arm(&mut e, s, &st);
     e.identify().unwrap();
+    widen_held(&mut e);
     let end = e.run_to_end().unwrap();
     eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
     assert_eq!(end.outcome, Outcome::NotConverged, "{}", end.detail);
@@ -399,8 +404,10 @@ fn mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive() {
     // the bound a rung may be left at (five gates, 10 %) is over the 7 to
     // 8 % its rungs settle at.
     cfg.tolerances.gate_pct = 2.0;
-    // The model's unreachable part is over that gate: judge reachable.
-    cfg.prediction.judge_reachable = true;
+    // Judged against the reference: the part unreachable on trusted lines
+    // is under that gate, so nothing holds, and the fit levels off at the
+    // content of the untrusted lines, which the reachable reference leaves
+    // out.
     cfg.ladder.rungs_db = vec![-12.0, -6.0, 0.0];
     cfg.ladder.max_plays_per_rung = 4;
     let st = Station::new(station(s));
@@ -437,6 +444,29 @@ fn mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive() {
             );
         }
     }
+}
+
+/// Answer a prediction hold by widening each held control's gate 0.5
+/// points over its part unreachable on trusted lines.
+fn widen_held(e: &mut MimoTwrEngine) {
+    let Some(p) = e.prediction().cloned() else {
+        return;
+    };
+    if !p.held {
+        return;
+    }
+    let answers: Vec<hertzforge_mimo_twr::HoldAnswer> = p
+        .controls
+        .iter()
+        .filter(|c| c.held)
+        .map(|c| hertzforge_mimo_twr::HoldAnswer {
+            channel: c.channel.clone(),
+            choice: hertzforge_mimo_twr::HoldChoice::WidenTolerance {
+                gate_pct: c.unreachable_pct + 0.5,
+            },
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
 }
 
 fn worst_of(r: &hertzforge_mimo_twr::PlayReport) -> f64 {

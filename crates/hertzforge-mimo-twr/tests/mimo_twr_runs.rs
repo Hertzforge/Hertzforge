@@ -443,3 +443,54 @@ fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
     assert!(first.trip.is_none(), "{:?}", first.trip);
     ended_cleanly(&e, &end);
 }
+
+/// Blocker 1 stays closed on the 24 x 12: with the reachable reference zero
+/// on each control's untrusted lines, no control's reachable reference
+/// outgrows its reference (the total it leaves out is at most 100 percent),
+/// the three numbers agree (the untrusted share and the part unreachable on
+/// trusted lines make the total), and the first play plays whole.
+#[test]
+fn mimo_twr_on_the_24x12_no_reachable_reference_outgrows_its_reference() {
+    let s = TwrStructure::Linear24x12;
+    let r = reference(s, SECTION, 5);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.ladder.rungs_db = vec![-6.0, 0.0];
+    cfg.ladder.max_plays_per_rung = 1;
+    let mut e = armed(s, cfg, r, builtin("matrix"));
+    let p = e.identify().unwrap().clone();
+    let mut untrusted = 0;
+    for c in &p.controls {
+        eprintln!(
+            "{}: unreachable on trusted lines {:.1} %, untrusted share {:.1} %, total {:.1} %, \
+             held {}",
+            c.channel, c.unreachable_pct, c.not_judged_pct, c.unreachable_total_pct, c.held
+        );
+        let (t, u, all) = (c.unreachable_pct, c.not_judged_pct, c.unreachable_total_pct);
+        assert!(all <= 100.0 + 1e-9, "{c:?}");
+        assert!(t <= all + 1e-9 && u <= all + 1e-9, "{c:?}");
+        assert!(
+            (all * all - (t * t + u * u)).abs() <= 1e-6 * all.max(1.0).powi(2),
+            "{c:?}"
+        );
+        if u > 0.0 {
+            untrusted += 1;
+        }
+    }
+    eprintln!("{untrusted} of 24 controls have untrusted lines in the band");
+    if p.held {
+        let answers: Vec<HoldAnswer> = p
+            .controls
+            .iter()
+            .filter(|c| c.held)
+            .map(|c| HoldAnswer {
+                channel: c.channel.clone(),
+                choice: HoldChoice::JudgeReachable,
+            })
+            .collect();
+        e.resolve_hold(&answers).unwrap();
+    }
+    let end = e.run_to_end().unwrap();
+    eprintln!("24x12: {}", summary(&e, &end));
+    let first = &e.reports()[0];
+    assert!(first.trip.is_none(), "{}", plays_line(&e));
+}

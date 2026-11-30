@@ -175,6 +175,7 @@ pub fn outputs(case: &Case) -> Value {
             "reachable": nums(&p.reachable),
             "unreachable_pct": nums(&p.unreachable_pct),
             "not_judged_pct": nums(&p.not_judged_pct),
+            "unreachable_total_pct": nums(&p.unreachable_total_pct),
             "drive_peak": nums(&p.drive_peak),
             "drive_rms": nums(&p.drive_rms),
             "condition": nums(&p.condition),
