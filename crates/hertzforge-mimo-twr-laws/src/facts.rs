@@ -19,9 +19,9 @@ use hertzforge_random_laws::{CatalogEntry, CheckRecord, CheckStatus, LawCatalog,
 use std::path::Path;
 
 /// The built-in laws that run on the simulator only, whatever their check
-/// record: the arm gate refuses them on hardware. `gradient`'s first step is
-/// too small for the default envelope (its first plays trip it), and
-/// `paired` ignores the coupling between pairs.
+/// record: the arm gate refuses them on hardware. `gradient`'s step is too
+/// small (it reaches full level but stays far over the gate), and `paired`
+/// ignores the coupling between pairs.
 pub const SIMULATOR_ONLY: [&str; 2] = ["gradient", "paired"];
 
 /// A built-in declaration as the host's manifest.
