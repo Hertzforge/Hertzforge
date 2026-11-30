@@ -7,6 +7,7 @@ use hertzforge_hal::{
     AcquisitionConfig, Backend, BackendStatus, Caps, ConfiguredActual, HalError, InputRead,
 };
 use hertzforge_hal_sim::SimBackend;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +22,8 @@ pub enum Fault {
     /// The flag is raised (an operator's abort or stop, from the station's
     /// thread so it lands mid-play).
     Raise,
+    /// Every input reads `frames` late.
+    Delay { frames: usize },
 }
 
 #[derive(Debug, Default)]
@@ -41,6 +44,11 @@ pub struct StationLog {
     /// start.
     pub written_after_emergency_stop: usize,
     stopped_hard: bool,
+    /// The largest drive sample written in each start, volts (index 0 the
+    /// first start).
+    pub peak_written: Vec<f32>,
+    /// The inputs held back by a delay.
+    delayed: VecDeque<f32>,
     /// What happened, in order: `start`, `stop`, `emergency_stop`, `close`.
     pub events: Vec<&'static str>,
 }
@@ -103,6 +111,7 @@ impl Backend for Station {
         l.frames_read = 0;
         l.reads = 0;
         l.stopped_hard = false;
+        l.peak_written.push(0.0);
         l.events.push("start");
         self.sim.lock().unwrap().start()
     }
@@ -132,6 +141,15 @@ impl Backend for Station {
                                 out[k * width + slot] = 0.0;
                             }
                         }
+                        Fault::Delay { frames } => {
+                            if l.delayed.is_empty() {
+                                l.delayed.extend(std::iter::repeat_n(0.0, frames * width));
+                            }
+                            l.delayed.extend(out[..n * width].iter().copied());
+                            for v in out[..n * width].iter_mut() {
+                                *v = l.delayed.pop_front().unwrap_or(0.0);
+                            }
+                        }
                         Fault::Raise => {
                             if l.raised_at.is_none() {
                                 l.raised_at = Some(l.frames_read);
@@ -151,6 +169,10 @@ impl Backend for Station {
         let mut l = self.log.lock().unwrap();
         if l.stopped_hard {
             l.written_after_emergency_stop += n;
+        }
+        let pk = drive.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        if let Some(p) = l.peak_written.last_mut() {
+            *p = p.max(pk);
         }
         Ok(n)
     }
