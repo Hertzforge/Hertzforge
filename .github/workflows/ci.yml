@@ -276,13 +276,13 @@ jobs:
       # crates whatever is saved, and those products are most of target/'s
       # size (tools/prune_target.py).
       - name: Leave the workspace's own crates out of the saved build
-        if: steps.paths.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        if: steps.paths.outputs.rust == 'true' && github.event_name == 'push'
         run: |
           du -sh target
           python3 tools/prune_target.py target
           du -sh target
       - name: Keep the build for the next run
-        if: steps.paths.outputs.rust == 'true' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        if: steps.paths.outputs.rust == 'true' && github.event_name == 'push'
         uses: actions/cache/save@v6
         with:
           path: |
