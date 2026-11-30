@@ -51,18 +51,21 @@ pub const DEFAULT_IDENTIFICATION_LEVEL_DB: f64 = -20.0;
 /// The highest drive ceiling, volts peak.
 pub const MAX_DRIVE_VPK: f64 = 10.0;
 
-/// **The identification level's rule when the setup does not name one.** The
-/// owner's decision, not settled: [`LevelRule::UnderReference`] is the
-/// design's rule (D4); [`LevelRule::FirstRungDrive`] is the one a tuning
-/// study found much closer on structures that change with level. This is
-/// the one place the default is set.
-pub const DEFAULT_LEVEL_RULE: LevelRule = LevelRule::UnderReference;
+/// **The identification level's rule when the setup does not name one.**
+/// The owner's decision (2026-11-29): identification once, at the first
+/// rung's drive level ([`LevelRule::FirstRungDrive`]); the model is not
+/// retaken at each rung. The design's rule, a control 20 dB under its
+/// reference ([`LevelRule::UnderReference`]), stays selectable. This is the
+/// one place the default is set.
+pub const DEFAULT_LEVEL_RULE: LevelRule = LevelRule::FirstRungDrive;
 
-/// **How a rung is left when the setup does not say.** The owner's decision,
-/// not settled: [`RungRule::OnPass`] is the design's rule (D9);
-/// [`RungRule::WhenSettled`] treats the lower rungs as an approach. This is
-/// the one place the default is set.
-pub const DEFAULT_RUNG_RULE: RungRule = RungRule::OnPass;
+/// **How a rung is left when the setup does not say.** The owner's decision
+/// (2026-11-29): a lower rung is left when the error has stopped falling and
+/// no guard has tripped, and only full level is judged against the
+/// tolerance ([`RungRule::WhenSettled`]). Leaving a rung only on a pass
+/// ([`RungRule::OnPass`], the design's rule) stays selectable. This is the
+/// one place the default is set.
+pub const DEFAULT_RUNG_RULE: RungRule = RungRule::WhenSettled;
 
 /// [`RungRule::WhenSettled`]: a lower rung is left once the worst control's
 /// rms error improved by less than this fraction of itself from the play

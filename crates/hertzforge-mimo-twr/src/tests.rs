@@ -923,3 +923,22 @@ fn mimo_twr_a_split_other_than_half_overlapped_is_refused() {
     });
     assert!(s.validate().is_ok());
 }
+
+#[test]
+fn mimo_twr_the_owners_defaults_are_the_first_rung_level_and_leaving_a_settled_rung() {
+    assert_eq!(crate::limits::DEFAULT_LEVEL_RULE, LevelRule::FirstRungDrive);
+    assert_eq!(crate::limits::DEFAULT_RUNG_RULE, RungRule::WhenSettled);
+    // A setup that names neither rule takes them; both others stay named.
+    let mut v = serde_json::to_value(config()).unwrap();
+    v["identification"].as_object_mut().unwrap().remove("level_rule");
+    v["ladder"].as_object_mut().unwrap().remove("rung_rule");
+    let c: MimoTwrConfig = serde_json::from_value(v).unwrap();
+    assert_eq!(c.identification.level_rule, LevelRule::FirstRungDrive);
+    assert_eq!(c.ladder.rung_rule, RungRule::WhenSettled);
+    let mut v = serde_json::to_value(config()).unwrap();
+    v["identification"]["level_rule"] = "under_reference".into();
+    v["ladder"]["rung_rule"] = "on_pass".into();
+    let c: MimoTwrConfig = serde_json::from_value(v).unwrap();
+    assert_eq!(c.identification.level_rule, LevelRule::UnderReference);
+    assert_eq!(c.ladder.rung_rule, RungRule::OnPass);
+}
