@@ -2337,12 +2337,16 @@ class Project(dict):
 
         With `known`, where three motions stand clear and six do not, as
         in tests on a table that only translates, the sensors are turned
-        and not placed (`Recovered.turned_only`): `known` gives the
-        positions of the nodes it holds and the frame, fitted to the
-        coordinate systems it measures those nodes in, and each channel
-        is given how far it reads from its direction there
+        by the three translations (`Recovered.turned_only`): `known`
+        gives the positions of the nodes it holds and the frame, fitted
+        to the coordinate systems it measures those nodes in, and each
+        channel is given how far it reads from its direction there
         (`Recovered.off`). `span` and `mirror` are then refused, since
-        `known` gives the layout.
+        `known` gives the layout. The sensors `known` does not hold are
+        placed on the six strongest motions with its nodes held
+        (`core.motion_geometry.place_others`), and `Recovered.relied`
+        says whether their positions rest on rotation in the data or are
+        a guess; that takes three of its nodes that are not in a line.
 
         Parameters
         ----------
@@ -2350,9 +2354,9 @@ class Project(dict):
             One or more time histories holding the same channels.
         band : tuple of (float, float), optional
             The band the rigid motion is read in, Hz. When omitted, the
-            lowest run of bands of four spectral lines in which six motions stand
-            clear of the seventh, or failing that three, or failing that
-            the lowest the data moves in.
+            lowest run of bands in which six motions stand clear of the
+            seventh, or failing that three, or failing that the lowest
+            the data moves in.
         records : mapping, optional
             The records to read of a history, {name: indices from zero};
             every record of a history it does not name.
@@ -2388,6 +2392,8 @@ class Project(dict):
             `span` and `mirror` cannot be used as given; the message says
             which.
         """
+        import dataclasses
+
         from .core import motion_geometry
 
         _names, histories, picked, frames = self._motion_inputs(sources, records)
@@ -2419,10 +2425,22 @@ class Project(dict):
             # a node in a cylindrical or spherical system has no direction here: placed, not compared
             axes = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
                     for node in points}
-            return slid(motion_geometry.turn(
+            set_there = motion_geometry.turn(
                 recovered, positions=points, length_unit=held.length_unit,
                 frames={node: np.array(rows) for node, rows in axes.items()
-                        if all(row is not None for row in rows)}))
+                        if all(row is not None for row in rows)})
+            if all(one.placed for one in set_there.sensors):
+                return slid(set_there)
+            # the sensors the geometry does not hold: placed on what rotation the data has
+            # under its three translations, the geometry's nodes held
+            try:
+                six = motion_geometry.rigid_motion(histories, band, records=picked,
+                                                   averagings=frames, turned=False)
+            except ValueError as error:
+                why = ('the six strongest motions could not be read to place the sensors '
+                       f'{self.name_of(known)} does not hold: {error}')
+                return slid(dataclasses.replace(set_there, notes=(*set_there.notes, why)))
+            return slid(motion_geometry.place_others(set_there, six))
         if held is None:
             return slid(motion_geometry.place(recovered, span=span, mirror=mirror,
                                               length_unit='m' if span is not None else None))
@@ -2449,9 +2467,12 @@ class Project(dict):
 
         Sensors that were turned and not placed (three translations in
         the data and no rotation) are made into a geometry only with
-        `known`, which gives the positions: it holds the sensors whose
-        nodes `known` holds, each with the coordinate system the data
-        gives it.
+        `known`, which gives the positions of the nodes it holds. Every
+        sensor has the coordinate system the data gives it. A sensor
+        `known` does not hold is in the geometry where the data placed
+        it with those nodes held, which `motion_sensors` says is a guess
+        where the data hardly turns the structure; with fewer than three
+        known nodes that are not in a line it is left out.
 
         Parameters
         ----------
