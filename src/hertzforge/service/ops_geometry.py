@@ -543,10 +543,12 @@ def _optional_id(value: int) -> int | None:
 
 
 def _system(geometry: Any, cs: int) -> int:
-    """`cs` when the geometry has it, its first system for 0."""
-    if not cs:
+    """`cs` when the geometry has it; for 0, its first system, unless it has a
+    system numbered 0."""
+    held = {int(c) for c in geometry.cs_id}
+    if not cs and 0 not in held:
         return int(geometry.cs_id[0]) if len(geometry.cs_id) else 1
-    if cs not in {int(c) for c in geometry.cs_id}:
+    if cs not in held:
         raise refused(f'no coordinate system {cs}; the geometry has '
                       + ', '.join(str(int(c)) for c in geometry.cs_id))
     return cs
@@ -557,10 +559,10 @@ Y = Param('y', 'Y', 'number', default=0.0, unit='m', step=0.001, length=True)
 Z = Param('z', 'Z', 'number', default=0.0, unit='m', step=0.001, length=True)
 NODE_ID = Param('id', 'Id (0: one more than the highest)', 'integer', default=0, min=0,
                 step=1)
-PLACEMENT_CS = Param('placement_cs', 'Placement CS (0: the first)', 'integer', default=0,
-                     min=0, step=1)
-DISPLACEMENT_CS = Param('displacement_cs', 'Displacement CS (0: the first)', 'integer',
-                        default=0, min=0, step=1)
+PLACEMENT_CS = Param('placement_cs', 'Placement CS (0: the first, if none is 0)', 'integer',
+                     default=0, min=0, step=1)
+DISPLACEMENT_CS = Param('displacement_cs', 'Displacement CS (0: the first, if none is 0)',
+                        'integer', default=0, min=0, step=1)
 
 
 def add_node(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -796,7 +798,9 @@ def _set_field(geometry: Any, kind: str, row: int, field: str, text: str) -> Non
         return
     if kind == 'nodes':
         if field == 'id':
-            geometry.renumber_node(row, _whole(text, 1))
+            # node 0 is a node like any other; a format that cannot hold it refuses it when
+            # it is written
+            geometry.renumber_node(row, _whole(text, 0))
         elif field in ('x', 'y', 'z'):
             # in the node's placement system (Brandon, 2026-11-11)
             local = geometry.node_local_xyz([row])[0]
@@ -812,7 +816,9 @@ def _set_field(geometry: Any, kind: str, row: int, field: str, text: str) -> Non
             geometry.node_disp_cs[row] = cs
     elif kind == 'coordinate_systems':
         if field == 'id':
-            geometry.renumber_coordinate_system(row, _whole(text, 1))
+            # system 0 is one like any other here; a Nastran deck, which reads 0 as its basic
+            # system, refuses it when it is written
+            geometry.renumber_coordinate_system(row, _whole(text, 0))
         elif field == 'name':
             geometry.cs_name[row] = text
         elif field == 'type':
@@ -1019,7 +1025,8 @@ def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
 
 # ---- turning and sliding a coordinate system ----------------------------------------
 
-CS = Param('cs', 'Coordinate system (0: the first)', 'integer', default=0, min=0, step=1)
+CS = Param('cs', 'Coordinate system (0: the first, if none is 0)', 'integer', default=0, min=0,
+           step=1)
 AXIS = Param('axis', 'About its own axis', 'enum', default='z', options=(
     Option('x', 'X'), Option('y', 'Y'), Option('z', 'Z')))
 SLIDE_AXIS = Param('axis', 'Along its own axis', 'enum', default='x', options=(

@@ -703,16 +703,33 @@ def save(geometry: Geometry, path: str | os.PathLike,
     Values are written as the geometry stores them: SI when its units are
     defined. `unit_system` is accepted and not used.
 
-    Raises ValueError for an element type with no bulk card.
+    Raises ValueError for an element type with no bulk card, for a node
+    numbered below 1, which a GRID card cannot hold, and for a coordinate
+    system numbered 0 that is not the basic system, which a CP or CD of 0
+    names.
     """
     # Masses, springs and supports were added on 2026-10-08.
     from ..core.geometry import ELEMENT_TYPES as VOCABULARY
 
+    below = [int(node) for node in geometry.node_id if int(node) < 1]
+    if below:
+        raise ValueError(f'a Nastran GRID is numbered from 1, so node {below[0]} cannot be '
+                         'written: renumber it before writing the deck')
+
     lines = ['$ written by hertzforge\n', 'BEGIN BULK\n']
     for i, cid in enumerate(geometry.cs_id):
-        if int(cid) == 0:
-            continue
         matrix = np.asarray(geometry.cs_matrix[i], dtype=float)
+        if int(cid) == 0:
+            # a CP or CD of 0 is the basic system, so a system numbered 0 is written as no
+            # card, and one that is not the basic system cannot be written at all: the deck
+            # would place and turn every node of it as the basic system
+            if (int(geometry.cs_type[i]) != 0
+                    or not np.allclose(matrix[:3], np.eye(3), rtol=0.0, atol=1e-12)
+                    or not np.allclose(matrix[3], 0.0, rtol=0.0, atol=1e-12)):
+                raise ValueError('a Nastran deck reads coordinate system 0 as its basic system, '
+                                 "and this geometry's system 0 is not that: renumber it before "
+                                 'writing the deck')
+            continue
         name = {0: 'CORD2R', 1: 'CORD2C', 2: 'CORD2S'}[
             int(geometry.cs_type[i])]
         a = matrix[3]

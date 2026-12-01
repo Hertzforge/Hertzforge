@@ -261,6 +261,36 @@ def test_a_field_is_set_and_an_inconsistent_edit_is_put_back(project, validate):
         run(project, 'project.set_entity', kind='nodes', entity=7, field='x', value='1')
 
 
+def test_a_node_is_renumbered_to_0_and_not_below(project):
+    """Node 0 is a node like any other, and coordinate system 0 a system like any other:
+    ids below 0 are refused."""
+    _view, table = run(project, 'project.set_entity', kind='nodes', entity=102, field='id',
+                       value='0')
+    assert '0' in [row['Node'] for row in cells(table)]
+    assert 0 in project['Geometry'].node_id and 0 in project['Geometry'].elem_conn[0]
+    with pytest.raises(ProtocolError, match='node 0, id: must be at least 0'):
+        run(project, 'project.set_entity', kind='nodes', entity=0, field='id', value='-1')
+    geometry = project['Geometry']
+    first = int(geometry.cs_id[0])
+    run(project, 'project.set_entity', kind='coordinate_systems', entity=first, field='id',
+        value='0')
+    assert 0 in geometry.cs_id and first not in geometry.cs_id
+    assert 0 in geometry.node_def_cs, 'the nodes it held follow it'
+    with pytest.raises(ProtocolError, match='coordinate system 0, id: must be at least 0'):
+        run(project, 'project.set_entity', kind='coordinate_systems', entity=0, field='id',
+            value='-1')
+    # with system 0 second in the list, Add Node's 0 is that system and not the first
+    run(project, 'project.add_coordinate_system', id=7)
+    run(project, 'project.set_entity', kind='coordinate_systems', entity=0, field='id',
+        value='8')
+    run(project, 'project.set_entity', kind='coordinate_systems', entity=7, field='id',
+        value='0')
+    assert [int(c) for c in geometry.cs_id][:2] == [8, 0]
+    run(project, 'project.add_node', id=900, x=0.1, y=0.0, z=0.0)
+    row = list(geometry.node_id).index(900)
+    assert int(geometry.node_def_cs[row]) == 0 and int(geometry.node_disp_cs[row]) == 0
+
+
 def test_deleting_keeps_measured_nodes_and_the_last_system(project, validate):
     view, table = run(project, 'project.delete_entities', kind='nodes', ids='102')
     wire_views([view, table], validate)
