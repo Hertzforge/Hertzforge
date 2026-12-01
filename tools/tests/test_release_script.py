@@ -171,7 +171,20 @@ def test_follow_gives_up_after_two_reruns(tmp_path):
     assert code == 1
     assert len(reruns(calls)) == 2
     assert 'the desktop run 7 ends failure after two reruns' in said
-    assert 'released:' not in said
+    assert 'released:' not in said and 'with its release published' not in said
+    # it stops at the build: no wait for a PyPI upload that is not coming
+    assert not [c for c in calls if 'release.yml' in c]
+
+
+def test_follow_goes_on_when_the_build_fails_with_its_release_published(tmp_path):
+    # the app's own checks fail the run, and the release, which waits only for
+    # the installers, is out all the same
+    code, said, calls = run(tmp_path, '--follow', pypi='404',
+                            conclusions=['failure', 'failure', 'failure'])
+    assert code == 0, said
+    assert len(reruns(calls)) == 2
+    assert 'the desktop run 7 ends failure after two reruns, with its release published' in said
+    assert 'Hertzforge 0.1.34 released' in said
 
 
 def test_follow_fails_when_the_pypi_upload_fails(tmp_path):

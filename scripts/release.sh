@@ -24,6 +24,9 @@
 # (a Mac runner's `hdiutil: Resource busy` fails a job now and then and passes on
 # a rerun), waits for the release workflow's PyPI publish, then checks as --check
 # does: the release is published with its 11 assets and PyPI serves the version.
+# A desktop run that still fails after its reruns stops it, unless the release
+# is published all the same: the release waits for the installers, and a failed
+# check of the app's own code or dependencies does not hold it back.
 # Both need only `gh` and `curl`, from any folder on any computer.
 set -euo pipefail
 
@@ -86,7 +89,13 @@ follow() {
         for attempt in 0 1 2; do
             conclusion=$(finished "$desktop")
             [ "$conclusion" = success ] && break
-            [ "$attempt" -eq 2 ] && die "the desktop run $desktop ends $conclusion after two reruns"
+            if [ "$attempt" -eq 2 ]; then
+                # The release waits for the installers, not for the app's own lint and
+                # dependency checks: with those failing, it is still published.
+                published >/dev/null || die "the desktop run $desktop ends $conclusion after two reruns"
+                echo "the desktop run $desktop ends $conclusion after two reruns, with its release published"
+                break
+            fi
             echo "desktop run $conclusion; rerunning its failed jobs"
             gh run rerun "$desktop" --repo "$REPO" --failed
             sleep 30

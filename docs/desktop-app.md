@@ -296,7 +296,9 @@ the version, date and sizes from the GitHub API when the visitor's browser can r
 
 The tag workflow's `follow` job sees all of this through (`scripts/release.sh --follow <version>`).
 It watches the desktop run and reruns its failed jobs, twice at most, waits for the PyPI upload, and
-checks that the release is published with its 11 assets and that PyPI serves the version. Its run
+checks that the release is published with its 11 assets and that PyPI serves the version. A desktop
+run that still fails stops it there, unless the release is published all the same: the release
+waits for the installers, and a failed check of the app's own code does not hold it back. Its run
 on `main` passes only when the release is out. `scripts/release.sh --check <version>` makes that
 last check from any computer that has `gh` and `curl`. When the run fails after the tag is made,
 "Re-run failed jobs" on it follows the build again, starting the desktop workflow if no run of it
