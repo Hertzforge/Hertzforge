@@ -2213,7 +2213,7 @@ def hold(recovered: Recovered, frames: Mapping[int, np.ndarray],
             size = float(np.sqrt(np.mean(np.sum((at - middle) ** 2, axis=1))))
             poses = np.array([np.concatenate([
                 Rotation.from_matrix(one.frame.T).as_rotvec(),
-                ((points[one.node] if one.node in points else one.position) - middle) / size])
+                (points.get(one.node, one.position) - middle) / size])
                 for one in out.sensors])
             poses, _left = _held_fit(weighted, groups, poses, others, others, WEAK_EVALUATIONS)
             q, _r = np.linalg.qr(_lines(poses.ravel(), groups, len(used)))

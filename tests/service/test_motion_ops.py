@@ -171,9 +171,9 @@ def test_the_known_nodes_are_held_where_the_data_places_every_sensor(project, la
     project.add('Turned Nodes', layout.geometry(FOUR))
     _scene, _motions, table, reading = run(project, known='Turned Nodes')
     assert _rows(reading)['Frame'] == (
-        'from Turned Nodes: the sensors at its nodes in coordinate systems of their own are '
-        'given those systems, and 12 of 12 of their channels read within 15 degrees of their '
-        'directions there', 'pass')
+        ('from Turned Nodes: the sensors at its nodes in coordinate systems of their own are '
+         'given those systems, and 12 of 12 of their channels read within 15 degrees of their '
+         'directions there'), 'pass')
     off = table['columns'].index('Off [deg]')
     assert {row[off] for row in table['rows'] if int(row[0]) not in FOUR} == {''}
     assert all(float(row[off]) < 0.25 for row in table['rows'] if int(row[0]) in FOUR)
