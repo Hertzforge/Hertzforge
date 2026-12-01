@@ -1,8 +1,9 @@
 """Infer Geometry: the sensors of time histories placed and turned
 by the rigid motion they measured, or turned alone where the data holds
 only the three translations, shown before the geometry is made. A
-geometry that holds some of the nodes gives those their places, and the
-others are placed with them held."""
+geometry that holds some of the nodes gives those their places and the
+coordinate systems it measures them in, and the others are placed with
+them held."""
 
 from __future__ import annotations
 
@@ -117,7 +118,9 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
     """The sensors where they were placed: a point each, colored by how
     much of its motion the fit leaves unexplained, an arrow along each
     channel the way the data has it reading, and through a one-axis
-    sensor the line it may sit anywhere along.
+    sensor the line it may sit anywhere along. A sensor a known geometry
+    holds is drawn on the axes the geometry measures its node in, an
+    arrow reversed where its channel reads against its axis there.
 
     Sensors that were turned and not placed are drawn at the positions a
     known geometry gave them, those it does not hold left out. With no
@@ -287,9 +290,8 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
 
 def _at_nodes(recovered: Any) -> set[int]:
     """The sensors a known geometry holds, kept at their nodes while the
-    others were placed (`place_others`); none where that was not done."""
-    turned = recovered.as_turned
-    return set() if turned is None else {one.node for one in turned.sensors if one.placed}
+    others were placed (`hold`); none where no geometry held any."""
+    return set(recovered.held)
 
 
 def _table(title: str, recovered: Any, known: str | None = None) -> dict:
@@ -299,7 +301,7 @@ def _table(title: str, recovered: Any, known: str | None = None) -> dict:
     is off its direction there."""
     unit = ' [m]' if recovered.length_unit else ''
     at_nodes = _at_nodes(recovered)
-    compared = recovered.as_turned is not None and recovered.agree is not None
+    compared = bool(at_nodes) and recovered.agree is not None
     guess = 'a guess' if not recovered.relied else 'placed from the data'
     rows = []
     for one in recovered.sensors:
@@ -364,6 +366,13 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
             rows.append(v.row('Frame', f'fitted to {known}: {agreeing} of {compared} channels '
                               f'read within {AGREES:g} degrees of their directions there', None,
                               'pass' if agreeing == compared else 'warn'))
+    elif at_nodes and recovered.agree is not None:
+        agreeing, compared = recovered.agree
+        rows.append(v.row('Frame', f'from {known}: the sensors at its nodes in coordinate systems of '
+                          f'their own are given those systems, and {agreeing} of {compared} of '
+                          f'their channels read within {AGREES:g} degrees of their directions '
+                          'there', None,
+                          'pass' if agreeing == compared else 'warn'))
     whose = f'The sensors {known} does not hold' if at_nodes else 'The sensors'
     if recovered.unclear:
         # placed all the same: what the placing rests on is said where it is read
@@ -417,7 +426,10 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     the views are those of sensors that were placed: each row of the
     table says whether the sensor is at its node, placed from the data
     or a guess, and the reading says which band the directions were read
-    in and what the positions rest on.
+    in and what the positions rest on. Where the data turns the structure
+    enough to place every sensor, a known geometry's nodes are held the
+    same way: the sensors it holds are at its nodes, measured in its
+    coordinate systems, and the others are placed against them.
     Apply adds the geometry (`Project.geometry_from_motion`); without it
     nothing changes."""
     name = params['source']
@@ -472,7 +484,7 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
                               else 'Apply adds the geometry, of the sensors the known geometry '
                               'holds' if settings['known'] else 'Apply needs a geometry that '
                               'holds the nodes: the data does not place the sensors', None, 'info'))
-    if recovered.as_turned is not None:
+    if recovered.held and not recovered.turned_only:
         scene = (f'Sensors of {title}: at their nodes in {settings["known"]}, and the others '
                  + ('from their motion' if recovered.relied else 'at a guess'))
     elif not turned:
