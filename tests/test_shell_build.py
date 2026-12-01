@@ -224,3 +224,134 @@ def test_the_command_in_a_checkout_with_a_fresh_build_says_nothing_of_it(
     _build(checkout / "ui" / "build", named=AFTER)
     assert _run(monkeypatch) == 0
     assert "built before" not in capsys.readouterr().out
+
+
+# ---- a build missing or older than the sources made again at start ---------------------------
+
+LOCK = {"packages": {"": {"name": "ui"},
+                     "node_modules/vite": {"version": "6.0.0"},
+                     "node_modules/@esbuild/linux-x64": {"version": "0.24.0", "optional": True}}}
+NPM = "/usr/local/bin/npm"
+
+
+def _packages(root, installed=None):
+    """The shell's lockfile in `ui`, and the packages npm says it installed:
+    those the lockfile names, but for the optional one this platform skips,
+    or `installed`."""
+    ui = root / "ui"
+    (ui / "package-lock.json").write_text(json.dumps(LOCK))
+    (ui / "node_modules").mkdir(exist_ok=True)
+    have = installed if installed is not None else {
+        "packages": {"node_modules/vite": {"version": "6.0.0"}}}
+    (ui / "node_modules" / ".package-lock.json").write_text(json.dumps(have))
+
+
+def _npm(monkeypatch, root, *, on_path=True, fails=None):
+    """npm stood in for: on the path or not, and a build that writes a shell
+    newer than the sources, or fails saying `fails`. Returns the commands run."""
+    import subprocess
+
+    calls = []
+
+    def run(command, *, cwd, capture_output, text, check):
+        calls.append((list(command), cwd))
+        if fails:
+            return subprocess.CompletedProcess(command, 1, "", f"vite error\n{fails}\n")
+        import shutil
+        shutil.rmtree(root / "ui" / "build", ignore_errors=True)
+        _build(root / "ui" / "build", named=AFTER)
+        return subprocess.CompletedProcess(command, 0, "built", "")
+
+    monkeypatch.setattr("shutil.which", lambda name: NPM if on_path and name == "npm" else None)
+    monkeypatch.setattr("subprocess.run", run)
+    return calls
+
+
+def test_an_old_build_is_built_again_at_start_and_the_new_one_served(
+        checkout, monkeypatch, capsys):
+    _build(checkout / "ui" / "build", named=BEFORE)
+    _packages(checkout)
+    calls = _npm(monkeypatch, checkout)
+    assert _run(monkeypatch) == 0
+    assert calls == [([NPM, "run", "build"], checkout / "ui")]
+    out = capsys.readouterr().out.splitlines()
+    assert out[:2] == [f"Starting Hertzforge {__version__}...",
+                       f"Building the interface from ui/src ({BUILD})..."]
+    assert not any("was built before" in line for line in out)
+    assert server.shell_stale(server.shell_folder()) is None
+
+
+def test_a_checkout_never_built_is_built_at_start_where_its_packages_are_installed(
+        checkout, monkeypatch, capsys):
+    _packages(checkout)
+    calls = _npm(monkeypatch, checkout)
+    assert _run(monkeypatch) == 0
+    assert len(calls) == 1 and "is open at" in capsys.readouterr().out
+
+
+def test_a_fresh_build_is_not_built_again(checkout, monkeypatch, capsys):
+    _build(checkout / "ui" / "build", named=AFTER)
+    _packages(checkout)
+    calls = _npm(monkeypatch, checkout)
+    assert _run(monkeypatch) == 0
+    assert calls == [] and "Building" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("installed", "why"), [
+    # npm ci never ran: no record of what it installed
+    (None, "missing"),
+    # the lockfile asks for another version than the one installed
+    ({"packages": {"node_modules/vite": {"version": "5.4.0"}}}, "older"),
+    # or for a package that is not installed at all
+    ({"packages": {}}, "absent"),
+])
+def test_packages_not_as_the_lockfile_names_them_are_named_and_not_installed(
+        checkout, monkeypatch, capsys, installed, why):
+    """Installing them downloads them, which is not done at start: the old
+    build is served, with the command that installs them and the line that
+    says the build is old."""
+    _build(checkout / "ui" / "build", named=BEFORE)
+    _packages(checkout, installed)
+    if why == "missing":
+        (checkout / "ui" / "node_modules" / ".package-lock.json").unlink()
+    calls = _npm(monkeypatch, checkout)
+    assert _run(monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert calls == [] and "Building" not in out
+    assert ("The interface's packages are not the ones ui/package-lock.json names, so it is not "
+            "built again here. Install them with `npm ci --prefix ui`") in out
+    assert "was built before" in out
+
+
+def test_without_node_the_old_build_is_served_and_says_so(checkout, monkeypatch, capsys):
+    _build(checkout / "ui" / "build", named=BEFORE)
+    _packages(checkout)
+    calls = _npm(monkeypatch, checkout, on_path=False)
+    assert _run(monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert calls == [] and "Node.js is not on the PATH" in out and "was built before" in out
+
+
+def test_a_build_that_fails_says_why_and_the_old_one_is_served(checkout, monkeypatch, capsys):
+    old = _build(checkout / "ui" / "build", named=BEFORE)
+    _packages(checkout)
+    _npm(monkeypatch, checkout, fails="Could not resolve './Plot.svelte'")
+    assert _run(monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert ("Building the interface failed: Could not resolve './Plot.svelte'. "
+            f"{BUILD} shows the whole of it.") in out
+    assert "was built before" in out and server.shell_folder() == old
+
+
+def test_a_fresh_clone_whose_build_fails_says_why(checkout, monkeypatch, capsys):
+    _packages(checkout)
+    _npm(monkeypatch, checkout, fails="out of memory")
+    assert _run(monkeypatch) == 1
+    out = capsys.readouterr().out
+    assert "Building the interface failed: out of memory." in out
+    assert "carries no interface" in out
+
+
+def test_an_installed_package_never_builds(installed, monkeypatch):
+    calls = _npm(monkeypatch, installed)
+    assert _run(monkeypatch) == 0 and calls == []
