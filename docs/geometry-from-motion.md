@@ -208,9 +208,9 @@ is not to be relied on. A geometry whose nodes are all measured in the global sy
 that are in fact turned every way, reads like this.
 
 **Apply** then makes a geometry of the sensors, those the known geometry holds each at its node's
-position, and every one with a coordinate system whose axes are the ones the data gives. A sensor
-with one axis that the geometry holds keeps the geometry's other two axes, turned the least that
-brings the measured axis into line. The span and the other mirror image have nothing to act on
+position and in the coordinate system the geometry measures that node in where that system is
+turned from the global axes, and the others with the axes the data gives. A channel that reads more than 15 degrees from its direction in the
+geometry is said, and the geometry made keeps the known coordinate system all the same. The span and the other mirror image have nothing to act on
 here, since the geometry gives the layout, and are refused. Without a geometry that holds the
 nodes, Apply makes the geometry of the sensors as the data placed them.
 
@@ -221,8 +221,9 @@ others to be found. Three translations do not place them. What does is the rotat
 under their translations, which is in the motions below the three strongest. So the six strongest
 motions are read as they are with no geometry, in the lowest bands the data moves in, and the
 sensors are fitted to them with the known ones kept at their nodes. The known nodes give the frame
-and the size, and the fit looks only for where the other sensors are. A known sensor keeps the
-axes the three translations gave it.
+and the size, and the fit looks only for where the other sensors are. A known sensor is fitted
+with the axes the three translations gave it, and is then given the coordinate system the
+geometry measures its node in.
 
 This takes three known nodes that are not in a line. With fewer, the others are turned and left
 without a place, the reading says what is needed, and Apply makes a geometry of the known nodes
@@ -282,8 +283,20 @@ sensors with two or three axes.
 | Known nodes | What they give |
 |---|---|
 | Two, or more in a line | The size |
-| Three not in a line | The size and the frame: the sensors are turned and moved onto them |
+| Three not in a line | The size and the frame, and the sensors it holds stay as it has them |
 | Four not in a plane | The mirror image as well |
+
+With three known nodes that are not in a line, the sensors are first turned and moved onto them,
+the one move that brings them nearest. Then every sensor the geometry holds is put at its node and
+given the coordinate system the geometry measures that node in, and the other sensors are fitted
+to the motion again with those fixed, so they are placed against the known nodes where the
+geometry has them. A node measured along the global axes keeps the axes the data gives it, since a
+geometry that gives positions alone measures every node that way and says nothing of how a sensor
+there is turned; so does a node measured in a cylindrical or spherical system. To hold a sensor's
+axes, measure its node in a coordinate system of its own. The held sensors are fitted with the directions the data gives their channels,
+so a channel that the geometry has turned the wrong way does not move the other sensors; it is
+said in the notes and in the Off column of the table, as for tests on a table, and the reading
+counts how many of the held channels read within 15 degrees of their directions in the geometry.
 
 A one-axis sensor whose node is in that geometry is slid along its axis to the point nearest the
 node, or put at the node where the sensors were turned by three translations. When no node is known, type the span between the two sensors the reading names to give the

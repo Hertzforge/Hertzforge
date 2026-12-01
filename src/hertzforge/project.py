@@ -2327,6 +2327,15 @@ class Project(dict):
         `known` or `span` gives the size; `known` gives the frame as well
         with three shared nodes not in a line, the image with four not in
         a plane, and a one-axis sensor's place when it holds its node.
+        With three not in a line, every sensor `known` holds is kept as it
+        has it: at its node, and measured in the coordinate system it
+        measures that node in where that is cartesian and turned from the
+        global axes, and the other sensors are placed against those
+        (`core.motion_geometry.hold`, `Recovered.held`). A node measured
+        along the global axes, as in a geometry that gives positions
+        alone, keeps the axes the data gives it. A channel that reads further than 15 degrees
+        from its direction in `known` is said, and does not move the
+        others.
 
         Where six motions do not stand clear the sensors are placed on
         the six strongest all the same, and the result says so
@@ -2362,7 +2371,8 @@ class Project(dict):
             every record of a history it does not name.
         known : str or object, optional
             A geometry that already holds some of the sensors' nodes, by
-            number. Its length unit is the result's.
+            number, which keep its positions and coordinate systems. Its
+            length unit is the result's.
         span : float, optional
             The distance between the two sensors of two axes or more that
             are farthest apart, in meters, for when no node is known.
@@ -2411,6 +2421,23 @@ class Project(dict):
         def slid(found: Any) -> Any:
             return motion_geometry.slide(found, slides) if slides else found
 
+        if held is not None:
+            nodes = {one.node for one in recovered.sensors}
+            points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
+                      if int(node) in nodes}
+            # a node in a cylindrical or spherical system has no direction here: placed, its
+            # axes the data's, and not compared
+            directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
+                          for node in points}
+            axes = {node: np.array(rows) for node, rows in directions.items()
+                    if all(row is not None for row in rows)}
+            # a node measured along the global axes, as in a geometry that gives positions
+            # alone, says where it is and not how a sensor there is turned: it keeps the axes
+            # the data gives it, and only a node in a system turned from those keeps the
+            # geometry's
+            own = {node: rows for node, rows in axes.items()
+                   if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
+
         if recovered.turned_only:
             if span is not None or mirror:
                 raise ValueError('the data holds three translations and no rotation, so the '
@@ -2419,18 +2446,10 @@ class Project(dict):
                                  + ('a span to size' if span is not None else 'Mirror to reflect'))
             if held is None:
                 return slid(recovered)
-            nodes = {one.node for one in recovered.sensors}
-            points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
-                      if int(node) in nodes}
-            # a node in a cylindrical or spherical system has no direction here: placed, not compared
-            axes = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
-                    for node in points}
-            set_there = motion_geometry.turn(
-                recovered, positions=points, length_unit=held.length_unit,
-                frames={node: np.array(rows) for node, rows in axes.items()
-                        if all(row is not None for row in rows)})
+            set_there = motion_geometry.turn(recovered, positions=points, frames=axes,
+                                             length_unit=held.length_unit)
             if all(one.placed for one in set_there.sensors):
-                return slid(set_there)
+                return slid(motion_geometry.hold(set_there, own, points))
             # the sensors the geometry does not hold: placed on what rotation the data has
             # under its three translations, the geometry's nodes held
             try:
@@ -2439,14 +2458,20 @@ class Project(dict):
             except ValueError as error:
                 why = ('the six strongest motions could not be read to place the sensors '
                        f'{self.name_of(known)} does not hold: {error}')
-                return slid(dataclasses.replace(set_there, notes=(*set_there.notes, why)))
-            return slid(motion_geometry.place_others(set_there, six))
+                set_there = dataclasses.replace(set_there, notes=(*set_there.notes, why))
+                return slid(motion_geometry.hold(set_there, own, points))
+            return slid(motion_geometry.hold(motion_geometry.place_others(set_there, six),
+                                             own, points))
         if held is None:
             return slid(motion_geometry.place(recovered, span=span, mirror=mirror,
                                               length_unit='m' if span is not None else None))
-        points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
-        return slid(motion_geometry.place(recovered, span=span, known=points, mirror=mirror,
-                                          length_unit=held.length_unit))
+        everywhere = {int(node): xyz
+                      for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
+        placed = motion_geometry.place(recovered, span=span, known=everywhere, mirror=mirror,
+                                       length_unit=held.length_unit)
+        # with three known nodes not in a line the sensors are in the geometry's frame, and
+        # the ones it holds are kept where it has them, turned as it measures them
+        return slid(motion_geometry.hold(placed, own, points) if placed.framed else placed)
 
     def geometry_from_motion(self, *sources: Any, band: tuple[float, float] | None = None,
                              records: Mapping[str, Sequence[int]] | None = None,
@@ -2467,9 +2492,12 @@ class Project(dict):
 
         Sensors that were turned and not placed (three translations in
         the data and no rotation) are made into a geometry only with
-        `known`, which gives the positions of the nodes it holds. Every
-        sensor has the coordinate system the data gives it. A sensor
-        `known` does not hold is in the geometry where the data placed
+        `known`, which gives the positions of the nodes it holds. A
+        sensor `known` holds is at its node there, in the coordinate
+        system it measures that node in where that is cartesian and
+        turned from the global axes, as with
+        sensors the data placed; every other sensor has the coordinate
+        system the data gives it. A sensor `known` does not hold is in the geometry where the data placed
         it with those nodes held, which `motion_sensors` says is a guess
         where the data hardly turns the structure; with fewer than three
         known nodes that are not in a line it is left out.

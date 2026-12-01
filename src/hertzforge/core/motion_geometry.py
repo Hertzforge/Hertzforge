@@ -307,6 +307,10 @@ class Recovered:
     #: the sensors as three translations turned them and a known geometry set them, when
     #: the ones it does not hold were placed after (`place_others`)
     as_turned: Recovered | None = None
+    #: the nodes of the sensors a known geometry holds, kept as it has them: at its node, and
+    #: measured in the coordinate system it measures that node in where that is cartesian
+    #: (`hold`)
+    held: tuple[int, ...] = ()
 
     def sensor(self, node: int) -> Sensor:
         """The sensor at `node`."""
@@ -1819,6 +1823,43 @@ def _carried(frame: np.ndarray, axis: int, along: np.ndarray) -> np.ndarray:
     return frame @ turn.T
 
 
+def _disagreements(listed: Sequence[tuple[Channel, np.ndarray]], angles: np.ndarray,
+                   rotation: np.ndarray, frames: Mapping[int, np.ndarray]
+                   ) -> tuple[dict[str, float], list[str], dict[int, list[str]]]:
+    """How far each channel in `listed` (each with the direction the data
+    has it read along) reads from its direction in a geometry that
+    measures its node in `frames`, `angles` apart once `rotation` turns
+    the data into that geometry's frame: the angle by DOF, a note for
+    each channel further than `AGREES`, and those in a few words by node."""
+    off = {channel.dof: float(angle) for (channel, _a), angle in zip(listed, angles, strict=True)}
+    said: list[str] = []
+    short: dict[int, list[str]] = {}
+    # a sensor's channels in the order of its axes, whatever order the records are in
+    for (channel, along), angle in sorted(zip(listed, angles, strict=True),
+                                          key=lambda one: (one[0][0].node, one[0][0].axis)):
+        if angle <= AGREES:
+            continue
+        reads = rotation @ along
+        frame = np.asarray(frames[channel.node], dtype=float)
+        letter = 'XYZ'[channel.axis]
+        if angle >= 180.0 - AGREES:
+            said.append(f'{channel.dof} reads opposite to its direction in the geometry: its '
+                        'polarity is reversed')
+            short.setdefault(channel.node, []).append(f'{letter} reversed')
+            continue
+        cosines = frame @ reads
+        other = int(np.argmax(np.abs(cosines)))
+        if np.degrees(np.arccos(min(1.0, abs(float(cosines[other]))))) <= AGREES:
+            name = f'{"XYZ"[other]}{"+" if cosines[other] > 0 else "-"}'
+            said.append(f'{channel.dof} reads along {channel.node}{name} of the geometry')
+            short.setdefault(channel.node, []).append(f'{letter} reads along {name}')
+        else:
+            said.append(f'{channel.dof} reads {angle:.0f} degrees from its direction in the '
+                        'geometry')
+            short.setdefault(channel.node, []).append(f'{letter} {angle:.0f} degrees off')
+    return off, said, short
+
+
 def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
          positions: Mapping[int, Sequence[float]] | None = None,
          length_unit: str | None = None) -> Recovered:
@@ -1882,32 +1923,7 @@ def turn(recovered: Recovered, *, frames: Mapping[int, np.ndarray],
     flat = np.linalg.svd(truth[angles <= AGREES], compute_uv=False)
     image_open = recovered.image_open and (len(flat) < 3 or flat[2] < 1e-6 * flat[0])
     points = {int(node): np.asarray(xyz, dtype=float) for node, xyz in (positions or {}).items()}
-    off = {channel.dof: float(angle) for (channel, _a), angle in zip(listed, angles, strict=True)}
-    said: list[str] = []
-    short: dict[int, list[str]] = {}
-    # a sensor's channels in the order of its axes, whatever order the records are in
-    for (channel, along), angle in sorted(zip(listed, angles, strict=True),
-                                          key=lambda one: (one[0][0].node, one[0][0].axis)):
-        if angle <= AGREES:
-            continue
-        reads = rotation @ along
-        frame = np.asarray(frames[channel.node], dtype=float)
-        letter = 'XYZ'[channel.axis]
-        if angle >= 180.0 - AGREES:
-            said.append(f'{channel.dof} reads opposite to its direction in the geometry: its '
-                        'polarity is reversed')
-            short.setdefault(channel.node, []).append(f'{letter} reversed')
-            continue
-        cosines = frame @ reads
-        other = int(np.argmax(np.abs(cosines)))
-        if np.degrees(np.arccos(min(1.0, abs(float(cosines[other]))))) <= AGREES:
-            name = f'{"XYZ"[other]}{"+" if cosines[other] > 0 else "-"}'
-            said.append(f'{channel.dof} reads along {channel.node}{name} of the geometry')
-            short.setdefault(channel.node, []).append(f'{letter} reads along {name}')
-        else:
-            said.append(f'{channel.dof} reads {angle:.0f} degrees from its direction in the '
-                        'geometry')
-            short.setdefault(channel.node, []).append(f'{letter} {angle:.0f} degrees off')
+    off, said, short = _disagreements(listed, angles, rotation, frames)
     sensors = []
     for one in recovered.sensors:
         frame = one.frame @ rotation.T
@@ -1966,6 +1982,27 @@ def _held_fit(basis: np.ndarray, groups: Mapping[Any, list], poses: np.ndarray,
         fit = least_squares(left_over, np.clip(start, -bound, bound), bounds=(-bound, bound),
                             x_scale='jac', max_nfev=evaluations * len(start))
     return poses_of(fit.x), float(np.sqrt(2.0 * fit.cost))
+
+
+def _weighted(recovered: Recovered, motion: Motion
+              ) -> tuple[list[int], dict[int, list], np.ndarray]:
+    """The rows of `motion` the sensors are fitted to, each sensor's channels among them as
+    (row, axis, sign), and the six motions on those rows, each times its amplitude. A
+    left-handed set has its Z reversed, and a channel left out of its node's sensor is in no
+    sensor here."""
+    nodes = [one.node for one in recovered.sensors]
+    place_of = {node: k for k, node in enumerate(nodes)}
+    used = [row for row, channel in enumerate(motion.channels)
+            if channel.node in place_of and channel.dof not in recovered.left_out]
+    groups: dict[int, list] = {node: [] for node in nodes}
+    for row, at in enumerate(used):
+        channel = motion.channels[at]
+        one = recovered.sensors[place_of[channel.node]]
+        groups[channel.node].append((row, channel.axis, -channel.sign
+                                     if channel.axis in one.reversed else channel.sign))
+    six = motion.basis if motion.six is None else motion.six
+    weights = np.ones(MOTIONS) if motion.weights is None else motion.weights / motion.weights[0]
+    return used, groups, (six * weights)[used]
 
 
 def place_others(recovered: Recovered, motion: Motion) -> Recovered:
@@ -2039,20 +2076,7 @@ def place_others(recovered: Recovered, motion: Motion) -> Recovered:
                      'others are placed in')
         return replace(recovered, notes=tuple(notes))
     size = float(np.sqrt(np.mean(np.sum((points - middle) ** 2, axis=1))))
-    # the channels of the sensors as they were turned: a left-handed set has its Z reversed,
-    # and a channel left out of its node's sensor is in no sensor here
-    place_of = {node: k for k, node in enumerate(nodes)}
-    used = [row for row, channel in enumerate(motion.channels)
-            if channel.node in place_of and channel.dof not in recovered.left_out]
-    groups: dict[int, list] = {node: [] for node in nodes}
-    for row, at in enumerate(used):
-        channel = motion.channels[at]
-        one = recovered.sensors[place_of[channel.node]]
-        groups[channel.node].append((row, channel.axis, -channel.sign
-                                     if channel.axis in one.reversed else channel.sign))
-    six = motion.basis if motion.six is None else motion.six
-    weights = np.ones(MOTIONS) if motion.weights is None else motion.weights / motion.weights[0]
-    weighted = (six * weights)[used]
+    used, groups, weighted = _weighted(recovered, motion)
     as_turned = np.array([np.concatenate([Rotation.from_matrix(one.frame.T).as_rotvec(),
                                           (one.position - middle) / size if one.placed
                                           else np.zeros(3)]) for one in recovered.sensors])
@@ -2125,6 +2149,106 @@ def place_others(recovered: Recovered, motion: Motion) -> Recovered:
                    starts=1, notes=tuple(notes), turned_only=False, framed=True,
                    unclear=unclear if motion.without_six else '', weak_rigid=weak_rigid,
                    relied=relied, as_turned=recovered)
+
+
+def hold(recovered: Recovered, frames: Mapping[int, np.ndarray],
+         positions: Mapping[int, Sequence[float]]) -> Recovered:
+    """The sensors a known geometry holds kept as it has them: each at its
+    node, and measured in the coordinate system it measures that node in.
+
+    `positions` is {node: xyz} for the nodes the geometry holds and
+    `frames` {node: (3, 3)} the X, Y and Z it measures each in, as rows,
+    for the nodes in a cartesian system; a node in another keeps the axes
+    the data gives it. A sensor at a node in `frames` is given those axes
+    exactly, whatever the data says of it, and a channel that reads
+    further than `AGREES` from its direction there is said, as `turn`
+    says it.
+
+    Sensors `place` moved onto three known nodes that are not in a line
+    are at those nodes only as closely as the one move of them all brings
+    them, so here each held sensor is put at its node and every channel
+    of a node in `frames` is compared with its direction there
+    (`Recovered.off`). The sensors the geometry does not hold are then
+    fitted again to the six motions with the held ones fixed, their
+    positions and axes free, as `place_others` fits them: the others are
+    placed against the known nodes where the geometry has them. Sensors
+    `turn` set at their nodes, with the others placed by `place_others`,
+    are there already and were compared, and only their axes are set.
+
+    The held sensors are fitted with the directions the data gives them,
+    and only the result is given the geometry's axes, so a channel the
+    geometry has wrong is said and does not move the other sensors.
+
+    Raises
+    ------
+    ValueError
+        If `recovered` was placed and is not in the known geometry's
+        frame, which `place` puts it in with three of its nodes that are
+        not in a line.
+    """
+    points = {int(node): np.asarray(xyz, dtype=float) for node, xyz in positions.items()}
+    axes = {int(node): np.asarray(rows, dtype=float) for node, rows in frames.items()}
+    nodes = [one.node for one in recovered.sensors]
+    held = [k for k, one in enumerate(recovered.sensors) if one.node in points]
+    placed = not recovered.turned_only and recovered.as_turned is None
+    if placed and not recovered.framed:
+        raise ValueError('the sensors are not in the known geometry\'s frame: `place` puts them '
+                         'there with three of its nodes that are not in a line')
+    out = recovered
+    if placed and held:
+        listed = [(channel, out.reads_along(channel)) for channel in out.motion.channels
+                  if channel.node in axes and channel.dof not in out.left_out]
+        found = np.array([along for _channel, along in listed]).reshape(-1, 3)
+        truth = np.array([channel.sign * axes[channel.node][channel.axis]
+                          for channel, _along in listed]).reshape(-1, 3)
+        angles = _angles(found, truth)
+        off, said, short = _disagreements(listed, angles, np.eye(3), axes)
+        others = [k for k in range(len(nodes)) if k not in held]
+        sensors = list(out.sensors)
+        misfit = out.misfit
+        if others:
+            used, groups, weighted = _weighted(out, out.motion)
+            at = np.array([points[nodes[k]] for k in held])
+            middle = at.mean(axis=0)
+            size = float(np.sqrt(np.mean(np.sum((at - middle) ** 2, axis=1))))
+            poses = np.array([np.concatenate([
+                Rotation.from_matrix(one.frame.T).as_rotvec(),
+                (points.get(one.node, one.position) - middle) / size])
+                for one in out.sensors])
+            poses, _left = _held_fit(weighted, groups, poses, others, others, WEAK_EVALUATIONS)
+            q, _r = np.linalg.qr(_lines(poses.ravel(), groups, len(used)))
+            left = weighted - q @ (q.T @ weighted)
+            misfit = float(np.linalg.norm(left) / np.linalg.norm(weighted))
+            for k, one in enumerate(out.sensors):
+                position = points[one.node] if k in held else middle + size * poses[k, 3:]
+                frame = one.frame if k in held else Rotation.from_rotvec(poses[k, :3]).as_matrix().T
+                if one.slides and k not in held:
+                    # its place along its own axis is not in the data: where `place` put it
+                    along = frame[one.axes[0]]
+                    position = position + ((one.position - position) @ along) * along
+                sensors[k] = replace(one, frame=frame, position=position,
+                                     misfit=_share(left, weighted, groups[one.node]))
+        else:
+            sensors = [replace(one, position=points[one.node]) for one in sensors]
+        sensors = [replace(one, note='; '.join(filter(None, [one.note,
+                                                             *short.get(one.node, [])])))
+                   for one in sensors]
+        agreeing = int(np.count_nonzero(angles <= AGREES))
+        out = replace(out, sensors=tuple(sensors), misfit=misfit, off=off,
+                      agree=(agreeing, len(listed)) if listed else None,
+                      notes=(*out.notes, *said))
+    kept = []
+    for one in out.sensors:
+        if one.node in axes and one.placed:
+            frame = axes[one.node]
+            # a channel still reads along the direction the data gave it, which is against
+            # the geometry's axis where the two point apart
+            flipped = tuple(axis for axis in one.axes
+                            if one.reads_along(axis) @ frame[axis] < 0.0)
+            one = replace(one, frame=frame.copy(), reversed=flipped)
+        kept.append(one)
+    return replace(out, sensors=tuple(kept),
+                   held=tuple(nodes[k] for k in held if out.sensors[k].placed))
 
 
 def recover(histories: Sequence[Any], band: tuple[float, float] | None = None, *,

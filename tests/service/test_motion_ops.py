@@ -152,6 +152,33 @@ def test_a_known_geometry_or_a_span_gives_the_size(project, layout):
     assert np.linalg.norm(at['20'] - at['40']) == pytest.approx(0.5, rel=1e-5)
 
 
+def test_the_known_nodes_are_held_where_the_data_places_every_sensor(project, layout):
+    """With six motions clear, the sensors a known geometry holds are at its nodes to the
+    digit, each row says which they are, and a geometry that measures its nodes in systems of
+    their own gives those, with the reading counting the channels that agree."""
+    _scene, _motions, table, reading = run(project, known='Some Nodes')
+    rows = {row[0]: row for row in table['rows']}
+    for node in FOUR:
+        assert [float(cell) for cell in rows[str(node)][2:5]] == pytest.approx(
+            layout.position[node], abs=5e-6)
+        assert rows[str(node)][-1] == 'at its node in Some Nodes'
+    assert rows['50'][-1] == 'placed from the data'
+    said = _rows(reading)
+    assert said['Sensors'][0].startswith('4 at their nodes in Some Nodes and 7 placed from the '
+                                         'data: ')
+    # positions alone: every node measured along the global axes, which turns no sensor
+    assert 'Frame' not in said and 'Off [deg]' not in table['columns']
+    project.add('Turned Nodes', layout.geometry(FOUR))
+    _scene, _motions, table, reading = run(project, known='Turned Nodes')
+    assert _rows(reading)['Frame'] == (
+        ('from Turned Nodes: the sensors at its nodes in coordinate systems of their own are '
+         'given those systems, and 12 of 12 of their channels read within 15 degrees of their '
+         'directions there'), 'pass')
+    off = table['columns'].index('Off [deg]')
+    assert {row[off] for row in table['rows'] if int(row[0]) not in FOUR} == {''}
+    assert all(float(row[off]) < 0.25 for row in table['rows'] if int(row[0]) in FOUR)
+
+
 def test_mirror_draws_the_other_image(project):
     _scene, _motions, table, _reading = run(project)
     _scene, _motions, other, _reading = run(project, mirror=True)
@@ -501,9 +528,11 @@ def test_apply_on_table_tests_makes_a_guess_or_the_known_geometrys_nodes(table_p
     assert list(made.node_id) == layout.nodes and made.length_unit == 'm'
     held = [layout.nodes.index(node) for node in SOME]
     np.testing.assert_allclose(made.node_xyz[held], [layout.position[node] for node in SOME])
-    for dof in ('60X+', '70Z+'):
-        truth = layout.frame[int(dof[:-2])]['XYZ'.index(dof[-2])]
-        assert np.degrees(np.arccos(made.dof_direction(dof) @ truth)) < 0.25, dof
+    # a node the geometry holds is measured in the coordinate system it has there, and one it
+    # does not is turned as the data turns it
+    np.testing.assert_array_equal(made.dof_direction('60X+'), layout.frame[60][0])
+    truth = layout.frame[70][2]
+    assert np.degrees(np.arccos(min(1.0, made.dof_direction('70Z+') @ truth))) < 0.25
     # with no geometry the data places every sensor, at a guess, and a span sizes the layout
     *_views, reading = run(table_project, keep=True, span=0.5, **TABLE)
     said = _rows(reading)
@@ -635,14 +664,15 @@ def test_a_click_slides_the_nearest_one_axis_sensor_and_the_form_keeps_how_far(
     assert pick['params']['keep'] is False and pick['params']['seen'] == '0, 0, 0'
     assert pick['params']['slides'] == '' and 'span' not in pick['params']
     before = next(row for row in views[2]['rows'] if row[0] == '90')
-    assert before[-1] == 'anywhere along its Z'
+    # the known geometry's nodes are held, so a sensor it does not hold says it was placed
+    assert before[-1] == 'placed from the data; anywhere along its Z'
     x, y, z = (float(value) for value in layout.position[90])
     journal = list(project.journal)
     clicked = run(project, **{**pick['params'], 'x': x, 'y': y, 'z': z})
     wire_views(clicked, validate)
     assert project.journal == journal, 'a click previews'
     after = next(row for row in clicked[2]['rows'] if row[0] == '90')
-    assert after[-1] == 'slid along its Z to where it was put'
+    assert after[-1] == 'placed from the data; slid along its Z to where it was put'
     assert np.linalg.norm(np.array(after[2:5], dtype=float) - layout.position[90]) < 2e-3
     assert np.linalg.norm(np.array(before[2:5], dtype=float) - layout.position[90]) > 0.02
     kept = clicked[0]['pick']['params']
@@ -668,7 +698,8 @@ def test_a_place_already_seen_is_not_a_click_and_a_frame_of_its_own_takes_none(p
     x, y, z = (float(value) for value in layout.position[90])
     seen = f'{x:.9g}, {y:.9g}, {z:.9g}'
     views = run(project, known='Some Nodes', x=x, y=y, z=z, seen=seen)
-    assert next(row for row in views[2]['rows'] if row[0] == '90')[-1] == 'anywhere along its Z'
+    assert next(row for row in views[2]['rows'] if row[0] == '90')[-1] == (
+        'placed from the data; anywhere along its Z')
     assert views[0]['pick']['params']['slides'] == ''
     assert 'pick' not in run(project)[0]
     with pytest.raises(ProtocolError, match="'90 0.05' is not a node and how far it is slid"):
@@ -698,7 +729,7 @@ def test_the_arrow_on_a_one_axis_sensor_slides_it_and_no_other_way(project, layo
     after = next(row for row in dragged[2]['rows'] if row[0] == '90')
     moved = np.array(after[2:5], dtype=float) - np.array(before[2:5], dtype=float)
     assert np.allclose(moved, 0.03 * axes[0], atol=1e-5), 'along the arrow, by what it was dragged'
-    assert after[-1] == 'slid along its Z to where it was put'
+    assert after[-1] == 'placed from the data; slid along its Z to where it was put'
     kept = dragged[0]['pick']['params']
     assert kept['slides'] == '90: 0.03' and kept['handle'] == 90
     assert np.allclose(dragged[0]['gizmo']['origin'], np.array(after[2:5], dtype=float), atol=1e-5)
