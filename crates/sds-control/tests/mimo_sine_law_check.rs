@@ -323,6 +323,46 @@ async fn mimo_sine_check_followed_poles_through_the_service() {
     assert_eq!(report["passed"], false);
 }
 
+/// The service's MIMO Sine law deadline reaches `laws.check`: one no call can
+/// meet fails every case on its first call, the engage. Every other check here
+/// runs on the relaxed deadline the harness gives, which this shows is the one
+/// the check keeps, so no verdict here depends on how long a loaded machine
+/// holds a law call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_sine_the_service_law_deadline_is_the_one_its_check_keeps() {
+    let _turn = ONE_CHECK.lock().await;
+    let mut o = msine::opts(Duration::from_secs(600));
+    o.mimo_sine_law_budget = Some(Duration::from_nanos(1));
+    let mut c = Client::connect(serve(Service::with_options(o)).await).await;
+    c.ok("session.claim", json!({"name": "Check"})).await;
+    let r = long_call(
+        &mut c,
+        "laws.check",
+        json!({"id": "matrix", "world": "sine_mimo"}),
+    )
+    .await;
+    let report = &r["report"];
+    let cases = report["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for k in cases {
+        assert_eq!((&k["calls"], &k["late"]), (&json!(1), &json!(1)), "{k}");
+        assert_eq!(k["passed"], false, "{k}");
+        // The misbehaving law's case asks first that the run stop on the
+        // law's fault, which it cannot reach after one call.
+        if k["case"] != "law_misbehaves" {
+            assert_eq!(k["failed"], "on_time", "{k}");
+            assert!(
+                k["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("on a late answer at an engage"),
+                "{k}"
+            );
+        }
+    }
+    assert_eq!(report["passed"], false);
+}
+
 /// Every built-in law as a law file passes its check through the service, the
 /// check is recorded against its file, and the hardware arming gate reads the
 /// record and lets each file arm.
