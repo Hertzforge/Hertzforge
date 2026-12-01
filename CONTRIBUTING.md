@@ -86,7 +86,7 @@ Values are shown and saved in the display unit system the user chose, g included
 
 ## Releasing
 
-A maintainer releases with one command, `scripts/release.sh X.Y.Z notes.md`, the notes being what the release brings by pull request. It bumps the version in every file that states it (`scripts/bump_version.py`), merges the version pull request once its checks pass, signs and pushes the tag, watches the desktop build that publishes the apps, and checks that the release and the PyPI package are out. Run again after a stop, it picks up where it stopped.
+A release is asked for by merging a version. A maintainer runs `scripts/release.sh X.Y.Z notes.md`, the notes being what the release brings by pull request: it bumps the version in every file that states it (`scripts/bump_version.py`) and opens the version pull request. Once that pull request is merged, GitHub does the rest, and no maintainer's computer has to stay on for it. The `tag` workflow finds that the version on `main` has no tag, makes the tag `vX.Y.Z` on the merged commit, starts the desktop build that publishes the apps, reruns a job of it that fails, waits for the PyPI upload and checks that the release and the package are out. Its run on `main` passes when the release is out. `scripts/release.sh --check X.Y.Z` makes the same check from any computer. [The desktop app's guide](docs/desktop-app.md#releasing) has the steps in full.
 
 ## Reporting a problem
 

@@ -1,0 +1,77 @@
+name: tag
+
+# A release is asked for by merging a version (docs/desktop-app.md, "Releasing").
+# On every push to main this reads the version the commit carries. When that
+# version has no v<version> tag yet (tools/release_decision.py has the rule, and
+# its tests run in the tree job), the `tag` job makes the tag on the commit and
+# the `follow` job starts the desktop workflow on it, watches that build,
+# rerunning a failed job twice at most, waits for the PyPI upload and checks what
+# was published (scripts/release.sh --follow). A push that leaves the version
+# alone ends at the first step, and a fork releases nothing.
+#
+# The tag is made with the workflow's own token, which is why the desktop
+# workflow is started by name: a tag made with that token starts no workflow.
+# The `release tags` ruleset lets anyone with write access create a v* tag and
+# only the maintainers move or delete one, so the token can make a release's tag
+# once and never change it.
+#
+# A run by hand on main does the same, for a release whose run here failed
+# before the tag was made. After the tag is made, "Re-run failed jobs" on the
+# run follows the build again.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Two pushes close together decide one after the other, so the second finds
+    # the tag the first made instead of failing to make it again.
+    concurrency:
+      group: tag
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Whether this commit's version is unreleased
+        id: decide
+        run: python3 tools/release_decision.py >> "$GITHUB_OUTPUT"
+      - name: Tag the commit
+        if: steps.decide.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.decide.outputs.tag }}
+          VERSION: ${{ steps.decide.outputs.version }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" -m "Hertzforge $VERSION" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+
+  # Its own job, so the tag's result shows at once and a rerun of this job alone
+  # picks the build up where it is. The time allowed covers a desktop run and its
+  # two reruns.
+  follow:
+    needs: tag
+    if: needs.tag.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start the build, follow it and check what was published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.tag.outputs.version }}
+        run: bash scripts/release.sh --follow "$VERSION"
