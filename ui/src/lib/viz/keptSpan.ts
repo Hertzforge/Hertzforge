@@ -119,3 +119,34 @@ export function letGo(drawn: Region[], at: number, region: Region, span: { x0: n
 	if (at >= 0 && at < drawn.length) return { regions: drawn.map((r, i) => (i === at ? sent : r)), at };
 	return { regions: [...drawn, sent], at: drawn.length };
 }
+
+/**
+ * The region a press on a span takes hold of: the one drawn where it is pressed, `drawn[at]`, which
+ * after a drag stands at the edges it was let go at until the answer comes back; else `shown[k]`.
+ * A press measured against the edges the plot had before the drag finds neither edge under it, and
+ * slides the whole span.
+ */
+export function pressed(drawn: Region[], at: number, shown: Region[], k: number): Region | undefined {
+	return (at >= 0 ? drawn[at] : undefined) ?? shown[k];
+}
+
+/**
+ * Where a span's edges `a` and `b`, in pixels, are drawn on a plot `width` wide: an edge beyond it is
+ * drawn at its side. A press and an edge's drag start there; measured from an edge off the plot, a
+ * press at the side finds no edge under it, and a dragged edge does not follow the pointer.
+ */
+export function drawnEdges(a: number, b: number, width: number): [number, number] {
+	const inside = (x: number) => Math.max(0, Math.min(width, x));
+	return [inside(a), inside(b)];
+}
+
+/**
+ * The part of a span a press at `at` takes, in pixels like the edges `a` and `b`: the edge within
+ * `reach` of it when the span has two edges to drag, the nearer one first, or else the whole span.
+ */
+export function pressedPart(at: number, a: number, b: number, two: boolean, reach: number): DragPart {
+	if (!two) return 'move';
+	const [low, high] = [Math.abs(at - a), Math.abs(at - b)];
+	if (Math.min(low, high) > reach) return 'move';
+	return low <= high ? 'low' : 'high';
+}
