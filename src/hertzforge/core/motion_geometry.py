@@ -1968,7 +1968,7 @@ def _held_fit(basis: np.ndarray, groups: Mapping[Any, list], poses: np.ndarray,
     return poses_of(fit.x), float(np.sqrt(2.0 * fit.cost))
 
 
-def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recovered:
+def place_others(recovered: Recovered, motion: Motion) -> Recovered:
     """Sensors that were turned and set at the nodes a known geometry
     holds (`turn`), with the ones it does not hold placed as well.
 
@@ -1981,8 +1981,8 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
     geometry holds kept at their nodes: those give the frame and the
     size, so only the other sensors' positions are looked for. Each of
     them is first placed alone against the sensors that are held, from
-    `WEAK_STARTS` places, with the axes the three translations gave it,
-    and then all are fitted together, their axes free. A held sensor
+    their middle, with the axes the three translations gave it, and
+    then all are fitted together, their axes free. A held sensor
     keeps the axes the three translations gave it, as `turn` set them in
     the geometry's frame: the rotation in the data is too little to turn
     the sensors against the held nodes by.
@@ -2056,33 +2056,28 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
     as_turned = np.array([np.concatenate([Rotation.from_matrix(one.frame.T).as_rotvec(),
                                           (one.position - middle) / size if one.placed
                                           else np.zeros(3)]) for one in recovered.sensors])
-    rng = np.random.default_rng(seed)
 
     def alone(k: int, reach: float | None) -> np.ndarray:
-        """Sensor `k` placed against the held ones, turned as it is, from several places:
+        """Sensor `k` placed against the held ones, turned as it is, from their middle:
         its pose."""
         rows = [row for j in (*held, k) for row, _axis, _sign in groups[nodes[j]]]
         index = {row: i for i, row in enumerate(rows)}
         few = {nodes[j]: [(index[row], axis, sign) for row, axis, sign in groups[nodes[j]]]
                for j in (*held, k)}
         last = len(held)
-        start = as_turned[[*held, k]]
-        tried = []
-        # a guess is not worth several starts: it is the one nearest the middle
-        for trial in range(WEAK_STARTS + 1 if reach is None else 1):
-            start[last, 3:] = rng.standard_normal(3) if trial else 0.0
-            tried.append(_held_fit(weighted[rows], few, start, [], [last], WEAK_EVALUATIONS,
-                                   reach))
-        return min(tried, key=lambda one: one[1])[0][last]
+        return _held_fit(weighted[rows], few, as_turned[[*held, k]], [], [last],
+                         WEAK_EVALUATIONS, reach)[0][last]
 
     def left_of(poses: np.ndarray) -> np.ndarray:
         q, _r = np.linalg.qr(_lines(poses.ravel(), groups, len(used)))
         return weighted - q @ (q.T @ weighted)
 
-    # alone, a sensor is placed with the axes the three translations gave it, which are good
-    # to a few hundredths of a degree. With its axes free as well, a sensor of one axis
-    # fits the few held ones about as well from hundreds of sizes away, turned another way,
-    # and the fit of them all together does not bring it back
+    # alone, a sensor is placed from the middle of the held ones with the axes the three
+    # translations gave it, which are good to a few hundredths of a degree. With its axes
+    # free as well, a sensor of one axis fits the few held ones about as well from hundreds
+    # of sizes away, turned another way: started from several places and taken where it
+    # fitted best, one in a dozen ended there, and the fit of them all together did not
+    # bring it back
     poses = as_turned.copy()
     for k in others:
         poses[k] = alone(k, None)
@@ -2127,7 +2122,7 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
     unclear = motion.without_six.split('. The three translations', 1)[0].rstrip('.') + '.'
     return replace(recovered, sensors=tuple(sensors), motion=motion,
                    misfit=float(np.linalg.norm(left) / np.linalg.norm(weighted)),
-                   starts=WEAK_STARTS + 1, notes=tuple(notes), turned_only=False, framed=True,
+                   starts=1, notes=tuple(notes), turned_only=False, framed=True,
                    unclear=unclear if motion.without_six else '', weak_rigid=weak_rigid,
                    relied=relied, as_turned=recovered)
 

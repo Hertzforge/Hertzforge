@@ -244,7 +244,7 @@ def test_the_sensors_a_geometry_does_not_hold_are_placed_with_its_nodes_held(lay
     assert not found.turned_only and found.framed and found.length_unit == 'm'
     assert found.as_turned is turned and found.motion is six
     assert found.relied and found.weak_rigid > 0.999 and found.misfit < 0.002
-    assert found.starts == mg.WEAK_STARTS + 1, 'each sensor from the middle and four places more'
+    assert found.starts == 1, 'each sensor from the middle of the held ones'
     assert found.unclear.startswith('six rigid motions do not stand clear in ')
     for node in FOUR:
         assert np.array_equal(found.sensor(node).position, layout.position[node])
@@ -346,20 +346,21 @@ def test_the_held_nodes_set_the_frame_wherever_and_however_large_it_is(layout, r
         np.testing.assert_allclose(1e3 * other.position, one.position, atol=1e-6)
 
 
-def test_the_others_are_placed_the_same_from_every_start():
-    """Twelve sensors of one axis and one of three, against three that are held. Placed alone
-    with its axes free, a sensor of one axis fits the held ones about as well from hundreds
-    of sizes away, turned another way: from three starts in twelve one of them was left
-    there, and the layout gave under 90 % of the weaker motions back. With the axes the
-    translations gave, every start comes to one layout."""
+def test_many_sensors_of_one_axis_are_placed_against_a_few_held():
+    """Twelve sensors of one axis and one of three, against three that are held. Each is
+    placed alone first with the axes the translations gave it, from the middle of the held
+    ones, and the layout does not change with the last digits of what is fitted."""
     some = Layout(kinds=('XYZ',) * 4 + tuple('XYZ'[k % 3] for k in range(12)))
     tests = [some.table_test(axis, rocking=0.003, own=1.0) for axis in range(3)]
     turned, six = _set_at(some, tests, (10, 20, 30))
     first = mg.place_others(turned, six)
-    assert first.relied and some.errors(first)[0] < 0.03
-    for seed in (15, 20, 23):
-        found = mg.place_others(turned, six, seed=seed)
-        assert found.weak_rigid > 0.998, seed
+    assert first.relied and first.weak_rigid > 0.998 and some.errors(first)[0] < 0.03
+    rng = np.random.default_rng(0)
+    for _trial in range(6):
+        near = dataclasses.replace(six, six=six.six * (1 + 1e-13 * rng.standard_normal(
+            six.six.shape)))
+        found = mg.place_others(turned, near)
+        assert found.weak_rigid > 0.998
         for one, other in zip(first.sensors, found.sensors, strict=True):
             np.testing.assert_allclose(other.position, one.position, atol=1e-4)
 
