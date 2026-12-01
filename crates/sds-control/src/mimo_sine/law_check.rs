@@ -6,8 +6,11 @@
 //! the hardware arming gate reads that record, as every other world's does.
 //!
 //! The check here holds every law call to the setup's budget, as a run on
-//! hardware does. A late answer is judged by the check's `on_time`, never as
-//! a law fault, and each case's line carries the law's call times.
+//! hardware does, unless the service was made with another deadline for
+//! MIMO Sine law calls on the simulator
+//! ([`crate::server::ServiceOptions::mimo_sine_law_budget`], which only the
+//! wire tests set). A late answer is judged by the check's `on_time`, never
+//! as a law fault, and each case's line carries the law's call times.
 
 use crate::protocol::{num, MethodError};
 use hertzforge_hal::Backend;
@@ -17,6 +20,7 @@ use hertzforge_mimo_sine_laws::check::{
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The simulator's station of a case: its sine structure, edited as the case
 /// says, its delay, noise and seed.
@@ -93,11 +97,13 @@ pub fn case_json(v: &CaseVerdict, m: Option<&CaseMeasure>, law: &str) -> Value {
 }
 
 /// Run the check of `factory`'s law (catalog id `law_id`): every case its
-/// manifest accepts, telling `progress` as each starts and ends. Returns the
-/// verdicts and each case's line in the report.
+/// manifest accepts, telling `progress` as each starts and ends. Every law
+/// call is held to `law_budget` when given, to the setup's budget when not.
+/// Returns the verdicts and each case's line in the report.
 pub fn run_check(
     law_id: &str,
     factory: Arc<dyn MimoSineLawFactory>,
+    law_budget: Option<Duration>,
     progress: &mut dyn FnMut(Value),
 ) -> Result<(Vec<CaseVerdict>, Vec<Value>), MethodError> {
     let name = factory.describe().name;
@@ -113,7 +119,7 @@ pub fn run_check(
         // The case's run for this law, as the laws crate's own check runs
         // it: a law set up for weakly coupled pairs runs its pair cases on
         // the weakly coupled structure.
-        let r = mcheck::check_case(case, factory.clone(), &mut station);
+        let r = mcheck::check_case_with(case, factory.clone(), &mut station, law_budget);
         let v = r.verdict;
         let line = case_json(&v, r.measure.as_ref(), &name);
         progress(
@@ -134,4 +140,105 @@ pub fn report_json(verdicts: &[CaseVerdict], lines: Vec<Value>, recorded: bool) 
         "tool_version": MIMO_SINE_CHECK_VERSION,
         "cases": lines,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hertzforge_mimo_sine::law::{LawDescriptor, LawManifest, LawSetup, LawValues};
+    use hertzforge_mimo_sine::laws::builtin;
+    use hertzforge_mimo_sine::{LawFault, MimoSineLaw, TestType, TickInputs, TickOutputs};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// How late the law's first call is: twelve times the setup's budget of a
+    /// quarter of the 10 ms update, as a loaded runner once held one.
+    const SLOW: Duration = Duration::from_millis(30);
+
+    /// `matrix`, offered for the stepped sine alone (so the check runs its one
+    /// case), with its very first call `SLOW` late.
+    struct SlowFirst(Arc<dyn MimoSineLawFactory>, Arc<AtomicBool>);
+
+    struct SlowFirstLaw(Box<dyn MimoSineLaw + Send>, Arc<AtomicBool>);
+
+    impl SlowFirstLaw {
+        fn first_call(&self) {
+            if !self.1.swap(true, Ordering::SeqCst) {
+                std::thread::sleep(SLOW);
+            }
+        }
+    }
+
+    impl MimoSineLaw for SlowFirstLaw {
+        fn name(&self) -> &str {
+            "slow_first"
+        }
+        fn engage(
+            &mut self,
+            x: &TickInputs<'_>,
+            o: &mut TickOutputs,
+            v: &mut LawValues,
+        ) -> Result<(), LawFault> {
+            self.0.engage(x, o, v)?;
+            self.first_call();
+            Ok(())
+        }
+        fn tick(
+            &mut self,
+            x: &TickInputs<'_>,
+            o: &mut TickOutputs,
+            v: &mut LawValues,
+        ) -> Result<(), LawFault> {
+            self.0.tick(x, o, v)?;
+            self.first_call();
+            Ok(())
+        }
+    }
+
+    impl MimoSineLawFactory for SlowFirst {
+        fn build(&self, s: &LawSetup) -> Result<Box<dyn MimoSineLaw + Send>, LawFault> {
+            Ok(Box::new(SlowFirstLaw(self.0.build(s)?, self.1.clone())))
+        }
+        fn describe(&self) -> LawDescriptor {
+            self.0.describe()
+        }
+        fn manifest(&self) -> LawManifest {
+            LawManifest {
+                test_types: vec![TestType::Stepped],
+                ..self.0.manifest()
+            }
+        }
+    }
+
+    fn check(budget: Option<Duration>) -> (CaseVerdict, Value) {
+        let law = Arc::new(SlowFirst(
+            builtin("matrix").unwrap(),
+            Arc::new(AtomicBool::new(false)),
+        ));
+        let (mut v, mut lines) = run_check("slow_first", law, budget, &mut |_| {}).unwrap();
+        assert_eq!(v.len(), 1, "{lines:?}");
+        (v.remove(0), lines.remove(0))
+    }
+
+    /// A law whose first call comes late fails the check under the setup's
+    /// budget, which a user's check holds, on that one call at the engage;
+    /// under the deadline the wire tests give the service, the same law runs
+    /// its whole case and passes it, and its line still reports the late call
+    /// against the setup's budget. So a test's verdict does not depend on how
+    /// long a loaded machine holds the law's first call.
+    #[test]
+    fn mimo_sine_check_a_slow_first_call_fails_only_under_the_setups_budget() {
+        let (v, line) = check(None);
+        assert_eq!(v.failed.as_deref(), Some("on_time"), "{line}");
+        assert!(v.detail.contains("on a late answer at an engage"), "{line}");
+        assert_eq!(line["calls"], 1, "{line}");
+
+        let (v, line) = check(Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET));
+        assert!(v.passed, "{line}");
+        assert!(line["calls"].as_u64().unwrap() > 100, "{line}");
+        assert!(line["over_budget"].as_u64().unwrap() >= 1, "{line}");
+        assert!(
+            line["worst_call_ms"].as_f64().unwrap() >= SLOW.as_secs_f64() * 1e3,
+            "{line}"
+        );
+    }
 }

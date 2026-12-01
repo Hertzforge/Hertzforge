@@ -283,13 +283,16 @@ pub struct ServiceOptions {
     /// service made in a test reads no table it did not write.
     pub keep_table: bool,
     /// The deadline of every MIMO Sine law call on the simulator, in place of the
-    /// setup's `guards.law_budget` (`None`: the setup's). A hardware station
-    /// ignores it and keeps the setup's (`hertzforge_mimo_sine::service::law_budget_s`).
-    /// The setup's deadline is a quarter of a 10 ms tick on the wall clock, and a
-    /// loaded machine can hold a thread longer than that; at engage, where one miss
-    /// stops the run, that stopped a run with nothing wrong in it. So the wire
-    /// tests pass `hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET` by name, as the
-    /// MIMO Sine engine's own tests do.
+    /// setup's `guards.law_budget` (`None`: the setup's): a run's on the simulator
+    /// and every case of `laws.check`, which runs on the simulator. A hardware
+    /// station ignores it and keeps the setup's
+    /// (`hertzforge_mimo_sine::service::law_budget_s`). The setup's deadline is a
+    /// quarter of a 10 ms tick on the wall clock, and a loaded machine can hold a
+    /// thread longer than that; at engage, where one miss stops the run, that
+    /// stopped a run, and failed a check case, with nothing wrong in it. So the
+    /// wire tests pass `hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET` by name, as
+    /// the MIMO Sine engine's and the laws crate's own tests do. The service
+    /// leaves it `None`, so a user's check holds every call to the setup's budget.
     pub mimo_sine_law_budget: Option<Duration>,
     /// The clocks the MIMO Mixed check's law calls are timed on, in place of the
     /// wall clock (`None`: the wall clock, against the run's own budget, as a user's
