@@ -2032,8 +2032,7 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
         # nodes at one point are in a line as well, and leave nothing to divide by
         framed = not spread[1] <= 1e-6 * spread[0]
     if not framed:
-        notes.append(f'the {len(apart)} sensor{"s" * (len(apart) != 1)} the known geometry does '
-                     f'not hold {"are" if len(apart) != 1 else "is"} left without a place: it '
+        notes.append('every sensor the known geometry does not hold is left without a place: it '
                      f'holds {len(held)} of the sensors' + (', in a line' if len(held) >= 3 else '')
                      + ', and three that are not in a line are needed to set the frame the '
                      'others are placed in')
@@ -2106,21 +2105,19 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
             position = position + ((middle - position) @ along) * along
         sensors.append(replace(one, frame=frame, position=position,
                                misfit=_share(left, weighted, groups[one.node])))
-    count = len(others)
-    which = f'the {count} sensors' if count > 1 else 'the sensor'
     if relied:
-        notes.append(f'{which} the known geometry does not hold {"are" if count > 1 else "is"} '
-                     'placed on the six strongest motions, with the ones it holds kept at their '
-                     f'nodes. The three weaker motions are {weak_rigid:.1%} rigid motion of this '
-                     'layout, and the positions rest on them')
+        notes.append('every sensor the known geometry does not hold is placed on the six '
+                     'strongest motions, with the ones it holds kept at their nodes. The three '
+                     f'weaker motions are {weak_rigid:.1%} rigid motion of this layout, and the '
+                     'positions rest on them')
     else:
         why = (f'the three weaker motions are {weak_rigid:.0%} rigid motion of the layout that '
                'fits them best, so they are mostly what the structure does besides'
                if enough else 'there are too few channels to tell whether the three weaker '
                'motions are the body turning')
-        notes.append(f'the position of {which} the known geometry does not hold is a guess and '
-                     f'not to be relied on: {why}. The directions are those the three strongest '
-                     'motions give as translations')
+        notes.append('the position of every sensor the known geometry does not hold is a guess '
+                     f'and not to be relied on: {why}. The directions are those the three '
+                     'strongest motions give as translations')
     unclear = motion.without_six.split('. The three translations', 1)[0].rstrip('.') + '.'
     return replace(recovered, sensors=tuple(sensors), motion=motion,
                    misfit=float(np.linalg.norm(left) / np.linalg.norm(weighted)),

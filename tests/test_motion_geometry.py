@@ -1287,7 +1287,7 @@ def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(l
     assert all(one.placed for one in told.sensors) and not told.turned_only and not told.relied
     assert [one.node for one in told.as_turned.sensors if one.placed] == list(some)
     assert all(np.array_equal(told.sensor(node).position, layout.position[node]) for node in some)
-    assert told.notes[-1].startswith('the position of the 6 sensors the known geometry does not '
+    assert told.notes[-1].startswith('the position of every sensor the known geometry does not '
                                      'hold is a guess and not to be relied on')
     before = list(project)
     with pytest.raises(ValueError, match='set at their nodes in the known geometry: there is '
@@ -1314,8 +1314,8 @@ def test_a_geometry_of_two_nodes_turns_the_sensors_and_places_only_those(layout,
     project.add('Two', layout.geometry((10, 20)))
     told = project.motion_sensors(*names, known='Two')
     assert told.turned_only and [one.node for one in told.sensors if one.placed] == [10, 20]
-    assert 'it holds 2 of the sensors, and three that are not in a line are needed' \
-        in told.notes[-1]
+    assert told.notes[-1].startswith('every sensor the known geometry does not hold is left '
+                                     'without a place: it holds 2 of the sensors, and three')
     made = project.geometry_from_motion(*names, known='Two')
     assert list(project[made].node_id) == [10, 20]
 

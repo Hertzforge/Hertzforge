@@ -253,7 +253,7 @@ def test_the_sensors_a_geometry_does_not_hold_are_placed_with_its_nodes_held(lay
     assert point < 0.03 and line < 0.015, 'on a layout 0.6 m across, in the geometry\'s frame'
     assert angle < 0.2, 'the held sensors keep their axes, and the others are turned to them'
     assert not any(note.endswith('left without a place') for note in found.notes)
-    assert found.notes[-1].startswith('the 7 sensors the known geometry does not hold are '
+    assert found.notes[-1].startswith('every sensor the known geometry does not hold is '
                                       'placed on the six strongest motions, with the ones it '
                                       'holds kept at their nodes. The three weaker motions are ')
     assert found.notes[-1].endswith('% rigid motion of this layout, and the positions rest on '
@@ -297,7 +297,7 @@ def test_without_rotation_the_others_are_a_guess_near_the_held_nodes(layout, roc
     worst = max(np.linalg.norm(one.position - shift - layout.position[one.node])
                 for one in found.sensors if not one.slides)
     assert worst > 0.05, 'the positions are not in this data'
-    assert found.notes[-1].startswith('the position of the 7 sensors the known geometry does '
+    assert found.notes[-1].startswith('the position of every sensor the known geometry does '
                                       'not hold is a guess and not to be relied on: the three '
                                       'weaker motions are ')
     assert found.notes[-1].endswith('The directions are those the three strongest motions give '
@@ -305,13 +305,13 @@ def test_without_rotation_the_others_are_a_guess_near_the_held_nodes(layout, roc
 
 
 @pytest.mark.parametrize(('positions', 'said'), [
-    ({10: [0.1, 0.2, 0.3], 20: [0.5, 0.2, 0.3]}, '9 sensors, 2 of the sensors, and three'),
+    ({10: [0.1, 0.2, 0.3], 20: [0.5, 0.2, 0.3]}, '2 of the sensors, and three'),
     # in a line that does not pass through the origin
     ({10: [0.1, 0.2, 0.3], 20: [0.5, 0.2, 0.3], 30: [1.1, 0.2, 0.3]},
-     '8 sensors, 3 of the sensors, in a line, and three'),
+     '3 of the sensors, in a line, and three'),
     # at one point, which is a line too: numbers whose mean is exact, so the spread is zero
     ({10: [0.5, 0.25, 1.0], 20: [0.5, 0.25, 1.0], 30: [0.5, 0.25, 1.0]},
-     '8 sensors, 3 of the sensors, in a line, and three'),
+     '3 of the sensors, in a line, and three'),
 ])
 def test_held_nodes_that_set_no_frame_leave_the_others_without_a_place(layout, rocked, positions,
                                                                        said):
@@ -319,9 +319,8 @@ def test_held_nodes_that_set_no_frame_leave_the_others_without_a_place(layout, r
     found = mg.place_others(turned, six)
     assert found.turned_only and found.as_turned is None
     assert [one.node for one in found.sensors if one.placed] == list(positions)
-    apart, holds = said.split(', ', 1)
-    assert found.notes[-1] == (f'the {apart} the known geometry does not hold are left without a '
-                               f'place: it holds {holds} that are not in a line are needed to '
+    assert found.notes[-1] == ('every sensor the known geometry does not hold is left without a '
+                               f'place: it holds {said} that are not in a line are needed to '
                                'set the frame the others are placed in')
     assert sum(note.endswith('so turned and left without a place') for note in found.notes) == 0
 
@@ -347,17 +346,15 @@ def test_the_held_nodes_set_the_frame_wherever_and_however_large_it_is(layout, r
         np.testing.assert_allclose(1e3 * other.position, one.position, atol=1e-6)
 
 
-def test_one_sensor_not_held_is_said_as_one(layout, rocked):
+def test_one_sensor_not_held_is_placed_among_the_rest(layout, rocked):
+    """With every sensor but one held, that one is placed where the table rocks on its own,
+    and is a guess where it only translates: the held nodes do not vouch for it."""
     turned, six = _set_at(layout, rocked, tuple(layout.nodes[:-1]))
     found = mg.place_others(turned, six)
     assert found.relied and found.sensor(110).placed
-    assert found.notes[-1].startswith('the sensor the known geometry does not hold is placed on '
-                                      'the six strongest motions, with the ones it holds kept')
     still, six = _set_at(layout, layout.table_tests(), tuple(layout.nodes[:-1]))
     guess = mg.place_others(still, six)
-    assert not guess.relied
-    assert guess.notes[-1].startswith('the position of the sensor the known geometry does not '
-                                      'hold is a guess and not to be relied on')
+    assert not guess.relied and guess.sensor(110).placed
 
 
 def test_six_motions_that_stand_clear_are_fitted_as_they_are(layout, rocked):
