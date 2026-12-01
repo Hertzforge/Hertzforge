@@ -1980,11 +1980,12 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
     them, each motion counted by its amplitude, with the sensors the
     geometry holds kept at their nodes: those give the frame and the
     size, so only the other sensors' positions are looked for. Each of
-    them is first fitted alone against the sensors that are held, from
-    `WEAK_STARTS` places, and then all are fitted together. A held
-    sensor keeps the axes the three translations gave it, as `turn` set
-    them in the geometry's frame: the rotation in the data is too little
-    to turn the sensors against the held nodes by.
+    them is first placed alone against the sensors that are held, from
+    `WEAK_STARTS` places, with the axes the three translations gave it,
+    and then all are fitted together, their axes free. A held sensor
+    keeps the axes the three translations gave it, as `turn` set them in
+    the geometry's frame: the rotation in the data is too little to turn
+    the sensors against the held nodes by.
 
     Whether the positions found mean anything is read as `fit_weak`
     reads it: from the share of the three weaker motions the layout
@@ -2057,8 +2058,9 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
                                           else np.zeros(3)]) for one in recovered.sensors])
     rng = np.random.default_rng(seed)
 
-    def alone(k: int, turns: Sequence[int], reach: float | None) -> np.ndarray:
-        """Sensor `k` fitted against the held ones, from several places: its pose."""
+    def alone(k: int, reach: float | None) -> np.ndarray:
+        """Sensor `k` placed against the held ones, turned as it is, from several places:
+        its pose."""
         rows = [row for j in (*held, k) for row, _axis, _sign in groups[nodes[j]]]
         index = {row: i for i, row in enumerate(rows)}
         few = {nodes[j]: [(index[row], axis, sign) for row, axis, sign in groups[nodes[j]]]
@@ -2069,18 +2071,22 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
         # a guess is not worth several starts: it is the one nearest the middle
         for trial in range(WEAK_STARTS + 1 if reach is None else 1):
             start[last, 3:] = rng.standard_normal(3) if trial else 0.0
-            tried.append(_held_fit(weighted[rows], few, start, [last] if turns else [], [last],
-                                   WEAK_EVALUATIONS, reach))
+            tried.append(_held_fit(weighted[rows], few, start, [], [last], WEAK_EVALUATIONS,
+                                   reach))
         return min(tried, key=lambda one: one[1])[0][last]
-
-    poses = as_turned.copy()
-    for k in others:
-        poses[k] = alone(k, [k], None)
-    poses, _left = _held_fit(weighted, groups, poses, others, others, WEAK_EVALUATIONS)
 
     def left_of(poses: np.ndarray) -> np.ndarray:
         q, _r = np.linalg.qr(_lines(poses.ravel(), groups, len(used)))
         return weighted - q @ (q.T @ weighted)
+
+    # alone, a sensor is placed with the axes the three translations gave it, which are good
+    # to a few hundredths of a degree. With its axes free as well, a sensor of one axis
+    # fits the few held ones about as well from hundreds of sizes away, turned another way,
+    # and the fit of them all together does not bring it back
+    poses = as_turned.copy()
+    for k in others:
+        poses[k] = alone(k, None)
+    poses, _left = _held_fit(weighted, groups, poses, others, others, WEAK_EVALUATIONS)
 
     left = left_of(poses)
     weak = float(np.sum(weighted[:, TRANSLATIONS:] ** 2))
@@ -2092,7 +2098,7 @@ def place_others(recovered: Recovered, motion: Motion, seed: int = 0) -> Recover
     if not relied:
         poses = as_turned.copy()
         for k in others:
-            poses[k] = alone(k, [], GUESS_REACH)
+            poses[k] = alone(k, GUESS_REACH)
         left = left_of(poses)
     sensors = []
     for k, one in enumerate(recovered.sensors):

@@ -346,6 +346,24 @@ def test_the_held_nodes_set_the_frame_wherever_and_however_large_it_is(layout, r
         np.testing.assert_allclose(1e3 * other.position, one.position, atol=1e-6)
 
 
+def test_the_others_are_placed_the_same_from_every_start():
+    """Twelve sensors of one axis and one of three, against three that are held. Placed alone
+    with its axes free, a sensor of one axis fits the held ones about as well from hundreds
+    of sizes away, turned another way: from three starts in twelve one of them was left
+    there, and the layout gave under 90 % of the weaker motions back. With the axes the
+    translations gave, every start comes to one layout."""
+    some = Layout(kinds=('XYZ',) * 4 + tuple('XYZ'[k % 3] for k in range(12)))
+    tests = [some.table_test(axis, rocking=0.003, own=1.0) for axis in range(3)]
+    turned, six = _set_at(some, tests, (10, 20, 30))
+    first = mg.place_others(turned, six)
+    assert first.relied and some.errors(first)[0] < 0.03
+    for seed in (15, 20, 23):
+        found = mg.place_others(turned, six, seed=seed)
+        assert found.weak_rigid > 0.998, seed
+        for one, other in zip(first.sensors, found.sensors, strict=True):
+            np.testing.assert_allclose(other.position, one.position, atol=1e-4)
+
+
 def test_one_sensor_not_held_is_placed_among_the_rest(layout, rocked):
     """With every sensor but one held, that one is placed where the table rocks on its own,
     and is a guess where it only translates: the held nodes do not vouch for it."""
