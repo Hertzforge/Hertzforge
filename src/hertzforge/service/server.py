@@ -26,6 +26,8 @@ import itertools
 import json
 import logging
 import pkgutil
+import shutil
+import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -1013,6 +1015,68 @@ def shell_stale(folder: Path) -> str | None:
     return (f'The interface in {where} was built before the latest change to its sources in '
             'ui/src, so parts of it may not work with this code. Build it again with '
             '`npm --prefix ui run build`, then start hertzforge again.')
+
+
+def shell_sources() -> Path | None:
+    """The shell's sources beside the package, `ui`, in a source checkout,
+    which holds `ui/src`; None in an installed package, which has none."""
+    ui = _PACKAGE.parents[1] / 'ui'
+    return ui if (ui / 'src').is_dir() else None
+
+
+def _packages_installed(ui: Path) -> bool:
+    """Whether the shell's packages in `ui/node_modules` are the ones its
+    lockfile names: every package the lockfile needs on any machine is
+    there, at its version. A package marked optional is one npm leaves out
+    on other platforms, so it is not asked for."""
+    try:
+        wanted = json.loads((ui / 'package-lock.json').read_text())['packages']
+        # npm keeps what it installed in this file of its own
+        have = json.loads((ui / 'node_modules' / '.package-lock.json').read_text())['packages']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    # Compared by content, not by the files' times: a pull rewrites the
+    # lockfile, and gives it a new time, whenever any line of it changes
+    return all(name in have and have[name].get('version') == entry.get('version')
+               for name, entry in wanted.items()
+               if name.startswith('node_modules/') and not entry.get('optional'))
+
+
+def shell_unbuildable() -> str | None:
+    """Why the shell of a source checkout cannot be built here without
+    downloading anything, with what to run, or None when it can: Node.js is
+    on the path and the shell's packages are installed as its lockfile
+    names them.
+
+    Installing the packages (`npm ci --prefix ui`) downloads them, which a
+    machine on a closed network cannot do and should not be made to try at
+    start, so that is named and not run."""
+    if shutil.which('npm') is None:
+        return ('Node.js is not on the PATH, so the interface is not built again here: build it '
+                'with `npm --prefix ui run build`, then start hertzforge again.')
+    if not _packages_installed(_PACKAGE.parents[1] / 'ui'):
+        return ("The interface's packages are not the ones ui/package-lock.json names, so it is "
+                'not built again here. Install them with `npm ci --prefix ui`, which downloads '
+                'them, then start hertzforge again.')
+    return None
+
+
+def build_shell() -> str | None:
+    """Build the shell of a source checkout from its sources, as
+    `npm --prefix ui run build` does, where `shell_unbuildable` finds
+    nothing in the way. None once it is built, or else one line saying why
+    it was not."""
+    why = shell_unbuildable()
+    if why is not None:
+        return why
+    # a failed build is said in words, with its last line, and the older build served
+    done = subprocess.run([shutil.which('npm'), 'run', 'build'], cwd=_PACKAGE.parents[1] / 'ui',
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout or '').strip().splitlines()
+        return ('Building the interface failed' + (f': {said[-1].strip()}' if said else '')
+                + '. `npm --prefix ui run build` shows the whole of it.')
+    return None
 
 
 def shell_response(folder: Path, request: Request) -> Response | None:

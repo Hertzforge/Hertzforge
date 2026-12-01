@@ -97,11 +97,14 @@ environment, the second fetches the plate test data the tests read (and
 `scripts/dev.sh` then starts the analysis service on 8791, the control service on 8792 and the shell on
 http://127.0.0.1:5191/. `?mock=1` runs the shell alone, its control side on synthetic data.
 
-`hertzforge` with no command also runs from a checkout once the shell is built (`npm ci --prefix ui`,
-then `npm --prefix ui run build`). It serves that build and the Python code as it stands, so the
-shell is built again after its sources change, as after a pull. When the build is older than the
-files in `ui/src` and `ui/static`, the command says so as it starts. A copy of a build in
-`src/hertzforge/shell` is served only while it is the newer of the two.
+`hertzforge` with no command also runs from a checkout once the shell's packages are installed
+(`npm ci --prefix ui`). It serves the Python code as it stands and the shell's last build, so when
+there is no build, or it is older than the files in `ui/src` and `ui/static`, as after a pull, it
+builds the shell again as it starts (`npm --prefix ui run build`, about 12 seconds). It does not
+install the packages itself, since that downloads them: when `ui/node_modules` is not what
+`ui/package-lock.json` names, or Node.js is not on the path, or the build fails, it says so and
+serves the older build with a line saying it is old. A copy of a build in `src/hertzforge/shell` is
+served only while it is the newer of the two.
 
 The desktop app (`desktop/`) carries the shell, both services and its own Python, so it needs
 nothing else installed. `desktop/packaging/build.sh` builds it and its installers;

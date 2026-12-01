@@ -1203,6 +1203,12 @@ def _58_dataset(data, record, abscissa, ordinates, binary=False):
     reference_node, reference_direction = (
         parse_dof(data.reference_dof[record])
         if data.reference_dof is not None else (0, ''))
+    if data.reference_dof is not None and reference_node == 0:
+        # the header's reference node 0 is how the format says there is no reference, as
+        # `_parse_58` reads it, so the reference would come back gone
+        raise ValueError(f'record {record + 1} is referenced to {data.reference_dof[record]}, '
+                         'and a UNV function reads reference node 0 as no reference: renumber '
+                         'node 0 before writing it as UNV')
 
     abscissa = np.asarray(abscissa, dtype=np.float64)
     ordinate = np.atleast_1d(ordinates[record])
@@ -1420,8 +1426,9 @@ def save(obj: Any, path: str | os.PathLike,
     binary variant and are written as ASCII.
 
     Raises ValueError for a pyramid element, which dataset 2412 has no
-    descriptor for, and for a shape coordinate that is not a direction
-    dataset 55 can hold.
+    descriptor for, for a shape coordinate that is not a direction
+    dataset 55 can hold, and for a function referenced to node 0, which
+    dataset 58 reads as no reference.
     """
     from ..core.geometry import Geometry
 
