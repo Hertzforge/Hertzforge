@@ -1,8 +1,9 @@
-//! The unseen drive's guard: drive the controls do not see, on a setup with
-//! more drives than controls, read before every play and stopped before it
-//! is sent. A probe adds such drive to `matrix`'s, growing every play: as one
-//! tone it is stopped by its share of the drive's energy, as a narrow band by
-//! its peak. Square and tall setups are read but never judged.
+//! The unseen drive's guard, read before every play and stopped before it is
+//! sent: on a setup with more drives than controls, the drive the controls
+//! do not see and all drive outside the band; on a square or tall setup, the
+//! drive outside the band alone. A probe adds unseen drive to `matrix`'s,
+//! growing every play: as one tone it is stopped by its share of the drive's
+//! energy, as a narrow band by its peak.
 
 mod common;
 
@@ -315,52 +316,74 @@ fn mimo_twr_an_unseen_drive_alarm_is_raised_recorded_and_changes_nothing() {
     assert!(json.contains("\"unseen_share\""), "{json}");
 }
 
-/// `matrix`'s drive with a steady offset on the first drive: drive outside
-/// the band, which counts as unseen on any setup.
-struct OffsetFactory(Arc<dyn MimoTwrLawFactory>);
-struct OffsetLaw(Box<dyn hertzforge_mimo_twr::MimoTwrLaw + Send>, usize);
+/// `matrix`'s drive with a tone added on the first drive at `hz` (snapped to
+/// the record's line spacing; 0 is a steady offset), `first_v` on the seed
+/// and `growth` times more on every later call. Not along a null vector:
+/// on a square or tall setup there is none, and in band the controls see it.
+struct ToneFactory {
+    inner: Arc<dyn MimoTwrLawFactory>,
+    hz: f64,
+    first_v: f64,
+    growth: f64,
+}
+struct ToneLaw {
+    inner: Box<dyn hertzforge_mimo_twr::MimoTwrLaw + Send>,
+    drives: usize,
+    w: f64,
+    amp: f64,
+    growth: f64,
+}
 
-impl MimoTwrLawFactory for OffsetFactory {
+impl MimoTwrLawFactory for ToneFactory {
     fn build(
         &self,
         setup: &hertzforge_mimo_twr::Setup,
     ) -> Result<Box<dyn hertzforge_mimo_twr::MimoTwrLaw + Send>, hertzforge_mimo_twr::LawFault>
     {
-        Ok(Box::new(OffsetLaw(self.0.build(setup)?, setup.drives)))
+        let df = setup.fs_hz / setup.record_len as f64;
+        let f = (self.hz / df).round() * df;
+        Ok(Box::new(ToneLaw {
+            inner: self.inner.build(setup)?,
+            drives: setup.drives,
+            w: std::f64::consts::TAU * f / setup.fs_hz,
+            amp: self.first_v,
+            growth: self.growth,
+        }))
     }
     fn describe(&self) -> hertzforge_mimo_twr::LawDescriptor {
-        self.0.describe()
+        self.inner.describe()
     }
     fn manifest(&self) -> hertzforge_mimo_twr::LawManifest {
-        self.0.manifest()
+        self.inner.manifest()
     }
     fn kind(&self) -> hertzforge_mimo_twr::LawKind {
-        self.0.kind()
+        self.inner.kind()
     }
 }
 
-impl OffsetLaw {
-    /// The first drive's span of the call's drive: drives are laid out one
-    /// after another.
-    fn offset(&self, out: &mut hertzforge_mimo_twr::PlayOutputs) {
-        let n = out.drive.len() / self.1;
-        for x in out.drive.iter_mut().take(n) {
-            *x += 0.002;
+impl ToneLaw {
+    /// The first drive's span of the call's drive (drives are laid out one
+    /// after another) takes the tone; the next call's is larger.
+    fn add(&mut self, out: &mut hertzforge_mimo_twr::PlayOutputs) {
+        let n = out.drive.len() / self.drives;
+        for (t, x) in out.drive.iter_mut().take(n).enumerate() {
+            *x += self.amp * (self.w * t as f64).cos();
         }
+        self.amp *= self.growth;
     }
 }
 
-impl hertzforge_mimo_twr::MimoTwrLaw for OffsetLaw {
+impl hertzforge_mimo_twr::MimoTwrLaw for ToneLaw {
     fn name(&self) -> &str {
-        self.0.name()
+        self.inner.name()
     }
     fn seed(
         &mut self,
         inputs: &hertzforge_mimo_twr::PlayInputs<'_>,
         out: &mut hertzforge_mimo_twr::PlayOutputs,
     ) -> Result<(), hertzforge_mimo_twr::LawFault> {
-        self.0.seed(inputs, out)?;
-        self.offset(out);
+        self.inner.seed(inputs, out)?;
+        self.add(out);
         Ok(())
     }
     fn iterate(
@@ -368,45 +391,179 @@ impl hertzforge_mimo_twr::MimoTwrLaw for OffsetLaw {
         inputs: &hertzforge_mimo_twr::PlayInputs<'_>,
         out: &mut hertzforge_mimo_twr::PlayOutputs,
     ) -> Result<(), hertzforge_mimo_twr::LawFault> {
-        self.0.iterate(inputs, out)?;
-        self.offset(out);
+        self.inner.iterate(inputs, out)?;
+        self.add(out);
         Ok(())
     }
 }
 
-/// On a square or tall setup the readings are taken but not judged: a
-/// drive with an offset (drive outside the band, so unseen on any setup)
-/// reads over every limit and neither alarms nor stops.
+fn tone(hz: f64, first_v: f64, growth: f64) -> Arc<dyn MimoTwrLawFactory> {
+    Arc::new(ToneFactory {
+        inner: builtin("matrix"),
+        hz,
+        first_v,
+        growth,
+    })
+}
+
+/// `s` identified and through its prediction, under `law`, every drive's
+/// ceiling 1.0 V, on `mode`, with `cfg_edit` applied.
+fn engine_on(
+    s: TwrStructure,
+    mode: LadderMode,
+    law: Arc<dyn MimoTwrLawFactory>,
+    st: &Station,
+    cfg_edit: impl Fn(&mut MimoTwrConfig),
+) -> MimoTwrEngine {
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    for c in cfg.channels.iter_mut() {
+        if c.role == ChannelRole::Drive {
+            c.ceiling_vpk = Some(1.0);
+        }
+    }
+    cfg.ladder.mode = mode;
+    cfg_edit(&mut cfg);
+    let mut e = MimoTwrEngine::new(cfg, Arc::new(r), law, whole).unwrap();
+    e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+    e.identify().unwrap();
+    widen_held(&mut e);
+    e
+}
+
+fn readings_of(e: &MimoTwrEngine) -> String {
+    e.reports()
+        .iter()
+        .map(|r| {
+            let u = r.unseen_drive.as_ref().expect("every play is read");
+            format!(
+                "#{} {} dB: share {:.3e} %, peak {:.3e} %",
+                r.play_index,
+                r.rung_db,
+                u.share_pct,
+                u.worst_peak().0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The square and tall setups, with as many controls as drives or more.
+const NOT_WIDE: [TwrStructure; 2] = [TwrStructure::Linear4x4, TwrStructure::Tall6x3];
+
+/// On a square or tall setup, drive outside the band (a steady offset, and a
+/// tone just above the band's top), growing half as much again every play,
+/// is stopped before it is sent at the guard's defaults, on either ladder:
+/// the manual run holds and nothing more is sent; the automatic run ends
+/// safe. Every play that was sent read within the stops. Above the band the
+/// simulated structure responds to the tone, so it starts at 0.12 V rather
+/// than 0.05 V, to reach the stop before the error's own guards see it.
 #[test]
-fn mimo_twr_the_unseen_drive_is_judged_only_with_more_drives_than_controls() {
-    for s in [TwrStructure::Linear4x4, TwrStructure::Tall6x3] {
-        let r = reference(s, SECTION, 11);
-        let mut cfg = config(s, &r, "matrix");
-        cfg.limits.unseen_share_alarm_pct = Some(1e-6);
-        cfg.limits.unseen_share_stop_pct = Some(1e-6);
-        cfg.limits.unseen_peak_alarm_pct = Some(1e-6);
-        cfg.limits.unseen_peak_stop_pct = Some(1e-6);
+fn mimo_twr_drive_outside_the_band_is_stopped_before_it_is_sent_on_square_and_tall_setups() {
+    for s in NOT_WIDE {
+        for (hz, first_v) in [(0.0, 0.05), (s.band_hz().1 + 10.0, 0.12)] {
+            let law = || tone(hz, first_v, 1.5);
+            let st = Station::new(station(s));
+            let mut e = engine_on(s, LadderMode::Manual, law(), &st, |_| {});
+            let err = play_until_refused(&mut e);
+            eprintln!(
+                "{} {hz} Hz: {err}\n{}\n{}",
+                s.name(),
+                plays_line(&e),
+                readings_of(&e)
+            );
+            assert_eq!(err.reason(), "unseen_drive", "{} {hz} Hz: {err}", s.name());
+            assert!(err.to_string().contains("outside the band"), "{err}");
+            assert_eq!(e.state(), (RunState::Held, Phase::UnseenDriveHold));
+            let hold = e.unseen_hold().cloned().expect("the hold");
+            assert!(hold.trip.value >= hold.trip.bound, "{hold:?}");
+            played_within_the_stops(&e);
+            let sent = starts(&st);
+            assert_eq!(e.play().unwrap_err().reason(), "wrong_state");
+            assert_eq!(starts(&st), sent);
+
+            let st = Station::new(station(s));
+            let mut e = engine_on(s, LadderMode::Auto, law(), &st, |_| {});
+            let end = e.run_to_end().unwrap();
+            eprintln!(
+                "{} {hz} Hz: {:?} {}: {}",
+                s.name(),
+                end.outcome,
+                end.reason,
+                end.detail
+            );
+            assert_eq!(end.outcome, Outcome::SafeStop, "{}", end.detail);
+            assert_eq!(
+                end.reason,
+                "unseen_drive",
+                "{} {hz} Hz: {}",
+                s.name(),
+                end.detail
+            );
+            played_within_the_stops(&e);
+            assert_eq!(starts(&st), played_before_runs(&e) + e.reports().len());
+        }
+    }
+}
+
+/// What the guard judges on each kind of setup. On a square or tall setup
+/// it judges drive outside the band: a 2 mV steady offset on the first drive,
+/// at stops of 1e-6 %, is stopped before the first play is sent. In band it
+/// judges nothing there: an in-band tone added to the drive, at the same
+/// stops, reads nothing and neither alarms nor stops, and the run plays. With
+/// more drives than controls it judges in band as well.
+#[test]
+fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide(
+) {
+    let tight = |c: &mut MimoTwrConfig| {
+        c.limits.unseen_share_alarm_pct = Some(1e-6);
+        c.limits.unseen_share_stop_pct = Some(1e-6);
+        c.limits.unseen_peak_alarm_pct = Some(1e-6);
+        c.limits.unseen_peak_stop_pct = Some(1e-6);
+    };
+    for s in NOT_WIDE {
+        // Outside the band: judged.
         let st = Station::new(station(s));
-        let law: Arc<dyn MimoTwrLawFactory> = Arc::new(OffsetFactory(builtin("matrix")));
-        let mut e = MimoTwrEngine::new(cfg, Arc::new(r), law, whole).unwrap();
-        e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
-            .unwrap();
-        e.identify().unwrap();
-        widen_held(&mut e);
+        let mut e = engine_on(s, LadderMode::Auto, tone(0.0, 0.002, 1.0), &st, tight);
+        assert!(!e.judges_in_band(), "{}", s.name());
+        let before = starts(&st);
+        let end = e.run_to_end().unwrap();
+        eprintln!("{} offset: {:?}: {}", s.name(), end.outcome, end.detail);
+        assert_eq!(
+            end.outcome,
+            Outcome::SafeStop,
+            "{}: {}",
+            s.name(),
+            end.detail
+        );
+        assert_eq!(end.reason, "unseen_drive", "{}: {}", s.name(), end.detail);
+        assert!(e.reports().is_empty(), "{}: {}", s.name(), plays_line(&e));
+        assert_eq!(
+            starts(&st),
+            before,
+            "{}: the refused play was sent",
+            s.name()
+        );
+
+        // In the band: not judged.
+        let st = Station::new(station(s));
+        let mut e = engine_on(s, LadderMode::Auto, tone(300.0, 0.02, 1.0), &st, tight);
         let end = e.run_to_end().unwrap();
         eprintln!(
-            "{}: {:?}: {}\n{}",
+            "{} in band: {:?}: {}\n{}\n{}",
             s.name(),
             end.outcome,
             end.detail,
-            plays_line(&e)
+            plays_line(&e),
+            readings_of(&e)
         );
         assert_ne!(end.reason, "unseen_drive", "{}: {}", s.name(), end.detail);
         assert!(!e.reports().is_empty(), "{}: nothing played", s.name());
         for p in e.reports() {
             let u = p.unseen_drive.as_ref().expect("read on every setup");
             assert!(
-                u.share_pct > 1e-6 && u.worst_peak().0 > 1e-6,
+                u.share_pct < 1e-6 && u.worst_peak().0 < 1e-6,
                 "{}: #{} {u:?}",
                 s.name(),
                 p.play_index
@@ -424,11 +581,14 @@ fn mimo_twr_the_unseen_drive_is_judged_only_with_more_drives_than_controls() {
             );
         }
     }
+    let st = Station::new(station(WIDE));
+    assert!(engine(wide_config(LadderMode::Auto), builtin("matrix"), &st).judges_in_band());
 }
 
 /// Every play of `matrix` on `s`, at stops far under anything the wide
-/// setup's laws read: on a square or tall setup the readings are nothing and
-/// the guard never stops the run.
+/// setup's laws read: on a square or tall setup `matrix` puts no drive
+/// outside the band, so the readings are nothing and the guard never stops
+/// the run.
 fn inert_on(s: TwrStructure) {
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");

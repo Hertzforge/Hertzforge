@@ -1652,3 +1652,87 @@ fn mimo_twr_an_unseen_drive_stop_at_100_or_off_is_not_stated() {
         assert_eq!(l.unseen_stops_off(), off);
     }
 }
+
+/// On a square setup the engine reads, and so judges, drive outside the band
+/// alone. The 2 x 2 setup with a model in which both controls see only the
+/// drives' sum on every line (rank one): the drives in opposition on a line
+/// of the band are drive the model says no control sees, which a split of
+/// the band reads as all unseen; the engine does not read it, so no stop or
+/// alarm, at limits far under it. A steady offset on a drive is outside the
+/// band and is read and stopped.
+#[test]
+fn mimo_twr_a_square_setup_judges_drive_outside_the_band_and_not_a_rank_deficient_band() {
+    use crate::judge::{projection, unseen_drive};
+    use crate::run::judge_unseen;
+    let lines = 513;
+    let mut response = MatrixStack::zeros(lines, 2, 2);
+    for k in 0..lines {
+        for r in 0..2 {
+            for c in 0..2 {
+                response.set(k, r, c, C64::new(1.0, 0.0));
+            }
+        }
+    }
+    let model = crate::setup::Model {
+        grid_df_hz: 1.0,
+        response,
+        limit_response: MatrixStack::zeros(lines, 0, 2),
+        coherence: vec![1.0; 2 * lines],
+        limit_coherence: vec![],
+        trusted: vec![true; 2 * lines],
+        coherence_floor: None,
+        condition: vec![f64::INFINITY; lines],
+    };
+    let (mut e, fired) = armed_on_record();
+    assert!(!e.judges_in_band());
+    let _ = e.take_model(model.clone(), &[1.0, 1.0]);
+    let r = e.record();
+    let (n, fs) = (r.record_len, r.fs_hz);
+    let mid = 0.5 * (r.band_hz[0] + r.band_hz[1]);
+    let k = (mid * n as f64 / fs).round();
+    let tone: Vec<f64> = (0..n)
+        .map(|t| 0.5 * (std::f64::consts::TAU * k * t as f64 / n as f64).cos())
+        .collect();
+    let opposed: Vec<f64> = tone
+        .iter()
+        .copied()
+        .chain(tone.iter().map(|v| -v))
+        .collect();
+    let band = (r.band_hz[0], r.band_hz[1]);
+    // Split in the band, the model calls all of it unseen.
+    let split = unseen_drive(
+        &opposed,
+        2,
+        projection(&model).as_ref(),
+        true,
+        1.0,
+        fs,
+        band,
+        &[1.0, 1.0],
+    )
+    .expect("a reading");
+    assert!(split.share_pct > 99.0, "{split:?}");
+    // The engine on the square setup: nothing in band is read or judged.
+    let tight = unseen_limits(Some(1e-6), Some(1e-6), Some(1e-6), Some(1e-6));
+    let drives = vec!["2".to_string(), "3".to_string()];
+    let u = e.read_unseen(&opposed).expect("a reading");
+    assert!(u.share_pct < 1e-12 && u.worst_peak().0 < 1e-9, "{u:?}");
+    let (stop, alarms) = judge_unseen(&tight, &drives, Some(&u));
+    assert_eq!((stop, alarms.len()), (None, 0), "{u:?}");
+    // A steady 0.3 V on the first drive: outside the band, read whole and
+    // stopped at the defaults on its peak, 30 % of the 1 V ceiling.
+    let mut offset = opposed.clone();
+    for v in offset[..n].iter_mut() {
+        *v += 0.3;
+    }
+    let u = e.read_unseen(&offset).expect("a reading");
+    assert!((u.peak_v[0] - 0.3).abs() < 1e-9, "{u:?}");
+    let defaults = unseen_limits(Some(5.0), Some(20.0), Some(10.0), Some(25.0));
+    let (stop, _) = judge_unseen(&defaults, &drives, Some(&u));
+    let t = stop.expect("stopped");
+    assert_eq!(
+        (t.kind, t.channel.as_deref()),
+        (TripKind::UnseenPeak, Some("2"))
+    );
+    assert!(!fired.load(std::sync::atomic::Ordering::SeqCst));
+}

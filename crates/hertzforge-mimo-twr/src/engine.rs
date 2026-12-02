@@ -292,9 +292,11 @@ pub struct DriveLimits {
     pub divergence_plays: u32,
     /// Unusable law calls in a row that end the run `law_fault`.
     pub law_misses: u32,
-    /// The unseen drive's limits, judged before every play on a setup with
-    /// more drives than controls (on any other setup they are not judged):
-    /// its share of the whole drive's energy, percent, and its peak on
+    /// The unseen drive's limits, judged before every play on every setup:
+    /// with more drives than controls on the in-band drive the controls do
+    /// not see and all drive outside the band, with as many controls as
+    /// drives or more on the drive outside the band alone (nothing in band
+    /// is judged there). Its share of the whole drive's energy, percent, and its peak on
     /// any drive as a share of that drive's ceiling, percent, each with an
     /// alarm (shown and recorded) and a stop (the play is not sent). `None`
     /// is off. A value given must be finite, above 0 and at most
@@ -621,12 +623,14 @@ pub struct Readings {
     pub condition_max: f64,
 }
 
-/// The unseen drive of a play: the part of the drive, on each line of the
-/// band, that the identified model says no control sees (the drive less its
-/// projection onto what the controls see, `(I - H^+ H) D`, each record line
-/// on its nearest grid line, as the opposition ratio splits it), and all of
-/// the drive outside the band, DC included. Read before the play on the
-/// drive as it is played, at the rung.
+/// The unseen drive of a play: all of the drive outside the band, DC
+/// included, and, on a setup with more drives than controls, the part of the
+/// drive on each line of the band that the identified model says no control
+/// sees (the drive less its projection onto what the controls see,
+/// `(I - H^+ H) D`, each record line on its nearest grid line, as the
+/// opposition ratio splits it). On a setup with as many controls as drives or
+/// more nothing in band is read: there it is the drive outside the band
+/// alone. Read before the play on the drive as it is played, at the rung.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnseenDrive {
     /// The unseen drive's energy over the whole drive's, percent (0 when
@@ -683,9 +687,11 @@ pub struct PlayReport {
     /// kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_level_drive_rms: Option<f64>,
-    /// The unseen drive of the drive as played, read before the play.
-    /// `None` for a report from before it was kept, or when the model gave
-    /// no split.
+    /// The unseen drive of the drive as played, read before the play (the
+    /// drive outside the band alone with as many controls as drives or
+    /// more). `None` for a report from before it was kept, or when the
+    /// reading could not be made (with more drives than controls, the model
+    /// gave no split).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unseen_drive: Option<UnseenDrive>,
 }

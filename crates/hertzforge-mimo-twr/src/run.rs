@@ -2024,29 +2024,12 @@ impl MimoTwrEngine {
             std::borrow::Cow::Borrowed(&at_rung)
         };
         // The unseen drive of the drive as it will be played, read before
-        // it is sent, on the identified model whatever the law does with its
-        // own.
-        let unseen = {
-            let model = self.model.as_ref().expect("identified");
-            unseen_drive(
-                &played,
-                self.drive_ids.len(),
-                self.proj.as_ref(),
-                model.grid_df_hz,
-                self.config.fs_hz,
-                self.band,
-                &self.ceilings,
-            )
-        };
-        // The unseen drive's limits, on a setup with more drives than
-        // controls only: a stop and the play is not sent.
-        let mut guard_alarms = Vec::new();
-        if self.drive_ids.len() > self.control_ids.len() {
-            let (stop, alarms) = self.judge_unseen(unseen.as_ref());
-            if let Some(t) = stop {
-                return Err(self.unseen_stop(t, unseen, rung_db));
-            }
-            guard_alarms = alarms;
+        // it is sent, and its limits judged on every setup: a stop and the
+        // play is not sent.
+        let unseen = self.read_unseen(&played);
+        let (stop, guard_alarms) = self.judge_unseen(unseen.as_ref());
+        if let Some(t) = stop {
+            return Err(self.unseen_stop(t, unseen, rung_db));
         }
         self.last_played = Some((drive_full.clone(), self.rung));
         let plan = self.watch_plan(Some(s));
@@ -2597,6 +2580,32 @@ impl MimoTwrEngine {
         self.phase = Phase::Iterating;
     }
 
+    /// Whether the unseen drive's guard judges drive in the band: on a setup
+    /// with more drives than controls only. On any setup it judges all drive
+    /// outside the band.
+    pub fn judges_in_band(&self) -> bool {
+        self.drive_ids.len() > self.control_ids.len()
+    }
+
+    /// The unseen drive of `played` (the drive as it will be played), on the
+    /// identified model whatever the law does with its own: with more drives
+    /// than controls, the in-band part the controls do not see and all drive
+    /// outside the band; with as many controls as drives or more, the drive
+    /// outside the band alone, nothing in band being judged there.
+    pub(crate) fn read_unseen(&self, played: &[f64]) -> Option<UnseenDrive> {
+        let model = self.model.as_ref()?;
+        unseen_drive(
+            played,
+            self.drive_ids.len(),
+            self.proj.as_ref(),
+            self.judges_in_band(),
+            model.grid_df_hz,
+            self.config.fs_hz,
+            self.band,
+            &self.ceilings,
+        )
+    }
+
     /// The unseen drive's limits against `u`: [`judge_unseen`] with the
     /// run's limits and drives.
     fn judge_unseen(&self, u: Option<&UnseenDrive>) -> (Option<Trip>, Vec<Trip>) {
@@ -2609,7 +2618,7 @@ impl MimoTwrEngine {
     /// ends safe at its rung. The law's call behind the refused drive is
     /// reported as not used.
     fn unseen_stop(&mut self, t: Trip, reading: Option<UnseenDrive>, rung_db: f64) -> EngineError {
-        let detail = unseen_detail(&t, rung_db, reading.as_ref());
+        let detail = unseen_detail(&t, rung_db, reading.as_ref(), self.judges_in_band());
         self.trips.push(t.clone());
         if let Some(c) = self.pending_call.as_mut() {
             c.used = false;
@@ -2720,7 +2729,12 @@ impl MimoTwrEngine {
             }
             UnseenHoldChoice::End => {
                 self.held_from = None;
-                let detail = unseen_detail(&hold.trip, hold.rung_db, hold.reading.as_ref());
+                let detail = unseen_detail(
+                    &hold.trip,
+                    hold.rung_db,
+                    hold.reading.as_ref(),
+                    self.judges_in_band(),
+                );
                 self.finish(Outcome::SafeStop, "unseen_drive", detail, Some(hold.trip));
             }
         }
@@ -3245,24 +3259,33 @@ pub fn judge_unseen(
 
 /// The words for an unseen drive stop on the play at `rung_db`, from the
 /// play's reading: none, or one that is not a number, could not be made.
-pub fn unseen_detail(t: &Trip, rung_db: f64, reading: Option<&UnseenDrive>) -> String {
+/// `wide`: the setup has more drives than controls, so the reading is the
+/// drive the controls do not see (all drive outside the band with it);
+/// otherwise it is the drive outside the band alone.
+pub fn unseen_detail(t: &Trip, rung_db: f64, reading: Option<&UnseenDrive>, wide: bool) -> String {
     let at = format!("the play at {rung_db} dB was not sent");
     let read =
         reading.is_some_and(|u| !u.share_pct.is_nan() && u.peak_pct.iter().all(|p| !p.is_nan()));
+    let what = if wide {
+        "its unseen drive (the part the controls do not see)"
+    } else {
+        "its drive outside the band"
+    };
     match (t.kind, &t.channel) {
+        _ if !read && wide => format!(
+            "{at}: {what} could not be read (the identified model could not be split, or the \
+             reading is not a number), so all of its drive counts as unseen"
+        ),
         _ if !read => format!(
-            "{at}: its unseen drive (the part the controls do not see) could not be read (the \
-             identified model could not be split, or the reading is not a number), so all of its \
-             drive counts as unseen"
+            "{at}: {what} could not be read (the reading is not a number), so all of its drive \
+             counts as outside the band"
         ),
         (TripKind::UnseenPeak, Some(d)) => format!(
-            "{at}: its unseen drive (the part the controls do not see) peaks at {:.1} % of drive \
-             {d}'s ceiling, at or over the stop at {} %",
+            "{at}: {what} peaks at {:.1} % of drive {d}'s ceiling, at or over the stop at {} %",
             t.value, t.bound
         ),
         _ => format!(
-            "{at}: its unseen drive (the part the controls do not see) carries {:.1} % of the \
-             drive's energy, at or over the stop at {} %",
+            "{at}: {what} carries {:.1} % of the drive's energy, at or over the stop at {} %",
             t.value, t.bound
         ),
     }

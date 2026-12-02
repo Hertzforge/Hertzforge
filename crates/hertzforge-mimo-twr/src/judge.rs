@@ -235,28 +235,43 @@ pub fn drive_readings(
 }
 
 /// The unseen drive of `drive` (`drives * len`, as it is played): on each
-/// record line inside `band_hz`, the drive less its projection onto what the
-/// controls see, `(I - P) D` with `P = H^+ H` from [`projection`] on the
-/// nearest grid line, as [`drive_readings`] splits it; on each line outside
-/// the band, DC included, the whole drive, since the model is not trusted
-/// there to say the controls see it. Its energy share of the whole drive's
-/// energy, and each drive's peak of its time record, in volts and against
-/// `ceilings`. `None` when the reading cannot be made: the model gave no
-/// split, the record cannot be transformed, or the unseen record or its
-/// energy is not a number. A drive with no energy reads 0: nothing is divided by zero.
+/// line outside `band_hz`, and at DC even when the band starts at 0 Hz (the
+/// engine's band never takes DC), the whole drive, since the model is
+/// not trusted there to say the controls see it; on each record line inside
+/// the band, when `in_band` is true (a setup with more drives than
+/// controls), the drive less its projection onto what the controls see,
+/// `(I - P) D` with `P = H^+ H` from [`projection`] on the nearest grid
+/// line, as [`drive_readings`] splits it, and when it is false (as many
+/// controls as drives or more) nothing: the in-band drive is not judged
+/// there, so a rank-deficient line cannot read as unseen. Its energy share
+/// of the whole drive's energy, and each drive's peak of its time record, in
+/// volts and against `ceilings`. `None` when the reading cannot be made: the
+/// model gave no split where one is needed (`in_band`), the record cannot be
+/// transformed, or the unseen record or its energy is not a number. A drive
+/// with no energy reads 0: nothing is divided by zero.
+#[allow(clippy::too_many_arguments)]
 pub fn unseen_drive(
     drive: &[f64],
     drives: usize,
     proj: Option<&MatrixStack>,
+    in_band: bool,
     grid_df_hz: f64,
     fs_hz: f64,
     band_hz: (f64, f64),
     ceilings: &[f64],
 ) -> Option<UnseenDrive> {
-    let p = proj?;
-    if drives == 0 || p.lines() == 0 || grid_df_hz.is_nan() || grid_df_hz <= 0.0 {
+    if drives == 0 {
         return None;
     }
+    let p = if in_band {
+        let p = proj?;
+        if p.lines() == 0 || grid_df_hz.is_nan() || grid_df_hz <= 0.0 {
+            return None;
+        }
+        Some(p)
+    } else {
+        None
+    };
     let len = drive.len() / drives;
     let lines = len / 2 + 1;
     let spec = channels_rfft(drive, drives, len).ok()?;
@@ -272,18 +287,22 @@ pub fn unseen_drive(
         } else {
             2.0
         };
-        let in_band = f >= band_hz.0 && f <= band_hz.1;
-        let g = ((f / grid_df_hz).round() as usize).min(p.lines() - 1);
+        // DC is outside the band whatever its lower edge: the engine's band
+        // never takes line 0 (it is not excited or identified there).
+        let inside = k > 0 && f >= band_hz.0 && f <= band_hz.1;
         for i in 0..drives {
             let d = spec[i * lines + k];
-            let u = if in_band {
-                let mut seen = C64::new(0.0, 0.0);
-                for j in 0..drives {
-                    seen += p.get(g, i, j) * spec[j * lines + k];
+            let u = match (inside, p) {
+                (false, _) => d,
+                (true, None) => C64::new(0.0, 0.0),
+                (true, Some(p)) => {
+                    let g = ((f / grid_df_hz).round() as usize).min(p.lines() - 1);
+                    let mut seen = C64::new(0.0, 0.0);
+                    for j in 0..drives {
+                        seen += p.get(g, i, j) * spec[j * lines + k];
+                    }
+                    d - seen
                 }
-                d - seen
-            } else {
-                d
             };
             unseen[i * lines + k] = u;
             num += w * u.norm_sqr();
@@ -423,6 +442,7 @@ mod tests {
                 &drive,
                 2,
                 Some(&proj),
+                true,
                 model.grid_df_hz,
                 fs,
                 band,
@@ -450,6 +470,7 @@ mod tests {
                 &quiet,
                 2,
                 Some(&proj),
+                true,
                 model.grid_df_hz,
                 fs,
                 band,
@@ -492,7 +513,8 @@ mod tests {
                 .collect()
         };
         let read = |drive: &[f64]| {
-            unseen_drive(drive, 2, Some(&proj), 100.0, fs, band, &[10.0, 10.0]).expect("a reading")
+            unseen_drive(drive, 2, Some(&proj), true, 100.0, fs, band, &[10.0, 10.0])
+                .expect("a reading")
         };
         // In the band alone: nothing unseen.
         let inside: Vec<f64> = [tone(100.0, 1.0), tone(100.0, 0.5)].concat();
@@ -523,6 +545,95 @@ mod tests {
     }
 
     #[test]
+    fn mimo_twr_with_the_band_not_split_only_drive_outside_the_band_reads_unseen() {
+        // A square 2 by 2 model whose every line is rank one: split in the
+        // band, a tone the controls cannot place reads unseen; not split
+        // (as many controls as drives), it reads nothing, and DC or a tone
+        // just above the band still read as the whole of the drive. No split
+        // is needed for it.
+        let mut response = MatrixStack::zeros(6, 2, 2);
+        for k in 0..6 {
+            for r in 0..2 {
+                for c in 0..2 {
+                    response.set(k, r, c, C64::new(1.0, 0.0));
+                }
+            }
+        }
+        let model = Model {
+            grid_df_hz: 100.0,
+            response,
+            limit_response: MatrixStack::zeros(0, 0, 2),
+            coherence: vec![1.0; 12],
+            limit_coherence: Vec::new(),
+            trusted: vec![true; 12],
+            coherence_floor: None,
+            condition: vec![f64::INFINITY; 6],
+        };
+        let proj = projection(&model).expect("a split");
+        let (fs, len) = (1024.0, 1024);
+        let band = (20.0, 200.0);
+        let tone = |hz: f64, a: f64| -> Vec<f64> {
+            (0..len)
+                .map(|t| a * (2.0 * std::f64::consts::PI * hz * t as f64 / fs).cos())
+                .collect()
+        };
+        // Drives in opposition at 100 Hz: the controls see nothing of it.
+        let inside: Vec<f64> = [tone(100.0, 1.0), tone(100.0, -1.0)].concat();
+        let split = unseen_drive(
+            &inside,
+            2,
+            Some(&proj),
+            true,
+            100.0,
+            fs,
+            band,
+            &[10.0, 10.0],
+        )
+        .expect("a reading");
+        assert!(split.share_pct > 99.0, "{split:?}");
+        for p in [Some(&proj), None] {
+            let u = unseen_drive(&inside, 2, p, false, 100.0, fs, band, &[10.0, 10.0])
+                .expect("a reading");
+            // Round-off of the transform out of the band, no more.
+            assert!(u.share_pct < 1e-12, "{u:?}");
+            assert!(u.worst_peak().0 < 1e-9, "{u:?}");
+            for (hz, a) in [(0.0, 0.4), (201.0, 0.4)] {
+                let mut d = tone(hz, a);
+                d.extend(vec![0.0; len]);
+                let u = unseen_drive(&d, 2, p, false, 100.0, fs, band, &[10.0, 10.0])
+                    .expect("a reading");
+                assert!((u.share_pct - 100.0).abs() < 1e-9, "{hz} Hz: {u:?}");
+                assert!((u.peak_v[0] - a).abs() < 1e-9, "{hz} Hz: {u:?}");
+                assert!((u.peak_pct[0] - 10.0 * a).abs() < 1e-7, "{hz} Hz: {u:?}");
+            }
+        }
+        // A band from 0 Hz does not take DC: DC still reads whole, split or
+        // not.
+        let mut dc = tone(0.0, 0.4);
+        dc.extend(tone(0.0, 0.4));
+        for in_band in [true, false] {
+            let u = unseen_drive(
+                &dc,
+                2,
+                Some(&proj),
+                in_band,
+                100.0,
+                fs,
+                (0.0, 200.0),
+                &[1.0; 2],
+            )
+            .expect("a reading");
+            assert!((u.share_pct - 100.0).abs() < 1e-9, "{in_band}: {u:?}");
+            assert!((u.peak_pct[1] - 40.0).abs() < 1e-7, "{in_band}: {u:?}");
+        }
+        // With the band split, no split from the model is no reading.
+        assert_eq!(
+            unseen_drive(&inside, 2, None, true, 100.0, fs, band, &[10.0, 10.0]),
+            None
+        );
+    }
+
+    #[test]
     fn mimo_twr_an_unseen_record_that_is_not_a_number_is_a_reading_that_cannot_be_made() {
         // A split with one entry not a number: the unseen drive on that
         // drive is not a number on every line of the band.
@@ -537,13 +648,31 @@ mod tests {
             .map(|t| (2.0 * std::f64::consts::PI * 100.0 * (t % len) as f64 / fs).sin())
             .collect();
         assert_eq!(
-            unseen_drive(&drive, 2, Some(&p), 100.0, fs, (20.0, 200.0), &[10.0, 10.0]),
+            unseen_drive(
+                &drive,
+                2,
+                Some(&p),
+                true,
+                100.0,
+                fs,
+                (20.0, 200.0),
+                &[10.0, 10.0]
+            ),
             None
         );
         // The same split whole reads a number.
         p.set(1, 1, 0, C64::new(0.0, 0.0));
-        let u = unseen_drive(&drive, 2, Some(&p), 100.0, fs, (20.0, 200.0), &[10.0, 10.0])
-            .expect("a reading");
+        let u = unseen_drive(
+            &drive,
+            2,
+            Some(&p),
+            true,
+            100.0,
+            fs,
+            (20.0, 200.0),
+            &[10.0, 10.0],
+        )
+        .expect("a reading");
         assert!(u.share_pct < 1e-9, "{u:?}");
     }
 }
