@@ -16,6 +16,7 @@
 //! on every later call. A call split into segments is left as the law gave
 //! it: the probe works on whole records only.
 
+use hertzforge_mimo_twr::law_math::spectrum::{irfft, rfft};
 use hertzforge_mimo_twr::{
     LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrLaw, MimoTwrLawFactory, PlayInputs,
     PlayOutputs, Setup,
@@ -73,9 +74,10 @@ impl MimoTwrLawFactory for UnseenProbeFactory {
     }
 }
 
-/// One probed line: its angular step per frame and the null vector there,
-/// unit length, drive 0's part real and positive.
+/// One probed line: its record line, its angular step per frame and the
+/// null vector there, unit length, drive 0's part real and positive.
 struct Line {
+    k: usize,
     w: f64,
     v: Vec<C64>,
 }
@@ -96,6 +98,58 @@ impl UnseenProbeLaw {
         if nd == 0 || drive.len() != nd * n || self.lines.is_empty() {
             return;
         }
+        if !self.add_by_spectrum(drive) {
+            self.add_direct(drive);
+        }
+    }
+
+    /// [`Self::add_direct`] on the drives' spectra, which it equals to
+    /// round-off: each line's part along its null vector read from the
+    /// spectrum and set to the probe's amplitude there. Many lines cost one
+    /// transform each way. `false`, and the drive untouched, when the record
+    /// cannot be transformed.
+    fn add_by_spectrum(&self, drive: &mut [f64]) -> bool {
+        let n = self.record_len;
+        let Ok(mut spec) = drive.chunks(n).map(rfft).collect::<Result<Vec<_>, _>>() else {
+            return false;
+        };
+        let t0 = (n / 2) as f64;
+        for line in &self.lines {
+            if line.k > n / 2 {
+                continue;
+            }
+            // The record's middle as the phase reference.
+            let rot = C64::from_polar(1.0, line.w * t0);
+            let mut c = C64::new(0.0, 0.0);
+            for (d, vd) in line.v.iter().enumerate() {
+                c += vd.conj() * spec[d][line.k] * rot * (2.0 / n as f64);
+            }
+            let delta = C64::new(self.amp, 0.0) - c;
+            for (d, vd) in line.v.iter().enumerate() {
+                let k = delta * *vd * rot.conj();
+                let x = &mut spec[d][line.k];
+                if line.k == 0 || 2 * line.k == n {
+                    *x += C64::new(n as f64 * k.re, 0.0);
+                } else {
+                    *x += k * (n as f64 / 2.0);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(drive.len());
+        for s in &spec {
+            match irfft(s, n) {
+                Ok(x) => out.extend(x),
+                Err(_) => return false,
+            }
+        }
+        drive.copy_from_slice(&out);
+        true
+    }
+
+    /// Each line's part along its null vector, read by a direct sum over the
+    /// record and set to the probe's amplitude.
+    fn add_direct(&self, drive: &mut [f64]) {
+        let n = self.record_len;
         let t0 = (n / 2) as f64;
         for line in &self.lines {
             // The drive's part along the null vector on this line, phase
@@ -158,6 +212,7 @@ fn probe_lines(setup: &Setup, p: &UnseenProbe) -> Vec<Line> {
                 .map(|c| (0..nd).map(|d| m.response.get(g, c, d)).collect())
                 .collect();
             null_vector(&rows, nd).map(|v| Line {
+                k: (f / df).round() as usize,
                 w: 2.0 * PI * f / setup.fs_hz,
                 v,
             })
@@ -233,5 +288,63 @@ mod tests {
             })
             .collect();
         assert!(null_vector(&square, 2).is_none());
+    }
+
+    #[test]
+    fn mimo_twr_the_probe_by_spectrum_equals_the_probe_by_direct_sum() {
+        let (n, nd) = (256usize, 3usize);
+        let h = vec![vec![
+            C64::new(1.0, 0.5),
+            C64::new(0.2, -0.1),
+            C64::new(0.0, 1.0),
+        ]];
+        let v = null_vector(&h, nd).unwrap();
+        // DC, three lines in the record, and the last line.
+        let lines: Vec<Line> = [0usize, 7, 8, 40, n / 2]
+            .into_iter()
+            .map(|k| Line {
+                k,
+                w: 2.0 * PI * k as f64 / n as f64,
+                v: v.clone(),
+            })
+            .collect();
+        let law = UnseenProbeLaw {
+            inner: Box::new(Quiet),
+            lines,
+            drives: nd,
+            record_len: n,
+            amp: 0.3,
+            growth: 1.0,
+        };
+        let base: Vec<f64> = (0..nd * n)
+            .map(|i| ((i * 37 % 101) as f64 / 101.0 - 0.5) * 0.2)
+            .collect();
+        let mut by_spectrum = base.clone();
+        assert!(law.add_by_spectrum(&mut by_spectrum));
+        let mut direct = base.clone();
+        law.add_direct(&mut direct);
+        let worst = by_spectrum
+            .iter()
+            .zip(&direct)
+            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(worst < 1e-12, "{worst}");
+        assert!(by_spectrum
+            .iter()
+            .zip(&base)
+            .any(|(a, b)| (a - b).abs() > 1e-3));
+    }
+
+    /// A law that is never called: the probe's own tests need a body only.
+    struct Quiet;
+    impl MimoTwrLaw for Quiet {
+        fn name(&self) -> &str {
+            "quiet"
+        }
+        fn seed(&mut self, _: &PlayInputs<'_>, _: &mut PlayOutputs) -> Result<(), LawFault> {
+            Ok(())
+        }
+        fn iterate(&mut self, _: &PlayInputs<'_>, _: &mut PlayOutputs) -> Result<(), LawFault> {
+            Ok(())
+        }
     }
 }

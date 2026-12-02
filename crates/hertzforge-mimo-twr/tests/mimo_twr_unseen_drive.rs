@@ -2,7 +2,7 @@
 //! more drives than controls, read before every play and stopped before it
 //! is sent. A probe adds such drive to `matrix`'s, growing every play: as one
 //! tone it is stopped by its share of the drive's energy, as a narrow band by
-//! its peak. Square and tall setups read none and never trip.
+//! its peak. Square and tall setups are read but never judged.
 
 mod common;
 
@@ -19,7 +19,8 @@ use std::sync::Arc;
 
 const WIDE: TwrStructure = TwrStructure::Wide3x6;
 
-/// The review's setup: the wide structure, every drive's ceiling 1.0 V.
+/// The wide structure, every drive's ceiling 1.0 V, the guard at its
+/// defaults.
 fn wide_config(mode: LadderMode) -> MimoTwrConfig {
     let r = reference(WIDE, SECTION, 11);
     let mut cfg = config(WIDE, &r, "matrix");
@@ -37,8 +38,8 @@ fn probed(probe: UnseenProbe) -> Arc<dyn MimoTwrLawFactory> {
 }
 
 /// One tone of unseen drive at 300 Hz, from 0.05 V and half as much again
-/// every play: the review's probe, its drive along the model's null vector
-/// growing play over play.
+/// every play: drive along the model's null vector, growing play over
+/// play.
 const TONE: UnseenProbe = UnseenProbe {
     from_hz: 300.0,
     lines: 1,
@@ -266,6 +267,162 @@ fn mimo_twr_drive_at_dc_and_just_above_the_band_is_stopped_before_it_is_sent() {
         assert_eq!(end.reason, "unseen_drive", "{from_hz} Hz: {}", end.detail);
         played_within_the_stops(&e);
         assert_eq!(starts(&st), played_before_runs(&e) + e.reports().len());
+    }
+}
+
+#[test]
+fn mimo_twr_an_unseen_drive_alarm_is_raised_recorded_and_changes_nothing() {
+    // The tone reads 4.8, 10.0 and 19.9 % on its first three plays: the
+    // second and the third are over the 5 % alarm and under the 20 % stop.
+    let st = Station::new(station(WIDE));
+    let mut e = engine(wide_config(LadderMode::Manual), probed(TONE), &st);
+    let _ = play_until_refused(&mut e);
+    eprintln!("{}\n{}", plays_line(&e), readings_line(&e));
+    let reports = e.reports().to_vec();
+    assert!(reports.len() >= 3, "{}", plays_line(&e));
+    let mut alarmed = 0;
+    for r in &reports {
+        let u = r.unseen_drive.as_ref().unwrap();
+        let share: Vec<_> = r
+            .alarms
+            .iter()
+            .filter(|t| t.kind == TripKind::UnseenShare)
+            .collect();
+        if u.share_pct >= 5.0 {
+            alarmed += 1;
+            assert_eq!(share.len(), 1, "#{}: {:?}", r.play_index, r.alarms);
+            assert_eq!((share[0].value, share[0].bound), (u.share_pct, 5.0));
+        } else {
+            assert!(share.is_empty(), "#{}: {:?}", r.play_index, r.alarms);
+        }
+        // An alarm is not a trip: the play was judged as any other.
+        assert!(r.trip.is_none(), "#{}: {:?}", r.play_index, r.trip);
+    }
+    assert!(alarmed >= 2, "{}", readings_line(&e));
+    // The play after the first alarm was sent: the alarm changed nothing.
+    let first = reports
+        .iter()
+        .position(|r| !r.alarms.is_empty())
+        .expect("an alarm");
+    assert!(first + 1 < reports.len(), "{}", plays_line(&e));
+    // The alarms are in the run's record, play by play.
+    let record = e.record();
+    assert_eq!(record.plays.len(), reports.len());
+    for (a, b) in record.plays.iter().zip(&reports) {
+        assert_eq!(a.alarms, b.alarms);
+    }
+    let json = serde_json::to_string(&record.plays).unwrap();
+    assert!(json.contains("\"unseen_share\""), "{json}");
+}
+
+/// `matrix`'s drive with a steady offset on the first drive: drive outside
+/// the band, which counts as unseen on any setup.
+struct OffsetFactory(Arc<dyn MimoTwrLawFactory>);
+struct OffsetLaw(Box<dyn hertzforge_mimo_twr::MimoTwrLaw + Send>, usize);
+
+impl MimoTwrLawFactory for OffsetFactory {
+    fn build(
+        &self,
+        setup: &hertzforge_mimo_twr::Setup,
+    ) -> Result<Box<dyn hertzforge_mimo_twr::MimoTwrLaw + Send>, hertzforge_mimo_twr::LawFault>
+    {
+        Ok(Box::new(OffsetLaw(self.0.build(setup)?, setup.drives)))
+    }
+    fn describe(&self) -> hertzforge_mimo_twr::LawDescriptor {
+        self.0.describe()
+    }
+    fn manifest(&self) -> hertzforge_mimo_twr::LawManifest {
+        self.0.manifest()
+    }
+    fn kind(&self) -> hertzforge_mimo_twr::LawKind {
+        self.0.kind()
+    }
+}
+
+impl OffsetLaw {
+    /// The first drive's span of the call's drive: drives are laid out one
+    /// after another.
+    fn offset(&self, out: &mut hertzforge_mimo_twr::PlayOutputs) {
+        let n = out.drive.len() / self.1;
+        for x in out.drive.iter_mut().take(n) {
+            *x += 0.002;
+        }
+    }
+}
+
+impl hertzforge_mimo_twr::MimoTwrLaw for OffsetLaw {
+    fn name(&self) -> &str {
+        self.0.name()
+    }
+    fn seed(
+        &mut self,
+        inputs: &hertzforge_mimo_twr::PlayInputs<'_>,
+        out: &mut hertzforge_mimo_twr::PlayOutputs,
+    ) -> Result<(), hertzforge_mimo_twr::LawFault> {
+        self.0.seed(inputs, out)?;
+        self.offset(out);
+        Ok(())
+    }
+    fn iterate(
+        &mut self,
+        inputs: &hertzforge_mimo_twr::PlayInputs<'_>,
+        out: &mut hertzforge_mimo_twr::PlayOutputs,
+    ) -> Result<(), hertzforge_mimo_twr::LawFault> {
+        self.0.iterate(inputs, out)?;
+        self.offset(out);
+        Ok(())
+    }
+}
+
+/// On a square or tall setup the readings are taken but not judged: a
+/// drive with an offset (drive outside the band, so unseen on any setup)
+/// reads over every limit and neither alarms nor stops.
+#[test]
+fn mimo_twr_the_unseen_drive_is_judged_only_with_more_drives_than_controls() {
+    for s in [TwrStructure::Linear4x4, TwrStructure::Tall6x3] {
+        let r = reference(s, SECTION, 11);
+        let mut cfg = config(s, &r, "matrix");
+        cfg.limits.unseen_share_alarm_pct = Some(1e-6);
+        cfg.limits.unseen_share_stop_pct = Some(1e-6);
+        cfg.limits.unseen_peak_alarm_pct = Some(1e-6);
+        cfg.limits.unseen_peak_stop_pct = Some(1e-6);
+        let st = Station::new(station(s));
+        let law: Arc<dyn MimoTwrLawFactory> = Arc::new(OffsetFactory(builtin("matrix")));
+        let mut e = MimoTwrEngine::new(cfg, Arc::new(r), law, whole).unwrap();
+        e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
+            .unwrap();
+        e.identify().unwrap();
+        widen_held(&mut e);
+        let end = e.run_to_end().unwrap();
+        eprintln!(
+            "{}: {:?}: {}\n{}",
+            s.name(),
+            end.outcome,
+            end.detail,
+            plays_line(&e)
+        );
+        assert_ne!(end.reason, "unseen_drive", "{}: {}", s.name(), end.detail);
+        assert!(!e.reports().is_empty(), "{}: nothing played", s.name());
+        for p in e.reports() {
+            let u = p.unseen_drive.as_ref().expect("read on every setup");
+            assert!(
+                u.share_pct > 1e-6 && u.worst_peak().0 > 1e-6,
+                "{}: #{} {u:?}",
+                s.name(),
+                p.play_index
+            );
+            assert!(
+                p.alarms
+                    .iter()
+                    .chain(p.trip.iter())
+                    .all(|t| !matches!(t.kind, TripKind::UnseenShare | TripKind::UnseenPeak)),
+                "{}: #{}: {:?} {:?}",
+                s.name(),
+                p.play_index,
+                p.trip,
+                p.alarms
+            );
+        }
     }
 }
 
