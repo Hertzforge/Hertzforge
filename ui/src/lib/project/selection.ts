@@ -184,3 +184,19 @@ export function renamed(selection: Selection, from: string, to: string): Selecti
 		anchor: selection.anchor === from ? to : selection.anchor
 	};
 }
+
+/** What a geometry lists one a row under its parts, each marked apart (`viz/marks.svelte.ts`). */
+export type Listed = 'nodes' | 'systems' | 'elements';
+
+/**
+ * The lists a tree row stands for whole: an object's row every list it holds, the Nodes row its
+ * nodes, the coordinate systems row its systems, a family's or a group's row its elements. When
+ * such a row is picked, what was marked among them is no longer picked apart from it.
+ */
+export function listsHeld(kind: string, id?: string | number): Listed[] {
+	if (kind === 'object') return ['nodes', 'systems', 'elements'];
+	if (kind === 'part' && id === 'nodes') return ['nodes'];
+	if (kind === 'part' && id === 'coordinate_systems') return ['systems'];
+	if (kind === 'family' || kind === 'group') return ['elements'];
+	return [];
+}
