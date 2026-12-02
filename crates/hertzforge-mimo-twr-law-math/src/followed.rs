@@ -185,7 +185,7 @@ impl Span {
     /// The whole record in one call.
     pub const WHOLE: Span = Span { index: 0, count: 1 };
 
-    fn check(self) -> Result<(), Refusal> {
+    pub(crate) fn check(self) -> Result<(), Refusal> {
         if self.count == 0 || self.index >= self.count {
             return Err(Refusal::Segment(format!(
                 "segment {} of {}",
