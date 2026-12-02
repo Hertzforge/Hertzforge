@@ -15,6 +15,7 @@
 	import MsRunView from '$lib/acquire/mimoshock/MsRunView.svelte';
 	import MsineRunView from '$lib/acquire/mimosine/MsineRunView.svelte';
 	import MmixRunView from '$lib/acquire/mimomixed/MmixRunView.svelte';
+	import MtwrRunView from '$lib/acquire/mimotwr/MtwrRunView.svelte';
 	import SrsRunView from '$lib/acquire/srs/SrsRunView.svelte';
 	import SineRunView from '$lib/acquire/sine/SineRunView.svelte';
 	import MixedRunView from '$lib/acquire/mixed/MixedRunView.svelte';
@@ -43,7 +44,8 @@
 	const mimoShockRun = $derived(app.config.popoutTest === 'mimo_shock');
 	const mimoSineRun = $derived(app.config.popoutTest === 'mimo_sine');
 	const mimoMixedRun = $derived(app.config.popoutTest === 'mimo_mixed');
-	const randomRun = $derived(!mimoRun && !shockRun && !srsRun && !sineRun && !mixedRun && !twrRun && !explorerRun && !recorderRun && !mimoShockRun && !mimoSineRun && !mimoMixedRun);
+	const mimoTwrRun = $derived(app.config.popoutTest === 'mimo_twr');
+	const randomRun = $derived(!mimoRun && !shockRun && !srsRun && !sineRun && !mixedRun && !twrRun && !explorerRun && !recorderRun && !mimoShockRun && !mimoSineRun && !mimoMixedRun && !mimoTwrRun);
 	const mimo = $derived(app.mimo);
 	const shock = $derived(app.shock);
 	const srs = $derived(app.srs);
@@ -55,15 +57,16 @@
 	const mimoShock = $derived(app.mimoShock);
 	const mimoSine = $derived(app.mimoSine);
 	const mimoMixed = $derived(app.mimoMixed);
+	const mimoTwr = $derived(app.mimoTwr);
 	const views = $derived(app.mimoViews);
 	const acq = $derived(app.acquire);
 	const display = $derived(app.display);
-	const testName = $derived(mimoRun ? 'MIMO Random' : shockRun ? 'Classical Shock' : srsRun ? 'SRS' : sineRun ? 'Sine' : mixedRun ? 'Mixed Mode' : twrRun ? 'TWR' : explorerRun ? 'Explorer' : recorderRun ? 'Recorder' : mimoShockRun ? 'MIMO Shock' : mimoSineRun ? 'MIMO Sine' : mimoMixedRun ? 'MIMO Mixed Mode' : 'Random');
+	const testName = $derived(mimoRun ? 'MIMO Random' : shockRun ? 'Classical Shock' : srsRun ? 'SRS' : sineRun ? 'Sine' : mixedRun ? 'Mixed Mode' : twrRun ? 'TWR' : explorerRun ? 'Explorer' : recorderRun ? 'Recorder' : mimoShockRun ? 'MIMO Shock' : mimoSineRun ? 'MIMO Sine' : mimoMixedRun ? 'MIMO Mixed Mode' : mimoTwrRun ? 'MIMO TWR' : 'Random');
 	/** The test types on the test screen's frame: one header line, and their run's own dock. */
-	const framed = $derived(sineRun || mixedRun || shockRun || srsRun || twrRun || explorerRun || recorderRun || mimoShockRun || mimoSineRun || mimoMixedRun);
-	const framedHost = $derived(mimoMixedRun ? mimoMixed : mimoSineRun ? mimoSine : mimoShockRun ? mimoShock : shockRun ? shock : srsRun ? srs : twrRun ? twr : explorerRun ? explorer : recorderRun ? recorder : mixedRun ? mixed : sine);
-	const framedScreen = $derived(mimoMixedRun ? app.mimoMixedViews : mimoSineRun ? app.mimoSineViews : mimoShockRun ? app.mimoShockViews : shockRun ? app.shockViews : srsRun ? app.srsViews : twrRun ? app.twrViews : explorerRun ? app.explorerViews : recorderRun ? app.recorderViews : mixedRun ? app.mixedViews : app.sineViews);
-	const pageName = $derived(mimoRun ? views.page.name : shockRun ? app.shockViews.page.name : srsRun ? app.srsViews.page.name : sineRun ? app.sineViews.page.name : mixedRun ? app.mixedViews.page.name : twrRun ? app.twrViews.page.name : explorerRun ? app.explorerViews.page.name : recorderRun ? app.recorderViews.page.name : mimoShockRun ? app.mimoShockViews.page.name : mimoSineRun ? app.mimoSineViews.page.name : mimoMixedRun ? app.mimoMixedViews.page.name : display.page.name);
+	const framed = $derived(sineRun || mixedRun || shockRun || srsRun || twrRun || explorerRun || recorderRun || mimoShockRun || mimoSineRun || mimoMixedRun || mimoTwrRun);
+	const framedHost = $derived(mimoTwrRun ? mimoTwr : mimoMixedRun ? mimoMixed : mimoSineRun ? mimoSine : mimoShockRun ? mimoShock : shockRun ? shock : srsRun ? srs : twrRun ? twr : explorerRun ? explorer : recorderRun ? recorder : mixedRun ? mixed : sine);
+	const framedScreen = $derived(mimoTwrRun ? app.mimoTwrViews : mimoMixedRun ? app.mimoMixedViews : mimoSineRun ? app.mimoSineViews : mimoShockRun ? app.mimoShockViews : shockRun ? app.shockViews : srsRun ? app.srsViews : twrRun ? app.twrViews : explorerRun ? app.explorerViews : recorderRun ? app.recorderViews : mixedRun ? app.mixedViews : app.sineViews);
+	const pageName = $derived(mimoRun ? views.page.name : shockRun ? app.shockViews.page.name : srsRun ? app.srsViews.page.name : sineRun ? app.sineViews.page.name : mixedRun ? app.mixedViews.page.name : twrRun ? app.twrViews.page.name : explorerRun ? app.explorerViews.page.name : recorderRun ? app.recorderViews.page.name : mimoShockRun ? app.mimoShockViews.page.name : mimoSineRun ? app.mimoSineViews.page.name : mimoMixedRun ? app.mimoMixedViews.page.name : mimoTwrRun ? app.mimoTwrViews.page.name : display.page.name);
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
@@ -130,6 +133,11 @@
 					e.preventDefault();
 					void mimoMixed.abort();
 				}
+			} else if (mimoTwrRun) {
+				if (mimoTwr.actions.abort.enabled) {
+					e.preventDefault();
+					void mimoTwr.abort();
+				}
 			} else if (acq.actions.abort.enabled) {
 				e.preventDefault();
 				void acq.abort();
@@ -185,6 +193,8 @@
 		{:else if mimoMixedRun}
 			<MmixRunView mm={mimoMixed} views={app.mimoMixedViews} compact {abortKeys} onpopout={(id) => app.openDisplayWindow(id, 'mimo_mixed')}>
 			</MmixRunView>
+		{:else if mimoTwrRun}
+			<MtwrRunView mt={mimoTwr} views={app.mimoTwrViews} compact {abortKeys} onpopout={(id) => app.openDisplayWindow(id, 'mimo_twr')} />
 		{:else if srsRun}
 			<SrsRunView {srs} views={app.srsViews} compact {abortKeys} onpopout={(id) => app.openDisplayWindow(id, 'srs')}>
 			</SrsRunView>

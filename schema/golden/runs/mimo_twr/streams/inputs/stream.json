@@ -1,0 +1,128 @@
+{
+  "kind": "inputs",
+  "fs_hz": 8192,
+  "channels": [
+    {
+      "index": 1,
+      "unit": "g",
+      "description": "Control 1"
+    },
+    {
+      "index": 2,
+      "unit": "g",
+      "description": "Control 2"
+    },
+    {
+      "index": 3,
+      "unit": "g",
+      "description": "Control 3"
+    },
+    {
+      "index": 4,
+      "unit": "g",
+      "description": "Control 4"
+    }
+  ],
+  "first_station_frame": 0,
+  "name": "inputs",
+  "frames": 336,
+  "gaps": [],
+  "complete": true,
+  "fault": null,
+  "shots": [
+    {
+      "first_station_frame": 0,
+      "first_frame": 0,
+      "frames": 48,
+      "what": "identification",
+      "play": null,
+      "step": "probe",
+      "rung_db": null,
+      "pre_frames": 4224,
+      "station_frame": 4224,
+      "cut_from_frames": 41216
+    },
+    {
+      "first_station_frame": 41216,
+      "first_frame": 48,
+      "frames": 48,
+      "what": "identification",
+      "play": null,
+      "step": "check 1",
+      "rung_db": null,
+      "pre_frames": 4224,
+      "station_frame": 45440,
+      "cut_from_frames": 41216
+    },
+    {
+      "first_station_frame": 82432,
+      "first_frame": 96,
+      "frames": 48,
+      "what": "identification",
+      "play": null,
+      "step": "check 2",
+      "rung_db": null,
+      "pre_frames": 4224,
+      "station_frame": 86656,
+      "cut_from_frames": 41216
+    },
+    {
+      "first_station_frame": 123648,
+      "first_frame": 144,
+      "frames": 48,
+      "what": "identification",
+      "play": null,
+      "step": "estimate",
+      "rung_db": null,
+      "pre_frames": 4224,
+      "station_frame": 127872,
+      "cut_from_frames": 12544
+    },
+    {
+      "first_station_frame": 136192,
+      "first_frame": 192,
+      "frames": 48,
+      "what": "play",
+      "play": 0,
+      "rung_db": 0,
+      "kind": "play",
+      "level_db": 0,
+      "outcome": "judged",
+      "lag_frames": 2,
+      "pre_frames": 4224,
+      "station_frame": 140416,
+      "cut_from_frames": 12544
+    },
+    {
+      "first_station_frame": 148736,
+      "first_frame": 240,
+      "frames": 48,
+      "what": "play",
+      "play": 1,
+      "rung_db": 0,
+      "kind": "play",
+      "level_db": 0,
+      "outcome": "judged",
+      "lag_frames": 2,
+      "pre_frames": 4224,
+      "station_frame": 152960,
+      "cut_from_frames": 12544
+    },
+    {
+      "first_station_frame": 161280,
+      "first_frame": 288,
+      "frames": 48,
+      "what": "play",
+      "play": 2,
+      "rung_db": 0,
+      "kind": "play",
+      "level_db": 0,
+      "outcome": "judged",
+      "lag_frames": 2,
+      "pre_frames": 4224,
+      "station_frame": 165504,
+      "cut_from_frames": 12544
+    }
+  ],
+  "cut_from_frames": 173824
+}

@@ -43,7 +43,7 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
               'srs': 'SRS Shock', 'twr': 'Time Waveform Replication',
               'mimo_shock': 'MIMO Shock', 'explorer': 'Explorer',
               'recorder': 'Recorder', 'playback': 'Playback',
-              'modal_test': 'Modal Test'}
+              'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication'}
 
 #: how a run ended, in words; an outcome not here is printed as written
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',

@@ -84,6 +84,14 @@ pub use hertzforge_hal_sim::plants::SineStructure as SimSineStructure;
 /// `rigid-plate-12x6`; [`SimStandardPlant::from_name`] reads one). Plain names: the
 /// plants themselves are built here, by the factory.
 pub use hertzforge_hal_sim::plants::StandardPlant as SimStandardPlant;
+/// The standard waveform replication structures a HERTZFORGE-SIM station can simulate,
+/// by name (`twr-linear-4x4`, `twr-softening-4x4-mild`, `twr-softening-4x4-moderate`,
+/// `twr-tall-6x3`, `twr-wide-3x6`, `twr-base-article-5x4`, `twr-near-singular-4x4`,
+/// `twr-linear-24x12`; [`SimTwrStructure::from_name`] reads one): plates at 8192 Hz for
+/// multiple-drive time waveform replication, each with a full level stated as a random
+/// reference, a delay on every path, and measurement noise with its own seed
+/// ([`SimPlantSpec::twr_structure`] states them to the station).
+pub use hertzforge_hal_sim::plants::TwrStructure as SimTwrStructure;
 /// An FRF stack (`lines x inputs x drives`, complex, row-major per line), for
 /// [`SimPlant::Frf`].
 pub use hertzforge_sdm::MatrixStack;
@@ -287,6 +295,10 @@ pub enum SimPlant {
     /// A standard sine structure: every drive reaches every response, and the
     /// level-dependent ones' resonances move with level.
     SineStructure(SimSineStructure),
+    /// A standard waveform replication structure: every drive reaches every response,
+    /// each response sees the structure through its own delay, and the softening ones'
+    /// resonances fall with level.
+    TwrStructure(SimTwrStructure),
     /// A plant that plays this FRF matrix (line `k` at `k * df_hz`), measured or
     /// computed, by block convolution. The convolution's partition, `block_frames`
     /// samples (a power of two), is also the latency it adds; `None` takes the
@@ -297,6 +309,23 @@ pub enum SimPlant {
         df_hz: f64,
         block_frames: Option<usize>,
     },
+}
+
+impl SimPlantSpec {
+    /// The station for a waveform replication structure as the structure states it:
+    /// its rate, its measurement noise and the noise's seed, the shared-clock claim a
+    /// closed loop needs, and the structure itself (which sizes the station to its
+    /// responses and drives). Every other field is the default's.
+    pub fn twr_structure(structure: SimTwrStructure) -> Self {
+        SimPlantSpec {
+            sample_rate_hz: structure.rate_hz(),
+            noise_level: structure.noise_level(),
+            seed: structure.noise_seed(),
+            shared_clock: true,
+            plant: SimPlant::TwrStructure(structure),
+            ..SimPlantSpec::default()
+        }
+    }
 }
 
 impl Default for SimPlantSpec {
@@ -712,6 +741,7 @@ fn build_sim(plant: &SimPlantSpec) -> StationBackend {
         SimPlant::Modal(p) => Some(p.build().model),
         SimPlant::Shock(p) => Some(p.build().model),
         SimPlant::SineStructure(s) => Some(s.build().model),
+        SimPlant::TwrStructure(s) => Some(s.build().model),
         SimPlant::Frf {
             stack,
             df_hz,
@@ -1230,6 +1260,88 @@ mod tests {
         }
         assert!(
             energy.iter().all(|&e| e > 1e-3),
+            "every response sees the last drive: {energy:?}"
+        );
+    }
+
+    /// A waveform replication structure by name, through the spec it states, sizes the
+    /// station to itself (24 responses by 12 drives for the largest), refuses a table of
+    /// another size, answers the last drive on every response, and reads its stated
+    /// measurement noise with no drive.
+    ///
+    /// RED-MUTATION: map the `SimPlant::TwrStructure` arm of `build_sim` to `None` and
+    /// the station is the single-path bank: the caps stay at 8 by 2 and the 24 by 12
+    /// table is refused.
+    #[test]
+    fn mimo_twr_station_builds_a_twr_structure() {
+        use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable};
+        let table = |n_in: usize, n_d: usize| {
+            let mut t = ChannelTable::new();
+            for k in 0..n_in + n_d {
+                let mut c = Channel::new(k as u32 + 1);
+                c.role = if k < n_in {
+                    ChannelRole::Control
+                } else {
+                    ChannelRole::Drive
+                };
+                c.range_max = 1e9;
+                t.channels.push(c);
+            }
+            t
+        };
+        let structure =
+            SimTwrStructure::from_name("twr-linear-24x12").expect("a waveform structure");
+        let sim = SimPlantSpec::twr_structure(structure);
+        assert_eq!(sim.sample_rate_hz, 8192.0);
+        assert_eq!(sim.noise_level, structure.noise_level());
+        assert_eq!(sim.seed, structure.noise_seed());
+        assert!(sim.shared_clock);
+        let fs = sim.sample_rate_hz;
+        let spec = StationSpec {
+            sim,
+            ..StationSpec::default()
+        };
+        let mut st = try_build_station_backend(BackendKind::Sim, &spec).expect("builds");
+        let caps = st.backend.caps();
+        assert_eq!(
+            (caps.max_input_channels, caps.max_output_channels),
+            (24, 12)
+        );
+        let acq = hertzforge_hal::AcquisitionConfig::new(fs, 64);
+        st.backend.open().unwrap();
+        assert!(st.backend.configure(&table(4, 4), &acq).is_err());
+        st.backend
+            .configure(&table(24, 12), &acq)
+            .expect("24 by 12");
+        st.backend.arm().unwrap();
+        st.backend.start().unwrap();
+        let mut quiet = [0.0f64; 24];
+        let mut energy = [0.0f64; 24];
+        let mut buf = [0.0f32; 24];
+        let mut frame = [0.0f32; 12];
+        let n = 8192;
+        for s in 0..2 * n {
+            if s >= n {
+                frame[11] = 0.1 * (std::f64::consts::TAU * 97.0 * s as f64 / fs).sin() as f32;
+            }
+            st.backend.write_drive(&frame).unwrap();
+            st.backend.read_input(&mut buf).unwrap();
+            let into = if s < n { &mut quiet } else { &mut energy };
+            for (e, v) in into.iter_mut().zip(&buf) {
+                *e += (*v as f64).powi(2);
+            }
+        }
+        for (i, q) in quiet.iter().enumerate() {
+            let rms = (q / n as f64).sqrt();
+            assert!(
+                (rms / structure.noise_level() - 1.0).abs() < 0.1,
+                "response {i}: noise {rms}"
+            );
+        }
+        assert!(
+            energy
+                .iter()
+                .all(|&e| e / n as f64 > 1e3 * structure.noise_level().powi(2)),
             "every response sees the last drive: {energy:?}"
         );
     }

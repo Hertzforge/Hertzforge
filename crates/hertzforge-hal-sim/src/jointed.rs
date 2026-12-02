@@ -19,7 +19,13 @@
 //! fraction, by a four-tap Lagrange interpolator, exact at whole samples and most
 //! accurate well below a quarter of the rate: the tests measure each standard plant's
 //! delays within a tenth of a sample over the shock band, to 2 kHz at 12 800 Hz), then
-//! noise is added. A mode's
+//! noise is added. A structure may also carry [`DelayedPath`]s: a gain from one drive
+//! to one output beside the modes, through its own delay (whole samples plus a fraction,
+//! by the same interpolator), added to `y_i` before the output's delay. A delay on every
+//! path into one output, or out of one drive, does not change how the paths compare with
+//! each other; a delayed path does, which is what a wave reaching one point late through
+//! another part of the structure is. A structure with none steps exactly as before they
+//! existed. A mode's
 //! acceleration response is `s^2 / (s^2 + 2 zeta w s + w^2)` (the
 //! [`crate::ModeResponse::Acceleration`] shape); the `residual` is the structure's mass
 //! line below its first mode.
@@ -507,6 +513,22 @@ impl ModeRule {
     }
 }
 
+/// A path from one drive to one output beside the modes (see the module docs): `gain`
+/// times the drive delayed by `delay_s`, added to the output before the output's own
+/// delay. Linear at every level.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DelayedPath {
+    /// The output it reaches (a row of the FRF).
+    pub output: usize,
+    /// The drive it comes from (a column of the FRF).
+    pub drive: usize,
+    /// Output units per drive unit, finite.
+    pub gain: f64,
+    /// Its own delay, seconds (whole samples plus a fraction at the configured rate),
+    /// at most [`MAX_OUTPUT_DELAY_S`].
+    pub delay_s: f64,
+}
+
 /// One mode of a [`JointedPlant`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct JointedMode {
@@ -551,6 +573,9 @@ pub struct JointedPlant {
     /// How the sampled drive becomes the modes' force: the triangle hold (default) or
     /// the equalized step, which matches the continuous model at small signal.
     pub step: JointedStep,
+    /// Paths from a drive to an output beside the modes, each through its own delay,
+    /// or empty for none (see the module docs).
+    pub delayed_paths: Vec<DelayedPath>,
 }
 
 /// What [`JointedPlant::simulate`] returns.
@@ -586,6 +611,7 @@ impl JointedPlant {
             transport_delay_samples: 0,
             output_delays_s: Vec::new(),
             step: JointedStep::TriangleHold,
+            delayed_paths: Vec::new(),
         }
     }
 
@@ -743,6 +769,23 @@ impl JointedPlant {
                 "an output delay of {t} s is not between 0 and {MAX_OUTPUT_DELAY_S} s"
             ));
         }
+        for (k, p) in self.delayed_paths.iter().enumerate() {
+            if p.output >= self.n_inputs || p.drive >= self.n_drives {
+                return Err(format!(
+                    "delayed path {k} runs from drive {} to output {}; the structure is {} x {}",
+                    p.drive, p.output, self.n_inputs, self.n_drives
+                ));
+            }
+            if !p.gain.is_finite() {
+                return Err(format!("delayed path {k}'s gain is not finite"));
+            }
+            if !(p.delay_s.is_finite() && p.delay_s >= 0.0 && p.delay_s <= MAX_OUTPUT_DELAY_S) {
+                return Err(format!(
+                    "delayed path {k}'s delay of {} s is not between 0 and {MAX_OUTPUT_DELAY_S} s",
+                    p.delay_s
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -771,6 +814,11 @@ impl JointedPlant {
             .collect();
         let odelays: Vec<FracDelay> = (0..self.n_inputs)
             .map(|i| FracDelay::new(self.output_delay_samples(i, fs_hz)))
+            .collect();
+        let pdelays: Vec<FracDelay> = self
+            .delayed_paths
+            .iter()
+            .map(|p| FracDelay::new(p.delay_s * fs_hz))
             .collect();
         let (n_in, n_d) = (self.n_inputs, self.n_drives);
         let mut out = MatrixStack::zeros(freqs_hz.len(), n_in, n_d);
@@ -813,6 +861,11 @@ impl JointedPlant {
                     }
                     for (mode, r) in self.modes.iter().zip(&rm) {
                         h += r * (mode.output_shape[i] * mode.input_shape[j]);
+                    }
+                    for (p, d) in self.delayed_paths.iter().zip(&pdelays) {
+                        if p.output == i && p.drive == j {
+                            h += d.response(om) * p.gain;
+                        }
                     }
                     line[i * n_d + j] = h * li;
                 }
@@ -1197,6 +1250,8 @@ pub(crate) struct JointedRun {
     eq: Option<Equalizer>,
     clean: Vec<f64>,
     odelays: Vec<FracDelay>,
+    /// Each delayed path: output, drive, gain and its delay.
+    paths: Vec<(usize, usize, f64, FracDelay)>,
     rng: Xorshift64,
     noise_level: f64,
     dt: f64,
@@ -1261,6 +1316,11 @@ impl JointedRun {
             odelays: (0..p.n_inputs)
                 .map(|i| FracDelay::new(p.output_delay_samples(i, fs_hz)))
                 .collect(),
+            paths: p
+                .delayed_paths
+                .iter()
+                .map(|d| (d.output, d.drive, d.gain, FracDelay::new(d.delay_s * fs_hz)))
+                .collect(),
             rng: Xorshift64::new(seed),
             noise_level,
             dt,
@@ -1283,6 +1343,9 @@ impl JointedRun {
         self.clean.fill(self.feedthrough * sum);
         for &(i, j, v) in &self.residual {
             self.clean[i] += v * direct[j];
+        }
+        for (i, j, g, line) in &mut self.paths {
+            self.clean[*i] += *g * line.process(direct[*j]);
         }
         let equalized = self.eq.is_some();
         let (nd, no) = (self.n_drive, self.n_out);
@@ -1333,5 +1396,6 @@ impl JointedRun {
             eq.reset();
         }
         self.odelays.iter_mut().for_each(FracDelay::reset);
+        self.paths.iter_mut().for_each(|p| p.3.reset());
     }
 }

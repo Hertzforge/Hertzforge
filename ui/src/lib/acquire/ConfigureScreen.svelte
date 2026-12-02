@@ -14,7 +14,7 @@
 	import DataFolderLine from '$lib/shell/DataFolderLine.svelte';
 	import RecorderSimSource from './recorder/RecorderSimSource.svelte';
 	import { recorderRows } from './recorder/recorderSetup';
-	import { modelWords, SHOCK_PLANT_WORDS, SINE_STRUCTURE_WORDS } from './simModels';
+	import { modelWords, SHOCK_PLANT_WORDS, SINE_STRUCTURE_WORDS, TWR_STRUCTURE_WORDS } from './simModels';
 	import StationPanel from './StationPanel.svelte';
 	import { onMount } from 'svelte';
 
@@ -46,7 +46,8 @@
 
 	const MODELS: { key: keyof SimulatorChoice; label: string; help: string; words: Record<string, string> }[] = [
 		{ key: 'shock_plant', label: 'MIMO Shock Plant', help: 'The simulated structure a MIMO Shock run is played on. Its inputs count the enabled control and monitor rows.', words: SHOCK_PLANT_WORDS },
-		{ key: 'sine_structure', label: 'MIMO Sine and MIMO Mixed Structure', help: 'The simulated structure a MIMO Sine or MIMO Mixed Mode run is played on. Its inputs count every enabled row that is not a drive.', words: SINE_STRUCTURE_WORDS }
+		{ key: 'sine_structure', label: 'MIMO Sine and MIMO Mixed Structure', help: 'The simulated structure a MIMO Sine or MIMO Mixed Mode run is played on. Its inputs count every enabled row that is not a drive.', words: SINE_STRUCTURE_WORDS },
+		{ key: 'twr_structure', label: 'MIMO TWR Structure', help: 'The simulated structure a MIMO TWR run is played on; a run on the simulator needs one. Its inputs count every response it gives: its controls, then its limit channels.', words: TWR_STRUCTURE_WORDS }
 	];
 
 	const optionsOf = (key: keyof SimulatorChoice): SimModel[] => sim?.models?.[key] ?? [];

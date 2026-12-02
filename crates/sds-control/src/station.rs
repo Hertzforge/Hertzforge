@@ -13,8 +13,8 @@ use crate::protocol::{ErrorCode, MethodError};
 use hertzforge_hal::DiscoveredDevice;
 use hertzforge_module_abi::StationClass;
 use hertzforge_station::{
-    BackendKind, NiSelection, SimPlant, SimPlantSpec, StationBackend, StationBuildError,
-    StationSpec,
+    BackendKind, NiSelection, SimPlant, SimPlantSpec, SimTwrStructure, StationBackend,
+    StationBuildError, StationSpec,
 };
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -59,15 +59,24 @@ pub enum Selection {
 }
 
 /// The simulator's models for the multiple-drive modules, set with the station
-/// (`station.select` with `simulator`) and read by MIMO Shock, MIMO Sine and MIMO
-/// Mixed when they configure and when they arm. `None` is "sized to the channel
-/// table": the module takes its standard model of the table's size.
+/// (`station.select` with `simulator`) and read by MIMO Shock, MIMO Sine, MIMO
+/// Mixed and MIMO TWR when they configure and when they arm. `None` is "sized to
+/// the channel table": the module takes its standard model of the table's size.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SimModels {
     /// MIMO Shock's plant by name.
     pub shock_plant: Option<String>,
     /// MIMO Sine's and MIMO Mixed's sine structure by name.
     pub sine_structure: Option<String>,
+    /// MIMO TWR's structure by name, one of [`TWR_STRUCTURES`]. Its own key:
+    /// MIMO TWR's set of structures is not MIMO Shock's.
+    pub twr_structure: Option<String>,
+}
+
+/// The simulator's MIMO TWR structures by name (`twr-linear-4x4`, ...), the
+/// names `twr_structure` accepts.
+pub fn twr_structure_names() -> Vec<&'static str> {
+    SimTwrStructure::ALL.iter().map(|s| s.name()).collect()
 }
 
 impl SimModels {
@@ -84,10 +93,12 @@ impl SimModels {
                 ))
             }
         };
-        if let Some(k) = m
-            .keys()
-            .find(|k| !matches!(k.as_str(), "shock_plant" | "sine_structure"))
-        {
+        if let Some(k) = m.keys().find(|k| {
+            !matches!(
+                k.as_str(),
+                "shock_plant" | "sine_structure" | "twr_structure"
+            )
+        }) {
             return Err(MethodError::bad_params(
                 "simulator",
                 format!("\"simulator\" has no member \"{k}\"."),
@@ -97,6 +108,10 @@ impl SimModels {
             match m.get(key) {
                 None | Some(Value::Null) => Ok(None),
                 Some(Value::String(n)) if known.contains(&n.as_str()) => Ok(Some(n.clone())),
+                Some(Value::String(n)) if known.is_empty() => Err(MethodError::bad_params(
+                    &format!("simulator.{key}"),
+                    format!("The simulator has no model \"{n}\"; it has none of this kind yet."),
+                )),
                 Some(Value::String(n)) => Err(MethodError::bad_params(
                     &format!("simulator.{key}"),
                     format!(
@@ -116,12 +131,25 @@ impl SimModels {
                 "sine_structure",
                 &crate::mimo_sine::config::structure_names(),
             )?,
+            twr_structure: name("twr_structure", &twr_structure_names())?,
         })
     }
 
+    /// MIMO TWR's structure, when the station names one.
+    pub fn twr(&self) -> Option<SimTwrStructure> {
+        self.twr_structure
+            .as_deref()
+            .and_then(SimTwrStructure::from_name)
+    }
+
     /// The models as the protocol states them.
+    /// `twr_structure` is named only when it is set.
     pub fn to_json(&self) -> Value {
-        json!({"shock_plant": self.shock_plant, "sine_structure": self.sine_structure})
+        let mut v = json!({"shock_plant": self.shock_plant, "sine_structure": self.sine_structure});
+        if let Some(t) = &self.twr_structure {
+            v["twr_structure"] = json!(t);
+        }
+        v
     }
 }
 
@@ -354,7 +382,14 @@ pub fn sim_model_list() -> Value {
             json!({"name": s.name(), "inputs": i, "drives": d})
         })
         .collect();
-    json!({"shock_plant": shock, "sine_structure": sine})
+    let twr: Vec<Value> = SimTwrStructure::ALL
+        .iter()
+        .map(|s| {
+            let (i, d) = s.dims();
+            json!({"name": s.name(), "inputs": i, "drives": d})
+        })
+        .collect();
+    json!({"shock_plant": shock, "sine_structure": sine, "twr_structure": twr})
 }
 
 /// The protocol name of a station class.
@@ -557,10 +592,38 @@ impl StationPlan {
             outputs: None,
         }
     }
+
+    /// The simulator MIMO TWR arms on for `structure`: the structure at its own
+    /// rate, sized to its responses and drives.
+    pub fn twr(structure: SimTwrStructure) -> StationPlan {
+        StationPlan::Sim {
+            fs_hz: structure.rate_hz(),
+            plant: Some(SimPlant::TwrStructure(structure)),
+            outputs: None,
+        }
+    }
 }
+
+/// The output a MIMO TWR simulator station declares it keeps queued ahead of
+/// the play, frames: the cover the engine's watched play needs.
+pub const TWR_SIM_COVER_FRAMES: u32 = 4096;
 
 /// The simulator a run arms on: the one place its plant, noise and seed are set.
 pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> SimPlantSpec {
+    // A waveform replication structure states its own noise, seed and clock, and
+    // the station offers exactly its responses and drives.
+    if let Some(SimPlant::TwrStructure(structure)) = plant {
+        let (n_out, n_d) = structure.dims();
+        return SimPlantSpec {
+            sample_rate_hz: fs_hz,
+            max_input_channels: n_out as u32,
+            max_output_channels: outputs.unwrap_or(n_d as u32),
+            // The watched play is refused on a station that declares no output
+            // it keeps queued ahead of the play.
+            output_lookahead_frames: Some(TWR_SIM_COVER_FRAMES),
+            ..SimPlantSpec::twr_structure(*structure)
+        };
+    }
     SimPlantSpec {
         sample_rate_hz: fs_hz,
         resonances: SIM_RESONANCES.to_vec(),
@@ -578,12 +641,14 @@ pub fn sim_spec(fs_hz: f64, plant: Option<&SimPlant>, outputs: Option<u32>) -> S
 }
 
 /// What a simulated run's record says of its plant: the model, its parameters and
-/// its seed. A sine structure's record also names the structure (`structure`), which
-/// is what sets its modes, its level rules and its full level.
+/// its seed. A sine or waveform replication structure's record also names the
+/// structure (`structure`), which is what sets its modes, its level rules and its full
+/// level.
 pub fn sim_identity(spec: &SimPlantSpec) -> Value {
     let model = match &spec.plant {
         SimPlant::Resonators => "resonator_bank".to_owned(),
         SimPlant::SineStructure(_) => "sine_structure".to_owned(),
+        SimPlant::TwrStructure(_) => "twr_structure".to_owned(),
         other => format!("{other:?}")
             .split(['(', ' ', '{'])
             .next()
@@ -606,6 +671,27 @@ pub fn sim_identity(spec: &SimPlantSpec) -> Value {
     if let SimPlant::SineStructure(structure) = &spec.plant {
         identity["structure"] = json!(structure.name());
     }
+    if let SimPlant::TwrStructure(structure) = &spec.plant {
+        // A waveform replication structure plays its own modes, not the resonator
+        // bank's resonances or feedthrough: its parameters are the ones it states,
+        // and the station's own that apply to it.
+        let (lo, hi) = structure.band_hz();
+        identity["structure"] = json!(structure.name());
+        identity["parameters"] = json!({
+            "sample_rate_hz": spec.sample_rate_hz,
+            "band_hz": [lo, hi],
+            "full_level_g_rms": structure.full_level_g_rms(),
+            "noise_level": spec.noise_level,
+            "responses": spec.max_input_channels,
+            "controls": structure.n_controls(),
+            "drives": spec.max_output_channels,
+            "level_design": structure.level_design().map(|d| json!({
+                "drop_bandwidths": d.drop_bandwidths,
+                "damping_factor": d.damping_factor,
+            })),
+            "transport_delay_samples": spec.transport_delay_samples,
+        });
+    }
     identity
 }
 
@@ -618,6 +704,21 @@ pub fn build(plan: &StationPlan, scanner: &dyn NiScanner) -> Result<StationBacke
             plant,
             outputs,
         } => {
+            if let Some(SimPlant::TwrStructure(structure)) = plant {
+                if *fs_hz != structure.rate_hz() {
+                    return Err(MethodError::named(
+                        ErrorCode::Refused,
+                        "arm_refused",
+                        format!(
+                            "The simulator's structure \"{}\" plays at {} Hz, not {fs_hz} Hz.",
+                            structure.name(),
+                            structure.rate_hz()
+                        ),
+                    )
+                    .with_detail(json!({"structure": structure.name(),
+                                        "rate_hz": structure.rate_hz()})));
+                }
+            }
             let spec = StationSpec {
                 sim: sim_spec(*fs_hz, plant.as_ref(), *outputs),
                 ..StationSpec::default()
@@ -1067,6 +1168,159 @@ mod tests {
             SimModels::from_params(Some(&json!({"shock_plant": null}))).unwrap(),
             SimModels::default()
         );
+    }
+
+    /// An unset `twr_structure` (absent or null) is today's station: the default
+    /// models, the key not named in the selection or the station list, no structure
+    /// for MIMO TWR, and the single-output simulator unchanged.
+    #[test]
+    fn mimo_twr_an_unset_structure_is_todays_station() {
+        let before = Stations::new(Arc::new(FixedScanner(Ok(vec![]))));
+        for v in [None, Some(json!({})), Some(json!({"twr_structure": null}))] {
+            let m = SimModels::from_params(v.as_ref()).unwrap();
+            assert_eq!(m, SimModels::default());
+            assert!(m.twr().is_none());
+            assert_eq!(
+                m.to_json(),
+                json!({"shock_plant": null, "sine_structure": null}),
+                "an unset key is not named"
+            );
+            let mut st = Stations::new(Arc::new(FixedScanner(Ok(vec![]))));
+            st.select_sim(m);
+            assert_eq!(st.list(), before.list());
+        }
+        // MIMO TWR is offered: the station list names every structure.
+        assert_eq!(
+            sim_model_list()["twr_structure"].as_array().map(Vec::len),
+            Some(SimTwrStructure::ALL.len())
+        );
+        let id = sim_identity(&sim_spec(8192.0, None, None));
+        assert_eq!(id["model"], "resonator_bank");
+        assert!(id.get("structure").is_none());
+    }
+
+    /// Every MIMO TWR structure name is accepted, stated back, and arms a simulator
+    /// station with the structure's responses and drives, at its rate, noise and
+    /// seed; a table of another size is refused; the run's identity names it.
+    #[test]
+    fn mimo_twr_every_structure_name_arms_a_station_at_its_size() {
+        assert_eq!(twr_structure_names().len(), SimTwrStructure::ALL.len());
+        for s in SimTwrStructure::ALL {
+            let name = s.name();
+            let m = SimModels::from_params(Some(&json!({"twr_structure": name}))).unwrap();
+            assert_eq!(m.twr(), Some(s), "{name}");
+            assert_eq!(m.to_json()["twr_structure"], name);
+            let (n_out, n_d) = s.dims();
+            let plan = StationPlan::twr(m.twr().unwrap());
+            let mut st = build(&plan, &DriverScanner).unwrap();
+            assert_eq!(st.station, StationClass::HertzforgeSim);
+            let caps = st.backend.caps();
+            assert_eq!(
+                (caps.max_input_channels, caps.max_output_channels),
+                (n_out as u32, n_d as u32),
+                "{name}"
+            );
+            assert_eq!(caps.sample_rate_hz, s.rate_hz(), "{name}");
+            mimo_shock_arm(&mut st, &mimo_shock_table(n_out as u32, n_d as u32)).unwrap();
+            let mut st = build(&plan, &DriverScanner).unwrap();
+            assert!(
+                mimo_shock_arm(&mut st, &mimo_shock_table(n_out as u32, n_d as u32 + 1)).is_err(),
+                "{name}"
+            );
+            let StationPlan::Sim {
+                fs_hz,
+                plant,
+                outputs,
+            } = &plan
+            else {
+                panic!("a simulator plan")
+            };
+            let id = sim_identity(&sim_spec(*fs_hz, plant.as_ref(), *outputs));
+            assert_eq!(id["model"], "twr_structure");
+            assert_eq!(id["structure"], name);
+            assert_eq!(id["parameters"]["sample_rate_hz"], s.rate_hz());
+            assert_eq!(id["parameters"]["noise_level"], s.noise_level());
+            assert_eq!(id["seed"], s.noise_seed());
+        }
+    }
+
+    /// A MIMO TWR run's record says what was simulated: the structure by its key and
+    /// its parameters as the structure states them, and none of the resonator bank's
+    /// resonances or feedthrough, which a structure does not play.
+    #[test]
+    fn mimo_twr_the_record_states_the_structure_and_not_the_resonator_bank() {
+        for s in SimTwrStructure::ALL {
+            let name = s.name();
+            let id = sim_identity(&sim_spec(
+                s.rate_hz(),
+                Some(&SimPlant::TwrStructure(s)),
+                None,
+            ));
+            let p = &id["parameters"];
+            assert_eq!(id["model"], "twr_structure", "{name}");
+            assert_eq!(id["structure"], name);
+            assert_eq!(id["seed"], s.noise_seed(), "{name}");
+            assert!(p.get("resonances").is_none(), "{name}: {p}");
+            assert!(p.get("feedthrough").is_none(), "{name}: {p}");
+            let (n_out, n_d) = s.dims();
+            let (lo, hi) = s.band_hz();
+            let level = s.level_design().map_or(Value::Null, |d| {
+                json!({"drop_bandwidths": d.drop_bandwidths, "damping_factor": d.damping_factor})
+            });
+            assert_eq!(
+                p,
+                &json!({
+                    "sample_rate_hz": s.rate_hz(),
+                    "band_hz": [lo, hi],
+                    "full_level_g_rms": s.full_level_g_rms(),
+                    "noise_level": s.noise_level(),
+                    "responses": n_out,
+                    "controls": s.n_controls(),
+                    "drives": n_d,
+                    "level_design": level,
+                    "transport_delay_samples": 0,
+                }),
+                "{name}"
+            );
+        }
+    }
+
+    /// A MIMO TWR structure the simulator does not have is refused by its name,
+    /// `bad_params` on `simulator.twr_structure`, the message naming the ones it has;
+    /// so is a value that is not a name.
+    #[test]
+    fn mimo_twr_an_unknown_structure_is_refused_by_name() {
+        let e =
+            SimModels::from_params(Some(&json!({"twr_structure": "twr-linear-5x5"}))).unwrap_err();
+        assert_eq!(e.reason, Some("bad_params"));
+        assert_eq!(
+            e.detail.as_deref().map(|d| d["param"].clone()),
+            Some(json!("simulator.twr_structure"))
+        );
+        assert!(e.message.contains("\"twr-linear-5x5\""), "{}", e.message);
+        for s in SimTwrStructure::ALL {
+            assert!(e.message.contains(s.name()), "{}", e.message);
+        }
+        let e = SimModels::from_params(Some(&json!({"twr_structure": 4}))).unwrap_err();
+        assert_eq!(e.reason, Some("bad_params"));
+        assert_eq!(
+            e.detail.as_deref().map(|d| d["param"].clone()),
+            Some(json!("simulator.twr_structure"))
+        );
+    }
+
+    /// A structure is played only at the rate it is stated at.
+    #[test]
+    fn mimo_twr_a_structure_is_refused_at_another_rate() {
+        let s = SimTwrStructure::from_name("twr-linear-4x4").unwrap();
+        let plan = StationPlan::Sim {
+            fs_hz: 16_384.0,
+            plant: Some(SimPlant::TwrStructure(s)),
+            outputs: None,
+        };
+        let e = build(&plan, &DriverScanner).unwrap_err();
+        assert_eq!(e.reason, Some("arm_refused"));
+        assert!(build(&StationPlan::twr(s), &DriverScanner).is_ok());
     }
 
     #[test]

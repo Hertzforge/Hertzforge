@@ -107,6 +107,11 @@ opt-level = 3
 [profile.dev.package.hertzforge-mimo-sine-law-math]
 opt-level = 3
 
+# The MIMO TWR law math: its segmented-against-whole test runs the three laws for eight plays on
+# a 65 536-frame record of a 4 x 4 structure, and its memory test one call at 24 x 12.
+[profile.dev.package.hertzforge-mimo-twr-law-math]
+opt-level = 3
+
 # The Sine core: its law check's seven cases took 24.2 s unoptimized on the ten-core Mac and
 # 14.6 s with this.
 [profile.dev.package.hertzforge-sine]

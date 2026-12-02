@@ -824,3 +824,130 @@ structures (slow and fast sweeps, close modes, a near-singular frequency, measur
 level ladder, a limit channel, a transport delay, more controls than drives, more drives than
 controls), with requirements stated before any law is run, and it will gate a law file's arming on
 hardware as in every other world.
+
+## 17. MIMO time waveform replication (`twr-mimo`)
+
+A MIMO TWR law closes the loop between whole records on several drives at once: it proposes the
+next drive record of every drive, and the controller checks it, scales it to the rung it plays at,
+plays it, measures and judges every control, and calls the law again. The world is
+`wit/control-law/twr-mimo.wit`. A law's manifest says which shapes it accepts (`square`,
+`more-controls-than-drives`, `fewer-controls-than-drives`), whether it changes its model as the run
+goes, the longest record it accepts, and whether it accepts a record split into segments. The
+controller refuses a run the law does not accept, by name, before the law is built.
+
+**When it runs.** Never while a record plays. The law is built once per run, after identification
+(its constructor), asked for the first drive before any play (`seed`), and asked for the next drive
+after each played, measured and judged play the controller wants corrected (`iterate`). A play that
+passes its gate is carried to the next rung with no call.
+
+**The budget.** Each call has the time budget the run sets, and a law file's host deadline is the
+same number; under a segmented call every segment's call has it. The constructor has a budget of
+its own, 60 s by default for a law file, because a law may prepare from the model there. A law
+file's linear memory is capped at 256 MiB.
+
+**What it is built with.** Fixed for the run:
+
+| Field | Meaning |
+|---|---|
+| `controls`, `drives`, `limits` | 1 to 24 control channels, 1 to 12 drives, 0 to 8 limit channels |
+| `fs-hz`, `record-len` | The station's rate, always stated, and the record length, a power of two up to 1 048 576 frames |
+| `section-start`, `section-len` | Where the replicated section sits between the record's quiet lead-in and lead-out |
+| `band-lo-hz`, `band-hi-hz`, `shape` | The correction band, and the controls against the drives |
+| `drive-ceiling-v` | Each drive's ceiling at full level, volts peak |
+| `model` | On the identification's own grid (`grid-df-hz`, from 0 Hz): the response of every control to every drive and of every limit channel to every drive (EU per volt), each channel's coherence, the lines the controller trusts per control, the coherence floor they were drawn at (not a number when not stated), and each line's condition number |
+| `identification-level-db` | The level the model was taken at, dB against full level; not finite when it was not measured |
+| `weights` | Each control's weight in the global error |
+| `limit-bounds` | Each limit channel's peak and running rms bound, absent where it has none |
+| `tolerance` | Each control's gate, percent rms error, and the envelope's alarm and abort fractions |
+| `ladder-db` | The rungs, ascending to 0 dB |
+| `segmenting` | Absent when every call carries the whole record; otherwise the segment length, overlap and count |
+| `params` | Every declared parameter, checked against the manifest, defaults filled in |
+
+The setup carries no record samples: the reference travels with each call. Spectra are one-sided
+under the negative-exponent transform, the model is formed in that convention, so a linear
+structure gives `Y = H D` with `H` the model and a law never conjugates. The model is on its own
+grid, never on the record's; a law interpolates it to the lines it works on (the SDK gives the
+interpolation and the regularized inverse of one line by shape). Records travel flat, channel after
+channel; matrices in full, row-major within a line, line after line.
+
+**What it sees each call.** The play index (0 at the seed), the rung the last play was played at
+and the plays judged at that rung, whether the last play was a correction play or a repeat, the
+segment the call covers, every control's full-level reference over the call's span, and after the
+seed: the last play's control and limit channel responses and the drive that played (after every
+guard), each referred to full level, whether a guard changed the drive the law last returned, and
+the controller's verdict of the last play (pass or fail, the global rms error, and per control the
+rms error, the peak error and the spectral error).
+
+**Full level.** Everything a law sees and returns is at full level (0 dB). The controller scales
+the drive the law returns down to the rung it plays at, and refers each measured response back up
+by that rung's attenuation: a response measured at -6 dB is multiplied by two before the law sees
+it. On a linear structure that is the response full level would give. On a structure that changes
+with level it is not: the law sees a linear extrapolation of the rung's response, and a correction
+it makes at a low rung is a correction for the structure at that rung, which full level will move.
+A law never scales for level and cannot change it.
+
+**What it returns.** The next drive of every drive at full level, volts, `drives * len` finite
+samples for the call's span; its own judgement that it is faulted (shown and recorded, never relied
+on); up to eight values, each under a key its manifest declares, each once; and optionally the lines
+on which it changed its model and by how much (recorded, never used). It does not decide the level,
+the ladder, the gate, when a play starts, the repeats or any abort.
+
+**What the host refuses**, each by name, each a miss with the drive in force held: a drive that is
+not `drives * len` samples (`wrong_length`, which covers a wrong count of drives too); a sample, a
+value or a model change that is not finite (`non_finite`); more than eight values
+(`too_many_values`); a value the manifest does not declare (`undeclared_value`) or one reported
+twice (`repeated_value`); a model report with a line off the grid, a line twice or a change under 0
+(`bad_model_report`). A trap, a call past its budget or memory past the cap leave the instance
+unusable, and every later call reports that first fault.
+
+**What the controller enforces, for every law.**
+
+| Guard | Rule |
+|---|---|
+| Acceptance | The shape, the record length and, when the record would be split, `segmented`, each against the manifest before the law is built; a law file's call over the per-call cap is refused (`law_file_over_cap`) |
+| Answer checks | As above, on every call and every segment |
+| Ceilings | Each drive's peak at full level against its ceiling (`over_ceiling`) |
+| Growth caps | The drive's peak and each line of it may rise at most `max_peak_rise_db` and `max_line_rise_db` over the drive last played (`peak_rise`, `bin_rise`) |
+| First drive | The seed's predicted response peak at most `first_drive_ratio` (default 2) times the reference's peak, each control about its mean, the model interpolated between grid lines as the law interpolates it (`first_drive`) |
+| Envelope and limit channels | Watched on every block of a play: each control's envelope alarm and abort about the mean, each limit channel against its bound on the raw signal or its running rms. Limit channels only trip; the controller does not shape the next drive to keep a limit channel under its bound, and a law that wants to is given the limit responses |
+| Misses | A late, failed, crashed or refused call is a miss and the drive in force is held; `law_misses` in a row end the run (`law_fault`); a seed miss plays nothing |
+| Convergence | The most plays at a rung, and `divergence_plays` plays in a row, each worse than the last, end the run |
+
+**The segmented call.** A law file's call carries `(2 x controls + limits + 2 x drives) x frames`
+samples: the reference, the responses, the limit channels, the drive in force and the drive it
+returns. When that is over 4 194 304 the record is split into half-overlapped segments of the
+largest power of two that fits (32 768 frames on 24 controls, 8 limit channels and 12 drives, 4 s at
+8192 Hz), the setup is sent once, and each seed or iterate is one call per segment in index order on
+the same law instance, before the next play. Each call carries that segment's span of every record
+and its index. The controller joins the returned drive segments under a window that sums to one.
+Each segment's answer is checked as a call of its own, and a miss on any segment is a miss of the
+whole: the drive in force is held for the whole record. A built-in law runs through the same split
+whenever its law-file form would, so the two forms give the same drive. A law that needs the whole
+record at once says `segmented` false and is refused a record the controller would split; a law
+that changes its model sees a play one segment at a time, so it updates its model per segment or a
+play late and is not required to match its whole-record form.
+
+What the split costs. A law that works by frequency sees each segment's coarser line spacing (0.25
+Hz at 32 768 frames and 8192 Hz) and the joins are a place for error: on one simulated four by four
+structure the built-in `matrix` and `gradient` laws' segmented steps differ from their whole-record
+steps by about 2 percent of a step, 0.01 points of error over eight plays, and the difference did
+not shrink with longer segments. In memory, a law file holds the setup and the model once and one
+call's records, about 70 MiB at the largest setup (24 controls, 8 limit channels, 12 drives, 8193
+model lines, 32 768-frame segments). Measured on the built-in law files: the largest call itself
+holds 33.2 MiB of linear memory for each of the three; at the whole largest setup `matrix` holds
+87.7 MiB, reached while it is built, because the law math keeps its own copy of the model's
+response beside the setup the law reads, and the 63 calls of a seed and of an iterate add nothing to
+it. Either is well under the 256 MiB cap.
+
+**The built-in laws.** `matrix` (the default), `gradient` and `paired` (the contributor's
+template). Each runs natively and as a law file (`laws/twr-mimo-matrix`, `laws/twr-mimo-gradient`,
+`laws/twr-mimo-paired`) from the same mathematics and the same declaration. On the same inputs, on
+square, tall and wide setups, over a seed and three plays with a rung change, and on a segmented
+record, the law file gives the native law's drive within 2e-15 V; both forms give the law math's
+stored parity vectors within rounding (8e-16 of the largest sample). Their parameters, what each is
+for and their limits are in `docs/control-laws.md`.
+
+**The check.** Its cases and requirements are written, before any law was run against them, and
+every number in them is provisional; the runner that plays them on the simulator is not built yet,
+so no law file has a check record in this world and none may arm on hardware. The cases are listed
+in `docs/control-laws.md`.

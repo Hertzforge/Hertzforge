@@ -197,6 +197,19 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // the backend they are handed and name none; that crate is on LAW_CRATES.
     "hertzforge-mimo-mixed",
     "hertzforge-mimo-mixed-laws",
+    // MIMO TWR, reviewed 2026-11-29 with its contracts, before the wire reaches it:
+    // the run contracts (`hertzforge-mimo-twr`, MIT, written here), whose
+    // `[dependencies]` are `hertzforge-sdm`, `hertzforge-shock-common` (the law
+    // seam's value and descriptor), `hertzforge-mimo-twr-law-math` (the segment
+    // split, below), `serde` and `serde_json`; it names no backend.
+    // The choice of its laws (`hertzforge-mimo-twr-laws`) depends on it and the law
+    // catalog only, and is on LAW_CRATES.
+    "hertzforge-mimo-twr",
+    "hertzforge-mimo-twr-laws",
+    // The MIMO TWR laws' math (`hertzforge-mimo-twr-law-math`, on `hertzforge-dsp`
+    // and `hertzforge-sdm` alone, built for WebAssembly as the other law math is),
+    // reviewed 2026-11-29 with the laws it serves. Written here, so on LAW_CRATES.
+    "hertzforge-mimo-twr-law-math",
 ];
 
 /// Every controller crate the repository holds (`crates/hertzforge-*`), each reviewed for
@@ -226,6 +239,11 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// `hertzforge-mimo-sine` was written here as well (2026-11-17): the MIMO Sine
 /// contracts (the run's setup, the per-update law inputs and outputs, the law traits
 /// and their validation) and the run engine's surface. It names no backend.
+///
+/// `hertzforge-mimo-twr` was written here as well (2026-11-29): the MIMO TWR
+/// contracts (the law's setup, the per-call inputs and outputs, the law traits and
+/// their validation, the stored reference set) and the run engine's surface. It
+/// names no backend.
 ///
 /// `hertzforge-mimo-mixed` was written here as well (2026-11-21): the MIMO Mixed Mode
 /// parts, run service and law seam, composed from the MIMO Random and MIMO Sine
@@ -266,6 +284,7 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-mimo-shock",
     "hertzforge-mimo-mixed",
     "hertzforge-mimo-sine",
+    "hertzforge-mimo-twr",
     "hertzforge-mixed",
     "hertzforge-modal-test",
     "hertzforge-module-abi",
@@ -337,7 +356,16 @@ const OWN_PACKAGES: &[&str] = &["sds-control"];
 /// Shock law files `mimo-shock-followed` and `mimo-shock-followed-hold` followed
 /// (2026-11-25), the SDK over the law mathematics' `followed` module, as the
 /// other three, and the MIMO Sine law file `mimo-sine-followed-poles`
-/// (2026-11-26), the SDK over the MIMO Sine law math's `followed` module.
+/// (2026-11-26), the SDK over the MIMO Sine law math's `followed` module. So was
+/// the MIMO TWR set (2026-11-29), with its contracts: the choice of a law
+/// (`hertzforge-mimo-twr-laws`) and the `twr-mimo-minimal` host fixture, the
+/// smallest law file of the `twr-mimo` world, written against the world's own
+/// bindings, and its laws' math (`hertzforge-mimo-twr-law-math`): the model on its
+/// grid, the per-line inverse, the laws' steps, the growth clamps and the segment
+/// split. Its law files followed with the law plumbing (2026-11-29):
+/// `twr-mimo-matrix`, `twr-mimo-gradient` and `twr-mimo-paired` (the SDK over the
+/// same math; `paired` is the SDK template's own source) and the
+/// `twr-mimo-misbehave` host fixture.
 const LAW_CRATES: &[&str] = &[
     "hertzforge-law-band-average-math",
     "hertzforge-law-hinv",
@@ -370,12 +398,17 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-shock-srs-ratio",
     "hertzforge-law-sine-servo",
     "hertzforge-law-twr-correct",
+    "hertzforge-law-twr-mimo-gradient",
+    "hertzforge-law-twr-mimo-matrix",
+    "hertzforge-law-twr-mimo-paired",
     "hertzforge-mimo-laws",
     "hertzforge-mimo-shock-law-math",
     "hertzforge-mimo-mixed-laws",
     "hertzforge-mimo-shock-laws",
     "hertzforge-mimo-sine-law-math",
     "hertzforge-mimo-sine-laws",
+    "hertzforge-mimo-twr-law-math",
+    "hertzforge-mimo-twr-laws",
     "hertzforge-mixed-laws",
     "hertzforge-random-laws",
     "hertzforge-shock-law-math",
@@ -395,6 +428,8 @@ const LAW_CRATES: &[&str] = &[
     "law-fixture-sine-template",
     "law-fixture-srs-misbehave",
     "law-fixture-srs-template",
+    "law-fixture-twr-mimo-minimal",
+    "law-fixture-twr-mimo-misbehave",
     "law-fixture-twr-misbehave",
     "law-fixture-twr-template",
 ];

@@ -23,6 +23,8 @@ import { MimoSineStore } from '$lib/acquire/mimosine/msineStore.svelte';
 import { MsineViewsState } from '$lib/acquire/mimosine/msineViews.svelte';
 import { MimoMixedStore } from '$lib/acquire/mimomixed/mmixStore.svelte';
 import { MmixViewsState } from '$lib/acquire/mimomixed/mmixViews.svelte';
+import { MimoTwrStore } from '$lib/acquire/mimotwr/mtwrStore.svelte';
+import { MtwrViewsState } from '$lib/acquire/mimotwr/mtwrViews.svelte';
 import { SrsStore } from '$lib/acquire/srs/srsStore.svelte';
 import { SrsViewsState } from '$lib/acquire/srs/srsViews.svelte';
 import { SineStore } from '$lib/acquire/sine/sineStore.svelte';
@@ -2734,6 +2736,7 @@ export class AppState {
 	readonly mimoSineRunOpen: RunOpen;
 	/** A finished MIMO Mixed Mode run's way to its data on the analysis side. */
 	readonly mimoMixedRunOpen: RunOpen;
+	readonly mimoTwrRunOpen: RunOpen;
 	/** A finished Sine run's way to its data on the analysis side. */
 	readonly sineRunOpen: RunOpen;
 	/** A finished Mixed Mode run's way to its data on the analysis side. */
@@ -2773,6 +2776,10 @@ export class AppState {
 	readonly mimoMixed: MimoMixedStore;
 	/** The MIMO Mixed Mode run's pages and this window's subscription. */
 	readonly mimoMixedViews: MmixViewsState;
+	/** MIMO TWR's setup and run; the station and table are the Acquire store's. */
+	readonly mimoTwr: MimoTwrStore;
+	/** The MIMO TWR run's pages and this window's subscription. */
+	readonly mimoTwrViews: MtwrViewsState;
 	/** SRS shock's setup and run; the station and table are the Acquire store's. */
 	readonly srs: SrsStore;
 	/** The SRS shock run's pages and this window's subscription. */
@@ -2849,6 +2856,7 @@ export class AppState {
 		this.mimoShockRunOpen = new RunOpen(runHost, 'mimo_shock');
 		this.mimoSineRunOpen = new RunOpen(runHost, 'mimo_sine');
 		this.mimoMixedRunOpen = new RunOpen(runHost, 'mimo_mixed');
+		this.mimoTwrRunOpen = new RunOpen(runHost, 'mimo_twr');
 		this.sineRunOpen = new RunOpen(runHost, 'sine');
 		this.mixedRunOpen = new RunOpen(runHost, 'mixed');
 		this.explorerRunOpen = new RunOpen(runHost, 'explorer');
@@ -2862,6 +2870,7 @@ export class AppState {
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoSine = new MimoSineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoMixed = new MimoMixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimoTwr = new MimoTwrStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.srs = new SrsStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.sine = new SineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mixed = new MixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
@@ -2915,6 +2924,12 @@ export class AppState {
 			setupTitle: () => this.mimoMixed.status?.title ?? (config.popout ? null : this.mimoMixed.setup.title),
 			showing: () => mimoMixedPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_mixed' && this.mimoMixed.step === 'run'),
 			page: mimoMixedPopout ? config.page : null
+		});
+		const mimoTwrPopout = config.popout && config.popoutTest === 'mimo_twr';
+		this.mimoTwrViews = new MtwrViewsState(this.control, {
+			setupTitle: () => this.mimoTwr.status?.title ?? (config.popout ? null : this.mimoTwr.setup.title),
+			showing: () => mimoTwrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_twr' && this.mimoTwr.step === 'run'),
+			page: mimoTwrPopout ? config.page : null
 		});
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
@@ -2988,7 +3003,7 @@ export class AppState {
 	 * page, observing the run with a subscription of its own. Every window shows the run's state and
 	 * keeps Stop and Abort. False when the browser refused to open it.
 	 */
-	openDisplayWindow(pageId: string, test: 'random' | 'mimo_random' | 'shock' | 'srs' | 'sine' | 'mixed' | 'twr' | 'explorer' | 'recorder' | 'mimo_shock' | 'mimo_sine' | 'mimo_mixed' = 'random'): boolean {
+	openDisplayWindow(pageId: string, test: 'random' | 'mimo_random' | 'shock' | 'srs' | 'sine' | 'mixed' | 'twr' | 'explorer' | 'recorder' | 'mimo_shock' | 'mimo_sine' | 'mimo_mixed' | 'mimo_twr' = 'random'): boolean {
 		const q = new URLSearchParams(location.search);
 		q.set('popout', '1');
 		q.set('page', pageId);
@@ -3013,6 +3028,7 @@ export class AppState {
 		const mimoShock = this.config.popoutTest === 'mimo_shock';
 		const mimoSine = this.config.popoutTest === 'mimo_sine';
 		const mimoMixed = this.config.popoutTest === 'mimo_mixed';
+		const mimoTwr = this.config.popoutTest === 'mimo_twr';
 		$effect.root(() => {
 			$effect(() => {
 				if (this.control.status === 'open') void this.acquire.sync();
@@ -3072,6 +3088,11 @@ export class AppState {
 					if (this.control.status === 'open') void this.mimoMixed.sync();
 				});
 			}
+			if (mimoTwr) {
+				$effect(() => {
+					if (this.control.status === 'open') void this.mimoTwr.sync();
+				});
+			}
 		});
 		if (mimo) this.mimoViews.watch();
 		else if (shock) this.shockViews.watch();
@@ -3084,13 +3105,14 @@ export class AppState {
 		else if (mimoShock) this.mimoShockViews.watch();
 		else if (mimoSine) this.mimoSineViews.watch();
 		else if (mimoMixed) this.mimoMixedViews.watch();
+		else if (mimoTwr) this.mimoTwrViews.watch();
 		else this.display.watch();
 		if (this.config.control) this.control.connect();
 	}
 
 	/** The test type whose run is live; null when none is; undefined until the control service has said. */
 	get liveTest(): LiveTest {
-		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed);
+		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr);
 	}
 
 	/** The live run is the screen on show, so the top bar need not offer it. */
@@ -3157,6 +3179,9 @@ export class AppState {
 				if (this.control.status === 'open') void this.mimoMixed.sync();
 			});
 			$effect(() => {
+				if (this.control.status === 'open') void this.mimoTwr.sync();
+			});
+			$effect(() => {
 				if (this.control.status === 'open') void this.playback.sync();
 			});
 			$effect(() => {
@@ -3180,6 +3205,7 @@ export class AppState {
 		this.mimoShock.watch();
 		this.mimoSine.watch();
 		this.mimoMixed.watch();
+		this.mimoTwr.watch();
 		this.playback.watch();
 		this.modalTest.watch();
 		this.tests.watch();
@@ -3195,6 +3221,7 @@ export class AppState {
 		this.mimoShockViews.watch();
 		this.mimoSineViews.watch();
 		this.mimoMixedViews.watch();
+		this.mimoTwrViews.watch();
 		this.playbackViews.watch();
 		this.analysis.connect();
 		if (this.config.control) this.control.connect();

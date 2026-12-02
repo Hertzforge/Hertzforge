@@ -95,11 +95,25 @@
 //! frequency, one whose controls are each dominated by their own drive, and the bench's
 //! twin (four outputs wired to four inputs). Their table, calibration and claims are on
 //! [`SineStructure`].
+//!
+//! # The waveform replication structures
+//!
+//! A fourth set, [`TwrStructure`], for multiple-drive time waveform replication: the
+//! same kind of plates at [`TWR_RATE_HZ`], each with a full level stated as a random
+//! reference, a delay on every path, measurement noise at a stated level with its own
+//! seed, and a level rule per mode on the softening ones. Their table, calibration and
+//! claims are in the `twr` module's docs, shown on [`TwrStructure`].
 
 use crate::jointed::{JointLaw, JointedMode, JointedPlant, JointedStep, LevelRule};
 use crate::plant::{ModalPlant, Mode, ModeResponse, PlantModel, DEFAULT_FEEDTHROUGH};
 use crate::Xorshift64;
 use hertzforge_sdm::{linalg, MatrixStack, C64};
+
+mod twr;
+pub use twr::{
+    TwrLevelDesign, TwrStructure, TWR_BAND_HZ, TWR_CALIBRATION_LINES, TWR_ENVELOPE_SIGMAS,
+    TWR_NEAR_SINGULAR_BAND_HZ, TWR_NOISE_FRACTION, TWR_RATE_HZ,
+};
 
 /// The rigid-body degrees of freedom, in the order of a plate's first six modes:
 /// translations along and rotations about the reference point's axes.

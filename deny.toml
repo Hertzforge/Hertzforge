@@ -94,6 +94,7 @@ deny = [
     "hertzforge-mixed-laws",
     "hertzforge-mimo-mixed",
     "hertzforge-mimo-mixed-laws",
+    "hertzforge-mimo-twr",
     "hertzforge-recorder",
     "hertzforge-shock-host",
     "hertzforge-sine",

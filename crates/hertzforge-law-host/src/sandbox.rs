@@ -420,6 +420,12 @@ impl Sandbox {
             stderr_dropped,
         }
     }
+
+    /// The linear memory the store holds, bytes. A memory only grows, so
+    /// this is the most the law has held since it was instantiated.
+    pub(crate) fn memory_bytes(&self) -> usize {
+        self.store.data().limiter.total
+    }
 }
 
 #[cfg(test)]

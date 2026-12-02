@@ -28,6 +28,18 @@ export const SINE_STRUCTURE_WORDS: Record<string, string> = {
 	'sine-loopback-4x4': 'Loopback, Four Outputs Wired to Four Inputs'
 };
 
+/** MIMO TWR's structures, by name. */
+export const TWR_STRUCTURE_WORDS: Record<string, string> = {
+	'twr-linear-4x4': 'Linear',
+	'twr-softening-4x4-mild': 'Softening With Level, Mild',
+	'twr-softening-4x4-moderate': 'Softening With Level, Moderate',
+	'twr-tall-6x3': 'Linear',
+	'twr-wide-3x6': 'Linear',
+	'twr-base-article-5x4': 'Base and Article, With a Limit Response',
+	'twr-near-singular-4x4': 'Near-Singular in Its Band',
+	'twr-linear-24x12': 'Linear, Large'
+};
+
 /** A model as an option reads: what it is and the table size it plays. */
 export function modelWords(m: SimModel, words: Record<string, string>): string {
 	const what = words[m.name] ?? m.name;

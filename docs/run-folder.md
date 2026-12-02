@@ -602,6 +602,59 @@ shot of its streams cut to its first 128 frames (`cut_from_frames`, on the
 stream and on each shot): every shot carries the station's rest pad of 1024
 frames; `scripts/make_golden_runs.sh` rewrites it.
 
+## What a MIMO TWR Run Saves
+
+From arm: `run.json` (with the simulator's structure by name in
+`sim.structure` and, in `sim.parameters`, what the structure states: its rate,
+band, full level, measurement noise, responses, controls and drives, its level
+rule's design (null for a linear one) and the station's transport delay; the
+resonator bank's resonances and feedthrough are not there, as a structure does
+not play them), `table.json`, `setup.json` (the configuration as accepted,
+whole, in `config`: the channel uses with their weights, gates, ceilings and
+limit bounds, the reference set by SHA-256 with its column assignment, the
+conditioning, the identification with its level rule, the prediction, the
+ladder with its rung rule and repeats, the law and its parameters, the
+tolerances and the drive limits, the band; the derived grid, record and
+section in `derived`; the reference set's facts in `reference`; the structure),
+`law/law.json` (the law's identity and parameters, and its file as
+`law/<sha256>.wasm` when the run uses one) and `log.jsonl` (every state, the
+station, identification and its outcome, the prediction's hold and the answer
+given, each play with its rung and verdict, each rung the operator steps to, alarms and trips
+with channel, frame and value, the operator's actions and the end, each with
+its facts in `data`), and these files, each checked against the golden run
+folder (`schema/golden/runs/mimo_twr/`) by
+`tests/test_run_folder_golden_mimo_twr.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each of the identification's records (`what` `identification`, `step` `probe`, then `check 1`, `check 2` and on for each step up it took, then `estimate`) and one for each play (`play`, counted from 0; `kind` `play` or `repeat`; its rung as `level_db`; `lag_frames`, the output lag it was aligned with; `outcome` `judged` or `tripped`, and `cancelled` for a play stopped before it was judged) (`kind` `inputs`) |
+| `streams/drives` | Every drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
+| `results/reference` | Each control's reference as conditioned, then each monitor's that has a column, at full level, on the record's samples from its start (`kind` `transient_reference`) |
+| `results/identification_frf` | The identification's transfer function matrix, each drive to each control, on its grid (`kind` `frf`) |
+| `results/identification_coherence` | Each control's multiple coherence with the drives, and whether each line is trusted (`kind` `coherence`) |
+| `results/identification` | The model's condition number on each line, with the identification's grid, level, level rule and lag (`kind` `identification`, kept as arrays) |
+| `results/prediction` | Before the first play, each control's unreachable share on the trusted lines against its gate and whether it holds the run, the share on untrusted lines (`untrusted_pct`) and the two together (`unreachable_total_pct`), each drive's predicted peak and rms at full level against its ceiling, and the hold's answers (`hold_answers`), written once the hold is answered (`kind` `mimo_twr_prediction`, kept as arrays) |
+| `results/plays` | Each play as judged: its rung, kind and verdict; per control its rms, peak and spectral errors and whether it passed; its readings, law call, alarms and trip (an envelope trip with the play's worst excursion, `worst`), and the rms of its drive at full level (`full_level_drive_rms`) (`kind` `mimo_twr_plays`, kept as arrays, one record per play) |
+| `results/law_calls` | Every call of the control law: seed or iterate, the play it followed, whether it was used and why not, its time, its values and its model report (`kind` `law_calls`, one record per call) |
+| `results/drives` | The passing drive of each rung, with the rung and play (`kind` `mimo_twr_drives`, kept as arrays) |
+| `results/last_drive` | The last drive in force at full level (`kind` `mimo_twr_drives`, kept as arrays) |
+| `end.json` | The end, as the run's state reports it (an envelope trip with the play's worst excursion, `trip.worst`), its summary, and the engine's own record of the run (every play's report, the identification's facts, the prediction, the hold's answers, the law's calls and the trips). Two times: `end.at_s` is the time on the station (`station_frames` over the rate), and `summary.elapsed_s` the wall time from start to the end, which includes any hold or review and on the simulator is shorter |
+
+Each play's results are written when the play is judged, and each law call as
+the module makes it; the drives are written at the end. A run that ends before
+its identification has no identification and no plays; one held by its
+prediction has its identification and prediction and no plays until the hold
+is answered; a run killed in mid-test has no `end.json` and no drives, and
+converts with what it has. With `record.streams` false there is no `streams/`
+folder.
+
+On the analysis side the streams become time histories, one record per shot;
+the reference a `TransientSpecification` of every control; the transfer
+function matrix an `Frf` and the coherence a `MultipleCoherence`; all in SI,
+opened in the Transient workspace. The identification's facts, the
+prediction, the plays, the law's calls and the drives have no analysis class
+and stay in the run record as named arrays.
+
 ## What a Random Run Saves
 
 From arm: `run.json`, `table.json`, `setup.json`, `law/law.json` (the built-in

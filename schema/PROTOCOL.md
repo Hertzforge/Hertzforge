@@ -1591,7 +1591,7 @@ plain words: it never names a protocol method.
 | `run_finished` | `refused` | `random.arm` or `random.start` on a finished run; reset or configure first | `outcome` |
 | `wrong_state` | `refused` | The verb does not apply in the run's present state | `state`, `phase` |
 | `manual_mode_required` | `refused` | `random.level`, `sine.level` or `mixed.level` while the ladder is automatic | `mode` |
-| `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
+| `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` or `mimo_twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
 | `feasibility_exceeded` | `refused` | The profile exceeds the shaker's ratings, or a TWR section its feasibility ceilings; the run is blocked until armed with an acknowledgement | `feasibility` |
 | `override_not_needed` | `refused` | `override_ack` sent while the run is not blocked | |
 | `arm_refused` | `refused` | The station refused to arm: the rate it programmed, the analysis grid at that rate, its sample clock, or the driver. The message is the controller's own | |
@@ -1760,16 +1760,21 @@ by name instead.
 ```
 
 On the simulator `selected` also carries `simulator`: `{"shock_plant","sine_structure"}`, each a
-model's name or null.
+model's name or null, and `twr_structure` when it is set.
 
 The simulator's models are the plants the multiple-drive modules play on the simulator, chosen
 with the station: `shock_plant` is MIMO Shock's plant, `sine_structure` the sine structure of MIMO
-Sine and MIMO Mixed. `models` in the simulator's entry lists every name with the table size it
+Sine and MIMO Mixed, `twr_structure` the structure of MIMO TWR (its own key: MIMO TWR's set of
+structures is not MIMO Shock's). `models` in the simulator's entry lists every name with the table size it
 plays (`inputs`: for `shock_plant` the enabled control and monitor rows, for `sine_structure`
-every enabled row that is not a drive; `drives`: the enabled drive rows). A null model, or one left
+every enabled row that is not a drive, for `twr_structure` every response the structure gives,
+its controls then its limit channels; `drives`: the enabled drive rows). `twr_structure` takes one of `twr-linear-4x4`, `twr-softening-4x4-mild`,
+`twr-softening-4x4-moderate`, `twr-tall-6x3`, `twr-wide-3x6`, `twr-base-article-5x4`,
+`twr-near-singular-4x4` and `twr-linear-24x12`, each of which sizes the simulator to its own
+responses and drives at 8192 Hz. A null model, or one left
 out, is sized to the channel table: the module takes its standard model of the table's size. A
 name the simulator does not have is refused `bad_params` (`detail.param`
-`simulator.shock_plant` or `simulator.sine_structure`), and so is `simulator` with `ni`. The
+`simulator.shock_plant`, `simulator.sine_structure` or `simulator.twr_structure`), and so is `simulator` with `ni`. The
 models are kept while NI is selected and are not used there. A MIMO run configured on other
 models than the station holds when it arms is refused `arm_refused` (`detail`: `configured`,
 `station`): configure it again.
@@ -6387,6 +6392,382 @@ A plot of the last play is empty (`views` empty) until a play has been judged, `
 `coherence` and `mask` until identification has ended, `law` until the law has been called, and
 `scope` between plays.
 
+## MIMO TWR
+
+The service answers every method below. Between plays it takes each play's record from the
+engine (every control, limit channel and drive over the whole record, at the play's rung, aligned
+by the play's output lag) and keeps the last 8 (fewer when they are long, the newest always); the
+views drawn from a play's records come from them. The engine holds one record; when a second play
+ends before the first was taken, the first is dropped, the timeline says so, and its inputs and
+drives are still in the streams.
+
+A MIMO TWR test replicates a time history at several control channels with several drives, one
+whole record at a time, the loop closed between plays. The service identifies the structure before
+the run with independent random on every drive (each control's and each limit channel's response
+over every drive on the identification's own grid, with each control's multiple coherence, a trust
+mask per control and the condition number by line), predicts what the drives can reach, then plays
+the whole record at each rung of a level ladder; between plays it judges the play and calls the
+control law for the next drive (world `twr_mimo`). The law works at full level; the ladder and its
+scaling, every protection, every abort and the verdict are the service's. Drives are in volts.
+Spectra are under the negative-exponent transform, so a linear structure gives `Y = H D`; every
+metric, envelope and rms limit is about the mean; the rate is stated on every path. The run is one
+test like any other and excludes every other run (`run_active`). **Any connected screen may stop
+or abort** (`mimo_twr.stop`, `mimo_twr.abort`); `mimo_twr.configure` (other than a dry run),
+`arm`, `start`, `resolve_hold`, `proceed`, `iterate`, `play`, `level`, `reset` and `clear` need
+control; everything that only reads is open to every connection. While the service shuts down,
+`arm`, `start`, `resolve_hold`, `proceed`, `iterate`, `play` and `level` are refused
+`shutting_down`; `stop` and `abort` are not. Words mean what they mean in "Time Waveform
+Replication" and "MIMO Shock" unless this section says otherwise.
+
+| Method | Params | From | Result |
+|---|---|---|---|
+| `mimo_twr.reference.import` | `{"path"}` | any | `{"reference"}` |
+| `mimo_twr.configure` | `{"config","dry_run"}` (`dry_run` optional) | any but live | `{"state","derived","warnings"}`; a dry run `{"errors","warnings","derived","views"}` |
+| `mimo_twr.config` | `{}` | any | `{"run_id","config","derived","views"}` |
+| `mimo_twr.arm` | `{"override_ack"}` (optional) | `configured`, `blocked` | state |
+| `mimo_twr.start` | `{}` | `configured`, `armed` | state |
+| `mimo_twr.resolve_hold` | `{"answers":[{"channel","choice","gate_pct"}]}` | `held`, in `prediction_hold` | state |
+| `mimo_twr.proceed` | `{}` | `review` | state |
+| `mimo_twr.iterate` | `{}` | `running`, in `manual`, between plays | state |
+| `mimo_twr.play` | `{}` | `running`, in `manual`, between plays, the rung passed | state |
+| `mimo_twr.level` | `{"delta_db"}` (1 or -1) or `{"rung"}` (from 0) | `running` in `manual`, between plays | `{"level_db"}` |
+| `mimo_twr.stop` | `{}` | any | state |
+| `mimo_twr.abort` | `{}` | any | state |
+| `mimo_twr.reset` | `{}` | `held`, or any but live | state (`configured`) |
+| `mimo_twr.clear` | `{}` | any but live | state |
+| `mimo_twr.state` | `{}` | any | state |
+| `mimo_twr.log` | `{"since"}` (optional, default 0) | any | `{"entries","next"}` |
+| `mimo_twr.plays` | `{"since"}` (optional, default 0) | any | `{"plays","next"}` |
+| `mimo_twr.record` | `{"index","points"}` (`points` optional) | any | `{"play","views"}` |
+| `mimo_twr.report` | `{}` | any | `{"report"}` |
+| `mimo_twr.subscribe` | see "MIMO TWR Display" | any | as there |
+
+"state" is the `mimo_twr.state` object below. A run is live while it is armed, running, held, in
+review or stopping. `mimo_twr.configure` replaces a run that is not live; `mimo_twr.reset`
+configures the present run's configuration again on the present table and station;
+`mimo_twr.clear` forgets it (`unconfigured`). The unconfigured state carries every member a
+run's does, empty: `title` `""`, `source`, `station` and the rest null, the counts 0, `clock`
+`"unknown"`, `mode` `"auto"`, `levels_db` `[]`, the plays counted 0, `alarm` false. A result that
+carries views travels as a binary frame. The laws are listed with `laws.list` and `{"world":"twr_mimo"}`: the built-in laws first
+(`matrix`, then `gradient`, `paired`), then the imported files. Each built-in carries a `check`
+with `"status": "built_in"`; `matrix` carries `"hardware": true`; `gradient` and `paired` carry `"hardware": false` and a `message`
+that begins "Built in, on the simulator only: " and gives the law's own reason, which the
+`law_simulator_only` refusal also gives. A law is checked with `laws.check`
+as MIMO Shock's are, a built-in law by its `id` with `"world":"twr_mimo"` (built-in names are
+shared with other worlds). An imported law without a passed check for its exact file, at the
+check in force (`mimo-twr-check 7`), is refused `law_not_checked` by `mimo_twr.arm` and
+`mimo_twr.start` on a hardware station; a record of an earlier check is refused the same way and
+says which check replaced it. The check runs a law file at its default parameters, and a passed
+record clears the file whatever `law.params` a setup gives: the values given are not checked, and
+the refusal's message says so. The simulator takes any law. The simulator's structure is chosen
+with the station (`station.select` with `simulator.twr_structure`), as MIMO Shock's `shock_plant` is;
+`station.list` names the structures under `models.twr_structure`. A run on the simulator with no
+structure chosen is refused `structure_not_chosen` at `mimo_twr.arm` (and `start`), naming the
+structures.
+
+Refusals of this module beyond the common ones: `reference_unknown` (no stored set has the
+configured SHA-256), `law_simulator_only` (`gradient` or `paired`, which run on the simulator
+only, on a hardware station), `law_not_checked` (a law file with no passed record of the check in
+force; the built-in `matrix` arms as a built-in), `ceiling_missing` (`arm` on a hardware
+station, real or simulated NI, with a drive that has no `ceiling_vpk`; the simulator takes one;
+`detail` gives the drives as `channels` and an `errors` item per drive naming its field),
+`station_changed` (`arm` when the station class found at arm is not the one the law gate read;
+`detail` gives `gated` and `armed`), `drive_vpk` (`start` when the prediction puts a drive over its
+ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
+the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
+rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
+or a step past its first or last rung, with `levels_db`) and `play_unknown` (`mimo_twr.record` names
+no row of the run).
+
+### MIMO TWR References
+
+A reference set is one record per column at one rate in engineering units, made on the analysis
+side and imported once. The service stores it under its SHA-256 and checks it as typed values:
+the SHA-256 (64 lowercase hex digits, `sha256_invalid`), the rate (above 0, `rate_invalid`), the
+length (2 to 1048576 frames, `length_invalid`), the columns (at least one, each with a name and a
+unit, names unique, `columns_invalid`), each column `frames` samples (`wrong_length`), every
+sample finite (`non_finite`), and every column starting and ending at rest (its first and last
+sample within 0.001 of its largest magnitude, `ends_not_at_rest`). A refusal naming a column
+carries it as `column`. A run names its set by `reference.sha256` and assigns each column to a
+control, a monitor or nothing (`reference.columns`); every control has a column, a monitor may.
+
+`mimo_twr.reference.import` takes `{"path"}`, a set's folder made on the analysis side (or its
+`reference_set.json`), checks it and stores it once under its SHA-256; importing the same set again
+gives the same facts. The result is the set's facts:
+
+```
+{"reference":{"sha256":"9f2c...","rate_hz":8192,"frames":262144,
+              "columns":[{"name":"front_z","unit":"g","peak":2.4,"rms":0.61}],
+              "path":"/data/sets/front","segment":null,"conditioning":null}}
+```
+
+`peak` and `rms` are each column's about its mean, in its unit; `segment` and `conditioning` are
+what the analysis side recorded of how it made the set, or null.
+
+### MIMO TWR Configuration
+
+```
+{"title":"Two-Axis Transport, Run 3",
+ "fs_hz":8192,
+ "channels":[{"channel":"a1","role":"control","weight":1,"gate_pct":10},
+             {"channel":"a2","role":"control"},
+             {"channel":"a3","role":"monitor"},
+             {"channel":"s1","role":"limit","limit":{"peak":4.0,"running_rms":null,"rms_window_s":0.1}},
+             {"channel":"o1","role":"drive","ceiling_vpk":5},
+             {"channel":"o2","role":"drive","ceiling_vpk":5}],
+ "reference":{"sha256":"9f2c...","columns":[{"column":"front_z","channel":"a1"},
+                                            {"column":"rear_z","channel":"a2"},
+                                            {"column":"cab_z","channel":"a3"},
+                                            {"column":"spare","channel":null}]},
+ "conditioning":{"remove_mean":true,"highpass_hz":null,"fix_ends":true,"lead_in_s":0.5,"lead_out_s":0.5},
+ "identification":{"grid_points":null,"coherence_floor":0.8,"level_db":-20,"max_drive_vrms":1.0},
+ "prediction":{"judge_reachable":false,"peak_velocity":null,"displacement_pkpk":null},
+ "ladder":{"rungs_db":[-12,-9,-6,-3,0],"mode":"auto","max_plays_per_rung":8,
+           "repeats":{"kind":"once"},"correct_between_repeats":false,"end_on_repeat_miss":false},
+ "law":{"id":"matrix","params":{}},
+ "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":1},
+ "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":2.0,
+           "divergence_plays":3,"law_misses":3},
+ "operator":"","article":null,"notes":"","specification":null,"record":{"streams":true},
+ "metadata":{}}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `title` | empty | The run's name |
+| `fs_hz` | the station's | The station's rate, Hz: stated always, never assumed; the reference set's rate must equal it |
+| `channels` | required | Each row the run uses, by its channel table id, with its `role`: `control` (controlled to its reference column; `weight` 0 or more, default 1, at least one above 0; `gate_pct` its own gate), `monitor` (measured, read against its column if it has one, never controlled), `limit` (watched against `limit`: `peak` and `running_rms`, each about the mean in its units or null, and `rms_window_s`; trips the run) or `drive` (`ceiling_vpk` at full level, above 0, at most 10). 1 to 24 controls, 1 to 12 drives, 0 to 8 limit channels |
+| `reference` | required | The set by `sha256` and each column's `channel` (a control or a monitor, or null) |
+| `conditioning` | as shown | Before arming: each column's mean removed, an optional high-pass (`highpass_hz`), the ends fixed so the column and its first two integrals start and end at rest, and the quiet `lead_in_s` and `lead_out_s` around the section; the record is then padded to a power of two, at most 1048576 frames |
+| `identification` | as shown | `grid_points` a power of two up to 16384 (null: the smallest giving a spacing of 1 Hz or finer); `coherence_floor` under which a control's line is not trusted; `level_db` the level the steps rise to (a control's rms this far under its reference's); `max_drive_vrms` the most the steps may drive |
+| `prediction` | as shown | `judge_reachable`: judge every control against the reachable reference with no hold, on any shape (it is meant for more controls than drives); each control's `choice` is `judge_reachable`, and each control it would have held carries a `note` that names the switch, over its gate; `peak_velocity` and `displacement_pkpk` the most the reference may ask for at full level (null for no check) |
+| `ladder` | as shown | `rungs_db` ascending to 0; `mode` `auto` or `manual`; at most `max_plays_per_rung` (1 to 8) at a rung; `repeats` after full level passes: `{"kind":"once"}`, `{"kind":"count","count"}` or `{"kind":"duration","duration_s"}`; `correct_between_repeats` (off holds the passed drive); `end_on_repeat_miss` (off raises the alarm and goes on under the abort bands) |
+| `law` | `{"id":"matrix","params":{}}` | The law by catalog `id` with its declared parameters, as MIMO Shock's |
+| `tolerances` | as shown | `gate_pct` every control's gate unless it has its own, percent rms error about the mean; the envelope's alarm and abort bands, a fraction of each control's reference peak at the rung, each above 0, the abort at most 1 (`out_of_range`) and the alarm at most the abort (`alarm_wider_than_abort`); `envelope_points_out` samples in a row outside the abort band that abort, 1 to 64 (`out_of_range`) |
+| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB (above 0, at most 120); the first drive's predicted response peak over the first rung's reference peak (above 0, at most 10); `divergence_plays`; `law_misses` |
+| `band_hz` | null | `[low, high]`, Hz: the band the spectral error, the trusted lines and the condition number are taken over; null for the whole identification grid above 0 Hz |
+| `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Random's | The run's record; none changes how the run drives |
+
+A law call carries the call's span of every record: each control's reference and response, each
+limit channel, the drive in force and the drive returned; the law's setup carries no record. A
+record a law file cannot carry in one call ((2 x controls + limit channels + 2 x drives) x frames
+over 4194304) is split into segments for the law: the longest power of two that fits (32768
+frames at 24 controls, 12 drives and 8 limit channels), half of it shared with each neighbour, the
+drive joined under a window that sums to one. A call of the whole record is the one-segment case. A built-in law takes
+the whole record within (controls + monitors with a reference + limit channels + drives) x frames
+at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
+`section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
+segments a law file would be called in (`segmenting`: `{"segment_len","overlap","count"}` or null)
+and the time the identification is expected to take. Refusals are `bad_params` naming the key;
+content errors are `config_invalid` with the items, located by `field` (the envelope's bounds
+under their own keys, as the `tolerances` row states); the law's are `law_shape_not_accepted`, `law_record_too_long`, `law_segmenting_not_accepted` and
+`law_file_over_cap`.
+
+### Running a MIMO TWR Test
+
+- `mimo_twr.arm` opens the station and gates it (as MIMO Shock's); `mimo_twr.start` identifies,
+  then predicts (`predicting`). The prediction is shown and recorded: per control, the part of its
+  reference the drives cannot reach by the model, percent of the reference's rms, against its
+  gate; per drive, the predicted full-level peak and rms voltage against its ceiling; per control,
+  the velocity and displacement the reference asks for; by line, the condition number.
+- **The prediction hold.** When a control's unreachable part (`unreachable_pct`) and its
+  untrusted share (`untrusted_pct`) together, the root of the sum of their squares, are over its
+  gate, the run holds
+  before anything plays at test level (`held`, `prediction_hold`) with the numbers shown. Each held
+  control needs one of two choices through `mimo_twr.resolve_hold`: `judge_reachable` (judge it
+  against the reachable reference, said on the record) or `widen_tolerance` with its new
+  `gate_pct` (over the two together). An answer for a control that is not held, or one
+  missing, is `bad_params` naming it. When every held control has its choice the run goes to
+  `review`. Each answered control's row in the state's `prediction.controls` then carries
+  `choice` (`judge_reachable` or `widen_tolerance`, absent until answered) and its `gate_pct` as
+  answered; the answers are on the timeline and in the record with the prediction they answered
+  (`results/prediction`, written once the prediction holds nothing, or at the end). Under
+  `judge_reachable` the control's response is judged and drawn against its reachable reference and
+  its envelope is centered on it; under `widen_tolerance` the envelope stays on its reference and
+  its bands grow, sample by sample, by the size of its unreachable part. The Convergence plot draws
+  each control's own gate. A predicted drive over its ceiling refuses `proceed` (`drive_vpk`).
+- `mimo_twr.proceed` plays the first rung. In `auto` the ladder walks itself: a rung is left on a
+  pass (every control at or under its gate), and a rung that spends `max_plays_per_rung` without
+  one ends the run `not_converged`. In `manual` each play is `mimo_twr.iterate` (a correction play)
+  or `mimo_twr.play` (the passed drive again), and each rung is `mimo_twr.level`: down to any
+  lower rung at any time between plays (`{"delta_db":-1}` or `{"rung"}`), the drive in force played
+  there next and that rung started afresh (its plays, its best drive and its divergence history);
+  up one rung only once the rung in force has passed, the passed drive carried up and checked
+  against the ceilings, as the automatic ladder does. In `auto` the ladder is the service's
+  (`wrong_mode`). Each move is a `level` entry on the timeline, its record's `data` giving `action`
+  `rung_down`, `rung_up` or `rung_jump`, `by` `operator`, `from_rung`, `rung`, `from_db` and
+  `level_db`; until the next play is
+  judged the state shows the rung moved to with no plays at it.
+- Between plays the law is called once, or once per segment, in order, when the record is split,
+  each call with its segment's span of the reference. A law that changes its model then updates it
+  per segment or one play late, and is not held to its whole-record form. A miss on any segment is
+  a miss of the whole: the drive in force is played again, and
+  `law_misses` misses in a row end the run `law_fault`.
+- During every play, on each block as it arrives: each control against its envelope's abort band
+  (`envelope`), each limit channel against its bounds (`limit_peak`, `limit_rms`), input overloads
+  (`input_overload`) and a lost response (`response_lost`). After a play: the alignment check
+  (`alignment`) and the divergence stop (`divergence`). Each trip names its channel.
+
+### MIMO TWR Run State
+
+```
+{"run_id":"mimo-twr-0001","state":"running","phase":"iterating","title":"Two-Axis Transport, Run 3",
+ "source":"SIM","station":{"kind":"sim","class":"sim","devices":[]},
+ "grid":{"fs_hz":8192,"record_len":262144,"df_hz":0.03125,"record_s":32,
+         "section_start":4096,"section_len":245760,"actual":true},"clock":"shared",
+ "structure":"twr-linear-4x4",
+ "shape":"square","controls":2,"drives":2,"limits":1,"monitors":1,
+ "mode":"auto","levels_db":[-12,-9,-6,-3,0],"level_db":-6,"rung":2,
+ "plays":{"done":5,"at_rung":1,"of_rung":8,"repeats":0,"of_repeats":1},
+ "progress":{"frames":65536,"of":270336},"t_s":214.0,"alarm":false,
+ "identification":{"grid_points":8192,"grid_df_hz":1.0,"level_db":-20.4,
+                   "level_rule":"under_reference","passed":true,
+                   "coherence_mean":[0.98,0.97],"trusted_frac":[0.99,0.98],"condition_max":12.5,
+                   "lag_frames":0},
+ "prediction":{"held":false,"grid_df_hz":1.0,"trusted_pct":98.5,"condition_max":12.5,
+               "controls":[{"channel":"a1","unreachable_pct":2.1,"untrusted_pct":4.4,
+                            "unreachable_total_pct":4.88,"gate_pct":10,"held":false,
+                            "peak_velocity":null,"displacement_pkpk":null,"note":null}],
+               "drives":[{"channel":"o1","peak_v":2.4,"rms_v":0.6,"ceiling_v":5,
+                          "over_ceiling":false}]},
+ "segmenting":null,
+ "last_play":{row},
+ "law":{"id":"matrix","name":"matrix","version":"0.1.0","sha256":null,"params":{}},
+ "misses":0,
+ "record":{"folder":"/data/runs/2026-11-29_101500_mimo_twr","streams":"on","problem":null},
+ "end":null}
+```
+
+`structure` is the simulator structure the run is on (null on hardware); `prediction` gives per
+control three numbers, each percent of its reference's rms: `unreachable_pct`, the part the drives
+cannot reach on the lines the identification trusts for that control; `untrusted_pct`, the
+reference's own content on the band's lines it does not trust, what the identification cannot
+see; and `unreachable_total_pct`, all the reachable reference leaves out over every line. The hold
+and a widened gate are judged on the first two together, the root of the sum of their squares,
+which the shell's hold card shows with the two beside it; `shape` is `square`,
+`tall` (more controls than drives) or `wide` (more drives than controls). `progress` gives the
+frames the station has delivered of the play in flight, null between plays. `t_s` is the station
+time since arm, the frames the station has clocked over the rate, as TWR's is (null before the
+run starts); on the simulator it runs ahead of the wall clock. `law` names the law
+by `id` with its parameters as configured, and from arm on its `name`, `version` and `sha256`
+(the law file's, null for a built-in); `misses` is the unusable law calls in a row now. `record`
+is the run's folder from arm on, null before, as every run's state carries it.
+
+| `state` | `phase` | Meaning |
+|---|---|---|
+| `unconfigured`, `configured` | `idle` | No configuration; configured, nothing open |
+| `blocked` | `feasibility_blocked` | A check before arming failed; arming needs an acknowledgement |
+| `armed` | `armed` | Station open and gated; nothing driven yet |
+| `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part and untrusted share together are over its gate (nothing plays until `mimo_twr.resolve_hold`) |
+| `running` | `sysid`, `predicting`, `iterating`, `playing`, `waiting`, `holding` | Identification; the prediction; a correction play; a repeat after full level passed; between plays; in `manual`, a rung ready to leave (passed, or settled under `rung_rule`), held for a verb |
+| `review` | `awaiting_review` | The prediction is shown; nothing plays until `mimo_twr.proceed` |
+| `stopping` | `stopping` | A stop or an abort is bringing the play in flight to rest |
+| `finished` | `stopped`, `aborted` | Ended; `end` says how |
+
+`end` is null until the run has finished, then `{"outcome","reason","message","trip","at_s"}`.
+`outcome` is TWR's: `completed`, `operator_stop`, `operator_abort`, `safe_stop`, `aborted`,
+`not_converged`, `law_fault` or `fault`; `reason` a word for the way it ended; `at_s` the station
+time at the end, null when the run ended before it started. `trip` is null or
+`{"kind","channel","value","bound","at_frame"}`: `kind` one of `envelope`, `limit_peak`,
+`limit_rms`, `drive_vpk`, `input_overload`, `response_lost`, `alignment`, `divergence`,
+`not_converged`, `law_fault`, `operator` (the operator's stop or abort reached the play in flight)
+and `station` (the station stopped delivering frames); `channel` the channel table id at fault
+(null for a trip of the whole run); `value` and `bound` in that channel's units; `at_frame` the
+record frame it tripped at when found during a play, else null. An `envelope` trip found during a
+play also carries `worst`, `{"channel","value","bound","at_frame"}`: the play's largest excursion
+against the abort band over every control from the play's start to the end of the block that
+tripped, which may be larger and later than the sample that tripped; `value` over `bound` is how
+many times the band. Any other trip has no `worst`. A `law_fault` end gives the last miss in
+`message`.
+
+### MIMO TWR Plays
+
+Every judged play has a row, as TWR's: `index` counts the plays from 0, `mimo_twr.plays` returns
+the rows from `since`, and `mimo_twr.record` returns the row of `index` with its records as views
+while the service keeps its record: each control's response with its reference, each limit
+channel with its bounds, then each drive as played, `points` (64 to 8192, default 1024) per
+series; empty once the record is no longer kept. The screens number plays from 1.
+
+```
+{"index":4,"kind":"play","seed":false,"rung_db":-6,"rung":2,"plays_at_rung":1,
+ "verdict":{"passed":true,"global_rms_error_pct":6.8,
+            "controls":[{"channel":"a1","passed":true,"rms_error_pct":6.1,"peak_error_pct":9.0,
+                         "spectral_error_db":0.4,"short_time_rms_db":0.6,"correlation":0.995}]},
+ "monitors":[{"channel":"a3","passed":false,"rms_error_pct":14.2,"peak_error_pct":21.0,
+              "spectral_error_db":1.1,"short_time_rms_db":1.4,"correlation":0.97}],
+ "readings":{"opposition_ratio":0.05,"max_drive_share_pct":61,"condition_max":12.5},
+ "limited":false,"drive_vpk":[2.1,1.9],"limit_peak":[null],"full_level_drive_rms":0.62,
+ "law_misses":0,"law_fault":null,
+ "law":{"used":true,"miss":null,"miss_segment":null,"call":"iterate","segments":1,"call_ms":41.0,
+        "values":{},"model_changed_lines":null,"law_flagged":false},
+ "trip":null,"alarms":[],"lag_frames":0,"start_frame":1310720,"frames":270336,"at_s":160.0}
+```
+
+- `kind` is `play` (on the ladder) or `repeat` (after full level passed); `seed` is true for the
+  first play, from the identification's model before any correction; `rung_db` and `rung` where
+  it played; `plays_at_rung` its count there, from 1.
+- `verdict` is the service's judgement: each control's `passed` (at or under its gate),
+  `rms_error_pct` (100 ||y - r|| / ||r|| over the record, each about its mean), `peak_error_pct`
+  (100 max|y - r| / max|r|) and `spectral_error_db` (mean |20 log10(|Y| / |R|)| over its trusted
+  lines in the band), with `short_time_rms_db` (the worst short-time rms against the reference's)
+  and `correlation` (with the reference, about the means); `global_rms_error_pct` energy-weighted
+  over the controls. `monitors` gives the same readings for each monitor with a reference, never
+  judged. `readings` gives the drives' opposition ratio, the largest share of the drive one
+  shaker carried, percent, and the worst condition number in the band.
+- `limited` is true when a guard changed the law's drive before it played. `drive_vpk` is each
+  drive's peak as played, V, in drive order (empty when the play's drive is not known: a seed play
+  that did not pass). `limit_peak` is each limit channel's peak about its mean in limit order,
+  from the play's record (null when the record was dropped). `full_level_drive_rms` is the rms
+  over every drive and frame of the drive the play was given, at full level (before the rung's
+  scale), V, so one play's drive compares with another's whatever their rungs, a tripped play's
+  included (null when the engine did not report it).
+- `law` is the call behind the drive this play played: `call` what it was asked, `segments` the
+  calls it took, `miss_segment` the segment a segmented call missed in, `model_changed_lines` the
+  count of lines the law reported moving its model (null when it reported none), `law_flagged`
+  whether the law flagged its own answer, otherwise as TWR's. `law_misses` counts the unusable
+  calls in a row after this play and `law_fault` names the fault when they ended the run.
+- `alarms` lists the alarm crossings of the play, each as a trip; `lag_frames` the output lag the
+  play was aligned with; `start_frame` the station frame the play started at (null when not
+  known), `frames` its length and `at_s` its start in station seconds.
+
+### MIMO TWR Display
+
+Event topics are TWR's under `mimo_twr.`: `mimo_twr.state` (text, on every change and after every
+judged play), `mimo_twr.log` (text), `mimo_twr.live` (binary, 5 times a second from arm until the
+run has finished: `{"run_id","source","state","phase","mode","t_s","level_db","rung","plays",
+"play","last","views"}`, `play` the play in flight `{"index","kind","frames_done","frames"}` or
+null, its `index` the row it will have, `last` the last play's `verdict`, `views` the first
+control's **Scope** while a play is in flight, else empty) and
+`mimo_twr.data` (binary, to one subscribed connection, in place of `mimo_twr.live`: at its
+`rate_hz` while a play is in flight; once when identification ends, once after the prediction,
+once after each play, and once when the run has finished). `mimo_twr.data` is the live frame
+without `views`, with `plots`: `[{"id","quantity","channel","views"}]`, `channel` present when the
+plot named one. `mimo_twr.subscribe` takes TWR's form; a plot is
+`{"id","quantity","channel","points"}`, `channel` (a channel table id) for the per-channel
+quantities and refused `bad_params` on the others; a plot that names no channel draws the run's
+first channel of the kind its quantity takes (the first control, the first drive, the first limit
+channel). `points` is for the time quantities only. `{"default":true}` brings the live frame back.
+
+| `quantity` | Per channel | Views | What they show |
+|---|---|---|---|
+| `reference` | a control or monitor | one `spectrum` (x `Time` s) | **Reference**: the channel's reference at the rung over the record, its unit |
+| `response` | a control or monitor | one `spectrum` (time) | **Response**: the last play's response (`measured`) with its reference (`reference`) |
+| `error` | a control or monitor | one `spectrum` (time) | **Error**: the last play's response less its reference |
+| `envelope` | a control | one `spectrum` (time) | **Envelope**: the last play's response with the alarm (`tolerance`) and abort (`abort`) bands about the centre the play was watched against |
+| `drive` | a drive | one `spectrum` (time) | **Drive**: the last play's drive as played, V |
+| `limit` | a limit channel | one `spectrum` (time) | **Limit**: the last play's limit channel with its bounds |
+| `frf` | a control or limit channel | **Identification Gain**, **Identification Phase** (`spectrum`s, x `Frequency` Hz log) | `abs(H)` to each drive and its phase, on the identification grid |
+| `coherence` | a control or limit channel | one `spectrum` | **Coherence**: the channel's multiple coherence with `coherence_floor` |
+| `condition` | none | one `spectrum` | **Conditioning**: the condition number by line, in the band |
+| `prediction` | none | one `table` | The prediction's rows, held controls first |
+| `error_by_play` | none | one `spectrum` | **Convergence**: each control's rms error against the play index, with its gate |
+| `law` | none | **Law** (`spectrum`), **Law Values** (`reading`) | As TWR's |
+| `scope` | a control | one `spectrum` (time) | **Scope**: the channel as the station last read it during the play in flight (empty between plays) |
+| `readings` | none | one `reading` | The run's numbers |
+| `plays` | none | one `table` | The play rows |
+
+A plot is empty (`views` empty) until there is something to draw, as TWR's.
+
 ## Explorer
 
 An Explorer test drives one sine tone that the operator steers by hand: its frequency, its level,
@@ -7801,7 +8182,7 @@ folder.
 
 | Method | Params | Result |
 |---|---|---|
-| `laws.list` | `{"world"}` (optional: `single`, `mimo`, `shock_classical`, `shock_srs`, `sine`, `twr`, `shock_mimo`, `sine_mimo`, or absent for every world) | `{"laws":[entry...],"problems":[{"file","reason"}]}` |
+| `laws.list` | `{"world"}` (optional: `single`, `mimo`, `shock_classical`, `shock_srs`, `sine`, `twr`, `shock_mimo`, `sine_mimo`, `twr_mimo`, or absent for every world) | `{"laws":[entry...],"problems":[{"file","reason"}]}` |
 | `laws.import` | `{"path"}` | `{"law":entry}` |
 | `laws.check` | `{"id"}` or `{"path"}`, and `{"params"}` and `{"mixed"}` (optional; `mixed` see "Mixed Mode Laws") | `{"law":entry,"report":{"passed","recorded","tool_version","cases":[case...]}}` |
 
@@ -7850,6 +8231,11 @@ folder.
   `test_types` (`sweep`, `dwell`, `stepped`: the test types it accepts) and `amplitude_only`
   (whether it accepts an amplitude-only reference); `needs` is null. The world has no built-in law
   in the catalog yet.
+- **Draft.** A MIMO TWR law's entry is to have `world: "twr_mimo"`, its `diagnostics` scalar
+  values (`layout` null), at most 8, reported once per call (once per segment when the record is
+  split), and `shapes` (the shapes it accepts); `needs` is null. Its built-in laws (`matrix`,
+  `gradient`, `paired`) are this world's own, resolved by its laws crate; a `twr-mimo` law file
+  is refused by `laws.import` naming its world until the service runs it, and none is listed yet.
 - `check.hardware` says whether the law may drive hardware: a built-in law may, but MIMO Sine's
   `followed_poles`, which runs on the simulator only; an imported law only with a passing check
   record for its exact file. Any law runs on the

@@ -1,0 +1,38 @@
+{
+  "name": "identification_frf",
+  "kind": "frf",
+  "abscissa": {
+    "kind": "frequency",
+    "unit": "Hz",
+    "start": 0.0,
+    "step": 64.0
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ],
+    "references": [
+      "5",
+      "6",
+      "7",
+      "8"
+    ]
+  },
+  "description": "each control's response to each drive, on the identification's grid, EU per volt",
+  "arrays": [
+    {
+      "name": "values",
+      "dtype": "c16",
+      "shape": [
+        4,
+        4,
+        65
+      ],
+      "unit": "g/V",
+      "offset": 0
+    }
+  ]
+}

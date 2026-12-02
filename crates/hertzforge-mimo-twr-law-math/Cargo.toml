@@ -1,0 +1,23 @@
+[package]
+name = "hertzforge-mimo-twr-law-math"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish = false
+description = "The mathematics of the multiple-drive time waveform replication control laws"
+
+# The arithmetic of the MIMO TWR built-in laws (`matrix`, `gradient`, `paired`), the
+# model interpolation and the per-line inverse by shape, the prediction before the first
+# play and the segment split of the segmented law call, with nothing around it: plain
+# records and a model on the identification grid in, plain records and numbers out. It
+# depends only on `hertzforge-dsp` and `hertzforge-sdm`, both of which build for
+# `wasm32-wasip2`, and must keep building there:
+# `cargo build -p hertzforge-mimo-twr-law-math --target wasm32-wasip2`.
+
+[dependencies]
+hertzforge-dsp = { path = "../hertzforge-dsp" }
+hertzforge-sdm = { path = "../hertzforge-sdm" }
+
+[dev-dependencies]
+# The parity vectors are written and read as JSON.
+serde_json = { workspace = true }

@@ -39,3 +39,8 @@ hertzforge-sine = { path = "../hertzforge-sine", default-features = false }
 # `sine_mimo::math` so a MIMO Sine law file runs the controller's own code.
 # Plain math that builds for `wasm32-wasip2`.
 hertzforge-mimo-sine-law-math = { path = "../hertzforge-mimo-sine-law-math" }
+# The MIMO TWR laws' mathematics (the model on its grid and its interpolation,
+# the per-line inverse by shape, the growth clamps, the segment split and the
+# built-in laws), re-exported as `twr_mimo::math` so a MIMO TWR law file runs
+# the controller's own code. Plain math that builds for `wasm32-wasip2`.
+hertzforge-mimo-twr-law-math = { path = "../hertzforge-mimo-twr-law-math" }

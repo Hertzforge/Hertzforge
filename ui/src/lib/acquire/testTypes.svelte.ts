@@ -29,6 +29,8 @@ import { MS_LIVE_STATES } from './mimoshock/msVerbs';
 import type { MimoSineRunState } from '$lib/protocol/mimoSine';
 import { MSINE_LIVE_STATES } from './mimosine/msineVerbs';
 import type { MimoMixedRunState } from '$lib/protocol/mimoMixed';
+import type { MimoTwrRunState } from '$lib/protocol/mimoTwr';
+import { MTWR_LIVE_STATES } from './mimotwr/mtwrVerbs';
 import { isLive, LIVE_STATES } from './actions';
 import { TWR_LIVE_STATES } from './twr/twrVerbs';
 import { EXPLORER_LIVE_STATES } from './explorer/explorerVerbs';
@@ -128,7 +130,8 @@ export function liveTestOf(
 	playback?: { status: { state: PlaybackRunState } | null; syncError: string | null },
 	mimoSine?: { status: { state: MimoSineRunState } | null; syncError: string | null },
 	modalTest?: { status: { state: ModalRunState } | null; syncError: string | null },
-	mimoMixed?: { status: { state: MimoMixedRunState } | null; syncError: string | null }
+	mimoMixed?: { status: { state: MimoMixedRunState } | null; syncError: string | null },
+	mimoTwr?: { status: { state: MimoTwrRunState } | null; syncError: string | null }
 ): LiveTest {
 	if (acq.run !== null && isLive(acq.run)) return 'random';
 	if (mimo?.status && LIVE_STATES.includes(mimo.status.state)) return 'mimo_random';
@@ -144,9 +147,10 @@ export function liveTestOf(
 	if (mimoSine?.status && MSINE_LIVE_STATES.includes(mimoSine.status.state)) return 'mimo_sine';
 	if (modalTest?.status && MODAL_LIVE_STATES.includes(modalTest.status.state)) return 'modal_test';
 	if (mimoMixed?.status && LIVE_STATES.includes(mimoMixed.status.state)) return 'mimo_mixed';
+	if (mimoTwr?.status && MTWR_LIVE_STATES.includes(mimoTwr.status.state)) return 'mimo_twr';
 	// Every run read has answered (or one could not be read): nothing is live.
 	const answered = (s?: { status: unknown; syncError: string | null }) => !s || s.status !== null || s.syncError !== null;
-	if (acq.run !== null && answered(mimo) && answered(shock) && answered(srs) && answered(sine) && answered(twr) && answered(explorer) && answered(recorder) && answered(mixed) && answered(mimoShock) && answered(playback) && answered(mimoSine) && answered(modalTest) && answered(mimoMixed)) return null;
+	if (acq.run !== null && answered(mimo) && answered(shock) && answered(srs) && answered(sine) && answered(twr) && answered(explorer) && answered(recorder) && answered(mixed) && answered(mimoShock) && answered(playback) && answered(mimoSine) && answered(modalTest) && answered(mimoMixed) && answered(mimoTwr)) return null;
 	const waiting = status === 'offline' || status === 'connecting' || status === 'open';
 	return waiting && acq.syncError === null ? undefined : null;
 }

@@ -51,6 +51,21 @@ with a half-cosine taper at each end, then subtracts
 and `b` solved so the corrected record ends with zero velocity and zero
 displacement. The taper, `a`, `b` and the change in rms of each channel
 are recorded in the new sidecar's `fixes`.
+
+**The reference mode.** `convert_reference` writes the reference set a
+MIMO TWR test replicates, from the same sources: one multi-column file,
+several files, or a project's time histories. It keeps each column in the
+unit its source states (no volts), finds each column of the assignment by
+its key, its name or its order, applies its polarity, resamples every
+column upward to the set's one rate with a stated polyphase filter (down
+only when asked), keeps a segment if one is given, removes the mean, can
+high-pass, and puts the ends at rest as `fix_ends` does a drive. It writes
+one folder, `reference_set.bin` (float64) and `reference_set.json` with the
+units, polarity, segment, conditioning and the SHA-256 the control service
+stores the set under; `read_reference` reads it back, checked. Refused by
+name: rates it cannot resolve, a non-finite value, a column count that does
+not match the assignment, a record over `REFERENCE_MAX_FRAMES`. The drive
+mode above is unchanged by it.
 """
 
 from __future__ import annotations
@@ -198,11 +213,15 @@ class Conversion:
 @dataclass
 class _Held:
     """A signal with the means to read it: `fetch(start, stop)` gives its
-    samples in the file's numbers, `scale` takes them to volts."""
+    samples in the file's numbers, `scale` takes them to volts. `si` is
+    the factor from the stated unit to SI already inside `fetch` times
+    `scale` (1 where nothing was converted), so the reference mode can
+    give the values back in the unit the file states."""
 
     signal: Signal
     fetch: Callable[[int, int], np.ndarray]
     scale: float = 1.0
+    si: float = 1.0
 
 
 @dataclass
@@ -214,8 +233,8 @@ class _Source:
     project_file: str | None = None
 
     def add(self, signal: Signal, fetch: Callable[[int, int], np.ndarray],
-            scale: float = 1.0) -> None:
-        self.held.append(_Held(signal, fetch, scale))
+            scale: float = 1.0, si: float = 1.0) -> None:
+        self.held.append(_Held(signal, fetch, scale, si))
 
 
 def _tool() -> str:
@@ -291,7 +310,8 @@ def _add(source: _Source, signal: Signal, fetch: Callable[[int, int], np.ndarray
          scale: float = 1.0) -> None:
     factor, problem = _decide(signal.unit)
     signal.problem = problem
-    source.add(signal, fetch, scale * (factor if factor is not None else 1.0))
+    source.add(signal, fetch, scale * (factor if factor is not None else 1.0),
+               factor if factor is not None else 1.0)
 
 
 def _numeric(data: Any) -> bool:
@@ -492,15 +512,17 @@ def _history(source: _Source, history: Any, key: str, where: str, name: str,
         unit = history.ordinate_unit[k]
         hint = history.dimension_hint[k] if history.dimension_hint else None
         said = stated[k] if stated is not None else unit
-        scale, problem = 1.0, None
+        scale, problem, si = 1.0, None, 1.0
         if dim != UNKNOWN:
             # declared: the values are SI, a voltage in volts
             if dim != 'voltage':
                 problem = (f'is in {said or unit!r}, which is a {dim} unit; a drive is in '
                            'volts (V or mV)')
+            si = _si_of(said or unit, dim)
         elif said:
             factor, problem = _decide(said)
             scale = factor if factor is not None else 1.0
+            si = scale
         elif hint not in (None, '', 'voltage'):
             problem = f'is a {hint}, the file says; a drive is in volts (V or mV)'
         label = (labels[k] if labels is not None else
@@ -514,7 +536,20 @@ def _history(source: _Source, history: Any, key: str, where: str, name: str,
         def fetch(a: int, b: int, k: int = k) -> np.ndarray:
             return np.asarray(ordinate[k, a:b], dtype=np.float64)
 
-        source.add(signal, fetch, scale)
+        source.add(signal, fetch, scale, si)
+
+
+def _si_of(unit: str | None, dim: str) -> float:
+    """The factor from `unit` to SI, 1 where the unit is not stated or
+    cannot be read as `dim`."""
+    from ..units import si_factor
+
+    if not unit:
+        return 1.0
+    try:
+        return float(si_factor(unit, dim))
+    except Exception:  # noqa: BLE001 - an unreadable unit converts nothing
+        return 1.0
 
 
 def _open_delimited(source: _Source, path: str) -> None:
@@ -1268,3 +1303,577 @@ def fix_ends(folder: str | os.PathLike, *, taper_s: float | None = None,
 
 #: `fix_ends` by a name `convert`'s own `fix_ends` argument does not hide
 _fix_ends = fix_ends
+
+
+# ---- the reference mode ------------------------------------------------------------
+#
+# A MIMO TWR test replicates a reference set: one record per control channel, and
+# optionally one per monitor channel, at one rate, in engineering units. The control
+# service reads one form of set only, the folder below; this mode writes it from the
+# same sources the drive mode reads.
+
+#: the file names inside a reference set folder
+REFERENCE_BINARY_FILE = 'reference_set.bin'
+REFERENCE_SIDECAR_FILE = 'reference_set.json'
+#: the format a reference set's sidecar names, and its version
+REFERENCE_FORMAT = 'hertzforge-twr-reference'
+REFERENCE_FORMAT_VERSION = 1
+#: the eight bytes `reference_set.bin` starts with
+REFERENCE_MAGIC = b'HFTWR01\x00'
+#: the folder under the data folder that reference sets are made in
+REFERENCES_FOLDER = 'mimo_twr_references'
+#: the most frames a set may hold, the control service's own cap
+REFERENCE_MAX_FRAMES = 1 << 20
+#: the fewest frames a set may hold
+REFERENCE_MIN_FRAMES = 2
+#: a resampling ratio is resolved as a fraction with a denominator at most this
+RESAMPLE_MAX_DENOMINATOR = 1000
+#: and must give the set's rate within this fraction of it
+RESAMPLE_REL_TOL = 1e-9
+#: the window of the polyphase filter, as scipy names it
+RESAMPLE_WINDOW = ('kaiser', 5.0)
+#: the high-pass's order, before it is run forward and back
+HIGHPASS_ORDER = 2
+#: the control service's ends check: the first and last sample within this
+#: fraction of the column's largest magnitude
+ENDS_AT_REST = 1e-3
+
+
+@dataclass
+class ReferenceSet:
+    """A reference set folder as read: `values` is `(frames, columns)`
+    float64 in each column's unit, and `sidecar` is `reference_set.json`
+    whole."""
+
+    folder: str
+    values: np.ndarray
+    rate_hz: float
+    names: list[str]
+    units: list[str]
+    sidecar: dict[str, Any]
+
+
+@dataclass
+class ReferenceConversion:
+    """What `convert_reference` wrote: the folder, its sidecar and the notes."""
+
+    folder: str
+    sidecar: dict[str, Any]
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def sha256(self) -> str:
+        """The set's SHA-256, by which the control service stores it."""
+        return str(self.sidecar['sha256'])
+
+    def as_dict(self) -> dict[str, Any]:
+        """The conversion as the analysis service sends it."""
+        return {'folder': self.folder, 'reference': self.sidecar, 'notes': list(self.notes)}
+
+
+def default_reference_folder() -> str:
+    """Where new reference sets are made: `mimo_twr_references` in the data
+    folder (`hertzforge.io.data_folder.data_root`), local to the computer
+    that runs the test.
+
+    Returns
+    -------
+    str
+        The folder's absolute path. It need not exist yet.
+    """
+    from .data_folder import data_root
+
+    return os.path.join(data_root(), REFERENCES_FOLDER)
+
+
+@dataclass
+class _Column:
+    """One column of the set as asked: its name, and where it comes from
+    once it is found."""
+
+    name: str
+    signal: str | None
+    source: int | None
+    polarity: int
+    unit: str | None
+    held: _Held | None = None
+    origin: int = 0
+
+
+def _column(item: Any, k: int) -> _Column:
+    if isinstance(item, str):
+        item = {'name': item}
+    if not isinstance(item, Mapping):
+        raise DriveFileError(f'column {k + 1} is not a name or a mapping with a name')
+    name = item.get('name')
+    signal = item.get('signal')
+    # a column chosen by its key may take the signal's own name
+    if not (name is None and isinstance(signal, str)) and (
+            not isinstance(name, str) or not name.strip()):
+        raise DriveFileError(f'column {k + 1} has no name; each column of a set is named')
+    if signal is not None and not isinstance(signal, str):
+        raise DriveFileError(f'column {k + 1}: its signal is not a key as inspect gives it')
+    source = item.get('source')
+    if source is not None and (isinstance(source, bool) or not isinstance(source, int)):
+        raise DriveFileError(f'column {k + 1}: its source is not a source number')
+    polarity = item.get('polarity', 1)
+    if polarity not in (1, -1) or isinstance(polarity, bool):
+        raise DriveFileError(f'column {k + 1}: polarity is 1 or -1, not {polarity!r}')
+    unit = item.get('unit')
+    if unit is not None and (not isinstance(unit, str) or not unit.strip()):
+        raise DriveFileError(f'column {k + 1}: its unit is not text')
+    return _Column(name.strip() if name else '', signal, source, int(polarity),
+                   unit.strip() if unit else None)
+
+
+def _assign(opened: Sequence[_Source], columns: list[_Column]) -> None:
+    """Find each column's signal: by its key, then by its name, then by
+    order. The signals taken by order must be exactly as many as the
+    columns left."""
+    taken: set[tuple[int, str]] = set()
+
+    def take(col: _Column, i: int, held: _Held) -> None:
+        col.held, col.origin = held, i
+        taken.add((i, held.signal.key))
+        if not col.name:
+            col.name = held.signal.name
+
+    for col in columns:
+        if col.signal is None:
+            continue
+        where = [col.source] if col.source is not None else range(len(opened))
+        found = [(i, h) for i in where if 0 <= i < len(opened)
+                 for h in opened[i].held if h.signal.key == col.signal]
+        if not found:
+            raise DriveFileError(f'{col.signal!r} is not a signal of the sources given')
+        if (found[0][0], col.signal) in taken:
+            raise DriveFileError(f'{col.signal!r} is assigned twice; each signal is one column')
+        take(col, *found[0])
+    for col in columns:
+        if col.held is not None:
+            continue
+        where = [col.source] if col.source is not None else range(len(opened))
+        found = [(i, h) for i in where if 0 <= i < len(opened) for h in opened[i].held
+                 if (i, h.signal.key) not in taken and _plain(h.signal.name) == _plain(col.name)]
+        if found:
+            take(col, *found[0])
+    rest = [col for col in columns if col.held is None]
+    if not rest:
+        return
+    free = [(i, h) for i, src in enumerate(opened) for h in src.held
+            if (i, h.signal.key) not in taken]
+    if len(free) != len(rest):
+        raise DriveFileError(
+            f'the sources offer {len(free)} {"column" if len(free) == 1 else "columns"} not '
+            f'assigned by key or name, and the assignment has {len(rest)} left to fill by '
+            'order; the column count does not match the assignment')
+    for col, (i, held) in zip(rest, free, strict=True):
+        take(col, i, held)
+
+
+def _ratio(rate: float, target: float, name: str) -> tuple[int, int]:
+    """The polyphase ratio `up / down` taking `rate` to `target`, or a
+    refusal when no small fraction gives it."""
+    from fractions import Fraction
+
+    frac = Fraction(target / rate).limit_denominator(RESAMPLE_MAX_DENOMINATOR)
+    if frac <= 0 or abs(frac.numerator / frac.denominator * rate - target) > (
+            RESAMPLE_REL_TOL * target):
+        raise DriveFileError(
+            f'{name} is at {rate:.10g} samples per second and the set at {target:.10g}; the '
+            f'ratio is not a fraction with a denominator up to {RESAMPLE_MAX_DENOMINATOR}, so '
+            'the rates cannot be resolved: give each source its exact rate, or the set a '
+            'rate that is a simple multiple of each')
+    return frac.numerator, frac.denominator
+
+
+def _resample(x: np.ndarray, up: int, down: int) -> np.ndarray:
+    from scipy.signal import resample_poly
+
+    # the same span of time: the last frame at or before the last sample's time
+    keep = (x.shape[0] - 1) * up // down + 1
+    y = resample_poly(x, up, down, window=RESAMPLE_WINDOW)
+    return np.asarray(y[:keep], dtype=np.float64)
+
+
+def _filter_words(up: int, down: int) -> str:
+    taps = 2 * 10 * max(up, down) + 1
+    return (f'polyphase, up {up} down {down}: a linear-phase FIR low-pass of {taps} taps, '
+            'Kaiser window (beta 5.0), cut off at the lower of the two Nyquist frequencies, '
+            'applied with its delay removed')
+
+
+def _highpass(x: np.ndarray, rate: float, hz: float) -> np.ndarray:
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(HIGHPASS_ORDER, hz, btype='highpass', fs=rate, output='sos')
+    return np.asarray(sosfiltfilt(sos, x), dtype=np.float64)
+
+
+def _fix_column(x: np.ndarray, dt: float, taper: int) -> tuple[np.ndarray, float, float]:
+    samples = x.shape[0]
+    t = np.arange(samples) / (samples - 1)
+    shapes = np.vstack((np.sin(np.pi * t), np.sin(2 * np.pi * t)))
+    shapes[:, 0] = shapes[:, -1] = 0.0
+    m1 = _integrals(shapes[0], dt)
+    m2 = _integrals(shapes[1], dt)
+    matrix = np.array([[m1[0][-1], m2[0][-1]], [m1[1][-1], m2[1][-1]]])
+    return _fix(x, dt, taper, shapes, matrix)
+
+
+def _at_rest(x: np.ndarray) -> bool:
+    peak = float(np.max(np.abs(x)))
+    return peak == 0.0 or (abs(float(x[0])) <= ENDS_AT_REST * peak
+                           and abs(float(x[-1])) <= ENDS_AT_REST * peak)
+
+
+def _positive(value: Any, what: str) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        raise DriveFileError(f'{what} {value!r} is not a number') from None
+    if not np.isfinite(v) or v <= 0:
+        raise DriveFileError(f'{what} {v:g} is not a positive number')
+    return v
+
+
+def convert_reference(sources: Any, columns: Sequence[Any], *,
+                      rates: Any = None, rate_hz: float | None = None,
+                      downsample: bool = False, segment: Mapping[str, Any] | None = None,
+                      remove_mean: bool = True, highpass_hz: float | None = None,
+                      fix_ends: bool = True, taper_s: float | None = None,
+                      out: str | os.PathLike | None = None,
+                      project_file: str | None = None,
+                      created_utc: str | None = None) -> ReferenceConversion:
+    """Write a MIMO TWR reference set: one record per column at the set's
+    one rate, in the units the sources state.
+
+    Parameters
+    ----------
+    sources : str, os.PathLike, mapping, or a sequence of them
+        One multi-column file, several files, or a mapping of name to
+        object (the time histories of an open project); a sequence takes
+        several, numbered from 0 in the order given.
+    columns : sequence
+        The set's columns in order, one per record the assignment uses.
+        Each is a name, or a mapping with `name` and optionally `signal`
+        (a key as `inspect` gives it), `source` (its number), `polarity`
+        (1 or -1) and `unit` (stated where the source states none). A
+        column is found by its key, else by its name, else by order among
+        the signals left.
+    rates : float or sequence of float, optional
+        Each source's rate, where it states none (one for all, or one per
+        source). It must agree with any rate a source states.
+    rate_hz : float, optional
+        The set's rate. By default the highest of the sources' rates.
+    downsample : bool, optional
+        Allow a source above the set's rate to be resampled down. Off, it
+        is refused: a set is resampled upward only unless asked.
+    segment : mapping, optional
+        `start_s` and `end_s`, the part of the record kept, at the set's
+        rate.
+    remove_mean : bool, optional
+        Take each column's mean out (default on).
+    highpass_hz : float, optional
+        A high-pass of each column: a second-order Butterworth run forward
+        and back, so its phase is zero.
+    fix_ends : bool, optional
+        Put each column's ends at rest (default on): taken as an
+        acceleration, the column, its velocity and its displacement start
+        and end at zero, as `fix_ends` does a drive. Off, a column whose
+        first or last sample is over a thousandth of its peak is refused,
+        as the control service refuses it.
+    taper_s : float, optional
+        The taper of the ends fix, seconds; `taper_samples` by default.
+    out : str or os.PathLike, optional
+        The folder to make; refused when it exists. A free name under
+        `default_reference_folder` when omitted.
+    project_file : str, optional
+        The project's file, for objects, as their provenance.
+    created_utc : str, optional
+        The sidecar's time, now when omitted.
+
+    Returns
+    -------
+    ReferenceConversion
+        The folder written, its sidecar (with the set's SHA-256) and the
+        notes.
+
+    Raises
+    ------
+    FileNotFoundError
+        When a file is missing.
+    ValueError
+        By name: rates that cannot be resolved, a source above the set's
+        rate without `downsample`, a value that is not finite, a column
+        count that does not match the assignment, a record over
+        `REFERENCE_MAX_FRAMES`, ends not at rest with `fix_ends` off, a
+        folder that exists. Nothing is left on disk then.
+    """
+    many = (isinstance(sources, Sequence) and not isinstance(sources, (str, bytes))
+            and not isinstance(sources, Mapping))
+    listed = list(sources) if many else [sources]
+    if not listed:
+        raise DriveFileError('give at least one source')
+    if not columns:
+        raise DriveFileError('the assignment has no column; a set holds at least one')
+    asked = [_column(item, k) for k, item in enumerate(columns)]
+    if rates is None or isinstance(rates, (int, float)):
+        per_source = [rates] * len(listed)
+    else:
+        per_source = list(rates)
+        if len(per_source) != len(listed):
+            raise DriveFileError(f'{len(per_source)} rates were given for {len(listed)} sources')
+    notes: list[str] = []
+    with contextlib.ExitStack() as stack:
+        opened = [stack.enter_context(_opened(src, project_file))
+                  for src in listed]
+        for src in opened:
+            notes.extend(src.notes)
+        _assign(opened, asked)
+        names = [c.name for c in asked]
+        doubled = sorted({n for n in names if names.count(n) > 1})
+        if doubled:
+            raise DriveFileError(f'two columns are named {doubled[0]!r}; name each one')
+        # each column's own rate: the source's stated rate, checked against one given
+        own: list[float] = []
+        for col in asked:
+            held = col.held
+            assert held is not None
+            given = per_source[col.origin]
+            stated = held.signal.rate_hz
+            if given is not None:
+                g = _positive(given, f'the rate of source {col.origin}')
+                if stated is not None and abs(stated - g) > RATE_TOLERANCE * g:
+                    raise DriveFileError(f'{col.name}: the file states {stated:g} samples per '
+                                         f'second and {g:g} was given; one of them is wrong')
+                own.append(g)
+            elif stated is not None:
+                own.append(float(stated))
+            else:
+                raise DriveFileError(f'{col.name}: its source states no rate; give the rate '
+                                     'it was made at')
+        target = _positive(rate_hz, 'the set rate') if rate_hz is not None else max(own)
+        values: list[np.ndarray] = []
+        resampled: list[dict[str, Any] | None] = []
+        for col, rate in zip(asked, own, strict=True):
+            held = col.held
+            assert held is not None
+            x = held.fetch(0, held.signal.samples) * (held.scale / (held.si or 1.0))
+            x = np.asarray(x, dtype=np.float64)
+            bad = ~np.isfinite(x)
+            if bad.any():
+                at = int(np.nonzero(bad)[0][0])
+                raise DriveFileError(f'{col.name}: sample {at + 1} (at {at / rate:.9g} s) is '
+                                     f'{float(x[at])!r}, which is not a finite number')
+            if abs(rate - target) <= RESAMPLE_REL_TOL * target:
+                resampled.append(None)
+            else:
+                if rate > target and not downsample:
+                    raise DriveFileError(
+                        f'{col.name} is at {rate:.10g} samples per second, above the set\'s '
+                        f'{target:.10g}; a set is resampled upward only, unless resampling '
+                        'down is asked for')
+                up, down = _ratio(rate, target, col.name)
+                x = _resample(x, up, down)
+                resampled.append({'from_rate_hz': rate, 'up': up, 'down': down,
+                                  'filter': _filter_words(up, down)})
+                notes.append(f'{col.name}: resampled from {rate:.10g} to {target:.10g} samples '
+                             'per second')
+            values.append(x * col.polarity)
+        lengths = [v.shape[0] for v in values]
+        frames = min(lengths)
+        if max(lengths) - frames > 1:
+            said = ', '.join(f'{c.name} has {n}' for c, n in zip(asked, lengths, strict=True))
+            raise DriveFileError(f'the columns differ in length at the set\'s rate ({said} '
+                                 'frames); every column of a set has the same length')
+        if max(lengths) != frames:
+            notes.append(f'the columns are cut to {frames} frames, the shortest, after '
+                         'resampling')
+        data = np.stack([v[:frames] for v in values], axis=1)
+        seg: dict[str, Any] | None = None
+        if segment is not None:
+            start_s = float(segment.get('start_s', 0.0) or 0.0)
+            end_s = segment.get('end_s')
+            a = round(start_s * target)
+            b = frames if end_s is None else round(float(end_s) * target)
+            if not 0 <= a < b <= frames:
+                raise DriveFileError(f'the segment {start_s:g} to {end_s} s is not inside the '
+                                     f'record of {frames / target:.9g} s')
+            data = data[a:b]
+            seg = {'start_frame': a, 'frames': b - a, 'start_s': a / target,
+                   'end_s': (b - 1) / target}
+        frames = data.shape[0]
+        if frames > REFERENCE_MAX_FRAMES:
+            raise DriveFileError(f'the set is {frames} frames at {target:.10g} samples per '
+                                 f'second, over the cap of {REFERENCE_MAX_FRAMES}; keep a '
+                                 'segment, or a lower rate')
+        if frames < REFERENCE_MIN_FRAMES:
+            raise DriveFileError(f'the set is {frames} frame; a set holds at least '
+                                 f'{REFERENCE_MIN_FRAMES}')
+        # conditioning: the mean, the high-pass, the ends
+        dt = 1.0 / target
+        cond: dict[str, Any] = {'remove_mean': bool(remove_mean), 'highpass_hz': None,
+                                'highpass': None, 'fix_ends': bool(fix_ends), 'taper_s': None,
+                                'channels': []}
+        if highpass_hz is not None:
+            hz = _positive(highpass_hz, 'the high-pass')
+            if hz >= target / 2:
+                raise DriveFileError(f'the high-pass at {hz:g} Hz is not under the set\'s '
+                                     f'Nyquist frequency, {target / 2:g} Hz')
+            cond['highpass_hz'] = hz
+            cond['highpass'] = (f'Butterworth order {HIGHPASS_ORDER}, run forward and back '
+                                '(zero phase, twice the order in magnitude)')
+        taper = taper_samples(frames, target, taper_s) if fix_ends else 0
+        if fix_ends:
+            cond['taper_s'] = taper / target
+        for c, col in enumerate(asked):
+            x = data[:, c].copy()
+            before = _rms(x)
+            mean = float(np.mean(x))
+            if remove_mean:
+                x -= mean
+            if cond['highpass_hz'] is not None:
+                x = _highpass(x, target, cond['highpass_hz'])
+            a = b = 0.0
+            if fix_ends and np.any(x):
+                x, a, b = _fix_column(x, dt, taper)
+            if not fix_ends and not _at_rest(x):
+                raise DriveFileError(
+                    f'{col.name}: its first or last value is over {ENDS_AT_REST:g} of its peak, '
+                    'so its ends are not at rest; fix the ends, or keep a segment that '
+                    'starts and ends at rest')
+            data[:, c] = x
+            cond['channels'].append({'name': col.name, 'mean': mean, 'a': a, 'b': b,
+                                     'rms_before': before, 'rms_after': _rms(x)})
+        units = []
+        for col in asked:
+            held = col.held
+            assert held is not None
+            unit = held.signal.unit or col.unit
+            if unit is None:
+                raise DriveFileError(f'{col.name}: its source states no unit and none was '
+                                     'given; a reference is in engineering units')
+            units.append(str(unit).strip())
+        stem = next((os.path.splitext(os.path.basename(s.path))[0] for s in opened
+                     if s.path and s.format != 'project'), names[0])
+        folder = _claim(out, default_reference_folder(), stem)
+        try:
+            src_records = []
+            for src in opened:
+                if src.format == 'project':
+                    digest = hashlib.sha256()
+                    for col in asked:
+                        if opened[col.origin] is src and col.held is not None:
+                            part = col.held.fetch(0, col.held.signal.samples)
+                            digest.update(np.ascontiguousarray(part, dtype='<f8').tobytes())
+                    sha = digest.hexdigest()
+                else:
+                    sha = _file_sha256(src.path) if src.path else None
+                src_records.append({'path': src.path, 'sha256': sha, 'format': src.format})
+            channels = [{'name': col.name, 'unit': unit, 'polarity': col.polarity,
+                         'source': {'source': col.origin, 'signal': col.held.signal.key,
+                                    'rate_hz': own[k]},
+                         'resampled': resampled[k]}
+                        for k, (col, unit) in enumerate(zip(asked, units, strict=True))
+                        if col.held is not None]
+            sidecar = _write_reference(folder, data, target, channels, seg, cond, src_records,
+                                       notes, created_utc)
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+    return ReferenceConversion(folder, sidecar, notes)
+
+
+def _write_reference(folder: str, data: np.ndarray, rate: float,
+                     channels: Sequence[Mapping[str, Any]], segment: Mapping[str, Any] | None,
+                     conditioning: Mapping[str, Any], sources: Sequence[Mapping[str, Any]],
+                     notes: Sequence[str], created_utc: str | None) -> dict[str, Any]:
+    """Write `reference_set.bin` then `reference_set.json`, each to a
+    temporary name renamed into place."""
+    digest = hashlib.sha256()
+    binary = os.path.join(folder, REFERENCE_BINARY_FILE)
+    raw = np.ascontiguousarray(data, dtype=SAMPLE_DTYPE).tobytes()
+    with open(binary + '.partial', 'wb') as f:
+        f.write(REFERENCE_MAGIC)
+        f.write(raw)
+    digest.update(REFERENCE_MAGIC)
+    digest.update(raw)
+    os.replace(binary + '.partial', binary)
+    sidecar = {
+        'format': REFERENCE_FORMAT,
+        'version': REFERENCE_FORMAT_VERSION,
+        'rate_hz': float(rate),
+        'frames': int(data.shape[0]),
+        'columns': [dict(c) for c in channels],
+        'segment': dict(segment) if segment is not None else None,
+        'conditioning': dict(conditioning),
+        'sha256': digest.hexdigest(),
+        'sources': [dict(s) for s in sources],
+        'notes': list(notes),
+        'tool': _tool(),
+        'created_utc': created_utc if created_utc is not None else _utc_now(),
+    }
+    side = os.path.join(folder, REFERENCE_SIDECAR_FILE)
+    with open(side + '.partial', 'w', encoding='utf-8') as f:
+        f.write(json.dumps(sidecar, indent=2, ensure_ascii=False) + '\n')
+    os.replace(side + '.partial', side)
+    return sidecar
+
+
+def read_reference(folder: str | os.PathLike) -> ReferenceSet:
+    """Read a reference set folder, checked as the control service checks
+    it: the format, the magic, the size, the SHA-256, every value finite,
+    and every column's ends at rest.
+
+    Parameters
+    ----------
+    folder : str or os.PathLike
+        The reference set folder.
+
+    Returns
+    -------
+    ReferenceSet
+        Its values, `(frames, columns)` float64 in each column's unit, and
+        its sidecar.
+
+    Raises
+    ------
+    ValueError
+        When a check fails, saying which.
+    """
+    folder = os.path.abspath(os.fspath(folder))
+    side = os.path.join(folder, REFERENCE_SIDECAR_FILE)
+    if not os.path.isfile(side):
+        raise DriveFileError(f'{folder}: no {REFERENCE_SIDECAR_FILE}; it is not a reference '
+                             'set, or its writing did not finish')
+    with open(side, encoding='utf-8') as f:
+        sidecar = json.load(f)
+    if (sidecar.get('format') != REFERENCE_FORMAT
+            or sidecar.get('version') != REFERENCE_FORMAT_VERSION):
+        raise DriveFileError(f'{folder}: not a version {REFERENCE_FORMAT_VERSION} '
+                             f'{REFERENCE_FORMAT} folder')
+    names = [str(c['name']) for c in sidecar['columns']]
+    units = [str(c['unit']) for c in sidecar['columns']]
+    frames, width = int(sidecar['frames']), len(names)
+    binary = os.path.join(folder, REFERENCE_BINARY_FILE)
+    size = os.path.getsize(binary)
+    want = len(REFERENCE_MAGIC) + SAMPLE_BYTES * width * frames
+    if size != want:
+        raise DriveFileError(f'{binary} is {size} bytes; {frames} frames of {width} columns '
+                             f'are {want}')
+    with open(binary, 'rb') as f:
+        if f.read(len(REFERENCE_MAGIC)) != REFERENCE_MAGIC:
+            raise DriveFileError(f'{binary} does not start as a reference set')
+    if _file_sha256(binary) != sidecar['sha256']:
+        raise DriveFileError(f'{binary} does not match the SHA-256 its sidecar records; it '
+                             'changed after it was written')
+    values = np.fromfile(binary, dtype=SAMPLE_DTYPE,
+                         offset=len(REFERENCE_MAGIC)).reshape(frames, width)
+    if not np.all(np.isfinite(values)):
+        frame, column = (int(v[0]) for v in np.nonzero(~np.isfinite(values)))
+        raise DriveFileError(f'{names[column]}: frame {frame + 1} is not a finite number')
+    for c, name in enumerate(names):
+        if not _at_rest(values[:, c]):
+            raise DriveFileError(f'{name}: its ends are not at rest')
+    return ReferenceSet(folder, values, float(sidecar['rate_hz']), names, units, sidecar)
