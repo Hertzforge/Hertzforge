@@ -19,6 +19,11 @@
 # the wrong target, or a name another test binary shares) fails the run
 # instead of leaving a test that neither pass runs.
 #
+# The parallel pass leaves the timing tests out through a test runner,
+# scripts/rust_test_runner.sh, which hands each test binary a `--skip` for
+# each listed name that binary has. Given to cargo itself, the whole list is
+# longer than a Windows command line may be; the runner says more.
+#
 # The timing pass builds one package at a time (`cargo test -p`), which on its
 # own would build that package with only its default features. The parallel
 # pass builds the whole workspace, where features are unified: a package gets
@@ -63,17 +68,25 @@ laws() {
 }
 LOG="$(mktemp)"
 FEATURES="$(mktemp)"
-trap 'rm -f "$LOG" "$FEATURES"' EXIT
+SKIPS="$(mktemp)"
+trap 'rm -f "$LOG" "$FEATURES" "$SKIPS"' EXIT
+
+# The host's target triple, which cargo builds and runs the tests for.
+host() {
+  local h
+  h=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
+  [ -n "$h" ] || fail "rustc -vV names no host"
+  echo "$h"
+}
 
 # Every workspace target as "package target features" lines, target as the
 # list names it (lib, test:NAME, bin:NAME) and features comma-separated, or
 # "-" for none: the features the workspace build resolves for the package on
 # this host, plus the target's own required-features.
 features() {
-  local host
-  host=$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')
-  [ -n "$host" ] || fail "rustc -vV names no host"
-  cargo metadata --locked --format-version 1 --filter-platform "$host" </dev/null |
+  local triple
+  triple=$(host) || exit 1
+  cargo metadata --locked --format-version 1 --filter-platform "$triple" </dev/null |
     python3 -c '
 import json, sys
 m = json.load(sys.stdin)
@@ -96,16 +109,33 @@ for p in m["packages"]:
 }
 
 parallel() {
-  local skips=() n=0 pkg target name
+  local n=0 pkg target name triple shell runner skips
+  : >"$SKIPS"
   while read -r pkg target name; do
-    skips+=(--skip "$name")
+    echo "$name" >>"$SKIPS"
     n=$((n + 1))
   done < <(entries)
   [ "$n" -gt 0 ] || fail "$LIST lists no tests"
+  triple=$(host) || exit 1
+  # The runner as cargo starts it: this bash and the script by full path (on
+  # Windows a bare `bash` may be found in the system folder before Git's), in
+  # TOML literal strings, so each path is as written.
+  shell="$BASH"
+  runner="$ROOT/scripts/rust_test_runner.sh"
+  skips="$SKIPS"
+  if command -v cygpath >/dev/null 2>&1; then
+    shell="$(cygpath -m "$shell")"
+    runner="$(cygpath -m "$runner")"
+    skips="$(cygpath -m "$skips")"
+  fi
+  case "$shell$runner$skips" in
+    *"'"*) fail "a path holds a single quote, which the runner's setting cannot: $shell $runner $skips" ;;
+  esac
   laws
   echo "rust_tests: the workspace, without the $n timing tests"
-  cargo test --workspace --locked ${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"} -- --exact "${skips[@]}" \
-    </dev/null 2>&1 | tee "$LOG"
+  cargo test --workspace --locked \
+    --config "target.$triple.runner = ['$shell', '$runner', '$skips']" \
+    ${CARGO_ARGS[@]+"${CARGO_ARGS[@]}"} -- --exact </dev/null 2>&1 | tee "$LOG"
   local status=${PIPESTATUS[0]}
   [ "$status" -eq 0 ] || return "$status"
   local skipped
