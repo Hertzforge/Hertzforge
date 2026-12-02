@@ -14,7 +14,7 @@ from hertzforge.core.rigid import INERTIA_TERMS, MassProperties, rigid_body_shap
 
 from . import views as v
 from .descriptors import Operation, Option, Param, Workspace
-from .mesh import drawn_mesh
+from .mesh import drawn_mesh, shown_mesh
 from .mode_pairs import FIRST_MODES, SECOND_MODES, translations
 from .op_progress import hook
 from .parsing import parse_optional_picks, parse_picks
@@ -399,7 +399,7 @@ def _shape_view(project: Any, shapes_name: str, geometry_name: str,
 def _shapes_drawn(title: str, shapes: Any, geometry: Any,
                   modes: list[int] | None = None) -> dict:
     """Modes on a geometry, whether or not the shape set is in the project."""
-    rows, triangles, lines = drawn_mesh(geometry)
+    rows, triangles, lines = shown_mesh(geometry)
     picked = list(modes) if modes else list(range(shapes.num_shapes))
     moved = translations(geometry, shapes, shapes.shape_matrix[picked], rows)
     modes = [v.mode(k + 1, float(shapes.frequency[k]), float(shapes.damping[k]), moved[i])

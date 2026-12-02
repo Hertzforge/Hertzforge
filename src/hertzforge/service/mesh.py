@@ -154,6 +154,22 @@ def drawn_mesh(geometry: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return used.copy(), triangles.copy(), segments.copy()
 
 
+def shown_mesh(geometry: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """`drawn_mesh` with the nodes no element uses after the drawn ones: the
+    nodes of a view of the geometry itself, its modes or its motion, so a
+    measured point beside a few elements is numbered and moves. The faces and
+    lines keep their rows. Past `scans.PROBED_POINTS` such nodes are a scan,
+    drawn only as its points layer, and are left out. A model drawn behind
+    something else uses `drawn_mesh`."""
+    from .scans import PROBED_POINTS, undrawn_rows
+
+    rows, triangles, lines = drawn_mesh(geometry)
+    loose = np.setdiff1d(undrawn_rows(geometry), rows)
+    if not len(loose) or len(loose) > PROBED_POINTS:
+        return rows, triangles, lines
+    return np.concatenate([rows, loose]), triangles, lines
+
+
 def _drawn_mesh(geometry: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     from hertzforge.drawing.viz.geometry import element_cells
 

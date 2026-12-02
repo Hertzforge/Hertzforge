@@ -22,3 +22,15 @@ export function splitOnFaces(lines: Uint32Array, triangles?: Uint32Array): { onF
 	}
 	return { onFaces: Uint32Array.from(on), apart: Uint32Array.from(off) };
 }
+
+/**
+ * The rows of the nodes no triangle or line uses, in order: a measured point beside a few
+ * elements, which a view that moves draws as a dot so its motion shows.
+ */
+export function looseRows(count: number, triangles?: Uint32Array, lines?: Uint32Array): Uint32Array {
+	const used = new Uint8Array(count);
+	for (const index of [triangles, lines]) if (index) for (const n of index) used[n] = 1;
+	const loose: number[] = [];
+	for (let n = 0; n < count; n++) if (!used[n]) loose.push(n);
+	return Uint32Array.from(loose);
+}

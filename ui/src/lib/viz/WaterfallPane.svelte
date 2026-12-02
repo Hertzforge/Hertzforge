@@ -1004,7 +1004,10 @@
 	async function copyImage() {
 		const drawer = renderer;
 		if (!drawer) return;
-		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title);
+		const pane = drawer.domElement.closest('[data-testid="view-waterfall"]');
+		// the tick labels, titles, color legend and key are page elements over the canvas: drawn into the copy too
+		const over = pane ? { roots: [...pane.querySelectorAll('.overlay, .note, .legend, .key')], within: pane } : undefined;
+		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
 		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
 	}
 </script>
