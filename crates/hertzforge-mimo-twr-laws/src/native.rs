@@ -120,6 +120,7 @@ impl MimoTwrLawFactory for BuiltinFactory {
             .build_for_calls(
                 &law_model(setup),
                 &law_context(setup),
+                &setup.model.coherence,
                 setup.model.coherence_floor,
                 setup.call_len(),
                 segments,

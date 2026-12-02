@@ -434,3 +434,109 @@ fn mimo_twr_followed_s_law_file_at_the_largest_setup_stays_under_the_memory_cap(
     );
     assert!(most <= CAP, "{most} bytes over the cap");
 }
+
+/// `tempered` at the largest setup with the band 20 to 2 000 Hz: the seed
+/// and three plays at one rung, the third a worse drive than the second so
+/// bands step back. Each of the 63 segments keeps its own rule (the step
+/// factor and last error of each grid line, the best error and best drive of
+/// each third-octave band), which the law math states as `held_bytes`; the
+/// law file's linear memory must stay under the 256 MiB cap. Unlike
+/// `followed`'s, its hold grows with the count of segments, so it is run at
+/// the whole record of 1 048 576 frames.
+#[test]
+fn mimo_twr_tempered_s_law_file_at_the_largest_setup_stays_under_the_memory_cap() {
+    use hertzforge_law_sdk::twr_mimo::math::tempered::{held_bytes, HOLD_BUDGET_BYTES};
+    const CAP: usize = 256 << 20;
+    let mut s = largest(LINES, RECORD, 2000.0);
+    // Each element moved by up to 5 percent, as for `followed`: the regular
+    // model has a line on which the shared singular value decomposition does
+    // not converge in the native build.
+    let mut data = s.model.response.data().to_vec();
+    for (x, v) in data.iter_mut().enumerate() {
+        *v *= 1.0 + 0.05 * (0.7 * x as f64).sin();
+    }
+    s.model.response = MatrixStack::from_vec(LINES, N, M, data).unwrap();
+    let count = s.segment_count();
+    assert_eq!(count, 63);
+    let held = held_bytes(M, LINES, FS, (20.0, 2000.0), SEGMENT, count);
+    assert!(held <= HOLD_BUDGET_BYTES);
+    let figure = law_file_lowered_bytes(N, L, M, LINES, SEGMENT);
+    let r = tone(N, RECORD, 30.0, 1.0);
+    let z = tone(L, RECORD, 30.0, 0.2);
+    let d = tone(M, RECORD, 30.0, 0.05);
+    let v = verdict(N);
+    let seed = PlayInputs {
+        play_index: 0,
+        rung_db: -6.0,
+        plays_at_rung: 0,
+        kind: PlayKind::Seed,
+        segment_index: 0,
+        reference: &r,
+        response: &[],
+        limits: &[],
+        drive_in_force: &[],
+        limited: false,
+        verdict: None,
+    };
+    let f = WasmTwrMimoLawFactory::new(load("tempered"), Vec::new(), Duration::from_secs(120));
+    let keys = f.manifest().values;
+    let t0 = Instant::now();
+    let mut law = f.build_file(&s).unwrap();
+    let built = law.instance().memory_bytes();
+    let mut readings = vec![built];
+    let mut out = call_whole(&mut law, &s, &keys, &seed).unwrap();
+    readings.push(law.instance().memory_bytes());
+    // The response 0.7, 0.9 and 0.4 of the reference: the error falls, then
+    // rises past the step back.
+    for (k, a) in [0.7, 0.9, 0.4].into_iter().enumerate() {
+        let y = tone(N, RECORD, 30.0, a);
+        let play = PlayInputs {
+            play_index: k as u64 + 1,
+            plays_at_rung: k as u32 + 1,
+            kind: PlayKind::Play,
+            response: &y,
+            limits: &z,
+            drive_in_force: &d,
+            verdict: Some(&v),
+            ..seed
+        };
+        out = call_whole(&mut law, &s, &keys, &play).unwrap();
+        readings.push(law.instance().memory_bytes());
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    assert_eq!(out.segments.len(), count);
+    assert!(out.drive.iter().all(|x| x.is_finite()));
+    let back: f64 = out
+        .segments
+        .iter()
+        .flat_map(|g| g.values.iter())
+        .filter(|v| v.key == "step_back_bands")
+        .map(|v| v.value)
+        .sum();
+    let most = *readings.iter().max().unwrap();
+    println!(
+        "tempered, 24 x 12 x 8, {RECORD} frames in {count} calls of {SEGMENT}, band 20 to 2000 \
+         Hz: holds {:.1} MiB between plays (budget {} MiB); linear memory {} MiB built, after \
+         the seed and three plays; the most {:.1} MiB against the cap of 256 MiB; {:.1} s in \
+         all; bands stepped back on the last play, over all segments: {back}",
+        mib(held),
+        HOLD_BUDGET_BYTES >> 20,
+        readings
+            .iter()
+            .map(|b| format!("{:.1}", mib(*b)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        mib(most),
+        secs,
+    );
+    println!(
+        "the contracts' figure {:.1} MiB plus the law's copy of the response {:.1} MiB plus the \
+         hold {:.1} MiB: {:.1} MiB",
+        mib(figure),
+        mib(N * M * LINES * 16),
+        mib(held),
+        mib(figure + N * M * LINES * 16 + held)
+    );
+    assert!(back > 0.0, "bands stepped back");
+    assert!(most <= CAP, "{most} bytes over the cap");
+}

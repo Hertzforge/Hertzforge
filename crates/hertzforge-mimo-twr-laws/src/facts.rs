@@ -21,9 +21,10 @@ use hertzforge_random_laws::{CatalogEntry, CheckStatus, LawCatalog, LawWorld};
 /// The built-in laws that run on the simulator only, whatever their check
 /// record: the arm gate refuses them on hardware. `gradient`'s step is too
 /// small (it reaches full level but stays far over the gate), `paired`
-/// ignores the coupling between pairs, and `followed` moves its model during
-/// the run, which has been shown on simulated structures only.
-pub const SIMULATOR_ONLY: [&str; 3] = ["gradient", "paired", "followed"];
+/// ignores the coupling between pairs, `followed` moves its model during
+/// the run, which has been shown on simulated structures only, and
+/// `tempered`'s evidence is one narrow result on simulated structures.
+pub const SIMULATOR_ONLY: [&str; 4] = ["gradient", "paired", "followed", "tempered"];
 
 /// Why a built-in of [`SIMULATOR_ONLY`] stays off hardware, in words that
 /// follow "on the simulator only: ", or `None` for any other law.
@@ -38,6 +39,7 @@ pub fn simulator_only_reason(id: &str) -> Option<&'static str> {
         "followed" => Some(
             "it moves its model during the run, which has been shown on simulated structures only",
         ),
+        "tempered" => Some("its evidence is one narrow result on simulated structures"),
         _ => None,
     }
 }
@@ -239,6 +241,15 @@ pub fn limits(id: &str) -> Option<&'static str> {
              setup does not carry it. Under a segmented call the model moves once per play, \
              after the last segment, so a long record learns one play late. It holds the last \
              play's spectra between plays and refuses a setup it could not hold."
+        }
+        "tempered" => {
+            "It guards against the error growing; it does not learn the structure. Where the \
+             structure has moved from its identification it lowers the gain and steps bands \
+             back to their best drive, which keeps a run from diverging but does not bring the \
+             error down faster than matrix. It reads the identification's coherence, so a \
+             poor identification gives it a small gain. Under a segmented call each segment \
+             keeps its own rule. It holds the best drive of each band between plays and \
+             refuses a setup it could not hold."
         }
         _ => return None,
     })

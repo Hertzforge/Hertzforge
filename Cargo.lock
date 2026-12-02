@@ -1338,6 +1338,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-law-twr-mimo-tempered"
+version = "0.1.38"
+dependencies = [
+ "hertzforge-law-sdk",
+]
+
+[[package]]
 name = "hertzforge-mimo-laws"
 version = "0.1.38"
 dependencies = [

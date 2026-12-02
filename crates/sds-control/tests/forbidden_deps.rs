@@ -402,6 +402,7 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-twr-mimo-gradient",
     "hertzforge-law-twr-mimo-matrix",
     "hertzforge-law-twr-mimo-paired",
+    "hertzforge-law-twr-mimo-tempered",
     "hertzforge-mimo-laws",
     "hertzforge-mimo-shock-law-math",
     "hertzforge-mimo-mixed-laws",

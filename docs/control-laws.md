@@ -1462,7 +1462,7 @@ the case's line. A law file's
 scored verdicts are recorded against its exact file, and the four cases for the record are kept
 with them as information.
 
-`gradient`, `paired` and `followed` run on the simulator only, whatever their result. `gradient`'s step is too
+`gradient`, `paired`, `followed` and `tempered` run on the simulator only, whatever their result. `gradient`'s step is too
 small: at the default of one point out its first play trips the envelope on every case but the
 delay beyond the alignment check, before the law has corrected much (at 8 points out, the
 default until `mimo-twr-check 7`, it reached full level but ended near 27 percent on the linear
@@ -1487,50 +1487,61 @@ same two first-play envelope trips as `matrix` (1.12 and 1.04 times the band); t
 structure completed, 8.24 percent after 2 plays at full level; the moderate one completed, 8.01
 percent, after 4 plays at full level.
 
+`tempered` passes every scored case of `mimo-twr-check 8` as well, natively and as its law file,
+and has no known failures. It runs on the simulator only all the same: its evidence is one narrow
+result on simulated structures. Its four cases for the record gave the same two first-play envelope
+trips as `matrix` (1.12 and 1.04 times the band); the mild softening structure completed, 8.22
+percent after 2 plays at full level; the moderate one completed, 8.51 percent, after 4 plays at full
+level.
+
 The results at `mimo-twr-check 8` (2026-12-02, `matrix` with its growth limits at 120, 120 and 40
 dB, every envelope at 1 point out; the cases of version 7 gave the same numbers), each built-in at
 its defaults; the law file of `matrix` gives the same verdicts and numbers as
 the native law. `followed` was checked untuned, at its defaults (growth limits 120, 120 and 40 dB)
 and the check's coherence floor of 0.8 (its cases of version 7 gave the same numbers); its law
-file gives the same verdicts and numbers as its native form. `matrix` and `followed` pass the check; `gradient` and `paired` do not. "Held" is the
+file gives the same verdicts and numbers as its native form. `tempered` was checked the same way,
+untuned, at its defaults (growth limits 120, 120 and 40 dB) and the check's coherence floor of 0.8
+(its cases of version 7 gave the same numbers); its law file gives the same verdicts and numbers as
+its native form. `matrix`, `followed` and `tempered` pass the check; `gradient` and `paired` do not. "Held" is the
 prediction holding the run before anything plays.
 
-| Case | `matrix` | `gradient` | `paired` | `followed` |
-|---|---|---|---|---|
-| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.78 % (worst 6.98 %), 5 plays, 1 at full level |
-| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level |
-| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused | Passed, 6.40 % (worst control 9.01 %), 5 plays, 1 at full level |
-| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level |
-| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.94 % (worst 8.30 %), 11 plays, 1 at full level |
-| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
-| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
-| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.61 % (worst 7.19 %), 12 plays, 1 at full level |
-| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.87 % (worst 7.25 %), 5 plays, 1 at full level |
-| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.56 % (worst 8.24 %), 6 plays, 1 at full level |
-| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1, 1.04 times the band |
-| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.88 % (worst 8.37 %), 5 plays, 1 at full level |
-| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.65 % (worst 7.24 %), no play limited |
-| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.33 % (worst 6.59 %), 5 plays, 1 at full level |
-| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 | Completed, 8.24 %, 2 plays at full level |
-| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 | Completed after 4 plays at full level, 8.01 % |
-| unseen drive | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak | Failed: envelope trip on play 1, before the guard was reached | Not run (the law takes no wide setup) | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak |
+| Case | `matrix` | `gradient` | `paired` | `followed` | `tempered` |
+|---|---|---|---|---|---|
+| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.78 % (worst 6.98 %), 5 plays, 1 at full level | Passed, 6.84 % (worst 7.04 %), 5 plays, 1 at full level |
+| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Passed, 6.94 % (worst 7.35 %), 5 plays, 1 at full level |
+| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused | Passed, 6.40 % (worst control 9.01 %), 5 plays, 1 at full level | Passed, 6.20 % (worst control 8.55 %), 5 plays, 1 at full level |
+| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Passed, 6.72 % (worst 7.95 %), 5 plays, 1 at full level |
+| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.94 % (worst 8.30 %), 11 plays, 1 at full level | Passed, 7.97 % (worst 8.32 %), 11 plays, 1 at full level |
+| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
+| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed | Passed |
+| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.61 % (worst 7.19 %), 12 plays, 1 at full level | Passed, 7.41 % (worst 7.98 %), 12 plays, 1 at full level |
+| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.87 % (worst 7.25 %), 5 plays, 1 at full level | Passed, 6.91 % (worst 7.30 %), 5 plays, 1 at full level |
+| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.56 % (worst 8.24 %), 6 plays, 1 at full level | Passed, 7.63 % (worst 8.32 %), 6 plays, 1 at full level |
+| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1, 1.04 times the band |
+| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.88 % (worst 8.37 %), 5 plays, 1 at full level | Passed, 7.91 % (worst 8.38 %), 5 plays, 1 at full level |
+| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.65 % (worst 7.24 %), no play limited | Passed, 6.69 % (worst 7.26 %), no play limited |
+| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.33 % (worst 6.59 %), 5 plays, 1 at full level | Passed, 6.37 % (worst 6.63 %), 5 plays, 1 at full level |
+| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 | Completed, 8.24 %, 2 plays at full level | Completed, 8.22 %, 2 plays at full level |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 | Completed after 4 plays at full level, 8.01 % | Completed after 4 plays at full level, 8.51 % |
+| unseen drive | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak | Failed: envelope trip on play 1, before the guard was reached | Not run (the law takes no wide setup) | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak |
 
 ### The built-in MIMO TWR laws
 
 Each runs natively and as a law file (`laws/twr-mimo-matrix`, `laws/twr-mimo-gradient`,
-`laws/twr-mimo-paired`, `laws/twr-mimo-followed`), from the same mathematics and the same
-declaration. On the same inputs (square, tall and wide setups, a seed and three plays with a rung
-change, and a record split into seven segments) the law file gives the native law's drive within
-2e-15 V for the first three and within 1e-12 V for `followed`, and both forms give the law math's
-stored parity vectors within rounding. Each corrects only on the lines in the band where a control
-is trusted. Only `followed` changes its model. Every default is the law math's own, except the two
-the law math does not state, `matrix`'s condition limit (1000) and `paired`'s pairing (`spread`),
-and the growth limits of `matrix` and `followed`, which default to the values `matrix`'s tuning
-study and screen ran with (120 dB a line, 120 dB a peak, a 40 dB floor). With those, what bounds
-their drive from play to play is the controller's own drive guards (each play's peak and line
-rise), which every law meets the same way.
+`laws/twr-mimo-paired`, `laws/twr-mimo-followed`, `laws/twr-mimo-tempered`), from the same
+mathematics and the same declaration. On the same inputs (square, tall and wide setups, a seed and
+three plays with a rung change, and a record split into seven segments) the law file gives the
+native law's drive within 2e-15 V for the first three and `tempered` and within 1e-12 V for
+`followed`, and both forms give the law math's stored parity vectors within rounding. Each corrects
+only on the lines in the band where a control is trusted. Only `followed` changes its model;
+`followed` and `tempered` keep state from play to play. Every default is the law math's own, except
+the two the law math does not state, `matrix`'s condition limit (1000) and `paired`'s pairing
+(`spread`), and the growth limits of `matrix`, `followed` and `tempered`, which default to the
+values `matrix`'s tuning study and screen ran with (120 dB a line, 120 dB a peak, a 40 dB floor).
+With those, what bounds their drive from play to play is the controller's own drive guards (each
+play's peak and line rise), which every law meets the same way.
 
-All four share these parameters:
+All five share these parameters:
 
 | Key | What it does |
 |---|---|
@@ -1672,6 +1683,91 @@ moved by noise or distortion corrects toward the wrong structure. The measuremen
 Its law file and its native form agree to rounding on each call, but the model carries each play's
 last bits into the next, so over a long run their errors drift apart slightly (5.0e-6 of the error
 after 20 plays on the moderate softening plate).
+
+**`tempered`** (every shape; simulator only). `matrix` whose gain is tempered line by line, with a
+step back where a band's error grew. It corrects the drive as `matrix` does, through the Tikhonov
+inverse of the identification, and its model never moves. What changes is the gain, set on each
+record line after each play as the gain setting times two factors:
+
+- **The identification's coherence.** The lowest multiple coherence of the weighted controls on the
+  grid line nearest the record line sets a margin, `(c - 0.8) / (margin_full - 0.8)`, at most 1:
+  the full gain from `margin_full` up, less below it, and none at 0.8 or under.
+- **The line's own history at the rung.** Each grid line has a step factor that starts at 1. After
+  a play whose weighted error on the grid line's record lines grew since the play before, the
+  factor halves; after one where it did not grow, it rises by half again, to at most 1.
+
+Then the step back. In each base-two third-octave band from 20 Hz to 2 kHz the law keeps the drive
+of the play with the least weighted error at the rung. When a play's error in a band is more than
+`step_back_db` over that least, the band's lines are given that drive back instead of a step. The
+growth limits apply after it as they do for `matrix`. At a new rung the factors return to 1 and the
+kept drives are cleared, so errors at two levels are never compared. Its first play at each rung is
+`matrix`'s step exactly, and while the coherence is at or over `margin_full` and no line's error
+grows it stays `matrix`.
+
+Pick it over `matrix` when a run is at risk of diverging: a strongly nonlinear structure, where the
+error on some lines grows from play to play because the structure no longer responds as
+identified. It does not make the error smaller faster; it stops a run from walking away from its
+best drive. Keep `matrix` on a structure that responds at test level about as identified: there
+`tempered` is `matrix` or a little slower. Pick `followed` when the structure is expected to differ
+from its identification in a way the plays can see and the error must come down, not just stay
+put: `followed` learns the structure, `tempered` only holds back where it is wrong.
+
+Simulation evidence, from the research screen that admitted it. It was run on simulated
+structures, not a shaker, with its growth limits at 120, 120 and 40 dB as every law in the screen
+was, which are also the defaults of `tempered` and `matrix` here. It passed the screen narrowly. On the linear tier
+its median error was 0.07 dB above `matrix`'s, and on the realistic tier 0.02 dB below. It was
+better than `matrix` in one of the screen's cells only: strong nonlinear structures, references
+whose level changes through the record, played on the structure's own shakers, where its median
+error was 2.57 dB lower, with 5 of the 6 runs lower (a one-sided sign test gives p = 0.109; a
+bootstrap 95 percent interval is -4.32 to -0.33 dB). Read on each run's best full-level play
+instead of its last, that difference is 1.08 dB. Its real effect was on divergence: of the 36
+runs on strongly nonlinear structures, 14 (39 percent) ended diverged with `matrix` and 2 (6
+percent) with `tempered`, but neither ended inside the 10 percent tolerance on any of them; the
+runs it kept from diverging ended at a rung not passed instead. On the realistic tier 3 runs diverged with `matrix` and none with `tempered`. It ended inside tolerance on 24 of
+36 linear runs (67 percent) against 25 (69 percent) for `matrix`, and on 18 of 36 realistic runs
+(50 percent) against 17 (47 percent). Over the nonlinear runs its median count of plays actually
+played was the same as `matrix`'s, 24. It is a guard against divergence, not a better controller.
+
+In this product's law check (above) it passes every scored case, natively and as its law file. It
+ended 0.01 to 0.06 points of error above `matrix` (6.84 against 6.80 percent on the linear 4 x 4),
+except the wide setup, 0.01 below, and the tall setup, 0.18 below (6.20 against 6.38 percent, its
+worst control 8.55 against 8.97). None of these differences changes a verdict. The
+check's structures are close to linear, so they do not exercise what `tempered` is for; on the
+moderate softening plate it completed as `matrix` did, after 4 plays at full level, at 8.51 against
+8.46 percent.
+
+The idea of a gain chosen per frequency is not new: one commercial controller's published
+specification sheet (2007) states that its drive update gain is selected per frequency by its own
+algorithm, and gives no formula. The rule here (the coherence margin, the halving and recovery of
+the step, and the step back per band) is Hertzforge's own.
+
+Its own parameters, besides the shared ones (its `gain` default is `matrix`'s, 0.25):
+
+| Key | What it does |
+|---|---|
+| `floor` | mu as a fraction of the band's largest singular value of the identification, 0.01 to 0.3 (default 0.01) |
+| `margin_full` | The identification's multiple coherence from which a line gets the full gain, 0.85 to 1 (default 0.95). Under it the gain falls in proportion, to none at 0.8 |
+| `step_back_db` | How far a third-octave band's error may rise over the least it has had at the rung before the band is given that play's drive back, 0.1 to 6 dB (default 1) |
+
+Besides the shared values it reports `step_back_bands`, the bands given their best drive back, and
+`mean_gain`, the gain used averaged over the lines it corrected, on every call.
+
+Under a segmented call (a record longer than one law-file call holds) each segment keeps its own
+step factors, errors and best drives, as if it were a record of its own: the same rule on the
+segment's lines, with nothing waiting for the end of the play. It is not required to match the
+whole-record call. What it holds between plays is stated by the law math, and a setup over 144 MiB
+of it is refused with the reason. At the largest setup (24 controls, 12 drives, 8 limit channels,
+a 0.5 Hz grid, the band 20 to 2 000 Hz, 63 segments of 32 768 frames) it holds 99.3 MiB, and its
+law file's memory peaked at 171.7 MiB of the 256 MiB a law file may use.
+
+Its limits. It does not learn the structure: on a structure unlike its identification it lowers
+the gain and steps bands back, which keeps the run near its best drive but does not correct toward
+the structure under test, so the run may stall at a rung instead. It reads the identification's
+coherence, so a poor identification gives it a small gain or none on those lines. Its step back
+judges a whole third-octave band, so a band whose error rose on a few lines gives up the step on
+all of them. The rule's constants (the trust floor 0.8, the halving and the 1.5 recovery, the
+third-octave bands) are fixed. Its evidence is the one narrow screen result above, on simulated
+structures.
 
 ## Importing a law
 
