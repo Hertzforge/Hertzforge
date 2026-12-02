@@ -1390,7 +1390,7 @@ impl Actor {
         let message = sentence(&hertzforge_mimo_twr::unseen_detail(
             &h.trip,
             h.rung_db,
-            h.reading.is_some(),
+            h.reading.as_ref(),
         ));
         self.view.unseen_hold = Some(view::unseen_hold_json(&h, message.clone()));
         self.set(MtState::Held, "unseen_drive_hold");

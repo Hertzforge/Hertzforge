@@ -2609,7 +2609,7 @@ impl MimoTwrEngine {
     /// ends safe at its rung. The law's call behind the refused drive is
     /// reported as not used.
     fn unseen_stop(&mut self, t: Trip, reading: Option<UnseenDrive>, rung_db: f64) -> EngineError {
-        let detail = unseen_detail(&t, rung_db, reading.is_some());
+        let detail = unseen_detail(&t, rung_db, reading.as_ref());
         self.trips.push(t.clone());
         if let Some(c) = self.pending_call.as_mut() {
             c.used = false;
@@ -2707,7 +2707,7 @@ impl MimoTwrEngine {
             }
             UnseenHoldChoice::End => {
                 self.held_from = None;
-                let detail = unseen_detail(&hold.trip, hold.rung_db, hold.reading.is_some());
+                let detail = unseen_detail(&hold.trip, hold.rung_db, hold.reading.as_ref());
                 self.finish(Outcome::SafeStop, "unseen_drive", detail, Some(hold.trip));
             }
         }
@@ -3230,23 +3230,26 @@ pub fn judge_unseen(
     (None, alarms)
 }
 
-/// The words for an unseen drive stop on the play at `rung_db`; `read` is
-/// false when the reading could not be taken.
-pub fn unseen_detail(t: &Trip, rung_db: f64, read: bool) -> String {
+/// The words for an unseen drive stop on the play at `rung_db`, from the
+/// play's reading: none, or one that is not a number, could not be made.
+pub fn unseen_detail(t: &Trip, rung_db: f64, reading: Option<&UnseenDrive>) -> String {
     let at = format!("the play at {rung_db} dB was not sent");
+    let read =
+        reading.is_some_and(|u| !u.share_pct.is_nan() && u.peak_pct.iter().all(|p| !p.is_nan()));
     match (t.kind, &t.channel) {
         _ if !read => format!(
-            "{at}: its unseen drive (the part the controls do not see) could not be read, the \
-             identified model could not be split, so all of its drive counts as unseen"
+            "{at}: its unseen drive (the part the controls do not see) could not be read (the \
+             identified model could not be split, or the reading is not a number), so all of its \
+             drive counts as unseen"
         ),
         (TripKind::UnseenPeak, Some(d)) => format!(
             "{at}: its unseen drive (the part the controls do not see) peaks at {:.1} % of drive \
-             {d}'s ceiling, over the stop at {} %",
+             {d}'s ceiling, at or over the stop at {} %",
             t.value, t.bound
         ),
         _ => format!(
             "{at}: its unseen drive (the part the controls do not see) carries {:.1} % of the \
-             drive's energy, over the stop at {} %",
+             drive's energy, at or over the stop at {} %",
             t.value, t.bound
         ),
     }
