@@ -889,7 +889,7 @@ def test_an_element_added_in_a_groups_edit_shows_the_groups_again(project, valid
 
 def test_the_geometrys_own_plot_draws_each_element_in_its_color(validate):
     """Picking the geometry itself plots it with its elements' colors, by the rows of the
-    nodes it draws: a node no element uses is not drawn, so the rows after it move up."""
+    nodes it draws: a node no element uses comes after the drawn ones, so they keep their rows."""
     from hertzforge.core.geometry import Geometry
     from hertzforge.service import show
 
@@ -903,7 +903,7 @@ def test_the_geometrys_own_plot_draws_each_element_in_its_color(validate):
     (view,) = show.show(project, ['G'], {}, None)['views']
     wire_views([view], validate)
     colors = view['element_colors']
-    assert list(view['node_ids']) == [2, 3, 4, 5, 6], 'node 1 is used by nothing'
+    assert list(view['node_ids']) == [2, 3, 4, 5, 6, 1], 'node 1 is used by nothing'
     assert colors['triangles'].tolist() == [[0, 1, 2], [0, 2, 3]]
     assert colors['triangle_colors'].tolist() == [[214, 38, 41]] * 2
     assert colors['lines'].tolist() == [[1, 4]] and colors['line_colors'].tolist() == [[43, 161, 43]]

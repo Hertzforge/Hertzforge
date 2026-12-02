@@ -94,3 +94,37 @@ def test_points_are_in_the_display_unit_with_the_nodes():
     assert view['unit'] == 'in'
     np.testing.assert_allclose(view['points'][0]['xyz'], view['nodes'], rtol=1e-6)
     np.testing.assert_allclose(view['nodes'][2], np.array([10, 2, 9]) / 25.4, rtol=1e-6)
+
+
+def test_a_node_no_element_draws_is_numbered_with_the_rest():
+    """A measured geometry with four nodes joined by beams and six alone: every node reaches the
+    view with its id, so Node Numbers writes them all. The loose ones come after the drawn
+    ones, so the lines still join the nodes they did."""
+    geometry = Geometry(node_id=[7, 1, 2, 3, 4, 5, 6, 8, 9, 10],
+                        node_xyz=[[float(k), 0, k % 3] for k in range(10)], length_unit='m')
+    geometry.add_beams([1, 2, 3, 4])
+    project = Project()
+    project.add('Measured', geometry)
+    (view,) = show.show(project, ['Measured'], {}, None)['views']
+    ids = [int(i) for i in view['node_ids']]
+    assert sorted(ids) == list(range(1, 11))
+    assert ids[:4] == [1, 2, 3, 4]
+    joined = sorted(tuple(sorted(ids[r] for r in pair)) for pair in np.asarray(view['lines']).reshape(-1, 2))
+    assert joined == [(1, 2), (2, 3), (3, 4)]
+    np.testing.assert_allclose(np.asarray(view['nodes'])[ids.index(7)], [0, 0, 0])
+    np.testing.assert_allclose(np.asarray(view['nodes'])[ids.index(10)], [9, 0, 0])
+
+
+def test_a_cloud_beside_a_mesh_is_not_sent_as_numbered_nodes():
+    """Past `PROBED_POINTS` loose nodes are a scan, drawn as points only: projecting each of them
+    every frame for a number no one can read is not done."""
+    rng = np.random.default_rng(5)
+    count = scans.PROBED_POINTS + 10
+    geometry = Geometry(node_id=np.arange(1, count + 3), node_xyz=rng.uniform(0, 1, (count + 2, 3)),
+                        length_unit='m')
+    geometry.add_beams([1, 2])
+    project = Project()
+    project.add('Scan', geometry)
+    (view,) = show.show(project, ['Scan'], {}, None)['views']
+    assert [int(i) for i in view['node_ids']] == [1, 2]
+    assert len(view['points'][0]['xyz']) == count
