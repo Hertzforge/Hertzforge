@@ -5,12 +5,12 @@
 //! drives' opposition ratio and the largest share one shaker carried; the
 //! model's worst condition number in the band.
 
-use crate::engine::{ChannelReadings, Readings};
+use crate::engine::{ChannelReadings, Readings, UnseenDrive};
 use crate::ident::rms_about_mean;
 use crate::limits::SHORT_TIME_RMS_WINDOW_S;
 use crate::play::{ControlVerdict, PlayVerdict};
 use crate::setup::Model;
-use hertzforge_mimo_twr_law_math::spectrum::rfft;
+use hertzforge_mimo_twr_law_math::spectrum::{channels_irfft, channels_rfft, rfft};
 use hertzforge_sdm::linalg::{pinv, Regularization};
 use hertzforge_sdm::{MatrixStack, C64};
 
@@ -232,6 +232,76 @@ pub fn drive_readings(
         f64::INFINITY
     };
     (ratio, share)
+}
+
+/// The unseen drive of `drive` (`drives * len`, as it is played): on each
+/// record line inside `band_hz`, the drive less its projection onto what the
+/// controls see, `(I - P) D` with `P = H^+ H` from [`projection`] on the
+/// nearest grid line, as [`drive_readings`] splits it. Lines outside the band
+/// carry none. Its energy share of the drive's in the band, and each drive's
+/// peak of its time record, in volts and against `ceilings`. `None` when the
+/// model gave no split or the record cannot be transformed. A drive with no
+/// energy in the band reads 0: nothing is divided by zero.
+pub fn unseen_drive(
+    drive: &[f64],
+    drives: usize,
+    proj: Option<&MatrixStack>,
+    grid_df_hz: f64,
+    fs_hz: f64,
+    band_hz: (f64, f64),
+    ceilings: &[f64],
+) -> Option<UnseenDrive> {
+    let p = proj?;
+    if drives == 0 || p.lines() == 0 || !(grid_df_hz > 0.0) {
+        return None;
+    }
+    let len = drive.len() / drives;
+    let lines = len / 2 + 1;
+    let spec = channels_rfft(drive, drives, len).ok()?;
+    let mut unseen = vec![C64::new(0.0, 0.0); spec.len()];
+    let df = fs_hz / len as f64;
+    let (mut num, mut den) = (0.0, 0.0);
+    for k in 0..lines {
+        let f = k as f64 * df;
+        if f < band_hz.0 || f > band_hz.1 {
+            continue;
+        }
+        let g = ((f / grid_df_hz).round() as usize).min(p.lines() - 1);
+        for i in 0..drives {
+            let d = spec[i * lines + k];
+            let mut seen = C64::new(0.0, 0.0);
+            for j in 0..drives {
+                seen += p.get(g, i, j) * spec[j * lines + k];
+            }
+            let u = d - seen;
+            unseen[i * lines + k] = u;
+            num += u.norm_sqr();
+            den += d.norm_sqr();
+        }
+    }
+    let share_pct = if den > 0.0 {
+        (100.0 * num / den).clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let time = channels_irfft(&unseen, drives, len).ok()?;
+    let peak_v: Vec<f64> = time.chunks(len.max(1)).map(peak).collect();
+    let peak_pct = peak_v
+        .iter()
+        .zip(ceilings)
+        .map(|(v, c)| {
+            if *c > 0.0 {
+                100.0 * v / c
+            } else {
+                f64::INFINITY
+            }
+        })
+        .collect();
+    Some(UnseenDrive {
+        share_pct,
+        peak_v,
+        peak_pct,
+    })
 }
 
 /// The model's worst condition number on the band's grid lines.

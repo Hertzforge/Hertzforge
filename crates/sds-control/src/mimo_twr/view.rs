@@ -325,6 +325,10 @@ pub fn play_row(p: &PlayReport, levels_db: &[f64], facts: &PlayFacts) -> Value {
         "alarms": p.alarms.iter().map(trip_json).collect::<Vec<_>>(),
         "lag_frames": p.lag_frames,
         "full_level_drive_rms": p.full_level_drive_rms.map(num),
+        "unseen_drive": p.unseen_drive.as_ref().map_or(Value::Null, |u| json!({
+            "share_pct": num(u.share_pct),
+            "peak_v": u.peak_v.iter().map(|x| num(*x)).collect::<Vec<_>>(),
+            "peak_pct": u.peak_pct.iter().map(|x| num(*x)).collect::<Vec<_>>()})),
         "start_frame": facts.start_frame,
         "frames": facts.frames,
         "at_s": facts.start_frame.map(|f| num(f as f64 / facts.fs_hz)),

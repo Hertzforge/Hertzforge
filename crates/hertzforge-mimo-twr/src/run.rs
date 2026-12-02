@@ -17,7 +17,8 @@ use crate::ident::{
     aligned, band_lines, excitation, grid_points, measure_lag, model_of, rms_about_mean, Identified,
 };
 use crate::judge::{
-    condition_max, drive_readings, play_verdict, projection, readings, readings_of, Judged,
+    condition_max, drive_readings, play_verdict, projection, readings, readings_of, unseen_drive,
+    Judged,
 };
 use crate::law::{check_law_accepts, LawKind, MimoTwrLaw, MimoTwrLawFactory};
 use crate::limits::*;
@@ -1981,6 +1982,21 @@ impl MimoTwrEngine {
         } else {
             std::borrow::Cow::Borrowed(&at_rung)
         };
+        // The unseen drive of the drive as it will be played, read before
+        // it is sent, on the identified model whatever the law does with its
+        // own.
+        let unseen = {
+            let model = self.model.as_ref().expect("identified");
+            unseen_drive(
+                &played,
+                self.drive_ids.len(),
+                self.proj.as_ref(),
+                model.grid_df_hz,
+                self.config.fs_hz,
+                self.band,
+                &self.ceilings,
+            )
+        };
         let plan = self.watch_plan(Some(s));
         self.plays_at_rung += 1;
         let play_index = self.reports.len() as u64 + 1;
@@ -1995,8 +2011,9 @@ impl MimoTwrEngine {
         let (rows, alarms) = match self.fire(&played, n, plan) {
             Ok(r) => r,
             Err(t) => {
-                let report =
+                let mut report =
                     self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
+                report.unseen_drive = unseen.clone();
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -2042,8 +2059,9 @@ impl MimoTwrEngine {
                     at_frame: None,
                     worst: None,
                 };
-                let report =
+                let mut report =
                     self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
+                report.unseen_drive = unseen.clone();
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -2137,6 +2155,7 @@ impl MimoTwrEngine {
             law_call,
             lag_frames: self.lag,
             full_level_drive_rms: Some(drive_rms),
+            unseen_drive: unseen,
         };
         // After the play: the divergence stops.
         if !repeat {
@@ -2575,6 +2594,7 @@ impl MimoTwrEngine {
             law_call,
             lag_frames: self.lag,
             full_level_drive_rms: Some(drive_rms),
+            unseen_drive: None,
         }
     }
 

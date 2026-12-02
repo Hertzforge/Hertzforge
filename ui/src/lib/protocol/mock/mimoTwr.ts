@@ -632,6 +632,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			drive_vpk: predicted.map((d) => round(d.peak_v * scale * (1 + 0.03 * (k % 2)), 3)),
 			limit_peak: limitBounds.map((b, j) => round(b * (0.38 + 0.04 * j) * scale, 3)),
 			full_level_drive_rms: predicted.length ? round(Math.sqrt(predicted.reduce((a, d) => a + d.rms_v ** 2, 0) / predicted.length) * (1 + 0.03 * (k % 2)), 4) : null,
+			unseen_drive: { share_pct: r.drives.length > r.controls.length ? round(0.6 + 0.1 * rung, 2) : 0, peak_v: predicted.map((d) => (r.drives.length > r.controls.length ? round(d.peak_v * scale * 0.02, 4) : 0)), peak_pct: predicted.map((d) => (r.drives.length > r.controls.length ? round((100 * d.peak_v * scale * 0.02) / d.ceiling_v, 2) : 0)) },
 			law_misses: 0,
 			law_fault: null,
 			law: r.rows.length === 0 ? null : { used: true, miss: null, miss_segment: null, call: 'iterate', segments: r.derived.segmenting?.count ?? 1, call_ms: round(38 + 4 * r.controls.length, 1), values, model_changed_lines: r.law.changes_model ? 120 - 30 * k : null, law_flagged: false },

@@ -1482,5 +1482,80 @@ mod tests {
         }
     }
 
+    /// The unseen drive's two readings, read before every play, on every
+    /// check row with more drives than controls, at the check's own seed and
+    /// at the engine tests' seed (11), on the default grid and on half its
+    /// spacing, for each built-in law: the largest share and the largest
+    /// peak against its ceiling over every play. A measurement, run by hand:
+    /// `cargo test -p sds-control --lib mimo_twr_measure_the_unseen_drive --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, minutes long"]
+    fn mimo_twr_measure_the_unseen_drive_of_the_built_in_laws_on_wide_rows() {
+        for id in hertzforge_mimo_twr::BUILTIN_LAW_IDS {
+            let factory = hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap();
+            let wide: Vec<_> = MimoTwrCheckCase::ALL
+                .into_iter()
+                .filter(|c| c.shape() == hertzforge_mimo_twr::MimoShape::FewerControlsThanDrives)
+                .collect();
+            for case in wide {
+                if !factory.manifest().shapes.contains(&case.shape()) {
+                    eprintln!(
+                        "UNSEEN {id} {}: not run, the law takes no wide setup",
+                        case.name()
+                    );
+                    continue;
+                }
+                let base = case.spec();
+                for seed in [base.seed, 11] {
+                    let mut spec = base.clone();
+                    spec.seed = seed;
+                    let default = structure(&spec)
+                        .ok()
+                        .and_then(|s| {
+                            hertzforge_mimo_twr::ident::grid_points(None, s.rate_hz()).ok()
+                        })
+                        .unwrap();
+                    for grid in [default, 2 * default] {
+                        match run_case_on_grid(&spec, id, factory.clone(), Some(grid)) {
+                            Ok((run, m)) => {
+                                let (mut share, mut pct, mut volts) = (0.0f64, 0.0f64, 0.0f64);
+                                let (mut at_share, mut at_pct) = (0u64, 0u64);
+                                for p in &run.plays {
+                                    let Some(u) = &p.unseen_drive else { continue };
+                                    if u.share_pct > share {
+                                        share = u.share_pct;
+                                        at_share = p.play_index;
+                                    }
+                                    let (w, d) = u.worst_peak();
+                                    if w > pct {
+                                        pct = w;
+                                        volts = u.peak_v[d];
+                                        at_pct = p.play_index;
+                                    }
+                                }
+                                eprintln!(
+                                    "UNSEEN {id} {} seed {seed:#x} grid {grid}: share max \
+                                     {share:.4} % (play {at_share}); peak max {pct:.4} % of \
+                                     ceiling, {volts:.5} V (play {at_pct}); {} plays ({} at full \
+                                     level), ended {:?} {}",
+                                    case.name(),
+                                    m.plays,
+                                    m.full_level_plays,
+                                    m.outcome,
+                                    m.reason
+                                );
+                            }
+                            Err(why) => eprintln!(
+                                "UNSEEN {id} {} seed {seed:#x} grid {grid}: not run: {why}",
+                                case.name()
+                            ),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     const CHECK_GATE_PCT_FOR_TEST: f64 = hertzforge_mimo_twr_laws::check::CHECK_GATE_PCT;
 }

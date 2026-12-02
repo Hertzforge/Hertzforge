@@ -6697,6 +6697,7 @@ series; empty once the record is no longer kept. The screens number plays from 1
               "spectral_error_db":1.1,"short_time_rms_db":1.4,"correlation":0.97}],
  "readings":{"opposition_ratio":0.05,"max_drive_share_pct":61,"condition_max":12.5},
  "limited":false,"drive_vpk":[2.1,1.9],"limit_peak":[null],"full_level_drive_rms":0.62,
+ "unseen_drive":{"share_pct":0.8,"peak_v":[0.02,0.03],"peak_pct":[0.4,0.6]},
  "law_misses":0,"law_fault":null,
  "law":{"used":true,"miss":null,"miss_segment":null,"call":"iterate","segments":1,"call_ms":41.0,
         "values":{},"model_changed_lines":null,"law_flagged":false},
@@ -6721,6 +6722,13 @@ series; empty once the record is no longer kept. The screens number plays from 1
   over every drive and frame of the drive the play was given, at full level (before the rung's
   scale), V, so one play's drive compares with another's whatever their rungs, a tripped play's
   included (null when the engine did not report it).
+- `unseen_drive` is the part of the drive the controls do not see, read before the play on the
+  drive as it was played, at the rung: on each line of the band, the drive less its projection
+  onto what the controls see by the identified model (the split the opposition ratio uses).
+  `share_pct` is its energy over the drive's in the band, percent; `peak_v` each drive's peak of
+  it, V, in drive order; `peak_pct` that peak over the drive's ceiling, percent. On a setup with as
+  many controls as drives or more and a full-rank model it reads 0. Null when the engine did not
+  report it.
 - `law` is the call behind the drive this play played: `call` what it was asked, `segments` the
   calls it took, `miss_segment` the segment a segmented call missed in, `model_changed_lines` the
   count of lines the law reported moving its model (null when it reported none), `law_flagged`

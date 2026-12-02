@@ -1238,6 +1238,7 @@ mod tests {
             law_call: None,
             lag_frames: 0,
             full_level_drive_rms: Some(1.0),
+            unseen_drive: None,
         }
     }
 

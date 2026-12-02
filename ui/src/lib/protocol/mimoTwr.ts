@@ -525,6 +525,16 @@ export interface MimoTwrLawCall {
 	law_flagged: boolean;
 }
 
+/** The part of a play's drive the controls do not see, by the identified model. */
+export interface MimoTwrUnseenDrive {
+	/** Its energy over the drive's in the band, percent. */
+	share_pct: number;
+	/** Each drive's peak of it, V, in drive order. */
+	peak_v: number[];
+	/** That peak over the drive's ceiling, percent, in drive order. */
+	peak_pct: number[];
+}
+
 export interface MimoTwrPlayRow {
 	index: number;
 	kind: MimoTwrPlayKind;
@@ -543,6 +553,8 @@ export interface MimoTwrPlayRow {
 	limit_peak: (number | null)[];
 	/** The rms over every drive and frame of the play's drive at full level (before the rung's scale), V; null when not known. */
 	full_level_drive_rms: number | null;
+	/** The part of the drive the controls do not see, read before the play; null when not known. */
+	unseen_drive: MimoTwrUnseenDrive | null;
 	law_misses: number;
 	law_fault: string | null;
 	law: MimoTwrLawCall | null;

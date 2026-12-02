@@ -520,6 +520,34 @@ pub struct Readings {
     pub condition_max: f64,
 }
 
+/// The unseen drive of a play: the part of the drive, on each line of the
+/// band, that the identified model says no control sees (the drive less its
+/// projection onto what the controls see, `(I - H^+ H) D`, each record line
+/// on its nearest grid line, as the opposition ratio splits it). Read before
+/// the play on the drive as it is played, at the rung.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnseenDrive {
+    /// The unseen drive's energy over the whole drive's, in the band,
+    /// percent (0 when the drive has none there).
+    pub share_pct: f64,
+    /// Each drive's unseen peak, volts: the largest magnitude of the unseen
+    /// drive's time record on that drive.
+    pub peak_v: Vec<f64>,
+    /// Each drive's unseen peak as a share of its ceiling, percent.
+    pub peak_pct: Vec<f64>,
+}
+
+impl UnseenDrive {
+    /// The largest unseen peak as a share of its drive's ceiling, percent,
+    /// and that drive's index.
+    pub fn worst_peak(&self) -> (f64, usize) {
+        self.peak_pct.iter().enumerate().fold(
+            (0.0f64, 0),
+            |(m, i), (d, p)| if *p > m { (*p, d) } else { (m, i) },
+        )
+    }
+}
+
 /// One play's report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayReport {
@@ -553,6 +581,11 @@ pub struct PlayReport {
     /// kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_level_drive_rms: Option<f64>,
+    /// The unseen drive of the drive as played, read before the play.
+    /// `None` for a report from before it was kept, or when the model gave
+    /// no split.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen_drive: Option<UnseenDrive>,
 }
 
 /// One law call's diagnostics, for the run record.

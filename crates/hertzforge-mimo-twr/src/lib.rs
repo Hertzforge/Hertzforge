@@ -46,7 +46,7 @@ pub use engine::{
     ControlPrediction, DriveLimits, DrivePrediction, EngineError, Excursion, HoldAnswer,
     HoldChoice, IdentificationSettings, LadderMode, LadderSettings, LawCallReport, LawChoice,
     LevelRule, MimoTwrConfig, Outcome, Phase, PlayReport, Prediction, PredictionSettings, Readings,
-    ReferenceSelection, Repeats, RunState, RungRule, Tolerances, Trip, TripKind,
+    ReferenceSelection, Repeats, RunState, RungRule, Tolerances, Trip, TripKind, UnseenDrive,
 };
 pub use law::{
     check_law_accepts, LawDescriptor, LawError, LawKind, LawManifest, LawRule, LawValue,
