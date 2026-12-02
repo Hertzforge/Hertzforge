@@ -1404,8 +1404,9 @@ impl Actor {
     }
 
     /// The unseen drive's hold answered: the last drive played again at once
-    /// at the level it was played at, down with it to one rung below that
-    /// level (the next play is the operator's), or the end. A replay or a
+    /// at the lower of the rung it was played at and the rung in force, down
+    /// with it to one rung below that (the next play is the operator's), or
+    /// the end; no answer raises the level. A replay or a
     /// rung down that moves the run's rung is a `level` entry on the
     /// timeline. A choice the hold does not offer is refused and changes
     /// nothing.

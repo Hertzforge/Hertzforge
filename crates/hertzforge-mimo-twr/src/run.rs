@@ -2618,7 +2618,7 @@ impl MimoTwrEngine {
         let manual = self.config.ladder.mode == LadderMode::Manual;
         let mut choices = Vec::new();
         if manual {
-            if let Some((_, at)) = self.last_played {
+            if let Some(at) = self.replay_rung() {
                 choices.push(UnseenHoldChoice::ReplayLast);
                 if at > 0 {
                     choices.push(UnseenHoldChoice::RungDown);
@@ -2644,6 +2644,16 @@ impl MimoTwrEngine {
         EngineError::UnseenDrive(detail)
     }
 
+    /// The rung an answer to the unseen drive's hold plays the last drive
+    /// played at: the lower of the rung it was played at and the rung in
+    /// force, so that no answer raises the level. `None` with no drive
+    /// played.
+    fn replay_rung(&self) -> Option<usize> {
+        self.last_played
+            .as_ref()
+            .map(|(_, at)| (*at).min(self.rung))
+    }
+
     /// The unseen drive's hold in force: the play it refused, why, and the
     /// choices it offers. `None` when the run is not held by it.
     pub fn unseen_hold(&self) -> Option<&UnseenHold> {
@@ -2653,10 +2663,11 @@ impl MimoTwrEngine {
     }
 
     /// Answer the unseen drive's hold with one of the choices it offers:
-    /// play the last drive that was played again at the rung it was played
-    /// at (the run goes back to that rung, afresh, when it is not the rung
-    /// in force), go down with it to one rung below the rung it was played
-    /// at (that rung starts afresh), or end the run safe. A choice the hold
+    /// play the last drive that was played again at the lower of the rung
+    /// it was played at and the rung in force (the run goes to that rung,
+    /// afresh, when it is not the rung in force), go down with it to one
+    /// rung below that (that rung starts afresh), or end the run safe. No
+    /// answer raises the level. A choice the hold
     /// does not offer, or an answer when the run is not so held, is refused
     /// and changes nothing.
     pub fn resolve_unseen_hold(&mut self, choice: UnseenHoldChoice) -> Result<(), EngineError> {
@@ -2680,7 +2691,8 @@ impl MimoTwrEngine {
         }
         match choice {
             UnseenHoldChoice::ReplayLast => {
-                let (drive, at) = self
+                let at = self.replay_rung().expect("offered with a drive played");
+                let (drive, _) = self
                     .last_played
                     .clone()
                     .expect("offered with a drive played");
@@ -2695,7 +2707,8 @@ impl MimoTwrEngine {
                 }
             }
             UnseenHoldChoice::RungDown => {
-                let (drive, at) = self
+                let at = self.replay_rung().expect("offered with a drive played");
+                let (drive, _) = self
                     .last_played
                     .clone()
                     .expect("offered with a drive played");

@@ -636,6 +636,7 @@ hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_an_unseen_drive_alarm_
 hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_unseen_drive_is_judged_only_with_more_drives_than_controls
 hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_square_and_tall_setups_read_no_unseen_drive_and_never_trip
 hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_ends
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_no_answer_to_the_unseen_drive_hold_raises_the_level
 hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_a_choice_the_unseen_drive_hold_does_not_offer_is_refused_and_changes_nothing
 
 # The MIMO TWR law check through the service: every case a whole engine run on the

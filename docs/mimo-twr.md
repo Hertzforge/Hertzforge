@@ -264,9 +264,9 @@ Each has an alarm and a stop, set under **Unseen Drive** in Tolerances:
 A limit is reached at or over its value. An alarm is shown with the play and recorded, and changes
 nothing. A stop means the play is not sent; a reading that cannot be made stops the play too. In the automatic mode the run ends safe at its rung. In the manual mode the run holds with the
 reason and the refused drive's readings, and offers **Replay Last Drive** (the last drive that was
-played, once more, at the level it was played at; the run goes back to that rung if it has moved
-on), **Down One Rung** (that drive, one rung below the level it was played at; the next play is
-yours) and **End the Run**. A choice the hold does not offer is refused and changes nothing.
+played, once more, at the lower of the rung it was played at and the rung in force), **Down One
+Rung** (that drive, one rung below that; the next play is yours) and **End the Run**. No answer
+raises the level: after a move down a rung, a replay stays at the rung in force. A choice the hold does not offer is refused and changes nothing.
 
 The yardstick is always the identified model, whatever model a law keeps for itself. On a setup with
 as many controls as drives or more, every drive in the band reaches the controls: the readings

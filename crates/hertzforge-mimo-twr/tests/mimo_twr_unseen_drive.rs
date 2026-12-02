@@ -599,6 +599,81 @@ fn mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_end
 }
 
 #[test]
+fn mimo_twr_no_answer_to_the_unseen_drive_hold_raises_the_level() {
+    // The operator goes down a rung after a drive played above the first;
+    // the next play is refused. Replay plays the last drive at the rung in
+    // force, not back up at the rung it was played at, and down one rung is
+    // one below the rung in force.
+    let rungs = wide_config(LadderMode::Manual).ladder.rungs_db;
+    let held_after_going_down = |st: &Station| {
+        let mut e = engine(wide_config(LadderMode::Manual), probed(TONE), st);
+        // Three plays of the tone go out under the stops (the fourth reads
+        // over the share stop at any level).
+        while e.reports().len() < 3 {
+            if e.state().1 == Phase::Holding {
+                e.advance().unwrap();
+            }
+            e.play().unwrap();
+        }
+        let played_at = e.reports().last().unwrap().rung_db;
+        let i = rungs.iter().position(|r| *r == played_at).unwrap();
+        assert!(i >= 2, "played at {played_at} dB\n{}", plays_line(&e));
+        e.rung_down().unwrap();
+        assert_eq!(e.next_rung_db(), rungs[i - 1]);
+        let err = e.play().unwrap_err();
+        assert_eq!(err.reason(), "unseen_drive", "{err}\n{}", plays_line(&e));
+        (e, i)
+    };
+
+    let st = Station::new(station(WIDE));
+    let (mut e, i) = held_after_going_down(&st);
+    let hold = e.unseen_hold().cloned().unwrap();
+    eprintln!("{hold:?}\n{}", plays_line(&e));
+    assert_eq!(hold.rung_db, rungs[i - 1]);
+    assert_eq!(
+        hold.choices,
+        vec![
+            UnseenHoldChoice::ReplayLast,
+            UnseenHoldChoice::RungDown,
+            UnseenHoldChoice::End
+        ]
+    );
+    let sent = starts(&st);
+    let last = st.log.lock().unwrap().peak_written[sent - 1];
+    e.resolve_unseen_hold(UnseenHoldChoice::ReplayLast).unwrap();
+    assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
+    assert_eq!(e.next_rung_db(), rungs[i - 1]);
+    let again = e.play().unwrap().clone();
+    assert_eq!(again.rung_db, rungs[i - 1]);
+    assert!(again.limited);
+    assert_eq!(starts(&st), sent + 1);
+    // The same drive one rung lower than it was played: one rung's step
+    // down in the peak written.
+    let now = st.log.lock().unwrap().peak_written[sent];
+    let step = 10f64.powf((rungs[i - 1] - rungs[i]) / 20.0);
+    assert!(
+        ((now / last) as f64 / step - 1.0).abs() < 1e-6,
+        "{last} then {now} V, {step}"
+    );
+
+    // Down one rung: one below the rung in force.
+    let st = Station::new(station(WIDE));
+    let (mut e, i) = held_after_going_down(&st);
+    let sent = starts(&st);
+    let last = st.log.lock().unwrap().peak_written[sent - 1];
+    e.resolve_unseen_hold(UnseenHoldChoice::RungDown).unwrap();
+    assert_eq!(e.next_rung_db(), rungs[i - 2]);
+    let down = e.play().unwrap().clone();
+    assert_eq!((down.rung_db, down.plays_at_rung), (rungs[i - 2], 1));
+    let now = st.log.lock().unwrap().peak_written[sent];
+    let step = 10f64.powf((rungs[i - 2] - rungs[i]) / 20.0);
+    assert!(
+        ((now / last) as f64 / step - 1.0).abs() < 1e-6,
+        "{last} then {now} V, {step}"
+    );
+}
+
+#[test]
 fn mimo_twr_a_choice_the_unseen_drive_hold_does_not_offer_is_refused_and_changes_nothing() {
     // The seed itself refused: there is no played drive to go back to, so
     // the hold offers the end alone.

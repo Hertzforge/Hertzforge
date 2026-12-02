@@ -3,7 +3,8 @@
 	 * The unseen drive's hold: the next play was not sent because too much of its drive is drive the
 	 * controls do not see (drives working against each other). The card gives the reason, the
 	 * refused drive's reading, and the choices the hold offers: play the last drive that was played
-	 * once more at the level it was played at, take it one rung below that level, or end the run. New Run, Stop and Abort stay on the run bar.
+	 * once more at the lower of the rung it was played at and the rung in force, take it one rung below
+	 * that, or end the run. No answer raises the level. New Run, Stop and Abort stay on the run bar.
 	 */
 	import { formatNumber } from '$lib/viz/format';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
