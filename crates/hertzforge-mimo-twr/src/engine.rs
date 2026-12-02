@@ -294,7 +294,7 @@ pub struct DriveLimits {
     pub law_misses: u32,
     /// The unseen drive's limits, judged before every play on a setup with
     /// more drives than controls (on any other setup they are not judged):
-    /// its share of the drive's energy in the band, percent, and its peak on
+    /// its share of the whole drive's energy, percent, and its peak on
     /// any drive as a share of that drive's ceiling, percent, each with an
     /// alarm (shown and recorded) and a stop (the play is not sent). `None`
     /// is off. A value given must be finite, above 0 and at most
@@ -608,12 +608,13 @@ pub struct Readings {
 /// The unseen drive of a play: the part of the drive, on each line of the
 /// band, that the identified model says no control sees (the drive less its
 /// projection onto what the controls see, `(I - H^+ H) D`, each record line
-/// on its nearest grid line, as the opposition ratio splits it). Read before
-/// the play on the drive as it is played, at the rung.
+/// on its nearest grid line, as the opposition ratio splits it), and all of
+/// the drive outside the band, DC included. Read before the play on the
+/// drive as it is played, at the rung.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnseenDrive {
-    /// The unseen drive's energy over the whole drive's, in the band,
-    /// percent (0 when the drive has none there).
+    /// The unseen drive's energy over the whole drive's, percent (0 when
+    /// there is no drive); all drive outside the band counts as unseen.
     pub share_pct: f64,
     /// Each drive's unseen peak, volts: the largest magnitude of the unseen
     /// drive's time record on that drive.

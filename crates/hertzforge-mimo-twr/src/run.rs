@@ -3224,7 +3224,7 @@ pub fn unseen_detail(t: &Trip, rung_db: f64, read: bool) -> String {
         ),
         _ => format!(
             "{at}: its unseen drive (the part the controls do not see) carries {:.1} % of the \
-             drive's energy in the band, over the stop at {} %",
+             drive's energy, over the stop at {} %",
             t.value, t.bound
         ),
     }

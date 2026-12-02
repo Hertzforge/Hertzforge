@@ -218,6 +218,57 @@ fn mimo_twr_a_narrow_band_of_unseen_drive_trips_the_peak_stop_under_the_share_st
     played_within_the_stops(&e);
 }
 
+/// Drive outside the band, at DC and just above the band's top (2000 Hz on
+/// the wide structure), half as much again every play: the model is not
+/// trusted to split it there, so all of it counts as unseen, and it is
+/// stopped before it is sent, on either ladder. Above the band the simulated
+/// structure does respond to it (its null there is not the model's), so that
+/// probe starts at 0.08 V rather than 0.05 V, to reach the stop before the
+/// error's own guards see it.
+#[test]
+fn mimo_twr_drive_at_dc_and_just_above_the_band_is_stopped_before_it_is_sent() {
+    for (from_hz, first_v) in [(0.0, 0.05), (2010.0, 0.08)] {
+        let probe = UnseenProbe {
+            from_hz,
+            first_v,
+            ..TONE
+        };
+        let st = Station::new(station(WIDE));
+        let mut e = engine(wide_config(LadderMode::Manual), probed(probe), &st);
+        let err = play_until_refused(&mut e);
+        eprintln!(
+            "{from_hz} Hz: {err}\n{}\n{}",
+            plays_line(&e),
+            readings_line(&e)
+        );
+        assert_eq!(err.reason(), "unseen_drive", "{from_hz} Hz: {err}");
+        assert_eq!(e.state(), (RunState::Held, Phase::UnseenDriveHold));
+        let hold = e.unseen_hold().cloned().expect("the hold");
+        assert!(hold.trip.value >= hold.trip.bound, "{hold:?}");
+        played_within_the_stops(&e);
+        let sent = starts(&st);
+        assert_eq!(e.play().unwrap_err().reason(), "wrong_state");
+        assert_eq!(starts(&st), sent);
+
+        let st = Station::new(station(WIDE));
+        let mut e = engine(wide_config(LadderMode::Auto), probed(probe), &st);
+        let end = e.run_to_end().unwrap();
+        eprintln!(
+            "{from_hz} Hz: {:?} {}: {}",
+            end.outcome, end.reason, end.detail
+        );
+        assert_eq!(
+            end.outcome,
+            Outcome::SafeStop,
+            "{from_hz} Hz: {}",
+            end.detail
+        );
+        assert_eq!(end.reason, "unseen_drive", "{from_hz} Hz: {}", end.detail);
+        played_within_the_stops(&e);
+        assert_eq!(starts(&st), played_before_runs(&e) + e.reports().len());
+    }
+}
+
 /// Every play of `matrix` on `s`, at stops far under anything the wide
 /// setup's laws read: on a square or tall setup the readings are nothing and
 /// the guard never stops the run.

@@ -86,7 +86,7 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 	law_fault: (t) => `The control law gave no usable drive ${num(t.value, 3)} times in a row`,
 	operator: () => 'The operator ended the run',
 	station: () => 'The station stopped delivering frames',
-	unseen_share: (t) => `The unseen drive (the part the controls do not see) carried ${num(t.value, 3)} % of the drive's energy in the band, against a limit of ${num(t.bound, 3)} %`,
+	unseen_share: (t) => `The unseen drive (the part the controls do not see) carried ${num(t.value, 3)} % of the drive's energy, against a limit of ${num(t.bound, 3)} %`,
 	unseen_peak: (t) =>
 		`The unseen drive (the part the controls do not see) peaked at ${num(t.value, 3)} % of ${t.channel ? `drive ${t.channel}'s` : 'its'} ceiling, against a limit of ${num(t.bound, 3)} %`
 };

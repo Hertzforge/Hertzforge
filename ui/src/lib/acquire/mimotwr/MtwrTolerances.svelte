@@ -32,7 +32,7 @@
 
 	type Unseen = 'unseen_share_alarm_pct' | 'unseen_share_stop_pct' | 'unseen_peak_alarm_pct' | 'unseen_peak_stop_pct';
 	const UNSEEN: { key: Unseen; label: string; help: string }[] = [
-		{ key: 'unseen_share_alarm_pct', label: 'Unseen share, alarm', help: "The unseen drive's share of the drive's energy in the band. Over it, the play is shown and recorded with an alarm." },
+		{ key: 'unseen_share_alarm_pct', label: 'Unseen share, alarm', help: "The unseen drive's share of the drive's energy; all drive outside the band, DC included, counts as unseen. Over it, the play is shown and recorded with an alarm." },
 		{ key: 'unseen_share_stop_pct', label: 'Unseen share, stop', help: 'Over it, the play is not sent.' },
 		{ key: 'unseen_peak_alarm_pct', label: 'Unseen peak, alarm', help: "The unseen drive's peak on any drive, as a share of that drive's ceiling. Over it, an alarm." },
 		{ key: 'unseen_peak_stop_pct', label: 'Unseen peak, stop', help: 'Over it, the play is not sent.' }

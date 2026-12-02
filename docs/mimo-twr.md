@@ -245,12 +245,14 @@ With more drives than controls, some combinations of drive cancel at the control
 against each other and the control records do not change. The error cannot see that drive, so no
 error guard trips on it. The unseen drive is that part: before every play, where the ceilings are
 checked, the drive as it will be played at the rung is split on each line of the band into the
-part the controls see by the identified model and the part they do not. Two readings come from
-it, shown for every play in the readings table:
+part the controls see by the identified model and the part they do not. Drive outside the band,
+DC included, counts as unseen whole: the model is not trusted there to say the controls see it.
+Two readings come from it, shown for every play in the readings table:
 
-- **Unseen share**: its energy over the drive's energy in the band, percent.
+- **Unseen share**: its energy over the whole drive's energy, percent.
 - **Unseen peak**: its peak on each drive, as a percent of that drive's ceiling (10 V when none is
-  given). This one is not diluted by the rest of the band.
+  given), from the whole unseen record, in the band and out of it. This one is not diluted by the
+  rest of the drive.
 
 Each has an alarm and a stop, set under **Unseen Drive** in Tolerances:
 
@@ -266,8 +268,8 @@ played, once more, at the rung in force), **Down One Rung** (that drive, a rung 
 is yours) and **End the Run**. A choice the hold does not offer is refused and changes nothing.
 
 The yardstick is always the identified model, whatever model a law keeps for itself. On a setup with
-as many controls as drives or more, every drive reaches the controls: both readings are zero and
-are not judged. A law that uses the spare drives on purpose needs the limits raised, up to off (an
+as many controls as drives or more, every drive in the band reaches the controls: the readings
+hold only the drive outside the band, and are not judged. A law that uses the spare drives on purpose needs the limits raised, up to off (an
 empty field); the record keeps the values used. On a hardware station a setup with more drives
 than controls must state both stops as numbers: with either off, arming is refused, as it is for a
 drive with no ceiling.

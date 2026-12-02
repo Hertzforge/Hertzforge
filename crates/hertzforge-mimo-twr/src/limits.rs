@@ -128,13 +128,14 @@ pub const MAX_RISE_DB: f64 = 120.0;
 /// bounds its ratio at 10 too.
 pub const MAX_FIRST_DRIVE_RATIO: f64 = 10.0;
 
-/// The unseen drive's share of the drive's energy in the band that raises
+/// The unseen drive's share of the whole drive's energy that raises
 /// the alarm, percent, by default. The built-in laws read at most 0.03
 /// percent on the law check's wide rows.
 pub const DEFAULT_UNSEEN_SHARE_ALARM_PCT: f64 = 5.0;
 
 /// The unseen drive's share that stops the play before it is sent, percent,
-/// by default: an opposition ratio of 1.12.
+/// by default: an opposition ratio of 1.12 when all of the drive is in
+/// the band.
 pub const DEFAULT_UNSEEN_SHARE_STOP_PCT: f64 = 20.0;
 
 /// The unseen drive's peak on any drive, as a share of that drive's

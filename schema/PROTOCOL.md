@@ -6550,7 +6550,7 @@ what the analysis side recorded of how it made the set, or null.
 | `ladder` | as shown | `rungs_db` ascending to 0; `mode` `auto` or `manual`; at most `max_plays_per_rung` (1 to 8) at a rung; `repeats` after full level passes: `{"kind":"once"}`, `{"kind":"count","count"}` or `{"kind":"duration","duration_s"}`; `correct_between_repeats` (off holds the passed drive); `end_on_repeat_miss` (off raises the alarm and goes on under the abort bands) |
 | `law` | `{"id":"matrix","params":{}}` | The law by catalog `id` with its declared parameters, as MIMO Shock's |
 | `tolerances` | as shown | `gate_pct` every control's gate unless it has its own, percent rms error about the mean; the envelope's alarm and abort bands, a fraction of each control's reference peak at the rung, each above 0, the abort at most 1 (`out_of_range`) and the alarm at most the abort (`alarm_wider_than_abort`); `envelope_points_out` samples in a row outside the abort band that abort, 1 to 64 (`out_of_range`) |
-| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB (above 0, at most 120); the first drive's predicted response peak over the first rung's reference peak (above 0, at most 10); `divergence_plays`; `law_misses`; the unseen drive's alarm and stop, on its share of the drive's energy in the band (`unseen_share_alarm_pct`, `unseen_share_stop_pct`, percent) and on its peak on any drive over that drive's ceiling (`unseen_peak_alarm_pct`, `unseen_peak_stop_pct`, percent): each above 0 and at most 100, or null for off, an alarm at most its stop (`alarm_over_stop` otherwise), each refused by its own key. They are judged only when there are more drives than controls (see "Running a MIMO TWR Test") |
+| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB (above 0, at most 120); the first drive's predicted response peak over the first rung's reference peak (above 0, at most 10); `divergence_plays`; `law_misses`; the unseen drive's alarm and stop, on its share of the whole drive's energy, drive outside the band counted as unseen (`unseen_share_alarm_pct`, `unseen_share_stop_pct`, percent) and on its peak on any drive over that drive's ceiling (`unseen_peak_alarm_pct`, `unseen_peak_stop_pct`, percent): each above 0 and at most 100, or null for off, an alarm at most its stop (`alarm_over_stop` otherwise), each refused by its own key. They are judged only when there are more drives than controls (see "Running a MIMO TWR Test") |
 | `band_hz` | null | `[low, high]`, Hz: the band the spectral error, the trusted lines and the condition number are taken over; null for the whole identification grid above 0 Hz |
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Random's | The run's record; none changes how the run drives |
 
@@ -6611,9 +6611,9 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   `law_misses` misses in a row end the run `law_fault`.
 - **The unseen drive.** Before every play, where the ceilings are checked, the drive as it will
   be played at the rung is split on each line of the band into the part the controls see by the
-  identified model and the part they do not, the unseen drive (the row's `unseen_drive`). It is
-  judged only on a setup with more drives than controls: its share of the drive's energy in the
-  band against `limits.unseen_share_alarm_pct` and `unseen_share_stop_pct`, and its peak on each
+  identified model and the part they do not, the unseen drive (the row's `unseen_drive`); drive
+  outside the band, DC included, counts as unseen whole. It is judged only on a setup with more
+  drives than controls: its share of the whole drive's energy against `limits.unseen_share_alarm_pct` and `unseen_share_stop_pct`, and its peak on each
   drive over that drive's ceiling (10 V when none is given) against `unseen_peak_alarm_pct` and
   `unseen_peak_stop_pct`. The yardstick is always the identified model, whatever model the law
   keeps. An alarm (`unseen_share` or `unseen_peak`) is in the play's `alarms`, and changes nothing.
@@ -6758,10 +6758,11 @@ series; empty once the record is no longer kept. The screens number plays from 1
   included (null when the engine did not report it).
 - `unseen_drive` is the part of the drive the controls do not see, read before the play on the
   drive as it was played, at the rung: on each line of the band, the drive less its projection
-  onto what the controls see by the identified model (the split the opposition ratio uses).
-  `share_pct` is its energy over the drive's in the band, percent; `peak_v` each drive's peak of
-  it, V, in drive order; `peak_pct` that peak over the drive's ceiling, percent. On a setup with as
-  many controls as drives or more and a full-rank model it reads 0, and it is not judged there.
+  onto what the controls see by the identified model (the split the opposition ratio uses); on
+  each line outside the band, DC included, the whole drive. `share_pct` is its energy over the
+  whole drive's, percent; `peak_v` each drive's peak of its record, V, in drive order; `peak_pct`
+  that peak over the drive's ceiling, percent. On a setup with as many controls as drives or more
+  and a full-rank model it holds only the drive outside the band, and it is not judged there.
   Null when the engine did not report it.
 - `law` is the call behind the drive this play played: `call` what it was asked, `segments` the
   calls it took, `miss_segment` the segment a segmented call missed in, `model_changed_lines` the

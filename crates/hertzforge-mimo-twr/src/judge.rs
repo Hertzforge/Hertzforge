@@ -237,11 +237,12 @@ pub fn drive_readings(
 /// The unseen drive of `drive` (`drives * len`, as it is played): on each
 /// record line inside `band_hz`, the drive less its projection onto what the
 /// controls see, `(I - P) D` with `P = H^+ H` from [`projection`] on the
-/// nearest grid line, as [`drive_readings`] splits it. Lines outside the band
-/// carry none. Its energy share of the drive's in the band, and each drive's
-/// peak of its time record, in volts and against `ceilings`. `None` when the
-/// model gave no split or the record cannot be transformed. A drive with no
-/// energy in the band reads 0: nothing is divided by zero.
+/// nearest grid line, as [`drive_readings`] splits it; on each line outside
+/// the band, DC included, the whole drive, since the model is not trusted
+/// there to say the controls see it. Its energy share of the whole drive's
+/// energy, and each drive's peak of its time record, in volts and against
+/// `ceilings`. `None` when the model gave no split or the record cannot be
+/// transformed. A drive with no energy reads 0: nothing is divided by zero.
 pub fn unseen_drive(
     drive: &[f64],
     drives: usize,
@@ -263,20 +264,29 @@ pub fn unseen_drive(
     let (mut num, mut den) = (0.0, 0.0);
     for k in 0..lines {
         let f = k as f64 * df;
-        if f < band_hz.0 || f > band_hz.1 {
-            continue;
-        }
+        // Each line's weight in the record's energy: DC and, for an even
+        // length, the last line once, every other line twice.
+        let w = if k == 0 || (len % 2 == 0 && k == lines - 1) {
+            1.0
+        } else {
+            2.0
+        };
+        let in_band = f >= band_hz.0 && f <= band_hz.1;
         let g = ((f / grid_df_hz).round() as usize).min(p.lines() - 1);
         for i in 0..drives {
             let d = spec[i * lines + k];
-            let mut seen = C64::new(0.0, 0.0);
-            for j in 0..drives {
-                seen += p.get(g, i, j) * spec[j * lines + k];
-            }
-            let u = d - seen;
+            let u = if in_band {
+                let mut seen = C64::new(0.0, 0.0);
+                for j in 0..drives {
+                    seen += p.get(g, i, j) * spec[j * lines + k];
+                }
+                d - seen
+            } else {
+                d
+            };
             unseen[i * lines + k] = u;
-            num += u.norm_sqr();
-            den += d.norm_sqr();
+            num += w * u.norm_sqr();
+            den += w * d.norm_sqr();
         }
     }
     let share_pct = if den > 0.0 {
@@ -439,5 +449,65 @@ mod tests {
             assert_eq!(q.share_pct, 0.0);
             assert!(q.peak_v.iter().all(|v| *v == 0.0));
         }
+    }
+
+    #[test]
+    fn mimo_twr_drive_outside_the_band_and_at_dc_counts_as_unseen() {
+        // A full-rank square model on every grid line: the controls see all
+        // of the drive in the band.
+        let mut response = MatrixStack::zeros(6, 2, 2);
+        for k in 0..6 {
+            for (r, row) in [[1.0, 0.3], [-0.2, 0.8]].iter().enumerate() {
+                for (c, v) in row.iter().enumerate() {
+                    response.set(k, r, c, C64::new(*v, 0.0));
+                }
+            }
+        }
+        let model = Model {
+            grid_df_hz: 100.0,
+            response,
+            limit_response: MatrixStack::zeros(0, 0, 2),
+            coherence: vec![1.0; 12],
+            limit_coherence: Vec::new(),
+            trusted: vec![true; 12],
+            condition: vec![1.5; 6],
+        };
+        let proj = projection(&model).expect("a split");
+        let (fs, len) = (1024.0, 1024);
+        let band = (20.0, 200.0);
+        let tone = |hz: f64, a: f64| -> Vec<f64> {
+            (0..len)
+                .map(|t| a * (2.0 * std::f64::consts::PI * hz * t as f64 / fs).cos())
+                .collect()
+        };
+        let read = |drive: &[f64]| {
+            unseen_drive(drive, 2, Some(&proj), 100.0, fs, band, &[10.0, 10.0]).expect("a reading")
+        };
+        // In the band alone: nothing unseen.
+        let inside: Vec<f64> = [tone(100.0, 1.0), tone(100.0, 0.5)].concat();
+        let u = read(&inside);
+        assert!(u.share_pct < 1e-9 && u.worst_peak().0 < 1e-9, "{u:?}");
+        // DC and a tone just above the band, alone: all of it unseen, its
+        // peak the whole of the drive's.
+        for (hz, a) in [(0.0, 0.4), (201.0, 0.4)] {
+            let mut d = tone(hz, a);
+            d.extend(vec![0.0; len]);
+            let u = read(&d);
+            assert!((u.share_pct - 100.0).abs() < 1e-9, "{hz} Hz: {u:?}");
+            assert!((u.peak_v[0] - a).abs() < 1e-9, "{hz} Hz: {u:?}");
+            assert!((u.peak_pct[0] - 10.0 * a).abs() < 1e-7, "{hz} Hz: {u:?}");
+            assert!(u.peak_v[1] < 1e-9, "{hz} Hz: {u:?}");
+        }
+        // The two together: the share is the outside part's energy over the
+        // whole drive's, and the peak is the outside part's alone.
+        let mut both = inside.clone();
+        for (x, o) in both[..len].iter_mut().zip(tone(0.0, 0.3)) {
+            *x += o;
+        }
+        let e = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
+        let want = 100.0 * e(&vec![0.3; len]) / e(&both);
+        let u = read(&both);
+        assert!((u.share_pct - want).abs() < 1e-6, "{} {want}", u.share_pct);
+        assert!((u.peak_v[0] - 0.3).abs() < 1e-9, "{u:?}");
     }
 }

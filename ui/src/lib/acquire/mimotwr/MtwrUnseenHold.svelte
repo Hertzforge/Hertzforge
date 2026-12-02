@@ -30,7 +30,7 @@
 		{#if !compact}
 			{#if hold.reading}
 				<p class="aq-small" data-testid="mtwr-unseen-hold-reading">
-					The refused drive: {formatNumber(hold.reading.share_pct, 3)} % of its energy in the band unseen; unseen peak {hold.reading.peak_pct
+					The refused drive: {formatNumber(hold.reading.share_pct, 3)} % of its energy unseen; unseen peak {hold.reading.peak_pct
 						.map((p, i) => `${formatNumber(p, 3)} % of drive ${drives[i] ?? i + 1}'s ceiling (${formatNumber(hold.reading?.peak_v[i] ?? 0, 3)} V)`)
 						.join(', ')}.
 				</p>

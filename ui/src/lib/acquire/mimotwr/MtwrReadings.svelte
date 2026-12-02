@@ -27,7 +27,7 @@
 		{ key: 'max_drive_share_pct', words: 'Largest share', help: "The largest drive's share of the drives' total.", num: true },
 		{ key: 'condition_max', words: 'Condition', help: 'The worst condition number in the band.', num: true },
 		{ key: 'max_drive_vpk', words: 'Drive peak', help: 'The largest drive peak, V.', num: true },
-		{ key: 'unseen_share_pct', words: 'Unseen share', help: "The unseen drive (the part the controls do not see): its share of the drive's energy in the band, read before the play.", num: true },
+		{ key: 'unseen_share_pct', words: 'Unseen share', help: "The unseen drive (the part the controls do not see): its share of the drive's energy (all drive outside the band, DC included, counts as unseen), read before the play.", num: true },
 		{ key: 'unseen_peak_pct', words: 'Unseen peak', help: "The unseen drive's largest peak on any drive, % of that drive's ceiling, read before the play.", num: true },
 		{ key: 'limited', words: 'Scaled', help: 'A drive was scaled down to its ceiling.', num: false },
 		{ key: 'passed', words: 'Verdict', help: 'Every control within its gate.', num: false }
