@@ -66,6 +66,13 @@ stand above the other two, and the first elastic mode shows where they rise toge
 that was read is marked on the plot. Drag an edge of it, or the whole of it, to read another band:
 Band from and Band to take the new edges and the preview is drawn again.
 
+A band reads the spectral lines whose frequencies lie in it, from Band from up to, but not
+including, Band to. Any edge between the same two lines reads the same lines, so each edge is
+taken midway between two lines, and the reading says so: with lines 1 Hz apart, a band typed as
+20.3 to 60 Hz is read as 20.5 to 59.5 Hz, the 39 lines from 21 to 59 Hz. A dragged edge stops only
+at those points. When the histories have lines at different spacings, the points are those of the
+history whose lines are farthest apart, the same lines the bands of the plot are made of.
+
 The table lists each sensor: its node, the axes it measures, its position, the percentage of its
 motion that is not explained, and a note where it has one axis or its DOFs look wrong. The reading beside it gives the band, the number of lines in it,
 the motion not explained over all channels, and what was and was not settled about the size and the
@@ -73,7 +80,7 @@ mirror image.
 
 | Setting | What it does |
 |---|---|
-| Band from, Band to | The band the rigid motion is read in, in Hz. Left at 0 and 0, the band is chosen |
+| Band from, Band to | The band the rigid motion is read in, in Hz, each edge taken midway between two lines. Left at 0 and 0, the band is chosen |
 | Geometry holding some of the nodes | A geometry whose nodes, by number, are sensors already placed |
 | Span of the two farthest sensors | The distance between the two sensors the reading names, when no node is known |
 | The other mirror image | Takes the mirror image of the layout |
@@ -152,11 +159,12 @@ such tests, one along each axis, hold the three translations and no rotation. A 
 d . a0(t) and nothing of r, so the data says how each sensor is turned and not where it is.
 
 With a geometry that holds the nodes, Infer Geometry reads the data this way when six motions do
-not stand clear and three do. The preview says the sensors are turned and not placed. Its table
-gives the direction each channel reads along in place of a position, and the 3-D view draws each
-sensor's arrows at its node. With no such geometry the sensors are placed on the six strongest
-motions as above, their directions the same ones. One such test is one motion, and two tests are
-two; both are placed as a guess.
+not stand clear and three do. Where the geometry holds every sensor, the preview says the sensors
+are turned and not placed. Its table gives the direction each channel reads along in place of a
+position, and the 3-D view draws each sensor's arrows at its node. Where it holds only some of
+them, the others are placed as well (see The sensors the geometry does not hold). With no such
+geometry the sensors are placed on the six strongest motions as above, their directions the same
+ones. One such test is one motion, and two tests are two; both are placed as a guess.
 
 The band is the lowest run of bands in which the third strongest motion is at least five times the
 fourth. Tests with one drive each hold three motions at every frequency, the bending
@@ -199,12 +207,46 @@ When fewer than half of the channels agree under any one turn, the reading says 
 is not to be relied on. A geometry whose nodes are all measured in the global system, with sensors
 that are in fact turned every way, reads like this.
 
-**Apply** then makes a geometry of the sensors the known geometry holds, each at its node's
-position with a coordinate system whose axes are the ones the data gives. A sensor with one axis
-keeps the geometry's other two axes, turned the least that brings the measured axis into line.
-The span and the other mirror image have nothing to act on here, since the geometry gives the
-layout, and are refused. Without a geometry that holds the nodes, Apply makes the geometry of the
-sensors as the data placed them.
+**Apply** then makes a geometry of the sensors, those the known geometry holds each at its node's
+position and in the coordinate system the geometry measures that node in where that system is
+turned from the global axes, and the others with the axes the data gives. A channel that reads more than 15 degrees from its direction in the
+geometry is said, and the geometry made keeps the known coordinate system all the same. The span and the other mirror image have nothing to act on
+here, since the geometry gives the layout, and are refused. Without a geometry that holds the
+nodes, Apply makes the geometry of the sensors as the data placed them.
+
+### The sensors the geometry does not hold
+
+A geometry that holds some of the sensors, such as the few whose places were measured, leaves the
+others to be found. Three translations do not place them. What does is the rotation the tests have
+under their translations, which is in the motions below the three strongest. So the six strongest
+motions are read as they are with no geometry, in the lowest bands the data moves in, and the
+sensors are fitted to them with the known ones kept at their nodes. The known nodes give the frame
+and the size, and the fit looks only for where the other sensors are. A known sensor is fitted
+with the axes the three translations gave it, and is then given the coordinate system the
+geometry measures its node in.
+
+This takes three known nodes that are not in a line. With fewer, the others are turned and left
+without a place, the reading says what is needed, and Apply makes a geometry of the known nodes
+alone.
+
+The reading says what the positions found rest on, as it does without a geometry. Where the layout
+gives at least 98 % of the three weaker motions back as rigid motion, they are the body turning,
+and the positions rest on them. In the synthetic case above, three table tests with rocking of
+their own at 0.3 % of the translation, with four of the tri-axial sensors known, the other sensors
+of two and three axes were placed within 30 mm in the known geometry's frame, and every axis was
+within 0.2 degrees.
+
+Where the weaker motions are less than that, the positions of the other sensors are a guess. The
+reading and the table say so, each such sensor is put where it fits best no further along any
+axis than twice the spread of the known nodes from their middle, and its axes are the ones the
+three translations gave, which do not depend on where it is. A table that only translates, or that rocks only in step with its
+drive, is such a case: the positions are not in that data, and a geometry made from it has the
+right coordinate systems at places that are still to be measured.
+
+The table has a row for every sensor, with its position, how far its channels read from the
+geometry's directions where it holds the node, and whether it is at its node, placed from the
+data, or a guess. The reading has the band the directions were read in beside the band the
+positions were.
 
 ### A table that rocks
 
@@ -241,11 +283,23 @@ sensors with two or three axes.
 | Known nodes | What they give |
 |---|---|
 | Two, or more in a line | The size |
-| Three not in a line | The size and the frame: the sensors are turned and moved onto them |
+| Three not in a line | The size and the frame, and the sensors it holds stay as it has them |
 | Four not in a plane | The mirror image as well |
 
+With three known nodes that are not in a line, the sensors are first turned and moved onto them,
+the one move that brings them nearest. Then every sensor the geometry holds is put at its node and
+given the coordinate system the geometry measures that node in, and the other sensors are fitted
+to the motion again with those fixed, so they are placed against the known nodes where the
+geometry has them. A node measured along the global axes keeps the axes the data gives it, since a
+geometry that gives positions alone measures every node that way and says nothing of how a sensor
+there is turned; so does a node measured in a cylindrical or spherical system. To hold a sensor's
+axes, measure its node in a coordinate system of its own. The held sensors are fitted with the directions the data gives their channels,
+so a channel that the geometry has turned the wrong way does not move the other sensors; it is
+said in the notes and in the Off column of the table, as for tests on a table, and the reading
+counts how many of the held channels read within 15 degrees of their directions in the geometry.
+
 A one-axis sensor whose node is in that geometry is slid along its axis to the point nearest the
-node. When no node is known, type the span between the two sensors the reading names to give the
+node, or put at the node where the sensors were turned by three translations. When no node is known, type the span between the two sensors the reading names to give the
 size. Select the geometry with the time histories in the tree, or choose it in the form.
 
 ## Sliding a sensor of one axis
@@ -351,6 +405,15 @@ every such correction gives a sensor that fits. Its arrows are drawn the way its
 the three do not make a right-handed set in the view. The coordinate system it is given on Apply
 keeps its X and Y and has its Z reversed, which is one of the corrections and may not be the right
 one: correct the DOF with **Rename DOF** and run again.
+
+Channels relabeled among themselves, such as two axes exchanged or a set of channels wired one
+off, cannot be corrected one rename at a time, since each rename would put two channels at one
+DOF on the way. Correct them together: copy the right labels, either with Cmd-C on the channels of
+a history that has them or as a column of DOFs from a spreadsheet, then pick the channels under the
+history to correct and paste with Cmd-V. The labels go to the channels in the order the project
+tree lists them, all at once, on every history picked and on everything computed from it, and a
+paste that would put two channels of one quantity at one DOF is refused whole. **Paste Labels**,
+under Rename DOF, does the same from a form.
 
 Some mistakes leave a layout that fits as well as the right one, and are not found:
 

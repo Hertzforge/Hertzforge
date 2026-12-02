@@ -228,7 +228,8 @@ def test_taking_the_subspace_to_zero_frequency_takes_the_bending_out(layout):
     in it tips the six directions away from the rigid ones; fitted against
     the frequency squared and read at zero, most of that is gone."""
     history = layout.history(noise=1e-4)
-    low, high = 10.0, 100.0
+    # midway between lines, where a band given is read
+    low, high = 9.5, 99.5
     pool = mg._Pool([history], mg.motion_channels(history)[0], [FRAMES])
     rigid, _r = np.linalg.qr(layout.lines())
 
@@ -412,7 +413,7 @@ def test_a_band_higher_up_with_six_clear_values_is_not_taken():
     noise = [1.0] * 8
     # the data starts to move in the second band with three motions; six higher up are
     # among the elastic modes
-    with pytest.raises(ValueError, match=r'do not stand clear in 10\.1 to 12\.7 Hz: the sixth strongest motion is 1\.0 times'):
+    with pytest.raises(ValueError, match=r'do not stand clear in 10\.08 to 12\.7 Hz: the sixth strongest motion is 1\.0 times'):
         mg._clear_band(edges, np.array([noise, three, three, three, three, three, clear, clear,
                                         noise]), 1)
     # six within an octave of where it starts to move are the rigid ones
@@ -520,13 +521,42 @@ def test_a_band_is_checked_where_it_is_given(layout, history):
     # across the first mode the bending is a seventh motion as strong as the rest: the band
     # is read as it was given, and says six do not stand clear in it
     across = mg.rigid_motion([history], (250.0, 350.0), averagings=[FRAMES])
-    assert across.band == (250.0, 350.0) and across.count == 6
-    assert across.without_six.startswith('six rigid motions do not stand clear in 250 to 350 Hz')
+    assert across.band == (249.5, 349.5) and across.count == 6
+    assert across.without_six.startswith('six rigid motions do not stand clear in 249.5 to 349.5 Hz')
     found = mg.rigid_motion([history], averagings=[FRAMES])
     assert np.array_equal(across.bands, found.bands) and np.allclose(across.values, found.values)
     few = mg.rigid_motion([history], (20.0, 28.0), averagings=[FRAMES])
     assert few.lines == 8 and any('8 lines, too few' in note for note in few.notes)
-    assert few.band == (20.0, 28.0)
+    assert few.band == (19.5, 27.5)
+    # the line at 0 is never read, so a band that holds only it holds no line
+    with pytest.raises(ValueError, match=r'no line of the spectra lies in 0 to 0\.2 Hz'):
+        mg.rigid_motion([history], (0.0, 0.2), averagings=[FRAMES])
+
+
+@pytest.mark.parametrize('given, edges', [
+    ((29.15, 48.59), (29.5, 48.5)),
+    # an edge on a line keeps [low, high): the line is in a band it starts, out of one it ends
+    ((29.0, 48.0), (28.5, 47.5)),
+    ((1.5, 101.5), (1.5, 101.5)),
+    ((0.0, 3.1), (0.5, 3.5)),
+    ((3.2, 3.9), (3.5, 3.5)),
+])
+def test_a_band_s_edges_go_midway_between_lines(given, edges):
+    assert mg.line_edges(*given, 1.0) == edges
+    # on lines 0.25 Hz apart, the same rule a quarter as wide
+    assert mg.line_edges(given[0] / 4, given[1] / 4, 0.25) == (edges[0] / 4, edges[1] / 4)
+
+
+def test_a_band_given_between_lines_reads_the_lines_it_holds(history):
+    """Edges anywhere between the same two lines read the same lines: the band is the one
+    whose edges lie midway between them, and the motion found is the same."""
+    found = [mg.rigid_motion([history], band, averagings=[FRAMES])
+             for band in [(20.3, 59.7), (21.0, 60.0), (20.5, 59.5)]]
+    assert [one.band for one in found] == [(20.5, 59.5)] * 3
+    assert [one.lines for one in found] == [39] * 3
+    assert found[0].spacing == 1.0
+    for one in found[1:]:
+        np.testing.assert_array_equal(one.basis, found[0].basis)
 
 
 # ---- DOFs labeled wrong ---------------------------------------------------
@@ -1080,12 +1110,12 @@ def test_the_run_of_translating_bands_starts_where_the_data_moves_and_ends_at_a_
 
 def test_a_band_that_is_given_is_read_as_three_motions_where_three_stand(layout, on_table):
     found = mg.recover(on_table, (10.0, 40.0), averagings=[FRAMES] * 3)
-    assert found.turned_only and found.motion.band == (10.0, 40.0)
+    assert found.turned_only and found.motion.band == (9.5, 39.5)
     assert max(mg.turn(found, frames=layout.frame).off.values()) < 0.25
     # two tests do not hold three: the band is read as it was given, six motions at a guess
     two = mg.recover(on_table[:2], (10.0, 40.0), averagings=[FRAMES] * 2)
-    assert two.unclear.startswith('six rigid motions do not stand clear in 10 to 40 Hz')
-    assert two.motion.band == (10.0, 40.0) and not two.relied and not two.turned_only
+    assert two.unclear.startswith('six rigid motions do not stand clear in 9.5 to 39.5 Hz')
+    assert two.motion.band == (9.5, 39.5) and not two.relied and not two.turned_only
 
 
 def test_a_left_handed_sensor_on_the_table_is_named_and_drawn_as_it_reads(layout, on_table):
@@ -1252,7 +1282,13 @@ def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(l
     project.add('Layout', layout.geometry(some))
     told = project.motion_sensors(*names, known='Layout')
     assert told.agree == (12, 12) and max(told.off.values()) < 0.25
-    assert [one.node for one in told.sensors if one.placed] == list(some)
+    # the five the geometry holds are at their nodes. The table does not turn the structure,
+    # so the six it does not hold are placed at a guess, and that is said
+    assert all(one.placed for one in told.sensors) and not told.turned_only and not told.relied
+    assert [one.node for one in told.as_turned.sensors if one.placed] == list(some)
+    assert all(np.array_equal(told.sensor(node).position, layout.position[node]) for node in some)
+    assert told.notes[-1].startswith('the position of every sensor the known geometry does not '
+                                     'hold is a guess and not to be relied on')
     before = list(project)
     with pytest.raises(ValueError, match='set at their nodes in the known geometry: there is '
                                          'no layout for Mirror to reflect'):
@@ -1261,9 +1297,49 @@ def test_the_project_turns_table_tests_against_a_geometry_that_holds_the_nodes(l
         project.motion_sensors(*names, known='Table X')
     assert list(project) == before
     made = project.geometry_from_motion(*names, known='Layout')
-    assert made == 'Table X Sensors' and list(project[made].node_id) == list(some)
-    assert np.allclose(project[made].node_xyz, [layout.position[node] for node in some])
-    assert np.degrees(np.arccos(project[made].dof_direction('30Z+') @ layout.frame[30][2])) < 0.25
+    assert made == 'Table X Sensors' and list(project[made].node_id) == layout.nodes
+    held = [layout.nodes.index(node) for node in some]
+    assert np.allclose(project[made].node_xyz[held], [layout.position[node] for node in some])
+    for dof in ('30Z+', '40X+', '110Y+'):
+        node, axis = int(dof[:-2]), 'XYZ'.index(dof[-2])
+        along = project[made].dof_direction(dof)
+        assert np.degrees(np.arccos(along @ layout.frame[node][axis])) < 0.25, dof
+
+
+def test_a_geometry_of_two_nodes_turns_the_sensors_and_places_only_those(layout, on_table):
+    """Two nodes set no frame for the others to be placed in: they are turned, left without
+    a place and out of the geometry made, and the note says what is needed."""
+    project = Project()
+    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
+    project.add('Two', layout.geometry((10, 20)))
+    told = project.motion_sensors(*names, known='Two')
+    assert told.turned_only and [one.node for one in told.sensors if one.placed] == [10, 20]
+    assert told.notes[-1].startswith('every sensor the known geometry does not hold is left '
+                                     'without a place: it holds 2 of the sensors, and three')
+    made = project.geometry_from_motion(*names, known='Two')
+    assert list(project[made].node_id) == [10, 20]
+
+
+def test_where_the_six_motions_cannot_be_read_the_others_are_left_without_a_place(
+        layout, on_table, monkeypatch):
+    """The three translations are read in a band of their own. Where the six strongest
+    motions cannot be read in theirs, what the translations gave is kept and the reason is
+    said, in place of a refusal of all of it."""
+    project = Project()
+    names = [project.add(f'Table {"XYZ"[k]}', one) for k, one in enumerate(on_table)]
+    project.add('Layout', layout.geometry((10, 20, 30, 40)))
+    read = mg.rigid_motion
+
+    def refuses_six(*given, turned=True, **more):
+        if not turned:
+            raise ValueError('80Z+ does not move in 1.5 to 17.5 Hz')
+        return read(*given, turned=turned, **more)
+
+    monkeypatch.setattr(mg, 'rigid_motion', refuses_six)
+    told = project.motion_sensors(*names, known='Layout')
+    assert told.turned_only and sum(one.placed for one in told.sensors) == 4
+    assert told.notes[-1] == ('the six strongest motions could not be read to place the sensors '
+                              'Layout does not hold: 80Z+ does not move in 1.5 to 17.5 Hz')
 
 
 def test_a_node_in_a_cylindrical_system_is_placed_and_not_compared(layout, on_table):

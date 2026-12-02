@@ -253,8 +253,10 @@ def _announce(url: str, opener: Callable[[str], bool]) -> None:
 def _open_app() -> int:
     """`hertzforge` with no command: the analysis service started with the
     shell's built pages, and the interface opened in the default browser. In
-    a source checkout whose shell was built before its sources last changed,
-    one line says so and names the command that builds it again. It
+    a source checkout whose shell is not built, or was built before its
+    sources last changed, it is built again first (`build_shell`) where that
+    downloads nothing; where it cannot be, one line says why, and an older
+    build is served with a line saying it is old. It
     stops `CLOSED_S` seconds after its last browser tab closes; the project
     lives on the tab's connection, so nothing is kept for a tab opened later.
     Where no browser opens (over SSH, on a server) the address is printed to
@@ -266,9 +268,31 @@ def _open_app() -> int:
     import webbrowser
 
     from hertzforge.service.__main__ import _serve
-    from hertzforge.service.server import shell_folder, shell_stale
+    from hertzforge.service.server import (
+        build_shell,
+        shell_folder,
+        shell_sources,
+        shell_stale,
+        shell_unbuildable,
+    )
 
+    print(f"Starting Hertzforge {__version__}...", flush=True)
     folder = shell_folder()
+    # a source checkout runs its Python as it stands and its shell from the last build, so a
+    # build missing or older than the sources is made again first, where nothing is downloaded
+    if shell_sources() is not None and (folder is None or shell_stale(folder) is not None):
+        why = shell_unbuildable()
+        tried = why is None
+        if tried:
+            print("Building the interface from ui/src (`npm --prefix ui run build`)...",
+                  flush=True)
+            why = build_shell()
+            if why is None:
+                folder = shell_folder()
+        # a build that failed says why; with no build to fall back on and none tried, the
+        # message below names both steps
+        if why is not None and (tried or folder is not None):
+            print(why, flush=True)
     if folder is None:
         # a fresh clone has neither the shell's packages nor its build, so both steps are named
         print("This install of hertzforge carries no interface. In a source checkout, build it "
@@ -277,8 +301,6 @@ def _open_app() -> int:
               "desktop app is at https://hertzforge.com. `hertzforge --help` lists the commands.")
         return 1
 
-    print(f"Starting Hertzforge {__version__}...", flush=True)
-    # a source checkout runs its Python as it stands and its shell from the last build
     stale = shell_stale(folder)
     if stale is not None:
         print(stale, flush=True)

@@ -1007,8 +1007,9 @@ impl Service {
         let _slot = CheckSlot::take()?;
         let svc = self.clone();
         let check_id = facts.id.clone();
+        let budget = self.opts.mimo_sine_law_budget;
         let (verdicts, lines) = tokio::task::spawn_blocking(move || {
-            crate::mimo_sine::law_check::run_check(&check_id, factory, &mut |event| {
+            crate::mimo_sine::law_check::run_check(&check_id, factory, budget, &mut |event| {
                 svc.emit("laws.check", event);
             })
         })

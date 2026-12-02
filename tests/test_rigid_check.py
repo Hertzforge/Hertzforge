@@ -474,3 +474,31 @@ def test_standing_out_is_nine_times_what_the_others_leave(off, count):
         assert np.allclose(found_share, share)
         assert bool(found[0]) is stands
         assert found.tolist() == (drops > 9.0 * against).tolist()
+
+
+def test_a_long_record_is_checked_with_little_beside_its_comparison(layout, geometry):
+    """The check copies the channels once, into the comparison it returns (each trace and
+    what the others give it, twice the channels' samples), and works there: 87 channels of
+    2.4 million samples took four times the comparison's size beside it before, and the
+    browser lost its connection to a service paging that much."""
+    import tracemalloc
+
+    from test_motion_geometry import RATE
+
+    count = 60_000
+    rng = np.random.default_rng(11)
+    rows = layout.lines() @ rng.standard_normal((6, count)) + 1e-3 * rng.standard_normal(
+        (len(layout.dofs), count))
+    history = TimeHistory(np.arange(count) / RATE, rows, response_dof=list(layout.dofs),
+                          ordinate_dim='acceleration', ordinate_unit='m/s**2')
+    rc.rigid_check(history, geometry, BAND)        # the filter's threads born first
+    tracemalloc.start()
+    try:
+        check = rc.rigid_check(history, geometry, BAND)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert len(check.scored) == len(layout.dofs) == 24
+    comparison = np.asarray(check.comparison.ordinate).nbytes
+    assert comparison == 2 * rows.nbytes
+    assert peak < 2.0 * comparison, f'{peak / comparison:.2f} x the comparison'

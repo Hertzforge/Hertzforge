@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -75,7 +77,7 @@ async def _session(check, imported=None):
     server = await start(service, '127.0.0.1', 0)
     port = server.sockets[0].getsockname()[1]
     before = _heavy(dict(sys.modules))
-    lag = {'held': 0.0, 'busy': 0.0, 'run': True}
+    lag = {'held': 0.0, 'busy': 0.0, 'collecting': 0.0, 'run': True}
 
     async def ticker():
         last, spent = time.perf_counter(), time.thread_time()
@@ -86,6 +88,27 @@ async def _session(check, imported=None):
             lag['busy'] = max(lag['busy'], used - spent)
             last, spent = now, used
 
+    loop_thread, started = threading.get_ident(), {}
+
+    def collected(phase, info):
+        # the longest collection on the loop's thread, which the failure messages name
+        if threading.get_ident() != loop_thread:
+            return
+        if phase == 'start':
+            started['at'] = time.thread_time()
+        else:
+            lag['collecting'] = max(lag['collecting'], time.thread_time() - started['at'])
+
+    # What the process held before the session is frozen out of the collector while it runs, so
+    # a full collection that falls on the loop's thread walks what the session made and not the
+    # heap the tests before it left in this worker. On Python 3.13, at test_smoke in a worker of
+    # the full suite, that heap is about 360,000 objects and one full pass over it takes 87 ms of
+    # the thread on an M-series Mac, where everything the service does in the session takes
+    # 7-14 ms; on a CI runner five times slower such a pass held the thread 289 ms and failed the
+    # 250 ms bar. What preload imported is frozen too, which the service never does.
+    gc.collect()
+    gc.freeze()
+    gc.callbacks.append(collected)
     tick = asyncio.create_task(ticker())
     sys.setswitchinterval(SWITCH_INTERVAL)
     try:
@@ -96,6 +119,8 @@ async def _session(check, imported=None):
         sys.setswitchinterval(interval)
         lag['run'] = False
         await tick
+        gc.callbacks.remove(collected)
+        gc.unfreeze()
         server.close()
         await server.wait_closed()
         service.close()
@@ -185,7 +210,27 @@ def test_smoke(validate):
     # other processes sharing the cores do not add to as they do to the wall clock. Encoding
     # frames here comes to a few milliseconds; a fit run on the loop would be seconds.
     print(f'longest stretch on the event loop {lag["busy"] * 1000:.1f} ms of its thread')
-    assert lag['busy'] < 0.25, f'event loop kept busy for {lag["busy"]:.3f} s'
+    assert lag['busy'] < 0.25, (f'event loop kept busy for {lag["busy"]:.3f} s; its longest '
+                                f'garbage collection took {lag["collecting"]:.3f} s')
+
+
+@pytest.mark.xdist_group('serving')
+def test_a_collection_while_serving_walks_only_what_the_session_made():
+    """What the tests before it left in the worker is out of the collector's reach while a
+    session runs, so a full collection on the loop's thread is not counted as the service
+    holding the loop, and back in reach after."""
+    left = [[] for _ in range(1000)]
+    during = {}
+
+    async def check(client, socket):
+        await socket.recv()
+        reach = {id(o) for o in gc.get_objects()}
+        during['left'] = sum(id(o) in reach for o in left)
+
+    asyncio.run(_session(check))
+    reach = {id(o) for o in gc.get_objects()}
+    assert during['left'] == 0
+    assert sum(id(o) in reach for o in left) == len(left)
 
 
 # A timing test: CI runs it alone, after the rest (`-m timing`, without xdist), because any
@@ -206,7 +251,8 @@ def test_the_event_loop_is_not_held_up_for_long(validate):
     lag = asyncio.run(_session(check))
     check_all()
     print(f'longest event-loop stall {lag["held"] * 1000:.1f} ms')
-    assert lag['held'] < 0.1, f'event loop held for {lag["held"]:.3f} s'
+    assert lag['held'] < 0.1, (f'event loop held for {lag["held"]:.3f} s; its longest garbage '
+                               f'collection took {lag["collecting"]:.3f} s')
 
 
 #: Run in a fresh interpreter (argv: HEAVY and the plate folder, as JSON):

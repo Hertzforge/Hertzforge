@@ -264,9 +264,25 @@ handing it on.
 
 ## Releasing
 
-A release is a tag. Set the version in `pyproject.toml`, `src/hertzforge/__init__.py`,
-`desktop/tauri.conf.json`, `desktop/package.json` and the workspace `Cargo.toml` to the same number,
-merge, then tag that commit `v<version>` and push the tag. The desktop workflow builds, signs and
+A release is a version merged to `main`. `scripts/release.sh X.Y.Z notes.md` sets the version in
+every file that states it (`scripts/bump_version.py`), opens the pull request "Version X.Y.Z" with
+the notes as its body and asks GitHub to merge it once its required checks have passed and it is
+approved; a maintainer can merge it from GitHub sooner, as soon as the checks have passed. The merge
+is the release, and nothing after it needs a maintainer's computer.
+
+On every push to `main` the tag workflow (`.github/workflows/tag.yml`) reads the version the commit
+carries. `tools/release_decision.py` holds the rule: only `main` of this repository releases; a
+version whose tag `v<version>` exists is released already, so a push that leaves the version alone
+does nothing; a version with no tag is released when it is `X.Y.Z` and after the newest release, and
+is refused otherwise, which fails the run. For a version to release, the workflow makes the
+annotated tag `v<version>` on the commit and starts the desktop workflow on it by name, since a tag
+made with a workflow's own token starts no workflow. The tag carries no maintainer's signature; what
+a user installs is signed further on, the Mac apps with the Developer ID certificate and the update
+archives with the updater's key. The `release tags` ruleset lets anyone with write access create a
+`v*` tag and only the maintainers move or delete one, so a release's tag is made once and stays. A
+maintainer who pushes a tag `v<version>` by hand starts the same build.
+
+The desktop workflow builds, signs and
 notarizes both Mac images, builds the Windows and Linux installers, renames them
 `Hertzforge-macOS-AppleSilicon.dmg`, `Hertzforge-macOS-Intel.dmg`, `Hertzforge-Windows-x64-setup.exe`,
 `Hertzforge-Linux-x64.AppImage` and `Hertzforge-Linux-x64.deb`, and publishes the release with them, their
@@ -277,6 +293,17 @@ no other workflow, which is why the desktop workflow starts it by name. The site
 links the images through `releases/latest/download/<name>`, which GitHub answers with the newest
 published release's asset of that name, so the page needs no change per release; its script fills
 the version, date and sizes from the GitHub API when the visitor's browser can reach it.
+
+The tag workflow's `follow` job sees all of this through (`scripts/release.sh --follow <version>`).
+It watches the desktop run and reruns its failed jobs, twice at most, waits for the PyPI upload, and
+checks that the release is published with its 11 assets and that PyPI serves the version. A desktop
+run that still fails stops it there, unless the release is published all the same: the release
+waits for the installers, and a failed check of the app's own code does not hold it back. Its run
+on `main` passes only when the release is out. `scripts/release.sh --check <version>` makes that
+last check from any computer that has `gh` and `curl`. When the run fails after the tag is made,
+"Re-run failed jobs" on it follows the build again, starting the desktop workflow if no run of it
+exists; a release that is already published is never built a second time. When it fails before the
+tag is made, run the tag workflow by hand on `main`.
 
 ## Updates
 

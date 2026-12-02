@@ -115,11 +115,15 @@ def test_the_singular_values_are_stepped_across_their_bands_with_the_band_to_dra
     lines = int(np.ceil(BAND_SPECTRA / frames))
     edges = motions['series'][0]['edges']
     assert lines == 5 and edges[0] == 1.5 and np.allclose(np.diff(edges), float(lines))
-    # typed, the band is the one set, and is said as set
-    _scene, again, _table, reading = run(project, low=20.0, high=60.0)
+    # dragged, an edge stops only midway between two lines
+    assert band['grid'] == {'origin': 0.5, 'step': 1.0}
+    # typed, the band is read on the lines it holds, its edges midway between them, and the
+    # reading says so
+    _scene, again, _table, reading = run(project, low=20.3, high=60.0)
     (band,) = again['regions']
-    assert (band['x0'], band['x1'], band['label']) == (20.0, 60.0, 'Band')
-    assert _rows(reading)['Band'] == ('20 to 60 Hz', 'info')
+    assert (band['x0'], band['x1'], band['label']) == (20.5, 59.5, 'Band')
+    said = ('20.5 to 59.5 Hz, each edge midway between two lines 1 Hz apart', 'info')
+    assert _rows(reading)['Band'] == said
 
 
 def test_a_sensor_is_colored_by_what_the_fit_leaves_of_its_motion(project):
@@ -146,6 +150,33 @@ def test_a_known_geometry_or_a_span_gives_the_size(project, layout):
     assert _rows(reading)['Size'] == ('the span typed, between nodes 20 and 40', 'pass')
     at = {row[0]: np.array([float(cell) for cell in row[2:5]]) for row in table['rows']}
     assert np.linalg.norm(at['20'] - at['40']) == pytest.approx(0.5, rel=1e-5)
+
+
+def test_the_known_nodes_are_held_where_the_data_places_every_sensor(project, layout):
+    """With six motions clear, the sensors a known geometry holds are at its nodes to the
+    digit, each row says which they are, and a geometry that measures its nodes in systems of
+    their own gives those, with the reading counting the channels that agree."""
+    _scene, _motions, table, reading = run(project, known='Some Nodes')
+    rows = {row[0]: row for row in table['rows']}
+    for node in FOUR:
+        assert [float(cell) for cell in rows[str(node)][2:5]] == pytest.approx(
+            layout.position[node], abs=5e-6)
+        assert rows[str(node)][-1] == 'at its node in Some Nodes'
+    assert rows['50'][-1] == 'placed from the data'
+    said = _rows(reading)
+    assert said['Sensors'][0].startswith('4 at their nodes in Some Nodes and 7 placed from the '
+                                         'data: ')
+    # positions alone: every node measured along the global axes, which turns no sensor
+    assert 'Frame' not in said and 'Off [deg]' not in table['columns']
+    project.add('Turned Nodes', layout.geometry(FOUR))
+    _scene, _motions, table, reading = run(project, known='Turned Nodes')
+    assert _rows(reading)['Frame'] == (
+        ('from Turned Nodes: the sensors at its nodes in coordinate systems of their own are '
+         'given those systems, and 12 of 12 of their channels read within 15 degrees of their '
+         'directions there'), 'pass')
+    off = table['columns'].index('Off [deg]')
+    assert {row[off] for row in table['rows'] if int(row[0]) not in FOUR} == {''}
+    assert all(float(row[off]) < 0.25 for row in table['rows'] if int(row[0]) in FOUR)
 
 
 def test_mirror_draws_the_other_image(project):
@@ -249,11 +280,11 @@ def test_a_band_that_does_not_hold_six_places_the_sensors_and_says_it_is_a_guess
     assert motions['view'] == 'spectrum' and motions['title'] == 'Singular values of Run'
     assert [line['role'] for line in motions['series']] == ['measured'] * 6 + ['other'] * 2
     (band,) = motions['regions']
-    assert (band['x0'], band['x1'], band['label']) == (250.0, 350.0, 'Band')
+    assert (band['x0'], band['x1'], band['label']) == (249.5, 349.5, 'Band')
     said = _rows(reading)
     assert said['Six motions'][1] == 'warn'
-    assert said['Six motions'][0].startswith('Six rigid motions do not stand clear in 250 to '
-                                             '350 Hz: the sixth strongest motion is ')
+    assert said['Six motions'][0].startswith('Six rigid motions do not stand clear in 249.5 to '
+                                             '349.5 Hz: the sixth strongest motion is ')
     assert said['Six motions'][0].endswith('and 5 times is needed. The sensors are placed on '
                                            'the six strongest all the same')
     assert said['Positions'] == (('a guess, not to be relied on: the notes say why. Rigid Check '
@@ -274,7 +305,7 @@ def test_one_table_test_is_placed_as_a_guess_in_the_band_it_names(table_project,
     (band,) = motions['regions']
     said = _rows(reading)
     assert said['Six motions'][0].startswith(
-        f"Six rigid motions do not stand clear in {band['x0']:.3g} to {band['x1']:.3g} Hz")
+        f"Six rigid motions do not stand clear in {band['x0']:.4g} to {band['x1']:.4g} Hz")
     assert said['Band'][0].endswith('the lowest the data moves in')
     assert said['Positions'][1] == 'warn' and band['label'] == 'Band, chosen'
     assert len(motions['series']) == 8
@@ -398,20 +429,38 @@ def test_table_tests_with_no_geometry_are_placed_as_a_guess(table_project, valid
 def test_a_geometry_that_holds_the_nodes_places_them_and_shows_what_is_off(table_project, layout,
                                                                            on_table):
     scene, _motions, table, reading = run(table_project, known='Layout', **TABLE)
-    assert scene['title'].endswith('as they are turned, at their nodes in Layout')
-    assert scene['unit'] == 'm' and scene['node_ids'].tolist() == list(SOME)
-    np.testing.assert_allclose(scene['nodes'], [layout.position[node] for node in SOME], atol=1e-6)
-    assert scene['arrows']['labels'] == [dof for dof in layout.dofs if int(dof[:-2]) in SOME]
-    assert table['columns'][5:] == ['Misfit [%]', 'Off [deg]', 'Note']
+    assert scene['title'] == ('Sensors of Table X, Table Y, Table Z: at their nodes in Layout, '
+                              'and the others at a guess')
+    assert scene['unit'] == 'm' and scene['node_ids'].tolist() == layout.nodes
+    held = [layout.nodes.index(node) for node in SOME]
+    np.testing.assert_allclose(scene['nodes'][held], [layout.position[node] for node in SOME],
+                               atol=1e-6)
+    assert scene['arrows']['labels'] == layout.dofs
+    # the line a one-axis sensor may sit anywhere along: through 100 and 110, which are a
+    # guess, and not through 90, which is at its node
+    assert len(scene['segments'][0]['xyz']) == 4
+    assert table['columns'] == ['Node', 'Axes', 'X [m]', 'Y [m]', 'Z [m]', 'Misfit [%]',
+                                'Off [deg]', 'Note']
     off = {row[0]: row[6] for row in table['rows']}
     assert all(float(off[str(node)]) < 0.25 for node in SOME) and off['40'] == ''
+    notes = {row[0]: row[7] for row in table['rows']}
+    assert all(notes[str(node)] == 'at its node in Layout' for node in SOME)
+    assert notes['40'] == 'a guess' and notes['110'] == 'a guess; anywhere along its Y'
     said = _rows(reading)
-    assert said['Positions'] == (('not in the data, which holds three translations and no '
-                                  'rotation: 5 of 11 sensors are at their nodes in Layout'), 'info')
+    assert said['Sensors'] == (('5 at their nodes in Layout and 6 placed at a guess: 5 of three '
+                                'axes, 3 of two axes, 3 of one axis'), 'pass')
+    assert said['Positions'] == (('of the sensors Layout does not hold: a guess, not to be '
+                                  'relied on: the notes say why. Rigid Check scores the geometry '
+                                  'against the data'), 'warn')
+    assert said['Six motions'][0].endswith('The sensors Layout does not hold are placed on the '
+                                           'six strongest all the same')
+    value, status = said['Directions']
+    assert status == 'pass' and value.startswith('read as three translations in 1.5 to ')
+    assert value.endswith(' % of that motion unexplained: most are within about 0.0 degrees')
     assert said['Frame'] == (('fitted to Layout: 12 of 12 channels read within 15 degrees of '
                               'their directions there'), 'pass')
-    assert said['Not created'] == (('Apply adds the geometry, of the sensors the known '
-                                    'geometry holds'), 'info')
+    assert said['Size'] == ('from Layout', 'pass')
+    assert said['Not created'] == ('Apply adds the geometry', 'info')
     # a one-axis sensor wired backwards fits as well as before, and the geometry shows it
     for axis, one in zip('XYZ', on_table, strict=True):
         dofs = ['90Z-' if dof == '90Z+' else dof for dof in one.response_dof]
@@ -421,7 +470,7 @@ def test_a_geometry_that_holds_the_nodes_places_them_and_shows_what_is_off(table
     _scene, _motions, table, reading = run(table_project, source='Wired X',
                                            more='Wired Y\nWired Z', known='Layout')
     row = next(row for row in table['rows'] if row[0] == '90')
-    assert float(row[6]) > 179.0 and row[7] == 'Z reversed'
+    assert float(row[6]) > 179.0 and row[7] == 'at its node in Layout; Z reversed'
     said = _rows(reading)
     assert said['Sensors'][1] == 'warn' and said['Frame'][1] == 'warn'
     assert said['Frame'][0].startswith('fitted to Layout: 11 of 12 channels')
@@ -444,11 +493,13 @@ def test_a_channel_left_out_on_the_table_has_no_arrow_and_is_in_its_row(table_pr
     assert _rows(reading)['Sensors'][1] == 'warn'
     assert any('40Z+ does not read at right angles to 40X+ and 40Y+' in str(line['value'])
                for line in reading['rows'])
-    # with the geometry that holds the nodes it is the turned reading, and says the same
-    _scene, _motions, table, _reading = run(table_project, source='Crossed X',
-                                            more='Crossed Y\nCrossed Z', known='Layout')
+    # with the geometry that holds some of the nodes it is turned the same, placed at a
+    # guess, and says the same
+    scene, _motions, table, _reading = run(table_project, source='Crossed X',
+                                           more='Crossed Y\nCrossed Z', known='Layout')
     row = next(row for row in table['rows'] if row[0] == '40')
-    assert row[1] == 'X Y' and row[4] == '' and row[-1] == '40Z+ left out'
+    assert row[1] == 'X Y' and row[-1] == 'a guess; 40Z+ left out'
+    assert '40Z+' not in scene['arrows']['labels'] and len(scene['arrows']['labels']) == 23
 
 
 def test_rocking_with_the_table_is_said_as_degrees_and_the_axes_are_off_by_about_that(layout):
@@ -474,8 +525,14 @@ def test_apply_on_table_tests_makes_a_guess_or_the_known_geometrys_nodes(table_p
     *_views, reading = run(table_project, keep=True, known='Layout', **TABLE)
     assert _rows(reading)['Created'] == ('Table X Sensors', 'pass')
     made = table_project['Table X Sensors']
-    assert list(made.node_id) == list(SOME) and made.length_unit == 'm'
-    assert np.degrees(np.arccos(made.dof_direction('60X+') @ layout.frame[60][0])) < 0.25
+    assert list(made.node_id) == layout.nodes and made.length_unit == 'm'
+    held = [layout.nodes.index(node) for node in SOME]
+    np.testing.assert_allclose(made.node_xyz[held], [layout.position[node] for node in SOME])
+    # a node the geometry holds is measured in the coordinate system it has there, and one it
+    # does not is turned as the data turns it
+    np.testing.assert_array_equal(made.dof_direction('60X+'), layout.frame[60][0])
+    truth = layout.frame[70][2]
+    assert np.degrees(np.arccos(min(1.0, made.dof_direction('70Z+') @ truth))) < 0.25
     # with no geometry the data places every sensor, at a guess, and a span sizes the layout
     *_views, reading = run(table_project, keep=True, span=0.5, **TABLE)
     said = _rows(reading)
@@ -553,12 +610,41 @@ def test_a_model_is_drawn_behind_table_tests_only_with_the_geometry_that_holds_t
                                             'sets them in its frame$'):
         run(table_project, model='Model', **TABLE)
     scene, _motions, _table, reading = run(table_project, known='Layout', model='Model', **TABLE)
-    assert scene['nodes'].shape == (len(SOME) + 5, 3) and scene['triangles'].min() == len(SOME)
-    assert scene['node_ids'].tolist() == [*SOME, 1, 2, 3, 4, 5]
+    assert scene['nodes'].shape == (11 + 5, 3) and scene['triangles'].min() == 11
+    assert scene['node_ids'].tolist() == [*layout.nodes, 1, 2, 3, 4, 5]
     assert _rows(reading)['Model'][0].endswith('in the frame Layout sets them in')
     # Apply makes the sensors' geometry, and nothing of the model is in it
     *_views, reading = run(table_project, known='Layout', model='Model', keep=True, **TABLE)
-    assert list(table_project['Table X Sensors'].node_id) == list(SOME)
+    assert list(table_project['Table X Sensors'].node_id) == layout.nodes
+
+
+def test_rocking_of_the_tables_own_places_the_sensors_a_geometry_does_not_hold(layout):
+    """Where the table turns the structure on its own, the sensors the geometry does not
+    hold are placed from the data, in its frame, and the views say what they rest on."""
+    rocked = Project()
+    for axis in range(3):
+        rocked.add(f'Table {"XYZ"[axis]}', layout.table_test(axis, rocking=0.003, own=1.0))
+    rocked.add('Layout', layout.geometry(FOUR))
+    scene, motions, table, reading = run(rocked, known='Layout', **TABLE)
+    assert scene['title'] == ('Sensors of Table X, Table Y, Table Z: at their nodes in Layout, '
+                              'and the others from their motion')
+    assert [line['role'] for line in motions['series']] == ['measured'] * 6 + ['other'] * 2
+    notes = {row[0]: row[7] for row in table['rows']}
+    assert notes['10'] == 'at its node in Layout' and notes['50'] == 'placed from the data'
+    assert notes['90'] == 'placed from the data; anywhere along its Z'
+    where = {int(row[0]): np.array(row[2:5], dtype=float) for row in table['rows']}
+    assert all(np.linalg.norm(where[node] - layout.position[node]) < 0.03
+               for node in (50, 60, 70, 80))
+    said = _rows(reading)
+    assert said['Sensors'][0].startswith('4 at their nodes in Layout and 7 placed from the data')
+    value, status = said['Positions']
+    assert status == 'info' and value.startswith('of the sensors Layout does not hold: rest on '
+                                                 'the three weaker motions, 99.')
+    # a one-axis sensor placed this way slides along its axis as any other
+    assert scene['pick']['params']['handle'] == 90
+    *_views, reading = run(rocked, known='Layout', keep=True, slides='90: 0.05', **TABLE)
+    assert _rows(reading)['Created'] == ('Table X Sensors', 'pass')
+    assert rocked['Table X Sensors'].num_nodes == 11
 
 
 # ---- a sensor of one axis slid to where it is clicked --------------------------------------
@@ -578,14 +664,15 @@ def test_a_click_slides_the_nearest_one_axis_sensor_and_the_form_keeps_how_far(
     assert pick['params']['keep'] is False and pick['params']['seen'] == '0, 0, 0'
     assert pick['params']['slides'] == '' and 'span' not in pick['params']
     before = next(row for row in views[2]['rows'] if row[0] == '90')
-    assert before[-1] == 'anywhere along its Z'
+    # the known geometry's nodes are held, so a sensor it does not hold says it was placed
+    assert before[-1] == 'placed from the data; anywhere along its Z'
     x, y, z = (float(value) for value in layout.position[90])
     journal = list(project.journal)
     clicked = run(project, **{**pick['params'], 'x': x, 'y': y, 'z': z})
     wire_views(clicked, validate)
     assert project.journal == journal, 'a click previews'
     after = next(row for row in clicked[2]['rows'] if row[0] == '90')
-    assert after[-1] == 'slid along its Z to where it was put'
+    assert after[-1] == 'placed from the data; slid along its Z to where it was put'
     assert np.linalg.norm(np.array(after[2:5], dtype=float) - layout.position[90]) < 2e-3
     assert np.linalg.norm(np.array(before[2:5], dtype=float) - layout.position[90]) > 0.02
     kept = clicked[0]['pick']['params']
@@ -611,7 +698,8 @@ def test_a_place_already_seen_is_not_a_click_and_a_frame_of_its_own_takes_none(p
     x, y, z = (float(value) for value in layout.position[90])
     seen = f'{x:.9g}, {y:.9g}, {z:.9g}'
     views = run(project, known='Some Nodes', x=x, y=y, z=z, seen=seen)
-    assert next(row for row in views[2]['rows'] if row[0] == '90')[-1] == 'anywhere along its Z'
+    assert next(row for row in views[2]['rows'] if row[0] == '90')[-1] == (
+        'placed from the data; anywhere along its Z')
     assert views[0]['pick']['params']['slides'] == ''
     assert 'pick' not in run(project)[0]
     with pytest.raises(ProtocolError, match="'90 0.05' is not a node and how far it is slid"):
@@ -641,7 +729,7 @@ def test_the_arrow_on_a_one_axis_sensor_slides_it_and_no_other_way(project, layo
     after = next(row for row in dragged[2]['rows'] if row[0] == '90')
     moved = np.array(after[2:5], dtype=float) - np.array(before[2:5], dtype=float)
     assert np.allclose(moved, 0.03 * axes[0], atol=1e-5), 'along the arrow, by what it was dragged'
-    assert after[-1] == 'slid along its Z to where it was put'
+    assert after[-1] == 'placed from the data; slid along its Z to where it was put'
     kept = dragged[0]['pick']['params']
     assert kept['slides'] == '90: 0.03' and kept['handle'] == 90
     assert np.allclose(dragged[0]['gizmo']['origin'], np.array(after[2:5], dtype=float), atol=1e-5)

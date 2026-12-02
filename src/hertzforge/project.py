@@ -1175,33 +1175,75 @@ class Project(dict):
         """
         # The channel, not the point (Brandon, 2026-09-06): the other
         # channel at that node is changed explicitly if it should be.
+        return self.rename_dofs(source, [(old, new, quantity)])
+
+    def rename_dofs(self, source: Any, changes: Any, *, check: bool = False) -> list[str]:
+        """Correct several channels' coordinates at once, on an object and
+        on every object derived from it. In the app, copy the DOF labels
+        of channels picked in the tree (Cmd-C) and paste them onto the
+        channels of another object (Cmd-V).
+
+        The changes are made together, as `DataArray.rename_dofs` makes
+        them: channels may swap coordinates or shift by one, and only the
+        result is checked. Each object derived from the source takes the
+        changes for the channels it carries.
+
+        Parameters
+        ----------
+        source : str or object
+            The object whose channels are corrected.
+        changes : sequence of (str, str, str or None)
+            For each channel, the coordinate it has, the coordinate to give
+            it, and its quantity (every quantity at the coordinate when
+            None).
+        check : bool
+            Check the changes on the source and what derives from it
+            without making them, so several sources can be checked before
+            any is changed.
+
+        Returns
+        -------
+        list of str
+            The names of the objects changed, the source first; with
+            `check`, the source alone.
+        """
+        from .core.validate import dofs as _dofs
+
         name = self.name_of(source)
         obj = self[name]
-        if not hasattr(obj, 'rename_dof'):
+        if not hasattr(obj, 'rename_dofs'):
             raise TypeError(f'{name} has no coordinates to rename')
-        obj.rename_dof(old, new, quantity)
-        changed = [name]
+        changes = [(str(old).strip(), str(new), quantity) for old, new, quantity in changes]
         descended = [other for other in self.provenance
-                     if other in self and self._descends_from(other, name)]
+                     if other in self and self._descends_from(other, name)
+                     and hasattr(self[other], 'rename_dofs')]
+        # every object is checked before any is changed, so a refusal leaves the source and
+        # what was derived from it agreeing; a derived object takes the changes for the
+        # channels it carries, and a modal transformation carries none of the source's
+        obj.rename_dofs(changes, check=True)
         for other in descended:
-            derived = self[other]
-            if not hasattr(derived, 'rename_dof'):
-                continue
             try:
-                if derived.rename_dof(old, new, quantity):
-                    changed.append(other)
-            except ValueError:
-                # the channel is not on this one — a modal
-                # transformation carries none of the source's
-                continue
+                self[other].rename_dofs(changes, partial=True, check=True)
+            except ValueError as error:
+                raise ValueError(f'{other}, derived from {name}: {error}') from None
+        if check:
+            return [name]
+        obj.rename_dofs(changes)
+        changed = [name]
+        for other in descended:
+            if self[other].rename_dofs(changes, partial=True):
+                changed.append(other)
         # a stated role in a fingerprint names the channel by its old
         # coordinate, and correcting a coordinate changes no number
+        normal = {(old, quantity): _dofs([new], 'DOF')[0] for old, new, quantity in changes}
+
+        def renamed(dof: str, kind: str) -> str:
+            return normal.get((dof, kind), normal.get((dof, None), dof))
         for other in descended:
             state = self.provenance[other].get('state')
             if state and state[0] == 'averaging+roles':
-                state[1]['roles'] = sorted(
-                    [new if dof == old and quantity in (None, kind) else dof, kind, role]
-                    for dof, kind, role in state[1]['roles'])
+                state[1]['roles'] = sorted([renamed(dof, kind), kind, role]
+                                           for dof, kind, role in state[1]['roles'])
         return changed
 
     def _descends_from(self, name: str, ancestor: str) -> bool:
@@ -2285,6 +2327,15 @@ class Project(dict):
         `known` or `span` gives the size; `known` gives the frame as well
         with three shared nodes not in a line, the image with four not in
         a plane, and a one-axis sensor's place when it holds its node.
+        With three not in a line, every sensor `known` holds is kept as it
+        has it: at its node, and measured in the coordinate system it
+        measures that node in where that is cartesian and turned from the
+        global axes, and the other sensors are placed against those
+        (`core.motion_geometry.hold`, `Recovered.held`). A node measured
+        along the global axes, as in a geometry that gives positions
+        alone, keeps the axes the data gives it. A channel that reads further than 15 degrees
+        from its direction in `known` is said, and does not move the
+        others.
 
         Where six motions do not stand clear the sensors are placed on
         the six strongest all the same, and the result says so
@@ -2295,12 +2346,16 @@ class Project(dict):
 
         With `known`, where three motions stand clear and six do not, as
         in tests on a table that only translates, the sensors are turned
-        and not placed (`Recovered.turned_only`): `known` gives the
-        positions of the nodes it holds and the frame, fitted to the
-        coordinate systems it measures those nodes in, and each channel
-        is given how far it reads from its direction there
+        by the three translations (`Recovered.turned_only`): `known`
+        gives the positions of the nodes it holds and the frame, fitted
+        to the coordinate systems it measures those nodes in, and each
+        channel is given how far it reads from its direction there
         (`Recovered.off`). `span` and `mirror` are then refused, since
-        `known` gives the layout.
+        `known` gives the layout. The sensors `known` does not hold are
+        placed on the six strongest motions with its nodes held
+        (`core.motion_geometry.place_others`), and `Recovered.relied`
+        says whether their positions rest on rotation in the data or are
+        a guess; that takes three of its nodes that are not in a line.
 
         Parameters
         ----------
@@ -2308,15 +2363,16 @@ class Project(dict):
             One or more time histories holding the same channels.
         band : tuple of (float, float), optional
             The band the rigid motion is read in, Hz. When omitted, the
-            lowest run of bands of four spectral lines in which six motions stand
-            clear of the seventh, or failing that three, or failing that
-            the lowest the data moves in.
+            lowest run of bands in which six motions stand clear of the
+            seventh, or failing that three, or failing that the lowest
+            the data moves in.
         records : mapping, optional
             The records to read of a history, {name: indices from zero};
             every record of a history it does not name.
         known : str or object, optional
             A geometry that already holds some of the sensors' nodes, by
-            number. Its length unit is the result's.
+            number, which keep its positions and coordinate systems. Its
+            length unit is the result's.
         span : float, optional
             The distance between the two sensors of two axes or more that
             are farthest apart, in meters, for when no node is known.
@@ -2346,6 +2402,8 @@ class Project(dict):
             `span` and `mirror` cannot be used as given; the message says
             which.
         """
+        import dataclasses
+
         from .core import motion_geometry
 
         _names, histories, picked, frames = self._motion_inputs(sources, records)
@@ -2363,6 +2421,23 @@ class Project(dict):
         def slid(found: Any) -> Any:
             return motion_geometry.slide(found, slides) if slides else found
 
+        if held is not None:
+            nodes = {one.node for one in recovered.sensors}
+            points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
+                      if int(node) in nodes}
+            # a node in a cylindrical or spherical system has no direction here: placed, its
+            # axes the data's, and not compared
+            directions = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
+                          for node in points}
+            axes = {node: np.array(rows) for node, rows in directions.items()
+                    if all(row is not None for row in rows)}
+            # a node measured along the global axes, as in a geometry that gives positions
+            # alone, says where it is and not how a sensor there is turned: it keeps the axes
+            # the data gives it, and only a node in a system turned from those keeps the
+            # geometry's
+            own = {node: rows for node, rows in axes.items()
+                   if not np.allclose(rows, np.eye(3), rtol=0.0, atol=1e-12)}
+
         if recovered.turned_only:
             if span is not None or mirror:
                 raise ValueError('the data holds three translations and no rotation, so the '
@@ -2371,22 +2446,32 @@ class Project(dict):
                                  + ('a span to size' if span is not None else 'Mirror to reflect'))
             if held is None:
                 return slid(recovered)
-            nodes = {one.node for one in recovered.sensors}
-            points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)
-                      if int(node) in nodes}
-            # a node in a cylindrical or spherical system has no direction here: placed, not compared
-            axes = {node: [held.dof_direction(f'{node}{axis}+') for axis in 'XYZ']
-                    for node in points}
-            return slid(motion_geometry.turn(
-                recovered, positions=points, length_unit=held.length_unit,
-                frames={node: np.array(rows) for node, rows in axes.items()
-                        if all(row is not None for row in rows)}))
+            set_there = motion_geometry.turn(recovered, positions=points, frames=axes,
+                                             length_unit=held.length_unit)
+            if all(one.placed for one in set_there.sensors):
+                return slid(motion_geometry.hold(set_there, own, points))
+            # the sensors the geometry does not hold: placed on what rotation the data has
+            # under its three translations, the geometry's nodes held
+            try:
+                six = motion_geometry.rigid_motion(histories, band, records=picked,
+                                                   averagings=frames, turned=False)
+            except ValueError as error:
+                why = ('the six strongest motions could not be read to place the sensors '
+                       f'{self.name_of(known)} does not hold: {error}')
+                set_there = dataclasses.replace(set_there, notes=(*set_there.notes, why))
+                return slid(motion_geometry.hold(set_there, own, points))
+            return slid(motion_geometry.hold(motion_geometry.place_others(set_there, six),
+                                             own, points))
         if held is None:
             return slid(motion_geometry.place(recovered, span=span, mirror=mirror,
                                               length_unit='m' if span is not None else None))
-        points = {int(node): xyz for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
-        return slid(motion_geometry.place(recovered, span=span, known=points, mirror=mirror,
-                                          length_unit=held.length_unit))
+        everywhere = {int(node): xyz
+                      for node, xyz in zip(held.node_id, held.node_xyz, strict=True)}
+        placed = motion_geometry.place(recovered, span=span, known=everywhere, mirror=mirror,
+                                       length_unit=held.length_unit)
+        # with three known nodes not in a line the sensors are in the geometry's frame, and
+        # the ones it holds are kept where it has them, turned as it measures them
+        return slid(motion_geometry.hold(placed, own, points) if placed.framed else placed)
 
     def geometry_from_motion(self, *sources: Any, band: tuple[float, float] | None = None,
                              records: Mapping[str, Sequence[int]] | None = None,
@@ -2407,9 +2492,15 @@ class Project(dict):
 
         Sensors that were turned and not placed (three translations in
         the data and no rotation) are made into a geometry only with
-        `known`, which gives the positions: it holds the sensors whose
-        nodes `known` holds, each with the coordinate system the data
-        gives it.
+        `known`, which gives the positions of the nodes it holds. A
+        sensor `known` holds is at its node there, in the coordinate
+        system it measures that node in where that is cartesian and
+        turned from the global axes, as with
+        sensors the data placed; every other sensor has the coordinate
+        system the data gives it. A sensor `known` does not hold is in the geometry where the data placed
+        it with those nodes held, which `motion_sensors` says is a guess
+        where the data hardly turns the structure; with fewer than three
+        known nodes that are not in a line it is left out.
 
         Parameters
         ----------

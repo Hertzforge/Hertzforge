@@ -102,6 +102,39 @@ def test_the_index_names_a_received_file_with_no_location(tmp_path):
     assert len(project.data_index.entries) == 1
 
 
+def test_a_project_holding_a_received_file_is_saved_and_opens_again(tmp_path):
+    """A file sent by its contents is indexed with no location, and the
+    project that holds it opens again from its own file with that entry
+    as it was."""
+    import json
+
+    import h5py
+
+    import hertzforge as hz
+
+    copy = tmp_path / 'random.nc4'
+    copy.write_bytes((PLATE / 'random.nc4').read_bytes())
+    project = hz.Project()
+    project.import_file(copy, received=True)
+    saved = tmp_path / 'sent.hforge'
+    project.save(saved)
+    back = hz.Project.open(saved)
+    (entry,) = back.data_index.entries
+    assert (entry.name, entry.path) == ('random.nc4', '')
+    assert (entry.size, entry.sha256) == digest(PLATE / 'random.nc4')
+    # a file written before the path was always kept, its entry with no "path", opens with
+    # the location not known
+    with h5py.File(saved, 'r+') as file:
+        records = json.loads(file['data_index'][()])
+        assert [record['path'] for record in records] == [''], 'written as it is held'
+        for record in records:
+            record.pop('path', None)
+        del file['data_index']
+        file['data_index'] = json.dumps(records)
+    (old,) = hz.Project.open(saved).data_index.entries
+    assert (old.name, old.path) == ('random.nc4', '')
+
+
 def test_nothing_is_held_by_reference_to_a_received_project(tmp_path, monkeypatch):
     import hertzforge as hz
     from hertzforge.io import native

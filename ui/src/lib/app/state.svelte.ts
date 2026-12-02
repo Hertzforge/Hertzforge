@@ -8,6 +8,7 @@ import { DisplayState } from '$lib/acquire/display/display.svelte';
 import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
 import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
@@ -40,7 +41,7 @@ import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
 import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
 import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
 import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
-import { draggedEdges } from '$lib/viz/keptSpan';
+import { draggedEdges, gridFigures } from '$lib/viz/keptSpan';
 import { liveTestOf, TestTypeView, type LiveTest, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createAnalysisServer } from '$lib/protocol/mock/analysis';
@@ -823,7 +824,7 @@ class AnalyzeState {
 	 * on the reading of an operation that waits to be told, which may be a preview: what a preview
 	 * shows is not stored, and a span run from it would be.
 	 */
-	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
+	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number, grid?: Region['grid']): Promise<void> {
 		const op = this.op;
 		if (!this.reading) return;
 		if (drag.op !== op?.id) {
@@ -833,8 +834,9 @@ class AnalyzeState {
 		// the span is let go: what was asked for while it moved is not drawn over the answer
 		this.liveSeq++;
 		this.liveNext = null;
-		// four figures: an edge let go on a plot is not known closer, and the field shows what was sent
-		const edge = (x: number) => Number(x.toPrecision(4));
+		// four figures: an edge let go on a plot is not known closer, and the field shows what was
+		// sent; an edge on a grid of lines keeps as many more as stay between the same two lines
+		const edge = (x: number) => (grid ? gridFigures(grid, x) : Number(x.toPrecision(4)));
 		const patch = { ...drag.params, ...draggedEdges(drag, edge(x0), edge(x1)) } as ParamValues;
 		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
 		await this.run(!!op.commits);
@@ -1864,6 +1866,12 @@ function readPrefs(): ShowPrefs {
 export type SubName = 'group' | 'solid' | 'mate' | 'mode' | 'channel';
 const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surfaces', mode: 'mode' } as const;
 
+/** This page's name to the analysis service, the same across its reconnects (`ProjectState.connected`). */
+export const PAGE_SESSION: string =
+	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
 	/** What is being done, in words ("Importing modal.nc4"), or null. */
@@ -1874,6 +1882,8 @@ export class ProjectState {
 	units = $state.raw<UnitsTables | null>(null);
 	/** What the tree has selected: objects, records within them, a part of a geometry. */
 	selection = $state.raw<Selection>(EMPTY);
+	/** The connection (`Client.opens`) the page last named itself on (`connected`). */
+	private claimedOn = -1;
 	/** The objects whose rows are open in the tree. */
 	expanded = $state.raw<Set<string>>(new Set());
 	/** What each open object holds, as the service last answered. */
@@ -2147,7 +2157,32 @@ export class ProjectState {
 	}
 
 	/** The service connected: every connection starts with an empty project, which the shell takes up. */
+	/**
+	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
+	 * project the service kept when the connection before broke off. A project the tree shows that
+	 * the service no longer holds (it was restarted, or the page was away too long) is said to be
+	 * gone, and the connection's empty project takes its place.
+	 */
 	async connected(): Promise<void> {
+		// once a connection: the effect that calls this runs again whenever the project changes
+		const opened = this.app.analysis.opens;
+		if (opened === this.claimedOn) return;
+		this.claimedOn = opened;
+		const had = this.summary;
+		try {
+			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
+			if (res.project && this.summary === had) {
+				this.apply(res.project);
+				return;
+			}
+		} catch {
+			// the first open or import says what is wrong
+		}
+		if (had && this.summary === had) {
+			this.selection = EMPTY;
+			this.summary = null;
+			this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
+		}
 		if (this.summary) return;
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.new', {});
@@ -2292,33 +2327,72 @@ export class ProjectState {
 
 	/** The objects copied from the tree (Cmd-C), pasted as copies (Cmd-V). */
 	copied = $state.raw<string[]>([]);
+	/** The DOF labels of the channels copied from the tree (Cmd-C), pasted onto other channels (Cmd-V). */
+	copiedDofs = $state.raw<string[] | null>(null);
 
+	/**
+	 * Cmd-C: with channels picked under an object, their DOF labels, top to bottom; otherwise the
+	 * objects picked. Either goes on the clipboard as text, a label or a name a line, so the labels
+	 * paste into a spreadsheet as a column.
+	 */
 	copySelection(): boolean {
+		const withPicks = Object.keys(this.pickedParts);
+		const dofs = withPicks.length === 1 ? pickedDofs(this.children[withPicks[0]], this.selection.records[withPicks[0]]) : null;
+		if (withPicks.length > 1 && withPicks.some((name) => pickedDofs(this.children[name], this.selection.records[name]))) {
+			this.error = 'Copy the DOF labels of the channels picked under one object';
+			return true;
+		}
 		const names = [...this.selection.objects];
-		if (!names.length) return false;
-		this.copied = names;
+		if (!dofs && !names.length) return false;
+		this.copied = dofs ? [] : names;
+		this.copiedDofs = dofs;
 		this.error = null;
 		try {
-			void navigator.clipboard?.writeText(names.join('\n')).catch(() => {});
+			void navigator.clipboard?.writeText((dofs ?? names).join('\n')).catch(() => {});
 		} catch {
 			// no clipboard here; the copy still lives in the shell
 		}
 		return true;
 	}
 
-	async paste(): Promise<boolean> {
+	/**
+	 * Cmd-V: files copied elsewhere are imported; DOF labels go onto the channels picked, or onto
+	 * every channel of the objects picked whole (`project.rename_dofs`); objects copied in the
+	 * tree are pasted as copies. `text` is what the clipboard held as text, when the paste brought
+	 * it: a column of DOFs copied from a spreadsheet is pasted as labels.
+	 */
+	async paste(text = ''): Promise<boolean> {
 		// files copied elsewhere since: a copy here puts text on it and no file
 		const paths = await pastedFiles();
 		if (paths.length) {
 			await this.dropPaths(paths);
 			return true;
 		}
-		const ours = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));
-		if (!ours.length) {
+		const labels = labelsToPaste(text, this.copiedDofs, this.copied);
+		const ours = this.copiedDofs?.join('\n') ?? null;
+		const channels = Object.keys(this.pickedParts).some((name) => pickedDofs(this.children[name], this.selection.records[name]));
+		if (labels && (channels || ours !== null || !this.copied.length)) {
+			if (!this.selection.objects.length) {
+				this.error = 'Pick the channels to paste the DOF labels onto';
+				return false;
+			}
+			return this.pasteDofs(labels);
+		}
+		const objects = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));
+		if (!objects.length) {
 			this.error = this.copied.length ? 'The copied objects are not in this project' : 'Nothing copied to paste';
 			return false;
 		}
-		return this.duplicate(ours);
+		return this.duplicate(objects);
+	}
+
+	/** DOF labels pasted onto the channels picked under each object picked, or all of an object picked whole. */
+	async pasteDofs(dofs: string): Promise<boolean> {
+		const names = [...this.selection.objects];
+		const count = dofs.split(/[,;\s]+/).filter(Boolean).length;
+		const ok = await this.act(`Pasting ${count} DOF label${count === 1 ? '' : 's'}`, 'project.rename_dofs', pasteParams(names, this.selection.records, dofs));
+		if (ok) for (const name of names) void this.loadChildren(name);
+		return ok;
 	}
 
 	/**

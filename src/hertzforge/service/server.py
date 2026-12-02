@@ -20,15 +20,19 @@ a browser from a pip install, or from a source checkout whose shell is built.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import importlib
 import itertools
 import json
 import logging
 import pkgutil
+import shutil
+import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -78,7 +82,8 @@ def _operations() -> tuple[Operation, ...]:
 OPERATIONS: tuple[Operation, ...] = _operations()
 
 #: the requests on a connection's own project
-PROJECT_METHODS = ('project.new', 'project.open', 'project.import', 'project.upload',
+PROJECT_METHODS = ('project.claim', 'project.new', 'project.open', 'project.import',
+                   'project.upload',
                    'project.save',
                    'project.drag_out',
                    'project.retitle',
@@ -248,6 +253,30 @@ def _said_as_preview(views: list[dict[str, Any]], units: Any) -> list[dict[str, 
     return views
 
 
+#: how long the project of a connection that broke off is kept for the browser that had it to
+#: take back (`project.claim`), as it does when it connects again a moment later. A project can
+#: hold gigabytes, so it is let go after this.
+KEPT_S = 600.0
+
+#: the keepalive: the service pings each browser this often and drops one that has not answered
+#: within the timeout (`websockets.asyncio.server.serve`'s own defaults, named here so the line
+#: that says why a connection closed can name them)
+PING_INTERVAL_S = 20.0
+PING_TIMEOUT_S = 20.0
+#: how long a closing handshake is waited for before the connection is dropped (the library's own
+#: default)
+CLOSE_TIMEOUT_S = 10.0
+
+
+@dataclass
+class Kept:
+    """A broken-off connection's project and what it reads from, until it is claimed."""
+    project: projects.OpenProject
+    fit: Any
+    uploads: uploads.Uploads
+    since: float
+
+
 class Service:
     """Everything but the transport: the operations and the worker
     threads. One per process."""
@@ -266,11 +295,33 @@ class Service:
         self.dialogs: bool = dialogs
         self.executor: ThreadPoolExecutor = ThreadPoolExecutor(
             workers, thread_name_prefix='hertzforge-service')
+        #: the projects of connections that broke off, by the session that claimed them
+        self.kept: dict[str, Kept] = {}
 
     def close(self) -> None:
         """Stop the worker threads without waiting; work not yet started is
         cancelled."""
         self.executor.shutdown(wait=False, cancel_futures=True)
+        for session in list(self.kept):
+            self.kept.pop(session).uploads.close()
+
+    def keep(self, session: str, kept: Kept) -> None:
+        """Hold a broken-off connection's project for `KEPT_S`, for its session to claim."""
+        self.let_go()
+        self.kept[session] = kept
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop().call_later(KEPT_S + 1.0, self.let_go)
+
+    def claim(self, session: str) -> Kept | None:
+        """The project held for `session`, now no longer held; None when there is none."""
+        self.let_go()
+        return self.kept.pop(session, None)
+
+    def let_go(self) -> None:
+        """Let go of every project held longer than `KEPT_S`."""
+        now = time.monotonic()
+        for session in [s for s, kept in self.kept.items() if now - kept.since > KEPT_S]:
+            self.kept.pop(session).uploads.close()
 
     async def in_worker(self, call: Callable[..., Any], *args: Any) -> Any:
         """`call(*args)` run on a worker thread, awaited without blocking the
@@ -344,6 +395,11 @@ class Connection:
         self._seq = itertools.count(1)
         #: the files a browser sent by their contents (`project.upload`), until it goes
         self.uploads: uploads.Uploads = uploads.Uploads()
+        #: the session the browser named (`project.claim`): the project is kept under it when
+        #: the connection breaks off, for the same page to take back
+        self.session: str | None = None
+        #: whether the project was kept when the connection ended (`serve`)
+        self.kept: bool = False
 
     async def send(self, frame: str | bytes) -> None:
         """Send one frame, under the lock, so concurrent responses never
@@ -444,6 +500,18 @@ class Connection:
     async def _project_request(self, method: str,
                                params: Any) -> dict[str, Any]:
         call = self.service.in_worker
+        if method == 'project.claim':
+            _only(params, ('session',), method)
+            session = params.get('session')
+            if not isinstance(session, str) or not session:
+                raise bad_request('project.claim "session" must be a string that names the page')
+            self.session = session
+            kept = self.service.claim(session)
+            if kept is None:
+                return {'project': None}
+            self.uploads.close()
+            self.project, self.fit, self.uploads = kept.project, kept.fit, kept.uploads
+            return {'project': projects.summary(self.project)}
         if method == 'project.new':
             _only(params, ('title',), method)
             self.project = await call(projects.new, params)
@@ -790,7 +858,13 @@ class Connection:
             # the log's lock is released with the connection, so another
             # writer can take it
             self.run_log.close()
-            self.uploads.close()
+            if self.session is not None and why_closed(self.socket) is not None:
+                # broken off, not closed by its page: the page reconnects and claims it
+                self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
+                                                     time.monotonic()))
+                self.kept = True
+            else:
+                self.uploads.close()
 
     async def choose_files(self, params: Any) -> dict[str, Any]:
         """`files.choose`: the system's open or save dialog on this machine, and the
@@ -1015,6 +1089,68 @@ def shell_stale(folder: Path) -> str | None:
             '`npm --prefix ui run build`, then start hertzforge again.')
 
 
+def shell_sources() -> Path | None:
+    """The shell's sources beside the package, `ui`, in a source checkout,
+    which holds `ui/src`; None in an installed package, which has none."""
+    ui = _PACKAGE.parents[1] / 'ui'
+    return ui if (ui / 'src').is_dir() else None
+
+
+def _packages_installed(ui: Path) -> bool:
+    """Whether the shell's packages in `ui/node_modules` are the ones its
+    lockfile names: every package the lockfile needs on any machine is
+    there, at its version. A package marked optional is one npm leaves out
+    on other platforms, so it is not asked for."""
+    try:
+        wanted = json.loads((ui / 'package-lock.json').read_text())['packages']
+        # npm keeps what it installed in this file of its own
+        have = json.loads((ui / 'node_modules' / '.package-lock.json').read_text())['packages']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    # Compared by content, not by the files' times: a pull rewrites the
+    # lockfile, and gives it a new time, whenever any line of it changes
+    return all(name in have and have[name].get('version') == entry.get('version')
+               for name, entry in wanted.items()
+               if name.startswith('node_modules/') and not entry.get('optional'))
+
+
+def shell_unbuildable() -> str | None:
+    """Why the shell of a source checkout cannot be built here without
+    downloading anything, with what to run, or None when it can: Node.js is
+    on the path and the shell's packages are installed as its lockfile
+    names them.
+
+    Installing the packages (`npm ci --prefix ui`) downloads them, which a
+    machine on a closed network cannot do and should not be made to try at
+    start, so that is named and not run."""
+    if shutil.which('npm') is None:
+        return ('Node.js is not on the PATH, so the interface is not built again here: build it '
+                'with `npm --prefix ui run build`, then start hertzforge again.')
+    if not _packages_installed(_PACKAGE.parents[1] / 'ui'):
+        return ("The interface's packages are not the ones ui/package-lock.json names, so it is "
+                'not built again here. Install them with `npm ci --prefix ui`, which downloads '
+                'them, then start hertzforge again.')
+    return None
+
+
+def build_shell() -> str | None:
+    """Build the shell of a source checkout from its sources, as
+    `npm --prefix ui run build` does, where `shell_unbuildable` finds
+    nothing in the way. None once it is built, or else one line saying why
+    it was not."""
+    why = shell_unbuildable()
+    if why is not None:
+        return why
+    # a failed build is said in words, with its last line, and the older build served
+    done = subprocess.run([shutil.which('npm'), 'run', 'build'], cwd=_PACKAGE.parents[1] / 'ui',
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout or '').strip().splitlines()
+        return ('Building the interface failed' + (f': {said[-1].strip()}' if said else '')
+                + '. `npm --prefix ui run build` shows the whole of it.')
+    return None
+
+
 def shell_response(folder: Path, request: Request) -> Response | None:
     """The file a plain GET asks for from the shell's `folder`, or None for
     a WebSocket upgrade, which the protocol handles. The shell is a
@@ -1060,13 +1196,20 @@ async def start(service: Service, host: str = '127.0.0.1',
     async def handler(socket: ServerConnection) -> None:
         log.info('connection from %s', socket.remote_address)
         service.connections += 1
+        connection = Connection(service, socket)
         try:
-            await Connection(service, socket).serve()
+            await connection.serve()
         finally:
             service.connections -= 1
             if not service.connections:
                 service.last_closed = asyncio.get_running_loop().time()
-        log.info('connection from %s closed', socket.remote_address)
+        why = why_closed(socket)
+        if why is None:
+            log.info('connection from %s closed', socket.remote_address)
+        else:
+            kept = (f' Its project is kept for {KEPT_S / 60:.0f} minutes for the page to take '
+                    'back when it connects again.' if connection.kept else '')
+            log.warning('The connection to the browser closed: %s.%s', why, kept)
 
     # no per-message compression: loopback, and deflating a dense model's
     # shapes would run on the event loop
@@ -1074,4 +1217,29 @@ async def start(service: Service, host: str = '127.0.0.1',
         return shell_response(shell, request) if shell is not None else None
 
     return await serve(handler, host, port, compression=None,
-                       max_size=MAX_INCOMING, process_request=pages)
+                       max_size=MAX_INCOMING, process_request=pages,
+                       ping_interval=PING_INTERVAL_S, ping_timeout=PING_TIMEOUT_S,
+                       close_timeout=CLOSE_TIMEOUT_S)
+
+
+def why_closed(socket: ServerConnection) -> str | None:
+    """Why a connection ended, for the line the service writes; None when either side closed it
+    as a page or a service going away does (a tab closed or reloaded, the service stopped)."""
+    received = socket.protocol.close_rcvd
+    sent = socket.protocol.close_sent
+    if received is not None and (sent is None or socket.protocol.close_rcvd_then_sent):
+        if received.code in (1000, 1001):
+            return None
+        said = f': {received.reason}' if received.reason else ''
+        return f'the browser closed it with code {received.code}{said}'
+    if sent is not None:
+        if sent.code == 1001:
+            return None
+        if sent.code == 1011 and 'keepalive' in sent.reason:
+            return (f'the browser did not answer the service\'s keepalive ping within '
+                    f'{PING_TIMEOUT_S:g} s, as a browser or computer that is paused, asleep '
+                    'or short of memory does')
+        said = f': {sent.reason}' if sent.reason else ''
+        return f'the service closed it with code {sent.code}{said}'
+    return ('it broke off with no closing handshake from either side, as when the browser\'s '
+            'page is ended or the network between them fails')

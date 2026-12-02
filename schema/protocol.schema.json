@@ -220,6 +220,10 @@
           "properties": {"low": {"type": "number"}, "high": {"type": "number"}}
         },
         "figures": {"type": "integer", "minimum": 1},
+        "grid": {
+          "type": "object", "required": ["origin", "step"], "additionalProperties": false,
+          "properties": {"origin": {"type": "number"}, "step": {"type": "number", "exclusiveMinimum": 0}}
+        },
         "drag": {
           "type": "object", "required": ["op", "params", "low"], "additionalProperties": false,
           "properties": {

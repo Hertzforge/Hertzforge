@@ -403,6 +403,35 @@ def test_a_long_record_is_filtered_a_channel_per_core(monkeypatch):
     assert calls == [2], 'a short record in one call'
 
 
+def test_a_long_record_is_filtered_into_the_array_given_with_little_beside_it():
+    """`out` takes the result, `rows` itself among them, to the same bits as one serial call,
+    and the rows go through the threads a few at a time: a record of 40 channels holds a few
+    filtered rows beside its input and output, not a second copy of every row."""
+    import tracemalloc
+
+    import scipy.signal
+
+    from hertzforge.core.filters import threaded_sosfiltfilt
+
+    sos = scipy.signal.butter(4, 0.1, output='sos')
+    rows = np.random.default_rng(7).standard_normal((40, 50_000))
+    truth = scipy.signal.sosfiltfilt(sos, rows, axis=-1)
+    given = np.empty_like(rows)
+    assert threaded_sosfiltfilt(sos, rows, out=given) is given
+    assert np.array_equal(given, truth)
+    threaded_sosfiltfilt(sos, rows[:3, :1000], out=given[:3, :1000])
+    assert np.array_equal(given[:3, :1000], scipy.signal.sosfiltfilt(sos, rows[:3, :1000]))
+    threaded_sosfiltfilt(sos, rows)                # every worker born before it is measured
+    tracemalloc.start()
+    try:
+        threaded_sosfiltfilt(sos, rows, out=rows)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert np.array_equal(rows, truth)
+    assert peak < rows.nbytes, f'{peak / rows.nbytes:.2f} x the record beside it'
+
+
 def test_a_redraw_of_the_filter_starts_no_threads(monkeypatch):
     """The threads are made once and kept. A pool per call started
     eight every time the filter preview redrew, and one run stalled an

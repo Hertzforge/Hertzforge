@@ -1144,30 +1144,101 @@ class ChannelTable:
         # The table's version of a data array's `rename_dof` (Brandon,
         # 2026-09-06), with the same rule: the channel moves, not every
         # channel at the point.
+        from .validate import dofs
+
+        (normal,) = dofs([str(new)], 'DOF')
+        if not self._matching(str(old).strip(), quantity):
+            raise ValueError(f'no {quantity + " " if quantity else ""}channel '
+                             f'at {str(old).strip()!r}')
+        if normal == str(old).strip():
+            return 0
+        return self.rename_dofs([(old, new, quantity)])
+
+    def row_quantities(self) -> list[str]:
+        """Each row's quantity: its type, or the quantity its unit names
+        when it has none, 'unknown' where neither says."""
         from ..units import dimension_of
+
+        units = [str(u).strip() for u in self.frame['unit']]
+        return [record_quantity(kind or (dimension_of(u) if u else None) or 'unknown')
+                for kind, u in zip(self.types(), units)]
+
+    def _matching(self, old: str, quantity: str | None) -> list[int]:
+        """The rows at coordinate `old` of `quantity`, or of any quantity."""
+        named = self.row_quantities()
+        wanted = None if quantity is None else record_quantity(quantity)
+        return [i for i, dof in enumerate(self.dof_strings())
+                if dof == old and wanted in (None, named[i])]
+
+    def rename_dofs(self, changes: Any, *, partial: bool = False,
+                    check: bool = False) -> int:
+        """Give several channels new coordinates at once, in place, as
+        `DataArray.rename_dofs` does: the rows are told apart by the
+        coordinates they had and only the result is checked, so two rows
+        can swap coordinates.
+
+        Parameters
+        ----------
+        changes : sequence of (str, str, str or None)
+            For each channel, the coordinate it has, the coordinate to give
+            it, and its quantity (every quantity at the coordinate when
+            None), as `rename_dof` takes them.
+        partial : bool
+            Leave out a change no row matches, instead of refusing it.
+        check : bool
+            Check the changes and count them without making them.
+
+        Returns
+        -------
+        int
+            How many rows changed.
+
+        Raises
+        ------
+        ValueError
+            If a new coordinate is not a whole DOF, a change matches no
+            row (unless `partial`), one row is given two coordinates, or
+            the result puts two rows of one quantity at one coordinate.
+        """
         from .data import parse_dof
         from .validate import dofs
 
-        old = str(old).strip()
-        (new,) = dofs([str(new)], 'DOF')
-        node, direction = parse_dof(new)
-        if node is None:
-            raise ValueError(f'{new!r} has no node number')
-        units = [str(u).strip() for u in self.frame['unit']]
-        named = [record_quantity(kind or (dimension_of(u) if u else None) or 'unknown')
-                 for kind, u in zip(self.types(), units)]
-        wanted = None if quantity is None else record_quantity(quantity)
-        rows = [i for i, dof in enumerate(self.dof_strings())
-                if dof == old and wanted in (None, named[i])]
-        if not rows:
-            raise ValueError(f'no {quantity + " " if quantity else ""}channel '
-                             f'at {old!r}')
-        if new == old:
+        named = self.row_quantities()
+        strings = self.dof_strings()
+        targets: dict[int, str] = {}
+        for old, new, quantity in changes:
+            old = str(old).strip()
+            (new,) = dofs([str(new)], 'DOF')
+            if parse_dof(new)[0] is None:
+                raise ValueError(f'{new!r} has no node number')
+            rows = self._matching(old, quantity)
+            if not rows:
+                if partial:
+                    continue
+                raise ValueError(f'no {quantity + " " if quantity else ""}channel '
+                                 f'at {old!r}')
+            for i in rows:
+                if targets.get(i, new) != new:
+                    raise ValueError(f'{old} ({named[i]}) is given two DOFs, '
+                                     f'{targets[i]} and {new}')
+                targets[i] = new
+        targets = {i: new for i, new in targets.items() if new != strings[i]}
+        if not targets:
             return 0
-        for i in rows:
+        held: dict[tuple[str, str], int] = {}
+        for i in sorted(range(len(strings)), key=lambda k: k not in targets):
+            to = (targets.get(i, strings[i]), named[i])
+            if to in held and (i in targets or held[to] in targets):
+                raise ValueError(f'{to[0]} already has a {to[1]} channel — two channels '
+                                 'cannot share a coordinate and a quantity')
+            held.setdefault(to, i)
+        if check:
+            return len(targets)
+        for i, new in targets.items():
+            node, direction = parse_dof(new)
             self.set_cell('node', i, node)
             self.set_cell('direction', i, direction)
-        return len(rows)
+        return len(targets)
 
     def identities(self, history: Any = None) -> list[Any]:
         """Each row as the (DOF, quantity) channel of `history` it names.

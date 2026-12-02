@@ -56,6 +56,8 @@
 		folderText = f.name;
 	}
 	async function commitFolderName(f: Folder) {
+		// Enter, then the blur as the field goes, or Escape and then the blur: named once, or not at all
+		if (namingFolder !== f.key) return;
 		const text = folderText.trim();
 		namingFolder = null;
 		if (text !== f.name) await p.nameGroup(f.members[0], text);
@@ -165,9 +167,25 @@
 		if (e.key === 'c' || e.key === 'C') {
 			if (p.copySelection()) e.preventDefault();
 		} else if (e.key === 'v' || e.key === 'V') {
-			e.preventDefault();
-			void p.paste();
+			// the paste lands in a hidden field, which gets the clipboard's text with it (a column of
+			// DOFs from a spreadsheet); reading the clipboard from a key press is refused, or asked
+			// about, by the webview. Without a paste to it soon, the paste goes ahead without text
+			pasteDone = false;
+			pasteCatch?.focus();
+			setTimeout(() => {
+				if (!pasteDone) catchPaste('');
+			}, 250);
 		}
+	}
+
+	let pasteCatch = $state<HTMLTextAreaElement | null>(null);
+	let pasteDone = false;
+	function catchPaste(text: string) {
+		if (pasteDone) return;
+		pasteDone = true;
+		if (pasteCatch) pasteCatch.value = '';
+		treeBox?.focus();
+		void p.paste(text);
 	}
 
 	/**
@@ -349,6 +367,9 @@
 		p.renaming = name;
 		newName = name;
 	}
+	// a name typed over is applied when its field is left, by Enter or by a click elsewhere, as the
+	// project's name and a DOF label are; Escape alone leaves it as it was. Each commit clears its
+	// field's state first, so the blur that follows Enter or Escape finds nothing to apply
 	async function commitRename() {
 		const name = p.renaming;
 		const to = newName.trim();
@@ -478,7 +499,7 @@
 			if (e.key === 'Enter') void commitSub(current);
 			if (e.key === 'Escape') p.renamingSub = null;
 		}}
-		onblur={() => (p.renamingSub = null)}
+		onblur={() => void commitSub(current)}
 	/>
 {/snippet}
 
@@ -514,6 +535,9 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions (the keys and the pointer act on the rows inside) -->
 <div class="tree" class:bracketed={painted.length > 0 || striped.length > 0} class:dragging={!!dragging} class:place-end={place === null} class:picking={!!picking} role="tree" tabindex="-1" aria-label="Project objects" data-testid="project-tree" bind:this={treeBox} onkeydown={treeKey} onpointermove={dragMove} onpointerup={dragUp} onpointercancel={() => { dragging = null; dropOn = null; dragFrom = null; }}>
+	<textarea class="paste-catch" tabindex="-1" aria-hidden="true" data-testid="paste-catch" bind:this={pasteCatch}
+		onpaste={(e) => { e.preventDefault(); catchPaste(e.clipboardData?.getData('text/plain') ?? ''); }}
+		onblur={() => { if (pasteCatch) pasteCatch.value = ''; }}></textarea>
 	{#if painted.length || striped.length}
 		<svg class="gutter" width="14" height={treeHeight} aria-hidden="true" data-testid="link-brackets">
 			{#each painted as span (span.rows.join('\u0000'))}
@@ -575,7 +599,7 @@
 							if (e.key === 'Enter') void commitFolderName(folder);
 							if (e.key === 'Escape') namingFolder = null;
 						}}
-						onblur={() => (namingFolder = null)}
+						onblur={() => void commitFolderName(folder)}
 					/>
 				{:else}
 					<span class="name" class:unnamed={!folder.name}>{folderLabel(folder)}</span>
@@ -606,7 +630,7 @@
 						if (e.key === 'Enter') void commitRename();
 						if (e.key === 'Escape') p.renaming = null;
 					}}
-					onblur={() => (p.renaming = null)}
+					onblur={() => void commitRename()}
 				/>
 			{:else}
 				<span class="name">{o.name}</span>
@@ -768,7 +792,7 @@
 										if (e.key === 'Enter') void commitPartRename(photo);
 										if (e.key === 'Escape') p.renamingPart = null;
 									}}
-									onblur={() => (p.renamingPart = null)}
+									onblur={() => void commitPartRename(photo)}
 								/>
 							{:else}
 								<span class="label">{photo}</span>
@@ -972,6 +996,17 @@
 
 	.mark.stale {
 		color: var(--status-warn);
+	}
+
+	/* where Cmd-V lands, so the paste brings the clipboard's text; off screen and never in the way */
+	.paste-catch {
+		position: fixed;
+		left: -10000px;
+		top: 0;
+		width: 1px;
+		height: 1px;
+		opacity: 0;
+		pointer-events: none;
 	}
 
 	.rename {

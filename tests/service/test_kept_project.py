@@ -1,0 +1,162 @@
+"""A connection that breaks off: the line the service writes says why, and its project is
+kept for the page to claim when it connects again (`project.claim`)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+
+import pytest
+from websockets.asyncio.client import connect
+
+from hertzforge.service import frames, server
+from hertzforge.service.server import Service, start
+
+PLATE = Path(__file__).resolve().parents[2] / 'testdata' / 'plate'
+
+
+async def call(socket, method, params, ident=1):
+    await socket.send(frames.encode_text(
+        {'type': 'request', 'id': ident, 'method': method, 'params': params}))
+    while True:
+        message = frames.decode(await socket.recv())
+        if message['type'] != 'event':
+            return message
+
+
+def names(message):
+    return [o['name'] for o in message['result']['project']['objects']]
+
+
+def served(body):
+    """Run `body(url)` against a service listening on a free port."""
+    service = Service()
+
+    async def run():
+        listening = await start(service, '127.0.0.1', 0)
+        url = f'ws://127.0.0.1:{listening.sockets[0].getsockname()[1]}/'
+        try:
+            await body(url, service)
+        finally:
+            listening.close()
+            await listening.wait_closed()
+            service.close()
+
+    asyncio.run(run())
+
+
+async def opened(url, session):
+    """A connection that claimed `session` and imported the plate's random run."""
+    socket = await connect(url, max_size=None)
+    await socket.recv()
+    claimed = await call(socket, 'project.claim', {'session': session})
+    assert claimed['result'] == {'project': None}
+    imported = await call(socket, 'project.import', {'path': str(PLATE / 'random.nc4')}, 2)
+    assert 'Time History' in names(imported)
+    return socket
+
+
+async def ended(service, count=0):
+    """Wait for the service to finish with the connections that went."""
+    for _ in range(200):
+        if service.connections == count:
+            return
+        await asyncio.sleep(0.01)
+
+
+def test_a_project_of_a_connection_that_broke_off_is_claimed_by_its_page(caplog):
+    caplog.set_level(logging.WARNING, logger='hertzforge.service')
+
+    async def body(url, service):
+        socket = await opened(url, 'page-1')
+        socket.transport.abort()
+        await ended(service)
+        assert list(service.kept) == ['page-1']
+        async with connect(url, max_size=None) as other:
+            await other.recv()
+            # another page has nothing kept for it
+            assert (await call(other, 'project.claim', {'session': 'page-2'}))['result'] == {
+                'project': None}
+        async with connect(url, max_size=None) as again:
+            await again.recv()
+            claimed = await call(again, 'project.claim', {'session': 'page-1'})
+            assert 'Time History' in names(claimed)
+            assert not service.kept, 'claimed once, and held no longer'
+            plot = await call(again, 'op.run', {'op': 'project.plot',
+                                                'params': {'data': 'Time History'}}, 2)
+            assert 'error' not in plot
+
+    served(body)
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert said[0] == ('The connection to the browser closed: it broke off with no closing '
+                       "handshake from either side, as when the browser's page is ended or the "
+                       'network between them fails. Its project is kept for 10 minutes for the '
+                       'page to take back when it connects again.')
+
+
+def test_a_browser_that_does_not_answer_the_keepalive_is_named(caplog, monkeypatch):
+    caplog.set_level(logging.WARNING, logger='hertzforge.service')
+    monkeypatch.setattr(server, 'PING_INTERVAL_S', 0.05)
+    monkeypatch.setattr(server, 'PING_TIMEOUT_S', 0.1)
+    monkeypatch.setattr(server, 'CLOSE_TIMEOUT_S', 0.1)
+
+    async def body(url, service):
+        socket = await opened(url, 'page-1')
+        # a browser too busy to read answers no ping
+        socket.transport.pause_reading()
+        await ended(service)
+        assert list(service.kept) == ['page-1']
+        socket.transport.abort()
+
+    served(body)
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(said) == 1
+    assert said[0].startswith("The connection to the browser closed: the browser did not answer "
+                              "the service's keepalive ping within 0.1 s, as a browser or computer that is paused, "
+                              "asleep or short of memory does.")
+    assert said[0].endswith('Its project is kept for 10 minutes for the page to take back when '
+                            'it connects again.')
+
+
+def test_a_page_that_closes_its_connection_leaves_nothing_kept_and_no_line(caplog):
+    caplog.set_level(logging.WARNING, logger='hertzforge.service')
+
+    async def body(url, service):
+        socket = await opened(url, 'page-1')
+        await socket.close()
+        await ended(service)
+        assert not service.kept
+
+    served(body)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def test_a_kept_project_is_let_go_after_its_time(monkeypatch):
+    monkeypatch.setattr(server, 'KEPT_S', 0.0)
+
+    async def body(url, service):
+        socket = await opened(url, 'page-1')
+        socket.transport.abort()
+        await ended(service)
+        await asyncio.sleep(0.01)
+        async with connect(url, max_size=None) as again:
+            await again.recv()
+            claimed = await call(again, 'project.claim', {'session': 'page-1'})
+            assert claimed['result'] == {'project': None}
+            assert not service.kept
+
+    served(body)
+
+
+@pytest.mark.parametrize('session', ['', 7, None])
+def test_a_claim_names_its_page(session):
+    async def body(url, service):
+        async with connect(url, max_size=None) as socket:
+            await socket.recv()
+            message = await call(socket, 'project.claim', {'session': session})
+            assert message['error']['code'] == 'bad_request'
+            assert message['error']['message'] == (
+                'project.claim "session" must be a string that names the page')
+
+    served(body)

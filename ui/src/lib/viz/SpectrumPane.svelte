@@ -24,7 +24,7 @@
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
-	import { heldIn, heldWithin, letGo, previewCuts, settled, spanText } from './keptSpan';
+	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
 	import { MARKER_WORDS, seriesLooks, type MarkerShape } from './roles';
@@ -1102,16 +1102,20 @@
 	 * edge. It follows the pointer and, on release, its new edges in x go to `onspan`.
 	 */
 	function startSpan(e: PointerEvent, k: number, el: HTMLDivElement, edge?: 'low' | 'high') {
-		const region = shownRegions[k];
+		// as it is drawn: let go a moment ago, it stands at its new edges until the answer comes back
+		const region = pressed(drawnRegions, regionEls.indexOf(el), shownRegions, k);
 		if (!plot || !region?.drag || e.button !== 0) return;
 		e.preventDefault();
 		e.stopPropagation();
 		const a = plot.valToPos(region.x0, 'x');
 		const b = plot.valToPos(region.x1, 'x');
+		// where each edge is drawn: one beyond the plot is drawn at its side, as `placeRegions` puts
+		// it, and is pressed and dragged from there
+		const [drawnA, drawnB] = drawnEdges(a, b, plot.under.clientWidth);
 		const at = e.clientX - plot.over.getBoundingClientRect().left;
 		const two = !!region.drag.high;
-		// a span with one edge to drag is pressed on that edge's grip; any other by where it is pressed
-		const part: DragPart = edge ?? (two && Math.abs(at - a) <= EDGE_PX ? 'low' : two && Math.abs(at - b) <= EDGE_PX ? 'high' : 'move');
+		// an edge is pressed on its grip; a press elsewhere on the span takes an edge it is near
+		const part: DragPart = edge ?? pressedPart(at, drawnA, drawnB, two, EDGE_PX);
 		const x = e.clientX;
 		spanInHand = el;
 		/** The span as it would be sent, let go where it stands. */
@@ -1122,8 +1126,8 @@
 			if (!plot) return;
 			const d = m.clientX - x;
 			if (part === 'move') [left, right] = [a + d, b + d];
-			else if (part === 'low') left = Math.min(a + d, right - 2);
-			else right = Math.max(b + d, left + 2);
+			else if (part === 'low') left = Math.min(drawnA + d, right - 2);
+			else right = Math.max(drawnB + d, left + 2);
 			const ends = heldIn(region);
 			if (ends) {
 				// held between its ends, and saying where it stands; a span that is what is kept of a
@@ -1132,6 +1136,11 @@
 				[left, right] = [plot.valToPos(kept.x0, 'x'), plot.valToPos(kept.x1, 'x')];
 				el.dataset.count = spanText(now(), view.x.unit, region.drag?.only);
 				if (region.within) drawRegions(previewCuts(shownRegions, region.within, kept), el);
+			}
+			if (region.grid) {
+				// the edges stop midway between lines, where the band will be read
+				const on = settled(region, part, plot.posToVal(left, 'x'), plot.posToVal(right, 'x'));
+				[left, right] = [plot.valToPos(on.x0, 'x'), plot.valToPos(on.x1, 'x')];
 			}
 			el.style.left = `${left}px`;
 			el.style.width = `${right - left}px`;
@@ -1220,8 +1229,19 @@
 				el.classList.add('drag');
 				el.addEventListener('mousedown', (e) => e.stopPropagation());
 				el.addEventListener('pointerdown', (e) => startSpan(e, k, el));
-				// an edge that moves alone says so under the pointer
-				if (r.drag.high) el.addEventListener('pointermove', (e) => el.classList.toggle('edge', e.buttons === 0 && nearEdge(e, el)));
+				if (r.drag.high) {
+					// each edge has a grip over it, reaching past the edge as well, so a press just
+					// outside an edge takes it instead of starting a zoom
+					for (const side of ['low', 'high'] as const) {
+						const grip = document.createElement('div');
+						grip.className = `grip ${side}`;
+						grip.addEventListener('mousedown', (e) => e.stopPropagation());
+						grip.addEventListener('pointerdown', (e) => startSpan(e, k, el, side));
+						el.appendChild(grip);
+					}
+					// an edge that moves alone says so under the pointer
+					el.addEventListener('pointermove', (e) => el.classList.toggle('edge', e.buttons === 0 && nearEdge(e, el)));
+				}
 				plot!.over.appendChild(el);
 			} else if (veiled && r.kind === 'cut') {
 				el.classList.add('veil');
@@ -1240,8 +1260,7 @@
 		drawnRegions.forEach((r, i) => {
 			const el = regionEls[i];
 			if (!el) return;
-			const a = Math.max(0, Math.min(width, plot!.valToPos(r.x0, 'x')));
-			const b = Math.max(0, Math.min(width, plot!.valToPos(r.x1, 'x')));
+			const [a, b] = drawnEdges(plot!.valToPos(r.x0, 'x'), plot!.valToPos(r.x1, 'x'), width);
 			el.style.display = b > a ? '' : 'none';
 			el.style.left = `${a}px`;
 			el.style.width = `${b - a}px`;

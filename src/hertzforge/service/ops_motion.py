@@ -1,6 +1,9 @@
 """Infer Geometry: the sensors of time histories placed and turned
 by the rigid motion they measured, or turned alone where the data holds
-only the three translations, shown before the geometry is made."""
+only the three translations, shown before the geometry is made. A
+geometry that holds some of the nodes gives those their places and the
+coordinate systems it measures them in, and the others are placed with
+them held."""
 
 from __future__ import annotations
 
@@ -115,12 +118,16 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
     """The sensors where they were placed: a point each, colored by how
     much of its motion the fit leaves unexplained, an arrow along each
     channel the way the data has it reading, and through a one-axis
-    sensor the line it may sit anywhere along.
+    sensor the line it may sit anywhere along. A sensor a known geometry
+    holds is drawn on the axes the geometry measures its node in, an
+    arrow reversed where its channel reads against its axis there.
 
     Sensors that were turned and not placed are drawn at the positions a
     known geometry gave them, those it does not hold left out. With no
     such geometry they are set out on a grid, one apart, in the order of
-    their channels, so each one's arrows can be read.
+    their channels, so each one's arrows can be read. A one-axis sensor
+    kept at its node while the others were placed has no line through
+    it: it is at the node.
 
     `model` is a geometry in the sensors' frame, drawn behind them: its
     nodes follow the sensors' in the scene, with its faces and lines, and
@@ -157,7 +164,10 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
             drawn.append((False, (rows[channel.node], along, channel.axis)))
             labels.append(channel.dof)
     view['arrows'] = dof_arrow_solids(centers, drawn, length or 0.08 * reach, labels)
-    ends = [end for one in sensors if one.slides and not recovered.turned_only
+    at_nodes = _at_nodes(recovered)
+    # a one-axis sensor at its node in a known geometry is there, not anywhere on its line
+    ends = [end for one in sensors
+            if one.slides and not recovered.turned_only and one.node not in at_nodes
             for end in (one.position - 0.25 * reach * one.frame[one.axes[0]],
                         one.position + 0.25 * reach * one.frame[one.axes[0]])]
     if ends:
@@ -166,7 +176,7 @@ def _scene(title: str, recovered: Any, model: Any = None) -> dict:
 
 
 def _motions(title: str, bands: Any, values: Any, count: int,
-             band: tuple[float, float] | None, label: str) -> dict:
+             band: tuple[float, float] | None, label: str, spacing: float) -> dict:
     """The evidence the band rests on: the eight largest singular values
     of the channels' spectra in each narrow band, as the response
     data's own mode indicator function, relative to the largest, each
@@ -177,7 +187,9 @@ def _motions(title: str, bands: Any, values: Any, count: int,
 
     The band is dragged on the plot, an edge or the whole of it: the
     form's Band from and Band to take the new edges and the preview is
-    drawn again from them."""
+    drawn again from them. An edge stops only midway between two lines
+    `spacing` apart, where the band's edges are taken
+    (`motion_geometry.line_edges`), so the band drawn is the lines read."""
     edges = np.asarray(bands, dtype=float)
     density = np.asarray(values) / np.sqrt(np.diff(edges))[:, None]
     top = float(density.max()) or 1.0
@@ -186,7 +198,8 @@ def _motions(title: str, bands: Any, values: Any, count: int,
                       np.maximum(density[:, k] / top, FLOOR), 'steps', edges)
              for k in range(density.shape[1])]
     drag = v.dragging('project.geometry_from_motion', {}, 'low', 'high')
-    regions = [] if band is None else [v.region(band[0], band[1], 'span', label, drag)]
+    grid = (spacing / 2, spacing) if spacing > 0 else None
+    regions = [] if band is None else [v.region(band[0], band[1], 'span', label, drag, grid=grid)]
     return v.spectrum(title, v.axis('Frequency', 'Hz', 'log'),
                       v.axis('Singular value, of the largest', None, 'log'), lines,
                       regions=regions)
@@ -198,7 +211,7 @@ def _not_clear(title: str, error: NotClear) -> list[dict]:
     label = 'Band, three stood clear' if error.count else 'Band judged'
     said = str(error)
     return [_motions(f'Singular values of {title}', error.bands, error.values, error.count, error.band,
-                     label),
+                     label, error.spacing),
             v.reading(f'Geometry from the motion of {title}', [
                 v.row('Sensors', said[0].upper() + said[1:], None, 'fail'),
                 v.row('Bands', 'the singular values of the channels\' spectra are drawn: six '
@@ -245,7 +258,8 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
             v.row('Band', f'{low:.4g} to {high:.4g} Hz'
-                  + ('' if settings['band'] else ', the lowest in which three motions stand '
+                  + (_between_lines(motion.spacing) if settings['band'] else
+                     ', the lowest in which three motions stand '
                      f'{CLEAR:g} times above the fourth and stay the same three'), None, 'info'),
             v.row('Lines in the band', str(motion.lines), None, 'info'),
             # what is left is the shear a rotation in step with the table gives a sensor's
@@ -274,18 +288,43 @@ def _turned_readings(recovered: Any, names: list[str], settings: dict[str, Any])
     return rows + v.notes(recovered.notes, 'warn')
 
 
-def _table(title: str, recovered: Any) -> dict:
+def _at_nodes(recovered: Any) -> set[int]:
+    """The sensors a known geometry holds, kept at their nodes while the
+    others were placed (`hold`); none where no geometry held any."""
+    return set(recovered.held)
+
+
+def _table(title: str, recovered: Any, known: str | None = None) -> dict:
+    """The sensors as placed. Where some were kept at their nodes in
+    `known` and the others placed, each says which it is, and a sensor
+    whose channels were compared with `known` has the most any of them
+    is off its direction there."""
     unit = ' [m]' if recovered.length_unit else ''
+    at_nodes = _at_nodes(recovered)
+    compared = bool(at_nodes) and recovered.agree is not None
+    guess = 'a guess' if not recovered.relied else 'placed from the data'
     rows = []
     for one in recovered.sensors:
         axes = ' '.join('XYZ'[axis] for axis in one.axes)
-        note = '; '.join(filter(None, [
-            '' if not one.slides else f'slid along its {axes} to where it was put'
-            if one.node in recovered.slid else f'anywhere along its {axes}', one.note]))
+        # a one-axis sensor at its node is where the geometry has it, not anywhere on its line
+        where = (f'at its node in {known}' if one.node in at_nodes
+                 else guess if at_nodes else '')
+        note = '; '.join(filter(None, [where, '' if not one.slides or one.node in at_nodes
+                                       else f'slid along its {axes} to where it was put'
+                                       if one.node in recovered.slid
+                                       else f'anywhere along its {axes}', one.note]))
+        off = [recovered.off[channel.dof] for channel in recovered.motion.channels
+               if channel.node == one.node and channel.dof in recovered.off]
         rows.append([str(one.node), axes, *(f'{value:.6g}' for value in one.position),
-                     f'{100 * one.misfit:.2f}', note])
+                     f'{100 * one.misfit:.2f}',
+                     *([f'{max(off):.1f}' if off else ''] if compared else []), note])
     return v.table(title, ['Node', 'Axes', f'X{unit}', f'Y{unit}', f'Z{unit}', 'Misfit [%]',
-                           'Note'], rows)
+                           *(['Off [deg]'] if compared else []), 'Note'], rows)
+
+
+def _between_lines(spacing: float) -> str:
+    """Where a band given is read: its edges are taken midway between lines."""
+    return f', each edge midway between two lines {spacing:.4g} Hz apart'
 
 
 def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> list[dict]:
@@ -296,30 +335,61 @@ def _readings(recovered: Any, names: list[str], settings: dict[str, Any]) -> lis
     low, high = motion.band
     # placed, but not as labeled: the notes below say which DOFs
     labeled = not recovered.left_out and not any(one.note for one in recovered.sensors)
-    rows = [v.row('Sensors', f'{len(recovered.sensors)} placed: {kinds}', None,
+    at_nodes = _at_nodes(recovered)
+    known = settings['known']
+    others = len(recovered.sensors) - len(at_nodes)
+    how = 'from the data' if recovered.relied else 'at a guess'
+    rows = [v.row('Sensors', (f'{len(at_nodes)} at their nodes in {known} and {others} placed '
+                              f'{how}: {kinds}' if at_nodes
+                              else f'{len(recovered.sensors)} placed: {kinds}'), None,
                   'pass' if labeled else 'warn'),
             v.row('Histories', ', '.join(names), None, 'info'),
             v.row('Band', f'{low:.4g} to {high:.4g} Hz'
-                  + ('' if settings['band'] else ', the lowest the data moves in'
+                  + (_between_lines(motion.spacing) if settings['band'] else
+                     ', the lowest the data moves in'
                      if recovered.unclear else ', the lowest in which six motions stand '
                      f'{CLEAR:g} times above the seventh'), None, 'info'),
             v.row('Lines in the band', str(motion.lines), None, 'info'),
             v.row('Motion not explained', f'{100 * recovered.misfit:.2f} %', None,
                   'pass' if recovered.misfit <= POOR_MISFIT else 'warn')]
+    turned = recovered.as_turned
+    if turned is not None:
+        # the directions were read as three translations, in a band of their own
+        was_low, was_high = turned.motion.band
+        rows.append(v.row('Directions', f'read as three translations in {was_low:.4g} to '
+                          f'{was_high:.4g} Hz, which leave {100 * turned.misfit:.2f} % of that '
+                          f'motion unexplained: most are within about '
+                          f'{np.degrees(turned.misfit):.1f} degrees', None,
+                          'pass' if turned.misfit <= POOR_MISFIT else 'warn'))
+        if recovered.agree is not None:
+            agreeing, compared = recovered.agree
+            rows.append(v.row('Frame', f'fitted to {known}: {agreeing} of {compared} channels '
+                              f'read within {AGREES:g} degrees of their directions there', None,
+                              'pass' if agreeing == compared else 'warn'))
+    elif at_nodes and recovered.agree is not None:
+        agreeing, compared = recovered.agree
+        rows.append(v.row('Frame', f'from {known}: the sensors at its nodes in coordinate systems of '
+                          f'their own are given those systems, and {agreeing} of {compared} of '
+                          f'their channels read within {AGREES:g} degrees of their directions '
+                          'there', None,
+                          'pass' if agreeing == compared else 'warn'))
+    whose = f'The sensors {known} does not hold' if at_nodes else 'The sensors'
     if recovered.unclear:
         # placed all the same: what the placing rests on is said where it is read
         rows += [v.row('Six motions', recovered.unclear[0].upper() + recovered.unclear[1:]
-                       + ' The sensors are placed on the six strongest all the same', None,
+                       + f' {whose} are placed on the six strongest all the same', None,
                        'warn'),
-                 v.row('Positions', f'rest on the three weaker motions, '
-                       f'{100 * recovered.weak_rigid:.1f} % of which is rigid motion of this '
-                       'layout' if recovered.relied else 'a guess, not to be relied on: the '
-                       'notes say why. Rigid Check scores the geometry against the data',
+                 v.row('Positions', (f'of the sensors {known} does not hold: ' if at_nodes
+                                     else '')
+                       + (f'rest on the three weaker motions, '
+                          f'{100 * recovered.weak_rigid:.1f} % of which is rigid motion of this '
+                          'layout' if recovered.relied else 'a guess, not to be relied on: the '
+                          'notes say why. Rigid Check scores the geometry against the data'),
                        None, 'info' if recovered.relied else 'warn')]
     pair = recovered.span_nodes
     between = f'nodes {pair[0]} and {pair[1]}' if pair else 'the farthest two'
-    if settings['known']:
-        rows.append(v.row('Size', f'from {settings["known"]}', None, 'pass'))
+    if known:
+        rows.append(v.row('Size', f'from {known}', None, 'pass'))
     elif settings['span']:
         rows.append(v.row('Size', f'the span typed, between {between}', None, 'pass'))
     else:
@@ -351,7 +421,15 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     Where the data holds three translations and no rotation the sensors
     are turned and not placed, and the views say so: the table gives the
     direction each channel reads along, and against a known geometry how
-    far that is from its direction there.
+    far that is from its direction there. Where that geometry holds only
+    some of the sensors the others are placed with its nodes held, and
+    the views are those of sensors that were placed: each row of the
+    table says whether the sensor is at its node, placed from the data
+    or a guess, and the reading says which band the directions were read
+    in and what the positions rest on. Where the data turns the structure
+    enough to place every sensor, a known geometry's nodes are held the
+    same way: the sensors it holds are at its nodes, measured in its
+    coordinate systems, and the others are placed against them.
     Apply adds the geometry (`Project.geometry_from_motion`); without it
     nothing changes."""
     name = params['source']
@@ -406,7 +484,10 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
                               else 'Apply adds the geometry, of the sensors the known geometry '
                               'holds' if settings['known'] else 'Apply needs a geometry that '
                               'holds the nodes: the data does not place the sensors', None, 'info'))
-    if not turned:
+    if recovered.held and not recovered.turned_only:
+        scene = (f'Sensors of {title}: at their nodes in {settings["known"]}, and the others '
+                 + ('from their motion' if recovered.relied else 'at a guess'))
+    elif not turned:
         scene = f'Sensors of {title} from their motion'
     elif any(one.placed for one in recovered.sensors):
         scene = f'Sensors of {title} as they are turned, at their nodes in {settings["known"]}'
@@ -439,8 +520,10 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
             _motions(f'Singular values of {title}', recovered.motion.bands, recovered.motion.values,
                      # placed on six all the same, whichever way the band was read
                      6 if recovered.unclear else recovered.motion.count, recovered.motion.band,
-                     'Band, chosen' if settings['band'] is None else 'Band'),
-            (_turned_table if turned else _table)(f'Sensors of {title}', recovered),
+                     'Band, chosen' if settings['band'] is None else 'Band',
+                     recovered.motion.spacing),
+            (_turned_table(f'Sensors of {title}', recovered) if turned
+             else _table(f'Sensors of {title}', recovered, settings['known'])),
             v.reading(f'Geometry from the motion of {title}', readings)]
 
 

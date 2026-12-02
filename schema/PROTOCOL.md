@@ -101,7 +101,11 @@ plot moves with it (a shock window, held in the gap from where the window before
 where the next one opens). A drag with `"only":"low"` or `"only":"high"` moves that edge alone: the
 other edge stays, the span does not slide, and only that edge's param is sent (a low-pass filter's
 pass band has a high edge to drag and no low one). A region with `figures` has a dragged edge
-sent rounded to that many significant figures, then held inside `within`. A span of another
+sent rounded to that many significant figures, then held inside `within`. A region with
+`"grid":{"origin","step"}` has a dragged edge stop only at `origin + k*step`, k = 0, 1, ..., as it
+is dragged and as it is sent: the points midway between spectral lines, for a band read on whole
+lines (Infer Geometry's band). An edge goes to the grid point just below the first line at or above
+it, the lines lying midway between grid points, and a span is at least one step wide. A span of another
 operation than the one whose reading it is drawn on (a shock window on the Shocks reading, moved
 by `project.set_shock`) is run the same way when it is let go; on the reading of an operation
 with `commits`, which may be its preview, it is left. A drag with
@@ -673,6 +677,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 |---|---|---|
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
 | `op.run` | `{"op","params":{...},"preview"?,"span"?}` | `{"views":[view...],"project"}` |
+| `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept |
 | `project.new` | `{"title"?}` | `{"project"}` |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project"}` |
 | `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?` | `{"added":[name...],"project","ask"?}` |
@@ -1105,7 +1110,7 @@ node asks for that node (`reference_node`), since some exporters write a channel
 each trace keeps its direction. A file with no such pairs, or with pairs at several reference
 nodes, asks nothing, and `reference_node` on a file that is not a UNV file is refused.
 `project.save` writes to `path`, or to the file the
-project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.new` replaces the project with an
+project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
 empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that

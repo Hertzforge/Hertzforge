@@ -266,6 +266,15 @@ describe('a span dragged on a preview', () => {
 		expect(runs.at(-1)?.params).toMatchObject({ low: 1.5, high: 60.85 });
 	});
 
+	it('keeps an edge on a grid of lines between the same two lines', async () => {
+		const { a, runs } = await opened();
+		// lines 1/30 Hz apart: four figures would send 1235 Hz, more than fourteen lines higher
+		await a.spanOnReading(band, 1.5, 1234.5166666666667, { origin: 1 / 60, step: 1 / 30 });
+		const high = runs.at(-1)?.params?.high as number;
+		expect(Math.abs(high - 1234.5166666666667)).toBeLessThan(1 / 120);
+		expect(high).toBe(1234.52);
+	});
+
 	it('of another operation than the one open runs nothing', async () => {
 		const { a, runs } = await opened();
 		const before = runs.length;
@@ -1576,5 +1585,68 @@ describe('the Filter form, its pass band dragged on the plot', () => {
 		a.spanMovingOnReading(0, { ...lowPass, live: undefined }, 1, 300);
 		await rest();
 		expect(runs()).toHaveLength(before);
+	});
+});
+
+describe('the analysis service connecting again', () => {
+	// The project lives on the connection. A connection that broke off leaves it kept by the
+	// service under the page's session, and the page takes it back when it connects again.
+	function reconnecting(answer: (method: string) => unknown) {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=none'));
+		const sent: [string, Record<string, unknown>][] = [];
+		(app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			sent.push([method, params]);
+			return answer(method);
+		});
+		return { app, sent };
+	}
+	const kept = { ...summary, title: 'Plate', modified: true } as never as ProjectSummary;
+	const empty = { ...summary, title: 'Project', objects: [] } as never as ProjectSummary;
+
+	it('takes back the project the service kept, under the same session each time', async () => {
+		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: kept } : {}));
+		app.project.summary = kept;
+		app.project.selection = { objects: ['G'], records: {}, part: null, anchor: 'G' };
+		await app.project.connected();
+		app.analysis.opens += 1;
+		await app.project.connected();
+		const claims = sent.filter(([method]) => method === 'project.claim');
+		expect(claims.length).toBe(2);
+		expect(typeof claims[0][1].session).toBe('string');
+		expect(claims[1][1].session).toBe(claims[0][1].session);
+		expect(sent.some(([method]) => method === 'project.new')).toBe(false);
+		expect(app.project.summary?.title).toBe('Plate');
+		expect(app.project.selection.objects).toEqual(['G']);
+		expect(app.project.error).toBe(null);
+	});
+
+	it('says a project the service no longer holds is gone, and starts empty', async () => {
+		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : { project: empty }));
+		app.project.summary = kept;
+		app.project.selection = { objects: ['G'], records: {}, part: null, anchor: 'G' };
+		await app.project.connected();
+		expect(sent.map(([method]) => method).filter((m) => m.startsWith('project.claim') || m === 'project.new')).toEqual(['project.claim', 'project.new']);
+		expect(app.project.summary?.title).toBe('Project');
+		expect(app.project.selection.objects).toEqual([]);
+		expect(app.project.error).toBe('The analysis service no longer holds Plate: it was restarted, or the connection was away too long. Open it again from its file.');
+	});
+
+	it('names itself once a connection, however often the project changes on it', async () => {
+		// the effect that calls it reads the project, so it runs again when the first empty
+		// project arrives: on the same connection that is no project lost
+		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : { project: empty }));
+		await app.project.connected();
+		await app.project.connected();
+		expect(sent.map(([method]) => method).filter((m) => m === 'project.claim' || m === 'project.new')).toEqual(['project.claim', 'project.new']);
+		expect(app.project.summary?.title).toBe('Project');
+		expect(app.project.error).toBe(null);
+	});
+
+	it('starts with the empty project when nothing was open', async () => {
+		const { app, sent } = reconnecting((method) => (method === 'project.claim' ? { project: null } : { project: empty }));
+		await app.project.connected();
+		expect(sent.map(([method]) => method).filter((m) => m === 'project.claim' || m === 'project.new')).toEqual(['project.claim', 'project.new']);
+		expect(app.project.summary?.title).toBe('Project');
+		expect(app.project.error).toBe(null);
 	});
 });
