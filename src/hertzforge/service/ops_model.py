@@ -13,7 +13,7 @@ import numpy as np
 from . import group_cells
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .mesh import drawn_mesh, element_colors, places_view
+from .mesh import element_colors, places_view, shown_mesh
 from .ops_geometry import entity_table
 from .parsing import parse_id_runs
 from .protocol import refused
@@ -65,13 +65,7 @@ def view_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
         return [_drawn(name, geometry)[0]]
     from . import scans
 
-    rows, triangles, lines = drawn_mesh(geometry)
-    loose = np.setdiff1d(scans.undrawn_rows(geometry), rows)
-    if len(loose) <= scans.PROBED_POINTS:
-        # the nodes no element draws, after the drawn ones so the faces and lines join what they
-        # did, so Node Numbers writes them too; past `PROBED_POINTS` they are a scan, drawn as
-        # its points alone
-        rows = np.concatenate([rows, loose])
+    rows, triangles, lines = shown_mesh(geometry)
     view = v.shape3d(name, 'm' if geometry.units_defined else 'undefined',
                      np.asarray(geometry.node_xyz, dtype=float)[rows], [],
                      triangles=triangles, lines=lines,

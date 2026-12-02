@@ -128,3 +128,44 @@ def test_a_cloud_beside_a_mesh_is_not_sent_as_numbered_nodes():
     (view,) = show.show(project, ['Scan'], {}, None)['views']
     assert [int(i) for i in view['node_ids']] == [1, 2]
     assert len(view['points'][0]['xyz']) == count
+
+
+def _measured_with_motion():
+    """Four nodes joined by beams and six alone, a mode and a time history measured at node 2
+    on a beam and node 9 alone."""
+    from hertzforge.core.data import TimeHistory
+    from hertzforge.core.shapes import ShapeSet
+
+    geometry = Geometry(node_id=[7, 1, 2, 3, 4, 5, 6, 8, 9, 10],
+                        node_xyz=[[float(k), 0, k % 3] for k in range(10)], length_unit='m')
+    geometry.add_beams([1, 2, 3, 4])
+    project = Project()
+    project.add('Measured', geometry)
+    project.add('Modes', ShapeSet([5.0], [0.0], ['2Z+', '9Z+'], [[1.0, 2.0]]))
+    time = np.arange(8) / 100.0
+    project.add('Run', TimeHistory(time, np.vstack([np.sin(30 * time), 2 * np.sin(30 * time)]),
+                                   ['2Z+', '9Z+'], ordinate_dim='length'))
+    return project
+
+
+def test_a_mode_moves_the_nodes_no_element_uses():
+    """A mode on the geometry sends every node, so node 9, alone, is numbered and moves with
+    it; the beams still join the nodes they did."""
+    (view,) = show.show(_measured_with_motion(), ['Modes'], {}, None)['views']
+    ids = [int(i) for i in view['node_ids']]
+    assert sorted(ids) == list(range(1, 11)) and ids[:4] == [1, 2, 3, 4]
+    shape = np.asarray(view['modes'][0]['shape']).reshape(len(ids), 3)
+    np.testing.assert_allclose(shape[ids.index(9)], [0, 0, 2])
+    np.testing.assert_allclose(shape[ids.index(2)], [0, 0, 1])
+    joined = sorted(tuple(sorted(ids[r] for r in pair)) for pair in np.asarray(view['lines']).reshape(-1, 2))
+    assert joined == [(1, 2), (2, 3), (3, 4)]
+
+
+def test_a_time_history_moves_the_nodes_no_element_uses():
+    """A time history played on the geometry moves node 9, alone, as well as node 2 on a beam."""
+    stage = next(v for v in show.show(_measured_with_motion(), ['Measured', 'Run'], {}, None)['views']
+                 if v['view'] == 'shape3d')
+    ids = [int(i) for i in stage['node_ids']]
+    assert sorted(ids) == list(range(1, 11))
+    moved = sorted(ids[int(r)] for r in stage['motion']['node'])
+    assert moved == [2, 9]
