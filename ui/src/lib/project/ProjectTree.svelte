@@ -22,7 +22,7 @@
 	import { folderLabel, historyFolders, type Folder } from './folders';
 	import Glyph from './Glyph.svelte';
 	import { objectIcon, solidIcon } from './icons';
-	import { groupIsPicked, partIsPicked } from './selection';
+	import { groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
 	import { mark, marked } from '$lib/viz/marks.svelte';
 	import { markedBy, markedRun } from '$lib/viz/pick';
 	import { canDragOut } from './files';
@@ -102,14 +102,18 @@
 			return;
 		}
 		p.clickPart(name, kind, id, m, ids);
+		unmarkHeld(name, kind, id);
+	}
+
+	/** A row that stands for listed rows picked: what was marked among them goes, the row now standing for them all. */
+	function unmarkHeld(name: string, kind: string, id?: string | number) {
+		for (const list of listsHeld(kind, id)) if (marked(partLink(list, name)).length) mark(partLink(list, name), []);
 	}
 
 	/** The rows opened onto what they list (a geometry's nodes, its coordinate systems, a group's elements), each by its key. */
 	let listsOpen = $state<string[]>([]);
 	const listKey = (name: string, kind: string, id: string | number) => `${name}\u0000${kind}\u0000${id}`;
 	const toggleList = (key: string) => (listsOpen = listsOpen.includes(key) ? listsOpen.filter((k) => k !== key) : [...listsOpen, key]);
-	/** What a geometry lists one a row, and marks one at a time. */
-	type Listed = 'nodes' | 'systems' | 'elements';
 	/** The link a list's marks are kept under, the service's `part_link`: the 3-D view and the node table mark with the same one. */
 	const partLink = (kind: Listed, name: string) => `${kind}:${name}`;
 	/** Where a Shift run starts in each list: the last row clicked there without Shift. */
@@ -141,6 +145,7 @@
 	function rowClick(e: MouseEvent, o: ProjectObject) {
 		if (p.renaming === o.name || justDragged || pick(o)) return;
 		p.clickObject(o.name, order, mods(e));
+		unmarkHeld(o.name, 'object');
 	}
 
 	function rowKey(e: KeyboardEvent, o: ProjectObject) {
@@ -148,6 +153,7 @@
 			e.preventDefault();
 			if (pick(o)) return;
 			p.clickObject(o.name, order, { toggle: isMac ? e.metaKey : e.ctrlKey, extend: e.shiftKey });
+			unmarkHeld(o.name, 'object');
 		} else if (e.key === 'ArrowRight' && o.opens && !p.expanded.has(o.name)) p.toggleExpanded(o.name);
 		else if (e.key === 'ArrowLeft' && p.expanded.has(o.name)) p.toggleExpanded(o.name);
 		else if (e.key === 'F2') startRename(o.name);

@@ -27,7 +27,7 @@ from typing import Any
 import numpy as np
 
 from . import views as v
-from .mesh import drawn_mesh
+from .mesh import drawn_mesh, shown_mesh
 from .protocol import ProtocolError, refused
 
 #: how the shell numbers records when it asks an operation for some
@@ -964,7 +964,7 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
 def _drawn_rows(geometry: Any) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The mesh as the shape view draws it, and each geometry node's drawn
     index (-1 when it is not drawn)."""
-    drawn_rows, triangles, lines = drawn_mesh(geometry)
+    drawn_rows, triangles, lines = shown_mesh(geometry)
     drawn = np.full(geometry.num_nodes, -1, dtype=np.int64)
     drawn[drawn_rows] = np.arange(drawn_rows.size)
     return drawn_rows, triangles, lines, drawn

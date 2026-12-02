@@ -88,7 +88,7 @@
 	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber } from './format';
 	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
-	import { splitOnFaces } from './edges';
+	import { looseRows, splitOnFaces } from './edges';
 	import { homeFit, homePose as poseOf } from './fit';
 	import { StageCamera, isSquare, lookAtFace, turnView } from './projection';
 
@@ -265,7 +265,11 @@
 	async function copyImage() {
 		const drawer = renderer;
 		if (!drawer) return;
-		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title);
+		const pane = drawer.domElement.closest('[data-testid="view-shape3d"]');
+		// the axes' tick labels, node numbers, DOF labels, the mode's caption and the color legend are
+		// page elements over the canvas: drawn into the copy too
+		const over = pane ? { roots: [...pane.querySelectorAll('.canvas svg.axes, .modetag, .note, .legend')], within: pane } : undefined;
+		copiedImage = await copyCanvas(drawer.domElement, plotBackground(drawer.domElement), () => drawer.render(scene, camera), view.title, over);
 		if (copiedImage) setTimeout(() => (copiedImage = null), 1500);
 	}
 
@@ -575,6 +579,8 @@
 	let marks: Points | null = null;
 	/** Every node as a dot, while clicks place points or pick nodes, so a node with no element still shows. */
 	let dots: Points | null = null;
+	/** The nodes no element draws, as dots that move with a mode or a motion. */
+	let looseDots: Points | null = null;
 	let leftOut: Points | null = null;
 	/** A second set of places, drawn in their own color and not clicked (`pick.others`): a mate's other side, held and not. */
 	let otherOn: Points | null = null;
@@ -1132,6 +1138,20 @@
 				mutedSurface.frustumCulled = false;
 				scene.add(mutedSurface);
 			}
+		}
+		const loose = view.modes.length || view.motion ? looseRows(view.nodes.length / 3, view.triangles, view.lines) : null;
+		if (loose?.length && !view.pick) {
+			// a measured point beside a few elements: no face or line carries its motion, so it
+			// is a dot, deformed and colored as the faces are
+			const g = new BufferGeometry();
+			g.setAttribute('position', position);
+			g.setAttribute('shape', shapeAttr);
+			g.setAttribute('shapeImag', shapeImagAttr);
+			g.setAttribute('color', colorAttr);
+			g.setIndex(new BufferAttribute(loose, 1));
+			looseDots = new Points(g, displaced(new PointsMaterial({ size: 6, sizeAttenuation: false, vertexColors: true })));
+			looseDots.frustumCulled = false;
+			scene.add(looseDots);
 		}
 		if (view.pick && view.pick.target !== 'faces') {
 			const g = new BufferGeometry();
@@ -1723,6 +1743,7 @@
 		outline?.geometry.dispose();
 		mutedSurface?.geometry.dispose();
 		dots?.geometry.dispose();
+		looseDots?.geometry.dispose();
 		leftOut?.geometry.dispose();
 		otherOn?.geometry.dispose();
 		otherOff?.geometry.dispose();
