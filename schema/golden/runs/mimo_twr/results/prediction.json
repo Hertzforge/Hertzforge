@@ -26,79 +26,79 @@
     "held": false,
     "grid_df_hz": 64,
     "trusted_pct": 96.7741935483871,
-    "condition_max": 6.617703088012508,
+    "condition_max": 6.617703088012511,
     "controls": [
       {
         "channel": "1",
-        "unreachable_pct": 0.05405672699750293,
-        "untrusted_pct": 0.03653522354878152,
-        "unreachable_total_pct": 0.06524532392012129,
+        "unreachable_pct": 0.05405672700547561,
+        "untrusted_pct": 0.0365352235438072,
+        "unreachable_total_pct": 0.06524532392394147,
         "gate_pct": 25,
         "held": false,
-        "peak_velocity": 0.008978165478479213,
-        "displacement_pkpk": 9.679314662993232e-6,
+        "peak_velocity": 0.008978165478511078,
+        "displacement_pkpk": 9.679314663132244e-6,
         "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
       },
       {
         "channel": "2",
-        "unreachable_pct": 0.014376650575058771,
-        "untrusted_pct": 0.029495206464228353,
-        "unreachable_total_pct": 0.03281242578847389,
+        "unreachable_pct": 0.014376650549098612,
+        "untrusted_pct": 0.02949520646712564,
+        "unreachable_total_pct": 0.03281242577970365,
         "gate_pct": 25,
         "held": false,
-        "peak_velocity": 0.008985950394052136,
-        "displacement_pkpk": 9.148559167483928e-6,
+        "peak_velocity": 0.008985950393992321,
+        "displacement_pkpk": 9.14855916730571e-6,
         "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
       },
       {
         "channel": "3",
-        "unreachable_pct": 0.034574371810068755,
-        "untrusted_pct": 0.03250582903680789,
-        "unreachable_total_pct": 0.047455411782328726,
+        "unreachable_pct": 0.03457437174699602,
+        "untrusted_pct": 0.032505829031942185,
+        "unreachable_total_pct": 0.04745541173304344,
         "gate_pct": 25,
         "held": false,
-        "peak_velocity": 0.008994400975458026,
-        "displacement_pkpk": 9.327819214608253e-6,
+        "peak_velocity": 0.00899440097539475,
+        "displacement_pkpk": 9.327819213765054e-6,
         "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all"
       },
       {
         "channel": "4",
-        "unreachable_pct": 0.06516837208440167,
-        "untrusted_pct": 0.03981125633732531,
-        "unreachable_total_pct": 0.07636656893750636,
+        "unreachable_pct": 0.06516837210307093,
+        "untrusted_pct": 0.03981125634005808,
+        "unreachable_total_pct": 0.0763665689548616,
         "gate_pct": 25,
         "held": false,
-        "peak_velocity": 0.008983970296449824,
-        "displacement_pkpk": 9.847080979104696e-6,
+        "peak_velocity": 0.008983970296445345,
+        "displacement_pkpk": 9.847080979374352e-6,
         "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all"
       }
     ],
     "drives": [
       {
         "channel": "5",
-        "peak_v": 0.201797472940004,
-        "rms_v": 0.06268595374172453,
+        "peak_v": 0.2017974729400019,
+        "rms_v": 0.0626859537417247,
         "ceiling_v": 10,
         "over_ceiling": false
       },
       {
         "channel": "6",
-        "peak_v": 0.3450749554252893,
-        "rms_v": 0.07316763186094034,
+        "peak_v": 0.3450749554252913,
+        "rms_v": 0.07316763186094048,
         "ceiling_v": 10,
         "over_ceiling": false
       },
       {
         "channel": "7",
-        "peak_v": 0.328516654443221,
-        "rms_v": 0.09354357783129684,
+        "peak_v": 0.32851665444321976,
+        "rms_v": 0.0935435778312969,
         "ceiling_v": 10,
         "over_ceiling": false
       },
       {
         "channel": "8",
-        "peak_v": 0.4570643148406913,
-        "rms_v": 0.09840841702113631,
+        "peak_v": 0.4570643148406871,
+        "rms_v": 0.09840841702113644,
         "ceiling_v": 10,
         "over_ceiling": false
       }

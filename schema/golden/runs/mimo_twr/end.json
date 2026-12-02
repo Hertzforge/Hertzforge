@@ -89,7 +89,7 @@
         }
       ],
       "reference": {
-        "sha256": "468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c",
+        "sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
         "columns": [
           {
             "column": "c0",
@@ -163,7 +163,7 @@
         2000.0
       ]
     },
-    "reference_sha256": "468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c",
+    "reference_sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
     "record_len": 4096,
     "section_start": 410,
     "section_len": 2048,
@@ -186,9 +186,9 @@
       "level_db_setting": -20.0,
       "probe_drive_vrms": 0.002,
       "probe_control_level_db": [
-        -29.300314379930462,
+        -29.300314379930473,
         -29.883965527826497,
-        -29.096471387440864,
+        -29.096471387440875,
         -30.656598375590494
       ],
       "steps": [
@@ -200,10 +200,10 @@
             0.006324555320336759
           ],
           "control_level_db": [
-            -19.30474383250972,
-            -19.890596566910293,
-            -19.10182748220993,
-            -20.662178017293183
+            -19.304743832509725,
+            -19.89059656691029,
+            -19.10182748220994,
+            -20.66217801729318
           ]
         },
         {
@@ -214,26 +214,26 @@
             0.02
           ],
           "control_level_db": [
-            -9.30583576908888,
-            -9.8911618958932,
-            -9.102855754446258,
-            -10.663503786672564
+            -9.305835769088889,
+            -9.891161895893196,
+            -9.102855754446267,
+            -10.66350378667256
           ]
         }
       ],
       "drive_vrms": [
-        0.03947143366125226,
-        0.04705441500194816,
-        0.054474780419784034,
-        0.05699720572887053
+        0.039471433661252366,
+        0.047054415001948235,
+        0.054474780419784104,
+        0.056997205728870605
       ],
       "control_level_db": [
-        -2.1690691794452905,
-        -2.137168485112423,
-        -0.8918581326964693,
-        -1.6822463551541365
+        -2.1690691794452968,
+        -2.1371684851124204,
+        -0.8918581326964768,
+        -1.682246355154133
       ],
-      "level_db": -1.7200855381020796,
+      "level_db": -1.7200855381020816,
       "grid_points": 128,
       "grid_df_hz": 64.0,
       "blocks": 63,
@@ -253,52 +253,52 @@
       "controls": [
         {
           "channel": "1",
-          "unreachable_pct": 0.05405672699750293,
-          "not_judged_pct": 0.03653522354878152,
-          "unreachable_total_pct": 0.06524532392012129,
+          "unreachable_pct": 0.05405672700547561,
+          "not_judged_pct": 0.0365352235438072,
+          "unreachable_total_pct": 0.06524532392394147,
           "gate_pct": 25.0,
           "held": false,
-          "peak_velocity": 0.008978165478479213,
-          "displacement_pkpk": 9.679314662993232e-6,
+          "peak_velocity": 0.008978165478511078,
+          "displacement_pkpk": 9.679314663132244e-6,
           "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "2",
-          "unreachable_pct": 0.014376650575058773,
-          "not_judged_pct": 0.029495206464228353,
-          "unreachable_total_pct": 0.03281242578847389,
+          "unreachable_pct": 0.014376650549098612,
+          "not_judged_pct": 0.02949520646712564,
+          "unreachable_total_pct": 0.03281242577970365,
           "gate_pct": 25.0,
           "held": false,
-          "peak_velocity": 0.008985950394052136,
-          "displacement_pkpk": 9.148559167483928e-6,
+          "peak_velocity": 0.008985950393992321,
+          "displacement_pkpk": 9.14855916730571e-6,
           "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "3",
-          "unreachable_pct": 0.034574371810068755,
-          "not_judged_pct": 0.03250582903680789,
-          "unreachable_total_pct": 0.047455411782328726,
+          "unreachable_pct": 0.03457437174699602,
+          "not_judged_pct": 0.032505829031942185,
+          "unreachable_total_pct": 0.04745541173304344,
           "gate_pct": 25.0,
           "held": false,
-          "peak_velocity": 0.008994400975458026,
-          "displacement_pkpk": 9.327819214608251e-6,
+          "peak_velocity": 0.00899440097539475,
+          "displacement_pkpk": 9.327819213765054e-6,
           "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all",
           "kinematics_over": false,
           "choice": null
         },
         {
           "channel": "4",
-          "unreachable_pct": 0.06516837208440167,
-          "not_judged_pct": 0.03981125633732531,
-          "unreachable_total_pct": 0.07636656893750636,
+          "unreachable_pct": 0.06516837210307093,
+          "not_judged_pct": 0.03981125634005808,
+          "unreachable_total_pct": 0.0763665689548616,
           "gate_pct": 25.0,
           "held": false,
-          "peak_velocity": 0.008983970296449824,
-          "displacement_pkpk": 9.847080979104696e-6,
+          "peak_velocity": 0.008983970296445345,
+          "displacement_pkpk": 9.847080979374352e-6,
           "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all",
           "kinematics_over": false,
           "choice": null
@@ -307,29 +307,29 @@
       "drives": [
         {
           "channel": "5",
-          "peak_v": 0.201797472940004,
-          "rms_v": 0.06268595374172453,
+          "peak_v": 0.2017974729400019,
+          "rms_v": 0.0626859537417247,
           "ceiling_v": 10.0,
           "over_ceiling": false
         },
         {
           "channel": "6",
-          "peak_v": 0.3450749554252893,
-          "rms_v": 0.07316763186094034,
+          "peak_v": 0.3450749554252913,
+          "rms_v": 0.07316763186094048,
           "ceiling_v": 10.0,
           "over_ceiling": false
         },
         {
           "channel": "7",
-          "peak_v": 0.328516654443221,
-          "rms_v": 0.09354357783129684,
+          "peak_v": 0.32851665444321976,
+          "rms_v": 0.0935435778312969,
           "ceiling_v": 10.0,
           "over_ceiling": false
         },
         {
           "channel": "8",
-          "peak_v": 0.4570643148406913,
-          "rms_v": 0.09840841702113633,
+          "peak_v": 0.4570643148406871,
+          "rms_v": 0.09840841702113644,
           "ceiling_v": 10.0,
           "over_ceiling": false
         }
@@ -337,36 +337,36 @@
       "grid_df_hz": 64.0,
       "condition": [
         null,
-        2.5446160493610512,
-        2.748080100645014,
-        1.9787442915557252,
-        2.1788907850352612,
-        2.4403311573200774,
-        2.5564789781675175,
+        2.544616049361051,
+        2.7480801006450153,
+        1.9787442915557227,
+        2.1788907850352635,
+        2.4403311573200814,
+        2.556478978167517,
         2.6584524897435244,
-        2.4854950791518404,
-        2.013998047083025,
-        2.3464541079226464,
-        2.077902514732303,
-        2.1165100751574815,
-        1.937656365491697,
-        2.022740820236451,
-        2.577380639709584,
-        2.74043904128279,
-        3.7475539768839186,
+        2.485495079151841,
+        2.0139980470830254,
+        2.346454107922648,
+        2.0779025147323043,
+        2.116510075157483,
+        1.9376563654916976,
+        2.022740820236448,
+        2.577380639709579,
+        2.740439041282791,
+        3.7475539768839137,
         4.121806239201,
-        3.2329844584299474,
-        2.6159940299005795,
-        2.286506162943325,
-        2.1927404004405187,
-        3.256407386332777,
-        4.029172426386949,
-        6.371119463304011,
-        6.617703088012508,
-        5.2665939811898586,
-        4.174244253195783,
-        3.9188425374293585,
-        3.578671718136655,
+        3.232984458429947,
+        2.6159940299005777,
+        2.2865061629433256,
+        2.192740400440519,
+        3.256407386332775,
+        4.029172426386947,
+        6.371119463303994,
+        6.617703088012511,
+        5.26659398118986,
+        4.1742442531957815,
+        3.918842537429353,
+        3.578671718136656,
         null,
         null,
         null,
@@ -414,31 +414,31 @@
         "plays_at_rung": 1,
         "verdict": {
           "passed": false,
-          "global_rms_error_pct": 23.052040021370683,
+          "global_rms_error_pct": 23.05204002137104,
           "controls": [
             {
               "passed": false,
-              "rms_error_pct": 35.384866169727616,
-              "peak_error_pct": 27.72488510466225,
-              "spectral_error_db": 28.330338741204528
+              "rms_error_pct": 35.38486616972787,
+              "peak_error_pct": 27.724885104655648,
+              "spectral_error_db": 28.330338742550833
             },
             {
               "passed": true,
-              "rms_error_pct": 12.256895885170008,
-              "peak_error_pct": 7.65864640344145,
-              "spectral_error_db": 32.232382499013276
+              "rms_error_pct": 12.256895885170705,
+              "peak_error_pct": 7.658646403422882,
+              "spectral_error_db": 32.23238248696803
             },
             {
               "passed": true,
-              "rms_error_pct": 22.25025715009952,
-              "peak_error_pct": 13.239693980645905,
-              "spectral_error_db": 28.909286715906767
+              "rms_error_pct": 22.25025715009939,
+              "peak_error_pct": 13.239693980604118,
+              "spectral_error_db": 28.909286716775583
             },
             {
               "passed": true,
-              "rms_error_pct": 15.106027645031146,
-              "peak_error_pct": 10.165074030071088,
-              "spectral_error_db": 27.593776822321544
+              "rms_error_pct": 15.106027645032292,
+              "peak_error_pct": 10.165074030084549,
+              "spectral_error_db": 27.59377681916512
             }
           ]
         },
@@ -447,44 +447,44 @@
             {
               "channel": "1",
               "passed": false,
-              "rms_error_pct": 35.384866169727616,
-              "peak_error_pct": 27.72488510466225,
-              "spectral_error_db": 28.330338741204528,
-              "short_time_rms_db": 0.3785621656215216,
-              "correlation": 0.9391689240062348
+              "rms_error_pct": 35.38486616972787,
+              "peak_error_pct": 27.724885104655648,
+              "spectral_error_db": 28.330338742550833,
+              "short_time_rms_db": 0.37856216562150496,
+              "correlation": 0.9391689240062324
             },
             {
               "channel": "2",
               "passed": true,
-              "rms_error_pct": 12.256895885170008,
-              "peak_error_pct": 7.65864640344145,
-              "spectral_error_db": 32.232382499013276,
-              "short_time_rms_db": -0.31142845714725476,
+              "rms_error_pct": 12.256895885170705,
+              "peak_error_pct": 7.658646403422882,
+              "spectral_error_db": 32.23238248696803,
+              "short_time_rms_db": -0.3114284571472258,
               "correlation": 0.9928373240949316
             },
             {
               "channel": "3",
               "passed": true,
-              "rms_error_pct": 22.25025715009952,
-              "peak_error_pct": 13.239693980645905,
-              "spectral_error_db": 28.909286715906767,
-              "short_time_rms_db": -0.4309720241827546,
-              "correlation": 0.975131659266812
+              "rms_error_pct": 22.25025715009939,
+              "peak_error_pct": 13.239693980604118,
+              "spectral_error_db": 28.909286716775583,
+              "short_time_rms_db": -0.43097202418283664,
+              "correlation": 0.9751316592668112
             },
             {
               "channel": "4",
               "passed": true,
-              "rms_error_pct": 15.106027645031146,
-              "peak_error_pct": 10.165074030071088,
-              "spectral_error_db": 27.593776822321544,
-              "short_time_rms_db": 0.11375553517276468,
-              "correlation": 0.9887895569220116
+              "rms_error_pct": 15.106027645032292,
+              "peak_error_pct": 10.165074030084549,
+              "spectral_error_db": 27.59377681916512,
+              "short_time_rms_db": 0.1137555351728313,
+              "correlation": 0.9887895569220084
             }
           ],
           "monitors": [],
-          "global_rms_error_pct": 23.052040021370683,
+          "global_rms_error_pct": 23.05204002137104,
           "opposition_ratio": 1.0,
-          "max_drive_share_pct": 34.93880980104243,
+          "max_drive_share_pct": 34.938809801042424,
           "condition_max": null
         },
         "limited": false,
@@ -495,8 +495,8 @@
           {
             "kind": "envelope",
             "channel": "1",
-            "value": 0.8646155857901434,
-            "bound": 0.8605112428419137,
+            "value": 0.8646155857903289,
+            "bound": 0.8605112428420223,
             "at_frame": 824
           }
         ],
@@ -532,7 +532,7 @@
           "line_rise_db": null
         },
         "lag_frames": 2,
-        "full_level_drive_rms": 0.08324309076844395
+        "full_level_drive_rms": 0.083243090768444
       },
       {
         "play_index": 2,
@@ -541,31 +541,31 @@
         "plays_at_rung": 2,
         "verdict": {
           "passed": false,
-          "global_rms_error_pct": 18.970064209180876,
+          "global_rms_error_pct": 18.970064209181253,
           "controls": [
             {
               "passed": false,
-              "rms_error_pct": 28.59471027775076,
-              "peak_error_pct": 21.57346314394261,
-              "spectral_error_db": 14.888957335944667
+              "rms_error_pct": 28.594710277750952,
+              "peak_error_pct": 21.57346314393679,
+              "spectral_error_db": 14.888957335721187
             },
             {
               "passed": true,
-              "rms_error_pct": 10.136228671453386,
-              "peak_error_pct": 6.315354807203459,
-              "spectral_error_db": 21.13963741191913
+              "rms_error_pct": 10.1362286714541,
+              "peak_error_pct": 6.315354807218864,
+              "spectral_error_db": 21.13963740488927
             },
             {
               "passed": true,
-              "rms_error_pct": 19.05446159915003,
-              "peak_error_pct": 11.230511095016745,
-              "spectral_error_db": 11.514836746048983
+              "rms_error_pct": 19.054461599150063,
+              "peak_error_pct": 11.230511094995997,
+              "spectral_error_db": 11.514836747018558
             },
             {
               "passed": true,
-              "rms_error_pct": 12.489207015946896,
-              "peak_error_pct": 8.35883112762678,
-              "spectral_error_db": -20.50605070016619
+              "rms_error_pct": 12.489207015948091,
+              "peak_error_pct": 8.358831127640082,
+              "spectral_error_db": -20.50605070119953
             }
           ]
         },
@@ -574,44 +574,44 @@
             {
               "channel": "1",
               "passed": false,
-              "rms_error_pct": 28.59471027775076,
-              "peak_error_pct": 21.57346314394261,
-              "spectral_error_db": 14.888957335944667,
-              "short_time_rms_db": -0.10908718374972652,
-              "correlation": 0.9588077808556076
+              "rms_error_pct": 28.594710277750952,
+              "peak_error_pct": 21.57346314393679,
+              "spectral_error_db": 14.888957335721187,
+              "short_time_rms_db": -0.1090871837497236,
+              "correlation": 0.9588077808556073
             },
             {
               "channel": "2",
               "passed": true,
-              "rms_error_pct": 10.136228671453386,
-              "peak_error_pct": 6.315354807203459,
-              "spectral_error_db": 21.13963741191913,
-              "short_time_rms_db": -0.26391579363368345,
+              "rms_error_pct": 10.1362286714541,
+              "peak_error_pct": 6.315354807218864,
+              "spectral_error_db": 21.13963740488927,
+              "short_time_rms_db": -0.2639157936336546,
               "correlation": 0.995155597564372
             },
             {
               "channel": "3",
               "passed": true,
-              "rms_error_pct": 19.05446159915003,
-              "peak_error_pct": 11.230511095016745,
-              "spectral_error_db": 11.514836746048983,
-              "short_time_rms_db": -0.39624172972035665,
-              "correlation": 0.981946992331298
+              "rms_error_pct": 19.054461599150063,
+              "peak_error_pct": 11.230511094995997,
+              "spectral_error_db": 11.514836747018558,
+              "short_time_rms_db": -0.3962417297204223,
+              "correlation": 0.981946992331296
             },
             {
               "channel": "4",
               "passed": true,
-              "rms_error_pct": 12.489207015946896,
-              "peak_error_pct": 8.35883112762678,
-              "spectral_error_db": -20.50605070016619,
-              "short_time_rms_db": 0.13571298860758332,
-              "correlation": 0.9924026587317908
+              "rms_error_pct": 12.489207015948091,
+              "peak_error_pct": 8.358831127640082,
+              "spectral_error_db": -20.50605070119953,
+              "short_time_rms_db": 0.1357129886076498,
+              "correlation": 0.9924026587317888
             }
           ],
           "monitors": [],
-          "global_rms_error_pct": 18.970064209180876,
-          "opposition_ratio": 0.9999999999999998,
-          "max_drive_share_pct": 34.77360652850721,
+          "global_rms_error_pct": 18.970064209181253,
+          "opposition_ratio": 1.0,
+          "max_drive_share_pct": 34.77360652850713,
           "condition_max": null
         },
         "limited": false,
@@ -647,11 +647,11 @@
           "model_report": null,
           "law_flagged": false,
           "limited_by": [],
-          "peak_rise_db": 0.1724171074113168,
-          "line_rise_db": 0.7671849126462074
+          "peak_rise_db": 0.17241710741129598,
+          "line_rise_db": 0.7671849126462339
         },
         "lag_frames": 2,
-        "full_level_drive_rms": 0.08537869694418158
+        "full_level_drive_rms": 0.08537869694418164
       },
       {
         "play_index": 3,
@@ -660,31 +660,31 @@
         "plays_at_rung": 3,
         "verdict": {
           "passed": true,
-          "global_rms_error_pct": 15.746422515588776,
+          "global_rms_error_pct": 15.74642251558799,
           "controls": [
             {
               "passed": true,
-              "rms_error_pct": 23.365993978134743,
-              "peak_error_pct": 16.638852411738714,
-              "spectral_error_db": 16.081053728314213
+              "rms_error_pct": 23.365993978132163,
+              "peak_error_pct": 16.63885241172237,
+              "spectral_error_db": 16.081053669909164
             },
             {
               "passed": true,
-              "rms_error_pct": 8.403971800674308,
-              "peak_error_pct": 5.199044359957748,
-              "spectral_error_db": 18.671054822059176
+              "rms_error_pct": 8.40397180067522,
+              "peak_error_pct": 5.199044359973431,
+              "spectral_error_db": 18.671054821992307
             },
             {
               "passed": true,
-              "rms_error_pct": 16.34398335983898,
-              "peak_error_pct": 9.54356910441857,
-              "spectral_error_db": 13.496230465900066
+              "rms_error_pct": 16.343983359837853,
+              "peak_error_pct": 9.54356910438686,
+              "spectral_error_db": 13.496230463967734
             },
             {
               "passed": true,
-              "rms_error_pct": 10.396013927495856,
-              "peak_error_pct": 6.7639316427356,
-              "spectral_error_db": 11.256913189351778
+              "rms_error_pct": 10.396013927497933,
+              "peak_error_pct": 6.763931642747724,
+              "spectral_error_db": 11.256913189789552
             }
           ]
         },
@@ -693,44 +693,44 @@
             {
               "channel": "1",
               "passed": true,
-              "rms_error_pct": 23.365993978134743,
-              "peak_error_pct": 16.638852411738714,
-              "spectral_error_db": 16.081053728314213,
-              "short_time_rms_db": -0.256989114295545,
-              "correlation": 0.9723184243100998
+              "rms_error_pct": 23.365993978132163,
+              "peak_error_pct": 16.63885241172237,
+              "spectral_error_db": 16.081053669909164,
+              "short_time_rms_db": -0.2569891142956741,
+              "correlation": 0.9723184243101072
             },
             {
               "channel": "2",
               "passed": true,
-              "rms_error_pct": 8.403971800674308,
-              "peak_error_pct": 5.199044359957748,
-              "spectral_error_db": 18.671054822059176,
-              "short_time_rms_db": -0.21961176817743264,
+              "rms_error_pct": 8.40397180067522,
+              "peak_error_pct": 5.199044359973431,
+              "spectral_error_db": 18.671054821992307,
+              "short_time_rms_db": -0.21961176817739708,
               "correlation": 0.9966927817312542
             },
             {
               "channel": "3",
               "passed": true,
-              "rms_error_pct": 16.34398335983898,
-              "peak_error_pct": 9.54356910441857,
-              "spectral_error_db": 13.496230465900066,
-              "short_time_rms_db": -0.3593221530024604,
-              "correlation": 0.9868465503264464
+              "rms_error_pct": 16.343983359837853,
+              "peak_error_pct": 9.54356910438686,
+              "spectral_error_db": 13.496230463967734,
+              "short_time_rms_db": -0.35932215300258097,
+              "correlation": 0.9868465503264487
             },
             {
               "channel": "4",
               "passed": true,
-              "rms_error_pct": 10.396013927495856,
-              "peak_error_pct": 6.7639316427356,
-              "spectral_error_db": 11.256913189351778,
-              "short_time_rms_db": 0.14800230217213406,
-              "correlation": 0.9947902930423492
+              "rms_error_pct": 10.396013927497933,
+              "peak_error_pct": 6.763931642747724,
+              "spectral_error_db": 11.256913189789552,
+              "short_time_rms_db": 0.14800230217220234,
+              "correlation": 0.9947902930423486
             }
           ],
           "monitors": [],
-          "global_rms_error_pct": 15.746422515588776,
+          "global_rms_error_pct": 15.74642251558799,
           "opposition_ratio": 1.0,
-          "max_drive_share_pct": 34.38560508687129,
+          "max_drive_share_pct": 34.385605086871195,
           "condition_max": null
         },
         "limited": false,
@@ -767,10 +767,10 @@
           "law_flagged": false,
           "limited_by": [],
           "peak_rise_db": 0.7766176385440776,
-          "line_rise_db": 0.6456865608942164
+          "line_rise_db": 0.645686560891357
         },
         "lag_frames": 2,
-        "full_level_drive_rms": 0.0875215249311447
+        "full_level_drive_rms": 0.0875215249311449
       }
     ],
     "rung_drives": [

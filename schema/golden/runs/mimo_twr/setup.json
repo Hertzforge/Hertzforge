@@ -49,7 +49,7 @@
       }
     ],
     "reference": {
-      "sha256": "468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c",
+      "sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
       "columns": [
         {
           "column": "c0",
@@ -116,36 +116,36 @@
     "shape": "square"
   },
   "reference": {
-    "sha256": "468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c",
+    "sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
     "rate_hz": 8192,
     "frames": 2048,
     "columns": [
       {
         "name": "c0",
         "unit": "g",
-        "peak": 3.44233127253802,
-        "rms": 0.9999999999989468
+        "peak": 3.442331272538025,
+        "rms": 0.999999999998947
       },
       {
         "name": "c1",
         "unit": "g",
-        "peak": 3.4428148513790715,
+        "peak": 3.442814851379074,
         "rms": 0.9999999999987308
       },
       {
         "name": "c2",
         "unit": "g",
-        "peak": 3.4326813506186213,
-        "rms": 0.9999999999995128
+        "peak": 3.432681350618627,
+        "rms": 0.9999999999995136
       },
       {
         "name": "c3",
         "unit": "g",
-        "peak": 3.439438734009242,
-        "rms": 0.999999999999998
+        "peak": 3.439438734009241,
+        "rms": 0.9999999999999968
       }
     ],
-    "path": "mimo_twr/references/468607aaa3a4a5d597fa01da8ba1d969a0aa44db75fc5add187d17310a33dd6c",
+    "path": "mimo_twr/references/2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
     "segment": null,
     "conditioning": {}
   },

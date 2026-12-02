@@ -70,8 +70,31 @@ fn golden_rows() -> Vec<Value> {
         .collect()
 }
 
+/// The sine of `x` from additions, multiplications, divisions and a rounding
+/// alone, which IEEE 754 makes the same on every platform. The reference set's
+/// sha256 is over its samples' bytes, and the platform's maths library
+/// (`f64::sin`) may differ in a last bit between macOS and Linux, which changes
+/// that sha. `x` is brought into [-pi, pi], then the Taylor series is summed to
+/// its 29th power, within 1e-15 of the true sine there.
+fn sine(x: f64) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let r = x - (x / tau).round() * tau;
+    let r2 = r * r;
+    let mut p = 0.0;
+    for n in (0..15u32).rev() {
+        let mut c = 1.0;
+        for k in 1..=(2 * n + 1) {
+            c /= f64::from(k);
+        }
+        let c = if n % 2 == 0 { c } else { -c };
+        p = c + r2 * p;
+    }
+    r * p
+}
+
 /// Control `c`'s reference: five tones across the structure's band, at its
-/// full level, faded in and out.
+/// full level, faded in and out, made with [`sine`] so that its bytes, and so
+/// its sha256 in the golden folder, are the same on every platform.
 fn column(s: TwrStructure, c: usize) -> Vec<f64> {
     let fs = s.rate_hz();
     let (lo, hi) = s.band_hz();
@@ -81,14 +104,16 @@ fn column(s: TwrStructure, c: usize) -> Vec<f64> {
             (0..5)
                 .map(|k| {
                     let f = lo + (hi - lo) * (k as f64 + 0.5) / 5.0;
-                    (std::f64::consts::TAU * f * t + 0.7 * (k + c) as f64).sin()
+                    sine(std::f64::consts::TAU * f * t + 0.7 * (k + c) as f64)
                 })
                 .sum()
         })
         .collect();
     let fade = SECTION / 8;
     for i in 0..fade {
-        let w = 0.5 - 0.5 * (std::f64::consts::PI * i as f64 / fade as f64).cos();
+        // 0.5 - 0.5 cos(pi i / fade), written as the square of a sine
+        let h = sine(std::f64::consts::PI * i as f64 / (2 * fade) as f64);
+        let w = h * h;
         x[i] *= w;
         x[SECTION - 1 - i] *= w;
     }
