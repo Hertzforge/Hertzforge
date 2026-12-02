@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY, clickGroup, clickObject, clickPart, groupIsPicked, clickRecord, partForService, partIsPicked, pruned, rectangle, renamed } from './selection';
+import { EMPTY, clickGroup, clickObject, clickPart, groupIsPicked, clickRecord, partForService, partIsPicked, pruned, rectangle, renamed, listsHeld } from './selection';
 
 const order = ['Geometry', 'Table', 'Time', 'FRF', 'Modes'];
 
@@ -190,5 +190,26 @@ describe('a group row picked', () => {
 	it('a group with one member left out of the selection is not shown as picked', () => {
 		expect(groupIsPicked(clickObject(EMPTY, 'Test 1X+', test), test)).toBe(false);
 		expect(groupIsPicked(EMPTY, [])).toBe(false);
+	});
+});
+
+describe('a row that holds listed rows', () => {
+	it("a geometry's row stands for every list it holds, so all of their marks go", () => {
+		expect(listsHeld('object')).toEqual(['nodes', 'systems', 'elements']);
+	});
+
+	it('the Nodes row stands for its nodes, the coordinate systems row for its systems', () => {
+		expect(listsHeld('part', 'nodes')).toEqual(['nodes']);
+		expect(listsHeld('part', 'coordinate_systems')).toEqual(['systems']);
+	});
+
+	it("a family's or a group's row stands for its elements", () => {
+		expect(listsHeld('family', 'beam')).toEqual(['elements']);
+		expect(listsHeld('group', 3)).toEqual(['elements']);
+	});
+
+	it('a solid or a mate lists nothing, so no marks go', () => {
+		expect(listsHeld('solid', 2)).toEqual([]);
+		expect(listsHeld('mates', 0)).toEqual([]);
 	});
 });
