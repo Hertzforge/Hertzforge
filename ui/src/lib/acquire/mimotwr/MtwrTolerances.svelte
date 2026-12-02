@@ -31,13 +31,22 @@
 	];
 
 	type Unseen = 'unseen_share_alarm_pct' | 'unseen_share_stop_pct' | 'unseen_peak_alarm_pct' | 'unseen_peak_stop_pct';
-	const UNSEEN: { key: Unseen; label: string; help: string }[] = [
-		{ key: 'unseen_share_alarm_pct', label: 'Unseen share, alarm', help: "The unseen drive's share of the drive's energy; all drive outside the band, DC included, counts as unseen. At or over it, the play is shown and recorded with an alarm." },
-		{ key: 'unseen_share_stop_pct', label: 'Unseen share, stop', help: 'At or over it, the play is not sent. A hardware station with more drives than controls needs a number under 100.' },
-		{ key: 'unseen_peak_alarm_pct', label: 'Unseen peak, alarm', help: "The unseen drive's peak on any drive, as a share of that drive's ceiling. At or over it, an alarm." },
-		{ key: 'unseen_peak_stop_pct', label: 'Unseen peak, stop', help: 'At or over it, the play is not sent. A hardware station with more drives than controls needs a number under 100.' }
-	];
 	const wide = $derived(d.drives.length > d.controls.length);
+	const UNSEEN: { key: Unseen; label: string; help: string }[] = $derived(
+		wide
+			? [
+					{ key: 'unseen_share_alarm_pct', label: 'Unseen share, alarm', help: "The unseen drive's share of the drive's energy; all drive outside the band, DC included, counts as unseen. At or over it, the play is shown and recorded with an alarm." },
+					{ key: 'unseen_share_stop_pct', label: 'Unseen share, stop', help: 'At or over it, the play is not sent. A hardware station needs a number under 100.' },
+					{ key: 'unseen_peak_alarm_pct', label: 'Unseen peak, alarm', help: "The unseen drive's peak on any drive, as a share of that drive's ceiling. At or over it, an alarm." },
+					{ key: 'unseen_peak_stop_pct', label: 'Unseen peak, stop', help: 'At or over it, the play is not sent. A hardware station needs a number under 100.' }
+				]
+			: [
+					{ key: 'unseen_share_alarm_pct', label: 'Outside the band share, alarm', help: "The drive outside the band's share of the drive's energy, DC included. At or over it, the play is shown and recorded with an alarm." },
+					{ key: 'unseen_share_stop_pct', label: 'Outside the band share, stop', help: 'At or over it, the play is not sent. A hardware station needs a number under 100.' },
+					{ key: 'unseen_peak_alarm_pct', label: 'Outside the band peak, alarm', help: "The drive outside the band's peak on any drive, as a share of that drive's ceiling. At or over it, an alarm." },
+					{ key: 'unseen_peak_stop_pct', label: 'Outside the band peak, stop', help: 'At or over it, the play is not sent. A hardware station needs a number under 100.' }
+				]
+	);
 
 	function usual() {
 		if (locked) return;
@@ -71,11 +80,11 @@
 	</section>
 	<section class="aq-panel" aria-labelledby="mtwr-unseen-title" data-testid="mtwr-unseen">
 		<div class="aq-head">
-			<h2 id="mtwr-unseen-title">Unseen Drive</h2>
+			<h2 id="mtwr-unseen-title">{wide ? 'Unseen Drive' : 'Drive Outside the Band'}</h2>
 			<span class="aq-sub"
 				>{wide
-					? 'This setup has more drives than controls, so some drive combinations cancel at the controls. Before each play, the part the controls do not see is held to these limits.'
-					: 'Judged only when there are more drives than controls.'}</span
+					? 'This setup has more drives than controls, so some drive combinations cancel at the controls. Before each play, the part the controls do not see, and all drive outside the band, DC included, is held to these limits.'
+					: 'Before each play, the drive outside the band, DC included, is held to these limits. With as many controls as drives or more, nothing in the band is judged here.'}</span
 			>
 		</div>
 		<div class="aq-fields">
@@ -92,7 +101,7 @@
 					value={l[g.key]}
 					onchange={(v) => (l[g.key] = v)}
 					errors={errs(`limits.${g.key}`)}
-					help="{g.help} Usual: {DEF.limits[g.key]} %. A hardware station needs both stops on a setup with more drives than controls."
+					help="{g.help} Usual: {DEF.limits[g.key]} %. A hardware station needs both stops on every setup."
 					disabled={locked}
 					testid="mtwr-{g.key}"
 				/>

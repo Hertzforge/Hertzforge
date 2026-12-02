@@ -73,7 +73,7 @@ export interface ReadingRow {
 	max_drive_share_pct: number;
 	condition_max: number;
 	max_drive_vpk: number;
-	/** The unseen drive's share of the drive's energy in band, percent; null when not read. */
+	/** The unseen drive's share of the whole drive's energy, percent (the drive outside the band alone with as many controls as drives or more); null when not read. */
 	unseen_share_pct: number | null;
 	/** The unseen drive's largest peak on any drive, percent of that drive's ceiling; null when not read. */
 	unseen_peak_pct: number | null;

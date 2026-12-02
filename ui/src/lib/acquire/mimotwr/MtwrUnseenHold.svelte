@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * The unseen drive's hold: the next play was not sent because too much of its drive is drive the
-	 * controls do not see (drives working against each other). The card gives the reason, the
+	 * controls do not see (drives working against each other) or drive outside the band; on a setup
+	 * with as many controls as drives or more, drive outside the band alone. The card gives the reason, the
 	 * refused drive's reading, and the choices the hold offers: play the last drive that was played
 	 * once more at the lower of the rung it was played at and the rung in force, take it one rung below
 	 * that, or end the run. No answer raises the level. New Run, Stop and Abort stay on the run bar.
@@ -19,19 +20,20 @@
 	const hold = $derived(mt.now?.unseen_hold ?? null);
 	const drives = $derived(mt.runDrives);
 	const act = $derived(mt.own.unseen);
+	const wide = $derived(mt.judgesInBand);
 </script>
 
 {#if hold}
 	<div class="hold" role="alert" data-testid="mtwr-unseen-hold">
 		<p class="head">
 			<svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="3.2" y="2.5" width="2.6" height="9" rx="0.8" fill="currentColor" /><rect x="8.2" y="2.5" width="2.6" height="9" rx="0.8" fill="currentColor" /></svg>
-			<strong>Holding: Too Much Unseen Drive</strong>
+			<strong>{wide ? 'Holding: Too Much Unseen Drive' : 'Holding: Too Much Drive Outside the Band'}</strong>
 		</p>
 		<p class="msg" data-testid="mtwr-unseen-hold-why">{hold.message}</p>
 		{#if !compact}
 			{#if hold.reading}
 				<p class="aq-small" data-testid="mtwr-unseen-hold-reading">
-					The refused drive: {formatNumber(hold.reading.share_pct, 3)} % of its energy unseen; unseen peak {hold.reading.peak_pct
+					The refused drive: {formatNumber(hold.reading.share_pct, 3)} % of its energy {wide ? 'unseen' : 'outside the band'}; {wide ? 'unseen peak' : 'peak outside the band'} {hold.reading.peak_pct
 						.map((p, i) => `${formatNumber(p, 3)} % of drive ${drives[i] ?? i + 1}'s ceiling (${formatNumber(hold.reading?.peak_v[i] ?? 0, 3)} V)`)
 						.join(', ')}.
 				</p>

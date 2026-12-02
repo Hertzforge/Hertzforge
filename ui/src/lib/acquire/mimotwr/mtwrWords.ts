@@ -47,7 +47,7 @@ export const MTWR_PHASE_WORDS: Record<MimoTwrPhase, string> = {
 	predicting: 'Predicting what the drives can reach',
 	coherence_hold: 'Held: identification did not reach its coherence',
 	prediction_hold: 'Held: a control cannot reach its reference',
-	unseen_drive_hold: 'Held: the next play has too much unseen drive',
+	unseen_drive_hold: 'Held: the next play has too much unseen drive or drive outside the band',
 	awaiting_review: 'Prediction ready, waiting for you',
 	iterating: 'Playing a correction',
 	playing: 'Playing a repeat at full level',
@@ -86,9 +86,9 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 	law_fault: (t) => `The control law gave no usable drive ${num(t.value, 3)} times in a row`,
 	operator: () => 'The operator ended the run',
 	station: () => 'The station stopped delivering frames',
-	unseen_share: (t) => `The unseen drive (the part the controls do not see) carried ${num(t.value, 3)} % of the drive's energy, against a limit of ${num(t.bound, 3)} %`,
+	unseen_share: (t) => `The unseen drive (all drive outside the band and, with more drives than controls, the part the controls do not see) carried ${num(t.value, 3)} % of the drive's energy, against a limit of ${num(t.bound, 3)} %`,
 	unseen_peak: (t) =>
-		`The unseen drive (the part the controls do not see) peaked at ${num(t.value, 3)} % of ${t.channel ? `drive ${t.channel}'s` : 'its'} ceiling, against a limit of ${num(t.bound, 3)} %`
+		`The unseen drive (all drive outside the band and, with more drives than controls, the part the controls do not see) peaked at ${num(t.value, 3)} % of ${t.channel ? `drive ${t.channel}'s` : 'its'} ceiling, against a limit of ${num(t.bound, 3)} %`
 };
 
 /** The unseen drive's hold choices, as the hold card offers them. */

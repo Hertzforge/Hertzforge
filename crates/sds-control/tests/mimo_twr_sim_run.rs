@@ -2004,3 +2004,86 @@ async fn mimo_twr_the_unseen_drive_limits_are_recorded_and_a_wide_hardware_run_n
     assert_eq!(e["reason"], "arm_refused", "{e}");
     let _ = std::fs::remove_dir_all(&data_root);
 }
+
+/// On a hardware station a square or tall run (as many controls as drives
+/// or more, where the guard judges the drive outside the band) is refused at
+/// arm with either of the unseen drive's stops off or at 100 percent, as a
+/// wide run is, naming the field; with both stated it goes on to the
+/// station.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_square_or_tall_hardware_run_needs_both_unseen_drive_stops() {
+    for s in [TwrStructure::Linear4x4, TwrStructure::Tall6x3] {
+        let (no, nd) = s.dims();
+        assert!(nd <= s.n_controls(), "{}", s.name());
+        let o = options(
+            FixedScanner(Ok(test_station(no.max(nd)))),
+            0.0,
+            Duration::from_secs(60),
+            Duration::from_secs(5),
+        );
+        let data_root = o.data_root.clone();
+        let addr = serve(Service::with_options(o)).await;
+        let mut c = Client::connect(addr).await;
+        let sha = controller(&mut c, s, 17).await;
+        c.ok(
+            "station.select",
+            json!({"kind": "ni", "devices": ["TestStation9Mod1", "TestStation9Mod2"]}),
+        )
+        .await;
+        let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+        let rows: Vec<Value> = (0..no)
+            .map(|i| {
+                let mut r = row(
+                    i + 1,
+                    if i < s.n_controls() {
+                        "control"
+                    } else {
+                        "monitor"
+                    },
+                );
+                r["physical"] = json!({"device": "TestStation9Mod1", "channel": format!("ai{i}")});
+                r
+            })
+            .chain((0..nd).map(|d| {
+                let mut r = row(no + d + 1, "drive");
+                r["physical"] = json!({"device": "TestStation9Mod2", "channel": format!("ao{d}")});
+                r
+            }))
+            .collect();
+        c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+            .await;
+        for (off, fields) in [
+            (
+                json!({"unseen_share_stop_pct": null}),
+                vec!["unseen_share_stop_pct"],
+            ),
+            (
+                json!({"unseen_peak_stop_pct": 100.0}),
+                vec!["unseen_peak_stop_pct"],
+            ),
+            (
+                json!({"unseen_share_stop_pct": 100.0, "unseen_peak_stop_pct": null}),
+                vec!["unseen_share_stop_pct", "unseen_peak_stop_pct"],
+            ),
+        ] {
+            let mut cfg = config(s, &sha);
+            for (k, v) in off.as_object().unwrap() {
+                cfg["limits"][k] = v.clone();
+            }
+            configure(&mut c, cfg).await;
+            let e = c.refused("mimo_twr.arm", json!({})).await;
+            assert_eq!(e["reason"], "unseen_guard_off", "{}: {e}", s.name());
+            assert_eq!(e["detail"]["fields"], json!(fields), "{e}");
+            let message = e["message"].as_str().unwrap_or("");
+            assert!(message.contains("drive outside the band"), "{e}");
+            assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+            c.ok("mimo_twr.clear", json!({})).await;
+        }
+        // Both stops stated: the refusal is the station's own (the test
+        // station has no driver).
+        configure(&mut c, config(s, &sha)).await;
+        let e = c.refused("mimo_twr.arm", json!({})).await;
+        assert_eq!(e["reason"], "arm_refused", "{}: {e}", s.name());
+        let _ = std::fs::remove_dir_all(&data_root);
+    }
+}

@@ -1590,30 +1590,42 @@ mod tests {
     }
 
     /// No built-in law raises the unseen drive's alarm, let alone its stop,
-    /// on any wide row of the check, at the row's own seed and at the engine
-    /// tests' seed (11), on the default grid: every play is read and reads
-    /// under both alarms at their defaults.
+    /// on any row of the check (but the probe's, whose drive is not the
+    /// law's alone): on a wide row, where in-band drive the controls do not
+    /// see is judged with drive outside the band, at the row's own seed and
+    /// at the engine tests' seed (11); on a square or tall row, where drive
+    /// outside the band alone is judged, at the row's seed. Each on its own
+    /// grid: every play is read and reads under both alarms at their
+    /// defaults.
     #[test]
-    fn mimo_twr_no_built_in_law_raises_the_unseen_drive_alarm_on_a_wide_row() {
+    fn mimo_twr_no_built_in_law_raises_the_unseen_drive_alarm_on_any_row() {
         use hertzforge_mimo_twr::limits::{
             DEFAULT_UNSEEN_PEAK_ALARM_PCT, DEFAULT_UNSEEN_SHARE_ALARM_PCT,
         };
-        use hertzforge_mimo_twr::TripKind;
-        let mut runs = 0;
+        use hertzforge_mimo_twr::{MimoShape, TripKind};
+        let (mut runs, mut wide_runs, mut played) = (0, 0, 0);
         for id in hertzforge_mimo_twr::BUILTIN_LAW_IDS {
             let factory = hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap();
-            for case in wide_rows() {
-                if !factory.manifest().shapes.contains(&case.shape()) {
+            for case in MimoTwrCheckCase::ALL {
+                if matches!(case.perturbation(), Perturbation::UnseenDrive { .. })
+                    || !factory.manifest().shapes.contains(&case.shape())
+                {
                     continue;
                 }
-                for seed in [case.spec().seed, 11] {
+                let wide = case.shape() == MimoShape::FewerControlsThanDrives;
+                let seeds = if wide {
+                    vec![case.spec().seed, 11]
+                } else {
+                    vec![case.spec().seed]
+                };
+                for seed in seeds {
                     let mut spec = case.spec();
                     spec.seed = seed;
-                    let (run, m) = run_case(&spec, id, factory.clone()).unwrap();
-                    assert!(!run.plays.is_empty(), "{id} {seed:#x}");
+                    let (run, m) = run_case(&spec, id, factory.clone())
+                        .unwrap_or_else(|e| panic!("{id} {} {seed:#x}: {e}", case.name()));
                     let mut top = (0.0f64, 0.0f64);
                     for p in &run.plays {
-                        let u = p.unseen_drive.as_ref().expect("every wide play is read");
+                        let u = p.unseen_drive.as_ref().expect("every play is read");
                         top = (top.0.max(u.share_pct), top.1.max(u.worst_peak().0));
                         let unseen = |t: &hertzforge_mimo_twr::Trip| {
                             matches!(t.kind, TripKind::UnseenShare | TripKind::UnseenPeak)
@@ -1627,10 +1639,10 @@ mod tests {
                             p.alarms
                         );
                     }
-                    assert_ne!(m.reason, "unseen_drive", "{id} {seed:#x}");
+                    assert_ne!(m.reason, "unseen_drive", "{id} {} {seed:#x}", case.name());
                     eprintln!(
-                        "{id} {} {seed:#x}: {} plays, ended {}; largest share {:.4} %, \
-                         peak {:.4} % of a ceiling",
+                        "{id} {} {seed:#x}: {} plays, ended {}; largest share {:.4e} %, \
+                         peak {:.4e} % of a ceiling",
                         case.name(),
                         m.plays,
                         m.reason,
@@ -1639,12 +1651,18 @@ mod tests {
                     );
                     assert!(top.0 < DEFAULT_UNSEEN_SHARE_ALARM_PCT, "{top:?}");
                     assert!(top.1 < DEFAULT_UNSEEN_PEAK_ALARM_PCT, "{top:?}");
+                    played += run.plays.len();
                     runs += 1;
+                    if wide {
+                        wide_runs += 1;
+                    }
                 }
             }
         }
-        // matrix and gradient, each at two seeds; paired takes no wide setup.
-        assert_eq!(runs, 4);
+        // matrix and gradient on the wide row, each at two seeds; paired
+        // takes no wide setup.
+        assert_eq!(wide_runs, 4);
+        assert!(runs > 40 && played > runs, "{runs} runs, {played} plays");
     }
 
     const CHECK_GATE_PCT_FOR_TEST: f64 = hertzforge_mimo_twr_laws::check::CHECK_GATE_PCT;

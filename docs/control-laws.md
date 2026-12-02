@@ -1378,12 +1378,13 @@ Every one of these holds whatever the law returns:
 - each drive's peak at full level is held to its ceiling, and the drive's peak and each of its
   lines may rise only so far over the drive last played;
 - the first drive's predicted response is bounded near the first rung's reference;
-- on a setup with more drives than controls, the unseen drive (the part of the drive the controls
-  do not see by the identified model, and all drive outside the band, DC included) is held, before
-  every play, to its share of the drive's energy and to its peak against each drive's ceiling: at or
-  over a stop the play is not
-  sent. A law that uses the spare drives on purpose needs those limits raised by the setup; the
-  law cannot raise them (see the MIMO TWR guide, "The Unseen Drive");
+- on every setup, the drive outside the band (DC included), and, on a setup with more drives than
+  controls, the part of the drive in the band the controls do not see by the identified model, is
+  held, before every play, to its share of the drive's energy and to its peak against each drive's
+  ceiling: at or over a stop the play is not sent. On a setup with as many controls as drives or
+  more nothing in the band is judged by it. A law that uses the spare drives on purpose needs those
+  limits raised by the setup; the law cannot raise them (see the MIMO TWR guide, "The Unseen
+  Drive");
 - the envelope of every control and every limit channel's bound are watched on every block of a
   play; a limit channel only trips, and the controller does not shape the next drive for it;
 - under a segmented call each segment's answer is checked as a call of its own, and a miss on any

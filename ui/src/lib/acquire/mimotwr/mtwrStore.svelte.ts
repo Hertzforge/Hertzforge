@@ -258,7 +258,7 @@ export class MimoTwrStore {
 		return mergeErrors(mergeErrors(mergeErrors(this.local, fromCheck), lawMissing), this.armFindings);
 	}
 
-	/** An arm refused for a field of the setup (a drive with no ceiling, or a wide setup's unseen drive stop off, on a hardware station) marks that field. */
+	/** An arm refused for a field of the setup (a drive with no ceiling, or an unseen drive stop off, on a hardware station) marks that field. */
 	get armFindings(): FieldErrors {
 		const r = this.#refusal;
 		if (r?.reason !== 'ceiling_missing' && r?.reason !== 'unseen_guard_off') return {};
@@ -316,6 +316,15 @@ export class MimoTwrStore {
 
 	get runControls(): string[] {
 		return this.runIds('control');
+	}
+
+	/**
+	 * Whether the run's unseen drive guard judges drive in the band as well as outside it: with
+	 * more drives than controls only. With as many controls as drives or more it judges the drive
+	 * outside the band alone.
+	 */
+	get judgesInBand(): boolean {
+		return this.runDrives.length > this.runControls.length;
 	}
 
 	get runDrives(): { channel: string; ceiling_vpk: number }[] {

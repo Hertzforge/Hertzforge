@@ -141,8 +141,9 @@ share of each control's reference peak at the rung (the abort band at most 1, th
 most the abort band), how many samples in a row outside the abort band abort (1 to 64, default 1),
 and the guards on any law's drive: how far a drive's peak and any line may rise in one
 play, the first drive's predicted response against the first rung's reference, the plays that
-diverge before the run stops, and the law misses in a row that end the run. A setup with more
-drives than controls also holds the unseen drive to its own limits (see "The Unseen Drive").
+diverge before the run stops, and the law misses in a row that end the run. Every setup also
+holds the unseen drive to its own limits: the drive outside the band, and with more drives than
+controls the drive the controls do not see (see "The Unseen Drive").
 
 The default count of samples out is 1: the first sample over the abort band aborts. A larger count
 lets an error through that crosses the band and comes back inside within the count, since any
@@ -241,12 +242,20 @@ is not stopped for it. The Convergence plot draws each control's own gate.
 
 ## The Unseen Drive
 
-With more drives than controls, some combinations of drive cancel at the controls: the shakers work
-against each other and the control records do not change. The error cannot see that drive, so no
-error guard trips on it. The unseen drive is that part: before every play, where the ceilings are
-checked, the drive as it will be played at the rung is split on each line of the band into the
-part the controls see by the identified model and the part they do not. Drive outside the band,
-DC included, counts as unseen whole: the model is not trusted there to say the controls see it.
+The guard judges drive the error cannot be trusted to see, before every play, where the ceilings
+are checked, on the drive as it will be played at the rung. What it judges depends on the setup:
+
+- **Drive outside the band**, DC included, on every setup. The model is not trusted there to say
+  the controls see it, so all of it counts. DC is outside the band even when the band starts at
+  0 Hz.
+- **Drive the controls do not see**, in the band, on a setup with more drives than controls only.
+  There some combinations of drive cancel at the controls: the shakers work against each other and
+  the control records do not change, so no error guard trips on it. Each line of the band is split
+  by the identified model into the part the controls see and the part they do not, and that part
+  counts.
+
+On a setup with as many controls as drives or more nothing in the band is judged: there the
+readings are the drive outside the band alone. Both kinds are called the unseen drive below.
 Two readings come from it, shown for every play in the readings table:
 
 - **Unseen share**: its energy over the whole drive's energy, percent.
@@ -268,12 +277,11 @@ played, once more, at the lower of the rung it was played at and the rung in for
 Rung** (that drive, one rung below that; the next play is yours) and **End the Run**. No answer
 raises the level: after a move down a rung, a replay stays at the rung in force. A choice the hold does not offer is refused and changes nothing.
 
-The yardstick is always the identified model, whatever model a law keeps for itself. On a setup with
-as many controls as drives or more, every drive in the band reaches the controls: the readings
-hold only the drive outside the band, and are not judged. A law that uses the spare drives on purpose needs the limits raised, up to off (an
-empty field); the record keeps the values used. On a hardware station a setup with more drives
-than controls must state both stops as numbers under 100 %: with either off, or at 100 % or more
-(which never stops a play), arming is refused, as it is for a drive with no ceiling.
+The yardstick is always the identified model, whatever model a law keeps for itself. A law that
+uses the spare drives on purpose needs the limits raised, up to off (an empty field); the record
+keeps the values used. On a hardware station every setup must state both stops as numbers under
+100 %: with either off, or at 100 % or more (which never stops a play), arming is refused, as it is
+for a drive with no ceiling.
 
 The law check has a scored row for this guard: on the wide structure, a tone of unseen drive is
 added to the drive of the law under check and doubled every play, and the row passes only when the
@@ -281,6 +289,9 @@ guard ends the run before such a play is sent, with no drive refused by its ceil
 
 What it does not cover:
 
+- **Drive in the band on a square or tall setup.** With as many controls as drives or more,
+  nothing in the band is judged by this guard, even on a line where the model cannot place the
+  drive (a rank-deficient line). The error guards, the first drive bound and the ceilings bound it.
 - **Drive the controls see only faintly.** Within the band, a drive combination the controls see at
   all, however faintly, counts as seen: this guard reads it as 0 percent unseen, down to the
   precision of the arithmetic. Such drive is large drive for small response. It is bounded by the
@@ -311,8 +322,9 @@ During every play, block by block as it arrives:
   the law does not shape the drive for it.
 - **An input overload**, or **a response lost**.
 
-Before every play: each drive against its ceiling and, on a setup with more drives than controls,
-**the unseen drive** against its stops (see "The Unseen Drive"); a play at or over a stop is not sent.
+Before every play: each drive against its ceiling and **the unseen drive** against its stops (on
+a setup with as many controls as drives or more, the drive outside the band alone; see "The Unseen
+Drive"); a play at or over a stop is not sent.
 
 After a play: **the alignment check** (the response no longer lines up with the drive in time) and
 **divergence** (the error grew for the set number of plays). Between plays: **the law missed** the

@@ -185,13 +185,15 @@ pub fn every_drive_has_a_ceiling(
         .with_detail(json!({"channels": names, "errors": errors})))
 }
 
-/// A run on a hardware station with more drives than controls must state
-/// both of the unseen drive's stops as numbers under 100 percent, as it must
-/// state a ceiling on every drive: off is for the simulator, and a stop at
-/// 100 percent or more is off in effect. Refused `unseen_guard_off`, naming
-/// each such stop and its field. A setup with as many controls
-/// as drives, or more, has no unseen drive and is not asked.
-pub fn wide_setup_states_its_unseen_guard(
+/// A run on a hardware station must state both of the unseen drive's stops
+/// as numbers under 100 percent, as it must state a ceiling on every drive:
+/// off is for the simulator, and a stop at 100 percent or more is off in
+/// effect. Asked of every setup: with more drives than controls the guard
+/// judges the in-band drive the controls do not see and all drive outside
+/// the band; with as many controls as drives, or more, the drive outside the
+/// band alone. Refused `unseen_guard_off`, naming each such stop and its
+/// field.
+pub fn setup_states_its_unseen_guard(
     config: &hertzforge_mimo_twr::MimoTwrConfig,
 ) -> Result<(), MethodError> {
     let count = |r| config.channels.iter().filter(|c| c.role == r).count();
@@ -200,7 +202,7 @@ pub fn wide_setup_states_its_unseen_guard(
         count(hertzforge_mimo_twr::ChannelRole::Control),
     );
     let l = &config.limits;
-    if nd <= nc || l.unseen_guard_stated() {
+    if l.unseen_guard_stated() {
         return Ok(());
     }
     let off = l.unseen_stops_off();
@@ -215,12 +217,19 @@ pub fn wide_setup_states_its_unseen_guard(
             })
         })
         .collect();
+    let judged = if nd > nc {
+        format!(
+            "with more drives ({nd}) than controls ({nc}) the guard judges the drive the \
+             controls do not see and the drive outside the band"
+        )
+    } else {
+        format!("with {nd} drives and {nc} controls the guard judges the drive outside the band")
+    };
     Err(refuse(
         "unseen_guard_off",
         format!(
-            "A run on a hardware station with more drives ({nd}) than controls ({nc}) needs \
-             both of the unseen drive's stops as numbers under 100 %; {} {} off, or at 100 % or \
-             more, which is off in effect.",
+            "A run on a hardware station needs both of the unseen drive's stops as numbers under \
+             100 % ({judged}); {} {} off, or at 100 % or more, which is off in effect.",
             off.join(" and "),
             if off.len() == 1 { "is" } else { "are" }
         ),
@@ -1042,7 +1051,7 @@ impl Actor {
         .map_err(|e| refuse("arm_refused", format!("The run could not be built: {e}.")))?;
         if matches!(ctx.station, StationPlan::Ni { .. }) {
             every_drive_has_a_ceiling(&cfg.config)?;
-            wide_setup_states_its_unseen_guard(&cfg.config)?;
+            setup_states_its_unseen_guard(&cfg.config)?;
         }
         let built = crate::station::build(&ctx.station, &*ctx.scanner)?;
         same_station_class(ctx.gate_class, built.station)?;
@@ -1384,13 +1393,18 @@ impl Actor {
     /// The hold is shown with its reason and its choices, and put on the
     /// timeline.
     fn hold_on_unseen_drive(&mut self) {
-        let Some(h) = self.engine.as_ref().and_then(|e| e.unseen_hold().cloned()) else {
+        let Some((h, wide)) = self
+            .engine
+            .as_ref()
+            .and_then(|e| e.unseen_hold().cloned().map(|h| (h, e.judges_in_band())))
+        else {
             return;
         };
         let message = sentence(&hertzforge_mimo_twr::unseen_detail(
             &h.trip,
             h.rung_db,
             h.reading.as_ref(),
+            wide,
         ));
         self.view.unseen_hold = Some(view::unseen_hold_json(&h, message.clone()));
         self.set(MtState::Held, "unseen_drive_hold");

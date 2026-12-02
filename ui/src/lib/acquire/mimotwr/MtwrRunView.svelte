@@ -139,7 +139,7 @@
 	{:else if kind === 'limits'}
 		<MtwrBars bars={limitBars(mt.runLimits, last, unitOf)} boundWord="bound" empty={mt.runLimits.length ? "Each limit channel's peak against its bound appears once a play has been judged." : 'This run has no limit channels.'} testid="mtwr-limit-bars" />
 	{:else if kind === 'table'}
-		<MtwrReadings rows={mt.plays} />
+		<MtwrReadings rows={mt.plays} wide={mt.judgesInBand} />
 	{/if}
 {/snippet}
 

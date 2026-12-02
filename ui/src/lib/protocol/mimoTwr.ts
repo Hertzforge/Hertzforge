@@ -202,7 +202,7 @@ export interface MimoTwrLimits {
 	first_drive_ratio: number;
 	divergence_plays: number;
 	law_misses: number;
-	/** The unseen drive's alarm and stop on its share of the drive's energy in band, percent; null is off. Judged only with more drives than controls. */
+	/** The unseen drive's alarm and stop on its share of the whole drive's energy, percent; null is off. Judged on every setup: drive outside the band, DC included, always; in-band drive the controls do not see with more drives than controls only. */
 	unseen_share_alarm_pct: number | null;
 	unseen_share_stop_pct: number | null;
 	/** The unseen drive's alarm and stop on its peak on any drive, percent of that drive's ceiling; null is off. */
