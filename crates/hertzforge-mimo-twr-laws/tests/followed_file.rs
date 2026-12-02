@@ -127,3 +127,33 @@ fn mimo_twr_followed_s_law_file_gives_its_native_drive_whole_and_segmented() {
     assert_eq!(runs, 12);
     assert!(worst <= BOUND, "{worst:e}");
 }
+
+/// The setup's coherence floor reaches the law file as it reaches the native
+/// law: the drives of the seed and three plays are the same with no floor
+/// stated and at 0.8, and a floor near 1 leaves rows out of the one-play
+/// estimate that 0.8 uses, so the later plays' drives differ; the law file
+/// gives the native drive at every floor.
+#[test]
+fn mimo_twr_followed_s_law_file_reads_the_setup_s_coherence_floor() {
+    let mut drives = Vec::new();
+    for floor in [None, Some(0.8), Some(0.999)] {
+        let mut s = setup(3, 3, 1024, None);
+        s.model.coherence_floor = floor;
+        let (w, moves) = both(&[], &s);
+        let native = builtin_factory("followed", &[]).unwrap();
+        let keys = native.manifest().values;
+        let a = run(native.build(&s).unwrap().as_mut(), &s, &keys).unwrap();
+        let last = a.last().unwrap().drive.clone();
+        println!(
+            "followed 3x3, coherence floor {floor:?}: worst difference {w:e} V; lines moved by \
+             one play / two plays: {}",
+            moves[1..].join(", ")
+        );
+        assert!(w <= BOUND, "{w:e}");
+        drives.push(last);
+    }
+    assert_eq!(drives[0], drives[1], "no floor stated is 0.8");
+    let d = diff(&drives[2], &drives[1]);
+    println!("the last play's drive, floor 0.999 against 0.8: {d:e} V");
+    assert!(d > 1e-9, "{d:e}");
+}

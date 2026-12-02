@@ -1471,29 +1471,38 @@ aborted on its first play, on control 3's envelope at 1.04 times the band; the m
 after 2 plays at full level; the moderate one completed, 8.46 percent, after 4 plays at full level,
 one more than a scored case allows.
 
+`followed` passes every scored case of `mimo-twr-check 7` too, natively and as its law file, and
+has no known failures. It runs on the simulator only all the same: it moves its model during the
+run, and that has been shown on simulated structures only. Its four cases for the record gave the
+same two first-play envelope trips as `matrix` (1.12 and 1.04 times the band); the mild softening
+structure completed, 8.24 percent after 2 plays at full level; the moderate one completed, 8.01
+percent, after 4 plays at full level.
+
 The results at `mimo-twr-check 7` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40
 dB, every envelope at 1 point out), each built-in at its defaults; the law file of `matrix` gives the same verdicts and numbers as
-the native law. `matrix` passes the check; `gradient` and `paired` do not. "Held" is the
-prediction holding the run before anything plays.
+the native law. `followed` was checked at the same version on 2026-12-02, untuned, at its defaults
+(growth limits 120, 120 and 40 dB) and the check's coherence floor of 0.8; its law file gives the
+same verdicts and numbers as its native form. `matrix` and `followed` pass the check; `gradient`
+and `paired` do not. "Held" is the prediction holding the run before anything plays.
 
-| Case | `matrix` | `gradient` | `paired` |
-|---|---|---|---|
-| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused |
-| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) |
-| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
-| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed |
-| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 |
-| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 |
-| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 |
+| Case | `matrix` | `gradient` | `paired` | `followed` |
+|---|---|---|---|---|
+| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.78 % (worst 6.98 %), 5 plays, 1 at full level |
+| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level |
+| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused | Passed, 6.40 % (worst control 9.01 %), 5 plays, 1 at full level |
+| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level |
+| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.94 % (worst 8.30 %), 11 plays, 1 at full level |
+| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
+| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
+| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.61 % (worst 7.19 %), 12 plays, 1 at full level |
+| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.87 % (worst 7.25 %), 5 plays, 1 at full level |
+| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.56 % (worst 8.24 %), 6 plays, 1 at full level |
+| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1, 1.04 times the band |
+| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.88 % (worst 8.37 %), 5 plays, 1 at full level |
+| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.65 % (worst 7.24 %), no play limited |
+| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.33 % (worst 6.59 %), 5 plays, 1 at full level |
+| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 | Completed, 8.24 %, 2 plays at full level |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 | Completed after 4 plays at full level, 8.01 % |
 
 ### The built-in MIMO TWR laws
 
@@ -1587,7 +1596,8 @@ played:
   response spectral matrices are averaged over Hann-windowed, half-overlapped windows of the grid's
   own length, and where the drives' spectral matrix has a condition number at most
   `condition_limit` the play's response is `G_yd G_dd^-1`. Each control's row moves toward it by
-  the update ratio times that control's multiple coherence (nothing under a coherence of 0.8). Not
+  the update ratio times that control's multiple coherence (nothing under the setup's coherence
+  floor, the one the identification drew its trust mask at: 0.8 unless the setup states another). Not
   where the play's drive is within the measurement noise.
 - **From two plays at one rung**, on a grid line the first could not use, where the drive changed
   between the plays by more than `noise_multiple` times the drive noise: the model moves by a
@@ -1606,7 +1616,10 @@ simpler and loses nothing.
 Simulation evidence, from the research screen that admitted it. It was run on simulated
 structures, not a shaker, in the research testbed rather than in this product. The screen ran every
 law with growth limits of 120, 120 and 40 dB (`max_db_per_play`, `max_peak_db_per_play`,
-`growth_floor_db`), which are also the defaults of `followed` and `matrix` here. On the strong
+`growth_floor_db`), which are also the defaults of `followed` and `matrix` here, and with the
+trust floor fixed at 0.8, the coherence floor a setup has unless it states another; the law check
+above also identifies at 0.8. A setup with a different coherence floor moves the model on a
+different set of rows, so that evidence does not carry over to it unchanged. On the strong
 nonlinear tier it ended inside the 10 percent tolerance on 8 of 36 runs, against 0 for `matrix` on
 the same runs; on the linear tier its median error was 0.06 dB above `matrix`'s;
 on realistic field-kind references (forces applied where no shaker is) it lost one run that

@@ -599,8 +599,23 @@ impl Config {
         }
     }
 
-    /// Build the law for a model and context. A refusal is named.
+    /// Build the law for a model and context. A refusal is named. A law that
+    /// reads the setup's coherence floor (`followed`) takes its default 0.8
+    /// ([`Config::build_with`] gives it the setup's).
     pub fn build(&self, model: &Model, ctx: &Context) -> Result<BuiltLaw, Refusal> {
+        self.build_with(model, ctx, None)
+    }
+
+    /// [`Config::build`] with the coherence floor the trust mask was drawn
+    /// at, for the laws that read it (`followed`, whose one-play estimate
+    /// uses no control's row under that floor, or under its default 0.8
+    /// where none is given); the others ignore it.
+    pub fn build_with(
+        &self,
+        model: &Model,
+        ctx: &Context,
+        coherence_floor: Option<f64>,
+    ) -> Result<BuiltLaw, Refusal> {
         Ok(match self {
             Config::Matrix(p) => BuiltLaw::Matrix(Box::new(MatrixLaw::new(model, ctx, *p)?)),
             Config::Gradient(p) => BuiltLaw::Gradient(Box::new(GradientLaw::new(model, ctx, *p)?)),
@@ -609,17 +624,25 @@ impl Config {
                 ctx,
                 p.params(model.controls, model.drives),
             )?)),
-            Config::Followed(p) => BuiltLaw::Followed(Box::new(FollowedLaw::new(model, ctx, *p)?)),
+            Config::Followed(p) => {
+                let law = FollowedLaw::new(model, ctx, *p)?;
+                let law = match coherence_floor {
+                    Some(f) => law.with_trust_floor(f)?,
+                    None => law,
+                };
+                BuiltLaw::Followed(Box::new(law))
+            }
         })
     }
 
-    /// [`Config::build`] for a run whose calls cover `call_len` frames, in
-    /// `segments` calls a play: a law that holds the play between calls
+    /// [`Config::build_with`] for a run whose calls cover `call_len` frames,
+    /// in `segments` calls a play: a law that holds the play between calls
     /// (`followed`) first refuses a setup it could not hold.
     pub fn build_for_calls(
         &self,
         model: &Model,
         ctx: &Context,
+        coherence_floor: Option<f64>,
         call_len: usize,
         segments: usize,
     ) -> Result<BuiltLaw, Refusal> {
@@ -635,7 +658,7 @@ impl Config {
                 segments,
             )?;
         }
-        self.build(model, ctx)
+        self.build_with(model, ctx, coherence_floor)
     }
 }
 
@@ -675,9 +698,7 @@ impl BuiltLaw {
     /// `span.count`).
     pub fn seed_call(&mut self, reference: &[f64], span: Span) -> Result<Outputs, Refusal> {
         match self {
-            BuiltLaw::Followed(l) => l
-                .seed(reference, span)
-                .map(Outputs::from_step_with_dropped),
+            BuiltLaw::Followed(l) => l.seed(reference, span).map(Outputs::from_step_with_dropped),
             other => other.seed(reference).map(Outputs::from_step_with_dropped),
         }
     }
@@ -763,7 +784,13 @@ impl BuiltinFile {
     pub fn new(decl: &LawDecl, setup: &Setup, params: &Params) -> Result<Self, String> {
         let segments = setup.segment_count();
         let law = config(decl.id, params)?
-            .build_for_calls(&setup.model, &setup.context(), setup.call_len(), segments)
+            .build_for_calls(
+                &setup.model,
+                &setup.context(),
+                setup.coherence_floor,
+                setup.call_len(),
+                segments,
+            )
             .map_err(|r| format!("{}: {r}", r.name()))?;
         Ok(BuiltinFile { law, segments })
     }
@@ -864,6 +891,46 @@ mod tests {
             ),
             c => panic!("{c:?}"),
         }
+    }
+
+    /// `followed`'s one-play estimate uses no control's row under the
+    /// setup's coherence floor: the floor given reaches the law, 0.8 where
+    /// none is, and one that is not a number from 0 up to under 1 is refused
+    /// by name.
+    #[test]
+    fn mimo_twr_followed_takes_the_setup_s_coherence_floor() {
+        let model = Model {
+            df_hz: 8.0,
+            lines: 33,
+            controls: 2,
+            drives: 2,
+            response: (0..33 * 4)
+                .map(|i| {
+                    super::super::C64::new(if i % 4 == 0 || i % 4 == 3 { 1.0 } else { 0.1 }, 0.0)
+                })
+                .collect(),
+            trusted: vec![true; 66],
+        };
+        let ctx = Context {
+            fs_hz: 512.0,
+            band_hz: (20.0, 200.0),
+            weights: vec![1.0; 2],
+        };
+        let c = config("followed", &defaults(&FOLLOWED)).unwrap();
+        let floor_of = |f: Option<f64>| match c.build_for_calls(&model, &ctx, f, 256, 1) {
+            Ok(BuiltLaw::Followed(l)) => Ok(l.trust_floor()),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e.name()),
+        };
+        assert_eq!(floor_of(None), Ok(0.8));
+        assert_eq!(floor_of(Some(0.8)), Ok(0.8));
+        assert_eq!(floor_of(Some(0.6)), Ok(0.6));
+        for bad in [f64::NAN, -0.1, 1.0, 1.5] {
+            assert_eq!(floor_of(Some(bad)), Err("model"), "{bad}");
+        }
+        // The fixed-model laws ignore it.
+        let m = config("matrix", &defaults(&MATRIX)).unwrap();
+        assert!(m.build_for_calls(&model, &ctx, Some(0.6), 256, 1).is_ok());
     }
 
     #[test]

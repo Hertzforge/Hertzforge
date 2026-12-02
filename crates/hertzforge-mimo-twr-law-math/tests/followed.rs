@@ -348,3 +348,98 @@ fn mimo_twr_followed_does_not_move_its_model_where_the_play_has_no_drive() {
     assert!(out.update.one_play_lines < 20, "{:?}", out.update);
     assert!(largest(after) <= 2.0 * largest(&before));
 }
+
+/// The one-play estimate leaves out a control's row on a grid line where
+/// that control's coherence in the play is under the trust floor, and the
+/// floor is the setup's coherence floor where the setup states one: noise on
+/// the response spreads the controls' coherence in the play, so a lower
+/// floor moves more of the model and a higher one less. Unstated, the floor
+/// is 0.8 and the law is the one built at 0.8; a floor that is not a number
+/// from 0 up to under 1 is refused by name.
+#[test]
+fn mimo_twr_followed_s_one_play_estimate_follows_the_setup_s_coherence_floor() {
+    use hertzforge_mimo_twr_law_math::followed::DEFAULT_TRUST_FLOOR;
+    let (model, ctx) = (model(), ctx(4));
+    let (n, m) = (4, 4);
+    let r = reference(9, n, NR, FS, (30.0, 800.0), 256, 512);
+    let build = |floor: Option<f64>| {
+        let law = FollowedLaw::new(&model, &ctx, FollowedParams::default()).unwrap();
+        match floor {
+            Some(f) => law.with_trust_floor(f).unwrap(),
+            None => law,
+        }
+    };
+    let probe = build(None);
+    assert_eq!(probe.trust_floor(), DEFAULT_TRUST_FLOOR);
+    assert_eq!(DEFAULT_TRUST_FLOOR, 0.8);
+    let before = probe.band_model().1.to_vec();
+    let d = build(None).seed(&r, Span::WHOLE).unwrap().drive;
+    let mut y = softer().respond(FS, &d, NR);
+    let mut rng = Rng::new(17);
+    let sigma = 0.3 * rms(&y);
+    for v in &mut y {
+        *v += sigma * rng.normal();
+    }
+    // The model after one play at the floor, and which (grid line, control)
+    // rows moved.
+    let play = |floor: Option<f64>| {
+        let mut law = build(floor);
+        law.seed(&r, Span::WHOLE).unwrap();
+        let out = law.iterate(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+        assert!(out.update.moved);
+        let after = law.band_model().1.to_vec();
+        let rows: Vec<bool> = after
+            .chunks(m)
+            .zip(before.chunks(m))
+            .map(|(a, b)| a != b)
+            .collect();
+        (after, rows, out.step.drive)
+    };
+    let (unstated, _, drive_unstated) = play(None);
+    let (at_08, rows_08, drive_08) = play(Some(0.8));
+    assert_eq!(unstated, at_08, "unstated is 0.8");
+    assert_eq!(drive_unstated, drive_08);
+    let count = |rows: &[bool]| rows.iter().filter(|x| **x).count();
+    let (low, rows_low, drive_low) = play(Some(0.5));
+    let (high, rows_high, drive_high) = play(Some(0.95));
+    // The step is taken through the moved model, so the drive changes too.
+    assert_ne!(drive_low, drive_08);
+    assert_ne!(drive_high, drive_08);
+    println!(
+        "rows of the band's model moved by one play (of {}): floor 0.5 {}, 0.8 {}, 0.95 {}",
+        rows_08.len(),
+        count(&rows_low),
+        count(&rows_08),
+        count(&rows_high)
+    );
+    assert!(
+        count(&rows_low) > count(&rows_08),
+        "a lower floor moves more"
+    );
+    assert!(
+        count(&rows_08) > count(&rows_high),
+        "a higher floor moves less"
+    );
+    // A row moved at a floor is moved, by the same amount, at every lower
+    // floor; one not moved keeps the identification's value.
+    for (lo, hi, a, b) in [
+        (&rows_low, &rows_08, &low, &at_08),
+        (&rows_08, &rows_high, &at_08, &high),
+    ] {
+        for (i, (l, h)) in lo.iter().zip(hi.iter()).enumerate() {
+            assert!(!h || *l, "row {i}");
+            if *h {
+                assert_eq!(a[i * m..(i + 1) * m], b[i * m..(i + 1) * m], "row {i}");
+            }
+        }
+    }
+    assert_eq!(n * (before.len() / (n * m)), rows_08.len());
+    for bad in [f64::NAN, -0.1, 1.0, 1.5] {
+        let e = FollowedLaw::new(&model, &ctx, FollowedParams::default())
+            .unwrap()
+            .with_trust_floor(bad)
+            .err()
+            .unwrap();
+        assert_eq!(e.name(), "model", "{bad}");
+    }
+}

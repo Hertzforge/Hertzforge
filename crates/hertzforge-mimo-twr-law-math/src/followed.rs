@@ -13,7 +13,10 @@
 //!   condition number of `G_dd` is at most `condition_limit` the play's
 //!   response is `H_play = G_yd G_dd^-1`. Each control's row moves toward
 //!   it, `H <- (1 - w c) H + w c H_play`, `c` that control's multiple
-//!   coherence in the play, 0 under the trust floor 0.8. Not on a line
+//!   coherence in the play, 0 under the trust floor: the setup's coherence
+//!   floor (the one the trust mask was drawn at,
+//!   [`FollowedLaw::with_trust_floor`]), or [`DEFAULT_TRUST_FLOOR`] where the
+//!   setup states none. Not on a line
 //!   where the play's drive is within the noise: the drive's power there
 //!   (the trace of `G_dd`) must be more than `noise_multiple` times the
 //!   drive noise in amplitude, the same test the two-play estimate makes.
@@ -81,8 +84,9 @@ use std::f64::consts::TAU;
 pub const ID: &str = "followed";
 
 /// The multiple coherence under which a control's row of the one-play
-/// estimate is not used: the identification's own trust floor.
-pub const TRUST_FLOOR: f64 = 0.8;
+/// estimate is not used where the setup states no coherence floor (the
+/// research testbed's, and the controller's default floor).
+pub const DEFAULT_TRUST_FLOOR: f64 = 0.8;
 
 /// The most a law of this kind may hold between calls, bytes: the model it
 /// updates, the last play's spectra and a segmented play's sums
@@ -513,6 +517,9 @@ pub struct FollowedLaw {
     /// band's record lines.
     prev: Vec<Option<Vec<C64>>>,
     sums: Option<PlaySums>,
+    /// The coherence under which a control's row of the one-play estimate
+    /// is not used.
+    trust_floor: f64,
 }
 
 impl FollowedLaw {
@@ -545,7 +552,28 @@ impl FollowedLaw {
             rung: None,
             prev: vec![None],
             sums: None,
+            trust_floor: DEFAULT_TRUST_FLOOR,
         })
+    }
+
+    /// The law with the one-play estimate's trust floor at `floor`, the
+    /// setup's coherence floor (the one the trust mask was drawn at), in
+    /// place of [`DEFAULT_TRUST_FLOOR`]. Refused unless it is a number from
+    /// 0 up to under 1.
+    pub fn with_trust_floor(mut self, floor: f64) -> Result<Self, Refusal> {
+        if !(floor.is_finite() && (0.0..1.0).contains(&floor)) {
+            return Err(Refusal::Model(format!(
+                "the coherence floor {floor} is not a number from 0 up to under 1"
+            )));
+        }
+        self.trust_floor = floor;
+        Ok(self)
+    }
+
+    /// The coherence under which a control's row of the one-play estimate
+    /// is not used.
+    pub fn trust_floor(&self) -> f64 {
+        self.trust_floor
     }
 
     /// The model it holds now on the band's grid lines: the first grid line
@@ -743,7 +771,7 @@ impl FollowedLaw {
                 let v = if gyy > 0.0 { num / gyy } else { 0.0 };
                 // The control's multiple coherence, 0 under the trust floor.
                 let ch = v.clamp(0.0, 1.0);
-                let cc = if ch >= TRUST_FLOOR { ch } else { 0.0 };
+                let cc = if ch >= self.trust_floor { ch } else { 0.0 };
                 for j in 0..m {
                     let a = (g * n + c) * m + j;
                     self.hg[a] = self.hg[a] * (1.0 - wr * cc) + h[c * m + j] * (wr * cc);

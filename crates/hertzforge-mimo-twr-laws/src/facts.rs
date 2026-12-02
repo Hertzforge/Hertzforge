@@ -233,8 +233,9 @@ pub fn limits(id: &str) -> Option<&'static str> {
         }
         "followed" => {
             "It moves its model toward what the plays measure, so it learns only on lines \
-             the plays excite, and a model moved by noise or distortion corrects toward the \
-             wrong structure. It needs the measurement noise stated (a parameter), since the \
+             the plays excite, and only from a control whose coherence in the play is at or \
+             over the setup's coherence floor; a model moved by noise or distortion corrects \
+             toward the wrong structure. It needs the measurement noise stated (a parameter), since the \
              setup does not carry it. Under a segmented call the model moves once per play, \
              after the last segment, so a long record learns one play late. It holds the last \
              play's spectra between plays and refuses a setup it could not hold."

@@ -8,6 +8,10 @@
 //! holds after the last play within [`DRIVE_BOUND`] and [`MODEL_BOUND`] of
 //! the testbed's, relative to the largest value of each, and the same counts
 //! of lines.
+//!
+//! The testbed's trust floor is fixed at 0.8, so the native law is given
+//! that floor as the setup's ([`TESTBED_TRUST_FLOOR`]), not left to its
+//! default.
 
 use hertzforge_mimo_twr_law_math::followed::{FollowedLaw, FollowedParams, Span};
 use hertzforge_mimo_twr_law_math::{Context, Model, C64};
@@ -25,6 +29,10 @@ const DRIVE_BOUND: f64 = 5e-14;
 /// bits of two spectra's difference into the model where the drive is weak
 /// (measured: 1.6e-12, on a two-play line of the wide setup).
 const MODEL_BOUND: f64 = 1e-11;
+
+/// The coherence under which the testbed's one-play estimate leaves out a
+/// control's row.
+const TESTBED_TRUST_FLOOR: f64 = 0.8;
 
 fn floats(v: &Value) -> Vec<f64> {
     v.as_array()
@@ -98,7 +106,11 @@ fn mimo_twr_followed_matches_the_testbed() {
             weights: floats(&c["weights"]),
         };
         let r = floats(&c["reference"]);
-        let mut law = FollowedLaw::new(&model, &ctx, params).unwrap();
+        let mut law = FollowedLaw::new(&model, &ctx, params)
+            .unwrap()
+            .with_trust_floor(TESTBED_TRUST_FLOOR)
+            .unwrap();
+        assert_eq!(law.trust_floor(), TESTBED_TRUST_FLOOR);
         let seed = law.seed(&r, Span::WHOLE).unwrap();
         let mut drive = floats(&c["seed_drive"]);
         let d = rel(&seed.drive, &drive);

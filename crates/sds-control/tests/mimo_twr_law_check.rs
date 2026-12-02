@@ -477,9 +477,9 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
 }
 
 /// `matrix` arms on hardware as a built-in, as the other modules' built-ins
-/// do, with no check record; `gradient` and `paired` run on the simulator
-/// only and are refused on hardware. The listing says so, and the
-/// simulator takes all three.
+/// do, with no check record; `gradient`, `paired` and `followed` run on the
+/// simulator only and are refused on hardware. The listing says so, and the
+/// simulator takes all four.
 #[test]
 fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never() {
     use hertzforge_random_laws::LawCatalog;
@@ -515,7 +515,7 @@ fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never(
     let m = check_of("matrix");
     assert_eq!(m["status"], "built_in", "{m}");
     assert_eq!(m["hardware"], true, "{m}");
-    for id in ["gradient", "paired"] {
+    for id in ["gradient", "paired", "followed"] {
         assert_eq!(arm(id), Some("law_simulator_only"), "{id} armed");
         assert!(sim(id));
         let c = check_of(id);
@@ -539,6 +539,7 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
     for (id, why) in [
         ("gradient", "its first step is too small"),
         ("paired", "it ignores the coupling between pairs"),
+        ("followed", "it moves its model during the run"),
     ] {
         let check = listed
             .iter()
