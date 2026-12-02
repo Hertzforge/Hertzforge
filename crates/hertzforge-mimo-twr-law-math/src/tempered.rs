@@ -7,14 +7,16 @@
 //!
 //! ```text
 //! g = gain x min(1, margin) x step_factor
-//! margin = (gamma2 - 0.8) / (margin_full - 0.8), at least 0
+//! margin = (gamma2 - floor) / (margin_full - floor), at least 0
 //! ```
 //!
 //! - **The margin** is the identification's quality there: `gamma2` is the
 //!   lowest multiple coherence, on the grid line nearest the record line,
 //!   of the controls that are trusted and weighted there. Full gain from
-//!   `margin_full` up, none at the trust floor 0.8. Without a coherence the
-//!   margin is 1.
+//!   `margin_full` up, none at the trust floor: the setup's coherence floor
+//!   (the one the trust mask was drawn at, [`TemperedLaw::with_trust_floor`]),
+//!   or [`DEFAULT_TRUST_FLOOR`] where the setup states none. Without a
+//!   coherence the margin is 1.
 //! - **The step factor** belongs to the grid line nearest the record line
 //!   (the error of one record line is too noisy to steer by near the end):
 //!   the grid line's error is the weighted error power summed over its
@@ -61,9 +63,10 @@ use crate::C64;
 /// The law's id.
 pub const ID: &str = "tempered";
 
-/// The multiple coherence at which the margin is zero: the identification's
-/// own trust floor.
-pub const TRUST_FLOOR: f64 = 0.8;
+/// The multiple coherence at which the margin is zero where the setup states
+/// no coherence floor (the research testbed's, and the controller's default
+/// floor).
+pub const DEFAULT_TRUST_FLOOR: f64 = 0.8;
 
 /// What a grid line's step factor is multiplied by after a play whose error
 /// grew there.
@@ -255,6 +258,8 @@ pub struct TemperedLaw {
     /// Each control's multiple coherence on the grid, `controls x lines`,
     /// or none.
     coherence: Option<Vec<f64>>,
+    /// The coherence at which the margin is zero.
+    trust_floor: f64,
     edges: [(f64, f64); 21],
     rung: Option<f64>,
     rules: Vec<Rule>,
@@ -301,10 +306,37 @@ impl TemperedLaw {
             params,
             mu,
             coherence: coherence.map(|c| c.to_vec()),
+            trust_floor: DEFAULT_TRUST_FLOOR,
             edges: band_edges(),
             rung: None,
             rules: Vec::new(),
         })
+    }
+
+    /// The law with its margin zero at `floor`, the setup's coherence floor
+    /// (the one the trust mask was drawn at) in place of
+    /// [`DEFAULT_TRUST_FLOOR`]. Refused unless it is a number from 0 up to
+    /// under `margin_full`.
+    pub fn with_trust_floor(mut self, floor: f64) -> Result<Self, Refusal> {
+        if !(floor.is_finite() && floor >= 0.0) {
+            return Err(Refusal::Model(format!(
+                "the coherence floor {floor} is not a number of 0 or more"
+            )));
+        }
+        if floor >= self.params.margin_full {
+            return Err(Refusal::Model(format!(
+                "the coherence floor {floor} is not under margin_full {}; lower the floor \
+                 or raise margin_full",
+                self.params.margin_full
+            )));
+        }
+        self.trust_floor = floor;
+        Ok(self)
+    }
+
+    /// The coherence at which the margin is zero.
+    pub fn trust_floor(&self) -> f64 {
+        self.trust_floor
     }
 
     /// Controls.
@@ -341,7 +373,7 @@ impl TemperedLaw {
             .map(|(c, _)| coh[c * lines + g])
             .fold(f64::INFINITY, f64::min);
         let low = if low.is_finite() { low } else { 1.0 };
-        ((low - TRUST_FLOOR) / (self.params.margin_full - TRUST_FLOOR)).max(0.0)
+        ((low - self.trust_floor) / (self.params.margin_full - self.trust_floor)).max(0.0)
     }
 
     /// `Z x` on one line; `false`, and the line counted in `dropped`, where

@@ -246,8 +246,8 @@ pub fn limits(id: &str) -> Option<&'static str> {
             "It guards against the error growing; it does not learn the structure. Where the \
              structure has moved from its identification it lowers the gain and steps bands \
              back to their best drive, which keeps a run from diverging but does not bring the \
-             error down faster than matrix. It reads the identification's coherence, so a \
-             poor identification gives it a small gain. Under a segmented call each segment \
+             error down faster than matrix. It reads the identification's coherence against \
+             the setup's coherence floor, so a poor identification gives it a small gain. Under a segmented call each segment \
              keeps its own rule. It holds the best drive of each band between plays and \
              refuses a setup it could not hold."
         }

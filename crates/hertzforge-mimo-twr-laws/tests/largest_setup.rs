@@ -442,7 +442,10 @@ fn mimo_twr_followed_s_law_file_at_the_largest_setup_stays_under_the_memory_cap(
 /// each third-octave band), which the law math states as `held_bytes`; the
 /// law file's linear memory must stay under the 256 MiB cap. Unlike
 /// `followed`'s, its hold grows with the count of segments, so it is run at
-/// the whole record of 1 048 576 frames.
+/// the whole record of 1 048 576 frames. Measured once at `followed`'s
+/// quarter record (262 144 frames, 15 segments): it holds 23.6 MiB and its
+/// most is 101.2 MiB, 70.5 MiB under the whole record's, so the quarter
+/// would not test the cap.
 #[test]
 fn mimo_twr_tempered_s_law_file_at_the_largest_setup_stays_under_the_memory_cap() {
     use hertzforge_law_sdk::twr_mimo::math::tempered::{held_bytes, HOLD_BUDGET_BYTES};

@@ -233,11 +233,12 @@ corrects exactly as `matrix` does. The research behind it, and the law check her
 default coherence floor of 0.8.
 
 **`tempered`** is `matrix` with its gain tempered line by line, and it takes every shape. The gain
-is lowered where the identification's coherence is weak (none at 0.8), halved on a frequency whose
-error grew on the last play and raised again where it fell, and in each third-octave band the law
-keeps the drive of the best play at the rung and goes back to it when the band's error rises more
-than a set amount (1 dB) over that best. It is a guard against divergence, not a better
-controller: in the research screen, on strongly nonlinear simulated structures, 14 of 36 runs
+is lowered where the identification's coherence is weak (none at the identification's coherence
+floor, set under Identification), halved on a frequency whose error grew on the last play and
+raised again where it fell, and in each third-octave band the law keeps the drive of the best play
+at the rung and goes back to it when the band's error rises more than a set amount (1 dB) over that
+best. It is a guard against divergence, not a better controller: in the research screen, run with
+the floor at 0.8, on strongly nonlinear simulated structures, 14 of 36 runs
 (39 percent) diverged with `matrix` and 2 (6 percent) with `tempered`, but neither law ended any
 of those runs inside tolerance. It runs on the simulator only. Its limits: it does not learn the
 structure, so a run it keeps from diverging may stall at a rung instead; a poor identification

@@ -18,7 +18,7 @@ use hertzforge_mimo_twr_law_math::matrix::{MatrixLaw, MatrixParams};
 use hertzforge_mimo_twr_law_math::segment::SegmentPlan;
 use hertzforge_mimo_twr_law_math::spectrum::channels_rfft;
 use hertzforge_mimo_twr_law_math::tempered::{
-    check_hold, held_bytes, TemperedLaw, TemperedParams, HOLD_BUDGET_BYTES,
+    check_hold, held_bytes, TemperedLaw, TemperedParams, DEFAULT_TRUST_FLOOR, HOLD_BUDGET_BYTES,
 };
 use hertzforge_mimo_twr_law_math::{Context, Model, RecordLaw};
 
@@ -188,6 +188,89 @@ fn mimo_twr_tempered_takes_no_step_where_the_coherence_is_at_the_trust_floor() {
     assert!(held < 1e-12, "{held:e}");
     assert!(halved < 1e-12, "{halved:e}");
     assert!(full < 1e-12, "{full:e}");
+}
+
+#[test]
+fn mimo_twr_tempered_lowers_the_lines_under_the_setup_s_coherence_floor() {
+    let (model, ctx) = (model(), ctx(4));
+    let r = reference(6, 4, NR, FS, (30.0, 800.0), 256, 512);
+    // Grid lines 100 to 199 Hz at 0.8, 300 to 399 Hz at 0.875, the rest 0.99.
+    let mut coh = vec![0.99; 4 * LINES];
+    for c in 0..4 {
+        for k in 100..200 {
+            coh[c * LINES + k] = 0.8;
+        }
+        for k in 300..400 {
+            coh[c * LINES + k] = 0.875;
+        }
+    }
+    let p = params(loose());
+    let matrix = MatrixLaw::new(&model, &ctx, matrix_params(p)).unwrap();
+    let lines = NR / 2 + 1;
+    let df = FS / NR as f64;
+    // For each group of lines (at 0.8, at 0.875, at 0.99): how far the step
+    // is from its share of matrix's step at `floor`, and the largest step,
+    // both relative to the drive's largest line.
+    let run = |floor: Option<f64>| {
+        let law = TemperedLaw::new(&model, &ctx, Some(&coh), p).unwrap();
+        let mut law = match floor {
+            Some(f) => law.with_trust_floor(f).unwrap(),
+            None => law,
+        };
+        let d0 = law.seed(&r, Span::WHOLE).unwrap().drive;
+        let y = moved(0.97).respond(FS, &d0, NR);
+        let t = law.iterate(&r, &y, &d0, -6.0, Span::WHOLE).unwrap();
+        let m = matrix.iterate(&r, &y, &d0).unwrap();
+        let (old, ours, theirs) = (
+            channels_rfft(&d0, 4, NR).unwrap(),
+            channels_rfft(&t.step.drive, 4, NR).unwrap(),
+            channels_rfft(&m.drive, 4, NR).unwrap(),
+        );
+        let scale = old.iter().fold(0.0f64, |a, v| a.max(v.norm()));
+        let f0 = floor.unwrap_or(DEFAULT_TRUST_FLOOR);
+        let share = |c: f64| ((c - f0) / (p.margin_full - f0)).clamp(0.0, 1.0);
+        let (mut off, mut step_at) = ([0.0f64; 3], [0.0f64; 3]);
+        for k in 0..lines {
+            let f = k as f64 * df;
+            let (g, c) = if (100.0..=198.5).contains(&f) {
+                (0, 0.8)
+            } else if (300.0..=398.5).contains(&f) {
+                (1, 0.875)
+            } else if (500.0..=800.0).contains(&f) {
+                (2, 0.99)
+            } else {
+                continue;
+            };
+            for j in 0..4 {
+                let i = j * lines + k;
+                let (step, want) = (ours[i] - old[i], theirs[i] - old[i]);
+                off[g] = off[g].max((step - want * share(c)).norm() / scale);
+                step_at[g] = step_at[g].max(step.norm() / scale);
+            }
+        }
+        println!("floor {floor:?}: off its share {off:?}, largest step {step_at:?}");
+        assert!(off.iter().all(|o| *o < 1e-12), "{floor:?}: {off:?}");
+        step_at
+    };
+    // Unstated, the floor is 0.8: the lines at 0.8 take no step, those at
+    // 0.875 half of matrix's.
+    let at = run(None);
+    assert!(at[0] < 1e-12 && at[1] > 1e-6 && at[2] > 1e-6, "{at:?}");
+    // At 0.875 the lines at 0.875 take none either.
+    let at = run(Some(0.875));
+    assert!(at[0] < 1e-12 && at[1] < 1e-12 && at[2] > 1e-6, "{at:?}");
+    // At 0.7 the lines at 0.8 are stepped, by 0.4 of matrix's step.
+    let at = run(Some(0.7));
+    assert!(at[0] > 1e-6 && at[1] > 1e-6 && at[2] > 1e-6, "{at:?}");
+    // A floor not under margin_full, or not a number of 0 or more, is
+    // refused by name.
+    for bad in [p.margin_full, 0.99, -0.1, f64::NAN] {
+        let e = TemperedLaw::new(&model, &ctx, Some(&coh), p)
+            .unwrap()
+            .with_trust_floor(bad)
+            .unwrap_err();
+        assert_eq!(e.name(), "model", "{bad}");
+    }
 }
 
 #[test]

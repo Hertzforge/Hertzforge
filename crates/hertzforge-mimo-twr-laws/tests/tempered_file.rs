@@ -122,3 +122,28 @@ fn mimo_twr_tempered_s_law_file_gives_its_native_drive_whole_and_segmented() {
     assert_eq!(runs, 12);
     assert!(worst <= BOUND, "{worst:e}");
 }
+
+/// The setup's coherence floor reaches the law file as it reaches the native
+/// law: at the tuned full-gain coherence 0.99 and every line at 0.95, the mean
+/// gain is 0.5 x (0.95 - floor) / (0.99 - floor): 0.3947 at the floor 0.8
+/// (and when the setup states none), 0.4310 at 0.7 and 0.2778 at 0.9.
+#[test]
+fn mimo_twr_tempered_s_law_file_reads_the_setup_s_coherence_floor() {
+    let mut gains = Vec::new();
+    for floor in [None, Some(0.8), Some(0.7), Some(0.9)] {
+        let mut s = setup(3, 3, 1024, None);
+        s.model.coherence_floor = floor;
+        let (w, moves) = both(&tuned(), &s);
+        let g: f64 = moves[1].split('/').nth(1).unwrap().parse().unwrap();
+        let want = floor.map_or(0.5 * 0.15 / 0.19, |f| 0.5 * (0.95 - f) / (0.99 - f));
+        println!(
+            "tempered tuned 3x3, coherence floor {floor:?}: mean gain {g}, worst difference \
+             {w:e} V"
+        );
+        assert!(w <= BOUND, "{w:e}");
+        assert!((g - want).abs() < 1e-12, "{floor:?}: {g} against {want}");
+        gains.push(g);
+    }
+    assert_eq!(gains[0], gains[1], "no floor stated is 0.8");
+    assert!(gains[2] > gains[1] && gains[3] < gains[1], "{gains:?}");
+}

@@ -456,7 +456,7 @@ pub const TEMPERED: LawDecl = LawDecl {
     version: "0.1.0",
     summary: "Corrects the drive as matrix does, D+ = D + g Z (R - Y), with the gain set on \
               each line: lowered where the identification's coherence is under the margin \
-              (none at 0.8), halved on a grid line after each play whose error grew there and \
+              (none at the setup's coherence floor), halved on a grid line after each play whose error grew there and \
               raised again by 1.5 after one whose error fell. In each third-octave band it \
               keeps the drive of the play with the least error at the rung, and gives the \
               band that drive back when its error rises more than the step back over it. \
@@ -481,7 +481,8 @@ pub const TEMPERED: LawDecl = LawDecl {
             key: "margin_full",
             label: "Full-gain coherence",
             help: "The identification's multiple coherence from which a line gets the full \
-                   gain, 0.85 to 1. Under it the gain falls in proportion, to none at 0.8; a \
+                   gain, 0.85 to 1, over the setup's coherence floor. Under it the gain falls \
+                   in proportion, to none at that floor (0.8 when the setup states none); a \
                    line's coherence is the lowest of the weighted controls' there.",
             knob: number(0.85, 1.0, 0.01, 0.95, ""),
         },
@@ -688,9 +689,9 @@ impl Config {
     }
 
     /// Build the law for a model and context. A refusal is named. A law that
-    /// reads the setup's coherence floor (`followed`) takes its default 0.8,
-    /// and `tempered` is built without a coherence: its margin is 1
-    /// everywhere ([`Config::build_with`] gives them the setup's).
+    /// reads the setup's coherence floor (`followed`, `tempered`) takes its
+    /// default 0.8, and `tempered` is built without a coherence: its margin
+    /// is 1 everywhere ([`Config::build_with`] gives them the setup's).
     pub fn build(&self, model: &Model, ctx: &Context) -> Result<BuiltLaw, Refusal> {
         self.build_with(model, ctx, None, None)
     }
@@ -698,8 +699,9 @@ impl Config {
     /// [`Config::build`] with each control's multiple coherence on the
     /// model's grid, `controls x lines`, and the coherence floor the trust
     /// mask was drawn at, for the laws that read them (`tempered` the
-    /// coherence; `followed` the floor, whose one-play estimate uses no
-    /// control's row under it, or under its default 0.8 where none is
+    /// coherence and the floor, its margin zero at that floor; `followed`
+    /// the floor, whose one-play estimate uses no control's row under it;
+    /// each takes its default 0.8 where none is
     /// given); the others ignore them.
     pub fn build_with(
         &self,
@@ -725,7 +727,12 @@ impl Config {
                 BuiltLaw::Followed(Box::new(law))
             }
             Config::Tempered(p) => {
-                BuiltLaw::Tempered(Box::new(TemperedLaw::new(model, ctx, coherence, *p)?))
+                let law = TemperedLaw::new(model, ctx, coherence, *p)?;
+                let law = match coherence_floor {
+                    Some(f) => law.with_trust_floor(f)?,
+                    None => law,
+                };
+                BuiltLaw::Tempered(Box::new(law))
             }
         })
     }
@@ -1204,7 +1211,32 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.name(), "model");
         assert!(c.build_for_calls(&model, &ctx, &[], None, 256, 1).is_ok());
-        // At the trust floor everywhere, no line is stepped.
+        // At the trust floor everywhere, no line is stepped: the default
+        // floor when the setup states none, and the setup's when it does.
+        for floor in [None, Some(0.8)] {
+            let mut held = c
+                .build_for_calls(&model, &ctx, &[0.8; 66], floor, 256, 1)
+                .unwrap();
+            let d = held.seed_call(&r, Span::WHOLE).unwrap().drive;
+            let y: Vec<f64> = d.iter().map(|v| 0.5 * v).collect();
+            let out = held.iterate_call(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+            assert_eq!(out.values[5], (MEAN_GAIN.to_string(), 0.0), "{floor:?}");
+        }
+        // The setup's floor reaches the law: at 0.7 the same lines get
+        // 0.25 x (0.8 - 0.7) / (0.95 - 0.7) = 0.1.
+        let mut lower = c
+            .build_for_calls(&model, &ctx, &[0.8; 66], Some(0.7), 256, 1)
+            .unwrap();
+        let d = lower.seed_call(&r, Span::WHOLE).unwrap().drive;
+        let y: Vec<f64> = d.iter().map(|v| 0.5 * v).collect();
+        let out = lower.iterate_call(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+        assert_eq!(out.values[5].0, MEAN_GAIN);
+        assert!((out.values[5].1 - 0.1).abs() < 1e-12, "{:?}", out.values[5]);
+        // A floor at or over margin_full is refused by name.
+        let e = c
+            .build_for_calls(&model, &ctx, &[0.8; 66], Some(0.95), 256, 1)
+            .unwrap_err();
+        assert_eq!(e.name(), "model");
         let mut held = c
             .build_for_calls(&model, &ctx, &[0.8; 66], None, 256, 1)
             .unwrap();

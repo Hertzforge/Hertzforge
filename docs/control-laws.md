@@ -1690,8 +1690,11 @@ inverse of the identification, and its model never moves. What changes is the ga
 record line after each play as the gain setting times two factors:
 
 - **The identification's coherence.** The lowest multiple coherence of the weighted controls on the
-  grid line nearest the record line sets a margin, `(c - 0.8) / (margin_full - 0.8)`, at most 1:
-  the full gain from `margin_full` up, less below it, and none at 0.8 or under.
+  grid line nearest the record line sets a margin, `(c - floor) / (margin_full - floor)`, at most
+  1: the full gain from `margin_full` up, less below it, and none at the floor or under. The floor
+  follows the setup: it is the identification's coherence floor, the one under which the
+  controller does not trust a control's line (default 0.8; a setup that states none is read as
+  0.8). A floor at or over `margin_full` is refused when the law is built.
 - **The line's own history at the rung.** Each grid line has a step factor that starts at 1. After
   a play whose weighted error on the grid line's record lines grew since the play before, the
   factor halves; after one where it did not grow, it rises by half again, to at most 1.
@@ -1714,7 +1717,9 @@ put: `followed` learns the structure, `tempered` only holds back where it is wro
 
 Simulation evidence, from the research screen that admitted it. It was run on simulated
 structures, not a shaker, with its growth limits at 120, 120 and 40 dB as every law in the screen
-was, which are also the defaults of `tempered` and `matrix` here. It passed the screen narrowly. On the linear tier
+was, which are also the defaults of `tempered` and `matrix` here. The screen's trust floor was
+fixed at 0.8, the product's default coherence floor; at another floor the margin moves with it. It
+passed the screen narrowly. On the linear tier
 its median error was 0.07 dB above `matrix`'s, and on the realistic tier 0.02 dB below. It was
 better than `matrix` in one of the screen's cells only: strong nonlinear structures, references
 whose level changes through the record, played on the structure's own shakers, where its median
@@ -1731,7 +1736,8 @@ played was the same as `matrix`'s, 24. It is a guard against divergence, not a b
 In this product's law check (above) it passes every scored case, natively and as its law file. It
 ended 0.01 to 0.06 points of error above `matrix` (6.84 against 6.80 percent on the linear 4 x 4),
 except the wide setup, 0.01 below, and the tall setup, 0.18 below (6.20 against 6.38 percent, its
-worst control 8.55 against 8.97). None of these differences changes a verdict. The
+worst control 8.55 against 8.97). None of these differences changes a verdict. The check
+identifies at the default coherence floor, 0.8. The
 check's structures are close to linear, so they do not exercise what `tempered` is for; on the
 moderate softening plate it completed as `matrix` did, after 4 plays at full level, at 8.51 against
 8.46 percent.
@@ -1746,7 +1752,7 @@ Its own parameters, besides the shared ones (its `gain` default is `matrix`'s, 0
 | Key | What it does |
 |---|---|
 | `floor` | mu as a fraction of the band's largest singular value of the identification, 0.01 to 0.3 (default 0.01) |
-| `margin_full` | The identification's multiple coherence from which a line gets the full gain, 0.85 to 1 (default 0.95). Under it the gain falls in proportion, to none at 0.8 |
+| `margin_full` | The identification's multiple coherence from which a line gets the full gain, 0.85 to 1 (default 0.95), over the setup's coherence floor. Under it the gain falls in proportion, to none at that floor |
 | `step_back_db` | How far a third-octave band's error may rise over the least it has had at the rung before the band is given that play's drive back, 0.1 to 6 dB (default 1) |
 
 Besides the shared values it reports `step_back_bands`, the bands given their best drive back, and
@@ -1763,10 +1769,11 @@ law file's memory peaked at 171.7 MiB of the 256 MiB a law file may use.
 Its limits. It does not learn the structure: on a structure unlike its identification it lowers
 the gain and steps bands back, which keeps the run near its best drive but does not correct toward
 the structure under test, so the run may stall at a rung instead. It reads the identification's
-coherence, so a poor identification gives it a small gain or none on those lines. Its step back
-judges a whole third-octave band, so a band whose error rose on a few lines gives up the step on
-all of them. The rule's constants (the trust floor 0.8, the halving and the 1.5 recovery, the
-third-octave bands) are fixed. Its evidence is the one narrow screen result above, on simulated
+coherence, so a poor identification gives it a small gain or none on those lines; a higher
+coherence floor in the setup lowers the gain on more of them. Its step back judges a whole
+third-octave band, so a band whose error rose on a few lines gives up the step on all of them.
+The rule's other constants (the halving and the 1.5 recovery, the third-octave bands) are
+fixed. Its evidence is the one narrow screen result above, on simulated
 structures.
 
 ## Importing a law

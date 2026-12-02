@@ -11,6 +11,10 @@
 //! the testbed's, relative to its largest sample, the same counts of lines
 //! and of bands stepped back, and the mean gain within [`GAIN_BOUND`].
 //!
+//! The testbed's trust floor is fixed at 0.8, so the native law is given
+//! that floor as the setup's ([`TESTBED_TRUST_FLOOR`]), not left to its
+//! default.
+//!
 //! The rule's decisions are comparisons of error powers. The generating
 //! script prints how close each came to its line: the closest was 1e-4
 //! decades (a factor of 2.3e-4), far from where two transforms' last bits
@@ -27,6 +31,9 @@ const DRIVE_BOUND: f64 = 5e-14;
 
 /// The largest difference in the mean gain, relative.
 const GAIN_BOUND: f64 = 1e-12;
+
+/// The coherence at which the testbed's margin is zero.
+const TESTBED_TRUST_FLOOR: f64 = 0.8;
 
 fn floats(v: &Value) -> Vec<f64> {
     v.as_array()
@@ -102,7 +109,11 @@ fn mimo_twr_tempered_matches_the_testbed() {
         };
         let coherence = floats(&c["coherence"]);
         let r = floats(&c["reference"]);
-        let mut law = TemperedLaw::new(&model, &ctx, Some(&coherence), params).unwrap();
+        let mut law = TemperedLaw::new(&model, &ctx, Some(&coherence), params)
+            .unwrap()
+            .with_trust_floor(TESTBED_TRUST_FLOOR)
+            .unwrap();
+        assert_eq!(law.trust_floor(), TESTBED_TRUST_FLOOR);
         let seed = law.seed(&r, Span::WHOLE).unwrap();
         let mut drive = floats(&c["seed_drive"]);
         let d = rel(&seed.drive, &drive);
