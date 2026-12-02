@@ -278,10 +278,16 @@ The law check has a scored row for this guard: on the wide structure, a tone of 
 added to the drive of the law under check and doubled every play, and the row passes only when the
 guard ends the run before such a play is sent, with no drive refused by its ceiling first.
 
-What it does not cover: a drive combination the controls see only faintly (that is large drive for
-small response, which the regularization, the first drive bound and the ceilings bound), a model
-that no longer fits the test article, and what the unseen drive does away from the controls
-(monitor channels with limits are the guard for that).
+What it does not cover:
+
+- **Drive the controls see only faintly.** Within the band, a drive combination the controls see at
+  all, however faintly, counts as seen: this guard reads it as 0 percent unseen, down to the
+  precision of the arithmetic. Such drive is large drive for small response. It is bounded by the
+  law's regularization, by the first drive bound (on the first drive only) and by each drive's
+  ceiling, not by this guard.
+- **A model that no longer fits the test article.** The split is the identified model's.
+- **What the unseen drive does away from the controls.** Monitor channels with limits are the
+  guard for that.
 
 ## What the Verdict Checks
 
