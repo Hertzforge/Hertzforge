@@ -263,7 +263,8 @@ Two readings come from it, shown for every play in the readings table:
   given), from the whole unseen record, in the band and out of it. This one is not diluted by the
   rest of the drive.
 
-Each has an alarm and a stop, set under **Unseen Drive** in Tolerances:
+Each has an alarm and a stop, set under **Unseen Drive** in Tolerances (on a setup with as many
+controls as drives or more that panel is titled **Drive Outside the Band**):
 
 | Limit | Alarm | Stop |
 |---|---|---|
@@ -271,17 +272,23 @@ Each has an alarm and a stop, set under **Unseen Drive** in Tolerances:
 | Unseen peak on any drive, of its ceiling | 10 % | 25 % |
 
 A limit is reached at or over its value. An alarm is shown with the play and recorded, and changes
-nothing. A stop means the play is not sent; a reading that cannot be made stops the play too. In the automatic mode the run ends safe at its rung. In the manual mode the run holds with the
+nothing. A stop means the play is not sent; a reading that cannot be made stops the play too. In
+the automatic mode the run ends safe at its rung. In the manual mode the run holds with the
 reason and the refused drive's readings, and offers **Replay Last Drive** (the last drive that was
 played, once more, at the lower of the rung it was played at and the rung in force), **Down One
 Rung** (that drive, one rung below that; the next play is yours) and **End the Run**. No answer
-raises the level: after a move down a rung, a replay stays at the rung in force. A choice the hold does not offer is refused and changes nothing.
+raises the level: after a move down a rung, a replay stays at the rung in force. A choice the hold
+does not offer is refused and changes nothing.
 
 The yardstick is always the identified model, whatever model a law keeps for itself. A law that
 uses the spare drives on purpose needs the limits raised, up to off (an empty field); the record
 keeps the values used. On a hardware station every setup must state both stops as numbers under
 100 %: with either off, or at 100 % or more (which never stops a play), arming is refused, as it is
 for a drive with no ceiling.
+
+Drive at DC counts as outside the band on every setup, so a law that drives a reference's mean is
+held to these limits, and on a hardware station it cannot turn the stops off. The built-in laws
+never drive DC.
 
 The law check has a scored row for this guard: on the wide structure, a tone of unseen drive is
 added to the drive of the law under check and doubled every play, and the row passes only when the
@@ -300,6 +307,14 @@ What it does not cover:
 - **A model that no longer fits the test article.** The split is the identified model's.
 - **What the unseen drive does away from the controls.** Monitor channels with limits are the
   guard for that.
+
+A known limit: when a law file's record is long enough to be split into segments (see "Imported
+Laws"), the joined drive today carries a small amount of drive outside the band, and it counts
+toward this guard. Measured through the controller on the 24 by 12 structure at 65,536 frames, its
+share was at most 0.06 % of the drive's energy and its peak at most 2.3 % of a ceiling, 13 to 17 %
+of the drive's own peak, growing slowly over the plays. At the default limits the peak alarm would
+be reached only by a drive peaking above about 60 % of its ceiling. A fix to the join is in
+progress separately.
 
 ## What the Verdict Checks
 
