@@ -241,8 +241,9 @@ pub fn drive_readings(
 /// the band, DC included, the whole drive, since the model is not trusted
 /// there to say the controls see it. Its energy share of the whole drive's
 /// energy, and each drive's peak of its time record, in volts and against
-/// `ceilings`. `None` when the model gave no split or the record cannot be
-/// transformed. A drive with no energy reads 0: nothing is divided by zero.
+/// `ceilings`. `None` when the reading cannot be made: the model gave no
+/// split, the record cannot be transformed, or the unseen record or its
+/// energy is not a number. A drive with no energy reads 0: nothing is divided by zero.
 pub fn unseen_drive(
     drive: &[f64],
     drives: usize,
@@ -289,12 +290,20 @@ pub fn unseen_drive(
             den += w * d.norm_sqr();
         }
     }
+    if !(num.is_finite() && den.is_finite()) {
+        return None;
+    }
     let share_pct = if den > 0.0 {
         (100.0 * num / den).clamp(0.0, 100.0)
     } else {
         0.0
     };
     let time = channels_irfft(&unseen, drives, len).ok()?;
+    // A sample that is not a number makes the reading one that cannot be
+    // made: the peak would otherwise pass over it.
+    if time.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
     let peak_v: Vec<f64> = time.chunks(len.max(1)).map(peak).collect();
     let peak_pct = peak_v
         .iter()
@@ -509,5 +518,30 @@ mod tests {
         let u = read(&both);
         assert!((u.share_pct - want).abs() < 1e-6, "{} {want}", u.share_pct);
         assert!((u.peak_v[0] - 0.3).abs() < 1e-9, "{u:?}");
+    }
+
+    #[test]
+    fn mimo_twr_an_unseen_record_that_is_not_a_number_is_a_reading_that_cannot_be_made() {
+        // A split with one entry not a number: the unseen drive on that
+        // drive is not a number on every line of the band.
+        let mut p = MatrixStack::zeros(4, 2, 2);
+        for k in 0..4 {
+            p.set(k, 0, 0, C64::new(1.0, 0.0));
+            p.set(k, 1, 1, C64::new(1.0, 0.0));
+        }
+        p.set(1, 1, 0, C64::new(f64::NAN, 0.0));
+        let (fs, len) = (1024.0, 1024);
+        let drive: Vec<f64> = (0..2 * len)
+            .map(|t| (2.0 * std::f64::consts::PI * 100.0 * (t % len) as f64 / fs).sin())
+            .collect();
+        assert_eq!(
+            unseen_drive(&drive, 2, Some(&p), 100.0, fs, (20.0, 200.0), &[10.0, 10.0]),
+            None
+        );
+        // The same split whole reads a number.
+        p.set(1, 1, 0, C64::new(0.0, 0.0));
+        let u = unseen_drive(&drive, 2, Some(&p), 100.0, fs, (20.0, 200.0), &[10.0, 10.0])
+            .expect("a reading");
+        assert!(u.share_pct < 1e-9, "{u:?}");
     }
 }
