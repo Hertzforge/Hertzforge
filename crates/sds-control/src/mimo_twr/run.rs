@@ -1378,9 +1378,12 @@ impl Actor {
         );
     }
 
-    /// The unseen drive's hold answered: the last drive played again at once,
-    /// down a rung with it (the next play is the operator's), or the end. A
-    /// choice the hold does not offer is refused and changes nothing.
+    /// The unseen drive's hold answered: the last drive played again at once
+    /// at the level it was played at, down with it to one rung below that
+    /// level (the next play is the operator's), or the end. A replay or a
+    /// rung down that moves the run's rung is a `level` entry on the
+    /// timeline. A choice the hold does not offer is refused and changes
+    /// nothing.
     fn resolve_unseen_hold(&mut self, choice: UnseenHoldChoice) -> Result<(), MethodError> {
         if !(self.view.state == MtState::Held && self.view.phase == "unseen_drive_hold") {
             return Err(wrong_state(&self.view, "Answering the hold"));
@@ -1405,6 +1408,54 @@ impl Actor {
         if self.interrupted() {
             return Ok(());
         }
+        if choice == UnseenHoldChoice::End {
+            return Ok(());
+        }
+        // The rung the engine plays the answer at: the one the last drive
+        // was played at, or the one below it.
+        let from = self.view.rung.unwrap_or(0);
+        let to_db = self.engine.as_ref().map(|e| e.next_rung_db());
+        let rung = to_db
+            .and_then(|db| {
+                self.view
+                    .levels_db
+                    .iter()
+                    .position(|l| (l - db).abs() <= 1e-9)
+            })
+            .unwrap_or(from);
+        if rung != from {
+            let (from_db, level) = (
+                self.view.levels_db.get(from).copied().unwrap_or(0.0),
+                self.view.levels_db.get(rung).copied().unwrap_or(0.0),
+            );
+            self.view.rung = Some(rung);
+            self.view.level_db = Some(level);
+            self.view.plays.at_rung = 0;
+            self.rung_moved_at = self.engine.as_ref().map(|e| e.reports().len());
+            let (action, words) = match choice {
+                UnseenHoldChoice::RungDown => (
+                    "rung_down",
+                    "rung down: below the level the last drive was played at",
+                ),
+                _ => (
+                    "rung_jump",
+                    "back to the level the last drive was played at, to replay it",
+                ),
+            };
+            self.shared.add_log_data(
+                "level",
+                format!(
+                    "{words}: from {} dB to {} dB; the next play is there",
+                    num(from_db),
+                    num(level)
+                ),
+                Some(
+                    json!({"action": action, "by": "operator", "from_rung": from,
+                            "rung": rung, "from_db": num(from_db),
+                            "level_db": num(level)}),
+                ),
+            );
+        }
         match choice {
             UnseenHoldChoice::ReplayLast => {
                 let playing = self
@@ -1417,32 +1468,7 @@ impl Actor {
                 );
                 self.owed = 1;
             }
-            UnseenHoldChoice::RungDown => {
-                let from = self.view.rung.unwrap_or(0);
-                let rung = from.saturating_sub(1);
-                let (from_db, level) = (
-                    self.view.levels_db.get(from).copied().unwrap_or(0.0),
-                    self.view.levels_db.get(rung).copied().unwrap_or(0.0),
-                );
-                self.view.rung = Some(rung);
-                self.view.level_db = Some(level);
-                self.view.plays.at_rung = 0;
-                self.rung_moved_at = self.engine.as_ref().map(|e| e.reports().len());
-                self.shared.add_log_data(
-                    "level",
-                    format!(
-                        "rung down: from {} dB to {} dB; the next play is there",
-                        num(from_db),
-                        num(level)
-                    ),
-                    Some(
-                        json!({"action": "rung_down", "by": "operator", "from_rung": from,
-                                "rung": rung, "from_db": num(from_db),
-                                "level_db": num(level)}),
-                    ),
-                );
-                self.set(MtState::Running, "waiting");
-            }
+            UnseenHoldChoice::RungDown => self.set(MtState::Running, "waiting"),
             UnseenHoldChoice::End => {}
         }
         Ok(())

@@ -93,8 +93,8 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 
 /** The unseen drive's hold choices, as the hold card offers them. */
 export const UNSEEN_CHOICE_WORDS: Record<MimoTwrUnseenHoldChoice, { label: string; help: string }> = {
-	replay_last: { label: 'Replay Last Drive', help: 'Play the last drive that was played once more, at this rung.' },
-	rung_down: { label: 'Down One Rung', help: 'Take the last drive that was played down one rung; the next play is yours.' },
+	replay_last: { label: 'Replay Last Drive', help: 'Play the last drive that was played once more, at the level it was played at; the run goes back to that rung if it has moved on.' },
+	rung_down: { label: 'Down One Rung', help: 'Take the last drive that was played to one rung below the level it was played at; the next play is yours.' },
 	end: { label: 'End the Run', help: 'End the run safe here.' }
 };
 

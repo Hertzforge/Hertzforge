@@ -230,9 +230,10 @@ pub struct MimoTwrEngine {
     play_records: LawRecordRing<PlayRecord>,
     /// What the law check changes in the run.
     perturbation: CheckPerturbation,
-    /// The last drive that was played, at full level: what the unseen
-    /// drive's hold offers to play again.
-    last_played: Option<Vec<f64>>,
+    /// The last drive that was played, at full level, and the rung it was
+    /// played at: what the unseen drive's hold offers to play again, at that
+    /// rung.
+    last_played: Option<(Vec<f64>, usize)>,
     /// Every play the unseen drive's stop refused, the last one the hold in
     /// force while the phase is [`Phase::UnseenDriveHold`].
     unseen_holds: Vec<UnseenHold>,
@@ -2047,7 +2048,7 @@ impl MimoTwrEngine {
             }
             guard_alarms = alarms;
         }
-        self.last_played = Some(drive_full.clone());
+        self.last_played = Some((drive_full.clone(), self.rung));
         let plan = self.watch_plan(Some(s));
         self.plays_at_rung += 1;
         let play_index = self.reports.len() as u64 + 1;
@@ -2617,9 +2618,9 @@ impl MimoTwrEngine {
         let manual = self.config.ladder.mode == LadderMode::Manual;
         let mut choices = Vec::new();
         if manual {
-            if self.last_played.is_some() {
+            if let Some((_, at)) = self.last_played {
                 choices.push(UnseenHoldChoice::ReplayLast);
-                if self.rung > 0 {
+                if at > 0 {
                     choices.push(UnseenHoldChoice::RungDown);
                 }
             }
@@ -2652,10 +2653,12 @@ impl MimoTwrEngine {
     }
 
     /// Answer the unseen drive's hold with one of the choices it offers:
-    /// play the last drive that was played again at the rung in force, go
-    /// down one rung with it (the rung starts afresh), or end the run safe.
-    /// A choice the hold does not offer, or an answer when the run is not so
-    /// held, is refused and changes nothing.
+    /// play the last drive that was played again at the rung it was played
+    /// at (the run goes back to that rung, afresh, when it is not the rung
+    /// in force), go down with it to one rung below the rung it was played
+    /// at (that rung starts afresh), or end the run safe. A choice the hold
+    /// does not offer, or an answer when the run is not so held, is refused
+    /// and changes nothing.
     pub fn resolve_unseen_hold(&mut self, choice: UnseenHoldChoice) -> Result<(), EngineError> {
         if self.phase != Phase::UnseenDriveHold {
             return Err(self.wrong_state());
@@ -2677,17 +2680,30 @@ impl MimoTwrEngine {
         }
         match choice {
             UnseenHoldChoice::ReplayLast => {
-                self.drive = self.last_played.clone();
+                let (drive, at) = self
+                    .last_played
+                    .clone()
+                    .expect("offered with a drive played");
+                self.drive = Some(drive);
                 self.limited = true;
                 self.state = RunState::Running;
-                self.phase = self.held_from.take().unwrap_or(Phase::Iterating);
+                let from = self.held_from.take().unwrap_or(Phase::Iterating);
+                if at == self.rung {
+                    self.phase = from;
+                } else {
+                    self.enter_rung(at);
+                }
             }
             UnseenHoldChoice::RungDown => {
-                self.drive = self.last_played.clone();
+                let (drive, at) = self
+                    .last_played
+                    .clone()
+                    .expect("offered with a drive played");
+                self.drive = Some(drive);
                 self.limited = true;
                 self.state = RunState::Running;
                 self.held_from = None;
-                self.enter_rung(self.rung - 1);
+                self.enter_rung(at - 1);
             }
             UnseenHoldChoice::End => {
                 self.held_from = None;

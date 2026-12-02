@@ -330,7 +330,10 @@ fn held_after_a_play(st: &Station) -> MimoTwrEngine {
 
 #[test]
 fn mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_ends() {
-    // Replay: the last drive played is played again at the rung in force.
+    let rungs = wide_config(LadderMode::Manual).ladder.rungs_db;
+    // Replay: the last drive played is played again at the level it was
+    // played at. Here the refused play was the first at a new rung, so the
+    // run goes back to the rung below it.
     let st = Station::new(station(WIDE));
     let mut e = held_after_a_play(&st);
     let hold = e.unseen_hold().cloned().unwrap();
@@ -343,23 +346,23 @@ fn mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_end
             UnseenHoldChoice::End
         ]
     );
-    let (rung, sent) = (e.next_rung_db(), starts(&st));
+    let (held_at, sent) = (e.next_rung_db(), starts(&st));
+    let played_at = e.reports().last().unwrap().rung_db;
+    assert!(played_at < held_at, "{played_at} {held_at}");
     let last = st.log.lock().unwrap().peak_written[sent - 1];
     e.resolve_unseen_hold(UnseenHoldChoice::ReplayLast).unwrap();
     assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
     assert_eq!(e.unseen_hold(), None);
+    assert_eq!(e.next_rung_db(), played_at);
     let again = e.play().unwrap().clone();
-    assert_eq!(again.rung_db, rung);
+    assert_eq!((again.rung_db, again.plays_at_rung), (played_at, 1));
     assert!(again.limited);
     assert_eq!(starts(&st), sent + 1);
-    // The same drive, at the rung in force rather than the one it was
-    // played at.
+    // The same drive at the same level: the same peak written.
     let now = st.log.lock().unwrap().peak_written[sent];
-    let before = e.reports()[e.reports().len() - 2].rung_db;
-    let up = 10f64.powf((rung - before) / 20.0);
     assert!(
-        ((now / last) as f64 / up - 1.0).abs() < 1e-3,
-        "{last} then {now} V, {up}"
+        ((now / last) as f64 - 1.0).abs() < 1e-6,
+        "{last} then {now} V"
     );
     // The answer is kept with the hold.
     assert_eq!(
@@ -367,18 +370,62 @@ fn mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_end
         Some(UnseenHoldChoice::ReplayLast)
     );
 
-    // Down a rung: the rung starts afresh one below with the same drive.
+    // Replay where the refused play was at the rung the last drive was
+    // played at: the run stays at that rung, in the phase it held from.
+    let st = Station::new(station(WIDE));
+    let mut e = engine(wide_config(LadderMode::Manual), probed(TONE), &st);
+    let err = loop {
+        if let Err(err) = e.play() {
+            break err;
+        }
+        assert!(e.reports().len() < 60, "never refused:\n{}", plays_line(&e));
+    };
+    assert_eq!(err.reason(), "unseen_drive", "{err}\n{}", plays_line(&e));
+    let played_at = e.reports().last().unwrap().rung_db;
+    assert_eq!(e.next_rung_db(), played_at);
+    let hold = e.unseen_hold().cloned().unwrap();
+    // At the first rung there is no rung below.
+    assert_eq!(played_at, rungs[0]);
+    assert_eq!(
+        hold.choices,
+        vec![UnseenHoldChoice::ReplayLast, UnseenHoldChoice::End]
+    );
+    let before = e.reports().last().unwrap().plays_at_rung;
+    let sent = starts(&st);
+    let last = st.log.lock().unwrap().peak_written[sent - 1];
+    e.resolve_unseen_hold(UnseenHoldChoice::ReplayLast).unwrap();
+    assert_eq!(e.state().0, RunState::Running);
+    let again = e.play().unwrap().clone();
+    assert_eq!(
+        (again.rung_db, again.plays_at_rung),
+        (played_at, before + 1)
+    );
+    let now = st.log.lock().unwrap().peak_written[sent];
+    assert!(
+        ((now / last) as f64 - 1.0).abs() < 1e-6,
+        "{last} then {now} V"
+    );
+
+    // Down a rung: one rung below the level the last drive was played at,
+    // afresh, with that drive.
     let st = Station::new(station(WIDE));
     let mut e = held_after_a_play(&st);
-    let rung = e.next_rung_db();
+    let played_at = e.reports().last().unwrap().rung_db;
+    let i = rungs.iter().position(|r| *r == played_at).unwrap();
     let sent = starts(&st);
+    let last = st.log.lock().unwrap().peak_written[sent - 1];
     e.resolve_unseen_hold(UnseenHoldChoice::RungDown).unwrap();
     assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
-    let below = e.next_rung_db();
-    assert!(below < rung, "{below} {rung}");
+    assert_eq!(e.next_rung_db(), rungs[i - 1]);
     let down = e.play().unwrap().clone();
-    assert_eq!((down.rung_db, down.plays_at_rung), (below, 1));
+    assert_eq!((down.rung_db, down.plays_at_rung), (rungs[i - 1], 1));
     assert_eq!(starts(&st), sent + 1);
+    let now = st.log.lock().unwrap().peak_written[sent];
+    let step = 10f64.powf((rungs[i - 1] - played_at) / 20.0);
+    assert!(
+        ((now / last) as f64 / step - 1.0).abs() < 1e-6,
+        "{last} then {now} V, {step}"
+    );
 
     // End: safe, nothing more sent.
     let st = Station::new(station(WIDE));

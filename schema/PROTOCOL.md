@@ -6624,10 +6624,13 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   reason `unseen_drive`, at its rung, the trip in `end`. In `manual` the run holds (`held`,
   `unseen_drive_hold`) with the state's `unseen_hold`, and nothing plays until it is answered with
   `mimo_twr.resolve_hold` and `{"choice"}`, one the hold offers: `replay_last` plays the last drive
-  that was played once more at the rung in force, at once; `rung_down` takes that drive down one
-  rung, which starts afresh, and the next play is the operator's; `end` ends the run `safe_stop`,
-  reason `unseen_drive`. `replay_last` is offered once a drive has played, `rung_down` once a drive
-  has played above the first rung, `end` always. A choice not offered is refused
+  that was played once more, at once, at the level it was played at (when that is not the rung in
+  force, the run goes back to that rung, which starts afresh); `rung_down` takes that drive to one
+  rung below the level it was played at, which starts afresh, and the next play is the operator's;
+  `end` ends the run `safe_stop`, reason `unseen_drive`. A move of the rung by either is a `level`
+  entry on the timeline (`action` `rung_jump` for a replay, `rung_down`). `replay_last` is offered
+  once a drive has played, `rung_down` once the last drive played was played above the first rung,
+  `end` always. A choice not offered is refused
   `choice_not_offered` and changes nothing. The law's call behind the refused drive is reported
   `used` false with `miss` `unseen_drive` and is not counted as a law miss. The hold, its reading
   and its answer are on the timeline (a `hold` entry, an `operator` entry) and in `end.json`
