@@ -401,6 +401,7 @@ mod tests {
             coherence: vec![1.0; 6],
             limit_coherence: Vec::new(),
             trusted: vec![true; 6],
+            coherence_floor: None,
             condition: vec![1.5, f64::INFINITY, f64::INFINITY],
         };
         let proj = projection(&model).expect("a split");
@@ -479,6 +480,7 @@ mod tests {
             coherence: vec![1.0; 12],
             limit_coherence: Vec::new(),
             trusted: vec![true; 12],
+            coherence_floor: None,
             condition: vec![1.5; 6],
         };
         let proj = projection(&model).expect("a split");

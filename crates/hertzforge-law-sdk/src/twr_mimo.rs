@@ -196,6 +196,9 @@ pub struct Setup {
     pub coherence: Vec<f64>,
     /// Each limit channel's multiple coherence, `limits x lines`.
     pub limit_coherence: Vec<f64>,
+    /// The floor the trust mask was drawn at: the multiple coherence at or
+    /// over which the controller trusts a control's line, when it states it.
+    pub coherence_floor: Option<f64>,
     /// The response's condition number on each grid line.
     pub condition: Vec<f64>,
     /// The level the model was taken at, dB against full level, when the
@@ -474,6 +477,11 @@ pub fn setup_from_wit(s: wit::MimoTwrSetup) -> Result<Setup, String> {
         limit_response: into_flat(s.model.limit_response),
         coherence: s.model.coherence,
         limit_coherence: s.model.limit_coherence,
+        coherence_floor: s
+            .model
+            .coherence_floor
+            .is_finite()
+            .then_some(s.model.coherence_floor),
         condition: s.model.condition,
         identification_level_db: s
             .identification_level_db
@@ -525,6 +533,7 @@ pub fn setup_to_wit(s: &Setup) -> wit::MimoTwrSetup {
             coherence: s.coherence.clone(),
             limit_coherence: s.limit_coherence.clone(),
             trusted: s.model.trusted.clone(),
+            coherence_floor: s.coherence_floor.unwrap_or(f64::NAN),
             condition: s.condition.clone(),
         },
         identification_level_db: s.identification_level_db.unwrap_or(f64::NAN),
@@ -1025,6 +1034,7 @@ mod tests {
             limit_response: Vec::new(),
             coherence: vec![1.0; lines],
             limit_coherence: Vec::new(),
+            coherence_floor: Some(0.8),
             condition: vec![1.0; lines],
             identification_level_db: Some(-20.0),
             weights: vec![1.0],

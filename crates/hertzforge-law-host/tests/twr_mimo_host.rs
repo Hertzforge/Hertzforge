@@ -93,6 +93,7 @@ fn setup(controls: u32, drives: u32, record_len: u32, segment_len: Option<u32>) 
             coherence: vec![1.0; n],
             limit_coherence: vec![1.0; lines as usize],
             trusted: vec![true; n],
+            coherence_floor: 0.8,
             condition: vec![1.0; lines as usize],
         },
         identification_level_db: -20.0,
@@ -416,4 +417,15 @@ fn mimo_twr_a_setup_that_does_not_hold_together_is_refused() {
         Err(e) => panic!("{e:?}"),
         Ok(_) => panic!("a split without half overlap was built"),
     }
+    // The coherence floor is between 0 and 1, or not a number when unstated.
+    let mut s = setup(2, 2, 64, None);
+    s.model.coherence_floor = 1.5;
+    match law.instantiate(&s, &mode("ok"), BUDGET) {
+        Err(LawError::SetupInvalid(why)) => assert!(why.contains("coherence floor"), "{why}"),
+        Err(e) => panic!("{e:?}"),
+        Ok(_) => panic!("a coherence floor of 1.5 was accepted"),
+    }
+    let mut s = setup(2, 2, 64, None);
+    s.model.coherence_floor = f64::NAN;
+    assert!(law.instantiate(&s, &mode("ok"), BUDGET).is_ok());
 }

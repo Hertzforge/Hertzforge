@@ -116,6 +116,10 @@ interface mimo-twr-types {
         /// line (in the band, its multiple coherence at or over the floor):
         /// `controls * lines` values, control after control.
         trusted: list<bool>,
+        /// The floor `trusted` was drawn at: the multiple coherence at or
+        /// over which the core trusts a control's line, 0 to 1. Not a number
+        /// when the core does not state it.
+        coherence-floor: f64,
         /// The condition number of the response on each line, 1 or more
         /// (infinite where a line is singular): `lines` values.
         condition: list<f64>,

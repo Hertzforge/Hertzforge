@@ -77,6 +77,7 @@ fn case_setup(c: &Value) -> Setup {
             coherence: vec![1.0; n * lines],
             limit_coherence: Vec::new(),
             trusted,
+            coherence_floor: Some(0.8),
             condition: vec![1.0; lines],
         },
         identification_level_db: Some(-20.0),
