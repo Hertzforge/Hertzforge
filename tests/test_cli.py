@@ -26,6 +26,11 @@ def test_no_command_without_a_built_interface_says_where_to_get_one(capsys, monk
     import hertzforge.service.__main__ as entry
 
     monkeypatch.setattr("hertzforge.service.server.shell_folder", lambda: None)
+    # a fresh clone, whatever this checkout has installed: with the packages in place the
+    # command would build the shell itself
+    monkeypatch.setattr("hertzforge.service.server._packages_installed", lambda ui: False)
+    monkeypatch.setattr("hertzforge.service.server.build_shell",
+                        lambda: pytest.fail("a build was tried"))
     monkeypatch.setattr(entry, "_serve", lambda *a, **k: pytest.fail("the service started"))
     assert main([]) == 1
     out = capsys.readouterr().out

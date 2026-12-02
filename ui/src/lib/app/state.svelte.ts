@@ -1864,6 +1864,12 @@ function readPrefs(): ShowPrefs {
 export type SubName = 'group' | 'solid' | 'mate' | 'mode' | 'channel';
 const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surfaces', mode: 'mode' } as const;
 
+/** This page's name to the analysis service, the same across its reconnects (`ProjectState.connected`). */
+export const PAGE_SESSION: string =
+	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
 	/** What is being done, in words ("Importing modal.nc4"), or null. */
@@ -1874,6 +1880,8 @@ export class ProjectState {
 	units = $state.raw<UnitsTables | null>(null);
 	/** What the tree has selected: objects, records within them, a part of a geometry. */
 	selection = $state.raw<Selection>(EMPTY);
+	/** The connection (`Client.opens`) the page last named itself on (`connected`). */
+	private claimedOn = -1;
 	/** The objects whose rows are open in the tree. */
 	expanded = $state.raw<Set<string>>(new Set());
 	/** What each open object holds, as the service last answered. */
@@ -2147,7 +2155,32 @@ export class ProjectState {
 	}
 
 	/** The service connected: every connection starts with an empty project, which the shell takes up. */
+	/**
+	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
+	 * project the service kept when the connection before broke off. A project the tree shows that
+	 * the service no longer holds (it was restarted, or the page was away too long) is said to be
+	 * gone, and the connection's empty project takes its place.
+	 */
 	async connected(): Promise<void> {
+		// once a connection: the effect that calls this runs again whenever the project changes
+		const opened = this.app.analysis.opens;
+		if (opened === this.claimedOn) return;
+		this.claimedOn = opened;
+		const had = this.summary;
+		try {
+			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
+			if (res.project && this.summary === had) {
+				this.apply(res.project);
+				return;
+			}
+		} catch {
+			// the first open or import says what is wrong
+		}
+		if (had && this.summary === had) {
+			this.selection = EMPTY;
+			this.summary = null;
+			this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
+		}
 		if (this.summary) return;
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.new', {});

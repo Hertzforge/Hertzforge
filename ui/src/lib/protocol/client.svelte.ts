@@ -149,6 +149,8 @@ export class ServiceClient {
 	private backoffMs: number;
 	private wanted = false;
 	private everOpened = false;
+	/** How many connections have opened (said hello) so far: each one is a new connection's, whose state on the service starts afresh. */
+	opens = 0;
 
 	constructor(options: ClientOptions) {
 		this.service = options.service;
@@ -347,6 +349,7 @@ export class ServiceClient {
 			this.detail = null;
 			this.retryInMs = 0;
 			this.everOpened = true;
+			this.opens += 1;
 			this.backoffMs = this.backoffInitialMs;
 			const waiters = [...this.openWaiters];
 			this.openWaiters.clear();
