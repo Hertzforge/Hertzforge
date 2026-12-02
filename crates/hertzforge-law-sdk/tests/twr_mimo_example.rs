@@ -59,6 +59,7 @@ fn setup(controls: usize, drives: usize) -> Setup {
         limit_response: Vec::new(),
         coherence: vec![1.0; controls * lines],
         limit_coherence: Vec::new(),
+        coherence_floor: Some(0.8),
         condition: vec![1.0; lines],
         identification_level_db: Some(-20.0),
         weights: vec![1.0; controls],

@@ -121,6 +121,7 @@ pub fn host_setup(s: &Setup) -> MimoTwrSetup {
             coherence: m.coherence.clone(),
             limit_coherence: m.limit_coherence.clone(),
             trusted: m.trusted.clone(),
+            coherence_floor: m.coherence_floor.unwrap_or(f64::NAN),
             condition: m.condition.clone(),
         },
         identification_level_db: s.identification_level_db.unwrap_or(f64::NAN),

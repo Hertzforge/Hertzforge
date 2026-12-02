@@ -88,6 +88,7 @@ fn largest(lines: usize, record: usize, band_hi_hz: f64) -> Setup {
             coherence: vec![0.95; N * lines],
             limit_coherence: vec![0.95; L * lines],
             trusted: vec![true; N * lines],
+            coherence_floor: Some(0.8),
             condition: vec![2.0; lines],
         },
         identification_level_db: Some(-20.0),

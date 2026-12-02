@@ -247,6 +247,7 @@ pub fn model_of(
             coherence,
             limit_coherence,
             trusted,
+            coherence_floor: Some(coherence_floor),
             condition,
         },
         blocks: est.frames,

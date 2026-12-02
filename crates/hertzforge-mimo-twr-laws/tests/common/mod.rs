@@ -129,6 +129,7 @@ pub fn setup(n: usize, m: usize, record_len: usize, segment_len: Option<usize>) 
             coherence: vec![0.95; n * lines],
             limit_coherence: vec![0.95; nl * lines],
             trusted,
+            coherence_floor: Some(0.8),
             condition: vec![2.0; lines],
         },
         identification_level_db: Some(-20.0),

@@ -253,6 +253,11 @@ pub fn validate_twr_mimo_setup(s: &MimoTwrSetup) -> Result<(), LawError> {
     want_len("the limit coherence", m.limit_coherence.len(), nl * lines)?;
     finite("the limit coherence", &m.limit_coherence)?;
     want_len("the trust mask", m.trusted.len(), nc * lines)?;
+    if !(m.coherence_floor.is_nan() || (0.0..=1.0).contains(&m.coherence_floor)) {
+        return Err(setup_err(
+            "the coherence floor is not between 0 and 1 (or not a number, when not stated)",
+        ));
+    }
     want_len("the condition numbers", m.condition.len(), lines)?;
     if m.condition.iter().any(|c| c.is_nan() || *c < 1.0) {
         return Err(setup_err("a condition number is under 1 or not a number"));
@@ -847,6 +852,7 @@ mod tests {
                 coherence: vec![1.0; (n * lines) as usize],
                 limit_coherence: vec![1.0; (l * lines) as usize],
                 trusted: vec![true; (n * lines) as usize],
+                coherence_floor: f64::NAN,
                 condition: vec![1.0; lines as usize],
             },
             identification_level_db: f64::NAN,

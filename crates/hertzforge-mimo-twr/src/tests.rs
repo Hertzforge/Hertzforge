@@ -28,6 +28,7 @@ fn setup() -> Setup {
             coherence: vec![0.9; nc * LINES],
             limit_coherence: vec![0.9; nl * LINES],
             trusted: vec![true; nc * LINES],
+            coherence_floor: Some(0.8),
             condition: vec![1.0; LINES],
         },
         identification_level_db: Some(-20.0),
@@ -176,6 +177,10 @@ fn mimo_twr_every_setup_refusal_is_named() {
         (
             "wrong_length",
             Box::new(|s| s.model.trusted.truncate(LINES)),
+        ),
+        (
+            "value_invalid",
+            Box::new(|s| s.model.coherence_floor = Some(1.5)),
         ),
         ("wrong_length", Box::new(|s| s.model.condition.clear())),
         ("value_invalid", Box::new(|s| s.model.condition[2] = 0.5)),
@@ -1438,6 +1443,7 @@ fn model_zero_on(zero: Option<std::ops::RangeInclusive<usize>>) -> crate::setup:
         coherence: vec![1.0; 2 * lines],
         limit_coherence: vec![],
         trusted: vec![true; 2 * lines],
+        coherence_floor: None,
         condition: vec![1.0; lines],
     }
 }

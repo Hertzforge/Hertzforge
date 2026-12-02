@@ -854,7 +854,7 @@ file's linear memory is capped at 256 MiB.
 | `section-start`, `section-len` | Where the replicated section sits between the record's quiet lead-in and lead-out |
 | `band-lo-hz`, `band-hi-hz`, `shape` | The correction band, and the controls against the drives |
 | `drive-ceiling-v` | Each drive's ceiling at full level, volts peak |
-| `model` | On the identification's own grid (`grid-df-hz`, from 0 Hz): the response of every control to every drive and of every limit channel to every drive (EU per volt), each channel's coherence, the lines the controller trusts per control, and each line's condition number |
+| `model` | On the identification's own grid (`grid-df-hz`, from 0 Hz): the response of every control to every drive and of every limit channel to every drive (EU per volt), each channel's coherence, the lines the controller trusts per control, the coherence floor they were drawn at (not a number when not stated), and each line's condition number |
 | `identification-level-db` | The level the model was taken at, dB against full level; not finite when it was not measured |
 | `weights` | Each control's weight in the global error |
 | `limit-bounds` | Each limit channel's peak and running rms bound, absent where it has none |

@@ -41,6 +41,10 @@ pub struct Model {
     pub limit_coherence: Vec<f64>,
     /// Whether each control's line is trusted, `controls * lines` values.
     pub trusted: Vec<bool>,
+    /// The floor `trusted` was drawn at: the multiple coherence at or over
+    /// which a control's line is trusted, 0 to 1; `None` when not stated.
+    #[serde(default)]
+    pub coherence_floor: Option<f64>,
     /// The response's condition number on each line, 1 or more (infinite
     /// where a line is singular), `lines` values.
     pub condition: Vec<f64>,
@@ -422,6 +426,14 @@ impl Setup {
             ));
         }
         want("the trusted flags", m.trusted.len(), nc * lines)?;
+        if let Some(f) = m.coherence_floor {
+            if !(0.0..=1.0).contains(&f) {
+                return Err(err(
+                    SetupRule::ValueInvalid,
+                    "the coherence floor is not between 0 and 1",
+                ));
+            }
+        }
         want("the condition numbers", m.condition.len(), lines)?;
         if !m.condition.iter().all(|k| *k >= 1.0) {
             return Err(err(
