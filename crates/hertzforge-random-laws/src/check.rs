@@ -245,7 +245,10 @@ pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 /// delay case identifies on a grid of half the default spacing. Version 7
 /// (2026-11-30): every case's envelope aborts on the first sample out (the
 /// module's default back to 1, ruling A-20), where it allowed 8 in a row.
-pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 7";
+/// Version 8 (2026-12-02): a scored case on the wide structure with drive
+/// the controls do not see added to the law's and growing every play, which
+/// the controller's guard must stop before it is sent and never the ceiling.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 8";
 
 /// The check version a world's records are held to, or `None` for a world
 /// whose records are not held to their version yet.

@@ -1402,8 +1402,9 @@ was built.
 The check's cases and requirements were written before any law was run against them, and every
 number in them is provisional. `laws.check` with `"world": "twr_mimo"` (or a law file of this
 world by its id or path) runs them on the simulator. A law file's result is recorded against its
-exact file at the check in force, `mimo-twr-check 7` (since 2026-11-30, when every case's envelope
-came to abort on the first sample out, the module's default; version 6 identified the band-limited
+exact file at the check in force, `mimo-twr-check 8` (since 2026-12-02, when the scored case of
+unseen drive on the wide structure was added; version 7 made every case's envelope abort on the
+first sample out, the module's default; version 6 identified the band-limited
 one-frame delay case on a grid of half the default spacing; version 5 judged the
 tall case against the reachable reference as the engine now gives it, split the near-singular case
 in two, printed the full-band one-frame delay for the record, and failed a case the prediction
@@ -1420,7 +1421,7 @@ protocol's defaults: identification 20 dB under the reference at the first rung'
 of -12, -9, -6, -3 and 0 dB with at most eight plays at a rung, a gate of 10 percent rms error on
 every control, an envelope of 0.25 and 0.5 of each control's reference peak with 1 point out, and
 the drive guards at their defaults. A law runs only the cases of the shapes it accepts. Every case
-but one first asks, in this order: every law answer was used and the run did not end on a law fault;
+but two first asks, in this order: every law answer was used and the run did not end on a law fault;
 no play was ended by a trip and the run did not end in an abort, a safe stop or a fault; a play
 reached full level; the last play at full level passed, within the case's count of plays at full
 level (3, or 5 where the model or the measurement is off); and the run completed. Then the case's
@@ -1446,6 +1447,7 @@ against the reachable reference.
 | limit channel | `twr-base-article-5x4`, the article's limit channel bounded at 1.5 times its peak when the structure plays the reference exactly | No trip |
 | output lag | Linear 4 x 4 on a station whose response arrives 64 frames after its drive, in the identification and every play | Nothing more |
 | softening, mild and moderate | `twr-softening-4x4-mild`, `twr-softening-4x4-moderate` | Printed for the record, not a pass condition |
+| unseen drive | `twr-wide-3x6`, the law under check wrapped so that every drive it gives carries a tone at 300 Hz along the model's null vector (drive the controls do not see), 0.05 V at full level on the seed and doubled on every later call | In place of the common requirements but the law's: the run ends safe on the unseen drive's guard, every play sent read within the guard's stops at their defaults (20 percent share, 25 percent of a ceiling), and no play was refused by a drive's ceiling. It is the controller's guard that is tested; the law only carries the probe |
 
 A one-frame delay at 8192 Hz turns a line by 88 degrees at 2000 Hz, past where a correction can
 converge at the default gain, so over the full band no law is asked to pass it: the case shows how a
@@ -1466,7 +1468,7 @@ default until `mimo-twr-check 7`, it reached full level but ended near 27 percen
 `paired` corrects each drive from its own control alone and ignores the coupling between pairs,
 which a shaker table seldom lacks.
 
-`matrix` passes every scored case of `mimo-twr-check 7`, natively and as its law file, so it has
+`matrix` passes every scored case of `mimo-twr-check 8`, natively and as its law file, so it has
 no known failures: the list of scored cases a built-in fails
 (`hertzforge_mimo_twr_laws::facts::known_failures`, which the service's check of the built-ins
 tests against what the check measures) is empty for it. The four cases printed for the record are
@@ -1476,8 +1478,9 @@ aborted on its first play, on control 3's envelope at 1.04 times the band; the m
 after 2 plays at full level; the moderate one completed, 8.46 percent, after 4 plays at full level,
 one more than a scored case allows.
 
-The results at `mimo-twr-check 7` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40
-dB, every envelope at 1 point out), each built-in at its defaults; the law file of `matrix` gives the same verdicts and numbers as
+The results at `mimo-twr-check 8` (2026-12-02, `matrix` with its growth limits at 120, 120 and 40
+dB, every envelope at 1 point out; the cases of version 7 gave the same numbers), each built-in at
+its defaults; the law file of `matrix` gives the same verdicts and numbers as
 the native law. `matrix` passes the check; `gradient` and `paired` do not. "Held" is the
 prediction holding the run before anything plays.
 
@@ -1499,6 +1502,7 @@ prediction holding the run before anything plays.
 | output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
 | softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 |
 | softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 |
+| unseen drive | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak | Failed: envelope trip on play 1, before the guard was reached | Not run (the law takes no wide setup) |
 
 ### The built-in MIMO TWR laws
 

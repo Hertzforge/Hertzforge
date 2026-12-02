@@ -1,0 +1,394 @@
+//! The unseen drive's guard: drive the controls do not see, on a setup with
+//! more drives than controls, read before every play and stopped before it
+//! is sent. A probe adds such drive to `matrix`'s, growing every play: as one
+//! tone it is stopped by its share of the drive's energy, as a narrow band by
+//! its peak. Square and tall setups read none and never trip.
+
+mod common;
+
+use common::station::Station;
+use common::*;
+use hertzforge_hal_sim::plants::TwrStructure;
+use hertzforge_mimo_twr::{
+    ChannelRole, EngineError, LadderMode, MimoTwrConfig, MimoTwrEngine, MimoTwrLawFactory, Outcome,
+    Phase, RunState, TripKind, UnseenHoldChoice,
+};
+use hertzforge_mimo_twr_laws::{UnseenProbe, UnseenProbeFactory};
+use hertzforge_module_abi::StationClass;
+use std::sync::Arc;
+
+const WIDE: TwrStructure = TwrStructure::Wide3x6;
+
+/// The review's setup: the wide structure, every drive's ceiling 1.0 V.
+fn wide_config(mode: LadderMode) -> MimoTwrConfig {
+    let r = reference(WIDE, SECTION, 11);
+    let mut cfg = config(WIDE, &r, "matrix");
+    for c in cfg.channels.iter_mut() {
+        if c.role == ChannelRole::Drive {
+            c.ceiling_vpk = Some(1.0);
+        }
+    }
+    cfg.ladder.mode = mode;
+    cfg
+}
+
+fn probed(probe: UnseenProbe) -> Arc<dyn MimoTwrLawFactory> {
+    Arc::new(UnseenProbeFactory::new(builtin("matrix"), probe))
+}
+
+/// One tone of unseen drive at 300 Hz, from 0.05 V and half as much again
+/// every play: the review's probe, its drive along the model's null vector
+/// growing play over play.
+const TONE: UnseenProbe = UnseenProbe {
+    from_hz: 300.0,
+    lines: 1,
+    first_v: 0.05,
+    growth: 1.5,
+};
+
+/// 64 adjacent lines from 300 Hz, in phase on the first drive at the
+/// record's middle: little energy for its peak.
+const BAND: UnseenProbe = UnseenProbe {
+    from_hz: 300.0,
+    lines: 64,
+    first_v: 0.002,
+    growth: 1.5,
+};
+
+fn engine(cfg: MimoTwrConfig, law: Arc<dyn MimoTwrLawFactory>, st: &Station) -> MimoTwrEngine {
+    let s = WIDE;
+    let mut e = MimoTwrEngine::new(cfg, Arc::new(reference(s, SECTION, 11)), law, whole).unwrap();
+    e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+    e.identify().unwrap();
+    widen_held(&mut e);
+    e
+}
+
+/// Answer a prediction hold by widening each held control's gate just over
+/// what is out of its reach.
+fn widen_held(e: &mut MimoTwrEngine) {
+    let Some(p) = e.prediction().cloned() else {
+        return;
+    };
+    if !p.held {
+        return;
+    }
+    let answers: Vec<hertzforge_mimo_twr::HoldAnswer> = p
+        .controls
+        .iter()
+        .filter(|c| c.held)
+        .map(|c| hertzforge_mimo_twr::HoldAnswer {
+            channel: c.channel.clone(),
+            choice: hertzforge_mimo_twr::HoldChoice::WidenTolerance {
+                gate_pct: c.out_of_reach_pct() + 0.5,
+            },
+        })
+        .collect();
+    e.resolve_hold(&answers).unwrap();
+}
+
+/// Play the manual ladder, up a rung on every pass, until a play is
+/// refused: the refusal.
+fn play_until_refused(e: &mut MimoTwrEngine) -> EngineError {
+    for _ in 0..60 {
+        if e.state().1 == Phase::Holding {
+            e.advance().unwrap();
+        }
+        if let Err(err) = e.play() {
+            return err;
+        }
+    }
+    panic!("never refused:\n{}", plays_line(e));
+}
+
+fn starts(st: &Station) -> usize {
+    st.log.lock().unwrap().starts
+}
+
+fn readings_line(e: &MimoTwrEngine) -> String {
+    e.reports()
+        .iter()
+        .map(|r| {
+            let u = r.unseen_drive.as_ref().unwrap();
+            format!(
+                "#{} {} dB: share {:.3} %, peak {:.3} %",
+                r.play_index,
+                r.rung_db,
+                u.share_pct,
+                u.worst_peak().0
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// No drive the station played carried unseen drive over a stop, and none
+/// was refused by its ceiling.
+fn played_within_the_stops(e: &MimoTwrEngine) {
+    for r in e.reports() {
+        let u = r.unseen_drive.as_ref().expect("a wide play is read");
+        assert!(u.share_pct <= 20.0, "#{}: {u:?}", r.play_index);
+        assert!(u.worst_peak().0 <= 25.0, "#{}: {u:?}", r.play_index);
+        assert!(
+            r.trip.as_ref().is_none_or(|t| t.kind != TripKind::DriveVpk),
+            "#{}: {:?}",
+            r.play_index,
+            r.trip
+        );
+    }
+}
+
+#[test]
+fn mimo_twr_the_probe_s_unseen_drive_is_stopped_before_it_is_sent_and_the_run_holds() {
+    let st = Station::new(station(WIDE));
+    let mut e = engine(wide_config(LadderMode::Manual), probed(TONE), &st);
+    let err = play_until_refused(&mut e);
+    eprintln!("{err}\n{}\n{}", plays_line(&e), readings_line(&e));
+    assert_eq!(err.reason(), "unseen_drive", "{err}");
+    assert_eq!(e.state(), (RunState::Held, Phase::UnseenDriveHold));
+    let hold = e.unseen_hold().cloned().expect("the hold");
+    assert!(
+        matches!(hold.trip.kind, TripKind::UnseenShare | TripKind::UnseenPeak),
+        "{hold:?}"
+    );
+    assert!(hold.trip.value > hold.trip.bound, "{hold:?}");
+    assert!(e.reports().len() >= 2, "the probe played before it grew");
+    played_within_the_stops(&e);
+    // The refused play was not sent, and nothing more is while it holds.
+    let sent = starts(&st);
+    assert!(err.to_string().contains("was not sent"), "{err}");
+    assert_eq!(e.play().unwrap_err().reason(), "wrong_state");
+    assert_eq!(starts(&st), sent);
+    e.resolve_unseen_hold(UnseenHoldChoice::End).unwrap();
+    let end = e.end().cloned().unwrap();
+    assert_eq!(end.outcome, Outcome::SafeStop, "{}", end.detail);
+    assert_eq!(end.reason, "unseen_drive");
+    assert_eq!(end.trip.as_ref().map(|t| t.kind), Some(hold.trip.kind));
+    assert_eq!(starts(&st), sent);
+    let calls: Vec<_> = e
+        .record()
+        .unseen_holds
+        .iter()
+        .map(|h| (h.play_index, h.answer))
+        .collect();
+    assert_eq!(calls, vec![(hold.play_index, Some(UnseenHoldChoice::End))]);
+}
+
+#[test]
+fn mimo_twr_the_probe_on_the_automatic_ladder_ends_the_run_safe_at_its_rung() {
+    let st = Station::new(station(WIDE));
+    let mut e = engine(wide_config(LadderMode::Auto), probed(TONE), &st);
+    let end = e.run_to_end().unwrap();
+    eprintln!(
+        "{:?} {}: {}\n{}\n{}",
+        end.outcome,
+        end.reason,
+        end.detail,
+        plays_line(&e),
+        readings_line(&e)
+    );
+    assert_eq!(end.outcome, Outcome::SafeStop, "{}", end.detail);
+    assert_eq!(end.reason, "unseen_drive");
+    let t = end.trip.clone().unwrap();
+    assert!(matches!(
+        t.kind,
+        TripKind::UnseenShare | TripKind::UnseenPeak
+    ));
+    assert!(end.detail.contains("was not sent"), "{}", end.detail);
+    played_within_the_stops(&e);
+    // Every play that was sent is a report: the refused one was not.
+    assert_eq!(starts(&st), played_before_runs(&e) + e.reports().len());
+}
+
+#[test]
+fn mimo_twr_a_narrow_band_of_unseen_drive_trips_the_peak_stop_under_the_share_stop() {
+    let st = Station::new(station(WIDE));
+    let mut e = engine(wide_config(LadderMode::Manual), probed(BAND), &st);
+    let err = play_until_refused(&mut e);
+    eprintln!("{err}\n{}\n{}", plays_line(&e), readings_line(&e));
+    assert_eq!(err.reason(), "unseen_drive", "{err}");
+    let hold = e.unseen_hold().cloned().expect("the hold");
+    let reading = hold.reading.clone().expect("read");
+    // The peak stopped it while the share was far under its own stop.
+    assert_eq!(hold.trip.kind, TripKind::UnseenPeak, "{hold:?}");
+    assert!(hold.trip.value > 25.0);
+    assert!(reading.share_pct < 20.0, "{reading:?}");
+    assert!(hold.trip.channel.is_some());
+    played_within_the_stops(&e);
+}
+
+/// Every play of `matrix` on `s`, at stops far under anything the wide
+/// setup's laws read: on a square or tall setup the readings are nothing and
+/// the guard never stops the run.
+fn inert_on(s: TwrStructure) {
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.limits.unseen_share_alarm_pct = Some(1e-6);
+    cfg.limits.unseen_share_stop_pct = Some(1e-6);
+    cfg.limits.unseen_peak_alarm_pct = Some(1e-6);
+    cfg.limits.unseen_peak_stop_pct = Some(1e-6);
+    let st = Station::new(station(s));
+    let mut e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
+    e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+    e.identify().unwrap();
+    widen_held(&mut e);
+    let end = e.run_to_end().unwrap();
+    eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
+    assert_ne!(end.reason, "unseen_drive", "{}", end.detail);
+    assert!(!e.reports().is_empty());
+    let mut top = (0.0f64, 0.0f64);
+    for p in e.reports() {
+        let u = p.unseen_drive.as_ref().expect("read on every setup");
+        top = (top.0.max(u.share_pct), top.1.max(u.worst_peak().0));
+        assert!(
+            p.alarms
+                .iter()
+                .chain(p.trip.iter())
+                .all(|t| !matches!(t.kind, TripKind::UnseenShare | TripKind::UnseenPeak)),
+            "#{}: {:?} {:?}",
+            p.play_index,
+            p.trip,
+            p.alarms
+        );
+    }
+    eprintln!(
+        "{}: largest share {:.3e} %, peak {:.3e} %",
+        s.name(),
+        top.0,
+        top.1
+    );
+    assert!(top.0 < 1e-6 && top.1 < 1e-6, "{top:?}");
+}
+
+#[test]
+fn mimo_twr_square_and_tall_setups_read_no_unseen_drive_and_never_trip() {
+    inert_on(TwrStructure::Linear4x4);
+    inert_on(TwrStructure::Tall6x3);
+}
+
+/// The tone probe on the manual ladder, held a few plays in: the hold, with
+/// a drive played to go back to and a rung below.
+fn held_after_a_play(st: &Station) -> MimoTwrEngine {
+    let mut e = engine(wide_config(LadderMode::Manual), probed(TONE), st);
+    let err = play_until_refused(&mut e);
+    assert_eq!(err.reason(), "unseen_drive", "{err}\n{}", plays_line(&e));
+    e
+}
+
+#[test]
+fn mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_ends() {
+    // Replay: the last drive played is played again at the rung in force.
+    let st = Station::new(station(WIDE));
+    let mut e = held_after_a_play(&st);
+    let hold = e.unseen_hold().cloned().unwrap();
+    eprintln!("{hold:?}\n{}", plays_line(&e));
+    assert_eq!(
+        hold.choices,
+        vec![
+            UnseenHoldChoice::ReplayLast,
+            UnseenHoldChoice::RungDown,
+            UnseenHoldChoice::End
+        ]
+    );
+    let (rung, sent) = (e.next_rung_db(), starts(&st));
+    let last = st.log.lock().unwrap().peak_written[sent - 1];
+    e.resolve_unseen_hold(UnseenHoldChoice::ReplayLast).unwrap();
+    assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
+    assert_eq!(e.unseen_hold(), None);
+    let again = e.play().unwrap().clone();
+    assert_eq!(again.rung_db, rung);
+    assert!(again.limited);
+    assert_eq!(starts(&st), sent + 1);
+    // The same drive, at the rung in force rather than the one it was
+    // played at.
+    let now = st.log.lock().unwrap().peak_written[sent];
+    let before = e.reports()[e.reports().len() - 2].rung_db;
+    let up = 10f64.powf((rung - before) / 20.0);
+    assert!(
+        ((now / last) as f64 / up - 1.0).abs() < 1e-3,
+        "{last} then {now} V, {up}"
+    );
+    // The answer is kept with the hold.
+    assert_eq!(
+        e.record().unseen_holds.last().and_then(|h| h.answer),
+        Some(UnseenHoldChoice::ReplayLast)
+    );
+
+    // Down a rung: the rung starts afresh one below with the same drive.
+    let st = Station::new(station(WIDE));
+    let mut e = held_after_a_play(&st);
+    let rung = e.next_rung_db();
+    let sent = starts(&st);
+    e.resolve_unseen_hold(UnseenHoldChoice::RungDown).unwrap();
+    assert_eq!(e.state(), (RunState::Running, Phase::Iterating));
+    let below = e.next_rung_db();
+    assert!(below < rung, "{below} {rung}");
+    let down = e.play().unwrap().clone();
+    assert_eq!((down.rung_db, down.plays_at_rung), (below, 1));
+    assert_eq!(starts(&st), sent + 1);
+
+    // End: safe, nothing more sent.
+    let st = Station::new(station(WIDE));
+    let mut e = held_after_a_play(&st);
+    let sent = starts(&st);
+    e.resolve_unseen_hold(UnseenHoldChoice::End).unwrap();
+    assert_eq!(e.state().0, RunState::Finished);
+    let end = e.end().cloned().unwrap();
+    assert_eq!(
+        (end.outcome, end.reason.as_str()),
+        (Outcome::SafeStop, "unseen_drive")
+    );
+    assert_eq!(starts(&st), sent);
+}
+
+#[test]
+fn mimo_twr_a_choice_the_unseen_drive_hold_does_not_offer_is_refused_and_changes_nothing() {
+    // The seed itself refused: there is no played drive to go back to, so
+    // the hold offers the end alone.
+    let st = Station::new(station(WIDE));
+    let probe = UnseenProbe {
+        first_v: 0.15,
+        ..TONE
+    };
+    let mut e = engine(wide_config(LadderMode::Manual), probed(probe), &st);
+    let err = e.play().unwrap_err();
+    assert_eq!(err.reason(), "unseen_drive", "{err}");
+    let hold = e.unseen_hold().cloned().unwrap();
+    assert_eq!(hold.choices, vec![UnseenHoldChoice::End]);
+    let before = (
+        e.state(),
+        e.next_rung_db(),
+        e.prediction().cloned(),
+        e.reports().len(),
+        starts(&st),
+    );
+    let record = serde_json::to_value(e.record()).unwrap();
+    for c in [UnseenHoldChoice::ReplayLast, UnseenHoldChoice::RungDown] {
+        let why = e.resolve_unseen_hold(c).unwrap_err().to_string();
+        eprintln!("{why}");
+        assert!(why.contains("not offered"), "{why}");
+        assert_eq!(
+            (
+                e.state(),
+                e.next_rung_db(),
+                e.prediction().cloned(),
+                e.reports().len(),
+                starts(&st),
+            ),
+            before
+        );
+        assert_eq!(e.unseen_hold(), Some(&hold));
+        assert_eq!(serde_json::to_value(e.record()).unwrap(), record);
+    }
+    // An answer when no such hold is in force is refused too.
+    e.resolve_unseen_hold(UnseenHoldChoice::End).unwrap();
+    assert_eq!(
+        e.resolve_unseen_hold(UnseenHoldChoice::End)
+            .unwrap_err()
+            .reason(),
+        "wrong_state"
+    );
+    assert_eq!(starts(&st), before.4);
+}

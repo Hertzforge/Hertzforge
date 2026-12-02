@@ -272,6 +272,10 @@ empty field); the record keeps the values used. On a hardware station a setup wi
 than controls must state both stops as numbers: with either off, arming is refused, as it is for a
 drive with no ceiling.
 
+The law check has a scored row for this guard: on the wide structure, a tone of unseen drive is
+added to the drive of the law under check and doubled every play, and the row passes only when the
+guard ends the run before such a play is sent, with no drive refused by its ceiling first.
+
 What it does not cover: a drive combination the controls see only faintly (that is large drive for
 small response, which the regularization, the first drive bound and the ceilings bound), a model
 that no longer fits the test article, and what the unseen drive does away from the controls

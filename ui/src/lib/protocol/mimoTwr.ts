@@ -33,7 +33,7 @@ export const MIMO_TWR_WORLD = 'twr_mimo';
 export const MIMO_TWR_BUILTIN_LAWS = ['matrix', 'gradient', 'paired'] as const;
 
 /** The law check a law, a file or a built-in, must have passed, at this version, to drive hardware. */
-export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 7';
+export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 8';
 
 /** The built-in laws that run on the simulator only, whatever their check record. */
 export const MIMO_TWR_SIMULATOR_ONLY = ['gradient', 'paired'] as const;

@@ -868,7 +868,7 @@ impl fmt::Display for EngineError {
             EngineError::Setup(e) => write!(f, "the setup was refused: {e}"),
             EngineError::Law(e) => write!(f, "the law does not accept the run: {e}"),
             EngineError::Ladder(m) => write!(f, "the ladder move was refused: {m}"),
-            EngineError::UnseenDrive(m) => write!(f, "the play was not sent: {m}"),
+            EngineError::UnseenDrive(m) => write!(f, "{m}"),
         }
     }
 }

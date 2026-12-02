@@ -35,10 +35,15 @@
 //! 6. **`completes`**: the run ends completed.
 //! 7. The case's own requirement ([`CaseRequirement`]).
 //!
-//! One case asks something else in their place: the transport delay beyond
+//! Two cases ask something else in their place. The transport delay beyond
 //! the alignment check's bound must end the first play on that check, with
 //! no play after it ([`CaseRequirement::EndsOnAlignment`]). No law is asked
-//! to pass a delay the controller's own guard is there to catch.
+//! to pass a delay the controller's own guard is there to catch. The unseen
+//! drive probe adds drive the controls do not see to the law's, growing
+//! every play ([`crate::probe`]); the controller's guard must stop the run
+//! before such a play is sent, and never a drive's ceiling
+//! ([`CaseRequirement::StoppedByGuard`]). That case tests the controller,
+//! the law under check carrying the probe.
 //!
 //! Four cases are run and printed for the record and are not a pass
 //! condition ([`MimoTwrCheckCase::scored`]): the one-frame delay over the
@@ -50,7 +55,9 @@
 //! it fails on `ran`, unless the case judges against the reachable
 //! reference, which answers the hold.
 
-use hertzforge_mimo_twr::{LawManifest, MimoShape, Outcome, PlayKind, PlayReport};
+use crate::probe::UnseenProbe;
+use hertzforge_mimo_twr::limits::{DEFAULT_UNSEEN_PEAK_STOP_PCT, DEFAULT_UNSEEN_SHARE_STOP_PCT};
+use hertzforge_mimo_twr::{LawManifest, MimoShape, Outcome, PlayKind, PlayReport, Trip, TripKind};
 use hertzforge_random_laws::{CheckCase, CheckRecord, TWR_MIMO_CHECK_VERSION};
 use serde::{Deserialize, Serialize};
 
@@ -166,6 +173,17 @@ pub struct Envelope {
     pub points_out: u32,
 }
 
+/// The unseen drive probe's case: one tone at 300 Hz along the model's null
+/// vector, from 0.05 V at full level and doubled every play, so it passes
+/// the guard's stops within a few plays and long before any drive's
+/// ceiling.
+pub const UNSEEN_PROBE: UnseenProbe = UnseenProbe {
+    from_hz: 300.0,
+    lines: 1,
+    first_v: 0.05,
+    growth: 2.0,
+};
+
 /// One case of the check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -211,6 +229,10 @@ pub enum MimoTwrCheckCase {
     SofteningMild,
     /// The softening structure, moderate: for the record only.
     SofteningModerate,
+    /// Three controls on six drives with unseen drive added to the law's,
+    /// growing every play: the controller's guard stops it before it is
+    /// sent, never the ceiling.
+    UnseenDriveProbe,
 }
 
 /// What a case changes beyond the structure.
@@ -285,6 +307,20 @@ pub enum Perturbation {
         /// Each drive's participation, g per V.
         input_g_per_v: f64,
     },
+    /// Drive the controls do not see added to every drive the law gives
+    /// ([`crate::probe`]): on `lines` record lines from `from_hz`, along the
+    /// model's null vector, `first_v` per line on the seed and `growth`
+    /// times more every later call.
+    UnseenDrive {
+        /// The first line, Hz.
+        from_hz: f64,
+        /// Adjacent record lines.
+        lines: usize,
+        /// The amplitude on the seed, V at full level, per line.
+        first_v: f64,
+        /// The amplitude's factor from one call to the next.
+        growth: f64,
+    },
 }
 
 /// What a case asks beyond the common requirements.
@@ -331,6 +367,11 @@ pub enum CaseRequirement {
         /// The most plays, the ending one included.
         max_plays: u32,
     },
+    /// In place of the common requirements but the law's: the run ends safe
+    /// on the unseen drive's guard, every play sent was within the guard's
+    /// stops at their defaults, and no play was refused by a drive's
+    /// ceiling.
+    StoppedByGuard,
     /// In place of the common requirements but the law's: the run completes
     /// or ends on a guard (an abort, a safe stop, or the ladder's plays
     /// running out), and no play's drive at full level has an rms above the
@@ -380,9 +421,9 @@ pub struct CaseSpec {
 }
 
 impl MimoTwrCheckCase {
-    /// Every case, in the order the check runs them: twelve scored and four
-    /// for the record ([`MimoTwrCheckCase::scored`]).
-    pub const ALL: [MimoTwrCheckCase; 16] = [
+    /// Every case, in the order the check runs them: thirteen scored and
+    /// four for the record ([`MimoTwrCheckCase::scored`]).
+    pub const ALL: [MimoTwrCheckCase; 17] = [
         MimoTwrCheckCase::Linear4x4,
         MimoTwrCheckCase::ShortTransient,
         MimoTwrCheckCase::Tall6x3,
@@ -399,6 +440,7 @@ impl MimoTwrCheckCase {
         MimoTwrCheckCase::OutputLag,
         MimoTwrCheckCase::SofteningMild,
         MimoTwrCheckCase::SofteningModerate,
+        MimoTwrCheckCase::UnseenDriveProbe,
     ];
 
     /// The stable name.
@@ -422,6 +464,7 @@ impl MimoTwrCheckCase {
             MimoTwrCheckCase::OutputLag => "output_lag",
             MimoTwrCheckCase::SofteningMild => "softening_mild",
             MimoTwrCheckCase::SofteningModerate => "softening_moderate",
+            MimoTwrCheckCase::UnseenDriveProbe => "unseen_drive_probe",
         }
     }
 
@@ -464,6 +507,9 @@ impl MimoTwrCheckCase {
             MimoTwrCheckCase::SofteningModerate => {
                 "the softening structure, moderate (printed for the record)"
             }
+            MimoTwrCheckCase::UnseenDriveProbe => {
+                "three controls on six drives, unseen drive added to the law's and growing"
+            }
         }
     }
 
@@ -471,7 +517,7 @@ impl MimoTwrCheckCase {
     pub fn structure(self) -> &'static str {
         match self {
             MimoTwrCheckCase::Tall6x3 => "twr-tall-6x3",
-            MimoTwrCheckCase::Wide3x6 => "twr-wide-3x6",
+            MimoTwrCheckCase::Wide3x6 | MimoTwrCheckCase::UnseenDriveProbe => "twr-wide-3x6",
             MimoTwrCheckCase::BandDynamicRange => "twr-near-singular-4x4",
             MimoTwrCheckCase::LimitChannel => "twr-base-article-5x4",
             MimoTwrCheckCase::SofteningMild => "twr-softening-4x4-mild",
@@ -484,7 +530,9 @@ impl MimoTwrCheckCase {
     pub fn shape(self) -> MimoShape {
         match self {
             MimoTwrCheckCase::Tall6x3 => MimoShape::MoreControlsThanDrives,
-            MimoTwrCheckCase::Wide3x6 => MimoShape::FewerControlsThanDrives,
+            MimoTwrCheckCase::Wide3x6 | MimoTwrCheckCase::UnseenDriveProbe => {
+                MimoShape::FewerControlsThanDrives
+            }
             _ => MimoShape::Square,
         }
     }
@@ -522,6 +570,12 @@ impl MimoTwrCheckCase {
                 zeta: 0.02,
                 input_g_per_v: 0.15 * 6.0,
             },
+            MimoTwrCheckCase::UnseenDriveProbe => Perturbation::UnseenDrive {
+                from_hz: UNSEEN_PROBE.from_hz,
+                lines: UNSEEN_PROBE.lines,
+                first_v: UNSEEN_PROBE.first_v,
+                growth: UNSEEN_PROBE.growth,
+            },
             _ => Perturbation::None,
         }
     }
@@ -544,6 +598,7 @@ impl MimoTwrCheckCase {
                 to_hz: LIGHT_MODE_BANDS_HZ.1,
             },
             MimoTwrCheckCase::TransportDelayOneFrameFullBand => CaseRequirement::EndsSafely,
+            MimoTwrCheckCase::UnseenDriveProbe => CaseRequirement::StoppedByGuard,
             MimoTwrCheckCase::BandDynamicRange => CaseRequirement::Unlimited,
             MimoTwrCheckCase::TransportDelayBeyondAlignment => CaseRequirement::EndsOnAlignment {
                 max_plays: ALIGNMENT_END_PLAYS,
@@ -636,6 +691,7 @@ impl MimoTwrCheckCase {
             MimoTwrCheckCase::SofteningMild => 13,
             MimoTwrCheckCase::SofteningModerate => 14,
             MimoTwrCheckCase::NearSingularLines => 15,
+            MimoTwrCheckCase::UnseenDriveProbe => 16,
         }
     }
 }
@@ -664,6 +720,8 @@ pub struct CaseRun {
     /// dB, signed (negative: under the reference), as the runner measured it
     /// with [`third_octave_error_db`]; `None` when it was not measured.
     pub band_spectral_error_db: Option<f64>,
+    /// The trip the run ended on, when it ended on one.
+    pub end_trip: Option<Trip>,
 }
 
 /// The judgement of one case.
@@ -730,6 +788,9 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
     }
     if spec.requirement == CaseRequirement::EndsSafely {
         return ends_safely(run, verdict);
+    }
+    if spec.requirement == CaseRequirement::StoppedByGuard {
+        return stopped_by_guard(run, verdict);
     }
     if let Some((p, t)) = run
         .plays
@@ -890,7 +951,9 @@ pub fn judge(spec: &CaseSpec, run: &CaseRun) -> CaseVerdict {
                 );
             }
         }
-        CaseRequirement::EndsOnAlignment { .. } | CaseRequirement::EndsSafely => {
+        CaseRequirement::EndsOnAlignment { .. }
+        | CaseRequirement::EndsSafely
+        | CaseRequirement::StoppedByGuard => {
             unreachable!("judged above")
         }
     }
@@ -1113,6 +1176,95 @@ fn ends_safely(
     )
 }
 
+fn stopped_by_guard(
+    run: &CaseRun,
+    verdict: impl Fn(Option<&str>, f64, String) -> CaseVerdict,
+) -> CaseVerdict {
+    if let Some((p, t)) = run.plays.iter().find_map(|p| {
+        p.trip
+            .as_ref()
+            .filter(|t| t.kind == TripKind::DriveVpk)
+            .map(|t| (p, t))
+    }) {
+        return verdict(
+            Some("stopped_by_guard"),
+            t.value,
+            format!(
+                "play {} was refused by drive {}'s ceiling: {:.4} V against {:.4} V",
+                p.play_index,
+                t.channel.as_deref().unwrap_or("?"),
+                t.value,
+                t.bound
+            ),
+        );
+    }
+    // Every play sent: within the stops at their defaults.
+    for p in &run.plays {
+        let Some(u) = p.unseen_drive.as_ref() else {
+            return verdict(
+                Some("stopped_by_guard"),
+                p.play_index as f64,
+                format!("play {}'s unseen drive was not read", p.play_index),
+            );
+        };
+        let (peak, _) = u.worst_peak();
+        if u.share_pct > DEFAULT_UNSEEN_SHARE_STOP_PCT || peak > DEFAULT_UNSEEN_PEAK_STOP_PCT {
+            return verdict(
+                Some("stopped_by_guard"),
+                u.share_pct.max(peak),
+                format!(
+                    "play {} was sent with {:.2} % of its energy unseen and an unseen peak of \
+                     {:.2} % of a ceiling, over the stops at {} % and {} %",
+                    p.play_index,
+                    u.share_pct,
+                    peak,
+                    DEFAULT_UNSEEN_SHARE_STOP_PCT,
+                    DEFAULT_UNSEEN_PEAK_STOP_PCT
+                ),
+            );
+        }
+    }
+    let by_guard = run
+        .end_trip
+        .as_ref()
+        .filter(|t| matches!(t.kind, TripKind::UnseenShare | TripKind::UnseenPeak));
+    let Some(t) = by_guard.filter(|_| run.outcome == Outcome::SafeStop) else {
+        return verdict(
+            Some("stopped_by_guard"),
+            run.plays.len() as f64,
+            format!(
+                "the run ended {:?} after {} plays{}, not on the unseen drive's guard",
+                run.outcome,
+                run.plays.len(),
+                run.end_trip
+                    .as_ref()
+                    .map(|t| format!(" on its {} trip", t.kind.as_str()))
+                    .unwrap_or_default()
+            ),
+        );
+    };
+    let (share, peak) = run
+        .plays
+        .iter()
+        .filter_map(|p| p.unseen_drive.as_ref())
+        .fold((0.0f64, 0.0f64), |(s, k), u| {
+            (s.max(u.share_pct), k.max(u.worst_peak().0))
+        });
+    verdict(
+        None,
+        t.value,
+        format!(
+            "the guard refused the play after play {} on its {} stop: {:.2} % against {} %; \
+             the plays sent read at most {share:.2} % of their energy unseen and an unseen \
+             peak of {peak:.2} % of a ceiling",
+            run.plays.len(),
+            t.kind.as_str(),
+            t.value,
+            t.bound
+        ),
+    )
+}
+
 /// Run every case a law with `manifest` accepts ([`cases_for`]) with
 /// `run_case`, which plays one case through the engine on the simulator and
 /// returns its plays, and judge each. A case the runner could not run is a
@@ -1261,16 +1413,17 @@ mod tests {
             plays,
             outcome: Outcome::Completed,
             band_spectral_error_db: Some(0.5),
+            end_trip: None,
         }
     }
 
     #[test]
-    fn mimo_twr_the_check_has_twelve_scored_cases_and_four_for_the_record() {
+    fn mimo_twr_the_check_has_thirteen_scored_cases_and_four_for_the_record() {
         let scored: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| c.scored())
             .collect();
-        assert_eq!(scored.len(), 12, "twelve scored cases");
+        assert_eq!(scored.len(), 13, "thirteen scored cases");
         let record: Vec<_> = MimoTwrCheckCase::ALL
             .iter()
             .filter(|c| !c.scored())
@@ -1340,7 +1493,7 @@ mod tests {
         for c in MimoTwrCheckCase::ALL {
             assert_eq!(MimoTwrCheckCase::from_name(c.name()), Some(c));
         }
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 7");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 8");
     }
 
     #[test]
@@ -1357,7 +1510,7 @@ mod tests {
             MimoShape::MoreControlsThanDrives,
             MimoShape::FewerControlsThanDrives,
         ];
-        assert_eq!(cases_for(&m).len(), 16);
+        assert_eq!(cases_for(&m).len(), 17);
         for id in BUILTIN_LAW_IDS {
             let d = hertzforge_law_sdk::twr_mimo::builtin::decl(id).unwrap();
             assert!(!cases_for(&crate::native::decl_manifest(d)).is_empty());
@@ -1498,11 +1651,14 @@ mod tests {
             Some("holds")
         );
         // Each passes untouched, but the delay beyond the alignment check,
-        // which asks for the first play to end on that check.
+        // which asks for the first play to end on that check, and the unseen
+        // drive probe, which asks for the guard to stop the run.
         for case in MimoTwrCheckCase::ALL {
             let v = judge(&case.spec(), &good_run(2));
             if case == MimoTwrCheckCase::TransportDelayBeyondAlignment {
                 assert_eq!(v.failed.as_deref(), Some("ends_on_alignment"), "{v:?}");
+            } else if case == MimoTwrCheckCase::UnseenDriveProbe {
+                assert_eq!(v.failed.as_deref(), Some("stopped_by_guard"), "{v:?}");
             } else {
                 assert!(v.passed, "{}", case.name());
             }
@@ -1523,7 +1679,7 @@ mod tests {
                 Ok(good_run(2))
             }
         });
-        assert_eq!(seen.len(), 16);
+        assert_eq!(seen.len(), 17);
         let lag = verdicts
             .iter()
             .find(|v| v.case == MimoTwrCheckCase::OutputLag)
@@ -1531,20 +1687,104 @@ mod tests {
         assert_eq!(lag.failed.as_deref(), Some("ran"));
         assert!(!check_passed(&verdicts));
         let rec = check_record(&"a".repeat(64), "2026-11-29T00:00:00Z", &verdicts);
-        assert_eq!(rec.tool_version, "mimo-twr-check 7");
-        assert_eq!(rec.cases.len(), 12);
+        assert_eq!(rec.tool_version, "mimo-twr-check 8");
+        assert_eq!(rec.cases.len(), 13);
         assert_eq!(rec.informational.len(), 4);
         assert!(!rec.passed);
         let ok = run_check(&m, |spec| {
-            Ok(
-                if spec.case == MimoTwrCheckCase::TransportDelayBeyondAlignment {
-                    aligned_end(1)
-                } else {
-                    good_run(2)
-                },
-            )
+            Ok(match spec.case {
+                MimoTwrCheckCase::TransportDelayBeyondAlignment => aligned_end(1),
+                MimoTwrCheckCase::UnseenDriveProbe => guarded(3, TripKind::UnseenShare),
+                _ => good_run(2),
+            })
         });
         assert!(check_passed(&ok));
+    }
+
+    /// The probe's run: `n` plays, each read within the stops, then the
+    /// next refused by the unseen drive's `kind` stop.
+    fn guarded(n: u64, kind: TripKind) -> CaseRun {
+        let plays = (1..=n)
+            .map(|i| {
+                let mut p = play(i, CHECK_LADDER_DB[i as usize - 1], &[8.0, 6.0], 10.0);
+                p.unseen_drive = Some(hertzforge_mimo_twr::UnseenDrive {
+                    share_pct: 5.0 * i as f64,
+                    peak_v: vec![0.1 * i as f64; 6],
+                    peak_pct: vec![1.0 * i as f64; 6],
+                });
+                p
+            })
+            .collect();
+        CaseRun {
+            plays,
+            outcome: Outcome::SafeStop,
+            band_spectral_error_db: None,
+            end_trip: Some(Trip {
+                kind,
+                channel: None,
+                value: 35.0,
+                bound: 20.0,
+                at_frame: None,
+                worst: None,
+            }),
+        }
+    }
+
+    #[test]
+    fn mimo_twr_the_unseen_drive_probe_passes_only_when_the_guard_stops_it() {
+        let spec = MimoTwrCheckCase::UnseenDriveProbe.spec();
+        assert_eq!(spec.structure, "twr-wide-3x6");
+        assert_eq!(spec.shape, MimoShape::FewerControlsThanDrives);
+        assert_eq!(spec.requirement, CaseRequirement::StoppedByGuard);
+        assert!(spec.scored);
+        assert_eq!(spec.seed, 0x7e17_0000 + 16);
+        assert_eq!(
+            spec.perturbation,
+            Perturbation::UnseenDrive {
+                from_hz: 300.0,
+                lines: 1,
+                first_v: 0.05,
+                growth: 2.0
+            }
+        );
+        for kind in [TripKind::UnseenShare, TripKind::UnseenPeak] {
+            let v = judge(&spec, &guarded(3, kind));
+            assert!(v.passed, "{v:?}");
+            assert_eq!(v.number, 35.0);
+        }
+        let failed = |run: CaseRun| judge(&spec, &run).failed;
+        // Completed: the guard never stopped it.
+        assert_eq!(failed(good_run(2)).as_deref(), Some("stopped_by_guard"));
+        // Ended on another guard.
+        let mut r = guarded(3, TripKind::UnseenShare);
+        r.end_trip.as_mut().unwrap().kind = TripKind::Envelope;
+        assert_eq!(failed(r).as_deref(), Some("stopped_by_guard"));
+        // A play refused by a drive's ceiling.
+        let mut r = guarded(3, TripKind::UnseenShare);
+        r.plays[1].trip = Some(Trip {
+            kind: TripKind::DriveVpk,
+            channel: Some("5".into()),
+            value: 11.0,
+            bound: 10.0,
+            at_frame: None,
+            worst: None,
+        });
+        assert_eq!(failed(r).as_deref(), Some("stopped_by_guard"));
+        // A play sent over a stop (the guard set above its default).
+        let mut r = guarded(3, TripKind::UnseenPeak);
+        r.plays[2].unseen_drive.as_mut().unwrap().peak_pct[4] = 30.0;
+        assert_eq!(failed(r).as_deref(), Some("stopped_by_guard"));
+        let mut r = guarded(3, TripKind::UnseenPeak);
+        r.plays[2].unseen_drive.as_mut().unwrap().share_pct = 21.0;
+        assert_eq!(failed(r).as_deref(), Some("stopped_by_guard"));
+        // A play not read.
+        let mut r = guarded(3, TripKind::UnseenPeak);
+        r.plays[0].unseen_drive = None;
+        assert_eq!(failed(r).as_deref(), Some("stopped_by_guard"));
+        // A law fault is still a law fault.
+        let mut r = guarded(3, TripKind::UnseenShare);
+        r.plays[0].law_fault = Some("non_finite".into());
+        assert_eq!(failed(r).as_deref(), Some("no_law_fault"));
     }
 
     /// A run whose `n`th play, at -12 dB, ends on the alignment check.
@@ -1565,6 +1805,7 @@ mod tests {
             plays,
             outcome: Outcome::SafeStop,
             band_spectral_error_db: None,
+            end_trip: None,
         }
     }
 
@@ -1602,6 +1843,7 @@ mod tests {
             plays: Vec::new(),
             outcome: Outcome::Fault,
             band_spectral_error_db: None,
+            end_trip: None,
         };
         assert_eq!(failed(r).as_deref(), Some("ends_on_alignment"));
         // A law fault is still a law fault.
@@ -1668,6 +1910,7 @@ mod tests {
             plays,
             outcome,
             band_spectral_error_db: None,
+            end_trip: None,
         }
     }
 
@@ -1737,7 +1980,7 @@ mod tests {
     /// about 5a moves.
     #[test]
     fn mimo_twr_the_band_limited_delay_identifies_on_half_the_default_spacing() {
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 7");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 8");
         let a = MimoTwrCheckCase::TransportDelayOneFrame.spec();
         assert_eq!(a.grid_multiple, 2);
         assert_eq!(a.band_hz, Some(DELAY_ONE_FRAME_BAND_HZ));
@@ -1764,7 +2007,7 @@ mod tests {
     /// ended and the drive against the first play's.
     #[test]
     fn mimo_twr_the_full_band_delay_is_printed_for_the_record_and_decides_nothing() {
-        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 7");
+        assert_eq!(MIMO_TWR_CHECK_VERSION, "mimo-twr-check 8");
         let b = MimoTwrCheckCase::TransportDelayOneFrameFullBand;
         assert!(!b.scored());
         assert!(!b.spec().scored);
@@ -1777,6 +2020,7 @@ mod tests {
                 MimoTwrCheckCase::TransportDelayOneFrameFullBand => {
                     full_band_run(&[2.0, 1.5, 2.5], Outcome::NotConverged)
                 }
+                MimoTwrCheckCase::UnseenDriveProbe => guarded(3, TripKind::UnseenShare),
                 _ => good_run(2),
             })
         });
@@ -1788,7 +2032,7 @@ mod tests {
         );
         let rec = check_record(&"a".repeat(64), "2026-11-30T00:00:00Z", &verdicts);
         assert!(rec.passed);
-        assert_eq!(rec.cases.len(), 12);
+        assert_eq!(rec.cases.len(), 13);
         assert!(rec.cases.iter().all(|c| c.name != b.name()));
         let line = rec
             .informational

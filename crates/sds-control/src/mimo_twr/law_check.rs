@@ -601,6 +601,25 @@ pub fn run_case_on_grid(
         }
         _ => None,
     };
+    // The unseen drive probe's case: the law under check, its drive carrying
+    // drive the controls do not see, growing every play.
+    let factory: Arc<dyn MimoTwrLawFactory> = match spec.perturbation {
+        Perturbation::UnseenDrive {
+            from_hz,
+            lines,
+            first_v,
+            growth,
+        } => Arc::new(hertzforge_mimo_twr_laws::UnseenProbeFactory::new(
+            factory,
+            hertzforge_mimo_twr_laws::UnseenProbe {
+                from_hz,
+                lines,
+                first_v,
+                growth,
+            },
+        )),
+        _ => factory,
+    };
     let mut cfg = config(spec, s, &r, law_id, limit_peak.unwrap_or(f64::MAX));
     if grid_points.is_some() {
         cfg.identification.grid_points = grid_points;
@@ -739,6 +758,7 @@ pub fn run_case_on_grid(
             plays,
             outcome: end.outcome,
             band_spectral_error_db,
+            end_trip: end.trip.clone(),
         },
         measure,
     ))
@@ -1500,11 +1520,7 @@ mod tests {
     fn mimo_twr_measure_the_unseen_drive_of_the_built_in_laws_on_wide_rows() {
         for id in hertzforge_mimo_twr::BUILTIN_LAW_IDS {
             let factory = hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap();
-            let wide: Vec<_> = MimoTwrCheckCase::ALL
-                .into_iter()
-                .filter(|c| c.shape() == hertzforge_mimo_twr::MimoShape::FewerControlsThanDrives)
-                .collect();
-            for case in wide {
+            for case in wide_rows() {
                 if !factory.manifest().shapes.contains(&case.shape()) {
                     eprintln!(
                         "UNSEEN {id} {}: not run, the law takes no wide setup",
@@ -1561,6 +1577,74 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The check's rows with more drives than controls, but the unseen
+    /// drive probe's, whose drive is not the law's alone.
+    fn wide_rows() -> Vec<MimoTwrCheckCase> {
+        MimoTwrCheckCase::ALL
+            .into_iter()
+            .filter(|c| c.shape() == hertzforge_mimo_twr::MimoShape::FewerControlsThanDrives)
+            .filter(|c| !matches!(c.perturbation(), Perturbation::UnseenDrive { .. }))
+            .collect()
+    }
+
+    /// No built-in law raises the unseen drive's alarm, let alone its stop,
+    /// on any wide row of the check, at the row's own seed and at the engine
+    /// tests' seed (11), on the default grid: every play is read and reads
+    /// under both alarms at their defaults.
+    #[test]
+    fn mimo_twr_no_built_in_law_raises_the_unseen_drive_alarm_on_a_wide_row() {
+        use hertzforge_mimo_twr::limits::{
+            DEFAULT_UNSEEN_PEAK_ALARM_PCT, DEFAULT_UNSEEN_SHARE_ALARM_PCT,
+        };
+        use hertzforge_mimo_twr::TripKind;
+        let mut runs = 0;
+        for id in hertzforge_mimo_twr::BUILTIN_LAW_IDS {
+            let factory = hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap();
+            for case in wide_rows() {
+                if !factory.manifest().shapes.contains(&case.shape()) {
+                    continue;
+                }
+                for seed in [case.spec().seed, 11] {
+                    let mut spec = case.spec();
+                    spec.seed = seed;
+                    let (run, m) = run_case(&spec, id, factory.clone()).unwrap();
+                    assert!(!run.plays.is_empty(), "{id} {seed:#x}");
+                    let mut top = (0.0f64, 0.0f64);
+                    for p in &run.plays {
+                        let u = p.unseen_drive.as_ref().expect("every wide play is read");
+                        top = (top.0.max(u.share_pct), top.1.max(u.worst_peak().0));
+                        let unseen = |t: &hertzforge_mimo_twr::Trip| {
+                            matches!(t.kind, TripKind::UnseenShare | TripKind::UnseenPeak)
+                        };
+                        assert!(
+                            !p.alarms.iter().chain(p.trip.iter()).any(unseen),
+                            "{id} {} {seed:#x} play {}: {:?} {:?}",
+                            case.name(),
+                            p.play_index,
+                            p.trip,
+                            p.alarms
+                        );
+                    }
+                    assert_ne!(m.reason, "unseen_drive", "{id} {seed:#x}");
+                    eprintln!(
+                        "{id} {} {seed:#x}: {} plays, ended {}; largest share {:.4} %, \
+                         peak {:.4} % of a ceiling",
+                        case.name(),
+                        m.plays,
+                        m.reason,
+                        top.0,
+                        top.1
+                    );
+                    assert!(top.0 < DEFAULT_UNSEEN_SHARE_ALARM_PCT, "{top:?}");
+                    assert!(top.1 < DEFAULT_UNSEEN_PEAK_ALARM_PCT, "{top:?}");
+                    runs += 1;
+                }
+            }
+        }
+        // matrix and gradient, each at two seeds; paired takes no wide setup.
+        assert_eq!(runs, 4);
     }
 
     const CHECK_GATE_PCT_FOR_TEST: f64 = hertzforge_mimo_twr_laws::check::CHECK_GATE_PCT;

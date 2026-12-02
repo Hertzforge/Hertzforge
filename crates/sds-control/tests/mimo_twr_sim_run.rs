@@ -1862,3 +1862,124 @@ async fn mimo_twr_the_envelopes_bounds_are_refused_by_name() {
     c.ok("mimo_twr.configure", json!({"config": refused(ok)}))
         .await;
 }
+
+/// The unseen drive's limits, raised and off, are kept in the run folder as
+/// the run had them: the law's guards and the end's configuration. On a
+/// hardware station a run with more drives than controls is refused at arm
+/// with a stop off, naming the field; with both stops stated it goes on to
+/// the station. The simulator arms with the stops off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_the_unseen_drive_limits_are_recorded_and_a_wide_hardware_run_needs_both_stops() {
+    let s = TwrStructure::Wide3x6;
+    let (no, nd) = s.dims();
+    let o = options(
+        FixedScanner(Ok(test_station(no.max(nd)))),
+        0.0,
+        Duration::from_secs(60),
+        Duration::from_secs(5),
+    );
+    let data_root = o.data_root.clone();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let sha = controller(&mut c, s, 17).await;
+    // The simulator: the share's stop off, the peak's alarm raised.
+    let limits = json!({"unseen_share_alarm_pct": null, "unseen_share_stop_pct": null,
+                        "unseen_peak_alarm_pct": 15.0, "unseen_peak_stop_pct": 40.0});
+    let mut cfg = config(s, &sha);
+    cfg["title"] = json!("a wide run with the share's stop off");
+    for (k, v) in limits.as_object().unwrap() {
+        cfg["limits"][k] = v.clone();
+    }
+    let id = configure(&mut c, cfg).await;
+    c.ok("mimo_twr.start", json!({})).await;
+    let review = wait_state(&mut c, &id, "review").await;
+    assert_eq!(review["prediction"]["held"], false, "{review}");
+    c.ok("mimo_twr.proceed", json!({})).await;
+    let end = wait_state(&mut c, &id, "finished").await;
+    print_plays(&plays(&mut c).await);
+    let dir = folder(&end);
+    complete(&dir).await;
+    let guards = read_json(&dir.join("law/law.json"))["guards"].clone();
+    let kept = read_json(&dir.join("end.json"))["engine"]["config"]["limits"].clone();
+    for (k, v) in limits.as_object().unwrap() {
+        assert_eq!(&guards[k], v, "{k}: {guards}");
+        assert_eq!(&kept[k], v, "{k}: {kept}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    c.ok("mimo_twr.clear", json!({})).await;
+    // A hardware station.
+    c.ok(
+        "station.select",
+        json!({"kind": "ni", "devices": ["TestStation9Mod1", "TestStation9Mod2"]}),
+    )
+    .await;
+    let rev = c.ok("channels.get", json!({})).await["revision"].clone();
+    let rows: Vec<Value> = (0..no)
+        .map(|i| {
+            let mut r = row(
+                i + 1,
+                if i < s.n_controls() {
+                    "control"
+                } else {
+                    "monitor"
+                },
+            );
+            r["physical"] = json!({"device": "TestStation9Mod1", "channel": format!("ai{i}")});
+            r
+        })
+        .chain((0..nd).map(|d| {
+            let mut r = row(no + d + 1, "drive");
+            r["physical"] = json!({"device": "TestStation9Mod2", "channel": format!("ao{d}")});
+            r
+        }))
+        .collect();
+    c.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+    for (off, fields) in [
+        (
+            json!({"unseen_share_stop_pct": null}),
+            vec!["unseen_share_stop_pct"],
+        ),
+        (
+            json!({"unseen_peak_stop_pct": null}),
+            vec!["unseen_peak_stop_pct"],
+        ),
+        (
+            json!({"unseen_share_stop_pct": null, "unseen_peak_stop_pct": null}),
+            vec!["unseen_share_stop_pct", "unseen_peak_stop_pct"],
+        ),
+    ] {
+        let mut cfg = config(s, &sha);
+        for (k, v) in off.as_object().unwrap() {
+            cfg["limits"][k] = v.clone();
+        }
+        configure(&mut c, cfg).await;
+        let e = c.refused("mimo_twr.arm", json!({})).await;
+        assert_eq!(e["reason"], "unseen_guard_off", "{e}");
+        assert_eq!(e["detail"]["fields"], json!(fields), "{e}");
+        let named: Vec<&str> = e["detail"]["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["field"].as_str().unwrap())
+            .collect();
+        let want: Vec<String> = fields
+            .iter()
+            .map(|f| format!("config.limits.{f}"))
+            .collect();
+        assert_eq!(named, want, "{e}");
+        assert_eq!(c.ok("mimo_twr.plays", json!({})).await["plays"], json!([]));
+        c.ok("mimo_twr.clear", json!({})).await;
+    }
+    // Both stops stated, the alarms off and the stops raised: the refusal
+    // is the station's own (the test station has no driver).
+    let mut cfg = config(s, &sha);
+    cfg["limits"]["unseen_share_alarm_pct"] = Value::Null;
+    cfg["limits"]["unseen_peak_alarm_pct"] = Value::Null;
+    cfg["limits"]["unseen_share_stop_pct"] = json!(60.0);
+    cfg["limits"]["unseen_peak_stop_pct"] = json!(80.0);
+    configure(&mut c, cfg).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "arm_refused", "{e}");
+    let _ = std::fs::remove_dir_all(&data_root);
+}

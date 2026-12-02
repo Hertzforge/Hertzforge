@@ -628,11 +628,18 @@ hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_a_manual_ladder_goes_
 hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_an_automatic_ladder_takes_a_rung_down_between_plays
 hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_the_check_s_model_error_reaches_the_law_and_not_the_engine_s_own_model
 hertzforge-mimo-twr  test:mimo_twr_service_seams  mimo_twr_the_check_s_delay_delays_every_play_s_drive_and_nothing_before
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_probe_s_unseen_drive_is_stopped_before_it_is_sent_and_the_run_holds
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_probe_on_the_automatic_ladder_ends_the_run_safe_at_its_rung
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_a_narrow_band_of_unseen_drive_trips_the_peak_stop_under_the_share_stop
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_square_and_tall_setups_read_no_unseen_drive_and_never_trip
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_the_unseen_drive_hold_replays_the_last_drive_goes_down_a_rung_or_ends
+hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_a_choice_the_unseen_drive_hold_does_not_offer_is_refused_and_changes_nothing
 
 # The MIMO TWR law check through the service: every case a whole engine run on the
 # simulator with its law calls held to the engine's real-clock budget
 sds-control  test:mimo_twr_law_check  mimo_twr_check_every_builtin_through_the_service
 sds-control  test:mimo_twr_law_check  mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law_file_s_record
+sds-control  test:mimo_twr_law_check  mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file
 
 # The play watch: watched plays whose verdict rests on the watch's wall-clock budget,
 # or on watches that cost a real millisecond a block

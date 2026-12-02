@@ -361,4 +361,83 @@ mod tests {
         assert!(ratio.is_nan());
         assert_eq!(share, 100.0);
     }
+
+    #[test]
+    fn mimo_twr_a_rank_deficient_line_reads_finite_and_a_full_rank_square_one_reads_no_unseen_drive(
+    ) {
+        // Three grid lines of a square 2 by 2 model: full rank, rank one
+        // (both controls see the drives' sum alike) and all zero.
+        let mut response = MatrixStack::zeros(3, 2, 2);
+        let full = [[1.0, 0.3], [-0.2, 0.8]];
+        for (r, row) in full.iter().enumerate() {
+            for (c, v) in row.iter().enumerate() {
+                response.set(0, r, c, C64::new(*v, 0.1 * *v));
+                response.set(1, r, c, C64::new(1.0, 0.0));
+            }
+        }
+        let model = Model {
+            grid_df_hz: 100.0,
+            response,
+            limit_response: MatrixStack::zeros(0, 0, 2),
+            coherence: vec![1.0; 6],
+            limit_coherence: Vec::new(),
+            trusted: vec![true; 6],
+            condition: vec![1.5, f64::INFINITY, f64::INFINITY],
+        };
+        let proj = projection(&model).expect("a split");
+        let (fs, len) = (1024.0, 1024);
+        let tone = |hz: f64, a: f64, ph: f64| -> Vec<f64> {
+            (0..len)
+                .map(|t| a * (2.0 * std::f64::consts::PI * hz * t as f64 / fs + ph).sin())
+                .collect()
+        };
+        let ceilings = [10.0, 10.0];
+        for (hz, band) in [
+            (40.0, (20.0, 60.0)),
+            (100.0, (80.0, 120.0)),
+            (200.0, (180.0, 220.0)),
+        ] {
+            let mut drive = tone(hz, 1.0, 0.0);
+            drive.extend(tone(hz, 0.5, 1.0));
+            let u = unseen_drive(
+                &drive,
+                2,
+                Some(&proj),
+                model.grid_df_hz,
+                fs,
+                band,
+                &ceilings,
+            )
+            .expect("a reading");
+            assert!(
+                u.share_pct.is_finite() && (0.0..=100.0).contains(&u.share_pct),
+                "{u:?}"
+            );
+            assert!(
+                u.peak_v.iter().chain(&u.peak_pct).all(|v| v.is_finite()),
+                "{u:?}"
+            );
+            if hz == 40.0 {
+                // Full rank: the controls see all of it.
+                assert!(
+                    u.share_pct < 1e-9 && u.peak_v.iter().all(|v| *v < 1e-9),
+                    "{u:?}"
+                );
+            }
+            // A drive with nothing in the band reads 0, not 0 over 0.
+            let quiet = vec![0.0; 2 * len];
+            let q = unseen_drive(
+                &quiet,
+                2,
+                Some(&proj),
+                model.grid_df_hz,
+                fs,
+                band,
+                &ceilings,
+            )
+            .expect("a reading");
+            assert_eq!(q.share_pct, 0.0);
+            assert!(q.peak_v.iter().all(|v| *v == 0.0));
+        }
+    }
 }
