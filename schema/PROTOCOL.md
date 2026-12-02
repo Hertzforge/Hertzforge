@@ -677,6 +677,7 @@ projects downloaded from hertzforge.com and opened like any other file.
 |---|---|---|
 | `catalog.list` | `{}` | `{"operations":[descriptor...]}` |
 | `op.run` | `{"op","params":{...},"preview"?,"span"?}` | `{"views":[view...],"project"}` |
+| `project.claim` | `{"session"}` | `{"project"}`, `project` null when none was kept |
 | `project.new` | `{"title"?}` | `{"project"}` |
 | `project.open` | `{"path"}` or `{"upload"}` | `{"project"}` |
 | `project.import` | `{"path"}` or `{"upload"}`, `"units"?`, `"reference_node"?` | `{"added":[name...],"project","ask"?}` |
@@ -1109,7 +1110,7 @@ node asks for that node (`reference_node`), since some exporters write a channel
 each trace keeps its direction. A file with no such pairs, or with pairs at several reference
 nodes, asks nothing, and `reference_node` on a file that is not a UNV file is refused.
 `project.save` writes to `path`, or to the file the
-project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.new` replaces the project with an
+project came from; a `.vdyn` is opened but never written. `project.drag_out` writes the whole project (`"project": true`) or the objects `names` to files in a new temporary folder, for the desktop shell to drag out of the window, and answers their paths: the project as one `.hforge` named for its title, each object as a `.hforge` object named for itself. It is a copy: the project's `file` and `modified` are unchanged. `project.claim` names the page a connection serves, a string the page keeps across its reconnects. Each connection holds its own project, so when one breaks off without a closing handshake, its keepalive ping goes unanswered, or the browser closes it with any code but 1000 or 1001, the service keeps that connection's project under the session it claimed, for ten minutes. The page claims it again as the first request on its next connection, and takes it back as it was: `project` is its summary, or null when nothing was kept (the first connection, a service restarted, or a page away longer). A connection that never claimed a session, or one its page closed, keeps nothing. The service writes a line saying why each connection that was not closed that way ended. `project.new` replaces the project with an
 empty one; it takes an optional `title` and defaults it to "Project". `project.rename` gives the object `name` the name `to`, and every
 group, provenance record and report block that names it follows; a name in use is refused.
 With `index`, `project.rename` renames one photo of a Photos object instead (the photo at that

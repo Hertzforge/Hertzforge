@@ -86,7 +86,7 @@ DIFFERENTIATED = {value: key for key, value in INTEGRATED.items()}
 DRIFT_CORNER = 2.0
 
 
-def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1) -> np.ndarray:
+def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -> np.ndarray:
     """`scipy.signal.sosfiltfilt` over a record's channels, one channel
     per thread.
 
@@ -95,6 +95,12 @@ def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1) -> np.ndarray:
     are the serial ones to the bit, since each row is the same call. A
     single row, an array under a million values, or filtering along
     another axis than the last goes to one serial call.
+
+    `out`, an array of the result's shape, takes the result in place of a
+    new array, and may be `rows` itself: each row is read whole before its
+    result is written. The rows go through the threads a few at a time and
+    each result is written as it comes, so a long record holds no more
+    than a few filtered rows beside its input and output.
     """
     # Threaded on 2026-10-01 (Brandon: use the cores).
     from scipy.signal import sosfiltfilt
@@ -102,9 +108,20 @@ def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1) -> np.ndarray:
     rows = np.asarray(rows)
     if rows.ndim < 2 or axis not in (-1, rows.ndim - 1) or rows.shape[0] < 2 \
             or rows.size < 1_000_000:
-        return sosfiltfilt(sos, rows, axis=axis)
-    return np.stack(list(_filter_pool().map(
-        lambda row: sosfiltfilt(sos, row), rows)))
+        result = sosfiltfilt(sos, rows, axis=axis)
+        if out is None:
+            return result
+        out[...] = result
+        return out
+    pool = _filter_pool()
+    step = 2 * pool._max_workers
+    for first in range(0, rows.shape[0], step):
+        for k, row in enumerate(pool.map(lambda row: sosfiltfilt(sos, row),
+                                         rows[first:first + step]), start=first):
+            if out is None:
+                out = np.empty((rows.shape[0], *row.shape), dtype=row.dtype)
+            out[k] = row
+    return out
 
 
 @cache

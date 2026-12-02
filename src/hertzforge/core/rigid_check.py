@@ -286,15 +286,23 @@ def rigid_check(history: Any, geometry: Any,
     low, high = (None, None) if band is None else (band[0] or None, band[1] or None)
     in_band = ' in the band' if low is not None or high is not None else ''
     clock = np.asarray(history.abscissa, dtype=float)
-    values = np.real(np.asarray(history.ordinate)[[where[channel.key] for channel in channels]])
-    finite = np.isfinite(values).all(axis=1)
+    ordinate = np.asarray(history.ordinate)
+    chosen = [where[channel.key] for channel in channels]
+    finite = np.array([bool(np.isfinite(ordinate[row]).all()) for row in chosen], dtype=bool)
     reasons = {k: 'holds a sample that is not a number' for k in np.flatnonzero(~finite)}
-    values = values[finite]
+    # The comparison's rows: each channel's trace, and under it what the others give it. A
+    # record can be gigabytes, so the traces are copied once, into the even rows, and filtered
+    # there; every step after reads them in place (the history's own samples aside, 87 channels
+    # of 2.4 million samples needed four times the traces' size beside them before).
+    traces = np.empty((2 * int(finite.sum()), clock.size))
+    values = traces[0::2]
+    for k, row in enumerate(row for row, ok in zip(chosen, finite, strict=True) if ok):
+        values[k] = np.real(ordinate[row])
     start, stop = float(clock[0]), float(clock[-1])
     if in_band:
         if len(values):
-            values = threaded_sosfiltfilt(
-                design(Filtering(low=low, high=high, order=order), history.sample_rate), values)
+            threaded_sosfiltfilt(design(Filtering(low=low, high=high, order=order),
+                                        history.sample_rate), values, out=values)
         width = min(low, high - low) if low is not None and high is not None else low or high
         settle = SETTLING / width
         start, stop = start + settle, stop - settle
@@ -302,9 +310,12 @@ def rigid_check(history: Any, geometry: Any,
             raise ValueError(f'the record is {clock[-1] - clock[0]:.3g} s long and the filter '
                              f'takes {settle:.3g} s to settle at each end, which leaves nothing '
                              'to score: raise the band\'s lower edge, or widen it')
-    keep = (clock >= start) & (clock <= stop)
+    inside = np.flatnonzero((clock >= start) & (clock <= stop))
+    # the clock runs forward, so the samples scored are one run of them, read as a view
+    keep = slice(int(inside[0]), int(inside[-1]) + 1)
     steady = values[:, keep]
-    power = np.mean(steady ** 2, axis=1) if len(steady) else np.zeros(0)
+    power = (np.einsum('ij,ij->i', steady, steady) / steady.shape[1] if len(steady)
+             else np.zeros(0))
     if not len(power) or not power.max() > 0:
         raise ValueError(f'the channels do not move{in_band}')
     moves = (power > DEAD * power.max()) & (np.ptp(steady, axis=1) > 0)
@@ -312,7 +323,8 @@ def rigid_check(history: Any, geometry: Any,
         if not moving:
             reasons[int(k)] = f'does not move{in_band}'
     used = np.flatnonzero(finite)[moves]
-    values = values[moves]
+    # the rows of `values` (and of `traces`, twice over) of the channels that move
+    at = np.flatnonzero(moves)
 
     lines = phi[used].copy()
     length = float(np.sqrt(np.mean(np.sum(lines[:, TRANSLATIONS:] ** 2, axis=1)))) or 1.0
@@ -340,7 +352,7 @@ def rigid_check(history: Any, geometry: Any,
                      'the ones it pulls with it')
     # which channels the fit keeps is settled on the channels' mean products, which hold
     # everything a least-squares fit reads of them
-    products = steady[moves] @ steady[moves].T
+    products = (steady @ steady.T)[np.ix_(at, at)]
 
     while len(kept) > motions + 1:
         share, stands = _spread(products, kept, basis)
@@ -360,35 +372,47 @@ def rigid_check(history: Any, geometry: Any,
         notes.append('left out of the fit that predicts the others, and scored against it: '
                      + _listed(dofs))
 
-    coordinates = (directions.T / singular) @ (basis.T @ values[kept])
+    # the kept channels' part of the fit, as weights over every row, so no channel is copied
+    weights = np.zeros((basis.shape[1], len(values)))
+    weights[:, at[kept]] = basis.T
+    coordinates = (directions.T / singular) @ (weights @ values)
     place = {k: row for row, k in enumerate(kept)}
     leverage = np.sum(basis ** 2, axis=1)
-    judged, traces = [], []
+    judged = []
     for k in range(len(used)):
-        fit = lines[k] @ coordinates
+        fit = traces[2 * at[k] + 1]
+        np.dot(lines[k], coordinates, out=fit)
         if k in place:
             free = 1.0 - leverage[place[k]]
             if not free > ALONE:
                 reasons[int(used[k])] = 'no other channel reads the motion it reads'
                 continue
             # the fit of the others at this channel: y − e / (1 − h), e = y − (the fit of all)
-            fit = values[k] - (values[k] - fit) / free
+            fit -= values[at[k]]
+            fit /= free
+            fit += values[at[k]]
         judged.append(k)
-        traces += [values[k], fit]
     if not judged:
         raise ValueError('no channel can be checked against the others: each reads a motion '
                          'that no other channel reads')
-    given = lines @ coordinates[:, keep]
-    total = float(np.sum(values[:, keep] ** 2))
-    rigid = max(0.0, 1.0 - float(np.sum((values[:, keep] - given) ** 2)) / total)
-    turning = lines[:, TRANSLATIONS:] @ coordinates[TRANSLATIONS:, keep]
-    moved = float(np.sum(given ** 2))
-    rotation = float(np.sqrt(np.sum(turning ** 2) / moved)) if moved > 0 else 0.0
+    # what the fit of all gives every channel, a few channels at a time
+    total = misfit = moved = turned = 0.0
+    for first in range(0, len(used), 8):
+        part = slice(first, first + 8)
+        measured = values[at[part], keep]
+        given = lines[part] @ coordinates[:, keep]
+        total += float(np.sum(measured ** 2))
+        misfit += float(np.sum((measured - given) ** 2))
+        moved += float(np.sum(given ** 2))
+        turned += float(np.sum((lines[part, TRANSLATIONS:] @ coordinates[TRANSLATIONS:, keep]) ** 2))
+    rigid = max(0.0, 1.0 - misfit / total)
+    rotation = float(np.sqrt(turned / moved)) if moved > 0 else 0.0
 
     picked = [where[channels[used[k]].key] for k in judged]
     doubled = [value for row in picked for value in (row, row)]
+    shown = [row for k in judged for row in (2 * at[k], 2 * at[k] + 1)]
     comparison = TimeComparison(
-        clock, np.array(traces),
+        clock, traces if shown == list(range(len(traces))) else traces[shown],
         response_dof=[history.response_dof[row] for row in doubled],
         ordinate_dim=[history.ordinate_dim[row] for row in doubled],
         ordinate_unit=[history.ordinate_unit[row] for row in doubled],
@@ -396,6 +420,7 @@ def rigid_check(history: Any, geometry: Any,
         pairs=[[MEASURED, pair, RIGID, pair] for pair in range(len(judged))],
         sources=[MEASURED, RIGID], start=float(clock[keep][0]), stop=float(clock[keep][-1]))
     comparison.source = getattr(history, 'source', None)
+    traces = comparison.ordinate
 
     scored = scores(comparison)
     residuals = [float(np.sqrt(np.mean((traces[2 * pair][keep] - traces[2 * pair + 1][keep]) ** 2)
