@@ -230,6 +230,14 @@ pub struct MimoTwrEngine {
     play_records: LawRecordRing<PlayRecord>,
     /// What the law check changes in the run.
     perturbation: CheckPerturbation,
+    /// The last drive that was played, at full level: what the unseen
+    /// drive's hold offers to play again.
+    last_played: Option<Vec<f64>>,
+    /// Every play the unseen drive's stop refused, the last one the hold in
+    /// force while the phase is [`Phase::UnseenDriveHold`].
+    unseen_holds: Vec<UnseenHold>,
+    /// The phase the run was in when the unseen drive's stop held it.
+    held_from: Option<Phase>,
 }
 
 fn cfg_err(m: impl Into<String>) -> EngineError {
@@ -438,6 +446,34 @@ impl MimoTwrEngine {
                 )));
             }
         }
+        // The unseen drive's limits: each off, or a share of the whole, with
+        // each alarm at most its stop.
+        let unseen = [
+            ("unseen_share_alarm_pct", lim.unseen_share_alarm_pct),
+            ("unseen_share_stop_pct", lim.unseen_share_stop_pct),
+            ("unseen_peak_alarm_pct", lim.unseen_peak_alarm_pct),
+            ("unseen_peak_stop_pct", lim.unseen_peak_stop_pct),
+        ];
+        for (name, v) in unseen {
+            if let Some(v) = v {
+                if !(v.is_finite() && v > 0.0 && v <= MAX_UNSEEN_LIMIT_PCT) {
+                    return Err(cfg_err(format!(
+                        "drive limit {name} is {v}, not off or a finite value above 0 and at \
+                         most {MAX_UNSEEN_LIMIT_PCT}"
+                    )));
+                }
+            }
+        }
+        for (alarm, stop) in [(unseen[0], unseen[1]), (unseen[2], unseen[3])] {
+            if let (Some(a), Some(b)) = (alarm.1, stop.1) {
+                if a > b {
+                    return Err(cfg_err(format!(
+                        "drive limit {} is {a}, over {} at {b}: the alarm comes first",
+                        alarm.0, stop.0
+                    )));
+                }
+            }
+        }
         for (name, v) in [
             ("divergence_plays", lim.divergence_plays),
             ("law_misses", lim.law_misses),
@@ -519,6 +555,9 @@ impl MimoTwrEngine {
             trips: Vec::new(),
             station_detail: None,
             cut_short: false,
+            last_played: None,
+            unseen_holds: Vec::new(),
+            held_from: None,
             end: None,
             handles: RunHandles {
                 abort: Arc::new(AtomicBool::new(false)),
@@ -674,6 +713,7 @@ impl MimoTwrEngine {
             end: self.end.clone(),
             law: self.law_record.clone(),
             check_perturbation: (!self.perturbation.is_none()).then_some(self.perturbation),
+            unseen_holds: self.unseen_holds.clone(),
         }
     }
 
@@ -1997,6 +2037,17 @@ impl MimoTwrEngine {
                 &self.ceilings,
             )
         };
+        // The unseen drive's limits, on a setup with more drives than
+        // controls only: a stop and the play is not sent.
+        let mut guard_alarms = Vec::new();
+        if self.drive_ids.len() > self.control_ids.len() {
+            let (stop, alarms) = self.judge_unseen(unseen.as_ref());
+            if let Some(t) = stop {
+                return Err(self.unseen_stop(t, unseen, rung_db));
+            }
+            guard_alarms = alarms;
+        }
+        self.last_played = Some(drive_full.clone());
         let plan = self.watch_plan(Some(s));
         self.plays_at_rung += 1;
         let play_index = self.reports.len() as u64 + 1;
@@ -2009,11 +2060,15 @@ impl MimoTwrEngine {
         };
         let law_call = self.pending_call.take();
         let (rows, alarms) = match self.fire(&played, n, plan) {
-            Ok(r) => r,
+            Ok((rows, mut alarms)) => {
+                alarms.splice(0..0, guard_alarms);
+                (rows, alarms)
+            }
             Err(t) => {
                 let mut report =
                     self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
                 report.unseen_drive = unseen.clone();
+                report.alarms.splice(0..0, guard_alarms);
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -2062,6 +2117,7 @@ impl MimoTwrEngine {
                 let mut report =
                     self.tripped_report(play_index, kind, rung_db, t.clone(), law_call, drive_rms);
                 report.unseen_drive = unseen.clone();
+                report.alarms = alarms;
                 self.reports.push(report);
                 let _ = self.trip_end(t);
                 return Ok(self.reports.last().expect("pushed"));
@@ -2540,6 +2596,164 @@ impl MimoTwrEngine {
         self.phase = Phase::Iterating;
     }
 
+    /// The unseen drive's limits against `u`, the reading of the drive about
+    /// to be played: the stop it breaks, if any (the peak first, naming the
+    /// drive, then the share), and the alarms it raises. A reading that is
+    /// not a number counts as the largest there is. A reading that could not
+    /// be taken (no split of the model) breaks the first stop that is on, as
+    /// if all of the drive were unseen: 100 percent.
+    fn judge_unseen(&self, u: Option<&UnseenDrive>) -> (Option<Trip>, Vec<Trip>) {
+        let lim = &self.config.limits;
+        let trip = |kind, channel: Option<String>, value: f64, bound: f64| Trip {
+            kind,
+            channel,
+            value,
+            bound,
+            at_frame: None,
+            worst: None,
+        };
+        let Some(u) = u else {
+            let stop = match (lim.unseen_share_stop_pct, lim.unseen_peak_stop_pct) {
+                (Some(b), _) => Some(trip(TripKind::UnseenShare, None, 100.0, b)),
+                (None, Some(b)) => Some(trip(TripKind::UnseenPeak, None, 100.0, b)),
+                (None, None) => None,
+            };
+            return (stop, Vec::new());
+        };
+        // The worst drive against its ceiling; a reading that is not a
+        // number is the worst there is.
+        let (mut worst, mut at) = (f64::NEG_INFINITY, 0);
+        for (d, p) in u.peak_pct.iter().enumerate() {
+            let p = if p.is_finite() { *p } else { f64::MAX };
+            if p > worst {
+                (worst, at) = (p, d);
+            }
+        }
+        let share = if u.share_pct.is_finite() {
+            u.share_pct
+        } else {
+            100.0
+        };
+        let drive = self.drive_ids.get(at).cloned();
+        let over = |v: f64, b: Option<f64>| b.filter(|b| v > *b);
+        if let Some(b) = over(worst, lim.unseen_peak_stop_pct) {
+            return (
+                Some(trip(TripKind::UnseenPeak, drive, worst, b)),
+                Vec::new(),
+            );
+        }
+        if let Some(b) = over(share, lim.unseen_share_stop_pct) {
+            return (
+                Some(trip(TripKind::UnseenShare, None, share, b)),
+                Vec::new(),
+            );
+        }
+        let mut alarms = Vec::new();
+        if let Some(b) = over(share, lim.unseen_share_alarm_pct) {
+            alarms.push(trip(TripKind::UnseenShare, None, share, b));
+        }
+        if let Some(b) = over(worst, lim.unseen_peak_alarm_pct) {
+            alarms.push(trip(TripKind::UnseenPeak, drive, worst, b));
+        }
+        (None, alarms)
+    }
+
+    /// The unseen drive's stop broke on the play about to be sent: it is
+    /// not sent. On the manual ladder the run holds for the operator's
+    /// answer ([`Self::resolve_unseen_hold`]); on the automatic ladder it
+    /// ends safe at its rung. The law's call behind the refused drive is
+    /// reported as not used.
+    fn unseen_stop(&mut self, t: Trip, reading: Option<UnseenDrive>, rung_db: f64) -> EngineError {
+        let detail = unseen_detail(&t, rung_db, reading.is_some());
+        self.trips.push(t.clone());
+        if let Some(c) = self.pending_call.as_mut() {
+            c.used = false;
+            c.miss = Some("unseen_drive".into());
+        }
+        let manual = self.config.ladder.mode == LadderMode::Manual;
+        let mut choices = Vec::new();
+        if manual {
+            if self.last_played.is_some() {
+                choices.push(UnseenHoldChoice::ReplayLast);
+                if self.rung > 0 {
+                    choices.push(UnseenHoldChoice::RungDown);
+                }
+            }
+            choices.push(UnseenHoldChoice::End);
+        }
+        self.unseen_holds.push(UnseenHold {
+            play_index: self.reports.len() as u64 + 1,
+            rung_db,
+            trip: t.clone(),
+            reading,
+            choices,
+            answer: None,
+        });
+        if manual {
+            self.held_from = Some(self.phase);
+            self.state = RunState::Held;
+            self.phase = Phase::UnseenDriveHold;
+        } else {
+            self.finish(Outcome::SafeStop, "unseen_drive", detail.clone(), Some(t));
+        }
+        EngineError::UnseenDrive(detail)
+    }
+
+    /// The unseen drive's hold in force: the play it refused, why, and the
+    /// choices it offers. `None` when the run is not held by it.
+    pub fn unseen_hold(&self) -> Option<&UnseenHold> {
+        (self.phase == Phase::UnseenDriveHold)
+            .then(|| self.unseen_holds.last())
+            .flatten()
+    }
+
+    /// Answer the unseen drive's hold with one of the choices it offers:
+    /// play the last drive that was played again at the rung in force, go
+    /// down one rung with it (the rung starts afresh), or end the run safe.
+    /// A choice the hold does not offer, or an answer when the run is not so
+    /// held, is refused and changes nothing.
+    pub fn resolve_unseen_hold(&mut self, choice: UnseenHoldChoice) -> Result<(), EngineError> {
+        if self.phase != Phase::UnseenDriveHold {
+            return Err(self.wrong_state());
+        }
+        let hold = self.unseen_holds.last().cloned().expect("a hold in force");
+        if !hold.choices.contains(&choice) {
+            return Err(EngineError::Hold(format!(
+                "{} is not offered; the hold offers {}",
+                choice.as_str(),
+                hold.choices
+                    .iter()
+                    .map(|c| c.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        if let Some(h) = self.unseen_holds.last_mut() {
+            h.answer = Some(choice);
+        }
+        match choice {
+            UnseenHoldChoice::ReplayLast => {
+                self.drive = self.last_played.clone();
+                self.limited = true;
+                self.state = RunState::Running;
+                self.phase = self.held_from.take().unwrap_or(Phase::Iterating);
+            }
+            UnseenHoldChoice::RungDown => {
+                self.drive = self.last_played.clone();
+                self.limited = true;
+                self.state = RunState::Running;
+                self.held_from = None;
+                self.enter_rung(self.rung - 1);
+            }
+            UnseenHoldChoice::End => {
+                self.held_from = None;
+                let detail = unseen_detail(&hold.trip, hold.rung_db, hold.reading.is_some());
+                self.finish(Outcome::SafeStop, "unseen_drive", detail, Some(hold.trip));
+            }
+        }
+        Ok(())
+    }
+
     /// Play until the run ends; how it ended.
     pub fn run_to_end(&mut self) -> Result<RunEnd, EngineError> {
         while self.state != RunState::Finished {
@@ -2991,6 +3205,28 @@ pub(crate) fn trip_detail(t: &Trip) -> String {
             w.at_frame
         ),
         (None, _) => first,
+    }
+}
+
+/// The words for an unseen drive stop on the play at `rung_db`; `read` is
+/// false when the reading could not be taken.
+pub fn unseen_detail(t: &Trip, rung_db: f64, read: bool) -> String {
+    let at = format!("the play at {rung_db} dB was not sent");
+    match (t.kind, &t.channel) {
+        _ if !read => format!(
+            "{at}: its unseen drive (the part the controls do not see) could not be read, the \
+             identified model could not be split, so all of its drive counts as unseen"
+        ),
+        (TripKind::UnseenPeak, Some(d)) => format!(
+            "{at}: its unseen drive (the part the controls do not see) peaks at {:.1} % of drive \
+             {d}'s ceiling, over the stop at {} %",
+            t.value, t.bound
+        ),
+        _ => format!(
+            "{at}: its unseen drive (the part the controls do not see) carries {:.1} % of the \
+             drive's energy in the band, over the stop at {} %",
+            t.value, t.bound
+        ),
     }
 }
 

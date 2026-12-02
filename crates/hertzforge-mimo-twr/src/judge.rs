@@ -252,7 +252,7 @@ pub fn unseen_drive(
     ceilings: &[f64],
 ) -> Option<UnseenDrive> {
     let p = proj?;
-    if drives == 0 || p.lines() == 0 || !(grid_df_hz > 0.0) {
+    if drives == 0 || p.lines() == 0 || grid_df_hz.is_nan() || grid_df_hz <= 0.0 {
         return None;
     }
     let len = drive.len() / drives;

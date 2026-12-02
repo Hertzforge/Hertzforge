@@ -520,6 +520,16 @@ export function localErrors(d: MtwrDraft, set: MimoTwrReferenceFacts | null = nu
 	for (const k of ['max_peak_rise_db', 'max_line_rise_db'] as const) if (Number.isFinite(d.limits[k]) && d.limits[k] > 120) add(out, `limits.${k}`, 'A rise a play is at most 120 dB.');
 	if (Number.isFinite(d.limits.first_drive_ratio) && d.limits.first_drive_ratio > 10) add(out, 'limits.first_drive_ratio', 'The first drive bound is at most 10 times the reference.');
 	for (const k of ['divergence_plays', 'law_misses'] as const) need(out, `limits.${k}`, d.limits[k], true);
+	// The unseen drive's limits: off (null), or above 0 and at most 100 percent, an alarm at most its stop.
+	for (const [what, ak, sk] of [
+		['share', 'unseen_share_alarm_pct', 'unseen_share_stop_pct'],
+		['peak', 'unseen_peak_alarm_pct', 'unseen_peak_stop_pct']
+	] as const) {
+		const [a, s] = [d.limits[ak], d.limits[sk]];
+		const ok = (v: number | null) => v === null || (Number.isFinite(v) && v > 0 && v <= 100);
+		for (const [k, v] of [[ak, a], [sk, s]] as const) if (!ok(v)) add(out, `limits.${k}`, `The unseen drive's ${what} limit is above 0 and at most 100 %, or off.`);
+		if (a !== null && s !== null && ok(a) && ok(s) && a > s) add(out, `limits.${ak}`, `The unseen drive's ${what} alarm is at most its stop.`);
+	}
 	const l = d.ladder;
 	if (!l.rungs_db.length) add(out, 'ladder.rungs_db', 'Give at least one rung.');
 	else if (l.rungs_db.some((v) => !Number.isFinite(v))) add(out, 'ladder.rungs_db', 'Every rung is a number, in dB.');

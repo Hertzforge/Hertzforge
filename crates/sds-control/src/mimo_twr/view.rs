@@ -60,6 +60,7 @@ pub fn phase_name(p: Phase) -> &'static str {
         Phase::Predicting => "predicting",
         Phase::CoherenceHold => "coherence_hold",
         Phase::PredictionHold => "prediction_hold",
+        Phase::UnseenDriveHold => "unseen_drive_hold",
         Phase::AwaitingReview => "awaiting_review",
         Phase::Iterating => "iterating",
         Phase::Playing => "playing",
@@ -152,6 +153,9 @@ pub struct MtView {
     pub record: Option<Value>,
     /// Frames the station has delivered in the play in flight, and of how many.
     pub progress: Option<(u64, u64)>,
+    /// The unseen drive's hold in force: the play it refused, why, and the
+    /// choices it offers.
+    pub unseen_hold: Option<Value>,
 }
 
 /// `mimo_twr.state`: the run's view, or the unconfigured state, which carries
@@ -166,6 +170,7 @@ pub fn state_json(v: Option<&MtView>) -> Value {
             "plays": plays_json(&Plays::default()), "progress": null, "t_s": null,
             "alarm": false, "identification": null, "prediction": null, "segmenting": null,
             "last_play": null, "law": null, "misses": 0, "record": null, "end": null,
+            "unseen_hold": null,
         });
     };
     json!({
@@ -192,7 +197,28 @@ pub fn state_json(v: Option<&MtView>) -> Value {
         "misses": v.misses,
         "record": v.record,
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
+        "unseen_hold": v.unseen_hold,
     })
+}
+
+/// The unseen drive's readings of one drive: its share of the drive's
+/// energy in band, percent, and each drive's peak, in volts and percent of
+/// its ceiling.
+pub fn unseen_json(u: &hertzforge_mimo_twr::UnseenDrive) -> Value {
+    json!({"share_pct": num(u.share_pct),
+           "peak_v": u.peak_v.iter().map(|x| num(*x)).collect::<Vec<_>>(),
+           "peak_pct": u.peak_pct.iter().map(|x| num(*x)).collect::<Vec<_>>()})
+}
+
+/// The unseen drive's hold: the play it refused (`play`, its index had it
+/// been sent, at `level_db`), the limit it broke (`trip`), the reading of the
+/// refused drive (`reading`, null when it could not be taken), the reason in
+/// words and the choices it offers, in the order offered.
+pub fn unseen_hold_json(h: &hertzforge_mimo_twr::UnseenHold, message: String) -> Value {
+    json!({"play": h.play_index, "level_db": num(h.rung_db), "trip": trip_json(&h.trip),
+           "reading": h.reading.as_ref().map_or(Value::Null, unseen_json),
+           "message": message,
+           "choices": h.choices.iter().map(|c| c.as_str()).collect::<Vec<_>>()})
 }
 
 /// What decides whether `mimo_twr.state` is sent again: everything but the clock.
@@ -325,10 +351,7 @@ pub fn play_row(p: &PlayReport, levels_db: &[f64], facts: &PlayFacts) -> Value {
         "alarms": p.alarms.iter().map(trip_json).collect::<Vec<_>>(),
         "lag_frames": p.lag_frames,
         "full_level_drive_rms": p.full_level_drive_rms.map(num),
-        "unseen_drive": p.unseen_drive.as_ref().map_or(Value::Null, |u| json!({
-            "share_pct": num(u.share_pct),
-            "peak_v": u.peak_v.iter().map(|x| num(*x)).collect::<Vec<_>>(),
-            "peak_pct": u.peak_pct.iter().map(|x| num(*x)).collect::<Vec<_>>()})),
+        "unseen_drive": p.unseen_drive.as_ref().map_or(Value::Null, unseen_json),
         "start_frame": facts.start_frame,
         "frames": facts.frames,
         "at_s": facts.start_frame.map(|f| num(f as f64 / facts.fs_hz)),

@@ -8,12 +8,12 @@
  * In the manual mode Iterate, Play Again and the rung verbs are the run card's: down to any lower
  * rung between plays, up one rung once the rung in force has passed (the service's ladder), and Go to
  * Rung for either. Resolve waits for
- * an answer on every held control. Stop and Abort need no control; everything else does.
+ * an answer on every held control. The unseen drive's hold offers its own choices, each one verb. Stop and Abort need no control; everything else does.
  */
 
 import type { MimoTwrState } from '$lib/protocol/mimoTwr';
 import type { ActionId, ActionState, SetupStatus } from '../actions';
-import { isPredictionHold } from './mtwrWords';
+import { isPredictionHold, isUnseenDriveHold } from './mtwrWords';
 
 export interface MtwrVerbContext {
 	connected: boolean;
@@ -85,9 +85,9 @@ export function mtwrPrimary(ctx: MtwrVerbContext): ActionId | null {
 	}
 }
 
-export type MtwrOwnVerb = 'resolve' | 'iterate' | 'play' | 'rung_down' | 'rung_up' | 'rung_to';
+export type MtwrOwnVerb = 'resolve' | 'unseen' | 'iterate' | 'play' | 'rung_down' | 'rung_up' | 'rung_to';
 
-/** The run card's own verbs: Resolve the hold, and in the manual mode Iterate, Play Again and the rungs. */
+/** The run card's own verbs: Resolve the hold, answer the unseen drive's hold (one of the choices it offers), and in the manual mode Iterate, Play Again and the rungs. */
 export function mtwrOwnActions(ctx: MtwrVerbContext): Record<MtwrOwnVerb, ActionState> {
 	const gate = gateWith(ctx);
 	const run = ctx.run;
@@ -102,6 +102,7 @@ export function mtwrOwnActions(ctx: MtwrVerbContext): Record<MtwrOwnVerb, Action
 	const passedHere = (run?.plays.at_rung ?? 0) > 0 && !!run?.last_play?.verdict.passed;
 	return {
 		resolve: gate(isPredictionHold(run), 'answer the hold', ctx.holdProblem),
+		unseen: gate(isUnseenDriveHold(run), 'answer the hold', null),
 		iterate: gate(manual && run?.state === 'running', 'play a correction', inFlight ?? (between ? null : 'Wait until the play in flight has been judged.')),
 		play: gate(manual && run?.state === 'running', 'play the passed drive again', inFlight ?? (run?.last_play?.verdict.passed ? null : 'The rung has not passed: play a correction first.')),
 		rung_down: gate(levelOk, 'change the rung', notBetween ?? (rung <= 0 ? 'Already at the first rung.' : null)),

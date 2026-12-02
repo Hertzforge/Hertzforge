@@ -128,6 +128,30 @@ pub const MAX_RISE_DB: f64 = 120.0;
 /// bounds its ratio at 10 too.
 pub const MAX_FIRST_DRIVE_RATIO: f64 = 10.0;
 
+/// The unseen drive's share of the drive's energy in the band that raises
+/// the alarm, percent, by default. The built-in laws read at most 0.03
+/// percent on the law check's wide rows.
+pub const DEFAULT_UNSEEN_SHARE_ALARM_PCT: f64 = 5.0;
+
+/// The unseen drive's share that stops the play before it is sent, percent,
+/// by default: an opposition ratio of 1.12.
+pub const DEFAULT_UNSEEN_SHARE_STOP_PCT: f64 = 20.0;
+
+/// The unseen drive's peak on any drive, as a share of that drive's
+/// ceiling, that raises the alarm, percent, by default. The built-in laws
+/// read at most 0.05 percent of a 10 V ceiling on the law check's wide
+/// rows.
+pub const DEFAULT_UNSEEN_PEAK_ALARM_PCT: f64 = 10.0;
+
+/// The unseen drive's peak on any drive, as a share of its ceiling, that
+/// stops the play before it is sent, percent, by default.
+pub const DEFAULT_UNSEEN_PEAK_STOP_PCT: f64 = 25.0;
+
+/// The most a setup may enter for any of the unseen drive's limits,
+/// percent: a share is at most the whole, and a peak over the ceiling is
+/// the ceiling's to refuse. A setup that wants a limit gone sets it off.
+pub const MAX_UNSEEN_LIMIT_PCT: f64 = 100.0;
+
 /// Samples in a row outside the envelope's abort band that abort, by
 /// default: 1, the first sample over the band (ruling A-20, which withdrew
 /// A-10's 8). With 8 in a row, a tone between 512 and 1,500 Hz at

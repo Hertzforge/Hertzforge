@@ -156,7 +156,11 @@
         "max_line_rise_db": 10.0,
         "first_drive_ratio": 2.0,
         "divergence_plays": 3,
-        "law_misses": 3
+        "law_misses": 3,
+        "unseen_share_alarm_pct": 5.0,
+        "unseen_share_stop_pct": 20.0,
+        "unseen_peak_alarm_pct": 10.0,
+        "unseen_peak_stop_pct": 25.0
       },
       "band_hz": [
         10.0,

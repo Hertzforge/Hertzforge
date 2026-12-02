@@ -754,6 +754,10 @@ fn config() -> MimoTwrConfig {
             first_drive_ratio: 1.0,
             divergence_plays: 3,
             law_misses: 3,
+            unseen_share_alarm_pct: Some(crate::limits::DEFAULT_UNSEEN_SHARE_ALARM_PCT),
+            unseen_share_stop_pct: Some(crate::limits::DEFAULT_UNSEEN_SHARE_STOP_PCT),
+            unseen_peak_alarm_pct: Some(crate::limits::DEFAULT_UNSEEN_PEAK_ALARM_PCT),
+            unseen_peak_stop_pct: Some(crate::limits::DEFAULT_UNSEEN_PEAK_STOP_PCT),
         },
         band_hz: None,
     }

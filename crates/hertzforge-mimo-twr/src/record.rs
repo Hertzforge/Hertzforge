@@ -172,4 +172,9 @@ pub struct RunRecord {
     /// What the law check changed in the run, when it changed anything.
     #[serde(default)]
     pub check_perturbation: Option<crate::engine::CheckPerturbation>,
+    /// Each play the unseen drive's stop refused, with its reading, the
+    /// choices offered and the answer (none on the automatic ladder, which
+    /// ends the run safe).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unseen_holds: Vec<crate::engine::UnseenHold>,
 }

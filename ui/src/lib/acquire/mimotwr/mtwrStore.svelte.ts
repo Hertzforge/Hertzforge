@@ -35,7 +35,8 @@ import {
 	type MimoTwrPlaysResult,
 	type MimoTwrReferenceFacts,
 	type MimoTwrReferenceImportResult,
-	type MimoTwrState
+	type MimoTwrState,
+	type MimoTwrUnseenHoldChoice
 } from '$lib/protocol/mimoTwr';
 import type { ActionId, ActionState, RunHead, SetupStatus } from '../actions';
 import { lawParamErrors, lawValues } from '../law/lawForm';
@@ -46,7 +47,7 @@ import type { AcquireState } from '../store.svelte';
 import { toRefusal, type Refusal } from '../words';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mergeMtwrSetup, mtwrByKey, mtwrSectionOf, MTWR_SECTIONS, toMtwrConfig, useReference, type MtwrDraft, type MtwrSection } from './mtwrSetup';
 import { mtwrBarActions, mtwrIsLive, mtwrOwnActions, mtwrPrimary, type MtwrOwnVerb, type MtwrVerbContext } from './mtwrVerbs';
-import { endWords, isPredictionHold, outOfReachPct, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS } from './mtwrWords';
+import { endWords, isPredictionHold, outOfReachPct, MTWR_OUTCOME_WORDS, MTWR_PHASE_WORDS, MTWR_STATE_WORDS, UNSEEN_CHOICE_WORDS } from './mtwrWords';
 
 const SETUP_KEY = 'hertzforge.acquire.mimo_twr.setup.v1';
 const HELD_KEY = 'hertzforge.acquire.mimo_twr.held.v1';
@@ -257,10 +258,10 @@ export class MimoTwrStore {
 		return mergeErrors(mergeErrors(mergeErrors(this.local, fromCheck), lawMissing), this.armFindings);
 	}
 
-	/** An arm refused for a field of the setup (a drive with no ceiling on a hardware station) marks that field. */
+	/** An arm refused for a field of the setup (a drive with no ceiling, or a wide setup's unseen drive stop off, on a hardware station) marks that field. */
 	get armFindings(): FieldErrors {
 		const r = this.#refusal;
-		if (r?.reason !== 'ceiling_missing') return {};
+		if (r?.reason !== 'ceiling_missing' && r?.reason !== 'unseen_guard_off') return {};
 		const d = (r.detail ?? {}) as { errors?: MimoTwrDryRunResult['errors'] };
 		return mtwrByKey(d.errors ?? [], this.served?.config ?? null);
 	}
@@ -723,6 +724,13 @@ export class MimoTwrStore {
 		const { answers, problem } = this.holdResult;
 		if (problem || !this.own.resolve.enabled) return false;
 		return this.verb('Resolve Hold', 'mimo_twr.resolve_hold', { answers });
+	}
+
+	/** Answer the unseen drive's hold with one of the choices it offers. */
+	async answerUnseenHold(choice: MimoTwrUnseenHoldChoice): Promise<boolean> {
+		const h = this.now?.unseen_hold;
+		if (!h || !h.choices.includes(choice) || !this.own.unseen.enabled) return false;
+		return this.verb(UNSEEN_CHOICE_WORDS[choice].label, 'mimo_twr.resolve_hold', { choice });
 	}
 
 	iterate(): Promise<boolean> {

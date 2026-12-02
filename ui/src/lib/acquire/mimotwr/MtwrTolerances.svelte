@@ -30,6 +30,15 @@
 		{ key: 'law_misses', label: 'Law misses before a stop', integer: true, step: 1, min: 1, help: 'Unusable answers in a row (late, failed, or refused by these guards) that stop the run.' }
 	];
 
+	type Unseen = 'unseen_share_alarm_pct' | 'unseen_share_stop_pct' | 'unseen_peak_alarm_pct' | 'unseen_peak_stop_pct';
+	const UNSEEN: { key: Unseen; label: string; help: string }[] = [
+		{ key: 'unseen_share_alarm_pct', label: 'Unseen share, alarm', help: "The unseen drive's share of the drive's energy in the band. Over it, the play is shown and recorded with an alarm." },
+		{ key: 'unseen_share_stop_pct', label: 'Unseen share, stop', help: 'Over it, the play is not sent.' },
+		{ key: 'unseen_peak_alarm_pct', label: 'Unseen peak, alarm', help: "The unseen drive's peak on any drive, as a share of that drive's ceiling. Over it, an alarm." },
+		{ key: 'unseen_peak_stop_pct', label: 'Unseen peak, stop', help: 'Over it, the play is not sent.' }
+	];
+	const wide = $derived(d.drives.length > d.controls.length);
+
 	function usual() {
 		if (locked) return;
 		d.tolerances = { ...DEF.tolerances };
@@ -57,6 +66,36 @@
 		<div class="aq-fields">
 			{#each GUARDS as g (g.key)}
 				<NumberField id="mtwr-{g.key}" label={g.label} unit={g.unit} integer={g.integer} step={g.step} min={g.min} max={g.max} value={l[g.key]} onchange={(v) => (l[g.key] = v ?? NaN)} errors={errs(`limits.${g.key}`)} help="{g.help} Usual: {DEF.limits[g.key]}." disabled={locked} testid="mtwr-{g.key}" />
+			{/each}
+		</div>
+	</section>
+	<section class="aq-panel" aria-labelledby="mtwr-unseen-title" data-testid="mtwr-unseen">
+		<div class="aq-head">
+			<h2 id="mtwr-unseen-title">Unseen Drive</h2>
+			<span class="aq-sub"
+				>{wide
+					? 'This setup has more drives than controls, so some drive combinations cancel at the controls. Before each play, the part the controls do not see is held to these limits.'
+					: 'Judged only when there are more drives than controls.'}</span
+			>
+		</div>
+		<div class="aq-fields">
+			{#each UNSEEN as g (g.key)}
+				<NumberField
+					id="mtwr-{g.key}"
+					label={g.label}
+					unit="%"
+					step={1}
+					min={0}
+					max={100}
+					nullable="Off"
+					fallback={DEF.limits[g.key] ?? undefined}
+					value={l[g.key]}
+					onchange={(v) => (l[g.key] = v)}
+					errors={errs(`limits.${g.key}`)}
+					help="{g.help} Usual: {DEF.limits[g.key]} %. A hardware station needs both stops on a setup with more drives than controls."
+					disabled={locked}
+					testid="mtwr-{g.key}"
+				/>
 			{/each}
 		</div>
 	</section>

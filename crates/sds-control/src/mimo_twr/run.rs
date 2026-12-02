@@ -32,7 +32,7 @@ use crate::station::{NiScanner, StationPlan};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_twr::{
     EngineError, HoldAnswer, LadderMode, LawFault, MimoTwrEngine, MimoTwrLaw, Outcome, Phase,
-    PlayInputs, PlayOutputs, RunState, Setup,
+    PlayInputs, PlayOutputs, RunState, Setup, UnseenHoldChoice,
 };
 use hertzforge_module_abi::StationClass;
 use serde_json::{json, Map, Value};
@@ -90,6 +90,11 @@ pub enum Cmd {
     },
     ResolveHold {
         answers: Vec<HoldAnswer>,
+        reply: Reply<()>,
+    },
+    /// The unseen drive's hold answered.
+    ResolveUnseenHold {
+        choice: UnseenHoldChoice,
         reply: Reply<()>,
     },
     Proceed {
@@ -178,6 +183,53 @@ pub fn every_drive_has_a_ceiling(
         .collect();
     Err(refuse("ceiling_missing", message)
         .with_detail(json!({"channels": names, "errors": errors})))
+}
+
+/// A run on a hardware station with more drives than controls must state
+/// both of the unseen drive's stops as numbers, as it must state a ceiling
+/// on every drive: off is for the simulator. Refused `unseen_guard_off`,
+/// naming each stop that is off and its field. A setup with as many controls
+/// as drives, or more, has no unseen drive and is not asked.
+pub fn wide_setup_states_its_unseen_guard(
+    config: &hertzforge_mimo_twr::MimoTwrConfig,
+) -> Result<(), MethodError> {
+    let count = |r| config.channels.iter().filter(|c| c.role == r).count();
+    let (nd, nc) = (
+        count(hertzforge_mimo_twr::ChannelRole::Drive),
+        count(hertzforge_mimo_twr::ChannelRole::Control),
+    );
+    let l = &config.limits;
+    if nd <= nc || l.unseen_guard_stated() {
+        return Ok(());
+    }
+    let off: Vec<&str> = [
+        ("unseen_share_stop_pct", l.unseen_share_stop_pct),
+        ("unseen_peak_stop_pct", l.unseen_peak_stop_pct),
+    ]
+    .into_iter()
+    .filter(|(_, v)| v.is_none())
+    .map(|(k, _)| k)
+    .collect();
+    let errors: Vec<Value> = off
+        .iter()
+        .map(|k| {
+            json!({
+                "reason": "unseen_guard_off",
+                "field": format!("config.limits.{k}"),
+                "message": "The stop is off; a hardware station needs a number.",
+            })
+        })
+        .collect();
+    Err(refuse(
+        "unseen_guard_off",
+        format!(
+            "A run on a hardware station with more drives ({nd}) than controls ({nc}) needs \
+             both of the unseen drive's stops as numbers; {} {} off.",
+            off.join(" and "),
+            if off.len() == 1 { "is" } else { "are" }
+        ),
+    )
+    .with_detail(json!({"fields": off, "errors": errors})))
 }
 
 /// The class that drives is the class the law gate read: a station that
@@ -845,6 +897,11 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
+            Cmd::ResolveUnseenHold { choice, reply } => {
+                let r = self.resolve_unseen_hold(choice);
+                self.publish();
+                let _ = reply.send(r);
+            }
             Cmd::Proceed { reply } => {
                 let r = self.proceed();
                 self.publish();
@@ -964,6 +1021,7 @@ impl Actor {
         .map_err(|e| refuse("arm_refused", format!("The run could not be built: {e}.")))?;
         if matches!(ctx.station, StationPlan::Ni { .. }) {
             every_drive_has_a_ceiling(&cfg.config)?;
+            wide_setup_states_its_unseen_guard(&cfg.config)?;
         }
         let built = crate::station::build(&ctx.station, &*ctx.scanner)?;
         same_station_class(ctx.gate_class, built.station)?;
@@ -1301,6 +1359,99 @@ impl Actor {
         Ok(())
     }
 
+    /// The unseen drive held the run before a play: the play was not sent.
+    /// The hold is shown with its reason and its choices, and put on the
+    /// timeline.
+    fn hold_on_unseen_drive(&mut self) {
+        let Some(h) = self.engine.as_ref().and_then(|e| e.unseen_hold().cloned()) else {
+            return;
+        };
+        let message = sentence(&hertzforge_mimo_twr::unseen_detail(
+            &h.trip,
+            h.rung_db,
+            h.reading.is_some(),
+        ));
+        self.view.unseen_hold = Some(view::unseen_hold_json(&h, message.clone()));
+        self.set(MtState::Held, "unseen_drive_hold");
+        self.shared.add_log_data(
+            "hold",
+            message,
+            Some(json!({"hold": "unseen_drive", "play": h.play_index,
+                        "level_db": num(h.rung_db), "trip": view::trip_json(&h.trip),
+                        "choices": h.choices.iter().map(|c| c.as_str()).collect::<Vec<_>>()})),
+        );
+    }
+
+    /// The unseen drive's hold answered: the last drive played again at once,
+    /// down a rung with it (the next play is the operator's), or the end. A
+    /// choice the hold does not offer is refused and changes nothing.
+    fn resolve_unseen_hold(&mut self, choice: UnseenHoldChoice) -> Result<(), MethodError> {
+        if !(self.view.state == MtState::Held && self.view.phase == "unseen_drive_hold") {
+            return Err(wrong_state(&self.view, "Answering the hold"));
+        }
+        let r = self
+            .call("the hold's answer", |e| e.resolve_unseen_hold(choice))
+            .ok_or_else(|| self.finished_refusal())?;
+        r.map_err(|e| {
+            refuse("choice_not_offered", sentence(&e.to_string()))
+                .with_detail(json!({"choice": choice.as_str()}))
+        })?;
+        self.shared.add_log_data(
+            "operator",
+            format!(
+                "the unseen drive hold answered: {}",
+                choice.as_str().replace('_', " ")
+            ),
+            Some(json!({"action": "resolve_hold", "hold": "unseen_drive",
+                        "by": self.shared.ended_by(), "choice": choice.as_str()})),
+        );
+        self.view.unseen_hold = None;
+        if self.interrupted() {
+            return Ok(());
+        }
+        match choice {
+            UnseenHoldChoice::ReplayLast => {
+                let playing = self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|e| e.state().1 == Phase::Playing);
+                self.set(
+                    MtState::Running,
+                    if playing { "playing" } else { "iterating" },
+                );
+                self.owed = 1;
+            }
+            UnseenHoldChoice::RungDown => {
+                let from = self.view.rung.unwrap_or(0);
+                let rung = from.saturating_sub(1);
+                let (from_db, level) = (
+                    self.view.levels_db.get(from).copied().unwrap_or(0.0),
+                    self.view.levels_db.get(rung).copied().unwrap_or(0.0),
+                );
+                self.view.rung = Some(rung);
+                self.view.level_db = Some(level);
+                self.view.plays.at_rung = 0;
+                self.rung_moved_at = self.engine.as_ref().map(|e| e.reports().len());
+                self.shared.add_log_data(
+                    "level",
+                    format!(
+                        "rung down: from {} dB to {} dB; the next play is there",
+                        num(from_db),
+                        num(level)
+                    ),
+                    Some(
+                        json!({"action": "rung_down", "by": "operator", "from_rung": from,
+                                "rung": rung, "from_db": num(from_db),
+                                "level_db": num(level)}),
+                    ),
+                );
+                self.set(MtState::Running, "waiting");
+            }
+            UnseenHoldChoice::End => {}
+        }
+        Ok(())
+    }
+
     fn proceed(&mut self) -> Result<(), MethodError> {
         if self.view.state != MtState::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
@@ -1543,7 +1694,16 @@ impl Actor {
             }
         }
         if let Err(e) = r {
-            if !self.interrupted() {
+            let held = matches!(e, EngineError::UnseenDrive(_))
+                && self
+                    .engine
+                    .as_ref()
+                    .is_some_and(|e| e.state().1 == Phase::UnseenDriveHold);
+            if held {
+                self.owed = 0;
+                self.hold_on_unseen_drive();
+                self.publish();
+            } else if !self.interrupted() {
                 self.end_on_error("a play", &e);
             }
             return;
@@ -1899,7 +2059,8 @@ impl Actor {
         Some(json!({
             "grid_points": id.grid_points, "grid_df_hz": num(id.grid_df_hz),
             "level_db": num(id.level_db), "level_rule": id.level_rule.as_str(),
-            "passed": e.state().0 != RunState::Held || e.state().1 == Phase::PredictionHold,
+            "passed": e.state().0 != RunState::Held
+                || matches!(e.state().1, Phase::PredictionHold | Phase::UnseenDriveHold),
             "coherence_mean": (0..nc).map(|c| num(mean(c))).collect::<Vec<_>>(),
             "trusted_frac": id.trusted_pct.iter().map(|p| num(p / 100.0)).collect::<Vec<_>>(),
             "condition_max": num(m.condition.iter().copied().filter(|x| x.is_finite())

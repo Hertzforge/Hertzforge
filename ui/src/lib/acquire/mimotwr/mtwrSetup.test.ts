@@ -11,7 +11,7 @@ import type { LawEntry } from '$lib/protocol/mimo';
 import type { MimoTwrPlayRow, MimoTwrReferenceFacts, MimoTwrState } from '$lib/protocol/mimoTwr';
 import { defaultMtwrSetup, fitMtwrChannels, fromMtwrConfig, lawRefusal, localErrors, mtwrByKey, mtwrSectionOf, offerColumns, parseRungs, setInputRole, toMtwrConfig, useReference, assignColumn } from './mtwrSetup';
 import { errorGrid, readingRows, sortReadings } from './mtwrGrid';
-import { endWords, gateWords, holdWords, ladderRungs, predictionCells, rungVerdict } from './mtwrWords';
+import { endWords, gateWords, holdWords, isUnseenDriveHold, ladderRungs, predictionCells, rungVerdict, unseenWords } from './mtwrWords';
 import { mtwrBarActions, mtwrOwnActions, type MtwrVerbContext } from './mtwrVerbs';
 import { holdAnswers, outOfReachPct, widenedGateMin } from './mtwrStore.svelte';
 
@@ -151,6 +151,26 @@ describe('the MIMO TWR setup', () => {
 		expect([ok['limits.max_peak_rise_db'], ok['limits.max_line_rise_db'], ok['limits.first_drive_ratio']]).toEqual([undefined, undefined, undefined]);
 	});
 
+	it("takes the unseen drive's limits at 5/20 and 10/25 %, off as null, and names one out of range or an alarm over its stop", () => {
+		const d = ready();
+		expect([d.limits.unseen_share_alarm_pct, d.limits.unseen_share_stop_pct, d.limits.unseen_peak_alarm_pct, d.limits.unseen_peak_stop_pct]).toEqual([5, 20, 10, 25]);
+		d.limits.unseen_peak_stop_pct = null;
+		d.limits.unseen_share_alarm_pct = null;
+		const off = localErrors(d, set);
+		expect([off['limits.unseen_peak_stop_pct'], off['limits.unseen_share_alarm_pct']]).toEqual([undefined, undefined]);
+		expect(toMtwrConfig(d, null).limits.unseen_peak_stop_pct).toBeNull();
+		d.limits.unseen_share_stop_pct = 0;
+		d.limits.unseen_peak_alarm_pct = 101;
+		d.limits.unseen_peak_stop_pct = 50;
+		d.limits.unseen_share_alarm_pct = 30;
+		const e = localErrors(d, set);
+		expect(e['limits.unseen_share_stop_pct']).toEqual(["The unseen drive's share limit is above 0 and at most 100 %, or off."]);
+		expect(e['limits.unseen_peak_alarm_pct']).toEqual(["The unseen drive's peak limit is above 0 and at most 100 %, or off."]);
+		d.limits.unseen_share_stop_pct = 20;
+		d.limits.unseen_peak_alarm_pct = 10;
+		expect(localErrors(d, set)['limits.unseen_share_alarm_pct']).toEqual(["The unseen drive's share alarm is at most its stop."]);
+	});
+
 	it('sends every item of the screen, and reads back to the same draft', () => {
 		const d = ready();
 		setInputRole(d, 7, 'limit');
@@ -285,6 +305,18 @@ describe('the end and the verbs', () => {
 		expect(mtwrBarActions(held).reset.enabled).toBe(true);
 		expect(mtwrOwnActions(held).resolve).toEqual({ visible: true, enabled: false, reason: 'Choose for control 2.' });
 		expect(mtwrOwnActions({ ...held, holdProblem: null }).resolve.enabled).toBe(true);
+	});
+
+	it("offers the unseen drive's hold its choices in its own phase only, and says a reading in short words", () => {
+		const held = ctx({ state: 'held', phase: 'unseen_drive_hold', mode: 'manual' });
+		expect(isUnseenDriveHold(held.run)).toBe(true);
+		expect(mtwrOwnActions(held).unseen).toEqual({ visible: true, enabled: true, reason: null });
+		expect(mtwrOwnActions(held).resolve.visible).toBe(false);
+		expect(mtwrOwnActions({ ...held, controller: false }).unseen.enabled).toBe(false);
+		expect(mtwrOwnActions(ctx({ state: 'held', phase: 'prediction_hold' })).unseen.visible).toBe(false);
+		expect(mtwrBarActions(held).reset.enabled).toBe(true);
+		expect(unseenWords({ share_pct: 12.5, peak_v: [0.1, 2.6], peak_pct: [1, 26] })).toBe('12.5 % of the energy, peak 26 % of a ceiling');
+		expect(unseenWords(null)).toBe('');
 	});
 
 	it('offers the manual verbs between plays only, and the rungs within the ladder', () => {

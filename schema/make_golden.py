@@ -6854,7 +6854,7 @@ MTWR_STATE_REVIEW = {
     'segmenting': None, 'last_play': None,
     'law': {'id': 'matrix', 'name': 'matrix', 'version': '0.1.0', 'sha256': None, 'params': {}},
     'misses': 0,
-    'record': None, 'end': None,
+    'record': None, 'end': None, 'unseen_hold': None,
 }
 
 MTWR_LIVE = {

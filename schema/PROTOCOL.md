@@ -6426,7 +6426,7 @@ Replication" and "MIMO Shock" unless this section says otherwise.
 | `mimo_twr.config` | `{}` | any | `{"run_id","config","derived","views"}` |
 | `mimo_twr.arm` | `{"override_ack"}` (optional) | `configured`, `blocked` | state |
 | `mimo_twr.start` | `{}` | `configured`, `armed` | state |
-| `mimo_twr.resolve_hold` | `{"answers":[{"channel","choice","gate_pct"}]}` | `held`, in `prediction_hold` | state |
+| `mimo_twr.resolve_hold` | `{"answers":[{"channel","choice","gate_pct"}]}`, or `{"choice"}` | `held`, in `prediction_hold`; `{"choice"}` in `unseen_drive_hold` | state |
 | `mimo_twr.proceed` | `{}` | `review` | state |
 | `mimo_twr.iterate` | `{}` | `running`, in `manual`, between plays | state |
 | `mimo_twr.play` | `{}` | `running`, in `manual`, between plays, the rung passed | state |
@@ -6471,6 +6471,10 @@ only, on a hardware station), `law_not_checked` (a law file with no passed recor
 force; the built-in `matrix` arms as a built-in), `ceiling_missing` (`arm` on a hardware
 station, real or simulated NI, with a drive that has no `ceiling_vpk`; the simulator takes one;
 `detail` gives the drives as `channels` and an `errors` item per drive naming its field),
+`unseen_guard_off` (`arm` on a hardware station, real or simulated NI, with more drives than
+controls and either of the unseen drive's stops off; `detail` gives the keys as `fields` and an
+`errors` item per key naming its field `config.limits.<key>`), `choice_not_offered`
+(`mimo_twr.resolve_hold` with a `choice` the unseen drive's hold does not offer; nothing changes),
 `station_changed` (`arm` when the station class found at arm is not the one the law gate read;
 `detail` gives `gated` and `armed`), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
@@ -6527,7 +6531,9 @@ what the analysis side recorded of how it made the set, or null.
  "law":{"id":"matrix","params":{}},
  "tolerances":{"gate_pct":10,"envelope_alarm_frac":0.25,"envelope_abort_frac":0.5,"envelope_points_out":1},
  "limits":{"max_peak_rise_db":10,"max_line_rise_db":10,"first_drive_ratio":2.0,
-           "divergence_plays":3,"law_misses":3},
+           "divergence_plays":3,"law_misses":3,
+           "unseen_share_alarm_pct":5,"unseen_share_stop_pct":20,
+           "unseen_peak_alarm_pct":10,"unseen_peak_stop_pct":25},
  "operator":"","article":null,"notes":"","specification":null,"record":{"streams":true},
  "metadata":{}}
 ```
@@ -6544,7 +6550,7 @@ what the analysis side recorded of how it made the set, or null.
 | `ladder` | as shown | `rungs_db` ascending to 0; `mode` `auto` or `manual`; at most `max_plays_per_rung` (1 to 8) at a rung; `repeats` after full level passes: `{"kind":"once"}`, `{"kind":"count","count"}` or `{"kind":"duration","duration_s"}`; `correct_between_repeats` (off holds the passed drive); `end_on_repeat_miss` (off raises the alarm and goes on under the abort bands) |
 | `law` | `{"id":"matrix","params":{}}` | The law by catalog `id` with its declared parameters, as MIMO Shock's |
 | `tolerances` | as shown | `gate_pct` every control's gate unless it has its own, percent rms error about the mean; the envelope's alarm and abort bands, a fraction of each control's reference peak at the rung, each above 0, the abort at most 1 (`out_of_range`) and the alarm at most the abort (`alarm_wider_than_abort`); `envelope_points_out` samples in a row outside the abort band that abort, 1 to 64 (`out_of_range`) |
-| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB (above 0, at most 120); the first drive's predicted response peak over the first rung's reference peak (above 0, at most 10); `divergence_plays`; `law_misses` |
+| `limits` | as shown | The guards on any law's drive: the per-call rise caps on the drive's peak and on any line, dB (above 0, at most 120); the first drive's predicted response peak over the first rung's reference peak (above 0, at most 10); `divergence_plays`; `law_misses`; the unseen drive's alarm and stop, on its share of the drive's energy in the band (`unseen_share_alarm_pct`, `unseen_share_stop_pct`, percent) and on its peak on any drive over that drive's ceiling (`unseen_peak_alarm_pct`, `unseen_peak_stop_pct`, percent): each above 0 and at most 100, or null for off, an alarm at most its stop (`alarm_over_stop` otherwise), each refused by its own key. They are judged only when there are more drives than controls (see "Running a MIMO TWR Test") |
 | `band_hz` | null | `[low, high]`, Hz: the band the spectral error, the trusted lines and the condition number are taken over; null for the whole identification grid above 0 Hz |
 | `operator`, `article`, `notes`, `specification`, `record`, `metadata` | as Random's | The run's record; none changes how the run drives |
 
@@ -6603,6 +6609,28 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   per segment or one play late, and is not held to its whole-record form. A miss on any segment is
   a miss of the whole: the drive in force is played again, and
   `law_misses` misses in a row end the run `law_fault`.
+- **The unseen drive.** Before every play, where the ceilings are checked, the drive as it will
+  be played at the rung is split on each line of the band into the part the controls see by the
+  identified model and the part they do not, the unseen drive (the row's `unseen_drive`). It is
+  judged only on a setup with more drives than controls: its share of the drive's energy in the
+  band against `limits.unseen_share_alarm_pct` and `unseen_share_stop_pct`, and its peak on each
+  drive over that drive's ceiling (10 V when none is given) against `unseen_peak_alarm_pct` and
+  `unseen_peak_stop_pct`. The yardstick is always the identified model, whatever model the law
+  keeps. An alarm (`unseen_share` or `unseen_peak`) is in the play's `alarms`, and changes nothing.
+  A stop, the peak checked first, means the play is not sent. In `auto` the run ends `safe_stop`,
+  reason `unseen_drive`, at its rung, the trip in `end`. In `manual` the run holds (`held`,
+  `unseen_drive_hold`) with the state's `unseen_hold`, and nothing plays until it is answered with
+  `mimo_twr.resolve_hold` and `{"choice"}`, one the hold offers: `replay_last` plays the last drive
+  that was played once more at the rung in force, at once; `rung_down` takes that drive down one
+  rung, which starts afresh, and the next play is the operator's; `end` ends the run `safe_stop`,
+  reason `unseen_drive`. `replay_last` is offered once a drive has played, `rung_down` once a drive
+  has played above the first rung, `end` always. A choice not offered is refused
+  `choice_not_offered` and changes nothing. The law's call behind the refused drive is reported
+  `used` false with `miss` `unseen_drive` and is not counted as a law miss. The hold, its reading
+  and its answer are on the timeline (a `hold` entry, an `operator` entry) and in `end.json`
+  (`engine.unseen_holds`), with the limits used in `law.json` (`guards`) and the configuration. On a
+  hardware station a setup with more drives than controls must state both stops as numbers
+  (`unseen_guard_off`).
 - During every play, on each block as it arrives: each control against its envelope's abort band
   (`envelope`), each limit channel against its bounds (`limit_peak`, `limit_rms`), input overloads
   (`input_overload`) and a lost response (`response_lost`). After a play: the alignment check
@@ -6635,7 +6663,7 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
  "law":{"id":"matrix","name":"matrix","version":"0.1.0","sha256":null,"params":{}},
  "misses":0,
  "record":{"folder":"/data/runs/2026-11-29_101500_mimo_twr","streams":"on","problem":null},
- "end":null}
+ "end":null,"unseen_hold":null}
 ```
 
 `structure` is the simulator structure the run is on (null on hardware); `prediction` gives per
@@ -6651,14 +6679,19 @@ time since arm, the frames the station has clocked over the rate, as TWR's is (n
 run starts); on the simulator it runs ahead of the wall clock. `law` names the law
 by `id` with its parameters as configured, and from arm on its `name`, `version` and `sha256`
 (the law file's, null for a built-in); `misses` is the unusable law calls in a row now. `record`
-is the run's folder from arm on, null before, as every run's state carries it.
+is the run's folder from arm on, null before, as every run's state carries it. `unseen_hold` is
+null except in `unseen_drive_hold`, when it is
+`{"play","level_db","trip","reading","message","choices"}`: the index the refused play would have
+had (from 1), its rung, the limit it broke as a trip, the refused drive's reading as the row's
+`unseen_drive` (null when it could not be read, which counts as 100 percent unseen), the reason in
+words, and the choices offered in order.
 
 | `state` | `phase` | Meaning |
 |---|---|---|
 | `unconfigured`, `configured` | `idle` | No configuration; configured, nothing open |
 | `blocked` | `feasibility_blocked` | A check before arming failed; arming needs an acknowledgement |
 | `armed` | `armed` | Station open and gated; nothing driven yet |
-| `held` | `coherence_hold`, `prediction_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part and untrusted share together are over its gate (nothing plays until `mimo_twr.resolve_hold`) |
+| `held` | `coherence_hold`, `prediction_hold`, `unseen_drive_hold` | Identification did not reach its coherence (nothing drives until `mimo_twr.reset`); a control's unreachable part and untrusted share together are over its gate (nothing plays until `mimo_twr.resolve_hold`); in `manual`, the unseen drive's stop refused the next play (nothing plays until `mimo_twr.resolve_hold` with a `choice`) |
 | `running` | `sysid`, `predicting`, `iterating`, `playing`, `waiting`, `holding` | Identification; the prediction; a correction play; a repeat after full level passed; between plays; in `manual`, a rung ready to leave (passed, or settled under `rung_rule`), held for a verb |
 | `review` | `awaiting_review` | The prediction is shown; nothing plays until `mimo_twr.proceed` |
 | `stopping` | `stopping` | A stop or an abort is bringing the play in flight to rest |
@@ -6670,8 +6703,9 @@ is the run's folder from arm on, null before, as every run's state carries it.
 time at the end, null when the run ended before it started. `trip` is null or
 `{"kind","channel","value","bound","at_frame"}`: `kind` one of `envelope`, `limit_peak`,
 `limit_rms`, `drive_vpk`, `input_overload`, `response_lost`, `alignment`, `divergence`,
-`not_converged`, `law_fault`, `operator` (the operator's stop or abort reached the play in flight)
-and `station` (the station stopped delivering frames); `channel` the channel table id at fault
+`not_converged`, `law_fault`, `operator` (the operator's stop or abort reached the play in flight),
+`station` (the station stopped delivering frames), and `unseen_share` and `unseen_peak` (the
+unseen drive's stops, percent: `unseen_peak` names the worst drive); `channel` the channel table id at fault
 (null for a trip of the whole run); `value` and `bound` in that channel's units; `at_frame` the
 record frame it tripped at when found during a play, else null. An `envelope` trip found during a
 play also carries `worst`, `{"channel","value","bound","at_frame"}`: the play's largest excursion
@@ -6727,8 +6761,8 @@ series; empty once the record is no longer kept. The screens number plays from 1
   onto what the controls see by the identified model (the split the opposition ratio uses).
   `share_pct` is its energy over the drive's in the band, percent; `peak_v` each drive's peak of
   it, V, in drive order; `peak_pct` that peak over the drive's ceiling, percent. On a setup with as
-  many controls as drives or more and a full-rank model it reads 0. Null when the engine did not
-  report it.
+  many controls as drives or more and a full-rank model it reads 0, and it is not judged there.
+  Null when the engine did not report it.
 - `law` is the call behind the drive this play played: `call` what it was asked, `segments` the
   calls it took, `miss_segment` the segment a segmented call missed in, `model_changed_lines` the
   count of lines the law reported moving its model (null when it reported none), `law_flagged`

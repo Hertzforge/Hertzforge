@@ -141,7 +141,8 @@ share of each control's reference peak at the rung (the abort band at most 1, th
 most the abort band), how many samples in a row outside the abort band abort (1 to 64, default 1),
 and the guards on any law's drive: how far a drive's peak and any line may rise in one
 play, the first drive's predicted response against the first rung's reference, the plays that
-diverge before the run stops, and the law misses in a row that end the run.
+diverge before the run stops, and the law misses in a row that end the run. A setup with more
+drives than controls also holds the unseen drive to its own limits (see "The Unseen Drive").
 
 The default count of samples out is 1: the first sample over the abort band aborts. A larger count
 lets an error through that crosses the band and comes back inside within the count, since any
@@ -238,6 +239,44 @@ reference is drawn against it, and its envelope follows it. A widened control ke
 its full reference, with the bands grown by the part it cannot reach, so a run doing what was chosen
 is not stopped for it. The Convergence plot draws each control's own gate.
 
+## The Unseen Drive
+
+With more drives than controls, some combinations of drive cancel at the controls: the shakers work
+against each other and the control records do not change. The error cannot see that drive, so no
+error guard trips on it. The unseen drive is that part: before every play, where the ceilings are
+checked, the drive as it will be played at the rung is split on each line of the band into the
+part the controls see by the identified model and the part they do not. Two readings come from
+it, shown for every play in the readings table:
+
+- **Unseen share**: its energy over the drive's energy in the band, percent.
+- **Unseen peak**: its peak on each drive, as a percent of that drive's ceiling (10 V when none is
+  given). This one is not diluted by the rest of the band.
+
+Each has an alarm and a stop, set under **Unseen Drive** in Tolerances:
+
+| Limit | Alarm | Stop |
+|---|---|---|
+| Unseen share of the drive's energy | 5 % | 20 % |
+| Unseen peak on any drive, of its ceiling | 10 % | 25 % |
+
+An alarm is shown with the play and recorded, and changes nothing. A stop means the play is not
+sent. In the automatic mode the run ends safe at its rung. In the manual mode the run holds with the
+reason and the refused drive's readings, and offers **Replay Last Drive** (the last drive that was
+played, once more, at the rung in force), **Down One Rung** (that drive, a rung down; the next play
+is yours) and **End the Run**. A choice the hold does not offer is refused and changes nothing.
+
+The yardstick is always the identified model, whatever model a law keeps for itself. On a setup with
+as many controls as drives or more, every drive reaches the controls: both readings are zero and
+are not judged. A law that uses the spare drives on purpose needs the limits raised, up to off (an
+empty field); the record keeps the values used. On a hardware station a setup with more drives
+than controls must state both stops as numbers: with either off, arming is refused, as it is for a
+drive with no ceiling.
+
+What it does not cover: a drive combination the controls see only faintly (that is large drive for
+small response, which the regularization, the first drive bound and the ceilings bound), a model
+that no longer fits the test article, and what the unseen drive does away from the controls
+(monitor channels with limits are the guard for that).
+
 ## What the Verdict Checks
 
 After each play the controller judges every control on its rms error over the whole record, about
@@ -258,6 +297,9 @@ During every play, block by block as it arrives:
 - **A limit channel over its peak bound or its running rms bound.** A limit channel only trips:
   the law does not shape the drive for it.
 - **An input overload**, or **a response lost**.
+
+Before every play: each drive against its ceiling and, on a setup with more drives than controls,
+**the unseen drive** against its stops (see "The Unseen Drive"); a play over a stop is not sent.
 
 After a play: **the alignment check** (the response no longer lines up with the drive in time) and
 **divergence** (the error grew for the set number of plays). Between plays: **the law missed** the

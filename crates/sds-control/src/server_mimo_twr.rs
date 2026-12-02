@@ -297,6 +297,7 @@ impl Service {
             streaming: false,
             record: None,
             progress: None,
+            unseen_hold: None,
         };
         let shared = Arc::new(Shared::new(initial.clone(), self.mimo_twr_notify.clone()));
         let data = Arc::new(RunData::default());
@@ -522,6 +523,37 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
     ) -> Result<Value, MethodError> {
+        // The unseen drive's hold is answered with one choice; the
+        // prediction's, with an answer per held control.
+        if let Some(c) = params.get("choice") {
+            if params.contains_key("answers") {
+                return Err(MethodError::bad_params(
+                    "choice",
+                    "\"choice\" answers the unseen drive's hold and \"answers\" the \
+                     prediction's; give one.",
+                ));
+            }
+            let choice: hertzforge_mimo_twr::UnseenHoldChoice = serde_json::from_value(c.clone())
+                .map_err(|_| {
+                MethodError::bad_params(
+                    "choice",
+                    "\"choice\" is \"replay_last\", \"rung_down\" or \"end\".",
+                )
+            })?;
+            let run = self.controlled_mimo_twr(conn).await?;
+            let by = {
+                let inner = self.inner.lock().await;
+                inner.session.client_name(conn.id, &conn.peer)
+            };
+            run.shared.set_ended_by(&by);
+            run.jobs
+                .ask(
+                    |reply| Cmd::ResolveUnseenHold { choice, reply },
+                    wait_for(&run),
+                )
+                .await?;
+            return Ok(view::state_json(Some(&run.view())));
+        }
         let given = params
             .get("answers")
             .and_then(Value::as_array)
