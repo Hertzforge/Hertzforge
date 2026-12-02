@@ -267,7 +267,7 @@ pub fn unseen_drive(
         let f = k as f64 * df;
         // Each line's weight in the record's energy: DC and, for an even
         // length, the last line once, every other line twice.
-        let w = if k == 0 || (len % 2 == 0 && k == lines - 1) {
+        let w = if k == 0 || (len.is_multiple_of(2) && k == lines - 1) {
             1.0
         } else {
             2.0
