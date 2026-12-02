@@ -186,9 +186,10 @@ pub fn every_drive_has_a_ceiling(
 }
 
 /// A run on a hardware station with more drives than controls must state
-/// both of the unseen drive's stops as numbers, as it must state a ceiling
-/// on every drive: off is for the simulator. Refused `unseen_guard_off`,
-/// naming each stop that is off and its field. A setup with as many controls
+/// both of the unseen drive's stops as numbers under 100 percent, as it must
+/// state a ceiling on every drive: off is for the simulator, and a stop at
+/// 100 percent or more is off in effect. Refused `unseen_guard_off`, naming
+/// each such stop and its field. A setup with as many controls
 /// as drives, or more, has no unseen drive and is not asked.
 pub fn wide_setup_states_its_unseen_guard(
     config: &hertzforge_mimo_twr::MimoTwrConfig,
@@ -202,21 +203,15 @@ pub fn wide_setup_states_its_unseen_guard(
     if nd <= nc || l.unseen_guard_stated() {
         return Ok(());
     }
-    let off: Vec<&str> = [
-        ("unseen_share_stop_pct", l.unseen_share_stop_pct),
-        ("unseen_peak_stop_pct", l.unseen_peak_stop_pct),
-    ]
-    .into_iter()
-    .filter(|(_, v)| v.is_none())
-    .map(|(k, _)| k)
-    .collect();
+    let off = l.unseen_stops_off();
     let errors: Vec<Value> = off
         .iter()
         .map(|k| {
             json!({
                 "reason": "unseen_guard_off",
                 "field": format!("config.limits.{k}"),
-                "message": "The stop is off; a hardware station needs a number.",
+                "message": "The stop is off, or at 100 % or more, which never stops a play; a \
+                            hardware station needs a number under 100.",
             })
         })
         .collect();
@@ -224,7 +219,8 @@ pub fn wide_setup_states_its_unseen_guard(
         "unseen_guard_off",
         format!(
             "A run on a hardware station with more drives ({nd}) than controls ({nc}) needs \
-             both of the unseen drive's stops as numbers; {} {} off.",
+             both of the unseen drive's stops as numbers under 100 %; {} {} off, or at 100 % or \
+             more, which is off in effect.",
             off.join(" and "),
             if off.len() == 1 { "is" } else { "are" }
         ),

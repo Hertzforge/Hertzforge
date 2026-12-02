@@ -1030,13 +1030,17 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 					errors: missing.map(({ x, i }) => ({ reason: 'ceiling_missing', field: `config.channels[${i}].ceiling_vpk`, message: `Drive ${x.channel} has no ceiling; a hardware station needs one.` }))
 				});
 			}
-			// As the service: a wide setup on hardware states both of the unseen drive's stops.
+			// As the service: a wide setup on hardware states both of the unseen drive's stops as
+			// numbers under 100 %; a stop at 100 % or more is off in effect.
 			const lim = { ...MIMO_TWR_DEFAULT_LIMITS, ...r.config.limits };
-			const off = (['unseen_share_stop_pct', 'unseen_peak_stop_pct'] as const).filter((k) => lim[k] === null);
+			const off = (['unseen_share_stop_pct', 'unseen_peak_stop_pct'] as const).filter((k) => {
+				const v = lim[k];
+				return v === null || !(v < 100);
+			});
 			if (r.drives.length > r.controls.length && off.length) {
-				refuse('refused', 'unseen_guard_off', `A run on a hardware station with more drives (${r.drives.length}) than controls (${r.controls.length}) needs both of the unseen drive's stops as numbers; ${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'} off.`, {
+				refuse('refused', 'unseen_guard_off', `A run on a hardware station with more drives (${r.drives.length}) than controls (${r.controls.length}) needs both of the unseen drive's stops as numbers under 100 %; ${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'} off, or at 100 % or more, which is off in effect.`, {
 					fields: off,
-					errors: off.map((k) => ({ reason: 'unseen_guard_off', field: `config.limits.${k}`, message: 'The stop is off; a hardware station needs a number.' }))
+					errors: off.map((k) => ({ reason: 'unseen_guard_off', field: `config.limits.${k}`, message: 'The stop is off, or at 100 % or more, which never stops a play; a hardware station needs a number under 100.' }))
 				});
 			}
 		}

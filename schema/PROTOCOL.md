@@ -6472,7 +6472,8 @@ force; the built-in `matrix` arms as a built-in), `ceiling_missing` (`arm` on a 
 station, real or simulated NI, with a drive that has no `ceiling_vpk`; the simulator takes one;
 `detail` gives the drives as `channels` and an `errors` item per drive naming its field),
 `unseen_guard_off` (`arm` on a hardware station, real or simulated NI, with more drives than
-controls and either of the unseen drive's stops off; `detail` gives the keys as `fields` and an
+controls and either of the unseen drive's stops off, or at 100 or more, which is off in effect;
+`detail` gives the keys as `fields` and an
 `errors` item per key naming its field `config.limits.<key>`), `choice_not_offered`
 (`mimo_twr.resolve_hold` with a `choice` the unseen drive's hold does not offer; nothing changes),
 `station_changed` (`arm` when the station class found at arm is not the one the law gate read;
@@ -6617,7 +6618,9 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   drive over that drive's ceiling (10 V when none is given) against `unseen_peak_alarm_pct` and
   `unseen_peak_stop_pct`. The yardstick is always the identified model, whatever model the law
   keeps. An alarm (`unseen_share` or `unseen_peak`) is in the play's `alarms`, and changes nothing.
-  A stop, the peak checked first, means the play is not sent. In `auto` the run ends `safe_stop`,
+  A limit is reached at or over its value. A stop, the peak checked first, means the play is not
+  sent; a reading that cannot be made, or that is not a number, reaches the first stop that is
+  on, the share's then the peak's, as 100 percent. In `auto` the run ends `safe_stop`,
   reason `unseen_drive`, at its rung, the trip in `end`. In `manual` the run holds (`held`,
   `unseen_drive_hold`) with the state's `unseen_hold`, and nothing plays until it is answered with
   `mimo_twr.resolve_hold` and `{"choice"}`, one the hold offers: `replay_last` plays the last drive
@@ -6629,8 +6632,8 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
   `used` false with `miss` `unseen_drive` and is not counted as a law miss. The hold, its reading
   and its answer are on the timeline (a `hold` entry, an `operator` entry) and in `end.json`
   (`engine.unseen_holds`), with the limits used in `law.json` (`guards`) and the configuration. On a
-  hardware station a setup with more drives than controls must state both stops as numbers
-  (`unseen_guard_off`).
+  hardware station a setup with more drives than controls must state both stops as numbers under
+  100 (`unseen_guard_off`).
 - During every play, on each block as it arrives: each control against its envelope's abort band
   (`envelope`), each limit channel against its bounds (`limit_peak`, `limit_rms`), input overloads
   (`input_overload`) and a lost response (`response_lost`). After a play: the alignment check

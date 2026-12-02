@@ -1948,6 +1948,19 @@ async fn mimo_twr_the_unseen_drive_limits_are_recorded_and_a_wide_hardware_run_n
             json!({"unseen_share_stop_pct": null, "unseen_peak_stop_pct": null}),
             vec!["unseen_share_stop_pct", "unseen_peak_stop_pct"],
         ),
+        // A stop at 100 percent never stops a play: off in effect.
+        (
+            json!({"unseen_share_stop_pct": 100.0}),
+            vec!["unseen_share_stop_pct"],
+        ),
+        (
+            json!({"unseen_peak_stop_pct": 100.0}),
+            vec!["unseen_peak_stop_pct"],
+        ),
+        (
+            json!({"unseen_share_stop_pct": 100.0, "unseen_peak_stop_pct": null}),
+            vec!["unseen_share_stop_pct", "unseen_peak_stop_pct"],
+        ),
     ] {
         let mut cfg = config(s, &sha);
         for (k, v) in off.as_object().unwrap() {
@@ -1978,6 +1991,14 @@ async fn mimo_twr_the_unseen_drive_limits_are_recorded_and_a_wide_hardware_run_n
     cfg["limits"]["unseen_peak_alarm_pct"] = Value::Null;
     cfg["limits"]["unseen_share_stop_pct"] = json!(60.0);
     cfg["limits"]["unseen_peak_stop_pct"] = json!(80.0);
+    configure(&mut c, cfg).await;
+    let e = c.refused("mimo_twr.arm", json!({})).await;
+    assert_eq!(e["reason"], "arm_refused", "{e}");
+    c.ok("mimo_twr.clear", json!({})).await;
+    // Just under 100 percent is a number the guard can reach.
+    let mut cfg = config(s, &sha);
+    cfg["limits"]["unseen_share_stop_pct"] = json!(99.9);
+    cfg["limits"]["unseen_peak_stop_pct"] = json!(99.9);
     configure(&mut c, cfg).await;
     let e = c.refused("mimo_twr.arm", json!({})).await;
     assert_eq!(e["reason"], "arm_refused", "{e}");

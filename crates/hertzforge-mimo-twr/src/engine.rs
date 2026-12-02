@@ -327,9 +327,25 @@ fn default_unseen_peak_stop() -> Option<f64> {
 }
 
 impl DriveLimits {
-    /// Both of the unseen drive's stops have a number: the guard is on.
+    /// Both of the unseen drive's stops have a number under
+    /// [`crate::limits::MAX_UNSEEN_LIMIT_PCT`]: the guard is on. A stop at
+    /// 100 percent is off in effect (a share never passes the whole, and a
+    /// peak at the ceiling is the ceiling's own limit), so it counts as off.
     pub fn unseen_guard_stated(&self) -> bool {
-        self.unseen_share_stop_pct.is_some() && self.unseen_peak_stop_pct.is_some()
+        self.unseen_stops_off().is_empty()
+    }
+
+    /// The keys of the unseen drive's stops that are off, or at 100 percent
+    /// or more, which is off in effect, in the order share, peak.
+    pub fn unseen_stops_off(&self) -> Vec<&'static str> {
+        [
+            ("unseen_share_stop_pct", self.unseen_share_stop_pct),
+            ("unseen_peak_stop_pct", self.unseen_peak_stop_pct),
+        ]
+        .into_iter()
+        .filter(|(_, v)| v.is_none_or(|v| v.is_nan() || v >= crate::limits::MAX_UNSEEN_LIMIT_PCT))
+        .map(|(k, _)| k)
+        .collect()
     }
 }
 

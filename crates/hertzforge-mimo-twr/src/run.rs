@@ -2596,66 +2596,10 @@ impl MimoTwrEngine {
         self.phase = Phase::Iterating;
     }
 
-    /// The unseen drive's limits against `u`, the reading of the drive about
-    /// to be played: the stop it breaks, if any (the peak first, naming the
-    /// drive, then the share), and the alarms it raises. A reading that is
-    /// not a number counts as the largest there is. A reading that could not
-    /// be taken (no split of the model) breaks the first stop that is on, as
-    /// if all of the drive were unseen: 100 percent.
+    /// The unseen drive's limits against `u`: [`judge_unseen`] with the
+    /// run's limits and drives.
     fn judge_unseen(&self, u: Option<&UnseenDrive>) -> (Option<Trip>, Vec<Trip>) {
-        let lim = &self.config.limits;
-        let trip = |kind, channel: Option<String>, value: f64, bound: f64| Trip {
-            kind,
-            channel,
-            value,
-            bound,
-            at_frame: None,
-            worst: None,
-        };
-        let Some(u) = u else {
-            let stop = match (lim.unseen_share_stop_pct, lim.unseen_peak_stop_pct) {
-                (Some(b), _) => Some(trip(TripKind::UnseenShare, None, 100.0, b)),
-                (None, Some(b)) => Some(trip(TripKind::UnseenPeak, None, 100.0, b)),
-                (None, None) => None,
-            };
-            return (stop, Vec::new());
-        };
-        // The worst drive against its ceiling; a reading that is not a
-        // number is the worst there is.
-        let (mut worst, mut at) = (f64::NEG_INFINITY, 0);
-        for (d, p) in u.peak_pct.iter().enumerate() {
-            let p = if p.is_finite() { *p } else { f64::MAX };
-            if p > worst {
-                (worst, at) = (p, d);
-            }
-        }
-        let share = if u.share_pct.is_finite() {
-            u.share_pct
-        } else {
-            100.0
-        };
-        let drive = self.drive_ids.get(at).cloned();
-        let over = |v: f64, b: Option<f64>| b.filter(|b| v > *b);
-        if let Some(b) = over(worst, lim.unseen_peak_stop_pct) {
-            return (
-                Some(trip(TripKind::UnseenPeak, drive, worst, b)),
-                Vec::new(),
-            );
-        }
-        if let Some(b) = over(share, lim.unseen_share_stop_pct) {
-            return (
-                Some(trip(TripKind::UnseenShare, None, share, b)),
-                Vec::new(),
-            );
-        }
-        let mut alarms = Vec::new();
-        if let Some(b) = over(share, lim.unseen_share_alarm_pct) {
-            alarms.push(trip(TripKind::UnseenShare, None, share, b));
-        }
-        if let Some(b) = over(worst, lim.unseen_peak_alarm_pct) {
-            alarms.push(trip(TripKind::UnseenPeak, drive, worst, b));
-        }
-        (None, alarms)
+        judge_unseen(&self.config.limits, &self.drive_ids, u)
     }
 
     /// The unseen drive's stop broke on the play about to be sent: it is
@@ -3206,6 +3150,68 @@ pub(crate) fn trip_detail(t: &Trip) -> String {
         ),
         (None, _) => first,
     }
+}
+
+/// The unseen drive's limits in `lim` against `u`, the reading of the drive
+/// about to be played (`drive_ids` in drive order): the stop it breaks, if
+/// any (the peak first, naming the drive, then the share), and the alarms it
+/// raises. A stop or an alarm is broken at or over its value. A reading that
+/// cannot be made (`None`: no split of the model, or a record that is not a
+/// number) or that holds a value that is not a number breaks the first stop
+/// that is on, the share's then the peak's, as if all of the drive were
+/// unseen: 100 percent.
+pub fn judge_unseen(
+    lim: &DriveLimits,
+    drive_ids: &[String],
+    u: Option<&UnseenDrive>,
+) -> (Option<Trip>, Vec<Trip>) {
+    let trip = |kind, channel: Option<String>, value: f64, bound: f64| Trip {
+        kind,
+        channel,
+        value,
+        bound,
+        at_frame: None,
+        worst: None,
+    };
+    let readable = u.filter(|u| !u.share_pct.is_nan() && u.peak_pct.iter().all(|p| !p.is_nan()));
+    let Some(u) = readable else {
+        let stop = match (lim.unseen_share_stop_pct, lim.unseen_peak_stop_pct) {
+            (Some(b), _) => Some(trip(TripKind::UnseenShare, None, 100.0, b)),
+            (None, Some(b)) => Some(trip(TripKind::UnseenPeak, None, 100.0, b)),
+            (None, None) => None,
+        };
+        return (stop, Vec::new());
+    };
+    // The worst drive against its ceiling.
+    let (mut worst, mut at) = (f64::NEG_INFINITY, 0);
+    for (d, p) in u.peak_pct.iter().enumerate() {
+        if *p > worst {
+            (worst, at) = (*p, d);
+        }
+    }
+    let share = u.share_pct;
+    let drive = drive_ids.get(at).cloned();
+    let over = |v: f64, b: Option<f64>| b.filter(|b| v >= *b);
+    if let Some(b) = over(worst, lim.unseen_peak_stop_pct) {
+        return (
+            Some(trip(TripKind::UnseenPeak, drive, worst, b)),
+            Vec::new(),
+        );
+    }
+    if let Some(b) = over(share, lim.unseen_share_stop_pct) {
+        return (
+            Some(trip(TripKind::UnseenShare, None, share, b)),
+            Vec::new(),
+        );
+    }
+    let mut alarms = Vec::new();
+    if let Some(b) = over(share, lim.unseen_share_alarm_pct) {
+        alarms.push(trip(TripKind::UnseenShare, None, share, b));
+    }
+    if let Some(b) = over(worst, lim.unseen_peak_alarm_pct) {
+        alarms.push(trip(TripKind::UnseenPeak, drive, worst, b));
+    }
+    (None, alarms)
 }
 
 /// The words for an unseen drive stop on the play at `rung_db`; `read` is
