@@ -228,6 +228,31 @@ pub fn wide_setup_states_its_unseen_guard(
     .with_detail(json!({"fields": off, "errors": errors})))
 }
 
+/// The refusal of an answer to the unseen drive's hold that the engine
+/// refused: a choice the hold does not offer is `choice_not_offered`; the
+/// engine not held as the view says (or any other refusal) is
+/// `wrong_state`, with the engine's state and phase when it gave them.
+/// Nothing has changed in either case.
+pub fn hold_answer_refusal(
+    e: hertzforge_mimo_twr::EngineError,
+    choice: UnseenHoldChoice,
+) -> MethodError {
+    match e {
+        hertzforge_mimo_twr::EngineError::Hold(why) => refuse("choice_not_offered", sentence(&why))
+            .with_detail(json!({"choice": choice.as_str()})),
+        e => {
+            let engine = match &e {
+                hertzforge_mimo_twr::EngineError::WrongState(state, phase) => {
+                    json!({"state": state, "phase": phase})
+                }
+                _ => Value::Null,
+            };
+            refuse("wrong_state", sentence(&e.to_string()))
+                .with_detail(json!({"choice": choice.as_str(), "engine": engine}))
+        }
+    }
+}
+
 /// The class that drives is the class the law gate read: a station that
 /// changed between the two (simulated devices found real at arm) could
 /// otherwise arm a law the gate passed for the other class. Refused
@@ -1391,10 +1416,7 @@ impl Actor {
         let r = self
             .call("the hold's answer", |e| e.resolve_unseen_hold(choice))
             .ok_or_else(|| self.finished_refusal())?;
-        r.map_err(|e| {
-            refuse("choice_not_offered", sentence(&e.to_string()))
-                .with_detail(json!({"choice": choice.as_str()}))
-        })?;
+        r.map_err(|e| hold_answer_refusal(e, choice))?;
         self.shared.add_log_data(
             "operator",
             format!(
@@ -2389,6 +2411,38 @@ fn release_then_publish(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An answer to the unseen drive's hold the engine refuses: a choice
+    /// not offered is `choice_not_offered`, the engine not so held is
+    /// `wrong_state` with the engine's state, never the other's reason.
+    #[test]
+    fn mimo_twr_a_hold_answer_out_of_state_is_refused_wrong_state_not_choice_not_offered() {
+        use hertzforge_mimo_twr::{EngineError, Phase};
+        let c = UnseenHoldChoice::ReplayLast;
+        let e = hold_answer_refusal(EngineError::Hold("replay_last is not offered".into()), c);
+        assert_eq!(e.reason, Some("choice_not_offered"), "{}", e.message);
+        let detail = e.detail.as_deref().cloned().unwrap_or_default();
+        assert_eq!(detail["choice"], "replay_last");
+        let e = hold_answer_refusal(
+            EngineError::WrongState(RunState::Running, Phase::Iterating),
+            c,
+        );
+        assert_eq!(e.reason, Some("wrong_state"), "{}", e.message);
+        let detail = e.detail.as_deref().cloned().unwrap_or_default();
+        assert_eq!(
+            (
+                &detail["choice"],
+                &detail["engine"]["state"],
+                &detail["engine"]["phase"]
+            ),
+            (
+                &json!("replay_last"),
+                &json!("running"),
+                &json!("iterating")
+            ),
+            "{detail}"
+        );
+    }
 
     /// A station class found at arm other than the one the law gate read
     /// refuses the arm by name, saying both; the same class arms.

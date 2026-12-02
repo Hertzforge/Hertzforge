@@ -6475,7 +6475,9 @@ station, real or simulated NI, with a drive that has no `ceiling_vpk`; the simul
 controls and either of the unseen drive's stops off, or at 100 or more, which is off in effect;
 `detail` gives the keys as `fields` and an
 `errors` item per key naming its field `config.limits.<key>`), `choice_not_offered`
-(`mimo_twr.resolve_hold` with a `choice` the unseen drive's hold does not offer; nothing changes),
+(`mimo_twr.resolve_hold` with a `choice` the unseen drive's hold does not offer; nothing changes;
+an answer when the run is not so held is `wrong_state`, its `detail` giving the `choice` and, when
+the run's engine refused it, the engine's `state` and `phase` as `engine`),
 `station_changed` (`arm` when the station class found at arm is not the one the law gate read;
 `detail` gives `gated` and `armed`), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
