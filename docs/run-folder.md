@@ -680,7 +680,8 @@ from the last loop of the run; each record's line says which (`why`), the level
 the loop ran at, the loop and the station frame. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of
-their composite, written as `composite_frf` and `composite_coherence` and kept
+their composite, built by the run's composite rule and weights from each control's own
+transfer function, written as `composite_frf` and `composite_coherence` and kept
 as arrays. With `record.streams` false there is no `streams/` folder. A run that
 ends before its system identification has no identification or spectra.
 

@@ -72,7 +72,8 @@ pub mod ramp;
 pub mod report;
 
 use crate::control::{
-    composite_psd, ControlLaw, LevelCommand, LoopInputs, LoopOutputs, NotchReport, NotchSet,
+    composite_psd, CompositeMode, ControlLaw, LevelCommand, LoopInputs, LoopOutputs, NotchReport,
+    NotchSet,
 };
 use config::{CaptureTrigger, ConfigError, RandomTestConfig, RunMode};
 use engine::{DriveSynth, KinematicMonitor, KinematicTrip, LoopConfig, PlantLoop};
@@ -295,6 +296,10 @@ pub struct RandomService {
     h_complex: Vec<(f64, f64)>,
     coherence: Vec<f64>,
     band_coherence: f64,
+    /// Each identified channel's own drive-to-channel `|H|^2`, by channel index:
+    /// every control and every limit channel. A limit's notch maps its ceiling
+    /// through its own channel's gain, never through the control composite's.
+    channel_h_mag2: Vec<(u32, Vec<f64>)>,
 
     // --- control law + loop state ---------------------------------------------------
     /// Builds the run's control law at system identification (default: the shipped
@@ -410,6 +415,9 @@ pub struct RandomService {
     last_drive_record: Vec<f64>,
     /// The previous loop's notch mask (fed back into LoopInputs, notch seam).
     notch_mask: Vec<bool>,
+    /// Lines each limit profile held down last loop, in `limit_profiles` order:
+    /// the log says when a limit starts and stops binding.
+    limit_binding: Vec<usize>,
     /// Consecutive loops with a non-empty divergent-bin set (divergence caller contract).
     divergence_streak: u32,
 
@@ -601,6 +609,7 @@ impl RandomService {
             h_complex: Vec::new(),
             coherence: vec![0.0; nbins],
             band_coherence: 0.0,
+            channel_h_mag2: Vec::new(),
             law_factory: law::default_factory(),
             law_clock: law::default_clock(),
             law: None,
@@ -635,6 +644,7 @@ impl RandomService {
             sysid_lag_frames: 0,
             last_drive_record: Vec::new(),
             notch_mask: Vec::new(),
+            limit_binding: Vec::new(),
             divergence_streak: 0,
             last_composite_psd: None,
             last_per_channel_psds: Vec::new(),
@@ -957,6 +967,7 @@ impl RandomService {
             self.h_mag2 = vec![0.0; nbins];
             self.h_complex = Vec::new();
             self.coherence = vec![0.0; nbins];
+            self.channel_h_mag2 = Vec::new();
         }
         if adoption.rate_changed() || adoption.guards_restored() {
             self.log.push(EventKind::StationAdopted {
@@ -1013,6 +1024,7 @@ impl RandomService {
         self.kinematic = self.build_kinematic();
 
         self.notch_mask = vec![false; self.loop_cfg.nbins()];
+        self.limit_binding = Vec::new();
         self.transition(RunState::SysId);
         Ok(())
     }
@@ -1109,6 +1121,10 @@ impl RandomService {
         // look at the same signals.
         let mut all_drive: Vec<f64> = Vec::new();
         let mut all_resp: Vec<f64> = Vec::new();
+        // Each control's and each limit channel's own response record, so the
+        // identification has every one's own transfer function from the drive.
+        let ident_channels = self.identified_channels();
+        let mut all_chan: Vec<Vec<f64>> = vec![Vec::new(); ident_channels.len()];
         let segs = pretest_segments.max(1);
         // Record floor: one second of lag headroom plus eight estimation
         // windows. `pretest_segments` is a MINIMUM; a configuration whose
@@ -1177,6 +1193,9 @@ impl RandomService {
                     drive.len(),
                     self.loop_cfg.nfft
                 )));
+            }
+            for (rec, &idx) in all_chan.iter_mut().zip(ident_channels.iter()) {
+                rec.extend(seg.channel(self.slot_of(idx).unwrap_or(0)));
             }
             all_resp.extend(r);
             all_drive.extend(drive);
@@ -1338,16 +1357,46 @@ impl RandomService {
         if lag > 0 && lag < last_resp.len() {
             last_resp.drain(..lag);
             last_drive.truncate(last_resp.len());
+            for rec in all_chan.iter_mut() {
+                if lag < rec.len() {
+                    rec.drain(..lag);
+                }
+                rec.truncate(last_drive.len());
+            }
         }
 
-        // H + coherence from the last pretest segment.
-        let (h, coh) = hertzforge_dsp::frf::h_estimate_hv_with_coherence(
-            &last_drive,
-            &last_resp,
-            self.loop_cfg.fs_hz,
-            self.loop_cfg.nfft,
-        );
-        self.h_mag2 = h.iter().map(|&(re, im)| re * re + im * im).collect();
+        // Each identified channel's own H + coherence from the drive, then the
+        // control composite built by the SAME rule (weights and mode) the loop
+        // composites the control PSDs with: the drive is common, so each control's
+        // PSD is `|H_i|^2` times the drive's, and the composite's gain is the
+        // composite of the `|H_i|^2`.
+        let per_channel: Vec<ChannelEstimate> = all_chan
+            .iter()
+            .map(|rec| {
+                hertzforge_dsp::frf::h_estimate_hv_with_coherence(
+                    &last_drive,
+                    rec,
+                    self.loop_cfg.fs_hz,
+                    self.loop_cfg.nfft,
+                )
+            })
+            .collect();
+        let n_controls = self.cfg.control.channels.len();
+        let (h, mag2, coh) = composite_identification(
+            &per_channel[..n_controls.min(per_channel.len())],
+            &self.cfg.control.weights(),
+            self.cfg.control.mode,
+        )?;
+        self.channel_h_mag2 = ident_channels
+            .iter()
+            .zip(per_channel.iter())
+            .map(|(&idx, (hc, _))| {
+                let mut m: Vec<f64> = hc.iter().map(|&(re, im)| re * re + im * im).collect();
+                m.resize(nbins, 0.0);
+                (idx, m)
+            })
+            .collect();
+        self.h_mag2 = mag2;
         self.h_complex = h;
         if self.h_mag2.len() < nbins {
             self.h_mag2.resize(nbins, 0.0);
@@ -2307,7 +2356,11 @@ impl RandomService {
         };
 
         // 2. Build the notch from the limit profiles (notch seam) and apply AFTER synthesis.
-        let notch = self.build_notch();
+        let per_limit = self.limit_drive_ceilings();
+        if !per_limit.is_empty() {
+            self.log_limit_binding(&per_limit, &drive_psd);
+        }
+        let notch = self.build_notch(&per_limit);
         let notch_report: NotchReport = notch.apply(&mut drive_psd);
         self.notch_mask = notch_report.notched.clone();
         self.last_notch_lines = notch_report.notched_lines.len();
@@ -2763,25 +2816,85 @@ impl RandomService {
 
     // --- protection helpers ---------------------------------------------------------
 
-    /// Build the drive-PSD notch from the configured limit profiles (notch seam). Each
-    /// response profile is mapped through `|H|^2` into a drive ceiling; the tightest per
-    /// bin wins. An empty profile set yields an unlimited notch.
-    fn build_notch(&self) -> NotchSet {
+    /// Each limit profile's drive-PSD ceiling, in `limit_profiles` order (`None`
+    /// for a profile off the run's grid). A profile's response ceiling is mapped
+    /// through ITS OWN channel's `|H|^2` from the drive, as identified, so the
+    /// notch holds the limited channel at its ceiling whatever the controls read.
+    /// Lines where that channel's gain is under the trust gain floor of its own
+    /// in-band peak are not limited (the drive cannot move them there).
+    fn limit_drive_ceilings(&self) -> Vec<Option<NotchSet>> {
         let nbins = self.loop_cfg.nbins();
-        let mut notch = NotchSet::unlimited(nbins);
-        let h_floor = self.cfg.hinv.trust_h_floor_frac.powi(2)
-            * self.h_mag2[self.band.0..self.band.1.min(self.h_mag2.len())]
-                .iter()
-                .copied()
-                .fold(0.0f64, f64::max);
-        for profile in &self.cfg.limit_profiles {
-            if profile.resp_ceiling.len() != nbins {
-                continue; // grid mismatch: skip (logged at config time in a real UI)
-            }
-            let _ = notch.add_channel_ceiling(&profile.resp_ceiling, &self.h_mag2, h_floor);
-            let _ = profile.kind; // Response and Force notch identically
+        self.cfg
+            .limit_profiles
+            .iter()
+            .map(|profile| {
+                if profile.resp_ceiling.len() != nbins {
+                    return None; // grid mismatch: skip (logged at config time in a real UI)
+                }
+                let gain = self
+                    .channel_gain(profile.channel_index)
+                    .filter(|g| g.len() == nbins)
+                    .unwrap_or(&self.h_mag2);
+                let h_floor = self.cfg.hinv.trust_h_floor_frac.powi(2)
+                    * gain[self.band.0..self.band.1.min(gain.len())]
+                        .iter()
+                        .copied()
+                        .fold(0.0f64, f64::max);
+                let mut one = NotchSet::unlimited(nbins);
+                // Response and Force notch identically.
+                one.add_channel_ceiling(&profile.resp_ceiling, gain, h_floor)
+                    .ok()?;
+                Some(one)
+            })
+            .collect()
+    }
+
+    /// Build the drive-PSD notch from the configured limit profiles (notch seam):
+    /// each profile's own ceiling (see [`Self::limit_drive_ceilings`]); the
+    /// tightest per bin wins. An empty profile set yields an unlimited notch.
+    fn build_notch(&self, per_limit: &[Option<NotchSet>]) -> NotchSet {
+        let mut notch = NotchSet::unlimited(self.loop_cfg.nbins());
+        for one in per_limit.iter().flatten() {
+            let _ = notch.set_drive_ceiling(one.ceiling());
         }
         notch
+    }
+
+    /// Log when a limit starts holding the drive down and when it lets go: the
+    /// channel, the lines it holds and the deepest cut under the drive the
+    /// control asked for. Said on a change, not every loop.
+    fn log_limit_binding(&mut self, per_limit: &[Option<NotchSet>], wanted: &[f64]) {
+        if self.limit_binding.len() != per_limit.len() {
+            self.limit_binding = vec![0; per_limit.len()];
+        }
+        for (i, one) in per_limit.iter().enumerate() {
+            let (mut lines, mut worst_db) = (0usize, 0.0f64);
+            if let Some(one) = one {
+                for (&c, &d) in one.ceiling().iter().zip(wanted.iter()) {
+                    if d > c && d > 0.0 {
+                        lines += 1;
+                        let depth = 10.0 * (c.max(1e-300) / d).log10();
+                        worst_db = worst_db.min(depth);
+                    }
+                }
+            }
+            let was = self.limit_binding[i];
+            self.limit_binding[i] = lines;
+            let channel = self.cfg.limit_profiles[i].channel_index;
+            if was == 0 && lines > 0 {
+                self.log.push(EventKind::Note {
+                    text: format!(
+                        "limit on channel {channel} binds: the drive is held down on {lines} \
+                         lines, at most {:.1} dB under what the control asked for",
+                        -worst_db
+                    ),
+                });
+            } else if was > 0 && lines == 0 {
+                self.log.push(EventKind::Note {
+                    text: format!("limit on channel {channel} released: no line held down"),
+                });
+            }
+        }
     }
 
     /// Clamp the drive PSD so its realized Vrms does not exceed the ceiling.
@@ -3445,9 +3558,32 @@ impl RandomService {
         None
     }
 
-    /// The composite control SIGNAL (time domain) for the sysID FRF: for a single
-    /// control channel, that channel's response; for multiple, their per-sample mean
-    /// (the sysID only needs a representative response for the plant estimate).
+    /// The channels the identification measures its own transfer function to:
+    /// the controls in order, then each limit channel that is not a control.
+    fn identified_channels(&self) -> Vec<u32> {
+        let mut out = self.cfg.control.indices();
+        for p in &self.cfg.limit_profiles {
+            if !out.contains(&p.channel_index) {
+                out.push(p.channel_index);
+            }
+        }
+        out
+    }
+
+    /// One identified channel's own `|H|^2` from the drive (empty before an
+    /// identification, or for a channel it did not measure).
+    fn channel_gain(&self, channel_index: u32) -> Option<&[f64]> {
+        self.channel_h_mag2
+            .iter()
+            .find(|(i, _)| *i == channel_index)
+            .map(|(_, m)| m.as_slice())
+    }
+
+    /// A representative control SIGNAL (time domain), used only to measure the
+    /// pipeline lag and check the record length: for a single control channel,
+    /// that channel's response; for multiple, their per-sample mean. The
+    /// transfer function itself is built per channel (see
+    /// [`composite_identification`]).
     fn composite_control_signal(&self, seg: &engine::SegmentResult) -> Vec<f64> {
         let indices = self.cfg.control.indices();
         let slots: Vec<usize> = indices.iter().filter_map(|&i| self.slot_of(i)).collect();
@@ -3759,6 +3895,89 @@ pub use report::{Event as ReportEvent, EventKind as ReportEventKind};
 /// the proven set covers. Found on the first real-chassis Random arm
 /// (2026-07-30); invisible on NI-SIM because its pass condition was
 /// non-convergence, which a driveless run also satisfies.
+/// One channel's identification from the drive: its complex `H` and coherence.
+type ChannelEstimate = (Vec<(f64, f64)>, Vec<f64>);
+
+/// The composite identification: complex `H`, `|H|^2` and coherence.
+type CompositeEstimate = (Vec<(f64, f64)>, Vec<f64>, Vec<f64>);
+
+/// The identification's composite transfer function from each control's own
+/// `(H, coherence)` estimate, built by the rule the loop composites the control
+/// PSDs with ([`composite_psd`], same weights and mode). The drive is common to
+/// every control, so control `i`'s PSD is `|H_i|^2` times the drive's and the
+/// composite's gain `|H_c|^2` is the composite of the `|H_i|^2`:
+/// `sum_i w_i |H_i|^2` (weights as shares of their sum) for the weighted
+/// average, the smallest or largest `w_i / w_max * |H_i|^2` for min and max.
+///
+/// The phase and the coherence on each line are the channel that line's
+/// composite rests on: the one min or max picks, or for the weighted average the
+/// largest weighted contribution, with the coherence the coherent share of the
+/// weighted power (`sum w_i g_i |H_i|^2 / sum w_i |H_i|^2`). One control returns
+/// its own estimate unchanged.
+fn composite_identification(
+    per_channel: &[ChannelEstimate],
+    weights: &[f64],
+    mode: CompositeMode,
+) -> Result<CompositeEstimate, ServiceError> {
+    if per_channel.len() == 1 {
+        let (h, coh) = &per_channel[0];
+        let mag2 = h.iter().map(|&(re, im)| re * re + im * im).collect();
+        return Ok((h.clone(), mag2, coh.clone()));
+    }
+    let n = per_channel.iter().map(|(h, _)| h.len()).min().unwrap_or(0);
+    let mags: Vec<Vec<f64>> = per_channel
+        .iter()
+        .map(|(h, _)| h[..n].iter().map(|&(re, im)| re * re + im * im).collect())
+        .collect();
+    let mag2 = composite_psd(&mags, weights, mode)
+        .map_err(|e| ServiceError::Config(ConfigError::BadControl(e.to_string())))?;
+    let wsum: f64 = weights.iter().sum();
+    let wmax = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let mut h = Vec::with_capacity(n);
+    let mut coh = Vec::with_capacity(n);
+    for k in 0..n {
+        let weighted = |i: usize| match mode {
+            CompositeMode::WeightedAvg => weights[i] / wsum * mags[i][k],
+            CompositeMode::Min | CompositeMode::Max => weights[i] / wmax * mags[i][k],
+        };
+        let pick = (0..mags.len())
+            .reduce(|a, b| {
+                let (va, vb) = (weighted(a), weighted(b));
+                let b_wins = match mode {
+                    CompositeMode::Min => vb < va,
+                    CompositeMode::WeightedAvg | CompositeMode::Max => vb > va,
+                };
+                if b_wins {
+                    b
+                } else {
+                    a
+                }
+            })
+            .unwrap_or(0);
+        let (re, im) = per_channel[pick].0[k];
+        let m = (re * re + im * im).sqrt();
+        let target = mag2[k].max(0.0).sqrt();
+        h.push(if m > 0.0 {
+            (re / m * target, im / m * target)
+        } else {
+            (target, 0.0)
+        });
+        let g = |i: usize| per_channel[i].1.get(k).copied().unwrap_or(0.0);
+        coh.push(match mode {
+            CompositeMode::WeightedAvg => {
+                let total: f64 = (0..mags.len()).map(weighted).sum();
+                if total > 0.0 {
+                    (0..mags.len()).map(|i| g(i) * weighted(i)).sum::<f64>() / total
+                } else {
+                    g(pick)
+                }
+            }
+            CompositeMode::Min | CompositeMode::Max => g(pick),
+        });
+    }
+    Ok((h, mag2, coh))
+}
+
 fn engine_table_with_drive(table: &ChannelTable) -> ChannelTable {
     let mut engine_table = table.clone();
     if !engine_table

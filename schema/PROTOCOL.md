@@ -2029,14 +2029,19 @@ to the reference's rms over the band, within 1 dB, then measures the system over
 control loops at that drive. The drive never exceeds `max_vrms` (null: no ceiling of its own)
 or `drive_ceiling_vrms`. When the response cannot reach its level within that, or does not settle
 on it, the run ends `sysid_level_unreachable` without driving further. `start_vrms` is greater
-than 0 and at most `max_vrms`. The run's aborts (each channel's `abort` limits, and
+than 0 and at most `max_vrms`. With several control channels it measures each one's transfer
+function from the drive and combines them by the run's `composite` rule and `weights`, as the loop
+combines their spectra, and it measures each limit channel's own. The run's aborts (each channel's `abort` limits, and
 `drive_abort_vrms`) are armed from the first identification drive, exactly as in the control
 loop.
 
 **Limits.** `[{"channel","kind","rows":[{"freq_hz","ceiling"}...]}]`, `kind` `response` or
 `force`, `ceiling` a PSD in the channel's unit squared per Hz. `channel` is an enabled input that
 is not a control row (`limit_on_control_channel` otherwise). The controller lowers the drive
-where the channel would pass its ceiling. A limit never aborts.
+where the channel would pass its ceiling, through that channel's own transfer function from the
+drive as the system identification measured it, so the limited channel is held at its ceiling;
+the run's log says when a limit starts holding the drive down (the channel, its lines and the
+deepest cut) and when it lets go. A limit never aborts.
 
 **Feasibility.** Optional `{"shaker","moving_mass_lb","crest_factor"}`: `shaker` is a shaker
 record in the controller's shaker-database form, `moving_mass_lb` is `{"armature","slip_table",
