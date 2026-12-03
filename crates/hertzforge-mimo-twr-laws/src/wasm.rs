@@ -380,4 +380,8 @@ impl MimoTwrLawFactory for WasmTwrMimoLawFactory {
     fn kind(&self) -> LawKind {
         LawKind::LawFile
     }
+
+    fn call_deadline_s(&self) -> Option<f64> {
+        Some(self.budget.as_secs_f64())
+    }
 }

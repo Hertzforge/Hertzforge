@@ -427,12 +427,16 @@ controls, drives and segments, against the time budget every correction of the r
 of the longer of the record and 4 s). A law file that is over its budget would miss every call
 and stop the run after a few plays, so the arm is refused before anything opens, with the time
 it took, the budget, and what to do: a shorter record, a smaller setup (fewer controls, drives or
-limit channels), or a built-in law. A correction over the budget is timed a second time and the
-better of the two counts, so a busy moment on the computer does not refuse a law that keeps its
-budget. The timing takes up to three of the law's calls, seconds on a long record with many
-channels; the Arm button waits meanwhile, and the screen says the law file is being timed. A law within its budget arms, and its time is on the
-run's timeline. Built-in laws are not timed. The budget is the same as before; the run still
-holds every call to it.
+limit channels), or a built-in law. Where the law's own deadline on each call (10 s) allows less
+than the budget, the time is held to that. A correction over the budget is timed a second time and
+the better of the two counts, so a busy moment on the computer does not refuse a law that keeps its
+budget; a correction is stopped between segments once it is over. A law file that does not answer
+its first drive or a correction (it faults, or is stopped at its deadline), or whose first drive
+takes over its own budget (four times a correction's), is refused the same way, with the reason:
+the run would miss that call too. The timing takes up to three of the law's calls, seconds on a
+long record with many channels; the Arm button waits meanwhile, and the screen says the law file
+is being timed. A law within its budget arms, and its time is on the run's timeline. Built-in laws
+are not timed. The budget is the same as before; the run still holds every call to it.
 
 ## The Run Screen
 

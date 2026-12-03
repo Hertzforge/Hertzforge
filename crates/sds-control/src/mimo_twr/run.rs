@@ -269,7 +269,10 @@ fn timing_json(t: &hertzforge_mimo_twr::run::LawTiming) -> Value {
     json!({
         "took_ms": ms(t.took_s),
         "budget_ms": ms(t.budget_s),
+        "limit_ms": ms(t.limit_s),
         "timings_ms": t.timings_s.iter().map(|s| ms(*s)).collect::<Vec<_>>(),
+        "stopped": t.stopped,
+        "unanswered": t.unanswered,
         "record_len": t.record_len,
         "segments": t.segments,
     })
@@ -1262,7 +1265,7 @@ impl Actor {
                 format!(
                     "the law file's iterate took {} ms on this record, within its budget of {} ms",
                     num((1e3 * t.took_s).round()),
-                    num((1e3 * t.budget_s).round())
+                    num((1e3 * t.limit_s).round())
                 ),
                 Some(timing_json(&t)),
             );

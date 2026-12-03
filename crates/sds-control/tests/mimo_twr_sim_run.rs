@@ -1251,6 +1251,12 @@ async fn mimo_twr_a_law_file_runs_the_simulator_to_full_level_and_is_kept_in_the
     assert_eq!(timed.len(), 1, "{timed:?}");
     let d = &timed[0]["data"];
     assert_eq!(d["budget_ms"], 1000.0, "{d}");
+    assert_eq!(d["limit_ms"], 1000.0, "{d}");
+    assert_eq!(
+        (&d["stopped"], &d["unanswered"]),
+        (&json!(false), &Value::Null),
+        "{d}"
+    );
     assert_eq!(d["segments"], 1, "{d}");
     assert_eq!(d["timings_ms"].as_array().unwrap().len(), 1, "{d}");
     assert!(d["took_ms"].as_f64().unwrap() <= 1000.0, "{d}");
@@ -1327,15 +1333,24 @@ async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and
         assert_eq!(d["budget_ms"], 2000.0, "{d}");
         assert_eq!(d["record_len"], 65_536, "{d}");
         assert_eq!(d["segments"], 3, "{d}");
+        assert_eq!(d["limit_ms"], 2000.0, "{d}");
+        assert!(d["unanswered"].is_null(), "{d}");
         let took = d["took_ms"].as_f64().unwrap();
         assert!(took > 2000.0, "{d}");
+        // An iterate past the budget after its second segment is stopped
+        // there, its third segment not called.
+        let took = if d["stopped"] == true {
+            format!("was stopped after {took:.0} ms of")
+        } else {
+            format!("took {took:.0} ms for")
+        };
         assert_eq!(
             e["message"].as_str().unwrap(),
             format!(
-                "The control law matrix took {took:.0} ms for one iterate on this record (65536 \
-                 frames in 3 segments), over its budget of 2000 ms, so every call of the run \
-                 would miss. Use a shorter record, a smaller setup (fewer controls, drives or \
-                 limit channels), or a built-in law."
+                "The control law matrix {took} one iterate on this record (65536 frames in 3 \
+                 segments), over its budget of 2000 ms, so every call of the run would miss. \
+                 Use a shorter record, a smaller setup (fewer controls, drives or limit \
+                 channels), or a built-in law."
             ),
             "{e}"
         );
