@@ -391,6 +391,29 @@ def record_of(objects: Mapping[str, Any], name: str,
     return None
 
 
+def full_level_records(objects: Mapping[str, Any], name: str,
+                       object_groups: Sequence[Mapping[str, Any]] | None = None
+                       ) -> list[int] | None:
+    """The records of the spectrum `name` a report compares with its
+    specification: the ones its run kept at full level, before the
+    controlled stop ramped down (`run_convert.FULL_LEVEL`). A Random or
+    Mixed run also keeps a spectrum before each level change and one at
+    its end; the first is a step below full level and the last is taken
+    after the ramp down. None when the object has no run record, or its
+    run kept no full-level spectrum (a run written before it was kept,
+    or one that stopped before full level): it is then read as before."""
+    from ..io.run_convert import full_level_label
+
+    measured = objects.get(name)
+    blocks = getattr(measured, 'block', None)
+    record = record_of(objects, name, object_groups) if blocks is not None else None
+    if record is None:
+        return None
+    label = full_level_label((record.results.get(name) or {}).get('records'))
+    rows = [i for i, block in enumerate(blocks) if block == label]
+    return rows or None
+
+
 # ---- the live references a report's text makes to a record ---------------
 
 def _array(record: Any, result: str, name: str) -> np.ndarray | None:

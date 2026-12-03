@@ -675,9 +675,16 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `results/drive_psd` | The drive's spectrum (`kind` `psd`, one record per keeping) |
 | `end.json` | The end, as the run's state reports it |
 
-The spectra are kept from the last control loop before each level change and
-from the last loop of the run; each record's line says which (`why`), the level
-the loop ran at, the loop and the station frame. A run with a limit adds
+The spectra are kept from the last control loop before each level change, from
+the last loop at full level before a controlled stop ramps down, and from the
+last loop of the run; each record's line says which (`why`: `level`,
+`full_level` or `end`), the level the loop ran at, the loop and the station
+frame. On the analysis side each record is one record of its `Psd` per channel,
+labeled by its index (`record 1`), and a report compares the full-level record
+with the specification: the figure draws it, its caption names it and the bars
+judge it. A run with no full-level record (one written before it was kept, or
+one that stopped before full level) is compared from all its records, as any
+`Psd` of several records is. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of
 their composite, written as `composite_frf` and `composite_coherence` and kept
