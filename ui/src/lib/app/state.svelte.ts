@@ -9,7 +9,7 @@ import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
 import { setSpanAsker } from '$lib/viz/spanSource';
 import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
 import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
-import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
+import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, clickRecords, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
 import { RunFiles } from './runFiles.svelte';
@@ -1990,6 +1990,13 @@ export class ProjectState {
 		const block = mods.extend && grid && from !== undefined ? { from, to: index, grid } : undefined;
 		if (!mods.extend) this.anchorRecord[name] = index;
 		this.selected(clickRecord(this.selection, name, index, mods, block));
+	}
+
+	/** A row or column header of `name`'s grid clicked: every record under it. */
+	clickRecords(name: string, indices: number[], mods: Modifiers = {}): void {
+		const first = indices.find((i) => i >= 0);
+		if (!mods.extend && first !== undefined) this.anchorRecord[name] = first;
+		this.selected(clickRecords(this.selection, name, indices, mods));
 	}
 
 	clickPart(name: string, kind: string, id: string | number, mods: Modifiers = {}, order: (string | number)[] = []): void {
