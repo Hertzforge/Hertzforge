@@ -199,6 +199,8 @@ const CONTROL_DEFAULTS = {
 	drive_ceiling_vrms: 10,
 	drive_abort_vrms: null as number | null,
 	coherence_floor: 0.5,
+	trust_coherence: 0.5,
+	trust_h_floor_frac: 0.05,
 	review_after_sysid: true,
 	pretest: { averages: 4, level_db: -20, max_vrms: 1 as number | null, start_vrms: 0.01, shaped: false },
 	soft_start_db: 9,
@@ -575,6 +577,8 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	const c = withDefaults(config.control);
 	range('control.damping', c.damping, (v) => v >= 0 && v <= 10, 'it runs from 0 to 10');
 	range('control.coherence_floor', c.coherence_floor, (v) => v >= 0 && v <= 1, 'it runs from 0 to 1');
+	range('control.trust_coherence', c.trust_coherence, (v) => v >= 0 && v <= 1, 'it must be from 0 to 1');
+	range('control.trust_h_floor_frac', c.trust_h_floor_frac, (v) => v >= 0 && v < 1, 'it must be from 0 up to (not including) 1');
 	range('control.drive_ceiling_vrms', c.drive_ceiling_vrms, (v) => v > 0, 'it must be above 0');
 	range('control.drive_abort_vrms', c.drive_abort_vrms, (v) => v > 0, 'it must be above 0, or null for none');
 	range('control.max_loops_out', c.max_loops_out, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');

@@ -1519,6 +1519,10 @@ export interface ControlParams {
 	drive_ceiling_vrms?: number;
 	drive_abort_vrms?: number | null;
 	coherence_floor?: number;
+	/** The law's trust gate: a line whose identified coherence is under this keeps its starting drive's shape (0 to 1). */
+	trust_coherence?: number;
+	/** The law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps its starting drive's shape (0 up to 1). */
+	trust_h_floor_frac?: number;
 	review_after_sysid?: boolean;
 	pretest?: PretestParams;
 	soft_start_db?: number;
