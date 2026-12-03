@@ -112,10 +112,6 @@ hertzforge-shock-host  lib  service::pacer::tests::the_real_pacer_treats_pulse_s
 hertzforge-shock-host  test:service_sim  g_the_default_pacer_is_the_real_clock
 hertzforge-shock-host  test:service_sim  h_the_auto_ladder_paces_on_the_real_clock
 
-# A watcher thread sampling the notch state every 200 us
-hertzforge-sine  test:notch_liveness  notch_engages_at_least_once_under_a_limiting_profile
-hertzforge-sine  test:notch_liveness  the_notch_measurably_reduces_the_drive_versus_no_notch
-
 # The sine service on a hardware station class: the tick-period compute budget
 # and the period-jitter check are armed
 hertzforge-sine  test:stop_paths  an_operator_stop_stops_the_backend
