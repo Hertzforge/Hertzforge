@@ -36,6 +36,19 @@ pub const DEFAULT_OVERLOAD_FRACTION: f64 = 0.9;
 /// its target, dB either side (see [`RandomTestConfig::pretest_reference_db`]).
 pub const PRETEST_LEVEL_TOLERANCE_DB: f64 = 1.0;
 
+/// Where the referenced identification's first drive sits against its start
+/// drive ([`RandomTestConfig::pretest_start_vrms`], held to the ceiling), dB.
+/// Nothing is known about the article's gain before the first reading, so the
+/// first drive is this far under the start drive and the search steps up from
+/// it on the gain each step measures.
+pub const PRETEST_FIRST_PROBE_DB: f64 = -40.0;
+
+/// The least time each referenced identification level step drives at its new
+/// level before it is read, seconds: the station's pipeline still carries the
+/// previous drive until its output-to-input lag has passed. The step waits the
+/// larger of this and the lag the station declares.
+pub const PRETEST_SETTLE_S: f64 = 1.0;
+
 /// The default sysID band-coherence floor: below this the coherence gate
 /// HOLDs and never engages.
 pub const DEFAULT_COHERENCE_FLOOR: f64 = 0.5;
@@ -391,9 +404,12 @@ pub struct RandomTestConfig {
     /// pretest ceiling held it at 0.200 V rms, and that was the FULL test level:
     /// the identification excited at test level while it said -20 dB.
     ///
-    /// With `Some(db)` the identification starts at [`Self::pretest_start_vrms`]
-    /// and steps the drive until the control response's in-band rms is the
-    /// reference's in-band rms plus `db` (within [`PRETEST_LEVEL_TOLERANCE_DB`]),
+    /// With `Some(db)` the identification's first drive is
+    /// [`PRETEST_FIRST_PROBE_DB`] under [`Self::pretest_start_vrms`], and it
+    /// steps the drive up on the gain each step measures (each step read after
+    /// the pipeline has passed, [`PRETEST_SETTLE_S`]) until the control
+    /// response's in-band rms is the reference's in-band rms plus `db` (within
+    /// [`PRETEST_LEVEL_TOLERANCE_DB`]),
     /// never above [`Self::pretest_max_vrms`] or [`Self::drive_ceiling_vrms`].
     /// A target the ceiling cannot reach is refused by name
     /// ([`crate::ServiceError::SysIdLevelUnreachable`]). `#[serde(default)]` so
@@ -401,8 +417,10 @@ pub struct RandomTestConfig {
     #[serde(default)]
     pub pretest_reference_db: Option<f64>,
     /// The drive the referenced identification starts from, V rms (`None`: the
-    /// identification ceiling less 40 dB). Used only with
-    /// [`Self::pretest_reference_db`]; it is a starting point, not a floor.
+    /// identification ceiling less 40 dB; a start over the ceiling is held to
+    /// it, and the log says so). Its first drive is [`PRETEST_FIRST_PROBE_DB`]
+    /// under this. Used only with [`Self::pretest_reference_db`]; it is a
+    /// starting point, not a floor.
     #[serde(default)]
     pub pretest_start_vrms: Option<f64>,
     /// SOFT-START depth, dB below the lowest scheduled level (operator, 2026-08-03;

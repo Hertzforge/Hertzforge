@@ -2023,15 +2023,20 @@ the envelope abort on its own estimate, from its first loop at rest, so an excur
 level aborts as soon as that estimate holds 16 degrees of freedom (the first loop at `n_avg` 8
 or more). No envelope alarm or abort is judged on fewer than 16 degrees of freedom.
 
-**System identification.** It excites relative to the reference. It starts at `start_vrms` and
-steps its drive until the control response's rms over the band is `level_db` (-60 to 0) relative
-to the reference's rms over the band, within 1 dB, then measures the system over `averages`
-control loops at that drive. The drive never exceeds `max_vrms` (null: no ceiling of its own)
-or `drive_ceiling_vrms`. When the response cannot reach its level within that, or does not settle
-on it, the run ends `sysid_level_unreachable` without driving further. `start_vrms` is greater
-than 0 and at most `max_vrms`. The run's aborts (each channel's `abort` limits, and
-`drive_abort_vrms`) are armed from the first identification drive, exactly as in the control
-loop.
+**System identification.** It excites relative to the reference. Its first drive is 40 dB under
+`start_vrms` (held to the identification's ceiling; the run's log says when it is), and it steps
+its drive up until the control response's rms over the band is `level_db` (-60 to 0) relative to
+the reference's rms over the band, within 1 dB, then measures the system over `averages` control
+loops at that drive. Each next drive is the one the last step's measured gain predicts puts the
+response on that level, and at most 20 dB above the last drive, so no step drives the response
+past its level by more than the tolerance and the measurement's noise. Each step drives at its
+new level for the station's output-to-input lag, and at least one second, before it is measured,
+so a step is never read on the response to the drive before it. The drive never exceeds
+`max_vrms` (null: no ceiling of its own) or `drive_ceiling_vrms`. When the response cannot reach
+its level within that, or does not settle on it, the run ends `sysid_level_unreachable` without
+driving further. `start_vrms` is greater than 0 and at most `max_vrms`. The run's aborts (each
+channel's `abort` limits, and `drive_abort_vrms`) are armed from the first identification drive,
+exactly as in the control loop.
 
 **Limits.** `[{"channel","kind","rows":[{"freq_hz","ceiling"}...]}]`, `kind` `response` or
 `force`, `ceiling` a PSD in the channel's unit squared per Hz. The controller lowers the drive

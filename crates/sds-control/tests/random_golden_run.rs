@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use support::{options, serve, Client};
 
 /// The most the golden folder may hold, bytes.
-const MOST_BYTES: usize = 64 * 1024;
+const MOST_BYTES: usize = 192 * 1024;
 
 /// The wall time every normalized folder starts at.
 const START_UNIX: f64 = 1_794_240_000.25;
