@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-twr-mimo-followed"
-version = "0.1.36"
+version = "0.1.37"
 dependencies = [
  "hertzforge-law-sdk",
 ]
