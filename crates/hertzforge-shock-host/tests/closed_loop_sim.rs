@@ -325,3 +325,63 @@ fn the_bench_pulse_is_predicted_at_0_4_volts_and_its_stroke_is_stated() {
     );
     s.stop().unwrap();
 }
+
+/// The first drive does not depend on bins the identification did not excite.
+/// On a shaker bench (2026-12-02) the identification covered 10 Hz to 2 kHz
+/// and the correction band ran to 5 kHz: above 2 kHz the identified gain was
+/// noise over nothing (8,800 to 68,000 g/V against a real 133 g/V peak), and
+/// the inverse's regularization, set from that peak, seeded a full-level drive
+/// about fifty times too small. Here the same shape on a wire with a little
+/// noise: the seed must match the one identified over the whole band.
+#[test]
+fn bins_the_identification_did_not_excite_do_not_shrink_the_seed() {
+    let seed = |sysid_hi_hz: f64| {
+        let mut cfg = config(spec(ClassicalShape::HalfSine, 11.0));
+        let c = cfg.control.as_mut().unwrap();
+        c.sysid.f_lo_hz = 10.0;
+        c.sysid.f_hi_hz = sysid_hi_hz;
+        c.band_lo_hz = 10.0;
+        c.band_hi_hz = 2000.0;
+        c.min_band_energy = 0.5;
+        c.review_hold = false;
+        #[allow(deprecated)]
+        let table = ChannelTable::nonuniform_default_8ch();
+        let backend = SimConfig::new()
+            .resonances(Vec::new())
+            .feedthrough(1.0)
+            .sample_rate_hz(FS)
+            .noise_level(1e-4)
+            .shared_clock(true)
+            .build();
+        let firer = BackendPulseFirer::new(
+            backend,
+            table.clone(),
+            hertzforge_module_abi::StationClass::HertzforgeSim,
+        )
+        .unwrap();
+        let mut s = ClassicalShockService::new(
+            cfg,
+            table,
+            firer,
+            Some(std::env::temp_dir().join(format!(
+                "hertzforge-shock-closed-band-{sysid_hi_hz}-{}",
+                std::process::id()
+            ))),
+        )
+        .unwrap();
+        s.set_pacer(Box::new(VirtualPacer::new(0.010)));
+        s.assess_feasibility().unwrap();
+        s.arm().unwrap();
+        s.identify().unwrap();
+        let p = s.status().prediction.unwrap();
+        s.stop().ok();
+        p.drive_vpk
+    };
+    let whole = seed(2000.0);
+    let part = seed(800.0);
+    eprintln!("seeded drive: {whole:.4} V pk identified to 2 kHz, {part:.4} V pk to 800 Hz");
+    assert!(
+        (part / whole - 1.0).abs() < 0.1,
+        "identified to 800 Hz of a 2 kHz band, the seed is {part:.4} V pk against {whole:.4}"
+    );
+}
