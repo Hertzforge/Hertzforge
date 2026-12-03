@@ -4,7 +4,8 @@
 //! the law accepts the shape, over a seed and three plays with a rung change,
 //! and on a record split into segments; both forms agree with the law math's
 //! parity vectors; the segmented call joins by the law math's own join, and
-//! `followed`'s, which is not the law math's, keeps the band as well; a
+//! `followed`'s and `tempered`'s, which are not the law math's, keep the band
+//! as well; a
 //! fault in any segment is a miss for the whole call.
 
 mod common;
@@ -222,11 +223,26 @@ fn outside_share(s: &Setup, x: &[f64]) -> f64 {
 /// rounding, where the plain cross-fade of the same segments does.
 #[test]
 fn mimo_twr_followed_s_segmented_call_keeps_the_band() {
+    segmented_call_keeps_the_band("followed");
+}
+
+/// `tempered` keeps its step factors per segment, so its segmented call is
+/// not the law math's `iterate_segmented` either; it is joined by the same
+/// band-keeping join, seed and iterate, as `followed`'s is.
+#[test]
+fn mimo_twr_tempered_s_segmented_call_keeps_the_band() {
+    segmented_call_keeps_the_band("tempered");
+}
+
+/// The built-in `id`'s segmented seed and iterate are the band-kept join of
+/// their segments and carry nothing outside the band or at DC beyond
+/// rounding, where the plain cross-fade of the same segments does.
+fn segmented_call_keeps_the_band(id: &str) {
     let s = setup(3, 3, 1024, Some(256));
     let plan = plan_of(&s).unwrap();
     let band = (s.band_lo_hz, s.band_hi_hz);
     let r = reference(3, 1024);
-    let f = builtin_factory("followed", &[]).unwrap();
+    let f = builtin_factory(id, &[]).unwrap();
     let keys = f.manifest().values;
     let mut native = f.build(&s).unwrap();
     let seed = PlayInputs {
@@ -245,12 +261,12 @@ fn mimo_twr_followed_s_segmented_call_keeps_the_band() {
     let check = |what: &str, ours: &WholeAnswer| {
         let parts: Vec<Vec<f64>> = ours.segments.iter().map(|o| o.drive.clone()).collect();
         let kept = plan.join_in_band(&parts, s.drives, s.fs_hz, band).unwrap();
-        assert_eq!(ours.drive, kept, "followed: the {what}'s join");
+        assert_eq!(ours.drive, kept, "{id}: the {what}'s join");
         let plain = plan.join(&parts, s.drives).unwrap();
         let (k, p) = (outside_share(&s, &ours.drive), outside_share(&s, &plain));
-        println!("followed {what}: outside the band {k:e} joined, {p:e} cross-faded");
-        assert!(k <= 1e-20, "{what}: {k:e}");
-        assert!(p > 1e-8, "{what}: the cross-fade alone leaves {p:e}");
+        println!("{id} {what}: outside the band {k:e} joined, {p:e} cross-faded");
+        assert!(k <= 1e-20, "{id} {what}: {k:e}");
+        assert!(p > 1e-8, "{id} {what}: the cross-fade alone leaves {p:e}");
     };
     let ours = call_whole(native.as_mut(), &s, &keys, &seed).unwrap();
     check("seed", &ours);
