@@ -568,6 +568,158 @@ async fn an_operator_stop_at_full_level_passes_through_ramping_down() {
     }
 }
 
+/// A stop sent in the middle of a long control loop at full level takes the drive
+/// down at the next output block, and `random.state` says `stopping` /
+/// `ramping_down` from the request on; the run still ends `operator_stop` at the
+/// end of the loop the ramp arrives in, with the full-level record kept. The loop
+/// here is five seconds and the stop comes 1.5 s into it. Red before the fix (the
+/// first Random run on the NI bench with a 15 s loop): the drive held full level
+/// and the state said `running` / `full_level` until the loop in progress ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_in_the_middle_of_a_long_loop_starts_down_at_the_next_block() {
+    let mut o = options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(60),
+        Duration::from_secs(5),
+    );
+    o.record.stream_buffer_s = 120.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let levels = json!([{"db": -6, "dwell_s": 1}, {"db": 0}]);
+    let mut config = sim_config("manual", levels, 600.0);
+    let (fs, n_pts, n_avg) = (8192.0, 2048.0, 20.0);
+    let loop_s = n_pts * n_avg / fs; // five seconds
+    config["acquisition"]["n_pts"] = json!(n_pts);
+    config["acquisition"]["n_avg"] = json!(n_avg);
+    config["control"]["shutdown_ramp_s"] = json!(1.0);
+    config["control"]["level_ramp_s"] = json!(0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.ok("random.level", json!({"to_db": 0})).await;
+    c.wait_phase("full_level", LONG).await;
+    // One whole loop at full level, then 1.5 s into the next.
+    let loop_ends = |c: &Client| {
+        c.of_topic("random.live")
+            .iter()
+            .filter(|e| e.data()["phase"] == "full_level")
+            .map(|e| e.data()["loop"].as_u64().unwrap_or(0))
+            .max()
+            .unwrap_or(0)
+    };
+    let first = loop_ends(&c);
+    c.wait_for("a loop at full level", LONG, |e| {
+        e.topic() == "random.live" && e.data()["loop"].as_u64().is_some_and(|n| n > first)
+    })
+    .await;
+    // The connection that reads the state while the stop is pending, opened
+    // here so it is not dropped for silence before the stop.
+    let mut watcher = Client::connect(addr).await;
+    c.pump(Duration::from_millis(1500)).await;
+
+    let unix = |t: std::time::SystemTime| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+    };
+    let t0 = Instant::now();
+    let t0_unix = unix(std::time::SystemTime::now());
+    // The stop on one connection; another reads the state while it is pending.
+    let stop = async {
+        let answer = c.ok("random.stop", json!({})).await;
+        (answer, t0.elapsed().as_secs_f64())
+    };
+    let watch = async {
+        let mut seen: Vec<(f64, String)> = Vec::new();
+        while t0.elapsed() < LONG {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let s = watcher.ok("random.state", json!({})).await;
+            let said = format!("{}/{}", s["state"], s["phase"]).replace('"', "");
+            seen.push((t0.elapsed().as_secs_f64(), said.clone()));
+            if said.starts_with("finished") {
+                break;
+            }
+        }
+        seen
+    };
+    let ((answer, answered_s), seen) = tokio::join!(stop, watch);
+    println!("answered at +{answered_s:.2} s: {answer}");
+    println!("random.state after the stop: {seen:?}");
+    let end = c.wait_state("finished", LONG).await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+
+    // The state: stopping from the first read after the request (0.1 s).
+    let first_stopping = seen
+        .iter()
+        .find(|(_, s)| s == "stopping/ramping_down")
+        .map(|(t, _)| *t);
+    assert!(
+        seen.first()
+            .is_some_and(|(_, s)| s == "stopping/ramping_down"),
+        "random.state after the stop: {seen:?}"
+    );
+
+    // The drive: the frame the request came at, from the log's station frames.
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    let anchor = log
+        .iter()
+        .rfind(|e| e["frame"].is_u64() && e["at_unix"].as_f64().is_some_and(|a| a <= t0_unix))
+        .expect("a log entry with a frame before the stop");
+    let req_frame = anchor["frame"].as_u64().unwrap() as f64
+        + (t0_unix - anchor["at_unix"].as_f64().unwrap()) * fs;
+    let drives = read_json(&folder.join("streams/drives/stream.json"));
+    let width = drives["channels"].as_array().unwrap().len();
+    let bytes = std::fs::read(folder.join("streams/drives/telemetry.f32")).unwrap();
+    let samples: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    // Block rms of the first drive, 1/16 s blocks.
+    let block = 512usize;
+    let rms: Vec<f64> = samples
+        .chunks_exact(width * block)
+        .map(|b| {
+            let s: f64 = b.iter().step_by(width).map(|&x| f64::from(x).powi(2)).sum();
+            (s / block as f64).sqrt()
+        })
+        .collect();
+    let req_block = (req_frame / block as f64) as usize;
+    assert!(
+        req_block > 40 && req_block < rms.len(),
+        "{req_block} of {}",
+        rms.len()
+    );
+    let mut before: Vec<f64> = rms[req_block - 40..req_block - 2].to_vec();
+    before.sort_by(f64::total_cmp);
+    let full = before[before.len() / 2];
+    let drop_block = (req_block..rms.len())
+        .find(|&k| rms[k] < full * 10f64.powf(-6.0 / 20.0))
+        .expect("the drive never fell 6 dB");
+    let drop_s = (drop_block as f64 + 1.0) * block as f64 / fs - req_frame / fs;
+    println!(
+        "full level {full:.4} V rms; the drive was 6 dB down {drop_s:.2} s after the stop, \
+         the state said stopping at +{first_stopping:?} s, the answer came at +{answered_s:.2} s \
+         (loop {loop_s:.1} s)"
+    );
+    // A 1 s ramp of 40 dB is 6 dB down in 0.15 s; allow the output queue and a block.
+    assert!(
+        drop_s < 0.6,
+        "the drive was still at full level {drop_s:.2} s after the stop"
+    );
+
+    // The rest as before: through ramping down, the full-level record kept.
+    let phases = phase_changes(&log);
+    assert_stopped_through_ramp_down(&phases, &kept_whys(&folder), &end);
+}
+
 /// An abort during a controlled stop's ramp-down ends the run `operator_abort`,
 /// and the record says so as it does for a stop: an "abort requested by" entry
 /// naming who sent it, and a state change to `aborted`, not `stopped`. Red
