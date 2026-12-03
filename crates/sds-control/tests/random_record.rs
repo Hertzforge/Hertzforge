@@ -600,3 +600,36 @@ async fn a_reset_or_clear_while_armed_closes_the_armed_folder() {
         c.ok("random.stop", json!({})).await;
     }
 }
+
+/// A ladder mode handed over before arm is the mode the run arms with, and the
+/// setup says so in both places: `config` (the configuration the run armed with)
+/// and `resolved`. Red before: `config` said auto, `resolved` manual.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_change_before_arm_is_in_the_setups_config() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let config = short_config();
+    assert_eq!(config["schedule"]["mode"], "auto");
+    c.ok("random.configure", json!({ "config": config.clone() }))
+        .await;
+    c.ok("random.mode", json!({"mode": "manual"})).await;
+    let armed = c.ok("random.arm", json!({})).await;
+    assert_eq!(armed["mode"], "manual", "{armed}");
+    let folder = PathBuf::from(armed["record"]["folder"].as_str().unwrap());
+    let setup = read_json(&folder.join("setup.json"));
+    assert_eq!(setup["resolved"]["schedule"]["mode"], "manual", "{setup}");
+    assert_eq!(setup["config"]["schedule"]["mode"], "manual", "{setup}");
+    // Everything else in it is the configuration as accepted.
+    let mut want = config;
+    want["schedule"]["mode"] = json!("manual");
+    assert_eq!(setup["config"], want);
+    c.ok("random.stop", json!({})).await;
+}

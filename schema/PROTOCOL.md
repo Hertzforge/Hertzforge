@@ -2120,7 +2120,9 @@ Result column is the `random.state` object below.
   `manual_mode_required`, `not_a_rung`, `wrong_state`, `not_controller`.
 - **`random.mode`** hands the ladder over live. `auto` to `manual` holds the present level;
   `manual` to `auto` resumes from the present level with its dwell restarted, and from a level
-  between two of the schedule's, it moves to the one above when the dwell ends.
+  between two of the schedule's, it moves to the one above when the dwell ends. Before arm it
+  sets the mode the run arms with, and the run folder's `setup.json` gives that mode in `config`
+  as in `resolved`; a change while armed or running is a log entry.
 - **`random.stop`** is the controlled stop: while driving, the drive starts down at the next
   output block, not the next control loop, and ramps 40 dB down over `shutdown_ramp_s`; the run
   ends `operator_stop` at the end of the control loop in which the ramp arrives. From the request

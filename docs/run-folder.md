@@ -90,7 +90,9 @@ be told to be so.
 
 ### `setup.json`
 
-`config`, the configuration exactly as the service accepted it; `resolved`,
+`config`, the configuration exactly as the service accepted it (for Random,
+with `schedule.mode` the ladder mode in force at arm, when `random.mode` handed
+it over before arm, so `config` and `resolved` agree); `resolved`,
 what the service made of it (the profile as anchors in g²/Hz, each with the
 alarm and abort bands that hold from it to the next; the level schedule; the
 tolerances; every limit and every abort in force with its channel; the control

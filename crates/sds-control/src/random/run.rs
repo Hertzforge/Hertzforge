@@ -1405,6 +1405,18 @@ impl Actor {
             State::Finished => Err(wrong_state(&self.view, "Changing the ladder mode")),
             State::Configured | State::Blocked => {
                 self.plan.config.mode = mode;
+                // The record's setup gives the configuration the run arms with: the
+                // mode handed over before arm is its mode, in `config` as in
+                // `resolved`.
+                if let Some(schedule) = self
+                    .plan
+                    .config
+                    .raw
+                    .get_mut("schedule")
+                    .and_then(Value::as_object_mut)
+                {
+                    schedule.insert("mode".into(), Value::from(super::view::mode_name(mode)));
+                }
                 self.view.mode = mode;
                 Ok(())
             }
