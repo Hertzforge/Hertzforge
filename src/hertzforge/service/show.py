@@ -1246,7 +1246,7 @@ def _driven_selection(project: Any, objects: list[str], records: dict[str, list[
 def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
             prefs: dict[str, Any]) -> tuple[list[dict], list[str]] | None:
     """Modal FRFs, a channel table with a force reference and a geometry: the operating
-    deflection shape of a force at that reference. At the line the cursor asks for, each
+    deflection shape of a force at that reference. At the line the plot's frequency line stands on, each
     mode's shape scaled by its modal FRF and its shape value at the drive, summed
     (`Project.driven_modes`), at every DOF the shape set has on the geometry, so no FRF
     is made for any of them (`deform.ModalOdsDeflection`). The records picked are the
@@ -1353,10 +1353,9 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     complex data (`deform.OdsDeflection`); a CPSD's principal shape, the
     cross-spectral matrix's dominant eigenvector per line, or, with one
     reference column picked, the shape relative to that reference; a PSD's
-    envelope (`deform.EnvelopeDeflection`). At the line the plot's cursor
-    asks for (`prefs['line']`, Hz), else the loudest. One shape the view
-    sweeps, beside the records as curves, the two sharing the frequency
-    cursor."""
+    envelope (`deform.EnvelopeDeflection`). At the line the plot's frequency
+    line is dragged or clicked to (`prefs['line']`, Hz), else the loudest. One shape the
+    view sweeps, beside the records as curves, drawn at that line."""
     from hertzforge.core.data import Psd, autospectrum
     from hertzforge.deform import EnvelopeDeflection, OdsDeflection
 

@@ -12,7 +12,6 @@
 	import { lonePlot, shownForms, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
-	import { cursors } from '$lib/viz/cursor';
 
 	/** A channel table's views. */
 	const TABLE_VIEWS: Record<string, string> = { channels: 'Channels', response: 'Response transformation', reference: 'Reference transformation' };
@@ -83,12 +82,9 @@
 	// the Averaging form's frames, and the Truncation form's span, are drawn on the history it is open on
 	$effect(() => a.followSetting());
 
-	// a stage that reads at a line follows the frequency cursor of the plot beside it
-	$effect(() => {
-		const follows = a.shown?.views.some((v) => v.view === 'shape3d' && v.cursor === 'frequency');
-		if (!follows) return;
-		return cursors.subscribe('frequency', (state) => a.moveLine(state.x));
-	});
+	// a stage that reads at a line is drawn at the frequency line of the plot beside it, which is
+	// dragged or clicked to a new place
+	const readsAtLine = $derived(a.shown?.views.some((v) => v.view === 'shape3d' && v.cursor === 'frequency') ?? false);
 
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -320,6 +316,8 @@
 										onrowpick={v.view === 'table' && v.select ? (id) => a.pickShownRow(v.select!, id) : undefined}
 										ongizmo={v.view === 'shape3d' && v.gizmo ? (act, patch) => a.dragOnSelection(act, patch) : undefined}
 										onparams={v.view === 'waterfall' && v.quantities ? (patch) => { if (typeof patch.quantity === 'string') a.setPref('quantity', patch.quantity); } : undefined}
+										line={v.view === 'spectrum' && readsAtLine ? a.stageLine : null}
+										online={v.view === 'spectrum' && readsAtLine ? (x) => a.moveLine(x) : undefined}
 										regions={v.view === 'spectrum' || v.view === 'waterfall' ? a.settingRegions : null}
 										onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const drag = (a.settingRegions ?? v.regions)?.[k]?.drag; if (drag) void a.spanOnSelection(drag, x0, x1); } : undefined}
 									/>
