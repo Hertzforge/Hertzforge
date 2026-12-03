@@ -1757,6 +1757,35 @@ impl RandomService {
         self.full_target.get(k).is_some_and(|t| *t > 0.0)
     }
 
+    /// The control lines the trust gate holds and the control lines in the band.
+    fn held_of_control_lines(&self) -> (usize, usize) {
+        let (lo, hi) = self.band;
+        let total = (lo..hi.min(self.h_mag2.len()))
+            .filter(|&k| self.is_control_line(k))
+            .count();
+        (self.untrusted_lines().len(), total)
+    }
+
+    /// A log warning when the trust gate holds more than
+    /// [`config::TRUST_HELD_WARNING_FRACTION`] of the band's control lines;
+    /// `None` otherwise.
+    fn trust_gate_warning(&self) -> Option<String> {
+        let (held, total) = self.held_of_control_lines();
+        if total == 0 || (held as f64) <= config::TRUST_HELD_WARNING_FRACTION * total as f64 {
+            return None;
+        }
+        Some(format!(
+            "warning: the trust gate will hold {held} of {total} control lines ({:.0} %) at the \
+             shape of their starting drive: the run is mostly open loop, and a held line can \
+             drift over the reference as well as under it. Lower trust_h_floor_frac \
+             (now {:.3}) or trust_coherence (now {:.2}), or improve the identification's \
+             coherence",
+            100.0 * held as f64 / total as f64,
+            self.cfg.hinv.trust_h_floor_frac,
+            self.cfg.hinv.trust_coherence_floor,
+        ))
+    }
+
     /// A log note naming the lines `untrusted_lines` holds, as frequency ranges;
     /// `None` when every line is trusted.
     fn untrusted_lines_note(&self) -> Option<String> {
@@ -1846,6 +1875,14 @@ impl RandomService {
         // shaker a gain floor relative to the in-band peak can hold the bottom of the
         // band many dB low under the line budget.
         if let Some(text) = self.untrusted_lines_note() {
+            self.log.push(EventKind::Note { text });
+        }
+        // And WARN when that is most of the band: the run is then mostly open
+        // loop, and a held line can drift over the reference as well as under
+        // it (bench: a gain floor of 0.9 held 462 of 475 lines, nothing warned,
+        // and the run drifted 6.9 dB high at full level until the envelope
+        // tripped).
+        if let Some(text) = self.trust_gate_warning() {
             self.log.push(EventKind::Note { text });
         }
         // HOLD for operator review before anything drives, unless the

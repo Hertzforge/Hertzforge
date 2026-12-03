@@ -43,6 +43,10 @@ pub const PRETEST_LEVEL_TOLERANCE_DB: f64 = 1.0;
 /// it on the gain each step measures.
 pub const PRETEST_FIRST_PROBE_DB: f64 = -40.0;
 
+/// The share of the band's control lines the law's trust gate may hold before
+/// the run's log warns that the run is mostly open loop (more than half).
+pub const TRUST_HELD_WARNING_FRACTION: f64 = 0.5;
+
 /// The least time each referenced identification level step drives at its new
 /// level before it is read, seconds: the station's pipeline still carries the
 /// previous drive until its output-to-input lag has passed. The step waits the

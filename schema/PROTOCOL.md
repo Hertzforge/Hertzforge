@@ -1646,7 +1646,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative` | `alarm_wider_than_abort` |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
 | Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing` | |
-| Control and limits | `no_control_channel`, `weight_unknown_channel`, `weights_sum_not_positive`, `limit_unknown_channel`, `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`) |
+| Control and limits | `no_control_channel`, `weight_unknown_channel`, `weights_sum_not_positive`, `limit_unknown_channel`, `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
@@ -2011,7 +2011,7 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 | `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none |
 | `coherence_floor` | 0.5 | Band coherence the system identification must reach |
 | `trust_coherence` | 0.5 | The control law's trust gate: a line whose identified coherence is under this keeps the shape of its starting drive (0 to 1) |
-| `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives |
+| `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives, and warns when they are more than half the band's lines (the run is then mostly open loop); 0.5 or more is a configure warning |
 | `review_after_sysid` | true | Hold after system identification for the operator to proceed |
 | `pretest` | `{"averages":4,"level_db":-20,"max_vrms":1,"start_vrms":0.01,"shaped":false}` | System identification (below); `shaped` follows the reference's shape instead of a flat band |
 | `soft_start_db` | 9 | The run engages this far below the first level and ramps up to it |

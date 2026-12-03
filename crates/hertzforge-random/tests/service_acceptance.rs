@@ -1567,3 +1567,45 @@ fn the_trust_gate_counts_only_lines_with_a_reference() {
         "a coherence floor of 1 holds every controlled line: {note}"
     );
 }
+
+/// When the trust gate will hold most of the band, the run is mostly open loop,
+/// and the log warns before anything drives. On the bench a gain floor of 0.9
+/// held 462 of 475 lines, nothing warned, and the run drifted 6.9 dB high at
+/// full level until the envelope tripped. Under half the band held, the note
+/// names the lines and there is no warning.
+#[test]
+fn the_trust_gate_warns_when_it_will_hold_most_of_the_band() {
+    let warning_after = |frac: f64| -> (usize, usize, Option<String>) {
+        let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
+        cfg.schedule = LevelSchedule::manual_default();
+        cfg.drive_ceiling_vrms = 1_000.0;
+        cfg.hinv.trust_h_floor_frac = frac;
+        let mut svc =
+            build_service(cfg, siso_table(500.0), demo_plant(), None).expect("service builds");
+        svc.assess_feasibility().expect("feasibility");
+        svc.arm().expect("arm");
+        svc.run_sysid(3).expect("sysid");
+        assert!(svc.coherence_gate().expect("gate"));
+        let (lo, hi) = svc.loop_config().band_bins();
+        let warning = svc.log().events().iter().find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("warning: the trust gate") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        });
+        (svc.untrusted_lines().len(), hi - lo, warning)
+    };
+    let (held, total, warning) = warning_after(0.9);
+    assert!(
+        2 * held > total,
+        "a 0.9 gain floor holds most of the demo plant's band: {held} of {total}"
+    );
+    let warning = warning.expect("a warning that most of the band is held");
+    println!("{warning}");
+    assert!(warning.contains(&format!("{held} of {total}")), "{warning}");
+    let (held, total, warning) = warning_after(0.05);
+    assert!(2 * held <= total, "{held} of {total}");
+    assert!(warning.is_none(), "{warning:?}");
+}

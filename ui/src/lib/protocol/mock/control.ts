@@ -579,6 +579,8 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	range('control.coherence_floor', c.coherence_floor, (v) => v >= 0 && v <= 1, 'it runs from 0 to 1');
 	range('control.trust_coherence', c.trust_coherence, (v) => v >= 0 && v <= 1, 'it must be from 0 to 1');
 	range('control.trust_h_floor_frac', c.trust_h_floor_frac, (v) => v >= 0 && v < 1, 'it must be from 0 up to (not including) 1');
+	if (c.trust_h_floor_frac >= 0.5 && c.trust_h_floor_frac < 1)
+		warnings.push(item('trust_floor_holds_band', `control.trust_h_floor_frac is ${c.trust_h_floor_frac}: the trust gate leaves uncorrected every line whose identified gain is under that fraction of the in-band peak, which on a resonant article is most of the band, and those lines can drift over the reference as well as under it`, { field: 'control.trust_h_floor_frac' }));
 	range('control.drive_ceiling_vrms', c.drive_ceiling_vrms, (v) => v > 0, 'it must be above 0');
 	range('control.drive_abort_vrms', c.drive_abort_vrms, (v) => v > 0, 'it must be above 0, or null for none');
 	range('control.max_loops_out', c.max_loops_out, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');
