@@ -292,6 +292,9 @@ struct Actor {
     ended_at: Option<f64>,
     stop_outcome: &'static str,
     stopped_by: String,
+    /// The run thread has taken a stop request (`stop_cmd`), or the ramp-down the
+    /// socket's thread started on one: its outcome and its log entry are set.
+    stop_taken: bool,
     /// Controller log events already forwarded.
     forwarded: usize,
     alarm_was: bool,
@@ -375,6 +378,7 @@ pub fn spawn(
             ended_at: None,
             stop_outcome: "operator_stop",
             stopped_by: "the operator".into(),
+            stop_taken: false,
             forwarded: 0,
             alarm_was: false,
             sim_frames: Arc::new(AtomicU64::new(0)),
@@ -1049,20 +1053,29 @@ impl Actor {
             Ok(more) => {
                 self.view.loops += 1;
                 self.view.drive_level_db = Some(base);
-                // The controller started its own controlled stop (its control law
-                // stopped producing a usable drive, or the schedule held full level
-                // for its duration): show the ramp-down as one.
-                let law_stop = more
-                    && self.view.state == State::Running
-                    && self
-                        .svc
-                        .as_ref()
-                        .is_some_and(|s| law_fault_trip(s).is_some() || s.schedule_complete());
-                if law_stop {
+                // A controlled stop is under way, or ended inside this loop: the
+                // controller started its own (its control law stopped producing a
+                // usable drive, or the schedule held full level for its duration),
+                // or the socket's thread started the operator's or the safe stop's
+                // ramp-down. The phase goes straight to ramping down, however short
+                // the ramp, and never back to engaged on the way (the ramp lowers
+                // the level, which `driving_phase` would read as engaged).
+                let controlled_stop = self.view.state == State::Running
+                    && self.svc.as_ref().is_some_and(|s| {
+                        s.state() != RunState::Aborted
+                            && (s.stop_requested_db().is_some()
+                                || law_fault_trip(s).is_some()
+                                || s.schedule_complete())
+                    });
+                if controlled_stop {
                     if let Some(svc) = self.svc.as_ref() {
                         self.view.level_db = Some(svc.commanded_level_db());
                     }
                     self.set(State::Stopping, "ramping_down");
+                    if !more {
+                        // The ramp ended inside this loop: show the stop before the end.
+                        self.publish();
+                    }
                 }
                 self.after_loop();
                 if !more {
@@ -1115,17 +1128,13 @@ impl Actor {
                     Some(format!("Test complete: {} s held at full level.", num(s))),
                 );
             }
-            RunState::Stopped if self.view.state == State::Stopping => {
-                self.end(self.stop_outcome, "stopped", None, None);
-            }
-            // The ramp-down started from the socket's thread arrived before the run
-            // thread took the queued stop request: end as that request says.
-            RunState::Stopped if svc.stop_requested_db().is_some() => {
-                let pending = self.shared.pending_stop.lock().ok().and_then(|p| p.clone());
-                if let Some((outcome, by)) = pending {
-                    self.stop_outcome = outcome;
-                    self.stopped_by = by;
-                }
+            // A controlled stop's ramp-down arrived. When the socket's thread
+            // started it and the run thread has not yet taken the queued request,
+            // end as that request says.
+            RunState::Stopped
+                if self.view.state == State::Stopping || svc.stop_requested_db().is_some() =>
+            {
+                self.take_pending_stop();
                 self.end(self.stop_outcome, "stopped", None, None);
             }
             RunState::Stopped => {
@@ -1409,12 +1418,71 @@ impl Actor {
         }
     }
 
+    /// A stop the socket's thread started (`RandomRun::begin_stop`) and the run
+    /// thread has not yet taken: take its outcome and log its request.
+    fn take_pending_stop(&mut self) {
+        if self.stop_taken {
+            return;
+        }
+        let pending = self.shared.pending_stop.lock().ok().and_then(|p| p.clone());
+        if let Some((outcome, by)) = pending {
+            self.stop_outcome = outcome;
+            self.stopped_by = by;
+            self.log_stop_request();
+        }
+    }
+
     fn stop_cmd(&mut self, outcome: &'static str, by: String) {
-        if !self.view.state.is_live() || self.view.state == State::Stopping {
+        if !self.view.state.is_live() || self.stop_taken {
+            return;
+        }
+        // Stopping already: the controller's own controlled stop (a request then
+        // changes nothing), or the ramp-down this request started from the
+        // socket's thread, shown as soon as the loop in progress ended.
+        let pending = self
+            .shared
+            .pending_stop
+            .lock()
+            .ok()
+            .is_some_and(|p| p.is_some());
+        if self.view.state == State::Stopping && !pending {
             return;
         }
         self.stop_outcome = outcome;
         self.stopped_by = by;
+        self.log_stop_request();
+        match self.view.state {
+            State::Armed | State::Review => self.end(outcome, "stopped", None, None),
+            State::Running if matches!(self.view.phase, "engaged" | "full_level") => {
+                let Some(svc) = self.svc.as_mut() else { return };
+                let r = svc.request_stop();
+                let stopped = svc.state() == RunState::Stopped;
+                let commanded = svc.commanded_level_db();
+                self.forward_log_now();
+                // The commanded level is where the ramp-down is headed.
+                self.view.level_db = Some(commanded);
+                if r.is_err() {
+                    self.end(outcome, "stopped", None, None);
+                } else if stopped {
+                    // No ramp: the stop is still a controlled stop, shown as one.
+                    self.set(State::Stopping, "ramping_down");
+                    self.publish();
+                    self.end(outcome, "stopped", None, None);
+                } else {
+                    self.set(State::Stopping, "ramping_down");
+                }
+            }
+            // System identification and the gate end through the station signal,
+            // set by the service before this request was queued; a ramp-down under
+            // way ends at the end of its loop.
+            _ => {}
+        }
+    }
+
+    /// The stop request's log entry, naming who asked.
+    fn log_stop_request(&mut self) {
+        self.stop_taken = true;
+        let outcome = self.stop_outcome;
         self.shared.add_log_data(
             "note",
             if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
@@ -1433,26 +1501,6 @@ impl Actor {
                         "by": self.stopped_by}),
             ),
         );
-        match self.view.state {
-            State::Armed | State::Review => self.end(outcome, "stopped", None, None),
-            State::Running if matches!(self.view.phase, "engaged" | "full_level") => {
-                let Some(svc) = self.svc.as_mut() else { return };
-                let r = svc.request_stop();
-                let stopped = svc.state() == RunState::Stopped;
-                let commanded = svc.commanded_level_db();
-                self.forward_log_now();
-                if r.is_err() || stopped {
-                    self.end(outcome, "stopped", None, None);
-                } else {
-                    // The commanded level is where the ramp-down is headed.
-                    self.view.level_db = Some(commanded);
-                    self.set(State::Stopping, "ramping_down");
-                }
-            }
-            // System identification and the gate end through the station signal,
-            // set by the service before this request was queued.
-            _ => {}
-        }
     }
 
     // ---- the end ------------------------------------------------------------------

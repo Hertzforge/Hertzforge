@@ -675,8 +675,10 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `results/drive_psd` | The drive's spectrum (`kind` `psd`, one record per keeping) |
 | `end.json` | The end, as the run's state reports it |
 
-The spectra are kept from the last control loop before each level change and
-from the last loop of the run; each record's line says which (`why`), the level
+The spectra are kept from the last control loop before each level change
+(`why` `level`), from the last loop at full level when a controlled stop starts
+there, however short its ramp (`full_level`), and from the last loop of the run
+(`end`); each record's line says which (`why`), the level
 the loop ran at, the loop and the station frame. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of

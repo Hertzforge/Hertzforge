@@ -2124,7 +2124,11 @@ Result column is the `random.state` object below.
 - **`random.stop`** is the controlled stop: while driving, the drive starts down at the next
   output block, not the next control loop, and ramps 40 dB down over `shutdown_ramp_s`; the run
   ends `operator_stop` at the end of the control loop in which the ramp arrives. From the request
-  on, `random.state` and the live frames say state `stopping`, phase `ramping_down`. It answers
+  on, `random.state` and the live frames say state `stopping`, phase `ramping_down`. However
+  short the ramp, `shutdown_ramp_s` 0 and a ramp that ends inside one control loop included, the
+  phase goes from `engaged` or `full_level` straight to `ramping_down` and then to `stopped`
+  (the end of the schedule, the law-fault stop and the safe stop the same), and a stop from full
+  level keeps the last loop at full level in the record. It answers
   when the run takes the request, at the end of the control loop in progress. From `armed` or
   `review` it ends at once.
 - **`random.abort`** ends the run within one control loop (`grid.loop_s`), without the shutdown
