@@ -2142,6 +2142,10 @@ Result column is the `random.state` object below.
 - **`random.reset`** builds a new run from the same configuration (`configured`, a new
   `run_id`). It and `random.configure` are the ways out of `finished`.
 - **`random.clear`** drops the configuration and releases the station (`unconfigured`).
+- From `armed`, `random.reset` and `random.clear` first end the armed run, releasing the
+  station: its outcome is `reset` or `cleared`, its message and its log entry name who sent it,
+  and its run folder is closed with that end (`end.json`, `run.json` complete), not left as a
+  run that did not end.
 
 ### Shutting Down
 
@@ -2223,9 +2227,11 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `sysid_level_unreachable` | System identification could not bring the control response to `pretest.level_db` within its drive ceiling, or the response did not settle on it; the run never drove at test level |
 | `fault` | The loop or the station failed; `message` is the controller's words |
 | `law_fault` | The control law did not produce a usable drive for several loops in a row (3 by default); the run took its controlled stop, with its shutdown ramp. `trip` says why |
+| `reset` | `random.reset` while `armed`: the run ended before start, having driven nothing, and a new run took its configuration |
+| `cleared` | `random.clear` while `armed`: the run ended before start, having driven nothing |
 
-The shell shows every outcome but `completed` and `operator_stop` as an abort with `message`.
-`trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
+The shell shows every outcome but `completed`, `operator_stop`, `reset` and `cleared` as an
+abort with `message`. `trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
 and its `kind`'s facts. A trip during system identification has `at_loop` 0 and `at_level_db`
 `pretest.level_db`, and `message` says it came during system identification:
 

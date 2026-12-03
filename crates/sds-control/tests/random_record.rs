@@ -546,3 +546,57 @@ async fn an_abort_during_the_ramp_down_is_logged_and_ends_aborted() {
         "{phases:?}"
     );
 }
+
+/// `random.reset` and `random.clear` while armed release the station and close
+/// the armed run's folder as an end, not as a run that died: `end.json` with the
+/// outcome `reset` or `cleared` and a message naming who, `run.json` complete, and
+/// a log entry naming who. Red before: `complete` false, no `end.json`, no entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_or_clear_while_armed_closes_the_armed_folder() {
+    for (verb, outcome) in [("random.reset", "reset"), ("random.clear", "cleared")] {
+        let addr = serve(Service::with_options(options(
+            no_driver(),
+            0.0,
+            Duration::from_secs(30),
+            Duration::from_secs(5),
+        )))
+        .await;
+        let mut c = Client::connect(addr).await;
+        c.ok("session.claim", json!({"name": "Shell"})).await;
+        c.ok("station.select", json!({"kind": "sim"})).await;
+        c.ok("random.configure", json!({ "config": short_config() }))
+            .await;
+        let armed = c.ok("random.arm", json!({})).await;
+        assert_eq!(armed["state"], "armed", "{armed}");
+        let folder = PathBuf::from(armed["record"]["folder"].as_str().unwrap());
+        let after = c.ok(verb, json!({})).await;
+        let want = if verb == "random.reset" {
+            "configured"
+        } else {
+            "unconfigured"
+        };
+        assert_eq!(after["state"], want, "{after}");
+
+        wait_complete(&folder, LONG);
+        let ended = read_json(&folder.join("end.json"));
+        assert_eq!(ended["end"]["outcome"], outcome, "{ended}");
+        let message = ended["end"]["message"].as_str().unwrap();
+        assert!(message.contains("Shell"), "{message}");
+        assert_eq!(ended["end"]["level_db"], Value::Null, "{ended}");
+        let log = read_lines(&folder.join("log.jsonl"));
+        let asked = log
+            .iter()
+            .find(|e| e["data"]["action"] == outcome)
+            .unwrap_or_else(|| panic!("no {outcome} entry: {log:?}"));
+        assert!(asked["text"].as_str().unwrap().contains("Shell"), "{asked}");
+
+        // The station is free: the next run arms.
+        if verb == "random.clear" {
+            c.ok("random.configure", json!({ "config": short_config() }))
+                .await;
+        }
+        let again = c.ok("random.arm", json!({})).await;
+        assert_eq!(again["state"], "armed", "{again}");
+        c.ok("random.stop", json!({})).await;
+    }
+}

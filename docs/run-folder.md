@@ -684,7 +684,10 @@ the loop ran at, the loop and the station frame. A run with a limit adds
 covers (`kind` `limit`). With several control channels the identification is of
 their composite, written as `composite_frf` and `composite_coherence` and kept
 as arrays. With `record.streams` false there is no `streams/` folder. A run that
-ends before its system identification has no identification or spectra.
+ends before its system identification has no identification or spectra. An armed
+run that `random.reset` or `random.clear` replaces is closed, not abandoned: its
+`end.json` has the outcome `reset` or `cleared`, its log an entry naming who sent
+it, and `run.json` is complete.
 
 The golden folder is written by `cargo test -p sds-control --test
 random_golden_run` from a short run on the simulator, with fixed seeds, its wall

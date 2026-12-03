@@ -2122,7 +2122,7 @@
       "type": ["object", "null"], "required": ["outcome", "message", "at_s", "level_db", "trip"],
       "additionalProperties": false,
       "properties": {
-        "outcome": {"enum": ["completed", "operator_stop", "operator_abort", "safe_stop", "aborted", "held", "sysid_level_unreachable", "fault", "law_fault"]},
+        "outcome": {"enum": ["completed", "operator_stop", "operator_abort", "safe_stop", "aborted", "held", "sysid_level_unreachable", "fault", "law_fault", "reset", "cleared"]},
         "message": {"type": "string", "minLength": 1},
         "at_s": {"type": ["number", "null"], "minimum": 0},
         "level_db": {"type": ["number", "null"]},

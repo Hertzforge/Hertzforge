@@ -217,6 +217,8 @@ describe('words', () => {
 		]);
 		expect(outcomeTone('completed')).toBe('pass');
 		expect(outcomeTone('operator_stop')).toBe('info');
+		expect(outcomeTone('reset')).toBe('info');
+		expect(outcomeTone('cleared')).toBe('info');
 		for (const o of ['operator_abort', 'safe_stop', 'aborted', 'held', 'fault', 'law_fault'] as const) expect(outcomeTone(o)).toBe('fail');
 		expect(db(-6)).toBe('-6.0 dB');
 		expect(db(0)).toBe('0.0 dB');

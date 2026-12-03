@@ -1497,7 +1497,9 @@ impl Actor {
         let outcome = self.stop_outcome;
         self.shared.add_log_data(
             "note",
-            if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
+            if matches!(outcome, "reset" | "cleared") {
+                format!("{outcome} by {} before start", self.stopped_by)
+            } else if outcome == "safe_stop" && self.stopped_by == SHUTDOWN_BY {
                 "the control service is shutting down; stopping the run with its shutdown ramp"
                     .to_owned()
             } else if outcome == "safe_stop" {
@@ -1508,10 +1510,11 @@ impl Actor {
             } else {
                 format!("stop requested by {}", self.stopped_by)
             },
-            Some(
-                json!({"action": if outcome == "safe_stop" { "safe_stop" } else { "stop" },
-                        "by": self.stopped_by}),
-            ),
+            Some(json!({"action": match outcome {
+                            "safe_stop" | "reset" | "cleared" => outcome,
+                            _ => "stop",
+                        },
+                        "by": self.stopped_by})),
         );
     }
 
@@ -1565,6 +1568,15 @@ impl Actor {
         let message = message.unwrap_or_else(|| match outcome {
             "operator_stop" => format!("Stopped by {} at {at}.", self.stopped_by),
             "operator_abort" => format!("Aborted by {} at {at}.", self.stopped_by),
+            "reset" => format!(
+                "Reset by {} before start: the armed run never drove, and a new run takes its \
+                 configuration.",
+                self.stopped_by
+            ),
+            "cleared" => format!(
+                "Cleared by {} before start: the armed run never drove.",
+                self.stopped_by
+            ),
             "safe_stop" if self.stopped_by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its shutdown ramp, \
                  from {at}."
