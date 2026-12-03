@@ -2041,7 +2041,10 @@ is not a control row (`limit_on_control_channel` otherwise). The controller lowe
 where the channel would pass its ceiling, through that channel's own transfer function from the
 drive as the system identification measured it, so the limited channel is held at its ceiling;
 the run's log says when a limit starts holding the drive down (the channel, its lines and the
-deepest cut) and when it lets go. A limit never aborts.
+deepest cut) and when it lets go. On the lines a limit holds down, the envelope's low alarm and
+abort bands follow the notch: they are judged against what the lowered drive gives the control
+composite, not against the reference, so a limit deeper than the abort band does not abort its
+own run. The high bands are unchanged. A limit never aborts.
 
 **Feasibility.** Optional `{"shaker","moving_mass_lb","crest_factor"}`: `shaker` is a shaker
 record in the controller's shaker-database form, `moving_mass_lb` is `{"armature","slip_table",

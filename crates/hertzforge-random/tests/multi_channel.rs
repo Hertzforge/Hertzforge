@@ -6,7 +6,9 @@
 //!   the composite on its target;
 //! - a response limit on a channel other than the control holds THAT channel at
 //!   its ceiling, through its own transfer function from the drive, and the log
-//!   says when it binds.
+//!   says when it binds;
+//! - lines a limit holds down are judged against the limit-lowered target, so a
+//!   limit deeper than the abort band does not abort its own run.
 
 use hertzforge_breakpoints::{BreakpointRow, BreakpointTable};
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
@@ -14,7 +16,7 @@ use hertzforge_hal_sim::{ModalPlant, Mode, PlantModel, SimConfig};
 use hertzforge_random::service::config::{
     ControlChannel, LevelSchedule, LimitKind, LimitProfile, RandomTestConfig,
 };
-use hertzforge_random::service::report::EventKind;
+use hertzforge_random::service::report::{EventKind, RunState};
 use hertzforge_random::service::RandomService;
 use hertzforge_random::{CompositeMode, LoopConfig};
 
@@ -243,4 +245,51 @@ fn a_limit_on_another_channel_holds_that_channel_at_its_ceiling() {
         matches!(&e.kind, EventKind::Note { text } if text.starts_with("limit on channel 2 binds"))
     });
     assert!(said, "the log says the limit on channel 2 binds");
+}
+
+#[test]
+fn a_limit_deeper_than_the_abort_band_does_not_abort_its_own_run() {
+    // The monitor reads the control's own level; its limit asks for 9 dB under
+    // the reference over 300 to 450 Hz, with the default 6 dB abort band.
+    let gains = [1.0, 1.0];
+    let lc = LoopConfig::demo_default();
+    let (lo, hi) = (lc.bin_of(300.0), lc.bin_of(450.0));
+    let ceiling_value = 1.0e-2 / 10f64.powf(0.9);
+    let mut ceiling = vec![f64::INFINITY; lc.nbins()];
+    for c in ceiling[lo..hi].iter_mut() {
+        *c = ceiling_value;
+    }
+    let mut cfg = config(&[(1, 1.0)], CompositeMode::WeightedAvg);
+    assert_eq!(cfg.abort_db, (6.0, 6.0));
+    cfg.limit_profiles = vec![LimitProfile {
+        channel_index: 2,
+        kind: LimitKind::Response,
+        resp_ceiling: ceiling,
+    }];
+    let mut svc = service(cfg, &CONTROL_MONITOR, &gains, "limit-deep");
+    let mut acc = vec![0.0; lc.nbins()];
+    let mut n = 0;
+    for i in 0..30 {
+        let more = svc.loop_tick().expect("tick");
+        assert!(
+            more,
+            "the run ended at loop {i}: {:?}",
+            svc.report_data().trip
+        );
+        if i >= 15 {
+            for (a, p) in acc.iter_mut().zip(input_psd(&svc, 1)) {
+                *a += p;
+            }
+            n += 1;
+        }
+    }
+    assert_ne!(svc.state(), RunState::Aborted);
+    let monitor: Vec<f64> = acc.iter().map(|a| a / f64::from(n)).collect();
+    let flat = vec![ceiling_value; lc.nbins()];
+    let at = mean_db(&monitor, &flat, lo + 1, hi - 1);
+    println!("monitor in the limited band: {at:+.2} dB against its ceiling");
+    assert!(
+        (-2.0..=1.0).contains(&at),
+        "the limited monitor sits {at:+.2} dB from its ceiling"
+    );
 }

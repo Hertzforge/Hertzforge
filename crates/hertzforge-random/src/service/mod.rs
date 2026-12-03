@@ -415,6 +415,9 @@ pub struct RandomService {
     last_drive_record: Vec<f64>,
     /// The previous loop's notch mask (fed back into LoopInputs, notch seam).
     notch_mask: Vec<bool>,
+    /// The drive-PSD ceiling the notch applied last loop (`+inf` where unlimited).
+    /// The envelope's low side follows it on the lines it held down.
+    notch_ceiling: Vec<f64>,
     /// Lines each limit profile held down last loop, in `limit_profiles` order:
     /// the log says when a limit starts and stops binding.
     limit_binding: Vec<usize>,
@@ -644,6 +647,7 @@ impl RandomService {
             sysid_lag_frames: 0,
             last_drive_record: Vec::new(),
             notch_mask: Vec::new(),
+            notch_ceiling: Vec::new(),
             limit_binding: Vec::new(),
             divergence_streak: 0,
             last_composite_psd: None,
@@ -1024,6 +1028,7 @@ impl RandomService {
         self.kinematic = self.build_kinematic();
 
         self.notch_mask = vec![false; self.loop_cfg.nbins()];
+        self.notch_ceiling = Vec::new();
         self.limit_binding = Vec::new();
         self.transition(RunState::SysId);
         Ok(())
@@ -2363,6 +2368,7 @@ impl RandomService {
         let notch = self.build_notch(&per_limit);
         let notch_report: NotchReport = notch.apply(&mut drive_psd);
         self.notch_mask = notch_report.notched.clone();
+        self.notch_ceiling = notch.ceiling().to_vec();
         self.last_notch_lines = notch_report.notched_lines.len();
 
         // 3. Drive-Vrms ceiling clamp: clamp the drive PSD so its
@@ -2994,8 +3000,45 @@ impl RandomService {
         true
     }
 
+    /// The envelope with its LOW side lowered on the lines a limit holds down:
+    /// on each line the notch clamped last loop, the target becomes what the
+    /// clamped drive gives the composite (`|H_c|^2` times the ceiling, at the
+    /// scheduled level) when that is under the reference, and the alarm and abort
+    /// floors move down by the same ratio. The high side is untouched. `None`
+    /// when no line is held down (judge the authored envelope).
+    fn notch_lowered_envelope(&self, env: &Envelope, inv_level2: f64) -> Option<Envelope> {
+        if !self.notch_mask.iter().any(|&b| b) {
+            return None;
+        }
+        let mut out = env.clone();
+        for (k, &held) in self.notch_mask.iter().enumerate() {
+            if !held {
+                continue;
+            }
+            let (Some(&c), Some(&g), Some(&r)) = (
+                self.notch_ceiling.get(k),
+                self.h_mag2.get(k),
+                env.reference.psd.get(k),
+            ) else {
+                continue;
+            };
+            if !(c.is_finite() && r > 0.0) {
+                continue;
+            }
+            let lowered = g * c * inv_level2;
+            if lowered < r {
+                let f = (lowered / r).max(0.0);
+                out.alarm_lo[k] *= f;
+                out.abort_lo[k] *= f;
+            }
+        }
+        Some(out)
+    }
+
     /// The envelope's judgment of `composite` at the scheduled level, with the
-    /// soft-start relaxation in force (see [`Self::check_envelope`]).
+    /// soft-start relaxation in force (see [`Self::check_envelope`]) and the low
+    /// side following an active limit's notch (see
+    /// [`Self::notch_lowered_envelope`]).
     fn envelope_report(&self, composite: &[f64]) -> Option<hertzforge_breakpoints::EnvelopeReport> {
         let env = self.envelope.as_ref()?;
         let level_scale2 = 10f64.powf(self.schedule_level_db / 10.0);
@@ -3004,6 +3047,8 @@ impl RandomService {
         } else {
             1.0
         };
+        let lowered = self.notch_lowered_envelope(env, inv);
+        let env = lowered.as_ref().unwrap_or(env);
         let normalized: Vec<f64> = composite.iter().map(|&p| p * inv).collect();
         let measured = LineSpectrum {
             f0_hz: 0.0,
