@@ -1657,8 +1657,18 @@ impl SrsShockService {
             measured_srs: measured_srs.clone(),
         });
 
-        // --- kinematic ceilings (pure-integrator kinematics) -------
-        let kin = self.store.get(seq).map(|r| r.kinematics);
+        // --- kinematic ceilings (pure-integrator kinematics, offset removed) ---
+        // The record's own kinematics are the pure double integral, as the store
+        // keeps them. The ceilings judge the record with the sensor's offset taken
+        // out first: a constant offset integrates to a parabola, and on a shaker
+        // bench (2026-12-02) 0.011 g over a 2.5 s record read as 12.9 in pk-pk and
+        // tripped the displacement ceiling. The offset is the mean of the ring-out
+        // tail, where the response has decayed and the true acceleration is about
+        // zero, so a real residual velocity still shows.
+        let kin = self
+            .store
+            .get(seq)
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, self.ring_out_samples));
         if let Some(k) = kin {
             let checks = [
                 ("accel", k.peak_accel_g, self.cfg.kinematic_abort.accel_g),
@@ -2492,3 +2502,21 @@ fn interp_clamped(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests;
+
+/// The kinematics the ceilings judge: the record with the mean of its ring-out
+/// tail (the last half of `ring_out` samples, at most a quarter of the record)
+/// taken out, then the pure double integral. With no ring-out the record is
+/// judged as it is.
+fn ceiling_kinematics(
+    accel_g: &[f64],
+    fs_hz: f64,
+    ring_out: usize,
+) -> hertzforge_dsp::shock::PulseKinematics {
+    let tail = (ring_out / 2).min(accel_g.len() / 4);
+    if tail == 0 {
+        return hertzforge_dsp::shock::pulse_kinematics(accel_g, fs_hz);
+    }
+    let offset = accel_g[accel_g.len() - tail..].iter().sum::<f64>() / tail as f64;
+    let corrected: Vec<f64> = accel_g.iter().map(|a| a - offset).collect();
+    hertzforge_dsp::shock::pulse_kinematics(&corrected, fs_hz)
+}

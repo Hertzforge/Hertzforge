@@ -409,3 +409,46 @@ fn a_level_move_past_the_abort_is_refused() {
     assert_eq!(s.current_level_db(), 0.0, "the level did not move");
     assert_eq!(s.step_down().unwrap(), -1.0, "a move down is not refused");
 }
+
+/// A sensor's DC offset does not trip the displacement ceiling. On a shaker bench
+/// (2026-12-02) a 0.011 g offset over a 2.5 s record integrated to 12.9 in pk-pk
+/// and stopped the run. Here the ceiling is 10 times what the clean run measured,
+/// and a plant with a 0.5 percent of peak offset must still finish: its pure
+/// double integral is about 20 times the clean run's. (The offset also raises the
+/// displacement predicted from the identification, about 6 times the clean run's
+/// here; the ceiling leaves room for that, so the test judges the measured check.)
+#[test]
+fn a_sensor_offset_does_not_trip_the_displacement_ceiling() {
+    let clean = {
+        let mut s = service(closed_cfg(1.0), Linear::new(1.0));
+        run(&mut s);
+        assert_ne!(s.state(), RunState::Aborted, "trip: {:?}", s.trip());
+        s.report_data()
+            .pulses
+            .iter()
+            .map(|r| r.pk_pk_disp_in)
+            .fold(0.0f64, f64::max)
+    };
+    let mut cfg = closed_cfg(1.0);
+    cfg.kinematic_abort.disp_pp_in = Some(10.0 * clean);
+    let mut p = Linear::new(1.0);
+    let peak_g = {
+        let mut s = service(closed_cfg(1.0), Linear::new(1.0));
+        run(&mut s);
+        s.report_data()
+            .pulses
+            .iter()
+            .map(|r| r.peak_accel_g)
+            .fold(0.0f64, f64::max)
+    };
+    p.offset = 0.005 * peak_g;
+    let mut s = service(cfg, p);
+    run(&mut s);
+    assert!(
+        !matches!(s.trip().map(|t| &t.kind), Some(TripKind::Kinematic { .. })),
+        "an offset of {:.4} g tripped the kinematic ceiling ({:.4} in): {:?}",
+        0.005 * peak_g,
+        10.0 * clean,
+        s.trip()
+    );
+}
