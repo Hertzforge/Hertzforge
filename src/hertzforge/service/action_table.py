@@ -693,6 +693,22 @@ def _several_row(op: Operation, names: list[str], kinds: list[str],
     return _op_row(op, fill=fill, omit=[*fill, *({'record'} & params)])
 
 
+def _merge_row(project: Any, op: Operation, names: list[str],
+               kinds: list[str]) -> dict[str, Any] | None:
+    """Merge for more than two objects picked: the first two its First and Second and the
+    rest its And, none of them asked for, and off with the core's reason when they do not
+    merge. No row when they are of more than one kind, as for two."""
+    from hertzforge.core.merge import mergeable
+
+    if len(set(kinds)) > 1:
+        return None
+    said = mergeable([project[name] for name in names])
+    if said:
+        return _op_row(op, said[0].upper() + said[1:])
+    fill = {'first': names[0], 'second': names[1], 'more': '; '.join(names[2:])}
+    return _op_row(op, fill=fill, omit=list(fill))
+
+
 def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
              part: dict[str, Any] | None) -> dict[str, Any]:
     from .ops_files import export_formats
@@ -721,6 +737,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 rows.append(_op_row(op, fill={}, **more))
             continue
         fill = _fill(op, chosen)
+        if fill is None and op.id in _ONE_TYPE and len(chosen) > 2:
+            many = _merge_row(project, op, names, kinds)
+            if many is not None:
+                rows.append(many)
+            continue
         if fill is None and op.id in SETS_OF_HISTORIES and len(chosen) > 2:
             rows.append(_sets_row(project, op, names, records))
             continue
@@ -772,6 +793,10 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # two histories picked: no set has more than its one
                 fill[param.name] = ''
                 unasked.append(param.name)
+            elif op.id in _ONE_TYPE and param.name == 'more':
+                # two objects picked: there are no more to name
+                fill['more'] = ''
+                unasked.append('more')
             elif op.id in SEVERAL_HISTORIES and param.name in ('more', 'more_records'):
                 # one history picked: there are no more
                 fill[param.name] = ''

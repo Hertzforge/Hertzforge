@@ -161,6 +161,55 @@ def test_a_merge_only_pairs_objects_of_one_type(plate):
     assert 'Merge' not in verbs_in(column(columns, 'geometry', 'time_history'))
 
 
+def test_three_frfs_picked_merge_in_one_row(plate):
+    """Merge takes every object of one type picked in the tree: the first two fill
+    First and Second, the rest its And, and the form asks for none of them."""
+    project = plate.project
+    frf = project[named(plate, 'frf')]
+    for i, name in enumerate(('A', 'B', 'C')):
+        project.add(name, frf.kept([i]))
+    try:
+        first = table(plate, 'A', 'B', 'C')[0]
+        merge = row(first, 'Merge')
+        assert merge['ready'], merge.get('reason')
+        assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': 'C'}
+        assert {'first', 'second', 'more'} <= set(merge['omit'])
+        next(op for op in OPERATIONS if op.id == 'project.merge').run(
+            project, {**merge['fill'], 'name': ''})
+        assert project['A'].num_records == 3 and 'C' not in project
+    finally:
+        for name in ('A', 'B', 'C'):
+            if name in project:
+                project.remove(name)
+
+
+def test_three_picked_that_do_not_merge_say_why(plate):
+    project = plate.project
+    frf = project[named(plate, 'frf')]
+    for name in ('A', 'B', 'C'):
+        project.add(name, frf.kept([0]))
+    try:
+        merge = row(table(plate, 'A', 'B', 'C')[0], 'Merge')
+        assert not merge['ready'] and merge['reason'] == (
+            'The same response/reference pair appears more than once')
+    finally:
+        for name in ('A', 'B', 'C'):
+            project.remove(name)
+
+
+def test_two_picked_merge_without_asking_for_more(plate):
+    project = plate.project
+    frf = project[named(plate, 'frf')]
+    project.add('A', frf.kept([0]))
+    project.add('B', frf.kept([1]))
+    try:
+        merge = row(table(plate, 'A', 'B')[0], 'Merge')
+        assert merge['fill']['more'] == '' and 'more' in merge['omit']
+    finally:
+        project.remove('A')
+        project.remove('B')
+
+
 def test_a_verb_that_cannot_run_says_why(plate):
     first = table(plate, named(plate, 'geometry'))[0]
     solve = row(first, 'Solve')
