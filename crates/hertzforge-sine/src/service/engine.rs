@@ -1604,8 +1604,7 @@ impl SineProcessStep {
         dt: f64,
         target: f64,
         measured: f64,
-        hold: Hold,
-        jump_held: bool,
+        (hold, hold_code): (Hold, u8),
         settling: bool,
     ) -> f64 {
         let in_force = self.current_drive_scale;
@@ -1657,11 +1656,7 @@ impl SineProcessStep {
             measured,
             drive_in_force: in_force,
             prediction_db: prediction_db.unwrap_or(f64::NAN),
-            hold: if jump_held {
-                LawRecord::HOLD_JUMP
-            } else {
-                LawRecord::hold_code(hold)
-            },
+            hold: hold_code,
             output: f64::NAN,
             miss: 0,
             capped: false,
@@ -1916,7 +1911,15 @@ impl SineProcessStep {
         } else {
             Hold::Free
         };
-        let mut requested = self.law_decision(f, dt, target_g, measured, hold, jump_held, settling);
+        // The law-call record says why the core held the drive; the hold after a
+        // target jump has its own code, and the law is told `Probe`.
+        let hold_code = if jump_held {
+            LawRecord::HOLD_JUMP
+        } else {
+            LawRecord::hold_code(hold)
+        };
+        let mut requested =
+            self.law_decision(f, dt, target_g, measured, (hold, hold_code), settling);
         if self.law_stopped && self.ramping_down {
             // The law's misses (or its divergence) took the controlled stop on
             // this tick: nothing below runs on a drive the law no longer owns.
