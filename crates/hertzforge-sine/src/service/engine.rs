@@ -68,6 +68,12 @@ use hertzforge_engine::{ProcessStep, TimebaseEvent};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// A change in the profile's target between two control ticks larger than this
+/// re-opens the settle window, as a rung change does. A 1 Hz step at constant
+/// displacement near 25 Hz moves the target 0.34 dB; a profile break that halves
+/// the displacement moves it 6 dB.
+pub const TARGET_JUMP_DB: f64 = 1.0;
+
 /// An operator command posted into the lock-free mailbox. `process()`
 /// drains the mailbox at every control tick, so a STOP is honored within one
 /// engine chunk.
@@ -797,6 +803,10 @@ pub struct SineProcessStep {
     /// The ladder level (dB) at the last tick, to detect a rung change and
     /// re-open the settle window.
     last_level_db: f64,
+    /// The profile's target (g pk, at full level) at the last tick's frequency, to
+    /// detect a jump in the target (a stepped sine's step across a profile break,
+    /// a sweep across a break) and re-open the settle window as a rung change does.
+    last_profile_target_g: f64,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1133,6 +1143,7 @@ impl SineProcessStep {
             scalar_abort_streak: 0,
             settle_remaining: b.settle_ticks,
             last_level_db: start_level_db,
+            last_profile_target_g: f64::NAN,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -1784,6 +1795,24 @@ impl SineProcessStep {
             self.settle_remaining = self.settle_ticks;
             self.last_level_db = level_now;
         }
+        // A jump in the profile's own target between two ticks is the same
+        // transient as a rung change: the drive that held the old target arrives at
+        // the new one before the servo has moved it. A stepped sine stepping across
+        // a profile break (MIL-STD-810H Table 528.1-I halves the displacement from
+        // 25 to 26 Hz) arrived 5.3 dB over the new target on a shaker bench and
+        // aborted; a level change and a jog re-opened the window, a step did not.
+        // Ordinary steps and sweeps move the target far less than
+        // `TARGET_JUMP_DB` in one tick and keep their protections.
+        let profile_target = self.profile.target_accel_g_pk(f).unwrap_or(f64::NAN);
+        if profile_target.is_finite()
+            && profile_target > 0.0
+            && self.last_profile_target_g.is_finite()
+            && self.last_profile_target_g > 0.0
+            && (20.0 * (profile_target / self.last_profile_target_g).log10()).abs() > TARGET_JUMP_DB
+        {
+            self.settle_remaining = self.settle_remaining.max(self.settle_ticks);
+        }
+        self.last_profile_target_g = profile_target;
         let mut settling = self.settle_remaining > 0;
         if settling {
             self.settle_remaining -= 1;
