@@ -2000,12 +2000,14 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 | `weights` | 1 each | `[{"channel","weight"}]` for control rows |
 | `control_dof` | 120 | Statistical degrees of freedom of the control estimate; higher is steadier and slower to adapt |
 | `damping` | 4 | Correction damping, 0 (correct fully every loop) to 10 |
-| `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort |
+| `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort. Under it, those lines count in the alarm with the lines outside the alarm band |
 | `max_loops_out` | 5 | Consecutive diverging loops that trip the divergence abort |
 | `max_sigma` | 5 | Drive clip, in standard deviations; null for no clip |
 | `drive_ceiling_vrms` | 10 | The drive is held at or below this rms |
 | `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none |
 | `coherence_floor` | 0.5 | Band coherence the system identification must reach |
+| `trust_coherence` | 0.5 | The control law's trust gate: a line whose identified coherence is under this keeps the shape of its starting drive (0 to 1) |
+| `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives |
 | `review_after_sysid` | true | Hold after system identification for the operator to proceed |
 | `pretest` | `{"averages":4,"level_db":-20,"max_vrms":1,"start_vrms":0.01,"shaped":false}` | System identification (below); `shaped` follows the reference's shape instead of a flat band |
 | `soft_start_db` | 9 | The run engages this far below the first level and ramps up to it |

@@ -262,6 +262,8 @@ pub fn control_json(cfg: &WireConfig) -> Value {
         "drive_ceiling_vrms": num(c.drive_ceiling_vrms),
         "drive_abort_vrms": c.drive_abort_vrms.map(num),
         "coherence_floor": num(c.coherence_floor),
+        "trust_coherence": num(c.trust_coherence),
+        "trust_h_floor_frac": num(c.trust_h_floor_frac),
         "review_after_sysid": c.review_after_sysid,
         "pretest": {
             "averages": c.pretest_averages,
@@ -706,7 +708,8 @@ pub fn spectra_results(s: &Spectra, table: &ChannelTable) -> Vec<Described> {
     };
     let axis = frequency_axis(s.first_hz, s.df_hz);
     let records = json!({"index": "record", "why": "level (the last loop before a level \
-                         change) or end (the last loop)", "level_db": "the level the loop ran at",
+                         change), full_level (the last loop at full level, before a controlled \
+                         stop ramps down) or end (the last loop)", "level_db": "the level the loop ran at",
                          "loop": "the control loop", "frame": "the station frame when it was kept"});
     let mut out = Vec::new();
     let n = s.composite.len();

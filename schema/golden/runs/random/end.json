@@ -11,7 +11,7 @@
   "station_frames": 3456,
   "summary": {
     "loops": 11,
-    "spectra_kept": 2,
+    "spectra_kept": 3,
     "elapsed_s": 30.0
   },
   "streams": {

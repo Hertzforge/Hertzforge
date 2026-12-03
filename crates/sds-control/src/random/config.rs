@@ -69,6 +69,11 @@ pub struct Control {
     pub drive_ceiling_vrms: f64,
     pub drive_abort_vrms: Option<f64>,
     pub coherence_floor: f64,
+    /// The law's trust gate: a line whose coherence is under this holds its shape.
+    pub trust_coherence: f64,
+    /// The law's trust gate: a line whose gain is under this fraction of the
+    /// in-band peak holds its shape. The same field as Mixed Mode's floor.
+    pub trust_h_floor_frac: f64,
     pub review_after_sysid: bool,
     pub pretest_averages: i64,
     /// The identification level, dB relative to the reference (the control
@@ -97,6 +102,8 @@ impl Default for Control {
             drive_ceiling_vrms: 10.0,
             drive_abort_vrms: None,
             coherence_floor: 0.5,
+            trust_coherence: 0.5,
+            trust_h_floor_frac: 0.05,
             review_after_sysid: true,
             pretest_averages: 4,
             pretest_level_db: -20.0,
@@ -464,6 +471,8 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
         set(&mut control.damping, "damping")?;
         set(&mut control.drive_ceiling_vrms, "drive_ceiling_vrms")?;
         set(&mut control.coherence_floor, "coherence_floor")?;
+        set(&mut control.trust_coherence, "trust_coherence")?;
+        set(&mut control.trust_h_floor_frac, "trust_h_floor_frac")?;
         set(&mut control.soft_start_db, "soft_start_db")?;
         set(&mut control.soft_start_relax_db, "soft_start_relax_db")?;
         set(&mut control.level_ramp_s, "level_ramp_s")?;
@@ -837,6 +846,20 @@ impl WireConfig {
         );
         range(
             r,
+            "control.trust_coherence",
+            Some(c.trust_coherence),
+            |v| (0.0..=1.0).contains(&v),
+            "it must be from 0 to 1",
+        );
+        range(
+            r,
+            "control.trust_h_floor_frac",
+            Some(c.trust_h_floor_frac),
+            |v| (0.0..1.0).contains(&v),
+            "it must be from 0 up to (not including) 1",
+        );
+        range(
+            r,
             "control.max_loops_out",
             Some(c.max_loops_out as f64),
             |v| v >= 1.0,
@@ -1072,6 +1095,8 @@ impl WireConfig {
         t.drive_ceiling_vrms = c.drive_ceiling_vrms;
         t.drive_abort_vrms = c.drive_abort_vrms;
         t.hinv.damping = c.damping;
+        t.hinv.trust_coherence_floor = c.trust_coherence;
+        t.hinv.trust_h_floor_frac = c.trust_h_floor_frac;
         t.divergence_loops = c.max_loops_out.max(1) as u32;
         t.max_lines_out = c.max_lines_out.max(0) as usize;
         t.coherence_floor = c.coherence_floor;
@@ -1204,6 +1229,8 @@ pub fn field_words(field: &str) -> String {
         "db" => "The level",
         "damping" => "Damping",
         "coherence_floor" => "The coherence floor",
+        "trust_coherence" => "The trust gate's coherence floor",
+        "trust_h_floor_frac" => "The trust gate's gain floor",
         "drive_ceiling_vrms" => "The drive ceiling",
         "drive_abort_vrms" => "The drive abort",
         "max_loops_out" => "The diverging loops before an abort",
@@ -1521,6 +1548,51 @@ mod tests {
     /// The identification is relative to the reference: the build hands the
     /// controller `pretest.level_db` and `start_vrms` (2026-11-01, bench finding
     /// 1), and a start above the ceiling is a named item.
+    /// The law's trust gate is set from the configuration, with Mixed Mode's names, and
+    /// out-of-range values are named items. Before, Random had no way to set it, so a
+    /// line under 5 percent of the in-band peak gain could never be corrected.
+    #[test]
+    fn the_trust_gate_is_configurable_and_checked() {
+        let t = parse(&golden_config())
+            .unwrap()
+            .build(&table_with_monitor())
+            .unwrap()
+            .test;
+        assert_eq!(t.hinv.trust_h_floor_frac, 0.05, "the default is unchanged");
+        assert_eq!(
+            t.hinv.trust_coherence_floor, 0.5,
+            "the default is unchanged"
+        );
+
+        let mut v = golden_config();
+        v["control"]["trust_h_floor_frac"] = json!(0.01);
+        v["control"]["trust_coherence"] = json!(0.3);
+        let t = parse(&v)
+            .unwrap()
+            .build(&table_with_monitor())
+            .unwrap()
+            .test;
+        assert_eq!(t.hinv.trust_h_floor_frac, 0.01);
+        assert_eq!(t.hinv.trust_coherence_floor, 0.3);
+
+        let mut v = golden_config();
+        v["control"]["trust_h_floor_frac"] = json!(1.0);
+        v["control"]["trust_coherence"] = json!(-0.1);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let at: Vec<&crate::table::At> = r
+            .errors
+            .iter()
+            .filter(|i| i.reason == "out_of_range")
+            .map(|i| &i.at)
+            .collect();
+        for field in ["control.trust_h_floor_frac", "control.trust_coherence"] {
+            assert!(
+                at.contains(&&crate::table::At::Field(field.into())),
+                "{field} missing from {at:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_identification_level_is_relative_to_the_reference() {
         let cfg = parse(&golden_config()).unwrap();
