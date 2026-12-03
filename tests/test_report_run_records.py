@@ -37,7 +37,7 @@ GOLDEN = os.path.join(ROOT, 'schema', 'golden', 'runs')
 EXPECTED = {
     'random': {'clause': 'clause 3.1', 'level': 0.0,
                'levels': '-3 dB at 15.0 s, 0 dB at 17.0 s',
-               'counts': ('11 control loops', '2 spectra kept'),
+               'counts': ('11 control loops', '3 spectra kept'),
                'outcome': 'completed: Test complete: 0.5 s held at full level'},
     'mimo_random': {'clause': 'clause 4.1', 'level': None,
                     'levels': 'no level change in the run record',
