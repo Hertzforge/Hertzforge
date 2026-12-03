@@ -182,3 +182,180 @@ fn a_target_jump_does_not_over_test_the_article() {
         "the drive that held the old target reached the article: {worst_db:+.2} dB over the new one"
     );
 }
+
+/// The under-test while the tracker catches up. After the jump the tracking filter
+/// still reads the old amplitude for about its settling time; a servo acting on that
+/// stale reading pulls an already-scaled drive further down. On a shaker bench
+/// (2026-12-02) the article ran 2.4 dB under the new target for about half a second.
+/// The core holds the scaled drive (the law called, its output not used) for the
+/// transport lag plus the tracker's settling time, then the servo resumes.
+#[test]
+fn a_target_jump_does_not_under_test_the_article_while_the_tracker_catches_up() {
+    let (mut step, handles) = step();
+    let mut prev = Vec::new();
+    tick_feedback(&mut step, &mut prev, 500);
+    let mut samples = Vec::new();
+    let mut drive = Vec::new();
+    for _ in 0..700 {
+        let input: Vec<f32> = if prev.len() == TICK_FRAMES {
+            prev.clone()
+        } else {
+            vec![0.0; TICK_FRAMES]
+        };
+        step.process(&input, TICK_FRAMES, &mut drive);
+        samples.extend_from_slice(&drive);
+        prev = drive.clone();
+    }
+    assert!(
+        !handles.abort.is_tripped(),
+        "{:?}",
+        handles.abort.take_record()
+    );
+    // From 30 ticks in (past the break) to the end: target 0.5 g.
+    let after = &samples[30 * TICK_FRAMES..];
+    let lowest = after
+        .chunks(64)
+        .map(|c| c.iter().fold(0.0f32, |m, x| m.max(x.abs())))
+        .fold(f32::INFINITY, f32::min);
+    let lowest_db = 20.0 * (f64::from(lowest) / 0.5).log10();
+    println!("lowest under the new target after the break: {lowest_db:+.2} dB");
+    assert!(
+        lowest_db > -1.0,
+        "the servo acted on the tracker's stale reading: {lowest_db:+.2} dB under the new target"
+    );
+}
+
+const BENCH_FS_HZ: f64 = 2_048.0;
+const BENCH_TICK_FRAMES: usize = 20;
+/// The bench's measured drive-to-response transport lag: 169 frames at 2048 Hz.
+const BENCH_LAG_FRAMES: usize = 169;
+
+/// The bench's shape (2026-12-02): 2048 Hz, 10 ms ticks, a proportional tracker at
+/// 10 % of the frequency, the built-in law's default compression and blend, an 82 ms
+/// transport lag, and Table 528.1-I's break from 1.28 to 0.69 g between 25.49 and
+/// 25.5 Hz, crossed by a slow sweep.
+fn bench_step() -> (SineProcessStep, StepHandles) {
+    let mut profile = SineProfile::new("528-break");
+    profile.push(ProfileRow::accel(20.0, 1.278));
+    profile.push(ProfileRow::accel(25.49, 1.278));
+    profile.push(ProfileRow::accel(25.5, 0.691));
+    profile.push(ProfileRow::accel(40.0, 0.691));
+    let sweep = BidirSweep::new(BidirSweepConfig {
+        band: (20.0, 40.0),
+        rate: SweepRate::LinearHzPerSec(0.5),
+        start_hz: 24.5,
+        initial_direction: SweepDirection::Up,
+        target: SweepTarget::Sweeps(1000),
+    })
+    .unwrap();
+    SineProcessStep::new(StepBuild {
+        fs_hz: BENCH_FS_HZ,
+        control_tick_frames: BENCH_TICK_FRAMES,
+        out_channels: 1,
+        profile,
+        n_input_channels: 1,
+        control_slots: vec![0],
+        control_weights: vec![1.0],
+        composite_mode: CompositeMode::WeightedAvg,
+        tracking_bw: BandwidthMode::Proportional {
+            pct: 10.0,
+            max_hz: 100.0,
+        },
+        servo: AmplitudeServo::new(1.0, 20.0).with_gains(0.3, 2.0),
+        blend: BlendLaw::new(BlendConfig {
+            w: 0.5,
+            max_step_db_per_tick: 1.0,
+        })
+        .unwrap(),
+        feedforward: None,
+        notch: None,
+        limit_channels: Vec::new(),
+        scheduler: SchedulerBuild::Sweep(sweep),
+        ladder: LadderPlan::new(LadderConfig {
+            sysid_level_db: -20.0,
+            start_db: 0.0,
+            table_db: vec![0.0],
+            per_rung: RungFor::Seconds(600.0),
+            full_for: RungFor::Seconds(600.0),
+        })
+        .unwrap(),
+        cola: ColaState {
+            enabled: false,
+            amp: 0.0,
+            waveform: ColaWaveform::Sine,
+        },
+        drive_guard: DriveGuard::new(1e6, 1e7).unwrap(),
+        kinematic_monitor: false,
+        max_velocity_ips: None,
+        max_displacement_in_pp: None,
+        fault_debounce_ticks: 10_000,
+        fault_fraction: 1e-2,
+        settle_ticks: 400,
+        scalar_abort_debounce: 3,
+        start_f_hz: 24.5,
+        start_level_scale: 1.278,
+        run_mode: RunMode::Auto,
+        tracking_lag_frames: BENCH_LAG_FRAMES,
+        ring_blocks: 8,
+        block_frames: 64,
+    })
+}
+
+/// The article's response to the break on the bench-shaped loop: a unity plant whose
+/// output is the drive `BENCH_LAG_FRAMES` samples late. Returns the response samples
+/// and the tick on which the profile crossed the break.
+fn bench_run() -> (Vec<f32>, usize) {
+    let (mut step, handles) = bench_step();
+    let mut line: std::collections::VecDeque<f32> =
+        std::collections::VecDeque::from(vec![0.0f32; BENCH_LAG_FRAMES]);
+    let mut response = Vec::new();
+    let mut drive = Vec::new();
+    let mut input = vec![0.0f32; BENCH_TICK_FRAMES];
+    let ticks = 500; // 5 s: about 2 s to the break at 0.5 Hz/s, then 3 s after it
+    let mut break_tick = None;
+    for t in 0..ticks {
+        step.process(&input, BENCH_TICK_FRAMES, &mut drive);
+        if break_tick.is_none() && step.freq_hz() >= 25.5 {
+            break_tick = Some(t);
+        }
+        for (k, &d) in drive.iter().enumerate() {
+            line.push_back(d);
+            input[k] = line.pop_front().unwrap();
+        }
+        response.extend_from_slice(&input);
+    }
+    assert!(
+        !handles.abort.is_tripped(),
+        "{:?}",
+        handles.abort.take_record()
+    );
+    (response, break_tick.expect("the sweep reached the break"))
+}
+
+/// The same under-test check on the bench's shape. On the bench the article ran
+/// 2.4 dB under the new target for about half a second after the break.
+#[test]
+fn on_the_bench_shape_a_target_jump_does_not_under_test_the_article() {
+    let (response, break_tick) = bench_run();
+    // One cycle at 25.5 Hz is 80 samples: peaks over 80-sample windows, from the
+    // break plus the transport lag to 1.5 s after it.
+    let from = (break_tick + 1) * BENCH_TICK_FRAMES + BENCH_LAG_FRAMES + 80;
+    println!("break at tick {break_tick}");
+    let to = from + (1.5 * BENCH_FS_HZ) as usize;
+    let peaks: Vec<f64> = response[from..to]
+        .chunks(80)
+        .map(|c| f64::from(c.iter().fold(0.0f32, |m, x| m.max(x.abs()))))
+        .collect();
+    let lowest = peaks.iter().cloned().fold(f64::INFINITY, f64::min);
+    let highest = peaks.iter().cloned().fold(0.0, f64::max);
+    let lowest_db = 20.0 * (lowest / 0.691).log10();
+    let highest_db = 20.0 * (highest / 0.691).log10();
+    println!(
+        "bench shape after the break: {lowest_db:+.2} to {highest_db:+.2} dB of the new target"
+    );
+    assert!(
+        lowest_db > -1.0,
+        "the servo acted on the tracker's stale reading: {lowest_db:+.2} dB under the new target"
+    );
+    assert!(highest_db < 1.0, "{highest_db:+.2} dB over the new target");
+}

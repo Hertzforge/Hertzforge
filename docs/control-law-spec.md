@@ -455,7 +455,7 @@ frequency, the sweep, the phase, the level schedule, the reference output or any
 | Rise cap | At most `max_rise_db_per_s` (default 240 dB/s) up |
 | Divergence | The change or rise cap binding for `divergence_s` (default 1 s) without a break takes the same controlled stop, trip `divergence` |
 | First drive | At most the prediction at the start frequency and level plus 6 dB, and never over the ceiling; without a trusted prediction there, at most 0.05 times the start level's scale |
-| Holds | While a limit channel holds the drive (`notch`) the notch ceiling applies after the law, so the law cannot raise it; while a resonance search maps the plant (`probe`) the law's drive is not used |
+| Holds | While a limit channel holds the drive (`notch`) the notch ceiling applies after the law, so the law cannot raise it; while a resonance search maps the plant (`probe`) the law's drive is not used; after a jump in the profile's target the controller scales the drive in force by the targets' ratio and holds it for the transport lag plus the tracking filter's settling time at the new frequency, the law told `probe` and its drive not used (the law-call record says `jump`), so the law does not act on the filter's reading of the old amplitude |
 | Notch | A limit channel is held at its limit (the level its profile states); its abort edge above that ends the run |
 | Drive ceiling and abort, the alarm and abort bands, the kinematic monitor, the servo fault, the raw watchdog | As for every Sine run, after the law and the notch |
 
@@ -472,7 +472,7 @@ natively and as the law file `laws/sine-servo`, and the two give the same run.
 **Records.** At engage, with a capture running, the run folder gets `law.json` (the law's identity,
 parameters, values, live parameters and the guards); every call goes to `law_ticks.bin`, 136-byte
 little-endian records described by `law_ticks.json` beside it (tick, frequency, target, measured,
-the drive in force, the prediction, the hold, used or the miss reason, capped, the call's
+the drive in force, the prediction, the hold (`free`, `notch`, `probe`, or `jump` for the hold after a target jump), used or the miss reason, capped, the call's
 microseconds, the law's drive, the drive the controller took, the eight values), written between
 batches, never on the loop thread. The report carries the law's name, version and short hash and
 the guard counts.
