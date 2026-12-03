@@ -22,7 +22,7 @@
 	import { folderLabel, historyFolders, type Folder } from './folders';
 	import Glyph from './Glyph.svelte';
 	import { objectIcon, solidIcon } from './icons';
-	import { groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
+	import { gridColumn, gridRow, groupIsPicked, listsHeld, partIsPicked, type Listed } from './selection';
 	import { mark, marked } from '$lib/viz/marks.svelte';
 	import { markedBy, markedRun } from '$lib/viz/pick';
 	import { canDragOut } from './files';
@@ -469,6 +469,8 @@
 	const bad = (name: string, index: number) => (issueOf(name)?.sub_items ?? []).includes(index);
 
 	const picked = (name: string, index: number) => (p.selection.records[name] ?? []).includes(index);
+	/** A grid header shows as picked when every record under it is. */
+	const allPicked = (name: string, indices: number[]) => indices.length > 0 && indices.every((i) => picked(name, i));
 	const partPicked = (name: string, kind: string, id: string | number) => partIsPicked(p.selection, name, kind, id);
 	const held = (name: string): ProjectChildren | undefined => p.children[name];
 	const roleWord = (role?: string) => (role ? ROLE_WORD[role as keyof typeof ROLE_WORD] : '');
@@ -719,7 +721,11 @@
 									<tr>
 										<th></th>
 										{#if roles}<th class="role"></th>{/if}
-										{#each kids.columns as column, c (c)}<th class="col" title={column}>{column}</th>{/each}
+										{#each kids.columns as column, c (c)}
+											{@const under = gridColumn(kids.cells, c)}
+											<th class="col" class:picked={allPicked(o.name, under)} role="button" tabindex="-1" title="{column}. Click to pick every record against it." data-testid="col-{o.name}-{c}"
+												onclick={(e) => { e.stopPropagation(); p.clickRecords(o.name, under, mods(e)); }}>{column}</th>
+										{/each}
 									</tr>
 								</thead>
 							{/if}
@@ -734,7 +740,11 @@
 													onblur={() => void commitDof(kids)} />
 											</th>
 										{:else}
-											<th class="dof" title={(row.quantity ? `${row.dof}: ${row.quantity.replace(/_/g, ' ')}` : row.dof) + '. Double-click to rename the DOF.'} ondblclick={(e) => { e.stopPropagation(); startDof(o.name, r, row.dof); }}>{row.label}</th>
+											{@const across = gridRow(kids.cells, r)}
+											<th class="dof" class:picked={allPicked(o.name, across)} role="button" tabindex="-1" data-testid="row-{o.name}-{r}"
+												title={(row.quantity ? `${row.dof}: ${row.quantity.replace(/_/g, ' ')}` : row.dof) + '. Click to pick every record in the row; double-click to rename the DOF.'}
+												onclick={(e) => { e.stopPropagation(); p.clickRecords(o.name, across, mods(e)); }}
+												ondblclick={(e) => { e.stopPropagation(); startDof(o.name, r, row.dof); }}>{row.label}</th>
 										{/if}
 										{#if roles}
 											<td class="role" role="button" tabindex="-1" title="{row.role}: click to change" data-testid="role-{o.name}-{r}" onclick={(e) => { e.stopPropagation(); const index = kids.cells[r].find((i) => i >= 0); if (index !== undefined && row.role) void p.cycleRole(o.name, index, row.role); }} onkeydown={(e) => e.key === 'Enter' && e.stopPropagation()}>{roleWord(row.role)}</td>
@@ -1175,6 +1185,24 @@
 	.grid td.cell.picked {
 		background: var(--blue-weak);
 		box-shadow: inset 0 0 0 1px var(--blue-line);
+	}
+
+	/* a row or column header picks every record under it */
+	.grid th.col,
+	.grid th.dof:not(.editing) {
+		cursor: pointer;
+	}
+
+	.grid th.col:hover,
+	.grid th.dof:not(.editing):hover {
+		color: var(--text-1);
+		background: var(--bg-3);
+	}
+
+	.grid th.col.picked,
+	.grid th.dof.picked {
+		color: var(--text-1);
+		background: var(--blue-weak);
 	}
 
 	.grid td.hole {

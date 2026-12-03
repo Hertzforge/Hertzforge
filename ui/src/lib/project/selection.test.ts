@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY, clickGroup, clickObject, clickPart, groupIsPicked, clickRecord, partForService, partIsPicked, pruned, rectangle, renamed, listsHeld } from './selection';
+import { EMPTY, clickGroup, clickObject, clickPart, groupIsPicked, clickRecord, clickRecords, gridColumn, gridRow, partForService, partIsPicked, pruned, rectangle, renamed, listsHeld, type Selection } from './selection';
 
 const order = ['Geometry', 'Table', 'Time', 'FRF', 'Modes'];
 
@@ -211,5 +211,46 @@ describe('a row that holds listed rows', () => {
 	it('a solid or a mate lists nothing, so no marks go', () => {
 		expect(listsHeld('solid', 2)).toEqual([]);
 		expect(listsHeld('mates', 0)).toEqual([]);
+	});
+});
+
+describe('a grid header picks every record under it', () => {
+	// three DOFs against two references, with a hole where 101Z+ was not measured against the second
+	const grid = [
+		[0, -1],
+		[1, 2],
+		[3, 4]
+	];
+
+	it('reads a row or a column of the grid, holes left out', () => {
+		expect(gridRow(grid, 0)).toEqual([0]);
+		expect(gridRow(grid, 1)).toEqual([1, 2]);
+		expect(gridColumn(grid, 0)).toEqual([0, 1, 3]);
+		expect(gridColumn(grid, 1)).toEqual([2, 4]);
+	});
+
+	it('picks those records alone on a plain click, the object with them', () => {
+		const start: Selection = { objects: ['Other'], records: { H: [4] }, part: null, anchor: 'Other' };
+		const next = clickRecords(start, 'H', gridColumn(grid, 0));
+		expect(next.objects).toEqual(['H']);
+		expect(next.records).toEqual({ H: [0, 1, 3] });
+	});
+
+	it('adds them with Cmd or Shift, keeping what was picked', () => {
+		const start = clickRecords(EMPTY, 'H', gridRow(grid, 1));
+		expect(clickRecords(start, 'H', gridColumn(grid, 0), { toggle: true }).records.H).toEqual([1, 2, 0, 3]);
+		expect(clickRecords(start, 'H', gridRow(grid, 2), { extend: true }).records.H).toEqual([1, 2, 3, 4]);
+	});
+
+	it('takes them out with Cmd when every one is picked already', () => {
+		const start = clickRecords(EMPTY, 'H', [0, 1, 2, 3, 4]);
+		expect(clickRecords(start, 'H', gridRow(grid, 1), { toggle: true }).records.H).toEqual([0, 3, 4]);
+		const none = clickRecords(clickRecords(EMPTY, 'H', [1, 2]), 'H', [1, 2], { toggle: true });
+		expect(none.records.H).toBeUndefined();
+	});
+
+	it('changes nothing for a header with no record under it', () => {
+		const start = clickRecords(EMPTY, 'H', [1]);
+		expect(clickRecords(start, 'H', [-1, -1])).toBe(start);
 	});
 });
