@@ -967,7 +967,7 @@ async fn an_identification_level_the_ceiling_cannot_reach_ends_the_run_by_name()
     assert_eq!(end["end"]["trip"], Value::Null);
     let message = end["end"]["message"].as_str().unwrap();
     assert!(
-        message.contains("could not reach its level") && message.contains("0.002 V rms"),
+        message.contains("could not reach its level") && message.contains("2.00 mV rms"),
         "{message}"
     );
     assert!(message.contains("never drove at test level"), "{message}");

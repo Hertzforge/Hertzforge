@@ -1646,7 +1646,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative` | `alarm_wider_than_abort` |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
 | Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing` | |
-| Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | |
+| Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
@@ -1981,7 +1981,11 @@ wider than its abort band is a warning.
 
 **Acquisition.** `fs_hz` is the rate requested of the station; hardware may run at a nearby
 rate, and the run reports the rate it actually ran at. `n_pts` is the FFT length (a power of
-two) and `n_avg` the averages per control loop. The lines are `fs_hz / n_pts` apart. A profile
+two) and `n_avg` the averages per control loop. The lines are `fs_hz / n_pts` apart. The band's
+lines are the grid's lines from the profile's first breakpoint to its last, both included: the
+first line at or above the first breakpoint and the last at or below the last, a line within a
+rounding hair (a part in 10^9) of a breakpoint counting as on it, so every band line has the
+reference and its bands. A profile
 whose top breakpoint the grid cannot reach is refused `band_above_grid`, and fewer than 8 lines
 in the band is refused `too_few_lines`; both are checked again at arm against the rate the
 hardware programmed.
@@ -2007,7 +2011,7 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 | `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none |
 | `coherence_floor` | 0.5 | Band coherence the system identification must reach |
 | `trust_coherence` | 0.5 | The control law's trust gate: a line whose identified coherence is under this keeps the shape of its starting drive (0 to 1) |
-| `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives |
+| `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives, and warns when they are more than half the band's lines (the run is then mostly open loop); 0.5 or more is a configure warning |
 | `review_after_sysid` | true | Hold after system identification for the operator to proceed |
 | `pretest` | `{"averages":4,"level_db":-20,"max_vrms":1,"start_vrms":0.01,"shaped":false}` | System identification (below); `shaped` follows the reference's shape instead of a flat band |
 | `soft_start_db` | 9 | The run engages this far below the first level and ramps up to it |
@@ -2023,17 +2027,23 @@ the envelope abort on its own estimate, from its first loop at rest, so an excur
 level aborts as soon as that estimate holds 16 degrees of freedom (the first loop at `n_avg` 8
 or more). No envelope alarm or abort is judged on fewer than 16 degrees of freedom.
 
-**System identification.** It excites relative to the reference. It starts at `start_vrms` and
-steps its drive until the control response's rms over the band is `level_db` (-60 to 0) relative
-to the reference's rms over the band, within 1 dB, then measures the system over `averages`
-control loops at that drive. The drive never exceeds `max_vrms` (null: no ceiling of its own)
-or `drive_ceiling_vrms`. When the response cannot reach its level within that, or does not settle
-on it, the run ends `sysid_level_unreachable` without driving further. `start_vrms` is greater
-than 0 and at most `max_vrms`. With several control channels it measures each one's transfer
-function from the drive and combines them by the run's `composite` rule and `weights`, as the loop
-combines their spectra, and it measures each limit channel's own. The run's aborts (each channel's `abort` limits, and
-`drive_abort_vrms`) are armed from the first identification drive, exactly as in the control
-loop.
+**System identification.** It excites relative to the reference. Its first drive is 40 dB under
+`start_vrms` (held to the identification's ceiling; the run's log says when it is), and it steps
+its drive up until the control response's rms over the band is `level_db` (-60 to 0) relative to
+the reference's rms over the band, within 1 dB, then measures the system over `averages` control
+loops at that drive. Each next drive is the one the last step's measured gain predicts puts the
+response on that level, and at most 20 dB above the last drive, so no step drives the response
+past its level by more than the tolerance and the measurement's noise. Each step drives at its
+new level for the station's output-to-input lag, and at least one second, before it is measured,
+so a step is never read on the response to the drive before it. The drive never exceeds
+`max_vrms` (null: no ceiling of its own) or `drive_ceiling_vrms`. When the response cannot reach
+its level within that, or does not settle on it, the run ends `sysid_level_unreachable` without
+driving further. `start_vrms` is greater than 0 and at most `max_vrms`. With several control
+channels it measures each one's transfer function from the drive and combines them by the run's
+`composite` rule and `weights`, as the loop combines their spectra, and it measures each limit
+channel's own. The run's aborts (each channel's `abort` limits, and `drive_abort_vrms`) are armed
+from the first identification drive, exactly as in the control loop; a `drive_abort_vrms` at or
+under `start_vrms` is a configure warning.
 
 **Limits.** `[{"channel","kind","rows":[{"freq_hz","ceiling"}...]}]`, `kind` `response` or
 `force`, `ceiling` a PSD in the channel's unit squared per Hz. `channel` is an enabled input that

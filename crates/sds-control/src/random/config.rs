@@ -871,6 +871,22 @@ impl WireConfig {
             |v| (0.0..1.0).contains(&v),
             "it must be from 0 up to (not including) 1",
         );
+        // A gain floor near the peak holds most of a resonant article's band at
+        // its starting drive's shape: the run is then mostly open loop. The run's
+        // log says how many lines it held once the identification has run.
+        if (TRUST_FLOOR_WARNING..1.0).contains(&c.trust_h_floor_frac) {
+            r.warnings.push(Item::field(
+                "trust_floor_holds_band",
+                "control.trust_h_floor_frac",
+                format!(
+                    "control.trust_h_floor_frac is {}: the trust gate leaves uncorrected every \
+                     line whose identified gain is under that fraction of the in-band peak, \
+                     which on a resonant article is most of the band, and those lines can drift \
+                     over the reference as well as under it",
+                    num(c.trust_h_floor_frac)
+                ),
+            ));
+        }
         range(
             r,
             "control.max_loops_out",
@@ -938,6 +954,23 @@ impl WireConfig {
                     num(mx)
                 ),
             );
+        }
+        // The identification steps its drive up toward the start drive; an abort
+        // at or under it may end the identification before its level.
+        if let Some(abort) = c.drive_abort_vrms.filter(|a| *a > 0.0) {
+            if c.pretest_start_vrms > 0.0 && abort <= c.pretest_start_vrms {
+                r.warnings.push(Item::field(
+                    "drive_abort_under_start",
+                    "control.drive_abort_vrms",
+                    format!(
+                        "control.drive_abort_vrms, {} rms, is at or under the identification's \
+                         start drive, control.pretest.start_vrms, {} rms: the identification \
+                         aborts if its level search reaches the abort",
+                        hertzforge_random::service::vrms_words(abort),
+                        hertzforge_random::service::vrms_words(c.pretest_start_vrms)
+                    ),
+                ));
+            }
         }
         for (k, v) in [
             ("soft_start_db", c.soft_start_db),
@@ -1201,6 +1234,11 @@ impl WireConfig {
         Ok(Built { test: t, loop_cfg })
     }
 }
+
+/// The trust gate's gain floor (`trust_h_floor_frac`) from which configure
+/// warns that it may hold most of the band: a line 6 dB under the in-band peak
+/// is held.
+const TRUST_FLOOR_WARNING: f64 = 0.5;
 
 /// The grid checks, at the requested rate (configure) or the rate the station
 /// programmed (arm).
@@ -1733,6 +1771,68 @@ mod tests {
             .errors
             .iter()
             .any(|i| i.at == crate::table::At::Field("control.pretest.level_db".into())));
+    }
+
+    #[test]
+    fn a_drive_abort_at_or_under_the_identification_start_is_a_warning() {
+        let field = |r: &Report| {
+            r.warnings
+                .iter()
+                .find(|i| i.reason == "drive_abort_under_start")
+                .cloned()
+        };
+        let mut v = golden_config();
+        v["control"]["pretest"]["start_vrms"] = json!(0.05);
+        v["control"]["drive_abort_vrms"] = json!(0.02);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(
+            r.errors.is_empty(),
+            "a warning, not an error: {:?}",
+            r.errors
+        );
+        let item = field(&r).expect("the drive abort under the start drive is named");
+        assert_eq!(
+            item.at,
+            crate::table::At::Field("control.drive_abort_vrms".into())
+        );
+        assert!(
+            item.message.contains("control.drive_abort_vrms")
+                && item.message.contains("control.pretest.start_vrms")
+                && item.message.contains("20.0 mV")
+                && item.message.contains("50.0 mV"),
+            "{}",
+            item.message
+        );
+
+        v["control"]["drive_abort_vrms"] = json!(0.5);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(field(&r).is_none(), "an abort over the start is quiet");
+        v["control"]["drive_abort_vrms"] = Value::Null;
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(field(&r).is_none(), "no abort, nothing to warn");
+    }
+
+    #[test]
+    fn a_high_trust_gate_gain_floor_is_a_warning() {
+        let held = |frac: f64| {
+            let mut v = golden_config();
+            v["control"]["trust_h_floor_frac"] = json!(frac);
+            let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+            assert!(r.errors.is_empty(), "{:?}", r.errors);
+            r.warnings
+                .iter()
+                .find(|i| i.reason == "trust_floor_holds_band")
+                .cloned()
+        };
+        let item = held(0.9).expect("a 0.9 gain floor is named");
+        assert_eq!(
+            item.at,
+            crate::table::At::Field("control.trust_h_floor_frac".into())
+        );
+        assert!(item.message.contains("0.9"), "{}", item.message);
+        assert!(held(0.5).is_some(), "the warning starts at 0.5");
+        assert!(held(0.05).is_none(), "the default is quiet");
+        assert!(held(0.49).is_none());
     }
 
     #[test]

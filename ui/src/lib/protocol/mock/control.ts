@@ -579,6 +579,8 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	range('control.coherence_floor', c.coherence_floor, (v) => v >= 0 && v <= 1, 'it runs from 0 to 1');
 	range('control.trust_coherence', c.trust_coherence, (v) => v >= 0 && v <= 1, 'it must be from 0 to 1');
 	range('control.trust_h_floor_frac', c.trust_h_floor_frac, (v) => v >= 0 && v < 1, 'it must be from 0 up to (not including) 1');
+	if (c.trust_h_floor_frac >= 0.5 && c.trust_h_floor_frac < 1)
+		warnings.push(item('trust_floor_holds_band', `control.trust_h_floor_frac is ${c.trust_h_floor_frac}: the trust gate leaves uncorrected every line whose identified gain is under that fraction of the in-band peak, which on a resonant article is most of the band, and those lines can drift over the reference as well as under it`, { field: 'control.trust_h_floor_frac' }));
 	range('control.drive_ceiling_vrms', c.drive_ceiling_vrms, (v) => v > 0, 'it must be above 0');
 	range('control.drive_abort_vrms', c.drive_abort_vrms, (v) => v > 0, 'it must be above 0, or null for none');
 	range('control.max_loops_out', c.max_loops_out, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');
@@ -590,6 +592,8 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v > 0, 'it must be above 0');
 	if (c.pretest.max_vrms !== null && c.pretest.max_vrms > 0)
 		range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v <= 0 || v <= (c.pretest.max_vrms as number), `it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms`);
+	if (c.drive_abort_vrms != null && c.drive_abort_vrms > 0 && c.pretest.start_vrms > 0 && c.drive_abort_vrms <= c.pretest.start_vrms)
+		warnings.push(item('drive_abort_under_start', `control.drive_abort_vrms, ${c.drive_abort_vrms} V rms, is at or under the identification's start drive, control.pretest.start_vrms, ${c.pretest.start_vrms} V rms: the identification aborts if its level search reaches the abort`, { field: 'control.drive_abort_vrms' }));
 	for (const key of ['soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
 		range(`control.${key}`, c[key], (v) => v >= 0, 'it must not be negative');
 	}

@@ -161,7 +161,7 @@
 			<NumberField id="ctl-pre-level" label="Identification level" unit="dB" step={1} max={0} bind:value={c.pretest.level_db} errors={errs('control.pretest.level_db')} help="Of the control response, relative to the reference. The drive steps up from the starting drive until the response is there." disabled={locked} />
 			<NumberField id="ctl-pre-avg" label="Identification averages" integer step={1} min={1} bind:value={c.pretest.averages} errors={errs('control.pretest.averages')} help="More is steadier and takes longer." disabled={locked} />
 			<NumberField id="ctl-pre-max" label="Largest identification drive" unit="V rms" step={0.1} nullable="No limit" fallback={1} bind:value={c.pretest.max_vrms} errors={errs('control.pretest.max_vrms')} help="If the level needs more, the run stops before driving at test level." disabled={locked} />
-			<NumberField id="ctl-pre-start" label="Starting identification drive" unit="V rms" step={0.01} min={0} bind:value={c.pretest.start_vrms} errors={errs('control.pretest.start_vrms')} help="Identification starts here and steps up." disabled={locked} />
+			<NumberField id="ctl-pre-start" label="Starting identification drive" unit="V rms" step={0.01} min={0} bind:value={c.pretest.start_vrms} errors={errs('control.pretest.start_vrms')} help="The first identification drive is 40 dB under this; it steps up from there on the gain each step measures." disabled={locked} />
 		</div>
 	</div>
 

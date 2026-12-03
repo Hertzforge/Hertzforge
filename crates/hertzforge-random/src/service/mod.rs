@@ -163,17 +163,22 @@ impl std::fmt::Display for ServiceError {
                 if *drive_vrms >= *ceiling_vrms * (1.0 - 1e-9) && reached_rms < target_rms {
                     write!(
                         f,
-                        "system identification could not reach its level: at the {ceiling_vrms:.4} \
-                         V rms drive ceiling the control response was {reached_rms:.4} rms, short \
-                         of the {target_rms:.4} rms that {below:.1} dB below the reference asks for"
+                        "system identification could not reach its level: at the {} rms drive \
+                         ceiling the control response was {} rms, short of the {} rms that \
+                         {below:.1} dB below the reference asks for",
+                        vrms_words(*ceiling_vrms),
+                        sig3(*reached_rms),
+                        sig3(*target_rms)
                     )
                 } else {
                     write!(
                         f,
                         "system identification did not settle on its level: after {probes} \
-                         drives the control response was {reached_rms:.4} rms at {drive_vrms:.4} \
-                         V rms, against the {target_rms:.4} rms that {below:.1} dB below the \
-                         reference asks for"
+                         drives the control response was {} rms at {} rms, against the {} rms \
+                         that {below:.1} dB below the reference asks for",
+                        sig3(*reached_rms),
+                        vrms_words(*drive_vrms),
+                        sig3(*target_rms)
                     )
                 }
             }
@@ -410,6 +415,9 @@ pub struct RandomService {
     /// manufacture a phase error out of nothing. Stored rather than
     /// re-measured per loop because it is a queue depth, not a variable.
     sysid_lag_frames: usize,
+    /// The referenced identification's level steps, `(drive V rms, control
+    /// response in-band rms)`, in the order they ran.
+    sysid_level_steps: Vec<(f64, f64)>,
     /// The last synthesized drive record, kept so a DRIVE-referenced FRF pair
     /// has its reference signal (the drive is not an acquired channel).
     last_drive_record: Vec<f64>,
@@ -649,6 +657,7 @@ impl RandomService {
             frf_pairs: Vec::new(),
             frf_results: Vec::new(),
             sysid_lag_frames: 0,
+            sysid_level_steps: Vec::new(),
             last_drive_record: Vec::new(),
             notch_mask: Vec::new(),
             notch_ceiling: Vec::new(),
@@ -1514,23 +1523,44 @@ impl RandomService {
         }
         if (out / vrms - 1.0).abs() > 1e-12 {
             self.log.push(EventKind::Note {
-                text: format!("pretest drive scaled to Vrms bounds: {vrms:.4} -> {out:.4} Vrms"),
+                text: format!(
+                    "pretest drive scaled to Vrms bounds: {} -> {} rms",
+                    vrms_words(vrms),
+                    vrms_words(out)
+                ),
             });
         }
         out
     }
 
-    /// The referenced identification's drive, V rms: step from the start drive
-    /// until the control response's in-band rms is the reference's in-band rms
-    /// plus `level_db`, within [`config::PRETEST_LEVEL_TOLERANCE_DB`]. `unit_psd`
-    /// is the excitation shape at 1 V rms.
+    /// The referenced identification's drive, V rms: step the drive until the
+    /// control response's in-band rms is the reference's in-band rms plus
+    /// `level_db`, within [`config::PRETEST_LEVEL_TOLERANCE_DB`]. `unit_psd` is
+    /// the excitation shape at 1 V rms.
     ///
-    /// Each step is one protected identification segment. The next drive is the
-    /// linear prediction `v * target / measured`, held within 20 dB of the last
-    /// drive (a noise-dominated first reading can only under-predict the gain,
-    /// so the walk comes up from below) and never above the ceiling:
-    /// `pretest_max_vrms` and the test's own `drive_ceiling_vrms`, whichever is
-    /// lower. Returns `Ok(None)` when a protection aborted the run, and
+    /// THE FIRST PROBE is [`config::PRETEST_FIRST_PROBE_DB`] (40 dB) under the
+    /// start drive (`pretest_start_vrms`, held to the ceiling), not the start
+    /// drive itself: nothing is known about the article's gain before the first
+    /// reading, and on the bench the start drive itself put the control 17 dB
+    /// over the profile's FULL level. Each later drive is the one the last
+    /// step's MEASURED gain predicts puts the response on the target,
+    /// `v * target / measured`, never more than 20 dB above the last drive and
+    /// never above the ceiling (`pretest_max_vrms` and the test's own
+    /// `drive_ceiling_vrms`, whichever is lower). A reading that noise
+    /// dominates overstates the gain, so its prediction falls short and the
+    /// walk comes up from below; on a linear article no step's response passes
+    /// the target by more than the level tolerance and the estimate's noise.
+    ///
+    /// EACH STEP WAITS OUT THE PIPELINE before it is read: after a drive change
+    /// the station's output-to-input pipeline still carries the previous drive,
+    /// so the step first drives [`Self::sysid_settle_frames`] frames at its new
+    /// level (whole protected segments, discarded, and the rest of it dropped
+    /// from the head of the measured segment when that keeps at least half
+    /// the segment) and is measured on what follows. On the bench a step read on its own segment carried the
+    /// step before it, and on short frames the search settled 20 dB low.
+    ///
+    /// Every segment, discarded or measured, is a protected identification
+    /// segment. Returns `Ok(None)` when a protection aborted the run, and
     /// [`ServiceError::SysIdLevelUnreachable`] when the ceiling cannot reach the
     /// level or the response does not settle within the probe budget.
     fn sysid_drive_for_level(
@@ -1549,22 +1579,57 @@ impl RandomService {
             .pretest_max_vrms
             .unwrap_or(f64::INFINITY)
             .min(self.cfg.drive_ceiling_vrms);
-        let mut v = self
-            .cfg
-            .pretest_start_vrms
-            .unwrap_or(ceiling * 0.01)
-            .min(ceiling);
+        let asked = self.cfg.pretest_start_vrms.unwrap_or(ceiling * 0.01);
+        if asked > ceiling {
+            self.log.push(EventKind::Note {
+                text: format!(
+                    "identification start drive {} is over the identification's drive \
+                     ceiling; it starts from the ceiling, {}",
+                    vrms_words(asked),
+                    vrms_words(ceiling)
+                ),
+            });
+        }
+        let start = asked.min(ceiling);
+        let mut v = start * 10f64.powf(config::PRETEST_FIRST_PROBE_DB / 20.0);
+        // The settle in whole discarded segments, and the rest dropped from the
+        // head of the measured segment while that keeps at least half of it.
+        let (settle_segments, trim) = {
+            let (settle, w) = (
+                self.sysid_settle_frames(),
+                self.loop_cfg.window_len().max(1),
+            );
+            if settle % w <= w / 2 {
+                (settle / w, settle % w)
+            } else {
+                (settle / w + 1, 0)
+            }
+        };
         let mut reached = 0.0f64;
         let mut probes = 0usize;
+        let mut segment = 0usize;
+        self.sysid_level_steps.clear();
         while probes < MAX_PROBES {
             let psd: Vec<f64> = unit_psd.iter().map(|p| p * v * v).collect();
-            let Some((_drive, seg)) = self.sysid_segment(&psd, probes)? else {
+            // Wait out the pipeline at the new drive; these readings carry the
+            // drive before it and are discarded.
+            for _ in 0..settle_segments {
+                if self.sysid_segment(&psd, segment)?.is_none() {
+                    return Ok(None);
+                }
+                segment += 1;
+            }
+            let Some((_drive, mut seg)) = self.sysid_segment(&psd, segment)? else {
                 return Ok(None);
             };
+            seg.interleaved
+                .drain(..(trim * seg.n_ch).min(seg.interleaved.len()));
+            segment += 1;
             probes += 1;
             let per_channel = self.measure_per_channel(&seg);
             let composite = self.composite_of(&per_channel)?;
             reached = Self::inband_rms(&composite, band, df);
+            self.sysid_level_steps.push((v, reached));
             let err_db = if reached > 0.0 && target > 0.0 {
                 20.0 * (reached / target).log10()
             } else {
@@ -1572,16 +1637,20 @@ impl RandomService {
             };
             self.log.push(EventKind::Note {
                 text: format!(
-                    "identification level step {probes}: drive {v:.4} V rms, control \
-                     {reached:.4} rms against {target:.4} rms ({err_db:+.1} dB)"
+                    "identification level step {probes}: drive {} rms, control {} rms \
+                     against {} rms ({err_db:+.1} dB)",
+                    vrms_words(v),
+                    sig3(reached),
+                    sig3(target)
                 ),
             });
             if err_db.abs() <= tol {
                 self.log.push(EventKind::Note {
                     text: format!(
-                        "identification at {v:.4} V rms: the control response is \
-                         {reached:.4} rms, {:+.1} dB against the reference \
-                         ({level_db:+.1} dB asked)",
+                        "identification at {} rms: the control response is {} rms, {:+.1} dB \
+                         against the reference ({level_db:+.1} dB asked)",
+                        vrms_words(v),
+                        sig3(reached),
                         level_db + err_db
                     ),
                 });
@@ -1590,6 +1659,8 @@ impl RandomService {
             if err_db < 0.0 && v >= ceiling * (1.0 - 1e-9) {
                 break; // at the ceiling and still short: refuse
             }
+            // The measured gain's prediction for the target, and never more
+            // than one step above the last drive.
             let want = if reached > 0.0 {
                 v * target / reached
             } else {
@@ -1605,6 +1676,26 @@ impl RandomService {
             ceiling_vrms: ceiling,
             probes,
         })
+    }
+
+    /// Frames each identification level step drives at its new level before it
+    /// is read: the station's output-to-input pipeline lag, bounded below by
+    /// [`config::PRETEST_SETTLE_S`] of frames.
+    ///
+    /// The lag the station declares (the output lookahead plus the input's group
+    /// delay, [`engine::PlantLoop::pipeline_lag_frames`]) undershoots on NI: the
+    /// device and USB queues are invisible to it (declared 295 frames against
+    /// 1449 measured on one chassis; 809 measured on another at 8533 Hz). The
+    /// floor is the same one second the identification's lag search treats as
+    /// the physical bound of a station's pipeline.
+    fn sysid_settle_frames(&self) -> usize {
+        let declared = self
+            .plant_loop
+            .as_ref()
+            .map(|p| p.pipeline_lag_frames())
+            .unwrap_or(0);
+        let floor = (config::PRETEST_SETTLE_S * self.loop_cfg.fs_hz).ceil() as usize;
+        declared.max(floor)
     }
 
     /// Drive ONE identification segment of `psd` under every absolute
@@ -1636,13 +1727,15 @@ impl RandomService {
         }
         // eprintln, not a log Note: in the failing case the pretest aborts on
         // segment 0, and the abort path's event tail did not carry the note
-        // through. A diagnostic that only survives the HEALTHY path is no
-        // diagnostic at all - it is absent from exactly the run you need it for.
-        eprintln!(
-            "pretest segment {index}: synth {synth_ms:.1} ms for {} frames (nfft {})",
-            self.loop_cfg.window_len(),
-            self.loop_cfg.nfft
-        );
+        // through. Behind the station diagnostics switch: on every segment of
+        // every run it was hundreds of lines of a bench session's log.
+        if engine::station_diag_enabled() {
+            eprintln!(
+                "pretest segment {index}: synth {synth_ms:.1} ms for {} frames (nfft {})",
+                self.loop_cfg.window_len(),
+                self.loop_cfg.nfft
+            );
+        }
         if let Some(sig) = self.cfg.drive_clip_sigma {
             Self::clip_sigma(&mut leadin, sig);
             Self::clip_sigma(&mut drive, sig);
@@ -1727,6 +1820,35 @@ impl RandomService {
     /// named 18.8 Hz on a 20 Hz profile).
     fn is_control_line(&self, k: usize) -> bool {
         self.full_target.get(k).is_some_and(|t| *t > 0.0)
+    }
+
+    /// The control lines the trust gate holds and the control lines in the band.
+    fn held_of_control_lines(&self) -> (usize, usize) {
+        let (lo, hi) = self.band;
+        let total = (lo..hi.min(self.h_mag2.len()))
+            .filter(|&k| self.is_control_line(k))
+            .count();
+        (self.untrusted_lines().len(), total)
+    }
+
+    /// A log warning when the trust gate holds more than
+    /// [`config::TRUST_HELD_WARNING_FRACTION`] of the band's control lines;
+    /// `None` otherwise.
+    fn trust_gate_warning(&self) -> Option<String> {
+        let (held, total) = self.held_of_control_lines();
+        if total == 0 || (held as f64) <= config::TRUST_HELD_WARNING_FRACTION * total as f64 {
+            return None;
+        }
+        Some(format!(
+            "warning: the trust gate will hold {held} of {total} control lines ({:.0} %) at the \
+             shape of their starting drive: the run is mostly open loop, and a held line can \
+             drift over the reference as well as under it. Lower trust_h_floor_frac \
+             (now {:.3}) or trust_coherence (now {:.2}), or improve the identification's \
+             coherence",
+            100.0 * held as f64 / total as f64,
+            self.cfg.hinv.trust_h_floor_frac,
+            self.cfg.hinv.trust_coherence_floor,
+        ))
     }
 
     /// A log note naming the lines `untrusted_lines` holds, as frequency ranges;
@@ -1818,6 +1940,14 @@ impl RandomService {
         // shaker a gain floor relative to the in-band peak can hold the bottom of the
         // band many dB low under the line budget.
         if let Some(text) = self.untrusted_lines_note() {
+            self.log.push(EventKind::Note { text });
+        }
+        // And WARN when that is most of the band: the run is then mostly open
+        // loop, and a held line can drift over the reference as well as under
+        // it (bench: a gain floor of 0.9 held 462 of 475 lines, nothing warned,
+        // and the run drifted 6.9 dB high at full level until the envelope
+        // tripped).
+        if let Some(text) = self.trust_gate_warning() {
             self.log.push(EventKind::Note { text });
         }
         // HOLD for operator review before anything drives, unless the
@@ -3837,6 +3967,13 @@ impl RandomService {
         self.sysid_lag_frames
     }
 
+    /// The referenced identification's level steps, `(drive V rms, control
+    /// response in-band rms)` in the order they ran; empty before one has run
+    /// and for the absolute identification level.
+    pub fn identification_level_steps(&self) -> &[(f64, f64)] {
+        &self.sysid_level_steps
+    }
+
     pub fn loop_fs_hz(&self) -> f64 {
         self.loop_cfg.fs_hz
     }
@@ -3943,6 +4080,43 @@ impl TripKind {
 // Re-export the report/config surface at the service module root for ergonomic paths.
 pub use config::{ControlChannel, ControlSet, LimitProfile, MetaField};
 pub use report::{Event as ReportEvent, EventKind as ReportEventKind};
+
+/// A drive in volts for a message, three significant figures in the unit that
+/// keeps it readable: `"1.50 V"`, `"50.0 mV"`, `"15.0 uV"`. The bench drives
+/// from tens of microvolts to volts, and a fixed number of decimals in volts
+/// printed every drive under half a millivolt as `0.000 V`.
+pub fn vrms_words(v: f64) -> String {
+    let a = v.abs();
+    let (x, unit) = if a >= 1.0 || a == 0.0 || !a.is_finite() {
+        (v, "V")
+    } else if a >= 1e-3 {
+        (v * 1e3, "mV")
+    } else if a >= 1e-6 {
+        (v * 1e6, "uV")
+    } else {
+        (v * 1e9, "nV")
+    };
+    format!("{} {unit}", sig3(x))
+}
+
+/// `x` to three significant figures, in plain decimal: `"200"`, `"50.0"`,
+/// `"0.0141"`.
+pub fn sig3(x: f64) -> String {
+    if x == 0.0 || !x.is_finite() {
+        return format!("{x}");
+    }
+    let mag = x.abs().log10().floor() as i32;
+    let decimals = (2 - mag).max(0) as usize;
+    // Rounding can carry into the next decade (999.6 -> 1000): print that at
+    // the next decade's decimals.
+    let s = format!("{x:.decimals$}");
+    let digits = s.trim_start_matches('-').replace('.', "");
+    if digits.trim_start_matches('0').len() > 3 && decimals > 0 {
+        let d = decimals - 1;
+        return format!("{x:.d$}");
+    }
+    s
+}
 
 /// The ENGINE table Random hands `PlantLoop::open`: the operator table plus a
 /// synthetic Drive row when it carries none - the same pattern the recorder uses,
@@ -4245,6 +4419,34 @@ mod engine_table_tests {
         t.channels.push(d);
         let e = engine_table_with_drive(&t);
         assert_eq!(e.channels.len(), 2, "no second drive row");
+    }
+}
+
+#[cfg(test)]
+mod drive_words_tests {
+    use super::*;
+
+    #[test]
+    fn drives_print_three_significant_figures_in_a_readable_unit() {
+        for (v, want) in [
+            (1.5, "1.50 V"),
+            (0.2, "200 mV"),
+            (0.05, "50.0 mV"),
+            (0.0100, "10.0 mV"),
+            (0.000_5, "500 uV"),
+            (0.000_1, "100 uV"),
+            (1.5e-5, "15.0 uV"),
+            (2.0e-5, "20.0 uV"),
+            (0.014_436, "14.4 mV"),
+            (0.099_96, "100 mV"),
+            (0.0, "0 V"),
+        ] {
+            assert_eq!(vrms_words(v), want, "{v}");
+        }
+        assert_eq!(sig3(0.014_141), "0.0141");
+        assert_eq!(sig3(1.087_7), "1.09");
+        assert_eq!(sig3(4.28), "4.28");
+        assert_eq!(sig3(0.099_96), "0.100");
     }
 }
 
