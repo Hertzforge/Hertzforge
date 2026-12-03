@@ -1767,7 +1767,7 @@ impl WireShock {
             &self.pulse(),
             self.standard,
             self.fs_hz,
-            Some(self.band_hz.0),
+            Some((self.band_hz.0, self.sysid_nfft as usize)),
         );
         let record_s = figures.record_len as f64 / self.fs_hz;
         if record_s >= ctx.timeout_s {

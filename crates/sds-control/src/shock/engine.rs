@@ -1036,7 +1036,7 @@ impl ShockEngine for ServiceEngine {
             &plan.cfg.pulse(),
             plan.cfg.standard,
             adopted,
-            Some(plan.cfg.band_hz.0),
+            Some((plan.cfg.band_hz.0, plan.cfg.sysid_nfft as usize)),
         );
         let record_len = reference.record_len;
         self.reference = Some(reference);

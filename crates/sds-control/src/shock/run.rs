@@ -1063,8 +1063,12 @@ impl Actor {
         }
         self.pre_frames = self.engine.shot_pre_frames();
         self.record_table = Some(table.clone());
-        let reference =
-            super::preview::reference(&cfg.pulse(), cfg.standard, a.fs_hz, Some(cfg.band_hz.0));
+        let reference = super::preview::reference(
+            &cfg.pulse(),
+            cfg.standard,
+            a.fs_hz,
+            Some((cfg.band_hz.0, cfg.sysid_nfft as usize)),
+        );
         let srs = self.engine.reference_srs();
         for (name, d, arrays) in srec::reference_results(
             &reference,

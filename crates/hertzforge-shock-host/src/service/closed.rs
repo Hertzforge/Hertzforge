@@ -87,7 +87,9 @@ pub(crate) struct PulseGrid {
 
 impl PulseGrid {
     /// The grid for `spec` at `fs_hz` and a control band `band_hz`, its quiet
-    /// margins sized for the band's low edge ([`drive_margin_frames`]).
+    /// margins sized for the band's low edge and held to what an
+    /// identification in blocks of `ident_nfft` resolves
+    /// ([`drive_margin_frames`]; 0, no cap).
     ///
     /// The law's target is the reference with the lines outside the band
     /// removed and the core's taper applied. A law corrects its own drive
@@ -101,9 +103,16 @@ impl PulseGrid {
         fs_hz: f64,
         polarity: Polarity,
         band_hz: (f64, f64),
+        ident_nfft: usize,
     ) -> Self {
         let comp = spec.synthesize(fs_hz);
-        let lead = drive_margin_frames(spec.duration_ms / 1000.0, fs_hz, band_hz.0);
+        let lead = drive_margin_frames(
+            spec.duration_ms / 1000.0,
+            fs_hz,
+            band_hz.0,
+            comp.waveform_g.len(),
+            ident_nfft,
+        );
         let grid = RecordGrid::new(fs_hz, comp.waveform_g.len(), lead, lead);
         let sign = match polarity {
             Polarity::Positive => 1.0,
@@ -592,6 +601,31 @@ mod tests {
         s
     }
 
+    /// The margin never makes a grid finer than the identification resolves:
+    /// on a 51.2 kHz station identified in 2048-sample blocks (25 Hz lines) a
+    /// 6 ms haversine's record stays at 4096 samples, its first line 12.5 Hz,
+    /// the nearest identification line to it 25 Hz, not DC. Identified in
+    /// 16384-sample blocks the band's margin stands.
+    #[test]
+    fn the_margin_holds_the_grid_to_what_the_identification_resolves() {
+        let mut s = spec();
+        s.shape = ClassicalShape::Haversine;
+        s.duration_ms = 6.0;
+        let band = (
+            crate::law::DEFAULT_BAND_LO_HZ,
+            crate::law::DEFAULT_BAND_HI_HZ,
+        );
+        let fs = 51_200.0;
+        let coarse = PulseGrid::new(&s, fs, Polarity::Positive, band, 2048);
+        assert!(coarse.n <= 2 * 2048, "{} samples", coarse.n);
+        assert!(coarse.lead >= crate::service::firer::quiet_lead_frames(0.006, fs));
+        assert!(fs / coarse.n as f64 >= 0.5 * fs / 2048.0);
+        let fine = PulseGrid::new(&s, fs, Polarity::Positive, band, 16_384);
+        assert_eq!(fine.lead, 5120, "half a period of 5 Hz");
+        let uncapped = PulseGrid::new(&s, fs, Polarity::Positive, band, 0);
+        assert_eq!(uncapped.lead, fine.lead);
+    }
+
     #[test]
     fn the_grid_holds_the_pulse_in_its_quiet_margins_on_a_power_of_two() {
         let g = PulseGrid::new(
@@ -602,6 +636,7 @@ mod tests {
                 crate::law::DEFAULT_BAND_LO_HZ,
                 crate::law::DEFAULT_BAND_HI_HZ,
             ),
+            0,
         );
         assert!(g.n.is_power_of_two());
         // An 11 ms half-sine with 4x shoulders is 99 ms; the default band's low
@@ -624,6 +659,7 @@ mod tests {
                 crate::law::DEFAULT_BAND_LO_HZ,
                 crate::law::DEFAULT_BAND_HI_HZ,
             ),
+            0,
         );
         assert!(neg
             .reference
@@ -690,7 +726,7 @@ mod tests {
             symmetric: true,
         };
         let band = (10.0, 5000.0);
-        let g = PulseGrid::new(&s, 51_200.0, Polarity::Positive, band);
+        let g = PulseGrid::new(&s, 51_200.0, Polarity::Positive, band, 0);
         let d = suspended_shaker_drive(&g, band);
         let peak = d.iter().fold(0.0f64, |m, v| m.max(v.abs()));
         let head = g.lead / 2;
@@ -712,7 +748,7 @@ mod tests {
     #[test]
     fn the_target_is_the_reference_in_band_and_at_rest_where_the_core_tapers() {
         let band = (20.0, 2000.0);
-        let g = PulseGrid::new(&spec(), 5120.0, Polarity::Positive, band);
+        let g = PulseGrid::new(&spec(), 5120.0, Polarity::Positive, band, 0);
         let below = |x: &[f64]| {
             rfft_half(x)
                 .unwrap()
@@ -748,6 +784,7 @@ mod tests {
                 crate::law::DEFAULT_BAND_LO_HZ,
                 crate::law::DEFAULT_BAND_HI_HZ,
             ),
+            0,
         );
         let mut d = vec![1.0; g.n];
         g.taper(&mut d);
@@ -769,6 +806,7 @@ mod tests {
                 crate::law::DEFAULT_BAND_LO_HZ,
                 crate::law::DEFAULT_BAND_HI_HZ,
             ),
+            0,
         ));
         assert_eq!(c.diverging(-12.0, 10.0, 1.0, 3), 0);
         assert_eq!(c.diverging(-12.0, 12.0, 1.0, 3), 0);
@@ -814,6 +852,7 @@ mod unexcited_bins {
                 crate::law::DEFAULT_BAND_LO_HZ,
                 crate::law::DEFAULT_BAND_HI_HZ,
             ),
+            0,
         );
         // A 1 g/V plant identified to 2 kHz; above it, noise over nothing.
         let nfft = 16_384;

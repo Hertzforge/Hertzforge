@@ -159,7 +159,12 @@ impl Service {
             let mut arrays = Arrays::new();
             let views = match &derived {
                 Some(_) => {
-                    let r = preview::reference(&w.pulse(), w.standard, w.fs_hz, Some(w.band_hz.0));
+                    let r = preview::reference(
+                        &w.pulse(),
+                        w.standard,
+                        w.fs_hz,
+                        Some((w.band_hz.0, w.sysid_nfft as usize)),
+                    );
                     preview::preview_json(&r, Some(subscribe::DEFAULT_POINTS), &mut arrays)["views"]
                         .clone()
                 }
@@ -218,7 +223,7 @@ impl Service {
             &w.pulse(),
             w.standard,
             w.fs_hz,
-            Some(w.band_hz.0),
+            Some((w.band_hz.0, w.sysid_nfft as usize)),
         ));
         let raw = w.raw.clone();
         let wire = Arc::new(w);

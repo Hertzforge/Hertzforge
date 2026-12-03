@@ -67,22 +67,22 @@ pub struct Reference {
 
 /// The reference for `pulse` under `standard` at `fs_hz`.
 ///
-/// With `band_lo_hz`, on the closed loop's record for a control band whose low
-/// edge it is: the quiet margins are the service's (`drive_margin_frames`), so
-/// the record here is the record the run plays. Without, the pulse alone in
+/// With `margin`, a control band's low edge and the identification's block
+/// size, on the closed loop's record: the quiet margins are the service's
+/// (`drive_margin_frames`), so the record here is the record the run plays. Without, the pulse alone in
 /// the standard's quiet surround (`quiet_lead_frames`), as the pulse editor
 /// draws it.
 pub fn reference(
     pulse: &WirePulse,
     standard: ToleranceStandard,
     fs_hz: f64,
-    band_lo_hz: Option<f64>,
+    margin: Option<(f64, usize)>,
 ) -> Reference {
     let spec = pulse.spec();
     let comp = spec.synthesize(fs_hz);
     let duration_s = pulse.duration_ms / 1000.0;
-    let quiet = match band_lo_hz {
-        Some(lo) => drive_margin_frames(duration_s, fs_hz, lo),
+    let quiet = match margin {
+        Some((lo, nfft)) => drive_margin_frames(duration_s, fs_hz, lo, comp.waveform_g.len(), nfft),
         None => quiet_lead_frames(duration_s, fs_hz),
     };
     let n_comp = comp.waveform_g.len();

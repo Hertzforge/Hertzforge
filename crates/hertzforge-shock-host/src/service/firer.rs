@@ -110,17 +110,39 @@ pub const DRIVE_MARGIN_PERIODS_OF_BAND_LO: f64 = 0.5;
 /// of a 5 g sawtooth on the bench). Half a period of the low edge leaves the
 /// slow content time to fall before the taper, which then works on a few
 /// percent of the peak.
-pub fn drive_margin_frames(pulse_duration_s: f64, fs_hz: f64, band_lo_hz: f64) -> usize {
+///
+/// The margin never grows the record (`composite_frames` plus a margin either
+/// side) past twice the identification's block `ident_nfft`, nor shrinks it
+/// under the quiet surround. A record longer than that has lines between DC
+/// and the identification's first line, lines no identification line vouches
+/// for: the law holds them, and the reference's slow content on them is error
+/// no pulse corrects (a haversine's velocity change 10% short on a 51.2 kHz
+/// station identified in 2048-sample blocks). `ident_nfft` 0 sets no cap.
+pub fn drive_margin_frames(
+    pulse_duration_s: f64,
+    fs_hz: f64,
+    band_lo_hz: f64,
+    composite_frames: usize,
+    ident_nfft: usize,
+) -> usize {
     let quiet = quiet_lead_frames(pulse_duration_s, fs_hz);
     if !band_lo_hz.is_finite() || band_lo_hz <= 0.0 || !fs_hz.is_finite() || fs_hz <= 0.0 {
         return quiet;
     }
     let frames = (DRIVE_MARGIN_PERIODS_OF_BAND_LO / band_lo_hz * fs_hz).ceil();
-    if frames.is_finite() && frames >= 0.0 {
+    let wanted = if frames.is_finite() && frames >= 0.0 {
         quiet.max(frames as usize)
     } else {
         quiet
+    };
+    if ident_nfft == 0 {
+        return wanted;
     }
+    let room = ident_nfft
+        .saturating_mul(2)
+        .saturating_sub(composite_frames)
+        / 2;
+    wanted.min(room).max(quiet)
 }
 
 /// Live per-fire channels from the SERVICE into the fire path.

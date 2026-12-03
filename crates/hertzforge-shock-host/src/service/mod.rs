@@ -797,6 +797,7 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                 adopted,
                 control.polarity,
                 (control.band_lo_hz, control.band_hi_hz),
+                control.sysid.nfft,
             );
             self.quiet_frames = 0;
             self.firer.set_quiet_frames(0);

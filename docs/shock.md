@@ -107,6 +107,13 @@ and it runs into the margins; the controller brings the drive to rest over the o
 margin, and a margin shorter than that slow content cut it off in a few milliseconds and rang the
 shaker ahead of the pulse.
 
+The margins never make the record longer than twice the identification's block size, and never
+go under the quiet surround. A longer record has lines between DC and the identification's first
+line that no identification line vouches for; the law holds them, and whatever slow content of the
+pulse falls on them stays uncorrected. On a 51.2 kHz station identified in 2048-sample blocks, a
+6 ms haversine's velocity change stayed 10% short for that reason. To give a low band edge its
+full margin at a high rate, raise the identification's block size (`identification.nfft`).
+
 Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
 NI chassis); the measured record does not include them. Without that silence, the second pulse of
 a run on the NI chassis stopped on an output underflow before its record was through. The cause
