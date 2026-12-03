@@ -5,7 +5,20 @@
  * counts from 0. Channels are named by their channel table id ("Control 3" is the table's row 3).
  */
 
-import type { MimoTwrControlPrediction, MimoTwrEnd, MimoTwrOutcome, MimoTwrPhase, MimoTwrPlayRow, MimoTwrPrediction, MimoTwrRunState, MimoTwrState, MimoTwrTrip, MimoTwrTripKind } from '$lib/protocol/mimoTwr';
+import type {
+	MimoTwrControlPrediction,
+	MimoTwrEnd,
+	MimoTwrOutcome,
+	MimoTwrPhase,
+	MimoTwrPlayRow,
+	MimoTwrPrediction,
+	MimoTwrRunState,
+	MimoTwrState,
+	MimoTwrTrip,
+	MimoTwrTripKind,
+	MimoTwrUnseenDrive,
+	MimoTwrUnseenHoldChoice
+} from '$lib/protocol/mimoTwr';
 import type { Status } from '$lib/protocol/types';
 import { formatNumber } from '$lib/viz/format';
 
@@ -34,6 +47,7 @@ export const MTWR_PHASE_WORDS: Record<MimoTwrPhase, string> = {
 	predicting: 'Predicting what the drives can reach',
 	coherence_hold: 'Held: identification did not reach its coherence',
 	prediction_hold: 'Held: a control cannot reach its reference',
+	unseen_drive_hold: 'Held: the next play has too much unseen drive or drive outside the band',
 	awaiting_review: 'Prediction ready, waiting for you',
 	iterating: 'Playing a correction',
 	playing: 'Playing a repeat at full level',
@@ -71,8 +85,30 @@ export const TRIP_WORDS: Record<MimoTwrTripKind, (t: MimoTwrTrip) => string> = {
 	not_converged: (t) => `A rung spent its plays without a pass: the worst error was ${num(t.value, 3)} % against a gate of ${num(t.bound, 3)} %`,
 	law_fault: (t) => `The control law gave no usable drive ${num(t.value, 3)} times in a row`,
 	operator: () => 'The operator ended the run',
-	station: () => 'The station stopped delivering frames'
+	station: () => 'The station stopped delivering frames',
+	unseen_share: (t) => `The unseen drive (all drive outside the band and, with more drives than controls, the part the controls do not see) carried ${num(t.value, 3)} % of the drive's energy, against a limit of ${num(t.bound, 3)} %`,
+	unseen_peak: (t) =>
+		`The unseen drive (all drive outside the band and, with more drives than controls, the part the controls do not see) peaked at ${num(t.value, 3)} % of ${t.channel ? `drive ${t.channel}'s` : 'its'} ceiling, against a limit of ${num(t.bound, 3)} %`
 };
+
+/** The unseen drive's hold choices, as the hold card offers them. */
+export const UNSEEN_CHOICE_WORDS: Record<MimoTwrUnseenHoldChoice, { label: string; help: string }> = {
+	replay_last: { label: 'Replay Last Drive', help: 'Play the last drive that was played once more, at the lower of the rung it was played at and the rung in force; it never raises the level.' },
+	rung_down: { label: 'Down One Rung', help: 'Take the last drive that was played to one rung below the lower of the rung it was played at and the rung in force; the next play is yours.' },
+	end: { label: 'End the Run', help: 'End the run safe here.' }
+};
+
+export function isUnseenDriveHold(s: Pick<MimoTwrState, 'state' | 'phase'> | null | undefined): boolean {
+	return s?.state === 'held' && s.phase === 'unseen_drive_hold';
+}
+
+/** A play's unseen drive in short words: its share and its worst peak against the ceiling; empty when not read. */
+export function unseenWords(u: MimoTwrUnseenDrive | null | undefined): string {
+	if (!u) return '';
+	const share = `${formatNumber(u.share_pct, 3)} % of the energy`;
+	const worst = u.peak_pct.length ? `, peak ${formatNumber(Math.max(...u.peak_pct), 3)} % of a ceiling` : '';
+	return `${share}${worst}`;
+}
 
 /** How the run ended, in plain words, naming the channel at fault and where in the record. */
 export function endWords(end: MimoTwrEnd | null, fsHz: number | null = null): string {

@@ -46,7 +46,8 @@ pub use engine::{
     ControlPrediction, DriveLimits, DrivePrediction, EngineError, Excursion, HoldAnswer,
     HoldChoice, IdentificationSettings, LadderMode, LadderSettings, LawCallReport, LawChoice,
     LevelRule, MimoTwrConfig, Outcome, Phase, PlayReport, Prediction, PredictionSettings, Readings,
-    ReferenceSelection, Repeats, RunState, RungRule, Tolerances, Trip, TripKind,
+    ReferenceSelection, Repeats, RunState, RungRule, Tolerances, Trip, TripKind, UnseenDrive,
+    UnseenHold, UnseenHoldChoice,
 };
 pub use law::{
     check_law_accepts, LawDescriptor, LawError, LawKind, LawManifest, LawRule, LawValue,
@@ -66,8 +67,8 @@ pub use record::{
 };
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
 pub use run::{
-    ControlEnvelope, EnvelopeBasis, IdentificationPlan, MimoTwrEngine, RunEvent, RunHandles,
-    WholeCall,
+    unseen_detail, ControlEnvelope, EnvelopeBasis, IdentificationPlan, MimoTwrEngine, RunEvent,
+    RunHandles, WholeCall,
 };
 pub use setup::{shape_name, LimitBound, Model, Setup, SetupError, SetupRule, Tolerance};
 pub use shot::{FirerShot, ShotPath, StationFacts};

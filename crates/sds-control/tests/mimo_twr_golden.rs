@@ -153,6 +153,7 @@ fn review_view() -> MtView {
         streaming: true,
         record: None,
         progress: None,
+        unseen_hold: None,
     }
 }
 

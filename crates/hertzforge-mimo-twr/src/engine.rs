@@ -292,6 +292,63 @@ pub struct DriveLimits {
     pub divergence_plays: u32,
     /// Unusable law calls in a row that end the run `law_fault`.
     pub law_misses: u32,
+    /// The unseen drive's limits, judged before every play on every setup:
+    /// with more drives than controls on the in-band drive the controls do
+    /// not see and all drive outside the band, with as many controls as
+    /// drives or more on the drive outside the band alone (nothing in band
+    /// is judged there). Its share of the whole drive's energy, percent, and its peak on
+    /// any drive as a share of that drive's ceiling, percent, each with an
+    /// alarm (shown and recorded) and a stop (the play is not sent). `None`
+    /// is off. A value given must be finite, above 0 and at most
+    /// [`crate::limits::MAX_UNSEEN_LIMIT_PCT`], and an alarm at most its
+    /// stop. Missing from a setup: the defaults of [`crate::limits`].
+    #[serde(default = "default_unseen_share_alarm")]
+    pub unseen_share_alarm_pct: Option<f64>,
+    #[serde(default = "default_unseen_share_stop")]
+    pub unseen_share_stop_pct: Option<f64>,
+    #[serde(default = "default_unseen_peak_alarm")]
+    pub unseen_peak_alarm_pct: Option<f64>,
+    #[serde(default = "default_unseen_peak_stop")]
+    pub unseen_peak_stop_pct: Option<f64>,
+}
+
+fn default_unseen_share_alarm() -> Option<f64> {
+    Some(crate::limits::DEFAULT_UNSEEN_SHARE_ALARM_PCT)
+}
+
+fn default_unseen_share_stop() -> Option<f64> {
+    Some(crate::limits::DEFAULT_UNSEEN_SHARE_STOP_PCT)
+}
+
+fn default_unseen_peak_alarm() -> Option<f64> {
+    Some(crate::limits::DEFAULT_UNSEEN_PEAK_ALARM_PCT)
+}
+
+fn default_unseen_peak_stop() -> Option<f64> {
+    Some(crate::limits::DEFAULT_UNSEEN_PEAK_STOP_PCT)
+}
+
+impl DriveLimits {
+    /// Both of the unseen drive's stops have a number under
+    /// [`crate::limits::MAX_UNSEEN_LIMIT_PCT`]: the guard is on. A stop at
+    /// 100 percent is off in effect (a share never passes the whole, and a
+    /// peak at the ceiling is the ceiling's own limit), so it counts as off.
+    pub fn unseen_guard_stated(&self) -> bool {
+        self.unseen_stops_off().is_empty()
+    }
+
+    /// The keys of the unseen drive's stops that are off, or at 100 percent
+    /// or more, which is off in effect, in the order share, peak.
+    pub fn unseen_stops_off(&self) -> Vec<&'static str> {
+        [
+            ("unseen_share_stop_pct", self.unseen_share_stop_pct),
+            ("unseen_peak_stop_pct", self.unseen_peak_stop_pct),
+        ]
+        .into_iter()
+        .filter(|(_, v)| v.is_none_or(|v| v.is_nan() || v >= crate::limits::MAX_UNSEEN_LIMIT_PCT))
+        .map(|(k, _)| k)
+        .collect()
+    }
 }
 
 /// What the law check changes in a run, beyond its structure and its
@@ -383,6 +440,10 @@ pub enum Phase {
     Waiting,
     /// A rung that did not pass, held for a verb.
     Holding,
+    /// The unseen drive's stop refused the next play on a manual ladder:
+    /// nothing plays until the operator answers (replay the last drive
+    /// played, a rung down, or end).
+    UnseenDriveHold,
     Stopping,
     Stopped,
     Aborted,
@@ -397,6 +458,48 @@ pub enum HoldChoice {
     JudgeReachable,
     /// Widen the control's gate to `gate_pct`.
     WidenTolerance { gate_pct: f64 },
+}
+
+/// The three ways past the unseen drive's hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnseenHoldChoice {
+    /// Play the last drive that was played again, at the rung in force.
+    ReplayLast,
+    /// Go down one rung with the last drive that was played; the rung
+    /// starts afresh.
+    RungDown,
+    /// End the run safe.
+    End,
+}
+
+impl UnseenHoldChoice {
+    /// The stable wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UnseenHoldChoice::ReplayLast => "replay_last",
+            UnseenHoldChoice::RungDown => "rung_down",
+            UnseenHoldChoice::End => "end",
+        }
+    }
+}
+
+/// The unseen drive's hold: what stopped the play and what may follow.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnseenHold {
+    /// The play that was not sent, from 1.
+    pub play_index: u64,
+    /// The rung it would have played at, dB.
+    pub rung_db: f64,
+    /// The limit it broke: `unseen_share` (the share, no channel) or
+    /// `unseen_peak` (the drive named), with the reading and the stop.
+    pub trip: Trip,
+    /// The drive's whole reading.
+    pub reading: Option<UnseenDrive>,
+    /// What the operator may choose now.
+    pub choices: Vec<UnseenHoldChoice>,
+    /// What the operator chose, once answered.
+    pub answer: Option<UnseenHoldChoice>,
 }
 
 /// One held control's answer.
@@ -520,6 +623,37 @@ pub struct Readings {
     pub condition_max: f64,
 }
 
+/// The unseen drive of a play: all of the drive outside the band, DC
+/// included, and, on a setup with more drives than controls, the part of the
+/// drive on each line of the band that the identified model says no control
+/// sees (the drive less its projection onto what the controls see,
+/// `(I - H^+ H) D`, each record line on its nearest grid line, as the
+/// opposition ratio splits it). On a setup with as many controls as drives or
+/// more nothing in band is read: there it is the drive outside the band
+/// alone. Read before the play on the drive as it is played, at the rung.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UnseenDrive {
+    /// The unseen drive's energy over the whole drive's, percent (0 when
+    /// there is no drive); all drive outside the band counts as unseen.
+    pub share_pct: f64,
+    /// Each drive's unseen peak, volts: the largest magnitude of the unseen
+    /// drive's time record on that drive.
+    pub peak_v: Vec<f64>,
+    /// Each drive's unseen peak as a share of its ceiling, percent.
+    pub peak_pct: Vec<f64>,
+}
+
+impl UnseenDrive {
+    /// The largest unseen peak as a share of its drive's ceiling, percent,
+    /// and that drive's index.
+    pub fn worst_peak(&self) -> (f64, usize) {
+        self.peak_pct.iter().enumerate().fold(
+            (0.0f64, 0),
+            |(m, i), (d, p)| if *p > m { (*p, d) } else { (m, i) },
+        )
+    }
+}
+
 /// One play's report.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayReport {
@@ -553,6 +687,13 @@ pub struct PlayReport {
     /// kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full_level_drive_rms: Option<f64>,
+    /// The unseen drive of the drive as played, read before the play (the
+    /// drive outside the band alone with as many controls as drives or
+    /// more). `None` for a report from before it was kept, or when the
+    /// reading could not be made (with more drives than controls, the model
+    /// gave no split).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unseen_drive: Option<UnseenDrive>,
 }
 
 /// One law call's diagnostics, for the run record.
@@ -607,6 +748,12 @@ pub enum TripKind {
     NotConverged,
     /// The law gave no usable drive too many times in a row.
     LawFault,
+    /// The unseen drive's share of the drive's energy over its stop: the
+    /// play was not sent.
+    UnseenShare,
+    /// The unseen drive's peak on a drive over its stop, as a share of the
+    /// drive's ceiling: the play was not sent.
+    UnseenPeak,
     /// The operator aborted the play.
     Operator,
     /// The station failed or ended the play itself (the run's detail says
@@ -628,6 +775,8 @@ impl TripKind {
             TripKind::Divergence => "divergence",
             TripKind::NotConverged => "not_converged",
             TripKind::LawFault => "law_fault",
+            TripKind::UnseenShare => "unseen_share",
+            TripKind::UnseenPeak => "unseen_peak",
             TripKind::Operator => "operator",
             TripKind::Station => "station",
         }
@@ -707,6 +856,8 @@ pub enum EngineError {
     Law(LawError),
     /// An operator's move on the ladder was refused.
     Ladder(String),
+    /// The unseen drive's stop refused the play: it was not sent.
+    UnseenDrive(String),
 }
 
 impl EngineError {
@@ -721,6 +872,7 @@ impl EngineError {
             EngineError::Setup(e) => e.rule.as_str(),
             EngineError::Law(e) => e.rule.as_str(),
             EngineError::Ladder(_) => "ladder_move",
+            EngineError::UnseenDrive(_) => "unseen_drive",
         }
     }
 }
@@ -739,6 +891,7 @@ impl fmt::Display for EngineError {
             EngineError::Setup(e) => write!(f, "the setup was refused: {e}"),
             EngineError::Law(e) => write!(f, "the law does not accept the run: {e}"),
             EngineError::Ladder(m) => write!(f, "the ladder move was refused: {m}"),
+            EngineError::UnseenDrive(m) => write!(f, "{m}"),
         }
     }
 }

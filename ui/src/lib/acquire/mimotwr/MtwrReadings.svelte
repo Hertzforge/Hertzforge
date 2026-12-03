@@ -2,7 +2,8 @@
 	/**
 	 * Each play's readings in a table that sorts by any column: the run-wide error, how much the
 	 * drives work against each other, the largest drive's share, the worst condition number, the
-	 * largest drive peak, whether a drive was scaled to its ceiling, and the verdict in words.
+	 * largest drive peak, the unseen drive's share and largest peak (the drive outside the band alone on a setup with as many controls as drives or more), whether a drive was scaled to its
+	 * ceiling, and the verdict in words.
 	 */
 	import type { MimoTwrPlayRow } from '$lib/protocol/mimoTwr';
 	import { formatNumber } from '$lib/viz/format';
@@ -11,14 +12,16 @@
 
 	interface Props {
 		rows: MimoTwrPlayRow[];
+		/** The run has more drives than controls: the guard reads in-band drive the controls do not see as well as drive outside the band. */
+		wide?: boolean;
 	}
-	let { rows }: Props = $props();
+	let { rows, wide = true }: Props = $props();
 
 	let key = $state<ReadingKey>('play');
 	let ascending = $state(true);
 	const sorted = $derived(sortReadings(readingRows(rows), key, ascending));
 
-	const COLUMNS: { key: ReadingKey; words: string; help: string; num: boolean }[] = [
+	const COLUMNS: { key: ReadingKey; words: string; help: string; num: boolean }[] = $derived([
 		{ key: 'play', words: 'Play', help: 'The play, in order.', num: true },
 		{ key: 'rung_db', words: 'Rung', help: 'The rung it played at.', num: true },
 		{ key: 'global_rms_error_pct', words: 'Error', help: "The run-wide rms error, % of the references' rms.", num: true },
@@ -26,9 +29,15 @@
 		{ key: 'max_drive_share_pct', words: 'Largest share', help: "The largest drive's share of the drives' total.", num: true },
 		{ key: 'condition_max', words: 'Condition', help: 'The worst condition number in the band.', num: true },
 		{ key: 'max_drive_vpk', words: 'Drive peak', help: 'The largest drive peak, V.', num: true },
+		wide
+			? { key: 'unseen_share_pct', words: 'Unseen share', help: "The unseen drive (the part the controls do not see): its share of the drive's energy (all drive outside the band, DC included, counts as unseen), read before the play.", num: true }
+			: { key: 'unseen_share_pct', words: 'Outside band share', help: "The drive outside the band (DC included): its share of the drive's energy, read before the play. With as many controls as drives or more, nothing in the band is judged.", num: true },
+		wide
+			? { key: 'unseen_peak_pct', words: 'Unseen peak', help: "The unseen drive's largest peak on any drive, % of that drive's ceiling, read before the play.", num: true }
+			: { key: 'unseen_peak_pct', words: 'Outside band peak', help: "The drive outside the band's largest peak on any drive, % of that drive's ceiling, read before the play.", num: true },
 		{ key: 'limited', words: 'Scaled', help: 'A drive was scaled down to its ceiling.', num: false },
 		{ key: 'passed', words: 'Verdict', help: 'Every control within its gate.', num: false }
-	];
+	]);
 
 	function sortBy(k: ReadingKey) {
 		if (key === k) ascending = !ascending;
@@ -67,6 +76,8 @@
 							<td class="num">{formatNumber(r.max_drive_share_pct, 3)} %</td>
 							<td class="num">{formatNumber(r.condition_max, 3)}</td>
 							<td class="num">{formatNumber(r.max_drive_vpk, 3)} V</td>
+							<td class="num">{r.unseen_share_pct === null ? '—' : `${formatNumber(r.unseen_share_pct, 3)} %`}</td>
+							<td class="num">{r.unseen_peak_pct === null ? '—' : `${formatNumber(r.unseen_peak_pct, 3)} %`}</td>
 							<td>{r.limited ? 'Scaled' : 'No'}</td>
 							<td data-verdict={r.passed ? 'pass' : 'fail'}>{r.passed ? 'Pass' : 'Miss'}</td>
 						</tr>

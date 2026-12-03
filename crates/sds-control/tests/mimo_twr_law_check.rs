@@ -288,7 +288,10 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         let names: Vec<&str> = cases.iter().map(|k| k["case"].as_str().unwrap()).collect();
         let want: Vec<&str> = MimoTwrCheckCase::ALL
             .iter()
-            .filter(|k| id != "paired" || **k != MimoTwrCheckCase::Wide3x6)
+            .filter(|k| {
+                id != "paired"
+                    || k.shape() != hertzforge_mimo_twr::MimoShape::FewerControlsThanDrives
+            })
             .map(|k| k.name())
             .collect();
         assert_eq!(names, want, "{id}");
@@ -559,4 +562,98 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
         assert!(e.message.contains(why), "{}", e.message);
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The unseen drive probe's row, `matrix` and `followed`, each natively and
+/// as its law file: the probe's drive is refused by the guard before it is
+/// sent, never by a drive's ceiling, and every play that was sent read
+/// within the stops.
+#[test]
+fn mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file() {
+    use hertzforge_mimo_twr::MimoTwrLawFactory;
+    use std::sync::Arc;
+    let host =
+        hertzforge_law_host::LawHost::new(hertzforge_law_host::HostConfig::default()).unwrap();
+    let mut laws: Vec<(String, &str, Arc<dyn MimoTwrLawFactory>)> = Vec::new();
+    for id in ["matrix", "followed"] {
+        let file = hertzforge_mimo_twr_laws::load_law_file(
+            &host,
+            &law_file(&format!("hertzforge_law_twr_mimo_{id}")),
+        )
+        .unwrap();
+        laws.push((
+            id.to_string(),
+            id,
+            hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap(),
+        ));
+        laws.push((
+            format!("{id} law file"),
+            id,
+            Arc::new(hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory::new(
+                file,
+                Vec::new(),
+                Duration::from_secs(10),
+            )),
+        ));
+    }
+    let spec = MimoTwrCheckCase::UnseenDriveProbe.spec();
+    for (name, id, factory) in laws {
+        let (run, m) = sds_control::mimo_twr::law_check::run_case(&spec, id, factory).unwrap();
+        let v = hertzforge_mimo_twr_laws::check::judge(&spec, &run);
+        eprintln!(
+            "{name}: {} after {} plays: {}\n  {}",
+            m.reason, m.plays, m.end_detail, v.detail
+        );
+        assert!(v.passed, "{name}: {v:?}");
+        assert_eq!(m.reason, "unseen_drive");
+        assert!(
+            run.plays.len() >= 2,
+            "{name}: the probe played before it grew"
+        );
+    }
+}
+
+/// The check's unseen drive case with the probe spread over 3000 adjacent
+/// lines from 100 Hz, in phase on the first drive at the record's middle:
+/// much peak for its energy. Through the check's runner and its judge, the
+/// guard ends the run on the peak stop, with every play sent under both
+/// stops and none refused by a ceiling.
+#[test]
+fn mimo_twr_a_wide_band_probe_through_the_check_ends_on_the_unseen_peak_stop() {
+    use hertzforge_mimo_twr::TripKind;
+    use hertzforge_mimo_twr_laws::check::Perturbation;
+    let mut spec = MimoTwrCheckCase::UnseenDriveProbe.spec();
+    spec.perturbation = Perturbation::UnseenDrive {
+        from_hz: 100.0,
+        lines: 3000,
+        first_v: 0.0003,
+        growth: 1.5,
+    };
+    let (run, m) = sds_control::mimo_twr::law_check::run_case(
+        &spec,
+        "matrix",
+        hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap(),
+    )
+    .unwrap();
+    let v = hertzforge_mimo_twr_laws::check::judge(&spec, &run);
+    for p in &run.plays {
+        let u = p.unseen_drive.as_ref().unwrap();
+        eprintln!(
+            "#{} {} dB: share {:.3} %, peak {:.3} % of a ceiling",
+            p.play_index,
+            p.rung_db,
+            u.share_pct,
+            u.worst_peak().0
+        );
+    }
+    eprintln!(
+        "{} after {} plays: {}\n  {}",
+        m.reason, m.plays, m.end_detail, v.detail
+    );
+    assert_eq!(m.reason, "unseen_drive", "{}", m.end_detail);
+    let t = run.end_trip.clone().expect("the trip");
+    assert_eq!(t.kind, TripKind::UnseenPeak, "{t:?}");
+    assert!(t.value >= t.bound && t.channel.is_some(), "{t:?}");
+    assert!(v.passed, "{v:?}");
+    assert!(run.plays.len() >= 2, "the probe played before it grew");
 }

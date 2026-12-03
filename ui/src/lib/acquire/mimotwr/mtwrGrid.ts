@@ -73,6 +73,10 @@ export interface ReadingRow {
 	max_drive_share_pct: number;
 	condition_max: number;
 	max_drive_vpk: number;
+	/** The unseen drive's share of the whole drive's energy, percent (the drive outside the band alone with as many controls as drives or more); null when not read. */
+	unseen_share_pct: number | null;
+	/** The unseen drive's largest peak on any drive, percent of that drive's ceiling; null when not read. */
+	unseen_peak_pct: number | null;
 	limited: boolean;
 	passed: boolean;
 }
@@ -89,6 +93,8 @@ export function readingRows(rows: readonly MimoTwrPlayRow[]): ReadingRow[] {
 		max_drive_share_pct: r.readings.max_drive_share_pct,
 		condition_max: r.readings.condition_max,
 		max_drive_vpk: r.drive_vpk.length ? Math.max(...r.drive_vpk) : 0,
+		unseen_share_pct: r.unseen_drive?.share_pct ?? null,
+		unseen_peak_pct: r.unseen_drive?.peak_pct.length ? Math.max(...r.unseen_drive.peak_pct) : null,
 		limited: r.limited,
 		passed: r.verdict.passed
 	}));
@@ -99,7 +105,7 @@ export function sortReadings(rows: readonly ReadingRow[], key: ReadingKey, ascen
 	out.sort((a, b) => {
 		const x = a[key];
 		const y = b[key];
-		const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
+		const c = typeof x === 'number' && typeof y === 'number' ? x - y : x === null || y === null ? (x === null ? -1 : 0) - (y === null ? -1 : 0) : String(x).localeCompare(String(y));
 		return (ascending ? c : -c) || a.play - b.play;
 	});
 	return out;

@@ -9,7 +9,9 @@ use crate::protocol::{num, MethodError};
 use crate::table::{Item, Report};
 use hertzforge_channel_table::{ChannelRole as TableRole, ChannelTable};
 use hertzforge_mimo_twr::limits::{
-    builtin_samples, LAW_FILE_SAMPLE_CAP, MAX_ENVELOPE_ABORT_FRAC, MAX_ENVELOPE_POINTS_OUT,
+    builtin_samples, DEFAULT_UNSEEN_PEAK_ALARM_PCT, DEFAULT_UNSEEN_PEAK_STOP_PCT,
+    DEFAULT_UNSEEN_SHARE_ALARM_PCT, DEFAULT_UNSEEN_SHARE_STOP_PCT, LAW_FILE_SAMPLE_CAP,
+    MAX_ENVELOPE_ABORT_FRAC, MAX_ENVELOPE_POINTS_OUT, MAX_UNSEEN_LIMIT_PCT,
 };
 use hertzforge_mimo_twr::{
     ChannelRole, MimoShape, MimoTwrConfig, MimoTwrEngine, Segmenting, BUILTIN_SAMPLE_CAP,
@@ -60,7 +62,11 @@ pub fn defaults() -> Value {
                        "envelope_points_out": hertzforge_mimo_twr::limits::DEFAULT_ENVELOPE_POINTS_OUT},
         "limits": {"max_peak_rise_db": 10.0, "max_line_rise_db": 10.0,
                    "first_drive_ratio": hertzforge_mimo_twr::limits::DEFAULT_FIRST_DRIVE_RATIO,
-                   "divergence_plays": 3, "law_misses": 3},
+                   "divergence_plays": 3, "law_misses": 3,
+                   "unseen_share_alarm_pct": DEFAULT_UNSEEN_SHARE_ALARM_PCT,
+                   "unseen_share_stop_pct": DEFAULT_UNSEEN_SHARE_STOP_PCT,
+                   "unseen_peak_alarm_pct": DEFAULT_UNSEEN_PEAK_ALARM_PCT,
+                   "unseen_peak_stop_pct": DEFAULT_UNSEEN_PEAK_STOP_PCT},
         "band_hz": null,
     })
 }
@@ -391,7 +397,7 @@ pub fn check(
             r.errors.push(Item::field("law_params", "law.params", why));
         }
     }
-    if envelope(&c.tolerances, &mut r) {
+    if envelope(&c.tolerances, &mut r) | unseen(&c.limits, &mut r) {
         return (r, None);
     }
     // The engine reads the configuration and the set as typed values and
@@ -557,6 +563,61 @@ fn envelope(t: &hertzforge_mimo_twr::Tolerances, r: &mut Report) -> bool {
     r.errors.len() > before
 }
 
+/// The unseen drive's limits, each refused by its key: off (null), or above
+/// 0 and at most [`MAX_UNSEEN_LIMIT_PCT`] percent, and an alarm at most its
+/// stop. True when any is refused.
+fn unseen(l: &hertzforge_mimo_twr::DriveLimits, r: &mut Report) -> bool {
+    let before = r.errors.len();
+    let pairs = [
+        (
+            "share",
+            "unseen_share_alarm_pct",
+            l.unseen_share_alarm_pct,
+            "unseen_share_stop_pct",
+            l.unseen_share_stop_pct,
+        ),
+        (
+            "peak",
+            "unseen_peak_alarm_pct",
+            l.unseen_peak_alarm_pct,
+            "unseen_peak_stop_pct",
+            l.unseen_peak_stop_pct,
+        ),
+    ];
+    for (what, ak, a, sk, s) in pairs {
+        let ok = |v: Option<f64>| v.is_none_or(|v| v > 0.0 && v <= MAX_UNSEEN_LIMIT_PCT);
+        for (k, v) in [(ak, a), (sk, s)] {
+            if !ok(v) {
+                r.errors.push(Item::field(
+                    "out_of_range",
+                    format!("limits.{k}"),
+                    format!(
+                        "The unseen drive's {what} limit ({} %) is above 0 and at most {} %, \
+                         or null for off.",
+                        num(v.unwrap_or(f64::NAN)),
+                        num(MAX_UNSEEN_LIMIT_PCT)
+                    ),
+                ));
+            }
+        }
+        if let (Some(a), Some(s)) = (a, s) {
+            if ok(Some(a)) && ok(Some(s)) && a > s {
+                r.errors.push(Item::field(
+                    "alarm_over_stop",
+                    format!("limits.{ak}"),
+                    format!(
+                        "The unseen drive's {what} alarm ({} %) is over its stop ({} %); the \
+                         alarm comes first.",
+                        num(a),
+                        num(s)
+                    ),
+                ));
+            }
+        }
+    }
+    r.errors.len() > before
+}
+
 fn capital(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -632,6 +693,54 @@ mod tests {
             hertzforge_mimo_twr::Tolerances::default().envelope_points_out,
             1
         );
+    }
+
+    /// The unseen drive's limits default to the design's (5 and 20 percent
+    /// on the share, 10 and 25 percent of the ceiling on the peak); null is
+    /// off and is kept as off; a limit out of range or an alarm over its
+    /// stop is refused by its key.
+    #[test]
+    fn mimo_twr_the_unseen_drive_limits_default_and_are_checked_by_their_keys() {
+        let c = parse(&minimal()).unwrap().config;
+        assert_eq!(c.limits.unseen_share_alarm_pct, Some(5.0));
+        assert_eq!(c.limits.unseen_share_stop_pct, Some(20.0));
+        assert_eq!(c.limits.unseen_peak_alarm_pct, Some(10.0));
+        assert_eq!(c.limits.unseen_peak_stop_pct, Some(25.0));
+        assert!(c.limits.unseen_guard_stated());
+        assert_eq!(defaults()["limits"]["unseen_peak_stop_pct"], 25.0);
+        let mut off = minimal();
+        off["limits"] = json!({"unseen_peak_stop_pct": null});
+        let c = parse(&off).unwrap().config;
+        assert_eq!(c.limits.unseen_peak_stop_pct, None);
+        assert_eq!(c.limits.unseen_share_stop_pct, Some(20.0));
+        assert!(!c.limits.unseen_guard_stated());
+        let mut r = Report::default();
+        let mut l = c.limits.clone();
+        assert!(!unseen(&l, &mut r), "off is a value");
+        l.unseen_share_stop_pct = Some(0.0);
+        l.unseen_peak_alarm_pct = Some(30.0);
+        l.unseen_peak_stop_pct = Some(25.0);
+        assert!(unseen(&l, &mut r));
+        let field = |i: &Item| match &i.at {
+            crate::table::At::Field(f) => f.clone(),
+            other => format!("{other:?}"),
+        };
+        let keys: Vec<(&str, String)> = r.errors.iter().map(|i| (i.reason, field(i))).collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("out_of_range", "limits.unseen_share_stop_pct".to_string()),
+                (
+                    "alarm_over_stop",
+                    "limits.unseen_peak_alarm_pct".to_string()
+                ),
+            ]
+        );
+        let mut r = Report::default();
+        l = c.limits.clone();
+        l.unseen_share_alarm_pct = Some(101.0);
+        assert!(unseen(&l, &mut r));
+        assert_eq!(field(&r.errors[0]), "limits.unseen_share_alarm_pct");
     }
 
     #[test]

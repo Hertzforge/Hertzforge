@@ -3,7 +3,7 @@
 	 * The MIMO TWR run as it happens, on the test screen's frame: the pages of plots (each control's
 	 * measured record over its reference with the envelope, the drives, the limit channels, the
 	 * identification and the law), and the dock with the Run card (the shared verbs; Iterate, Play
-	 * Again and the rungs in the manual mode; the prediction hold and its choices), the level card
+	 * Again and the rungs in the manual mode; the prediction hold and the unseen drive's hold, each with its choices), the level card
 	 * with the ladder and what stopped the run, the error grid, the drives against their ceilings,
 	 * the limit channels against their bounds, and the sortable readings. The window on another
 	 * monitor shows the same, compact.
@@ -21,10 +21,11 @@
 	import MtwrLevelCard from './MtwrLevelCard.svelte';
 	import MtwrPredictionTable from './MtwrPredictionTable.svelte';
 	import MtwrReadings from './MtwrReadings.svelte';
+	import MtwrUnseenHold from './MtwrUnseenHold.svelte';
 	import { driveBars, limitBars } from './mtwrGrid';
 	import type { MimoTwrStore } from './mtwrStore.svelte';
 	import type { MtwrViewsState } from './mtwrViews.svelte';
-	import { isPredictionHold } from './mtwrWords';
+	import { isPredictionHold, isUnseenDriveHold } from './mtwrWords';
 	import { db } from '../words';
 
 	interface Props {
@@ -124,6 +125,7 @@
 
 {#snippet notes()}
 	{#if isPredictionHold(status)}<MtwrHold {mt} {compact} />{/if}
+	{#if isUnseenDriveHold(status)}<MtwrUnseenHold {mt} {compact} />{/if}
 {/snippet}
 
 {#snippet cards(kind: CardKind)}
@@ -137,7 +139,7 @@
 	{:else if kind === 'limits'}
 		<MtwrBars bars={limitBars(mt.runLimits, last, unitOf)} boundWord="bound" empty={mt.runLimits.length ? "Each limit channel's peak against its bound appears once a play has been judged." : 'This run has no limit channels.'} testid="mtwr-limit-bars" />
 	{:else if kind === 'table'}
-		<MtwrReadings rows={mt.plays} />
+		<MtwrReadings rows={mt.plays} wide={mt.judgesInBand} />
 	{/if}
 {/snippet}
 

@@ -23,6 +23,7 @@ pub mod check;
 pub mod choice;
 pub mod facts;
 pub mod native;
+pub mod probe;
 pub mod segment;
 pub mod wasm;
 
@@ -33,6 +34,7 @@ pub use choice::{load_law_file, resolve, resolve_builtin, resolve_builtin_with, 
 pub use facts::{all_facts, KnownFailure, LawFacts, TwrMimoEntry, SIMULATOR_ONLY};
 pub use hertzforge_random_laws::TWR_MIMO_CHECK_VERSION;
 pub use native::BuiltinFactory;
+pub use probe::{UnseenProbe, UnseenProbeFactory};
 pub use segment::{call_whole, SegmentMiss, WholeAnswer};
 pub use wasm::{WasmTwrMimoLaw, WasmTwrMimoLawFactory};
 
@@ -74,6 +76,6 @@ mod tests {
             assert_eq!(builtin_id(id), None);
         }
         assert_eq!(default_law(), "matrix");
-        assert_eq!(TWR_MIMO_CHECK_VERSION, "mimo-twr-check 7");
+        assert_eq!(TWR_MIMO_CHECK_VERSION, "mimo-twr-check 8");
     }
 }

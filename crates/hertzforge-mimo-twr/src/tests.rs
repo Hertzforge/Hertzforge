@@ -762,6 +762,10 @@ fn config() -> MimoTwrConfig {
             first_drive_ratio: 1.0,
             divergence_plays: 3,
             law_misses: 3,
+            unseen_share_alarm_pct: Some(crate::limits::DEFAULT_UNSEEN_SHARE_ALARM_PCT),
+            unseen_share_stop_pct: Some(crate::limits::DEFAULT_UNSEEN_SHARE_STOP_PCT),
+            unseen_peak_alarm_pct: Some(crate::limits::DEFAULT_UNSEEN_PEAK_ALARM_PCT),
+            unseen_peak_stop_pct: Some(crate::limits::DEFAULT_UNSEEN_PEAK_STOP_PCT),
         },
         band_hz: None,
     }
@@ -1529,4 +1533,209 @@ fn mimo_twr_a_line_with_no_inverse_is_counted_in_the_untrusted_share_and_can_hol
         assert!(note.contains("over its 10 % gate"), "{note}");
     }
     assert_eq!(e.state(), (RunState::Held, Phase::PredictionHold));
+}
+
+fn unseen_limits(
+    share_alarm: Option<f64>,
+    share_stop: Option<f64>,
+    peak_alarm: Option<f64>,
+    peak_stop: Option<f64>,
+) -> DriveLimits {
+    DriveLimits {
+        max_peak_rise_db: 10.0,
+        max_line_rise_db: 10.0,
+        first_drive_ratio: 1.0,
+        divergence_plays: 3,
+        law_misses: 3,
+        unseen_share_alarm_pct: share_alarm,
+        unseen_share_stop_pct: share_stop,
+        unseen_peak_alarm_pct: peak_alarm,
+        unseen_peak_stop_pct: peak_stop,
+    }
+}
+
+fn unseen_reading(share_pct: f64, peak_pct: [f64; 2]) -> UnseenDrive {
+    UnseenDrive {
+        share_pct,
+        peak_v: peak_pct.iter().map(|p| p / 10.0).collect(),
+        peak_pct: peak_pct.to_vec(),
+    }
+}
+
+#[test]
+fn mimo_twr_an_unseen_drive_limit_is_reached_at_its_value_not_only_over_it() {
+    use crate::run::judge_unseen;
+    let drives = vec!["d1".to_string(), "d2".to_string()];
+    let lim = unseen_limits(Some(5.0), Some(20.0), Some(10.0), Some(25.0));
+    // Each alarm at its value exactly: raised, and recorded by kind.
+    let (stop, alarms) = judge_unseen(&lim, &drives, Some(&unseen_reading(5.0, [1.0, 10.0])));
+    assert_eq!(stop, None);
+    let kinds: Vec<_> = alarms.iter().map(|t| (t.kind, t.channel.clone())).collect();
+    assert_eq!(
+        kinds,
+        vec![
+            (TripKind::UnseenShare, None),
+            (TripKind::UnseenPeak, Some("d2".to_string()))
+        ]
+    );
+    // Just under both alarms: nothing.
+    let (stop, alarms) = judge_unseen(&lim, &drives, Some(&unseen_reading(4.999, [9.999, 1.0])));
+    assert_eq!((stop, alarms.len()), (None, 0));
+    // The share stop at its value exactly.
+    let (stop, alarms) = judge_unseen(&lim, &drives, Some(&unseen_reading(20.0, [1.0, 1.0])));
+    let t = stop.expect("the share stop at its value");
+    assert_eq!(
+        (t.kind, t.value, t.bound),
+        (TripKind::UnseenShare, 20.0, 20.0)
+    );
+    assert!(alarms.is_empty());
+    // The peak stop at its value exactly, naming the drive.
+    let (stop, _) = judge_unseen(&lim, &drives, Some(&unseen_reading(1.0, [25.0, 2.0])));
+    let t = stop.expect("the peak stop at its value");
+    assert_eq!(
+        (t.kind, t.channel.as_deref(), t.value),
+        (TripKind::UnseenPeak, Some("d1"), 25.0)
+    );
+    // Stops at 100: a share of the whole reaches the share's.
+    let hundred = unseen_limits(None, Some(100.0), None, Some(100.0));
+    let (stop, _) = judge_unseen(&hundred, &drives, Some(&unseen_reading(100.0, [1.0, 1.0])));
+    assert_eq!(stop.map(|t| t.kind), Some(TripKind::UnseenShare));
+}
+
+#[test]
+fn mimo_twr_an_unseen_drive_reading_that_is_not_a_number_or_cannot_be_made_reaches_any_stop() {
+    use crate::run::judge_unseen;
+    let drives = vec!["d1".to_string(), "d2".to_string()];
+    let nan_share = unseen_reading(f64::NAN, [1.0, 1.0]);
+    let nan_peak = unseen_reading(1.0, [1.0, f64::NAN]);
+    for (share_stop, peak_stop, want) in [
+        (Some(20.0), Some(25.0), Some(TripKind::UnseenShare)),
+        (Some(100.0), None, Some(TripKind::UnseenShare)),
+        (None, Some(25.0), Some(TripKind::UnseenPeak)),
+        (None, Some(100.0), Some(TripKind::UnseenPeak)),
+        (None, None, None),
+    ] {
+        let lim = unseen_limits(None, share_stop, None, peak_stop);
+        for u in [Some(&nan_share), Some(&nan_peak), None] {
+            let (stop, alarms) = judge_unseen(&lim, &drives, u);
+            assert_eq!(
+                stop.as_ref().map(|t| t.kind),
+                want,
+                "{share_stop:?} {peak_stop:?} {u:?}"
+            );
+            if let Some(t) = stop {
+                assert_eq!(t.value, 100.0, "{t:?}");
+            }
+            assert!(alarms.is_empty());
+        }
+    }
+}
+
+#[test]
+fn mimo_twr_an_unseen_drive_stop_at_100_or_off_is_not_stated() {
+    let on = unseen_limits(None, Some(99.9), None, Some(99.9));
+    assert!(on.unseen_guard_stated());
+    assert!(on.unseen_stops_off().is_empty());
+    for (share, peak, off) in [
+        (Some(100.0), Some(25.0), vec!["unseen_share_stop_pct"]),
+        (Some(20.0), Some(100.0), vec!["unseen_peak_stop_pct"]),
+        (
+            Some(150.0),
+            None,
+            vec!["unseen_share_stop_pct", "unseen_peak_stop_pct"],
+        ),
+        (
+            None,
+            Some(f64::NAN),
+            vec!["unseen_share_stop_pct", "unseen_peak_stop_pct"],
+        ),
+    ] {
+        let l = unseen_limits(None, share, None, peak);
+        assert!(!l.unseen_guard_stated(), "{share:?} {peak:?}");
+        assert_eq!(l.unseen_stops_off(), off);
+    }
+}
+
+/// On a square setup the engine reads, and so judges, drive outside the band
+/// alone. The 2 x 2 setup with a model in which both controls see only the
+/// drives' sum on every line (rank one): the drives in opposition on a line
+/// of the band are drive the model says no control sees, which a split of
+/// the band reads as all unseen; the engine does not read it, so no stop or
+/// alarm, at limits far under it. A steady offset on a drive is outside the
+/// band and is read and stopped.
+#[test]
+fn mimo_twr_a_square_setup_judges_drive_outside_the_band_and_not_a_rank_deficient_band() {
+    use crate::judge::{projection, unseen_drive};
+    use crate::run::judge_unseen;
+    let lines = 513;
+    let mut response = MatrixStack::zeros(lines, 2, 2);
+    for k in 0..lines {
+        for r in 0..2 {
+            for c in 0..2 {
+                response.set(k, r, c, C64::new(1.0, 0.0));
+            }
+        }
+    }
+    let model = crate::setup::Model {
+        grid_df_hz: 1.0,
+        response,
+        limit_response: MatrixStack::zeros(lines, 0, 2),
+        coherence: vec![1.0; 2 * lines],
+        limit_coherence: vec![],
+        trusted: vec![true; 2 * lines],
+        coherence_floor: None,
+        condition: vec![f64::INFINITY; lines],
+    };
+    let (mut e, fired) = armed_on_record();
+    assert!(!e.judges_in_band());
+    let _ = e.take_model(model.clone(), &[1.0, 1.0]);
+    let r = e.record();
+    let (n, fs) = (r.record_len, r.fs_hz);
+    let mid = 0.5 * (r.band_hz[0] + r.band_hz[1]);
+    let k = (mid * n as f64 / fs).round();
+    let tone: Vec<f64> = (0..n)
+        .map(|t| 0.5 * (std::f64::consts::TAU * k * t as f64 / n as f64).cos())
+        .collect();
+    let opposed: Vec<f64> = tone
+        .iter()
+        .copied()
+        .chain(tone.iter().map(|v| -v))
+        .collect();
+    let band = (r.band_hz[0], r.band_hz[1]);
+    // Split in the band, the model calls all of it unseen.
+    let split = unseen_drive(
+        &opposed,
+        2,
+        projection(&model).as_ref(),
+        true,
+        1.0,
+        fs,
+        band,
+        &[1.0, 1.0],
+    )
+    .expect("a reading");
+    assert!(split.share_pct > 99.0, "{split:?}");
+    // The engine on the square setup: nothing in band is read or judged.
+    let tight = unseen_limits(Some(1e-6), Some(1e-6), Some(1e-6), Some(1e-6));
+    let drives = vec!["2".to_string(), "3".to_string()];
+    let u = e.read_unseen(&opposed).expect("a reading");
+    assert!(u.share_pct < 1e-12 && u.worst_peak().0 < 1e-9, "{u:?}");
+    let (stop, alarms) = judge_unseen(&tight, &drives, Some(&u));
+    assert_eq!((stop, alarms.len()), (None, 0), "{u:?}");
+    // A steady 0.3 V on the first drive: outside the band, read whole and
+    // stopped at the defaults on its peak, 30 % of the 1 V ceiling.
+    let mut offset = opposed.clone();
+    for v in offset[..n].iter_mut() {
+        *v += 0.3;
+    }
+    let u = e.read_unseen(&offset).expect("a reading");
+    assert!((u.peak_v[0] - 0.3).abs() < 1e-9, "{u:?}");
+    let defaults = unseen_limits(Some(5.0), Some(20.0), Some(10.0), Some(25.0));
+    let (stop, _) = judge_unseen(&defaults, &drives, Some(&u));
+    let t = stop.expect("stopped");
+    assert_eq!(
+        (t.kind, t.channel.as_deref()),
+        (TripKind::UnseenPeak, Some("2"))
+    );
+    assert!(!fired.load(std::sync::atomic::Ordering::SeqCst));
 }

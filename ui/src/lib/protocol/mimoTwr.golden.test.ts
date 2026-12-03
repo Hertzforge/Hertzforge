@@ -21,7 +21,7 @@ const BIN = ALL.filter((f) => f.endsWith('.bin')).sort();
 const readJson = (name: string) => JSON.parse(readFileSync(`${DIR}${name}`, 'utf-8'));
 
 /** Every member a state carries, as the shell's type names them. */
-const STATE_KEYS = ['alarm', 'clock', 'controls', 'drives', 'end', 'grid', 'identification', 'last_play', 'law', 'level_db', 'levels_db', 'limits', 'misses', 'mode', 'monitors', 'phase', 'plays', 'prediction', 'progress', 'record', 'run_id', 'rung', 'segmenting', 'shape', 'source', 'state', 'station', 'structure', 't_s', 'title'];
+const STATE_KEYS = ['alarm', 'clock', 'controls', 'drives', 'end', 'grid', 'identification', 'last_play', 'law', 'level_db', 'levels_db', 'limits', 'misses', 'mode', 'monitors', 'phase', 'plays', 'prediction', 'progress', 'record', 'run_id', 'rung', 'segmenting', 'shape', 'source', 'state', 'station', 'structure', 't_s', 'title', 'unseen_hold'];
 
 describe('the MIMO TWR goldens', () => {
 	it('are all here', () => {

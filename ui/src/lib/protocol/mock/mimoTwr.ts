@@ -41,7 +41,9 @@ import type {
 	MimoTwrRunState,
 	MimoTwrState,
 	MimoTwrSubscribePlot,
-	MimoTwrTrip
+	MimoTwrTrip,
+	MimoTwrUnseenHold,
+	MimoTwrUnseenHoldChoice
 } from '../mimoTwr';
 import { MIMO_TWR_CHECK_VERSION, MIMO_TWR_DEFAULT_LIMITS, MIMO_TWR_DEFAULT_TOLERANCES } from '../mimoTwr';
 import { MockError, type MockConnection, type MockMethod } from './socket';
@@ -276,6 +278,8 @@ interface Run {
 	timer: ReturnType<typeof setInterval> | null;
 	record: RunRecordRef | null;
 	lawMisses: number;
+	/** The unseen drive's hold in force, as the service shows it. */
+	unseenHold: MimoTwrUnseenHold | null;
 }
 
 export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
@@ -313,7 +317,8 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 				run_id: null, state: 'unconfigured', phase: 'idle', title: '', source: null, station: null, structure: null, grid: null, clock: 'unknown',
 				shape: null, controls: 0, drives: 0, limits: 0, monitors: 0, mode: 'auto', levels_db: [], level_db: null, rung: null,
 				plays: { done: 0, at_rung: 0, of_rung: 0, repeats: 0, of_repeats: null }, progress: null, t_s: null, alarm: false,
-				identification: null, prediction: null, segmenting: null, last_play: null, law: null, misses: 0, record: null, end: null
+				identification: null, prediction: null, segmenting: null, last_play: null, law: null, misses: 0, record: null, end: null,
+				unseen_hold: null
 			};
 		}
 		const started = r.state !== 'configured';
@@ -347,7 +352,8 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			law: { id: r.law.id, name: r.law.name, version: r.law.version, sha256: r.law.sha256, params: { ...r.config.law.params } },
 			misses: r.lawMisses,
 			record: r.record ? { ...r.record } : null,
-			end: r.end
+			end: r.end,
+			unseen_hold: r.unseenHold
 		};
 	}
 
@@ -632,6 +638,7 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			drive_vpk: predicted.map((d) => round(d.peak_v * scale * (1 + 0.03 * (k % 2)), 3)),
 			limit_peak: limitBounds.map((b, j) => round(b * (0.38 + 0.04 * j) * scale, 3)),
 			full_level_drive_rms: predicted.length ? round(Math.sqrt(predicted.reduce((a, d) => a + d.rms_v ** 2, 0) / predicted.length) * (1 + 0.03 * (k % 2)), 4) : null,
+			unseen_drive: { share_pct: r.drives.length > r.controls.length ? round(0.6 + 0.1 * rung, 2) : 0, peak_v: predicted.map((d) => (r.drives.length > r.controls.length ? round(d.peak_v * scale * 0.02, 4) : 0)), peak_pct: predicted.map((d) => (r.drives.length > r.controls.length ? round((100 * d.peak_v * scale * 0.02) / d.ceiling_v, 2) : 0)) },
 			law_misses: 0,
 			law_fault: null,
 			law: r.rows.length === 0 ? null : { used: true, miss: null, miss_segment: null, call: 'iterate', segments: r.derived.segmenting?.count ?? 1, call_ms: round(38 + 4 * r.controls.length, 1), values, model_changed_lines: r.law.changes_model ? 120 - 30 * k : null, law_flagged: false },
@@ -998,7 +1005,8 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			end: null,
 			timer: null,
 			record: null,
-			lawMisses: 0
+			lawMisses: 0,
+			unseenHold: null
 		};
 	}
 
@@ -1020,6 +1028,23 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 				refuse('refused', 'ceiling_missing', `A run on a hardware station needs a ceiling on every drive; ${names.length === 1 ? 'drive' : 'drives'} ${names.join(', ')} ${names.length === 1 ? 'has' : 'have'} none.`, {
 					channels: names,
 					errors: missing.map(({ x, i }) => ({ reason: 'ceiling_missing', field: `config.channels[${i}].ceiling_vpk`, message: `Drive ${x.channel} has no ceiling; a hardware station needs one.` }))
+				});
+			}
+			// As the service: every setup on hardware states both of the unseen drive's stops as
+			// numbers under 100 %; a stop at 100 % or more is off in effect.
+			const lim = { ...MIMO_TWR_DEFAULT_LIMITS, ...r.config.limits };
+			const off = (['unseen_share_stop_pct', 'unseen_peak_stop_pct'] as const).filter((k) => {
+				const v = lim[k];
+				return v === null || !(v < 100);
+			});
+			if (off.length) {
+				const judged =
+					r.drives.length > r.controls.length
+						? `with more drives (${r.drives.length}) than controls (${r.controls.length}) the guard judges the drive the controls do not see and the drive outside the band`
+						: `with ${r.drives.length} drives and ${r.controls.length} controls the guard judges the drive outside the band`;
+				refuse('refused', 'unseen_guard_off', `A run on a hardware station needs both of the unseen drive's stops as numbers under 100 % (${judged}); ${off.join(' and ')} ${off.length === 1 ? 'is' : 'are'} off, or at 100 % or more, which is off in effect.`, {
+					fields: off,
+					errors: off.map((k) => ({ reason: 'unseen_guard_off', field: `config.limits.${k}`, message: 'The stop is off, or at 100 % or more, which never stops a play; a hardware station needs a number under 100.' }))
 				});
 			}
 		}
@@ -1100,6 +1125,27 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 		'mimo_twr.resolve_hold': (params, conn) => {
 			host.own(conn);
 			const r = needRun();
+			if (params.choice !== undefined) {
+				// The unseen drive's hold: one choice of those it offers; a choice not offered changes nothing.
+				if (r.state !== 'held' || r.phase !== 'unseen_drive_hold' || !r.unseenHold) return wrong(r, 'Answering the hold');
+				const h = r.unseenHold;
+				const choice = params.choice as MimoTwrUnseenHoldChoice;
+				if (!h.choices.includes(choice)) refuse('refused', 'choice_not_offered', `${String(params.choice)} is not offered; the hold offers ${h.choices.join(', ')}.`, { choice: params.choice });
+				r.unseenHold = null;
+				addLog('override', `The unseen drive hold answered: ${choice.replace('_', ' ')}.`);
+				if (choice === 'end') {
+					end(r, 'safe_stop', h.trip, h.message);
+					return stateOf(r);
+				}
+				r.state = 'running';
+				if (choice === 'rung_down') {
+					r.rung = Math.max(0, (r.rung ?? 0) - 1);
+					r.atRung = 0;
+					r.phase = 'waiting';
+				} else beginPlay(r, 'correction');
+				stateChanged(true);
+				return stateOf(r);
+			}
 			if (r.state !== 'held' || r.phase !== 'prediction_hold' || !r.prediction) return wrong(r, 'Resolve the hold');
 			const answers = Array.isArray(params.answers) ? (params.answers as { channel?: unknown; choice?: unknown; gate_pct?: unknown }[]) : null;
 			if (!answers) refuse('bad_request', 'bad_params', 'Give an answer for every held control.', { param: 'answers' });

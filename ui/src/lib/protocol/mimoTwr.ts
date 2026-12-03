@@ -33,7 +33,7 @@ export const MIMO_TWR_WORLD = 'twr_mimo';
 export const MIMO_TWR_BUILTIN_LAWS = ['matrix', 'gradient', 'paired'] as const;
 
 /** The law check a law, a file or a built-in, must have passed, at this version, to drive hardware. */
-export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 7';
+export const MIMO_TWR_CHECK_VERSION = 'mimo-twr-check 8';
 
 /** The built-in laws that run on the simulator only, whatever their check record. */
 export const MIMO_TWR_SIMULATOR_ONLY = ['gradient', 'paired'] as const;
@@ -46,6 +46,8 @@ export type MimoTwrRefusalReason =
 	| 'law_segmenting_not_accepted'
 	| 'law_file_over_cap'
 	| 'ceiling_missing'
+	| 'unseen_guard_off'
+	| 'choice_not_offered'
 	| 'station_changed';
 
 /**
@@ -200,13 +202,29 @@ export interface MimoTwrLimits {
 	first_drive_ratio: number;
 	divergence_plays: number;
 	law_misses: number;
+	/** The unseen drive's alarm and stop on its share of the whole drive's energy, percent; null is off. Judged on every setup: drive outside the band, DC included, always; in-band drive the controls do not see with more drives than controls only. */
+	unseen_share_alarm_pct: number | null;
+	unseen_share_stop_pct: number | null;
+	/** The unseen drive's alarm and stop on its peak on any drive, percent of that drive's ceiling; null is off. */
+	unseen_peak_alarm_pct: number | null;
+	unseen_peak_stop_pct: number | null;
 }
 
 /** The protocol's tolerances when a configuration leaves them out: 1 point out, the first sample over the abort band (A-20). */
 export const MIMO_TWR_DEFAULT_TOLERANCES: MimoTwrTolerances = { gate_pct: 10, envelope_alarm_frac: 0.25, envelope_abort_frac: 0.5, envelope_points_out: 1 };
 
 /** The protocol's guards when a configuration leaves them out: the first drive may predict twice the reference's peak. */
-export const MIMO_TWR_DEFAULT_LIMITS: MimoTwrLimits = { max_peak_rise_db: 10, max_line_rise_db: 10, first_drive_ratio: 2, divergence_plays: 3, law_misses: 3 };
+export const MIMO_TWR_DEFAULT_LIMITS: MimoTwrLimits = {
+	max_peak_rise_db: 10,
+	max_line_rise_db: 10,
+	first_drive_ratio: 2,
+	divergence_plays: 3,
+	law_misses: 3,
+	unseen_share_alarm_pct: 5,
+	unseen_share_stop_pct: 20,
+	unseen_peak_alarm_pct: 10,
+	unseen_peak_stop_pct: 25
+};
 
 export interface MimoTwrConfig {
 	title: string;
@@ -359,6 +377,7 @@ export type MimoTwrPhase =
 	| 'predicting'
 	| 'coherence_hold'
 	| 'prediction_hold'
+	| 'unseen_drive_hold'
 	| 'awaiting_review'
 	| 'iterating'
 	| 'playing'
@@ -382,7 +401,9 @@ export type MimoTwrTripKind =
 	| 'not_converged'
 	| 'law_fault'
 	| 'operator'
-	| 'station';
+	| 'station'
+	| 'unseen_share'
+	| 'unseen_peak';
 
 /** One sample's excursion against its abort band. */
 export interface MimoTwrExcursion {
@@ -484,6 +505,23 @@ export interface MimoTwrState {
 	/** The run's folder, from arm on. */
 	record: RunRecordRef | null;
 	end: MimoTwrEnd | null;
+	/** The unseen drive's hold in force; null except in `unseen_drive_hold`. */
+	unseen_hold: MimoTwrUnseenHold | null;
+}
+
+/** An answer to the unseen drive's hold. */
+export type MimoTwrUnseenHoldChoice = 'replay_last' | 'rung_down' | 'end';
+
+/** The unseen drive's hold: the play its stop refused, why, and the choices it offers. */
+export interface MimoTwrUnseenHold {
+	/** The index the refused play would have had, from 1. */
+	play: number;
+	level_db: number;
+	trip: MimoTwrTrip;
+	/** The refused drive's reading; null when it could not be read (counted as 100 percent unseen). */
+	reading: MimoTwrUnseenDrive | null;
+	message: string;
+	choices: MimoTwrUnseenHoldChoice[];
 }
 
 // ---- Plays ----
@@ -525,6 +563,16 @@ export interface MimoTwrLawCall {
 	law_flagged: boolean;
 }
 
+/** The part of a play's drive the controls do not see, by the identified model. */
+export interface MimoTwrUnseenDrive {
+	/** Its energy over the drive's in the band, percent. */
+	share_pct: number;
+	/** Each drive's peak of it, V, in drive order. */
+	peak_v: number[];
+	/** That peak over the drive's ceiling, percent, in drive order. */
+	peak_pct: number[];
+}
+
 export interface MimoTwrPlayRow {
 	index: number;
 	kind: MimoTwrPlayKind;
@@ -543,6 +591,8 @@ export interface MimoTwrPlayRow {
 	limit_peak: (number | null)[];
 	/** The rms over every drive and frame of the play's drive at full level (before the rung's scale), V; null when not known. */
 	full_level_drive_rms: number | null;
+	/** The part of the drive the controls do not see, read before the play; null when not known. */
+	unseen_drive: MimoTwrUnseenDrive | null;
 	law_misses: number;
 	law_fault: string | null;
 	law: MimoTwrLawCall | null;
