@@ -37,7 +37,7 @@
 //!   are EXCLUDED from the mean-preserving renormalization set, so the shape loop may
 //!   not re-inflate a bin the notch is holding down or a bin it does not trust.
 
-use hertzforge_dsp::frf::{h_inverse_regularized, suggest_epsilon};
+use hertzforge_dsp::frf::h_inverse_regularized;
 use hertzforge_dsp::sine::AmplitudeServo;
 use serde::{Deserialize, Serialize};
 
@@ -622,14 +622,12 @@ impl NotchSet {
 /// converged `hertzforge-demo` trim, with the trust/clamp/divergence gates active.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HinvConfig {
-    /// Tikhonov epsilon for the H-inverse seed. `None` = use the
-    /// [`hertzforge_dsp::frf::suggest_epsilon`] `(beta*Hmax)^2` policy with
-    /// [`Self::suggest_beta`]. `Some(eps)` uses `eps` directly (Tikhonov
-    /// owns inversion softening).
+    /// Tikhonov epsilon for the H-inverse seed, in `|H|^2` units. `None` (the
+    /// default) seeds from the exact inverse on every line at or above the trust
+    /// gate's gain floor ([`Self::trust_h_floor_frac`]) and from the floor's gain
+    /// on the lines below it. `Some(eps)` uses `conj(H)/(|H|^2 + eps)` on every
+    /// line, as the operator chose.
     pub lambda: Option<f64>,
-    /// The `beta` fed to [`hertzforge_dsp::frf::suggest_epsilon`] when `lambda` is `None`
-    /// (the fraction of peak `|H|` below which the plant is treated as un-driveable).
-    pub suggest_beta: f64,
     /// Measurement TRUST gate: coherence floor. A bin with coherence
     /// below this SKIPS its shape-trim update this iteration (drive shape held).
     /// Default 0.5.
@@ -681,7 +679,6 @@ impl Default for HinvConfig {
     fn default() -> Self {
         HinvConfig {
             lambda: None,
-            suggest_beta: 0.05,
             trust_coherence_floor: 0.5,
             trust_h_floor_frac: 0.05,
             max_correction_db_per_iter: 2.0,
@@ -711,12 +708,6 @@ impl HinvConfig {
             }
         }
         let in_open01 = |x: f64| x > 0.0 && x < 1.0;
-        if !in_open01(self.suggest_beta) {
-            return Err(ControlError::BadConfig(format!(
-                "suggest_beta must be in (0,1) (got {})",
-                self.suggest_beta
-            )));
-        }
         if self.trust_coherence_floor.is_nan() || !(0.0..=1.0).contains(&self.trust_coherence_floor)
         {
             return Err(ControlError::BadConfig(format!(
@@ -806,10 +797,10 @@ pub struct HinvKnob {
 
 impl HinvConfig {
     /// The operator knobs, in form order: the [`HinvConfig`] fields an operator
-    /// sets today. The rest (`suggest_beta`, the `servo_*` settings) are not
+    /// sets today. The rest (the `servo_*` settings) are not
     /// operator knobs, and `svd_keep` has no effect on a single-output law.
     ///
-    /// `lambda` is `None` (the suggest policy) when its knob is 0.
+    /// `lambda` is `None` (the floored exact inverse) when its knob is 0.
     pub const KNOBS: &'static [HinvKnob] = &[
         HinvKnob {
             key: "damping",
@@ -859,8 +850,9 @@ impl HinvConfig {
             key: "lambda",
             label: "Inversion regularization",
             help: "Regularization of the plant inverse the starting drive is shaped from, in \
-                   the plant's power-gain units. 0 chooses it from the plant: the square of a \
-                   twentieth of the peak gain.",
+                   the plant's power-gain units. 0 inverts the plant exactly on every line at \
+                   or above the trust gain floor, and shapes the lines below it as if their \
+                   gain were the floor.",
             unit: "",
             kind: KnobKind::Number,
             min: 0.0,
@@ -897,7 +889,7 @@ impl HinvConfig {
 
     /// Set the knob `key` to `value`. Rejects a key that is not a knob, a value
     /// outside the knob's range, and a fractional value for a whole-number knob,
-    /// leaving the config unchanged. `lambda` 0 is the suggest policy (`None`).
+    /// leaving the config unchanged. `lambda` 0 is the floored exact inverse (`None`).
     pub fn set_knob(&mut self, key: &str, value: f64) -> Result<(), ControlError> {
         let Some(k) = Self::KNOBS.iter().find(|k| k.key == key) else {
             return Err(ControlError::BadConfig(format!("`{key}` is not a knob")));
@@ -932,9 +924,11 @@ impl HinvConfig {
 /// # Structure (the demo trim, hardened)
 ///
 /// - **Seed** ([`Self::init`]): from the low-level system-ID measurement, seed the
-///   per-bin drive shape from the Tikhonov-regularized plant inverse so the RESPONSE
-///   matches the target: `shape[k] = target[k] / |H|^2[k]` (Tikhonov softens the
-///   divide at anti-resonances). Only in-band bins are ever driven.
+///   per-bin drive shape from the plant inverse so the RESPONSE matches the
+///   target: `shape[k] = target[k] / |H|^2[k]`, exact on every line at or above
+///   the trust gate's gain floor, with `|H|^2` held at the floor below it (or
+///   Tikhonov-regularized when the operator sets `lambda`). Only in-band bins are
+///   ever driven.
 /// - **Level** ([`Self::iterate`]): a scalar [`hertzforge_dsp::sine::AmplitudeServo`]
 ///   holds the in-band RMS on target - velocity-form dB PI, rate-clamped, with the
 ///   fault-hold on a dead measurement and an absolute drive ceiling. It owns the
@@ -946,12 +940,16 @@ impl HinvConfig {
 ///   renormalization set, with every step clamped to `max_correction_db_per_iter`
 ///   and divergence tracked per bin.
 ///
-/// # Trust gate vs Tikhonov (the reconciliation)
+/// # Seed floor vs trust gate
 ///
-/// These are DIFFERENT mechanisms and both are active:
+/// These are DIFFERENT mechanisms that share one gain floor:
 ///
-/// - **Tikhonov** (`lambda`) softens the INVERSION: at a low-`|H|` bin it attenuates
-///   the seed drive toward zero (never "holds"). This is the one-shot seed policy.
+/// - **The seed floor** bounds the one-shot INVERSION: a line whose `|H|` is
+///   below `trust_h_floor_frac * max|H|` is seeded at the floor's inverse gain
+///   instead of its own. A line above it is seeded exactly, so the starting drive
+///   is not short of `target / |H|^2` where the plant gain rolls off. An explicit
+///   `lambda` replaces this with Tikhonov softening, which attenuates the seed
+///   toward zero at a low-`|H|` line.
 /// - **The trust gate** (`trust_coherence_floor`, `trust_h_floor_frac`) decides each
 ///   ITERATION whether a bin's shape-trim UPDATE applies: an untrusted bin's drive
 ///   shape is HELD (not chased into noise). The scalar servo still owns level with
@@ -1152,33 +1150,57 @@ impl HinvLaw {
         mask
     }
 
-    /// Seed the drive shape from the Tikhonov-regularized plant inverse over the
-    /// in-band window (Tikhonov owns the inversion softening).
+    /// Seed the drive shape from the plant inverse over the in-band window:
+    /// `shape[k] = target[k] / |H|^2[k]`.
+    ///
+    /// With no `lambda` the inverse is exact on every line whose `|H|^2` is at or
+    /// above the trust gate's gain floor, `(trust_h_floor_frac * Hmax)^2` with
+    /// `Hmax` the in-band peak (the floor [`Self::untrusted_mask`] uses). A line
+    /// below the floor is seeded as if its gain were the floor, so the seed's
+    /// inverse gain is bounded by the rule the gate holds lines with. A line
+    /// whose `|H|^2` is zero (or a floor of zero under it) gets no drive.
+    ///
+    /// An explicit `lambda` is the operator's Tikhonov regularization and is
+    /// honored as given: `|Hinv|^2 = |H|^2 / (|H|^2 + lambda)^2`.
     fn seed_shape(&mut self, inputs: &LoopInputs) {
         let (lo, hi) = self.band;
         let hi = hi.min(inputs.h_mag2.len());
-        // Build a complex H with zero phase from |H|^2 (phase is irrelevant to the
-        // magnitude-only SISO seed; h_inverse_regularized only uses |H|^2 in its
-        // denominator, and for a real (re,0) input returns a real inverse).
-        let h: Vec<(f64, f64)> = inputs.h_mag2[lo..hi]
-            .iter()
-            .map(|&h2| (h2.max(0.0).sqrt(), 0.0))
-            .collect();
-        // Epsilon: explicit lambda, else the suggest_epsilon (beta*Hmax)^2 policy on
-        // the IN-BAND H only (out-of-band bins carry no drive so their |H| is noise-
-        // dominated and would blow up a whole-spectrum epsilon - hertzforge-demo lesson).
-        let eps = match self.cfg.lambda {
-            Some(l) => l.max(1e-30),
-            None => suggest_epsilon(&h, self.cfg.suggest_beta).max(1e-30),
-        };
-        let hinv = h_inverse_regularized(&h, eps);
         for s in self.shape.iter_mut() {
             *s = 0.0;
         }
-        // shape[k] = target[k] * |Hinv[k]|^2  (=> response = |H|^2 * drive ~ target).
-        for (i, k) in (lo..hi).enumerate() {
-            let (re, im) = hinv[i];
-            self.shape[k] = (self.target[k] * (re * re + im * im)).max(0.0);
+        match self.cfg.lambda {
+            Some(l) => {
+                // Build a complex H with zero phase from |H|^2 (phase is irrelevant
+                // to the magnitude-only SISO seed; h_inverse_regularized only uses
+                // |H|^2 in its denominator, and for a real (re,0) input returns a
+                // real inverse).
+                let h: Vec<(f64, f64)> = inputs.h_mag2[lo..hi]
+                    .iter()
+                    .map(|&h2| (h2.max(0.0).sqrt(), 0.0))
+                    .collect();
+                let hinv = h_inverse_regularized(&h, l.max(1e-30));
+                // shape[k] = target[k] * |Hinv[k]|^2  (=> response = |H|^2 * drive ~ target).
+                for (i, k) in (lo..hi).enumerate() {
+                    let (re, im) = hinv[i];
+                    self.shape[k] = (self.target[k] * (re * re + im * im)).max(0.0);
+                }
+            }
+            None => {
+                // The floor over the IN-BAND window only: out-of-band lines carry
+                // no drive, so their |H| is noise-dominated.
+                let peak_h2 = inputs.h_mag2[lo..hi].iter().copied().fold(0.0f64, f64::max);
+                let floor2 = self.cfg.trust_h_floor_frac.powi(2) * peak_h2;
+                for k in lo..hi {
+                    let h2 = inputs.h_mag2[k];
+                    if h2.is_nan() || h2 <= 0.0 {
+                        continue;
+                    }
+                    let den = h2.max(floor2);
+                    if den.is_finite() {
+                        self.shape[k] = (self.target[k] / den).max(0.0);
+                    }
+                }
+            }
         }
     }
 

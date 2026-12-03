@@ -212,14 +212,6 @@ fn config_rejects_every_bad_knob() {
             ..Default::default()
         },
         HinvConfig {
-            suggest_beta: 0.0,
-            ..Default::default()
-        },
-        HinvConfig {
-            suggest_beta: 1.0,
-            ..Default::default()
-        },
-        HinvConfig {
             trust_coherence_floor: -0.1,
             ..Default::default()
         },
@@ -332,10 +324,8 @@ fn init_seed_matches_target_over_flat_unit_plant() {
         band,
     };
     let out = law.init(&fx.inputs()).expect("valid inputs");
-    // In-band bins ~ target. Not EXACT: the Tikhonov seed softens the divide, so with
-    // the default beta=0.05 on a unit plant the drive is target/(1+eps)^2 with
-    // eps=(0.05)^2, i.e. ~0.5% low. That softening is intended Tikhonov behavior, not error;
-    // allow ~1.5%. The point is the flat unit plant reproduces the flat target shape.
+    // In-band bins equal the target: every line is at the peak gain, far above the
+    // trust gain floor, so the seed is the exact inverse.
     for (k, (&d, &t)) in out
         .drive_psd
         .iter()
@@ -345,13 +335,120 @@ fn init_seed_matches_target_over_flat_unit_plant() {
         .skip(band.0)
     {
         assert!(
-            (d - t).abs() < 1.5e-2 * t.max(1e-9),
+            (d - t).abs() < 1e-12 * t.max(1e-9),
             "bin {k}: seed drive {d} != target {t}"
         );
     }
     // Out-of-band stays zero.
     assert_eq!(out.drive_psd[0], 0.0);
     assert_eq!(out.drive_psd[n - 1], 0.0);
+}
+
+/// A plant that rolls off toward the low end of the band, as an electrodynamic
+/// shaker's acceleration gain does: a line at 0.03 of the in-band peak (under
+/// the 0.05 trust gain floor), then lines at 0.08, 0.15 and 0.2, and the peak
+/// gain 1 over the rest.
+fn low_end_rolloff_fixture() -> (Fixture, Vec<f64>) {
+    let n = 40;
+    let band = (4, 36);
+    let target = flat_target(n, band.0, band.1, 0.01);
+    let mut h = vec![1.0f64; n];
+    for (k, v) in h.iter_mut().enumerate().take(band.1).skip(band.0) {
+        *v = match k {
+            4 => 0.03,
+            5..=6 => 0.08,
+            7..=8 => 0.15,
+            9..=12 => 0.2,
+            _ => 1.0,
+        };
+    }
+    let h_mag2: Vec<f64> = h.iter().map(|&x| x * x).collect();
+    let fx = Fixture {
+        target: target.clone(),
+        measured: target.clone(),
+        h_mag2,
+        coherence: vec![1.0; n],
+        notched: vec![],
+        level_db: 0.0,
+        df_hz: 1.0,
+        band,
+    };
+    (fx, target)
+}
+
+#[test]
+fn seed_is_the_exact_inverse_on_lines_above_the_trust_gain_floor() {
+    // Lines at 0.08, 0.15 and 0.2 of the peak gain are above the 0.05 trust
+    // floor, so the seed is target/|H|^2 there. A (0.05*Hmax)^2 Tikhonov seed
+    // is short by (1 + eps/|H|^2)^2: -2.9 dB at 0.08, -0.9 dB at 0.15, -0.5 dB
+    // at 0.2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let mut law = HinvLaw::new(HinvConfig::default(), &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    let mut worst = 0.0f64;
+    for k in 5..=12 {
+        let want = target[k] / fx.h_mag2[k];
+        let err_db = 10.0 * (out.drive_psd[k] / want).log10();
+        eprintln!(
+            "line {k}: |H| {:.2} seed {err_db:+.3} dB",
+            fx.h_mag2[k].sqrt()
+        );
+        worst = worst.max(err_db.abs());
+    }
+    assert!(worst < 0.1, "seed off target/|H|^2 by {worst:.3} dB");
+    // The peak-gain lines are exact as well.
+    for k in 13..36 {
+        let err_db = 10.0 * (out.drive_psd[k] / target[k]).log10();
+        assert!(err_db.abs() < 0.1, "line {k}: {err_db:+.3} dB");
+    }
+}
+
+#[test]
+fn seed_holds_a_line_under_the_trust_gain_floor_at_the_floor() {
+    // A line at 0.03 of the peak is under the 0.05 floor: its seed is target over
+    // the floor's |H|^2, (0.05 * 1)^2, finite and bounded, not target/0.03^2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let cfg = HinvConfig::default();
+    let floor2 = (cfg.trust_h_floor_frac * 1.0f64).powi(2);
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    let d = out.drive_psd[4];
+    let want = target[4] / floor2;
+    let err_db = 10.0 * (d / want).log10();
+    eprintln!("gated line: seed {d:.4e}, target/floor {want:.4e}, {err_db:+.3} dB");
+    assert!(d.is_finite() && d > 0.0, "gated seed {d}");
+    assert!(
+        err_db.abs() < 0.01,
+        "gated seed off target/floor by {err_db:+.3} dB"
+    );
+    // And a line with no measured gain at all gets no drive.
+    let mut fx0 = fx;
+    fx0.h_mag2[4] = 0.0;
+    let mut law0 = HinvLaw::new(HinvConfig::default(), &target, fx0.band, 1.0).unwrap();
+    let out0 = law0.init(&fx0.inputs()).expect("valid inputs");
+    assert_eq!(out0.drive_psd[4], 0.0);
+}
+
+#[test]
+fn an_explicit_lambda_is_still_tikhonov() {
+    // The operator's lambda keeps its meaning: |Hinv|^2 = |H|^2/(|H|^2+lambda)^2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let lambda = 1e-2;
+    let cfg = HinvConfig {
+        lambda: Some(lambda),
+        ..Default::default()
+    };
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    for k in fx.band.0..fx.band.1 {
+        let h2 = fx.h_mag2[k];
+        let want = target[k] * h2 / (h2 + lambda).powi(2);
+        assert!(
+            (out.drive_psd[k] - want).abs() <= 1e-12 * want,
+            "line {k}: {} vs {want}",
+            out.drive_psd[k]
+        );
+    }
 }
 
 #[test]
@@ -752,6 +849,18 @@ fn config_round_trips_through_json() {
 }
 
 #[test]
+fn a_config_saved_with_the_retired_suggest_beta_still_loads() {
+    // Configs and reports written before the seed took its floor from the trust
+    // gate carry `suggest_beta`; it is ignored, not refused.
+    let mut v = serde_json::to_value(HinvConfig::default()).unwrap();
+    v.as_object_mut()
+        .unwrap()
+        .insert("suggest_beta".into(), serde_json::json!(0.05));
+    let back: HinvConfig = serde_json::from_value(v).unwrap();
+    assert_eq!(back, HinvConfig::default());
+}
+
+#[test]
 fn every_operator_knob_reads_and_sets_its_own_field() {
     let d = HinvConfig::default();
     assert!(d.validate().is_ok());
@@ -787,7 +896,7 @@ fn every_operator_knob_reads_and_sets_its_own_field() {
             );
         }
     }
-    assert_eq!(d.knob("suggest_beta"), None, "not a knob");
+    assert_eq!(d.knob("servo_rate_db_per_s"), None, "not a knob");
 }
 
 #[test]
@@ -801,13 +910,13 @@ fn a_knob_refuses_what_is_outside_its_declaration() {
         ("max_correction_db_per_iter", 0.0),
         ("divergence_n", 2.5),
         ("divergence_n", 0.0),
-        ("suggest_beta", 0.1),
+        ("servo_rate_db_per_s", 0.5),
     ] {
         assert!(c.set_knob(key, v).is_err(), "{key} = {v} was accepted");
     }
     assert_eq!(c, HinvConfig::default(), "a refused value changes nothing");
     c.set_knob("lambda", 0.0).unwrap();
-    assert_eq!(c.lambda, None, "0 is the suggest policy");
+    assert_eq!(c.lambda, None, "0 is the floored exact inverse");
     c.set_knob("lambda", 2.5e-3).unwrap();
     assert_eq!(c.lambda, Some(2.5e-3));
     c.set_knob("divergence_n", 12.0).unwrap();

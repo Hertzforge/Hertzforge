@@ -1024,7 +1024,8 @@ pub struct ControlProps {
     /// Maximum per-bin shape-trim step, dB per control loop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_correction_db_per_iter: Option<f64>,
-    /// Tikhonov epsilon for the H-inverse seed; absent = the suggest policy.
+    /// Tikhonov epsilon for the H-inverse seed; absent = the exact inverse, held
+    /// at the trust gain floor below it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lambda: Option<f64>,
     /// Consecutive same-direction clamps before a bin counts as divergent.

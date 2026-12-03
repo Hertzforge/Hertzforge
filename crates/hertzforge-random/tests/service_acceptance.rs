@@ -473,6 +473,12 @@ fn acceptance_d_envelope_abort_on_unfillable_antiresonance() {
     // A tight LOW abort band so the un-fillable null breaches abort_lo.
     cfg.alarm_db = (3.0, 12.0);
     cfg.abort_db = (6.0, 24.0);
+    // The seed inverts exactly down to the trust gain floor and holds the lines
+    // under it at the floor's gain, so a null is unfillable only where it is
+    // well under the floor. This null's deepest line is about 0.03 of the peak
+    // gain: under the default 0.05 floor the seed brings it within 5 dB. A 0.1
+    // floor leaves the bottom of the null 6 to 11 dB low, held by the gate.
+    cfg.hinv.trust_h_floor_frac = 0.1;
     // Do NOT notch (we want the envelope, not a notch, to catch it) and give the loop
     // plenty of divergence headroom so the ENVELOPE is the trip, not divergence.
     cfg.divergence_loops = 1_000;
@@ -535,6 +541,12 @@ fn acceptance_d2_lines_past_abort_under_the_budget_show_in_the_alarm() {
     cfg.drive_ceiling_vrms = 1_000.0;
     cfg.alarm_db = (3.0, 12.0);
     cfg.abort_db = (6.0, 24.0);
+    // The seed inverts exactly down to the trust gain floor and holds the lines
+    // under it at the floor's gain, so a null is unfillable only where it is
+    // well under the floor. This null's deepest line is about 0.03 of the peak
+    // gain: under the default 0.05 floor the seed brings it within 5 dB. A 0.1
+    // floor leaves the bottom of the null 6 to 11 dB low, held by the gate.
+    cfg.hinv.trust_h_floor_frac = 0.1;
     cfg.divergence_loops = 1_000;
     cfg.max_lines_out = 10_000; // never reached: the run carries on with lines past abort
 
