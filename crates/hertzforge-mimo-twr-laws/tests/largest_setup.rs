@@ -316,3 +316,121 @@ fn mimo_twr_matrix_takes_every_line_of_the_regular_model_natively_and_as_a_law_f
     assert_eq!(summed(&w[0], "corrected_lines"), 63.0 * band_lines);
     assert!(w[1].drive.iter().all(|x| x.is_finite()));
 }
+
+/// `followed` at the largest sizes with the band 20 to 2 000 Hz (3 961 grid
+/// lines; what it holds between plays grows with the band): the seed and two
+/// plays at one rung, so the second forms the two-play sums over the
+/// segments whose last-play spectra it keeps. It holds its moved model, the
+/// last play's spectra of at most 8 segments and the play's sums, which the
+/// law math states as `held_bytes`; the law file's linear memory must stay
+/// under the 256 MiB cap.
+///
+/// The record is 262 144 frames (15 segments), not 1 048 576 (63): past 8
+/// segments what the law holds does not grow with the record (asserted
+/// below) and each call's records are one segment's either way, so the
+/// memory is the same at a quarter of the time. Measured once at 1 048 576
+/// frames on the regular model: 182.4 MiB, as here, in 324 s.
+#[test]
+fn mimo_twr_followed_s_law_file_at_the_largest_setup_stays_under_the_memory_cap() {
+    use hertzforge_law_sdk::twr_mimo::math::followed::{held_bytes, HOLD_BUDGET_BYTES};
+    const CAP: usize = 256 << 20;
+    const RECORD: usize = 1 << 18;
+    let s = largest(LINES, RECORD, 2000.0);
+    let count = s.segment_count();
+    assert_eq!(count, 15);
+    let held_at = |count: usize| {
+        held_bytes(
+            N,
+            M,
+            LINES,
+            s.model.grid_df_hz,
+            FS,
+            (20.0, 2000.0),
+            SEGMENT,
+            count,
+        )
+    };
+    let held = held_at(count);
+    assert_eq!(held, held_at(63), "the same hold as at 1 048 576 frames");
+    assert!(held <= HOLD_BUDGET_BYTES);
+    let figure = law_file_lowered_bytes(N, L, M, LINES, SEGMENT);
+    let r = tone(N, RECORD, 30.0, 1.0);
+    let y = tone(N, RECORD, 30.0, 0.7);
+    let z = tone(L, RECORD, 30.0, 0.2);
+    let d = tone(M, RECORD, 30.0, 0.05);
+    let v = verdict(N);
+    let seed = PlayInputs {
+        play_index: 0,
+        rung_db: -6.0,
+        plays_at_rung: 0,
+        kind: PlayKind::Seed,
+        segment_index: 0,
+        reference: &r,
+        response: &[],
+        limits: &[],
+        drive_in_force: &[],
+        limited: false,
+        verdict: None,
+    };
+    let f = WasmTwrMimoLawFactory::new(load("followed"), Vec::new(), Duration::from_secs(120));
+    let keys = f.manifest().values;
+    let t0 = Instant::now();
+    let mut law = f.build_file(&s).unwrap();
+    let built = law.instance().memory_bytes();
+    let mut readings = vec![built];
+    let mut out = call_whole(&mut law, &s, &keys, &seed).unwrap();
+    readings.push(law.instance().memory_bytes());
+    for k in 0..2u32 {
+        // The second play's drive differs from the first's, so the two-play
+        // sums are formed.
+        let dk: Vec<f64> = d.iter().map(|x| x * (1.0 + 0.5 * k as f64)).collect();
+        let play = PlayInputs {
+            play_index: k as u64 + 1,
+            plays_at_rung: k + 1,
+            kind: PlayKind::Play,
+            response: &y,
+            limits: &z,
+            drive_in_force: &dk,
+            verdict: Some(&v),
+            ..seed
+        };
+        out = call_whole(&mut law, &s, &keys, &play).unwrap();
+        readings.push(law.instance().memory_bytes());
+    }
+    let secs = t0.elapsed().as_secs_f64();
+    assert_eq!(out.segments.len(), count);
+    assert!(out.drive.iter().all(|x| x.is_finite()));
+    let moved: Vec<_> = out
+        .segments
+        .last()
+        .unwrap()
+        .values
+        .iter()
+        .filter(|v| v.key.ends_with("_play_lines"))
+        .map(|v| format!("{} {}", v.key, v.value))
+        .collect();
+    let most = *readings.iter().max().unwrap();
+    println!(
+        "followed, 24 x 12 x 8, {RECORD} frames in {count} calls of {SEGMENT}, band 20 to 2000 Hz: \
+         holds {:.1} MiB between plays (budget {} MiB); linear memory {} MiB built, after the \
+         seed and two plays; the most {:.1} MiB against the cap of 256 MiB; {:.1} s in all; \
+         the last play moved: {}",
+        mib(held),
+        HOLD_BUDGET_BYTES >> 20,
+        readings
+            .iter()
+            .map(|b| format!("{:.1}", mib(*b)))
+            .collect::<Vec<_>>()
+            .join(", "),
+        mib(most),
+        secs,
+        moved.join(", ")
+    );
+    println!(
+        "the contracts' figure {:.1} MiB plus the hold {:.1} MiB: {:.1} MiB",
+        mib(figure),
+        mib(held),
+        mib(figure + held)
+    );
+    assert!(most <= CAP, "{most} bytes over the cap");
+}

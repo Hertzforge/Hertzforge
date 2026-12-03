@@ -20,9 +20,10 @@ use hertzforge_random_laws::{CatalogEntry, CheckStatus, LawCatalog, LawWorld};
 
 /// The built-in laws that run on the simulator only, whatever their check
 /// record: the arm gate refuses them on hardware. `gradient`'s step is too
-/// small (it reaches full level but stays far over the gate), and `paired`
-/// ignores the coupling between pairs.
-pub const SIMULATOR_ONLY: [&str; 2] = ["gradient", "paired"];
+/// small (it reaches full level but stays far over the gate), `paired`
+/// ignores the coupling between pairs, and `followed` moves its model during
+/// the run, which has been shown on simulated structures only.
+pub const SIMULATOR_ONLY: [&str; 3] = ["gradient", "paired", "followed"];
 
 /// Why a built-in of [`SIMULATOR_ONLY`] stays off hardware, in words that
 /// follow "on the simulator only: ", or `None` for any other law.
@@ -34,6 +35,9 @@ pub fn simulator_only_reason(id: &str) -> Option<&'static str> {
         "paired" => {
             Some("it ignores the coupling between pairs, so it fails on a coupled structure")
         }
+        "followed" => Some(
+            "it moves its model during the run, which has been shown on simulated structures only",
+        ),
         _ => None,
     }
 }
@@ -226,6 +230,15 @@ pub fn limits(id: &str) -> Option<&'static str> {
              weakly coupled; on a strongly coupled structure it is expected to fail, which is \
              what it is there to show. It refuses a setup with more drives than controls. It \
              is the template to start a law from."
+        }
+        "followed" => {
+            "It moves its model toward what the plays measure, so it learns only on lines \
+             the plays excite, and only from a control whose coherence in the play is at or \
+             over the setup's coherence floor; a model moved by noise or distortion corrects \
+             toward the wrong structure. It needs the measurement noise stated (a parameter), since the \
+             setup does not carry it. Under a segmented call the model moves once per play, \
+             after the last segment, so a long record learns one play late. It holds the last \
+             play's spectra between plays and refuses a setup it could not hold."
         }
         _ => return None,
     })

@@ -27,7 +27,7 @@ pub use hertzforge_shock_common::law_guard::{LawDescriptor, LawValue};
 pub const DEFAULT_LAW_ID: &str = "matrix";
 
 /// The catalog ids of the built-in laws, the default first.
-pub const BUILTIN_LAW_IDS: [&str; 3] = ["matrix", "gradient", "paired"];
+pub const BUILTIN_LAW_IDS: [&str; 4] = ["matrix", "gradient", "paired", "followed"];
 
 /// What a law says about itself besides its descriptor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

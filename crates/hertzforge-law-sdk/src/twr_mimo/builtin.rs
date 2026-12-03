@@ -1,5 +1,5 @@
 //! The declarations of the built-in MIMO TWR laws (`matrix`, `gradient`,
-//! `paired`): their names, parameters, values, shapes, whether they change
+//! `paired`, `followed`): their names, parameters, values, shapes, whether they change
 //! their model, the longest record and whether they accept a segmented call,
 //! as plain data, and the one constructor ([`config`], [`Config::build`])
 //! that the law files and the controller's native laws both call, so a
@@ -12,7 +12,8 @@
 //! have no default in the law math and are set here: the condition limit
 //! used when truncation is chosen (1000) and the pairing of `paired`
 //! (`spread`, the pairing the law math's own parity vectors use; on a square
-//! setup it is drive j with control j).
+//! setup it is drive j with control j). `followed` declares
+//! [`FollowedParams::default`].
 
 use super::{
     math, Context, GrowthLimits, Inputs, ManifestBuilder, MimoTwrManifest, Model, Outputs,
@@ -20,6 +21,7 @@ use super::{
     CORRECTED_LINES, DROPPED_LINES, MAX_RECORD_LEN, PEAK_SCALE,
 };
 use crate::Params;
+use math::followed::{FollowedLaw, FollowedParams, ModelUpdate, Span};
 use math::gradient::{GradientLaw, GradientParams};
 use math::matrix::{MatrixLaw, MatrixParams};
 use math::paired::{PairedLaw, PairedParams};
@@ -159,8 +161,9 @@ const GROWTH_FLOOR: ParamDecl = ParamDecl {
 /// `matrix`'s growth limits by default: 120 dB a line, 120 dB a peak (where
 /// neither binds) and a 40 dB floor, the values its tuning study and screen
 /// ran with (the owner's ruling, 2026-11-30). The engine's own drive guards
-/// still bound every play. `gradient` and `paired` keep the law math's 6, 6
-/// and 40.
+/// still bound every play. `followed`, `matrix` with a model that moves,
+/// declares the same; `gradient` and `paired` keep the law math's 6, 6 and
+/// 40.
 pub const MATRIX_GROWTH_LIMITS: GrowthLimits = GrowthLimits {
     max_db_per_play: 120.0,
     max_peak_db_per_play: 120.0,
@@ -350,8 +353,97 @@ pub const PAIRED: LawDecl = LawDecl {
     values: &VALUES,
 };
 
+/// The key of the count of grid lines `followed` moved by the one-play
+/// estimate.
+pub const ONE_PLAY_LINES: &str = "one_play_lines";
+/// The key of the count of grid lines `followed` moved by the two-play
+/// estimate.
+pub const TWO_PLAY_LINES: &str = "two_play_lines";
+
+/// `followed`: `matrix` with its model moved toward what the plays measured.
+pub const FOLLOWED: LawDecl = LawDecl {
+    id: "followed",
+    name: "followed",
+    version: "0.1.0",
+    summary: "Corrects the drive as matrix does, D+ = D + g Z (R - Y), through a model that \
+              follows the plays: after each play the model on the band's grid lines moves a \
+              share (the update ratio) toward the response the play measured, from the play \
+              alone where its drives are independent enough and from the change between two \
+              plays at one rung where they are not. Under a segmented call the model moves \
+              once per play, after the last segment, so each segment is corrected through \
+              the model the last play left. Its limit: it learns only on lines the plays \
+              excite, it needs the measurement noise stated (it is a parameter), and a \
+              model moved by noise or distortion corrects toward the wrong structure.",
+    shapes: &ALL_SHAPES,
+    changes_model: true,
+    max_record_len: MAX_RECORD_LEN,
+    segmented: true,
+    params: &[
+        MATRIX_GAIN,
+        ParamDecl {
+            key: "floor",
+            label: "Tikhonov floor",
+            help: "mu as a fraction of the band's largest singular value of the model in \
+                   force, 0.01 to 0.3, recomputed each time the model moves.",
+            knob: number(0.01, 0.3, 0.01, 0.01, ""),
+        },
+        ParamDecl {
+            key: "update_ratio",
+            label: "Update ratio",
+            help: "How far the model moves toward each play's measurement, 0 to 0.5. At 0 the \
+                   law is matrix.",
+            knob: number(0.0, 0.5, 0.01, 0.25, ""),
+        },
+        ParamDecl {
+            key: "condition_limit",
+            label: "Condition limit",
+            help: "The largest condition number of a play's drive spectral matrix on a grid \
+                   line for the model to be moved from that play alone, 10 to 10000.",
+            knob: number(10.0, 10_000.0, 10.0, DEFAULT_CONDITION_LIMIT, ""),
+        },
+        ParamDecl {
+            key: "noise_multiple",
+            label: "Noise multiple",
+            help: "How many times the drive noise a change of drive between two plays must be \
+                   before the model is moved from the change, 1 to 100.",
+            knob: number(1.0, 100.0, 1.0, 10.0, ""),
+        },
+        ParamDecl {
+            key: "noise_db",
+            label: "Measurement noise",
+            help: "The noise on every control, dB under the reference's rms, -120 to -20. The \
+                   two-play estimate is made only where the drive change stands above it.",
+            knob: number(-120.0, -20.0, 1.0, -60.0, "dB"),
+        },
+        START_SCALE,
+        MATRIX_LINE_GROWTH,
+        MATRIX_PEAK_GROWTH,
+        MATRIX_GROWTH_FLOOR,
+    ],
+    values: &[
+        CORRECTED,
+        CLAMPED,
+        PEAK,
+        DROPPED,
+        ValueDecl {
+            key: ONE_PLAY_LINES,
+            label: "Lines moved by one play",
+            unit: "",
+            help: "Grid lines in the band whose model moved toward the last play's own \
+                   measurement; reported on the call that moved the model.",
+        },
+        ValueDecl {
+            key: TWO_PLAY_LINES,
+            label: "Lines moved by two plays",
+            unit: "",
+            help: "Grid lines whose model moved from the change between the last two plays at \
+                   the rung; reported on the call that moved the model.",
+        },
+    ],
+};
+
 /// Every built-in law, the default (`matrix`) first.
-pub const ALL: [LawDecl; 3] = [MATRIX, GRADIENT, PAIRED];
+pub const ALL: [LawDecl; 4] = [MATRIX, GRADIENT, PAIRED, FOLLOWED];
 
 /// The declaration with catalog id `id`.
 pub fn decl(id: &str) -> Option<&'static LawDecl> {
@@ -433,6 +525,8 @@ pub enum Config {
     Gradient(GradientParams),
     /// `paired`.
     Paired(PairedConfig),
+    /// `followed`.
+    Followed(FollowedParams),
 }
 
 fn limits(p: &Params) -> Result<GrowthLimits, String> {
@@ -480,6 +574,16 @@ pub fn config(id: &str, p: &Params) -> Result<Config, String> {
                 _ => Pairing::InOrder,
             },
         }),
+        "followed" => Config::Followed(FollowedParams {
+            gain: p.number(GAIN_KEY)?,
+            floor: p.number("floor")?,
+            update_ratio: p.number("update_ratio")?,
+            condition_limit: p.number("condition_limit")?,
+            noise_multiple: p.number("noise_multiple")?,
+            noise_db: p.number("noise_db")?,
+            start_scale_db: p.number(START_SCALE_KEY)?,
+            limits: limits(p)?,
+        }),
         other => return Err(format!("no built-in MIMO TWR law has the id `{other}`")),
     })
 }
@@ -491,11 +595,27 @@ impl Config {
             Config::Matrix(_) => &MATRIX,
             Config::Gradient(_) => &GRADIENT,
             Config::Paired(_) => &PAIRED,
+            Config::Followed(_) => &FOLLOWED,
         }
     }
 
-    /// Build the law for a model and context. A refusal is named.
+    /// Build the law for a model and context. A refusal is named. A law that
+    /// reads the setup's coherence floor (`followed`) takes its default 0.8
+    /// ([`Config::build_with`] gives it the setup's).
     pub fn build(&self, model: &Model, ctx: &Context) -> Result<BuiltLaw, Refusal> {
+        self.build_with(model, ctx, None)
+    }
+
+    /// [`Config::build`] with the coherence floor the trust mask was drawn
+    /// at, for the laws that read it (`followed`, whose one-play estimate
+    /// uses no control's row under that floor, or under its default 0.8
+    /// where none is given); the others ignore it.
+    pub fn build_with(
+        &self,
+        model: &Model,
+        ctx: &Context,
+        coherence_floor: Option<f64>,
+    ) -> Result<BuiltLaw, Refusal> {
         Ok(match self {
             Config::Matrix(p) => BuiltLaw::Matrix(Box::new(MatrixLaw::new(model, ctx, *p)?)),
             Config::Gradient(p) => BuiltLaw::Gradient(Box::new(GradientLaw::new(model, ctx, *p)?)),
@@ -504,7 +624,41 @@ impl Config {
                 ctx,
                 p.params(model.controls, model.drives),
             )?)),
+            Config::Followed(p) => {
+                let law = FollowedLaw::new(model, ctx, *p)?;
+                let law = match coherence_floor {
+                    Some(f) => law.with_trust_floor(f)?,
+                    None => law,
+                };
+                BuiltLaw::Followed(Box::new(law))
+            }
         })
+    }
+
+    /// [`Config::build_with`] for a run whose calls cover `call_len` frames,
+    /// in `segments` calls a play: a law that holds the play between calls
+    /// (`followed`) first refuses a setup it could not hold.
+    pub fn build_for_calls(
+        &self,
+        model: &Model,
+        ctx: &Context,
+        coherence_floor: Option<f64>,
+        call_len: usize,
+        segments: usize,
+    ) -> Result<BuiltLaw, Refusal> {
+        if let Config::Followed(_) = self {
+            math::followed::check_hold(
+                model.controls,
+                model.drives,
+                model.lines,
+                model.df_hz,
+                ctx.fs_hz,
+                ctx.band_hz,
+                call_len,
+                segments,
+            )?;
+        }
+        self.build_with(model, ctx, coherence_floor)
     }
 }
 
@@ -517,37 +671,102 @@ pub enum BuiltLaw {
     Gradient(Box<GradientLaw>),
     /// `paired`.
     Paired(Box<PairedLaw>),
+    /// `followed`: its model moves, so it is called through
+    /// [`BuiltLaw::seed_call`] and [`BuiltLaw::iterate_call`].
+    Followed(Box<FollowedLaw>),
+}
+
+/// The refusal of a law that moves its model when it is called without
+/// its span and rung.
+fn needs_span() -> Refusal {
+    Refusal::Segment(
+        "followed moves its model between plays and is called with the segment and the rung".into(),
+    )
 }
 
 impl BuiltLaw {
-    fn law(&self) -> &dyn RecordLaw {
+    fn law(&self) -> Option<&dyn RecordLaw> {
         match self {
-            BuiltLaw::Matrix(l) => l.as_ref(),
-            BuiltLaw::Gradient(l) => l.as_ref(),
-            BuiltLaw::Paired(l) => l.as_ref(),
+            BuiltLaw::Matrix(l) => Some(l.as_ref()),
+            BuiltLaw::Gradient(l) => Some(l.as_ref()),
+            BuiltLaw::Paired(l) => Some(l.as_ref()),
+            BuiltLaw::Followed(_) => None,
+        }
+    }
+
+    /// The first drive over the call's span (segment `span.index` of
+    /// `span.count`).
+    pub fn seed_call(&mut self, reference: &[f64], span: Span) -> Result<Outputs, Refusal> {
+        match self {
+            BuiltLaw::Followed(l) => l.seed(reference, span).map(Outputs::from_step_with_dropped),
+            other => other.seed(reference).map(Outputs::from_step_with_dropped),
+        }
+    }
+
+    /// The next drive from the play at `rung_db` over the call's span. A law
+    /// that moves its model reports, on the call that moved it, how many grid
+    /// lines each estimate moved.
+    pub fn iterate_call(
+        &mut self,
+        reference: &[f64],
+        response: &[f64],
+        drive: &[f64],
+        rung_db: f64,
+        span: Span,
+    ) -> Result<Outputs, Refusal> {
+        match self {
+            BuiltLaw::Followed(l) => l
+                .iterate(reference, response, drive, rung_db, span)
+                .map(|o| with_update(Outputs::from_step_with_dropped(o.step), o.update)),
+            other => other
+                .iterate(reference, response, drive)
+                .map(Outputs::from_step_with_dropped),
         }
     }
 }
 
+/// The model's update as `followed`'s values, when the model moved.
+fn with_update(out: Outputs, u: ModelUpdate) -> Outputs {
+    if !u.moved {
+        return out;
+    }
+    out.with_value(ONE_PLAY_LINES, u.one_play_lines as f64)
+        .with_value(TWO_PLAY_LINES, u.two_play_lines as f64)
+}
+
+/// The fixed-model laws' one interface. `followed` is refused here: its
+/// model moves, and this interface carries neither the segment nor the
+/// rung.
 impl RecordLaw for BuiltLaw {
     fn id(&self) -> &'static str {
-        self.law().id()
+        match self.law() {
+            Some(l) => l.id(),
+            None => FOLLOWED.id,
+        }
     }
 
     fn controls(&self) -> usize {
-        self.law().controls()
+        match self {
+            BuiltLaw::Followed(l) => l.controls(),
+            _ => self.law().map(|l| l.controls()).unwrap_or(0),
+        }
     }
 
     fn drives(&self) -> usize {
-        self.law().drives()
+        match self {
+            BuiltLaw::Followed(l) => l.drives(),
+            _ => self.law().map(|l| l.drives()).unwrap_or(0),
+        }
     }
 
     fn seed(&self, reference: &[f64]) -> Result<Step, Refusal> {
-        self.law().seed(reference)
+        self.law().ok_or_else(needs_span)?.seed(reference)
     }
 
     fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
-        self.law().iterate(reference, response, drive)
+        self.law()
+            .ok_or_else(needs_span)?
+            .iterate(reference, response, drive)
     }
 }
 
@@ -557,15 +776,23 @@ impl RecordLaw for BuiltLaw {
 #[derive(Debug, Clone)]
 pub struct BuiltinFile {
     law: BuiltLaw,
+    segments: usize,
 }
 
 impl BuiltinFile {
     /// Build the built-in law `decl` for `setup` with checked `params`.
     pub fn new(decl: &LawDecl, setup: &Setup, params: &Params) -> Result<Self, String> {
+        let segments = setup.segment_count();
         let law = config(decl.id, params)?
-            .build(&setup.model, &setup.context())
+            .build_for_calls(
+                &setup.model,
+                &setup.context(),
+                setup.coherence_floor,
+                setup.call_len(),
+                segments,
+            )
             .map_err(|r| format!("{}: {r}", r.name()))?;
-        Ok(BuiltinFile { law })
+        Ok(BuiltinFile { law, segments })
     }
 
     /// The law built.
@@ -575,10 +802,17 @@ impl BuiltinFile {
 
     /// The first drive.
     pub fn seed(&mut self, inputs: &Inputs) -> Result<Outputs, String> {
+        let span = self.span(inputs);
         self.law
-            .seed(&inputs.reference)
-            .map(Outputs::from_step_with_dropped)
+            .seed_call(&inputs.reference, span)
             .map_err(|r| format!("{}: {r}", r.name()))
+    }
+
+    fn span(&self, inputs: &Inputs) -> Span {
+        Span {
+            index: inputs.segment_index,
+            count: self.segments,
+        }
     }
 
     /// Every drive after it.
@@ -586,9 +820,15 @@ impl BuiltinFile {
         if inputs.kind == PlayKind::Seed {
             return self.seed(inputs);
         }
+        let span = self.span(inputs);
         self.law
-            .iterate(&inputs.reference, &inputs.response, &inputs.drive_in_force)
-            .map(Outputs::from_step_with_dropped)
+            .iterate_call(
+                &inputs.reference,
+                &inputs.response,
+                &inputs.drive_in_force,
+                inputs.rung_db,
+                span,
+            )
             .map_err(|r| format!("{}: {r}", r.name()))
     }
 }
@@ -639,6 +879,95 @@ mod tests {
             }
             c => panic!("{c:?}"),
         }
+        // `followed` declares the law math's defaults, with `matrix`'s
+        // growth limits.
+        match config("followed", &defaults(&FOLLOWED)).unwrap() {
+            Config::Followed(p) => assert_eq!(
+                p,
+                FollowedParams {
+                    limits: MATRIX_GROWTH_LIMITS,
+                    ..FollowedParams::default()
+                }
+            ),
+            c => panic!("{c:?}"),
+        }
+    }
+
+    /// `followed`'s one-play estimate uses no control's row under the
+    /// setup's coherence floor: the floor given reaches the law, 0.8 where
+    /// none is, and one that is not a number from 0 up to under 1 is refused
+    /// by name.
+    #[test]
+    fn mimo_twr_followed_takes_the_setup_s_coherence_floor() {
+        let model = Model {
+            df_hz: 8.0,
+            lines: 33,
+            controls: 2,
+            drives: 2,
+            response: (0..33 * 4)
+                .map(|i| {
+                    super::super::C64::new(if i % 4 == 0 || i % 4 == 3 { 1.0 } else { 0.1 }, 0.0)
+                })
+                .collect(),
+            trusted: vec![true; 66],
+        };
+        let ctx = Context {
+            fs_hz: 512.0,
+            band_hz: (20.0, 200.0),
+            weights: vec![1.0; 2],
+        };
+        let c = config("followed", &defaults(&FOLLOWED)).unwrap();
+        let floor_of = |f: Option<f64>| match c.build_for_calls(&model, &ctx, f, 256, 1) {
+            Ok(BuiltLaw::Followed(l)) => Ok(l.trust_floor()),
+            Ok(other) => panic!("{other:?}"),
+            Err(e) => Err(e.name()),
+        };
+        assert_eq!(floor_of(None), Ok(0.8));
+        assert_eq!(floor_of(Some(0.8)), Ok(0.8));
+        assert_eq!(floor_of(Some(0.6)), Ok(0.6));
+        for bad in [f64::NAN, -0.1, 1.0, 1.5] {
+            assert_eq!(floor_of(Some(bad)), Err("model"), "{bad}");
+        }
+        // The fixed-model laws ignore it.
+        let m = config("matrix", &defaults(&MATRIX)).unwrap();
+        assert!(m.build_for_calls(&model, &ctx, Some(0.6), 256, 1).is_ok());
+    }
+
+    #[test]
+    fn mimo_twr_followed_is_refused_without_its_span_and_rung() {
+        let model = Model {
+            df_hz: 8.0,
+            lines: 33,
+            controls: 2,
+            drives: 2,
+            response: (0..33 * 4)
+                .map(|i| {
+                    super::super::C64::new(if i % 4 == 0 || i % 4 == 3 { 1.0 } else { 0.1 }, 0.0)
+                })
+                .collect(),
+            trusted: vec![true; 66],
+        };
+        let ctx = Context {
+            fs_hz: 512.0,
+            band_hz: (20.0, 200.0),
+            weights: vec![1.0; 2],
+        };
+        let mut law = config("followed", &defaults(&FOLLOWED))
+            .unwrap()
+            .build(&model, &ctx)
+            .unwrap();
+        let r: Vec<f64> = (0..2 * 256).map(|k| (0.3 * k as f64).sin() * 0.5).collect();
+        let refused = law.seed(&r).unwrap_err();
+        assert_eq!(refused.name(), "segment");
+        assert_eq!(RecordLaw::id(&law), "followed");
+        let d = law.seed_call(&r, Span::WHOLE).unwrap().drive;
+        let out = law.iterate_call(&r, &r, &d, -6.0, Span::WHOLE).unwrap();
+        let keys: Vec<&str> = out.values.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            keys,
+            FOLLOWED.value_keys(),
+            "every value on a call that moves the model"
+        );
     }
 
     /// Each built-in declares `dropped_lines`, the record lines in the band
@@ -693,6 +1022,7 @@ mod tests {
             Config::Matrix(p) => p.limits,
             Config::Gradient(p) => p.limits,
             Config::Paired(p) => p.limits,
+            Config::Followed(p) => p.limits,
         };
         let m = at(&MATRIX);
         assert_eq!(
@@ -700,6 +1030,7 @@ mod tests {
             (120.0, 120.0, 40.0)
         );
         assert!(m.check().is_ok());
+        assert_eq!(at(&FOLLOWED), m, "followed");
         for d in [&GRADIENT, &PAIRED] {
             assert_eq!(at(d), GrowthLimits::default(), "{}", d.id);
         }

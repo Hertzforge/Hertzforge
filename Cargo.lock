@@ -1310,6 +1310,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hertzforge-law-twr-mimo-followed"
+version = "0.1.36"
+dependencies = [
+ "hertzforge-law-sdk",
+]
+
+[[package]]
 name = "hertzforge-law-twr-mimo-gradient"
 version = "0.1.37"
 dependencies = [

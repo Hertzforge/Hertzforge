@@ -1453,7 +1453,7 @@ the case's line. A law file's
 scored verdicts are recorded against its exact file, and the four cases for the record are kept
 with them as information.
 
-`gradient` and `paired` run on the simulator only, whatever their result. `gradient`'s step is too
+`gradient`, `paired` and `followed` run on the simulator only, whatever their result. `gradient`'s step is too
 small: at the default of one point out its first play trips the envelope on every case but the
 delay beyond the alignment check, before the law has corrected much (at 8 points out, the
 default until `mimo-twr-check 7`, it reached full level but ended near 27 percent on the linear
@@ -1471,45 +1471,55 @@ aborted on its first play, on control 3's envelope at 1.04 times the band; the m
 after 2 plays at full level; the moderate one completed, 8.46 percent, after 4 plays at full level,
 one more than a scored case allows.
 
+`followed` passes every scored case of `mimo-twr-check 7` too, natively and as its law file, and
+has no known failures. It runs on the simulator only all the same: it moves its model during the
+run, and that has been shown on simulated structures only. Its four cases for the record gave the
+same two first-play envelope trips as `matrix` (1.12 and 1.04 times the band); the mild softening
+structure completed, 8.24 percent after 2 plays at full level; the moderate one completed, 8.01
+percent, after 4 plays at full level.
+
 The results at `mimo-twr-check 7` (2026-11-30, `matrix` with its growth limits at 120, 120 and 40
 dB, every envelope at 1 point out), each built-in at its defaults; the law file of `matrix` gives the same verdicts and numbers as
-the native law. `matrix` passes the check; `gradient` and `paired` do not. "Held" is the
-prediction holding the run before anything plays.
+the native law. `followed` was checked at the same version on 2026-12-02, untuned, at its defaults
+(growth limits 120, 120 and 40 dB) and the check's coherence floor of 0.8; its law file gives the
+same verdicts and numbers as its native form. `matrix` and `followed` pass the check; `gradient`
+and `paired` do not. "Held" is the prediction holding the run before anything plays.
 
-| Case | `matrix` | `gradient` | `paired` |
-|---|---|---|---|
-| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused |
-| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) |
-| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
-| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed |
-| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 |
-| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 |
-| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 |
-| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 |
+| Case | `matrix` | `gradient` | `paired` | `followed` |
+|---|---|---|---|---|
+| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.78 % (worst 6.98 %), 5 plays, 1 at full level |
+| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level |
+| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused | Passed, 6.40 % (worst control 9.01 %), 5 plays, 1 at full level |
+| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level |
+| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.94 % (worst 8.30 %), 11 plays, 1 at full level |
+| transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
+| transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
+| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.61 % (worst 7.19 %), 12 plays, 1 at full level |
+| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.87 % (worst 7.25 %), 5 plays, 1 at full level |
+| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.56 % (worst 8.24 %), 6 plays, 1 at full level |
+| dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1, 1.04 times the band |
+| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.88 % (worst 8.37 %), 5 plays, 1 at full level |
+| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.65 % (worst 7.24 %), no play limited |
+| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.33 % (worst 6.59 %), 5 plays, 1 at full level |
+| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 | Completed, 8.24 %, 2 plays at full level |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 | Completed after 4 plays at full level, 8.01 % |
 
 ### The built-in MIMO TWR laws
 
 Each runs natively and as a law file (`laws/twr-mimo-matrix`, `laws/twr-mimo-gradient`,
-`laws/twr-mimo-paired`), from the same mathematics and the same declaration. On the same inputs
-(square, tall and wide setups, a seed and three plays with a rung change, and a record split into
-seven segments) the law file gives the native law's drive within 2e-15 V, and both forms give the
-law math's stored parity vectors within rounding. Each corrects only on the lines in the band where
-a control is trusted, and none changes its model. Every default is the law math's own, except the
-two the law math does not state, `matrix`'s condition limit (1000) and `paired`'s pairing
-(`spread`), and `matrix`'s growth limits, which default to the values its tuning study and screen
-ran with (120 dB a line, 120 dB a peak, a 40 dB floor). With those, what bounds `matrix`'s drive
-from play to play is the controller's own drive guards (each play's peak and line rise), which
-every law meets the same way.
+`laws/twr-mimo-paired`, `laws/twr-mimo-followed`), from the same mathematics and the same
+declaration. On the same inputs (square, tall and wide setups, a seed and three plays with a rung
+change, and a record split into seven segments) the law file gives the native law's drive within
+2e-15 V for the first three and within 1e-12 V for `followed`, and both forms give the law math's
+stored parity vectors within rounding. Each corrects only on the lines in the band where a control
+is trusted. Only `followed` changes its model. Every default is the law math's own, except the two
+the law math does not state, `matrix`'s condition limit (1000) and `paired`'s pairing (`spread`),
+and the growth limits of `matrix` and `followed`, which default to the values `matrix`'s tuning
+study and screen ran with (120 dB a line, 120 dB a peak, a 40 dB floor). With those, what bounds
+their drive from play to play is the controller's own drive guards (each play's peak and line
+rise), which every law meets the same way.
 
-All three share these parameters:
+All four share these parameters:
 
 | Key | What it does |
 |---|---|
@@ -1575,6 +1585,82 @@ own parameters:
 Its limit: it has no model of the coupling between pairs. It is for structures whose pairs are
 weakly coupled; on a strongly coupled structure it is expected to fail, which is what it is there
 to show. On a tall setup a control no drive is paired with is not corrected directly.
+
+**`followed`** (every shape; simulator only). `matrix` with a model that follows the plays. It
+corrects the drive as `matrix` does, through the Tikhonov inverse of its model, but after each play
+it moves the model on the band's grid lines a share of the way toward what the play measured, and
+recomputes the floor from the moved model. Two estimates, each only from plays at the rung being
+played:
+
+- **From one play**, on a grid line where the play's drives were independent enough: the drive and
+  response spectral matrices are averaged over Hann-windowed, half-overlapped windows of the grid's
+  own length, and where the drives' spectral matrix has a condition number at most
+  `condition_limit` the play's response is `G_yd G_dd^-1`. Each control's row moves toward it by
+  the update ratio times that control's multiple coherence (nothing under the setup's coherence
+  floor, the one the identification drew its trust mask at: 0.8 unless the setup states another). Not
+  where the play's drive is within the measurement noise.
+- **From two plays at one rung**, on a grid line the first could not use, where the drive changed
+  between the plays by more than `noise_multiple` times the drive noise: the model moves by a
+  regularized least-squares secant step, `H + w (dY - H dD) dD^H (dD dD^H + delta I)^-1`, over the
+  record lines nearest the grid line.
+
+The model carries from one rung to the next; the pair of plays starts again at each rung. The
+trusted mask stays the identification's, so the lines it corrects never change. At an update ratio
+of 0 it is `matrix` exactly.
+
+Pick it over `matrix` when the structure under test is expected to differ from its identification
+in a way the plays can see: a resonance that moves with level, an identification taken on a
+slightly different setup. On a structure that responds at test level as identified, `matrix` is
+simpler and loses nothing.
+
+Simulation evidence, from the research screen that admitted it. It was run on simulated
+structures, not a shaker, in the research testbed rather than in this product. The screen ran every
+law with growth limits of 120, 120 and 40 dB (`max_db_per_play`, `max_peak_db_per_play`,
+`growth_floor_db`), which are also the defaults of `followed` and `matrix` here, and with the
+trust floor fixed at 0.8, the coherence floor a setup has unless it states another; the law check
+above also identifies at 0.8. A setup with a different coherence floor moves the model on a
+different set of rows, so that evidence does not carry over to it unchanged. On the strong
+nonlinear tier it ended inside the 10 percent tolerance on 8 of 36 runs, against 0 for `matrix` on
+the same runs; on the linear tier its median error was 0.06 dB above `matrix`'s;
+on realistic field-kind references (forces applied where no shaker is) it lost one run that
+`matrix` ended inside tolerance in each of two cells, both on one structure. The results of the law check above are this product's own.
+
+Its own parameters, besides the shared ones (its `gain` default is `matrix`'s, 0.25):
+
+| Key | What it does |
+|---|---|
+| `floor` | mu as a fraction of the band's largest singular value of the model in force, 0.01 to 0.3 (default 0.01), recomputed each time the model moves |
+| `update_ratio` | How far the model moves toward each play's measurement, 0 to 0.5 (default 0.25) |
+| `condition_limit` | The largest condition number of a play's drive spectral matrix on a grid line for the one-play estimate there, 10 to 10 000 (default 1000) |
+| `noise_multiple` | How many times the drive noise a drive (one play) or a change of drive (two plays) must be before the model is moved from it, 1 to 100 (default 10) |
+| `noise_db` | The measurement noise on every control, dB under the reference's rms, -120 to -20 (default -60). The setup does not carry the noise, so the law is told it |
+
+Besides the shared values it reports `one_play_lines` and `two_play_lines`, the grid lines each
+estimate moved, on the call that moved the model.
+
+Under a segmented call (a record longer than one law-file call holds) the law cannot see the whole
+play before it answers the first segment, so the model moves once per play, after the last
+segment: each segment is corrected through the model the last play left, and the estimates are
+formed from sums over the play's segments, the two-play estimate over the record lines of at most 8
+segments spread over the record. It is the same estimator but not the same arithmetic as the
+whole-record call, and it is not required to match it. What it holds between plays (the moved model,
+the last play's spectra on the band's lines and a segmented play's sums) is stated by the law math
+and a setup over 144 MiB of it is refused with the reason. At the largest setup (24 controls, 12
+drives, 8 limit channels, a 0.5 Hz grid, the band 20 to 2 000 Hz, segments of 32 768 frames) it
+holds 141.2 MiB, and its law file's memory peaked at 182.4 MiB of the 256 MiB a law file may use.
+
+Its limits. It learns only on lines the plays excite. Under a segmented call the model moves one
+play late: each segment of a play is corrected through the model the play before left. The one-play
+estimate needs a drive spectral matrix it can invert, so a play with fewer windows of the grid's
+length than drives never forms it: with 2 s records and a 1 Hz grid a play has three windows, fewer
+than four drives. On a line where the one-play estimate does not form, the two-play estimate moves
+the model once a second play at the same rung has changed the drive enough there; until then, and
+on a line where neither forms, the model stays where it was and the law corrects exactly as
+`matrix` does through it. With neither estimate forming anywhere, `followed` is `matrix`. A model
+moved by noise or distortion corrects toward the wrong structure. The measurement noise must be stated.
+Its law file and its native form agree to rounding on each call, but the model carries each play's
+last bits into the next, so over a long run their errors drift apart slightly (5.0e-6 of the error
+after 20 plays on the moderate softening plate).
 
 ## Importing a law
 

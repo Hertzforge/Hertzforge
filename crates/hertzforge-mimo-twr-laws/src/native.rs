@@ -10,13 +10,14 @@
 //! exactly as it calls the law file, and the two give the same drive.
 
 use hertzforge_law_sdk::twr_mimo::builtin::{self, BuiltLaw, Config, LawDecl};
-use hertzforge_law_sdk::twr_mimo::{self as sdk, Outputs};
+use hertzforge_law_sdk::twr_mimo::math::followed::Span;
+use hertzforge_law_sdk::twr_mimo::Outputs;
 use hertzforge_law_sdk::Params;
 use hertzforge_mimo_twr::{
     check_law_accepts, drive_len_rule, LawDescriptor, LawFault, LawKind, LawManifest, LawValue,
     MimoShape, MimoTwrLaw, MimoTwrLawFactory, PlayInputs, PlayKind, PlayOutputs, Setup,
 };
-use hertzforge_mimo_twr_law_math::{Context, Model, RecordLaw, Shape};
+use hertzforge_mimo_twr_law_math::{Context, Model, Shape};
 
 /// The law math's model of a setup: the identification's response on its own
 /// grid with its trusted mask.
@@ -113,14 +114,22 @@ impl MimoTwrLawFactory for BuiltinFactory {
     fn build(&self, setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
         check_law_accepts(&self.manifest(), setup, LawKind::Builtin)
             .map_err(|e| LawFault::Failed(e.to_string()))?;
+        let segments = setup.segment_count();
         let law = self
             .config
-            .build(&law_model(setup), &law_context(setup))
+            .build_for_calls(
+                &law_model(setup),
+                &law_context(setup),
+                setup.model.coherence_floor,
+                setup.call_len(),
+                segments,
+            )
             .map_err(|r| LawFault::Failed(format!("{}: {r}", r.name())))?;
         Ok(Box::new(NativeLaw {
             name: self.decl.name,
             law,
             drives: setup.drives.max(1),
+            segments,
         }))
     }
 
@@ -152,12 +161,21 @@ pub struct NativeLaw {
     name: &'static str,
     law: BuiltLaw,
     drives: usize,
+    /// Calls a play, for the span each call covers.
+    segments: usize,
 }
 
 impl NativeLaw {
     /// The law math's law.
     pub fn law(&self) -> &BuiltLaw {
         &self.law
+    }
+
+    fn span(&self, inputs: &PlayInputs<'_>) -> Span {
+        Span {
+            index: inputs.segment_index,
+            count: self.segments,
+        }
     }
 
     fn answer(&self, step: Outputs, out: &mut PlayOutputs) -> Result<(), LawFault> {
@@ -181,21 +199,29 @@ impl MimoTwrLaw for NativeLaw {
     }
 
     fn seed(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        let span = self.span(inputs);
         let step = self
             .law
-            .seed(inputs.reference)
+            .seed_call(inputs.reference, span)
             .map_err(|r| LawFault::Failed(format!("{}: {r}", r.name())))?;
-        self.answer(sdk::Outputs::from_step_with_dropped(step), out)
+        self.answer(step, out)
     }
 
     fn iterate(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
         if inputs.kind == PlayKind::Seed {
             return self.seed(inputs, out);
         }
+        let span = self.span(inputs);
         let step = self
             .law
-            .iterate(inputs.reference, inputs.response, inputs.drive_in_force)
+            .iterate_call(
+                inputs.reference,
+                inputs.response,
+                inputs.drive_in_force,
+                inputs.rung_db,
+                span,
+            )
             .map_err(|r| LawFault::Failed(format!("{}: {r}", r.name())))?;
-        self.answer(sdk::Outputs::from_step_with_dropped(step), out)
+        self.answer(step, out)
     }
 }

@@ -194,6 +194,55 @@ impl ModelGrid {
         self.response_at(k as f64 * self.df_hz, out);
     }
 
+    /// Put `values` (`count x controls x drives`, row-major per line) on the
+    /// grid lines from `first`: magnitude and phase, the phase unwrapped
+    /// against the line before, and every later line's phase moved by whole
+    /// turns so it stays within half a turn of the line before it. The
+    /// values must be finite.
+    pub fn replace_lines(&mut self, first: usize, values: &[C64]) -> Result<(), Refusal> {
+        let size = self.controls * self.drives;
+        if size == 0
+            || !values.len().is_multiple_of(size)
+            || first + values.len() / size > self.lines
+        {
+            return Err(Refusal::Model(format!(
+                "{} values from grid line {first} on a grid of {} lines of {size}",
+                values.len(),
+                self.lines
+            )));
+        }
+        if values
+            .iter()
+            .any(|v| !(v.re.is_finite() && v.im.is_finite()))
+        {
+            return Err(Refusal::NonFinite { what: "model" });
+        }
+        let count = values.len() / size;
+        for e in 0..size {
+            for k in first..self.lines {
+                let a = k * size + e;
+                let prev = if k > 0 {
+                    Some(self.phase[a - size])
+                } else {
+                    None
+                };
+                if k < first + count {
+                    let h = values[(k - first) * size + e];
+                    self.mag[a] = h.norm();
+                    let mut p = h.im.atan2(h.re);
+                    if let Some(prev) = prev {
+                        p += TAU * ((prev - p) / TAU).round();
+                    }
+                    self.phase[a] = p;
+                } else if let Some(prev) = prev {
+                    let p = self.phase[a];
+                    self.phase[a] = p + TAU * ((prev - p) / TAU).round();
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Whether control `c` is trusted at `f_hz`: both grid lines around it
     /// are trusted (a record line between a trusted and an untrusted grid
     /// line is not).
