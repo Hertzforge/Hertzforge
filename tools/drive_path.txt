@@ -100,6 +100,7 @@ laws/twr-mimo-followed              a law file: computes a drive
 laws/twr-mimo-gradient              a law file: computes a drive
 laws/twr-mimo-matrix                a law file: computes a drive
 laws/twr-mimo-paired                a law file: computes a drive
+laws/twr-mimo-tempered              a law file: computes a drive
 wit/control-law                     the interface between the controller and a law file
 
 # What the control math and the limits are built from

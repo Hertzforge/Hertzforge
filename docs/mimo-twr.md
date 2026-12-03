@@ -11,7 +11,7 @@ give.
 
 This guide is for a test engineer who has run single-shaker waveform replication (see
 [twr.md](twr.md)). It covers what a MIMO TWR test holds and what it cannot, how to set one up, the
-four built-in control laws and when to pick which, what the verdict checks, what stops a run, the
+five built-in control laws and when to pick which, what the verdict checks, what stops a run, the
 ladder, imported laws, what a run saves, and the limits of what has been shown. It shares its
 channel table, run bar, setup bar and control-law panel with the other test types.
 
@@ -188,11 +188,11 @@ with why.
 run should start from, are still being chosen by a tuning study. Until this section is written,
 start from the values the screen fills in and treat none of them as a recommendation.
 
-## The Four Laws
+## The Five Laws
 
 Each law is offered only for the shapes it accepts, and each runs in the controller and as a law
 file from the same mathematics. All but `followed` correct through the identification as taken;
-`followed` moves its model during the run.
+`followed` moves its model during the run, and `tempered` changes its gain during the run.
 
 **`matrix`** is the law to start with on a structure that was identified well, and it takes every
 shape. After each play it adds to the drive a share of the identification's regularized inverse
@@ -232,10 +232,26 @@ drives) the model moves only from pairs of plays at one rung, and where it does 
 corrects exactly as `matrix` does. The research behind it, and the law check here, were run at the
 default coherence floor of 0.8.
 
+**`tempered`** is `matrix` with its gain tempered line by line, and it takes every shape. The gain
+is lowered where the identification's coherence is weak (none at the identification's coherence
+floor, set under Identification), halved on a frequency whose error grew on the last play and
+raised again where it fell, and in each third-octave band the law keeps the drive of the best play
+at the rung and goes back to it when the band's error rises more than a set amount (1 dB) over that
+best. It is a guard against divergence, not a better controller: in the research screen, run with
+the floor at 0.8, on strongly nonlinear simulated structures, 14 of 36 runs
+(39 percent) diverged with `matrix` and 2 (6 percent) with `tempered`, but neither law ended any
+of those runs inside tolerance. It runs on the simulator only. Its limits: it does not learn the
+structure, so a run it keeps from diverging may stall at a rung instead; a poor identification
+gives it a small gain; and on a structure that responds as identified it is `matrix` or a little
+slower.
+
 **Choosing.** Start with `matrix`. If the identification's condition number is high, or the run
 corrects some frequencies wildly from play to play, try `gradient`. Use `paired` only where the
-drives and controls pair up with little coupling. `gradient`, `paired` and `followed` run on the
-simulator only: a hardware station refuses them, and the law picker says why beside each. `matrix` arms on
+drives and controls pair up with little coupling. On the simulator, try `followed` where the
+structure is expected to move away from its identification and the error must come down, and
+`tempered` where a run on a strongly nonlinear structure walks away from its best play.
+`gradient`, `paired`, `followed` and `tempered` run on the simulator only: a hardware station
+refuses them, and the law picker says why beside each. `matrix` arms on
 hardware as a built-in; the check case it fails is stated with the law. A law file arms on
 hardware only once its check has passed. The law reference is in
 [control-laws.md](control-laws.md), "MIMO TWR laws".
