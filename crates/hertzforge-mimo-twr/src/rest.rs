@@ -30,8 +30,11 @@ pub const REST_LINE_ROUNDS: usize = 4;
 /// What [`RestTaper::cap_lines`] did to a drive.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LineCap {
-    /// The worst line's rise over the drive in force, as the answer came,
-    /// dB; `None` when no line could be compared.
+    /// The worst line's rise over the drive in force, dB, measured on the
+    /// answer as [`RestTaper::cap_lines`] is given it: already tapered to
+    /// rest, before the line cap. Not the law's answer as it came: a rise
+    /// the law asked for only in the tapered ends of the quiet margins reads
+    /// lower here. `None` when no line could be compared.
     pub asked_db: Option<f64>,
     /// The rounds in which a line was over the cap and clamped (0: none
     /// was).

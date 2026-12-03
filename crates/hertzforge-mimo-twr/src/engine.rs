@@ -718,9 +718,12 @@ pub struct LawCallReport {
     /// Which of the controller's limits changed the answer: `line_rise`,
     /// `peak_rise`.
     pub limited_by: Vec<String>,
-    /// The candidate's peak rise and largest line rise against the drive in
-    /// force, dB.
+    /// The candidate's peak rise against the drive in force, dB, measured
+    /// after the rest taper and the line cap, before the peak cap.
     pub peak_rise_db: Option<f64>,
+    /// The candidate's largest line rise against the drive in force, dB,
+    /// measured on the answer tapered to rest, before the line cap: not the
+    /// law's answer as it came ([`crate::rest::LineCap::asked_db`]).
     pub line_rise_db: Option<f64>,
 }
 
