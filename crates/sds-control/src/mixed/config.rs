@@ -1370,7 +1370,7 @@ impl WireMixed {
             .filter(|p| p.body == WireBody::Floor)
             .count();
         // Random's checks on its parts, relocated.
-        let (rr, rderived) = self.random.check(ctx.table);
+        let (rr, rderived) = self.random.check_allowing_control_limits(ctx.table);
         for i in rr.errors {
             if floor.is_some() || !matches!(i.at, At::Row(_)) && i.reason != "profile_empty" {
                 r.errors.push(relocate_item(i, floor.unwrap_or(0)));

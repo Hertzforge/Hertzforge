@@ -77,6 +77,8 @@ describe('setup', () => {
 		expect(itemKey({ reason: 'first_row_not_anchor', message: '', row: 0 })).toBe('profile.breakpoints.0.kind');
 		expect(itemKey({ reason: 'out_of_range', message: '', field: 'control.damping' })).toBe('control.damping');
 		expect(itemKey({ reason: 'zero_sensitivity', message: '', channel: 3 })).toBeNull();
+		expect(itemKey({ reason: 'weight_negative', message: '', field: 'control.weights[1].weight' })).toBe('control.weights');
+		expect(itemKey({ reason: 'limit_on_control_channel', message: '', channel: 1 })).toBe('limits');
 		expect(byField([{ reason: 'dwell_missing', message: 'm', field: 'schedule.levels.0' }])).toEqual({ 'schedule.levels.0': ['m'] });
 	});
 

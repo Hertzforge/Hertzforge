@@ -600,12 +600,17 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 			errors.push(item('weight_unknown_channel', `a weight names channel ${w.channel}, which is not an enabled control channel`, { channel: w.channel }));
 		}
 	}
+	c.weights.forEach((w, i) => {
+		if (w.weight < 0) errors.push(item('weight_negative', `the weight of channel ${w.channel} is ${w.weight}; a weight is 0 or above`, { field: `control.weights[${i}].weight` }));
+	});
 	const weightSum = controlRows.reduce((s, r) => s + (c.weights.find((w) => w.channel === r.index)?.weight ?? 1), 0);
 	if (controlRows.length > 0 && !(weightSum > 0)) errors.push(item('weights_sum_not_positive', 'the control weights sum to zero or less', { field: 'control.weights' }));
 
 	// limits
 	(config.limits ?? []).forEach((lim, i) => {
-		if (!rows.some((r) => r.enabled && r.role !== 'drive' && r.index === lim.channel)) {
+		if (controlRows.some((r) => r.index === lim.channel)) {
+			errors.push(item('limit_on_control_channel', `limit ${i} names channel ${lim.channel}, which is a control channel; a limit channel is another enabled input`, { channel: lim.channel }));
+		} else if (!rows.some((r) => r.enabled && r.role !== 'drive' && r.index === lim.channel)) {
 			errors.push(item('limit_unknown_channel', `limit ${i} names channel ${lim.channel}, which is not an enabled input`, { channel: lim.channel }));
 		}
 		for (let k = 1; k < lim.rows.length; k++) {

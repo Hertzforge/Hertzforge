@@ -682,11 +682,24 @@ impl WireConfig {
     /// Check against `table`. Returns the report and, when it has no errors, the
     /// derived values.
     pub fn check(&self, table: &ChannelTable) -> (Report, Option<Derived>) {
+        self.check_with(table, true)
+    }
+
+    /// [`Self::check`] for Mixed Mode's floor, whose limits may name a control row.
+    pub fn check_allowing_control_limits(&self, table: &ChannelTable) -> (Report, Option<Derived>) {
+        self.check_with(table, false)
+    }
+
+    fn check_with(
+        &self,
+        table: &ChannelTable,
+        refuse_control_limits: bool,
+    ) -> (Report, Option<Derived>) {
         let mut r = Report::default();
         self.check_profile(&mut r);
         self.check_schedule(&mut r);
         self.check_control(&mut r, table);
-        self.check_limits(&mut r, table);
+        self.check_limits(&mut r, table, refuse_control_limits);
         let n_pts_ok = self.check_acquisition(&mut r);
         if !r.errors.is_empty() || !n_pts_ok {
             return (r, None);
@@ -957,6 +970,15 @@ impl WireConfig {
                 ));
             }
         }
+        for (i, (ch, w)) in c.weights.iter().enumerate() {
+            if *w < 0.0 {
+                r.errors.push(Item::field(
+                    "weight_negative",
+                    format!("control.weights[{i}].weight"),
+                    format!("the weight of channel {ch} is {w}; a weight is 0 or above"),
+                ));
+            }
+        }
         let sum: f64 = controls.iter().map(|i| self.weight_of(*i)).sum();
         if !controls.is_empty() && sum.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             r.errors.push(Item::field(
@@ -967,13 +989,24 @@ impl WireConfig {
         }
     }
 
-    fn check_limits(&self, r: &mut Report, table: &ChannelTable) {
+    fn check_limits(&self, r: &mut Report, table: &ChannelTable, refuse_control_limits: bool) {
+        let controls = Self::control_channels(table);
         for (i, l) in self.limits.iter().enumerate() {
             let known = table
                 .channels
                 .iter()
                 .any(|c| c.enabled && c.role != ChannelRole::Drive && c.index == l.channel);
-            if !known {
+            if refuse_control_limits && controls.contains(&l.channel) {
+                r.errors.push(Item::channel(
+                    "limit_on_control_channel",
+                    Some(l.channel),
+                    format!(
+                        "limit {i} names channel {}, which is a control channel; a limit \
+                         channel is another enabled input",
+                        l.channel
+                    ),
+                ));
+            } else if !known {
                 r.errors.push(Item::channel(
                     "limit_unknown_channel",
                     Some(l.channel),
@@ -1501,6 +1534,66 @@ mod tests {
         v["control"]["weights"] = json!([{"channel": 1, "weight": 0}]);
         let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
         assert!(reasons(&r.errors).contains(&"weights_sum_not_positive"));
+    }
+
+    #[test]
+    fn a_negative_weight_is_refused_even_when_the_sum_stays_positive() {
+        let mut t = table_with_monitor();
+        t.channels[1].role = ChannelRole::Control;
+        let mut v = golden_config();
+        v["limits"] = json!([]);
+        v["control"]["weights"] =
+            json!([{"channel": 1, "weight": 1}, {"channel": 2, "weight": -0.5}]);
+        let (r, d) = parse(&v).unwrap().check(&t);
+        assert!(d.is_none());
+        let neg = r
+            .errors
+            .iter()
+            .find(|i| i.reason == "weight_negative")
+            .unwrap_or_else(|| panic!("weight_negative missing from {:?}", reasons(&r.errors)));
+        assert_eq!(
+            neg.at,
+            crate::table::At::Field("control.weights[1].weight".into())
+        );
+        // A zero weight is not negative: it leaves that control out of the composite.
+        v["control"]["weights"] = json!([{"channel": 1, "weight": 1}, {"channel": 2, "weight": 0}]);
+        let (r, _) = parse(&v).unwrap().check(&t);
+        assert!(r.errors.is_empty(), "{:?}", reasons(&r.errors));
+    }
+
+    #[test]
+    fn a_weight_on_a_monitor_row_is_refused_and_does_not_make_it_a_control() {
+        let mut v = golden_config();
+        v["control"]["weights"] = json!([{"channel": 1, "weight": 1}, {"channel": 2, "weight": 1}]);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_none());
+        assert!(reasons(&r.errors).contains(&"weight_unknown_channel"));
+        assert_eq!(WireConfig::control_channels(&table_with_monitor()), vec![1]);
+    }
+
+    #[test]
+    fn a_limit_on_a_control_channel_is_refused() {
+        let mut v = golden_config();
+        v["limits"][0]["channel"] = json!(1);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_none());
+        let item = r
+            .errors
+            .iter()
+            .find(|i| i.reason == "limit_on_control_channel")
+            .unwrap_or_else(|| {
+                panic!(
+                    "limit_on_control_channel missing from {:?}",
+                    reasons(&r.errors)
+                )
+            });
+        assert_eq!(item.at, crate::table::At::Channel(Some(1)));
+        assert!(!reasons(&r.errors).contains(&"limit_unknown_channel"));
+        // The monitor the golden configuration limits is still accepted.
+        let (r, _) = parse(&golden_config())
+            .unwrap()
+            .check(&table_with_monitor());
+        assert!(r.errors.is_empty(), "{:?}", reasons(&r.errors));
     }
 
     #[test]

@@ -538,6 +538,11 @@ impl RandomTestConfig {
         if self.control.channels.is_empty() {
             return Err(ConfigError::BadConfig("no control channels".into()));
         }
+        if self.control.weights().iter().any(|w| *w < 0.0) {
+            return Err(ConfigError::BadConfig(
+                "a control weight is negative".into(),
+            ));
+        }
         let wsum: f64 = self.control.weights().iter().sum();
         if wsum <= 0.0 || wsum.is_nan() {
             return Err(ConfigError::BadConfig(
@@ -702,6 +707,18 @@ mod tests {
         let mut cfg = RandomTestConfig::siso(demo_bt(), 1);
         cfg.schedule.table_db = vec![-12.0, -6.0, -9.0, 0.0]; // decreasing step
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_a_negative_weight_with_a_positive_sum() {
+        let mut cfg = RandomTestConfig::siso(demo_bt(), 1);
+        cfg.control.channels.push(ControlChannel {
+            channel_index: 2,
+            weight: -0.5,
+        });
+        assert!(matches!(cfg.validate(), Err(ConfigError::BadConfig(_))));
+        cfg.control.channels[1].weight = 0.0;
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
