@@ -100,6 +100,12 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   from the moment the station starts one pulse to the moment it starts the next. It also sets the
   control law's time budget, a share of it.
 
+Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
+NI chassis); the measured record does not include them. Without that silence, the second pulse of
+a run on the NI chassis stopped on an output underflow before its record was through. The cause
+inside the driver is not known; the silence is what was shown on the bench to let every pulse of a
+train play in full.
+
 ## Identification
 
 The drive level in V rms (its peak is held under the drive ceiling), the length, the block length

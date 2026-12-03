@@ -733,6 +733,24 @@ impl<B: Backend> BackendPulseFirer<B> {
         self.block_frames
     }
 
+    /// The zeros a classical record carries behind it: four blocks, which is the
+    /// NI output buffer (three blocks) plus one.
+    ///
+    /// Found on the bench, not derived. On the NI cDAQ chassis a classical shot
+    /// that ends with only the start-up top-up of silence behind it plays, but
+    /// the third start of the output task (the bring-up arm, then the first
+    /// pulse, then the second pulse) faults with an output underflow
+    /// (`-200621`/`-200018`) before its record is through, so a train of more
+    /// than one pulse never finished. With a full output buffer plus one block of
+    /// zeros committed behind every record, every shot of the train played its
+    /// whole record. The cause inside the driver is not known; the pad is what
+    /// was shown to work, and the response is trimmed back to the record so
+    /// nothing downstream sees it. The cost is a few tens of milliseconds of
+    /// silence per shot at 51.2 kHz.
+    pub fn restart_tail_frames(&self) -> usize {
+        4 * self.block_frames.max(1)
+    }
+
     /// Override the quiet lead-in/lead-out length, in frames. The service
     /// normally sets this from the pulse duration and the ADOPTED rate; this is
     /// the explicit override.
@@ -876,7 +894,7 @@ impl<B: Backend> BackendPulseFirer<B> {
         ctl: &mut FireControl<'_>,
     ) -> Result<PulseRows, ServiceError> {
         self.check_width(drive, n_drive)?;
-        self.shoot(drive, n_drive, ctl)
+        self.shoot(drive, n_drive, 0, ctl)
     }
 
     /// [`Self::fire_rows`] with a watch on the inputs as they arrive (see
@@ -1098,6 +1116,7 @@ impl<B: Backend> BackendPulseFirer<B> {
         &mut self,
         drive: &[f64],
         n_drive: usize,
+        tail: usize,
         ctl: &mut FireControl<'_>,
     ) -> Result<(usize, usize), ServiceError> {
         self.refuse_if_spent()?;
@@ -1113,10 +1132,13 @@ impl<B: Backend> BackendPulseFirer<B> {
             ));
         }
         self.drive_scratch.clear();
-        self.drive_scratch.reserve(record_frames * n_drive);
+        // `tail` zeros go out behind the record; the shot reads them back and
+        // drops them (`BackendPulseFirer::restart_tail_frames`).
+        self.drive_scratch.reserve((record_frames + tail) * n_drive);
         self.drive_scratch.resize(q * n_drive, 0.0);
         self.drive_scratch.extend(drive.iter().map(|&d| d as f32));
-        self.drive_scratch.resize(record_frames * n_drive, 0.0);
+        self.drive_scratch
+            .resize((record_frames + tail) * n_drive, 0.0);
 
         // Scratch is sized at arm; a firer used before arm has none.
         if self.in_scratch.is_empty() {
@@ -1155,14 +1177,16 @@ impl<B: Backend> BackendPulseFirer<B> {
         &mut self,
         drive: &[f64],
         n_drive: usize,
+        tail: usize,
         ctl: &mut FireControl<'_>,
     ) -> Result<PulseRows, ServiceError> {
         let q = self.quiet_frames;
         let n_inputs = self.n_inputs;
         let n_drive = n_drive.max(1);
-        let (record_frames, committed) = self.bring_up(drive, n_drive, ctl)?;
+        let (record_frames, committed) = self.bring_up(drive, n_drive, tail, ctl)?;
 
-        // 4: play the record, reading back exactly `record_frames`.
+        // 4: play the record and any tail behind it. Exactly `record_frames`
+        // are kept and reported to the observer; the tail is read and dropped.
         let mut rows: Vec<Vec<f64>> = (0..n_inputs)
             .map(|_| Vec::with_capacity(record_frames))
             .collect();
@@ -1181,6 +1205,10 @@ impl<B: Backend> BackendPulseFirer<B> {
             committed,
             cancel,
             |block, frames| {
+                let frames = frames.min(total - delivered);
+                if frames == 0 {
+                    return;
+                }
                 for f in 0..frames {
                     let frame = &block[f * n_inputs..(f + 1) * n_inputs];
                     for (row, &v) in rows.iter_mut().zip(frame) {
@@ -1285,7 +1313,7 @@ impl<B: Backend> BackendPulseFirer<B> {
 
         // 1 to 3, as every shot. A refusal or a withheld shot drops the feed,
         // which closes the queue and lets the watch's thread end.
-        let (record_frames, committed) = self.bring_up(drive, n_drive, ctl)?;
+        let (record_frames, committed) = self.bring_up(drive, n_drive, 0, ctl)?;
 
         // 4: play the record, reading back exactly `record_frames`.
         let mut rows: Vec<Vec<f64>> = (0..n_inputs)
@@ -1905,7 +1933,8 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
     ///    record length, so nothing is re-sent and nothing falls out of the
     ///    response window.
     /// 5. `stop()` - park + unreserve. Its shutdown taper is a documented NO-OP
-    ///    here: the last frame written is one of the trailing zeros, so the ramp
+    ///    here: the record goes out with [`Self::restart_tail_frames`] zeros
+    ///    behind it, so the last frame written is one of them, and the ramp
     ///    starts from 0.0 and ends at 0.0 ("Stop is ramped" is vacuous
     ///    for a transient producer, and saying so is the point).
     ///
@@ -1925,8 +1954,13 @@ impl<B: Backend> PulseFirer for BackendPulseFirer<B> {
         // One drive: the shared shot with a frame one sample wide, keeping the
         // first Control slot. Every input slot is read either way; the values kept
         // are the ones the single-output path has always kept.
+        //
+        // The record goes out with a tail of zeros one output buffer plus one
+        // block long (see `restart_tail_frames`); the shot reads it back and
+        // drops it, so the caller never sees the tail.
         let control_slot = self.control_slot;
-        let mut shot = self.shoot(drive_g, 1, ctl)?;
+        let tail = self.restart_tail_frames();
+        let mut shot = self.shoot(drive_g, 1, tail, ctl)?;
         Ok(Some(shot.rows.swap_remove(control_slot)))
     }
 
