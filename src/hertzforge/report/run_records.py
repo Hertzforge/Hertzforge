@@ -396,12 +396,13 @@ def full_level_records(objects: Mapping[str, Any], name: str,
                        ) -> list[int] | None:
     """The records of the spectrum `name` a report compares with its
     specification: the ones its run kept at full level, before the
-    controlled stop ramped down (`run_convert.FULL_LEVEL`). A Random or
-    Mixed run also keeps a spectrum before each level change and one at
-    its end; the first is a step below full level and the last is taken
-    after the ramp down. None when the object has no run record, or its
-    run kept no full-level spectrum (a run written before it was kept,
-    or one that stopped before full level): it is then read as before."""
+    controlled stop ramped down (`run_convert.FULL_LEVEL`). A Random run
+    also keeps a spectrum before each level change and one at its end;
+    the first is a step below full level and the last is taken after the
+    ramp down. None when the object has no run record, or its run kept no
+    full-level spectrum (a run written before it was kept, one that
+    stopped before full level, or a Mixed run, which keeps none): it is
+    then read as before."""
     from ..io.run_convert import full_level_label
 
     measured = objects.get(name)
