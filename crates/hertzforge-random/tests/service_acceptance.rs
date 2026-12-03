@@ -1507,3 +1507,63 @@ fn the_trust_gate_names_the_lines_it_will_hold() {
         "a held line is always named"
     );
 }
+
+/// The trust gate's note counts and names only lines the loop controls. A band-edge
+/// line whose reference is zero (below the profile's first breakpoint) is not
+/// one: on the bench (2026-12-02) the note named 18.8 Hz on a 20 Hz profile. With a
+/// coherence floor of 1 every line is held, so the note's first frequency is the
+/// first controlled line.
+#[test]
+fn the_trust_gate_counts_only_lines_with_a_reference() {
+    // A profile that starts above the loop's band edge: the lines below 200 Hz are in
+    // the band but carry no reference.
+    let mut profile = BreakpointTable::new("flat-from-200");
+    profile.push(BreakpointRow::psd(200.0, 1.0e-2));
+    profile.push(BreakpointRow::psd(2000.0, 1.0e-2));
+    let mut cfg = RandomTestConfig::siso(profile, 1);
+    cfg.schedule = LevelSchedule::manual_default();
+    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.hinv.trust_coherence_floor = 1.0;
+    let mut svc =
+        build_service(cfg, siso_table(500.0), demo_plant(), None).expect("service builds");
+    svc.assess_feasibility().expect("feasibility");
+    svc.arm().expect("arm");
+    svc.run_sysid(3).expect("sysid");
+    let _ = svc.coherence_gate().expect("gate");
+    let note = svc
+        .log()
+        .events()
+        .iter()
+        .find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("trust gate:") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("every line is held, so the gate names them");
+    println!("{note}");
+    let first_hz: f64 = note
+        .rsplit(": ")
+        .next()
+        .and_then(|r| r.split(' ').next())
+        .and_then(|x| x.parse().ok())
+        .expect("the note ends with frequency ranges");
+    assert!(
+        first_hz >= 200.0 - 1e-9,
+        "the first held line is below the profile's 200 Hz start: {note}"
+    );
+    let (held, total) = {
+        let t = note.trim_start_matches("trust gate: ");
+        let mut w = t.split(' ');
+        let held: usize = w.next().and_then(|x| x.parse().ok()).expect("count");
+        let _ = w.next();
+        let total: usize = w.next().and_then(|x| x.parse().ok()).expect("total");
+        (held, total)
+    };
+    assert_eq!(
+        held, total,
+        "a coherence floor of 1 holds every controlled line: {note}"
+    );
+}

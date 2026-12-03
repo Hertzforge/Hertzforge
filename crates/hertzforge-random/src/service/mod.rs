@@ -1649,10 +1649,19 @@ impl RandomService {
         let frac = self.cfg.hinv.trust_h_floor_frac;
         let floor2 = frac * frac * peak;
         (lo..hi)
+            .filter(|&k| self.is_control_line(k))
             .filter(|&k| {
                 self.coherence[k] < self.cfg.hinv.trust_coherence_floor || self.h_mag2[k] < floor2
             })
             .collect()
+    }
+
+    /// A line the loop controls: inside the band with a reference to hold. A band-edge
+    /// line whose reference is zero (below a 20 Hz profile's first breakpoint) is not
+    /// one, and the trust gate's note must not count it (bench, 2026-12-02: the note
+    /// named 18.8 Hz on a 20 Hz profile).
+    fn is_control_line(&self, k: usize) -> bool {
+        self.full_target.get(k).is_some_and(|t| *t > 0.0)
     }
 
     /// A log note naming the lines `untrusted_lines` holds, as frequency ranges;
@@ -1663,7 +1672,9 @@ impl RandomService {
             return None;
         }
         let (lo, hi) = self.band;
-        let total = hi.min(self.h_mag2.len()).saturating_sub(lo);
+        let total = (lo..hi.min(self.h_mag2.len()))
+            .filter(|&k| self.is_control_line(k))
+            .count();
         let df = self.df_hz;
         let mut ranges: Vec<String> = Vec::new();
         let mut start = held[0];
