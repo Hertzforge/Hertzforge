@@ -68,16 +68,32 @@ fn composite_weighted_avg_is_the_weighted_mean() {
 }
 
 #[test]
+fn composite_min_max_with_equal_weights_equal_the_true_min_and_max() {
+    // Two equally weighted controls: `max` is the louder channel and `min` the
+    // quieter one, line by line, with no 1/N scaling.
+    let a = vec![1.0, 4.0, 3.0];
+    let b = vec![2.0, 2.0, 3.0];
+    let cmax = composite_psd(&[a.clone(), b.clone()], &[1.0, 1.0], CompositeMode::Max).unwrap();
+    assert_eq!(cmax, vec![2.0, 4.0, 3.0]);
+    let cmin = composite_psd(&[a, b], &[1.0, 1.0], CompositeMode::Min).unwrap();
+    assert_eq!(cmin, vec![1.0, 2.0, 3.0]);
+    // Any common scale of the weights gives the same composite.
+    let c3 = composite_psd(&[vec![5.0], vec![7.0]], &[0.25, 0.25], CompositeMode::Max).unwrap();
+    assert_eq!(c3, vec![7.0]);
+}
+
+#[test]
 fn composite_min_and_max_operate_on_weighted_psds() {
     let a = vec![1.0, 4.0];
     let b = vec![2.0, 2.0];
-    // equal (normalized 0.5) weights: weighted PSDs are a/2 and b/2.
-    // min: bin0 min(0.5, 1.0)=0.5 ; bin1 min(2.0,1.0)=1.0
-    let cmin = composite_psd(&[a.clone(), b.clone()], &[1.0, 1.0], CompositeMode::Min).unwrap();
+    // weights 1 and 2: relative to the largest weight, a is scaled by 0.5 and b
+    // is unscaled. Weighted PSDs are a/2 and b.
+    // min: bin0 min(0.5, 2.0)=0.5 ; bin1 min(2.0, 2.0)=2.0
+    let cmin = composite_psd(&[a.clone(), b.clone()], &[1.0, 2.0], CompositeMode::Min).unwrap();
     assert!((cmin[0] - 0.5).abs() < 1e-12);
-    assert!((cmin[1] - 1.0).abs() < 1e-12);
-    // max: bin0 max(0.5,1.0)=1.0 ; bin1 max(2.0,1.0)=2.0
-    let cmax = composite_psd(&[a, b], &[1.0, 1.0], CompositeMode::Max).unwrap();
+    assert!((cmin[1] - 2.0).abs() < 1e-12);
+    // max: bin0 max(0.5, 2.0)=2.0 ; bin1 max(2.0, 2.0)=2.0
+    let cmax = composite_psd(&[a, vec![1.0, 1.0]], &[1.0, 2.0], CompositeMode::Max).unwrap();
     assert!((cmax[0] - 1.0).abs() < 1e-12);
     assert!((cmax[1] - 2.0).abs() < 1e-12);
 }
@@ -89,10 +105,10 @@ fn composite_weighting_shifts_min_and_max_binding_channel() {
     let a = vec![1.0];
     let b = vec![1.0];
     let cmax = composite_psd(&[a.clone(), b.clone()], &[9.0, 1.0], CompositeMode::Max).unwrap();
-    // weights normalize to 0.9/0.1: max(0.9,0.1)=0.9 -> a binds the max.
-    assert!((cmax[0] - 0.9).abs() < 1e-12);
+    // weights relative to the largest are 1 and 1/9: max(1, 1/9)=1 -> a binds the max.
+    assert!((cmax[0] - 1.0).abs() < 1e-12);
     let cmin = composite_psd(&[a, b], &[9.0, 1.0], CompositeMode::Min).unwrap();
-    assert!((cmin[0] - 0.1).abs() < 1e-12); // b binds the min
+    assert!((cmin[0] - 1.0 / 9.0).abs() < 1e-12); // b binds the min
 }
 
 #[test]

@@ -1996,7 +1996,7 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 
 | Field | Default | Meaning |
 |---|---|---|
-| `composite` | `weighted_avg` | How the control channels (the table's enabled `control` rows) combine: `weighted_avg`, `min` or `max` |
+| `composite` | `weighted_avg` | How the control channels (the table's enabled `control` rows) combine on each line: `weighted_avg` (the weighted mean of their PSDs, the weights taken as shares of their sum), `min` or `max` (the smallest or largest of their PSDs, each scaled by its weight over the largest weight, so equal weights compare the channels as measured) |
 | `weights` | 1 each | `[{"channel","weight"}]` for control rows |
 | `control_dof` | 120 | Statistical degrees of freedom of the control estimate; higher is steadier and slower to adapt |
 | `damping` | 4 | Correction damping, 0 (correct fully every loop) to 10 |

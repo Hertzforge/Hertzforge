@@ -343,24 +343,27 @@ pub trait ControlLaw {
 // =============================================================================
 
 /// How multiple control channels combine into the single composite PSD the law
-/// controls to. Weights are normalized to sum 1 before use, so
-/// they express RELATIVE emphasis, not absolute scale.
+/// controls to. Weights express RELATIVE emphasis, not absolute scale: the
+/// weighted average normalizes them to sum 1, and min/max scale them relative to
+/// the largest weight (so equal weights leave the channel PSDs unscaled).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompositeMode {
     /// Weighted average per bin: `sum_i w_i * psd_i[k]` (weights normalized). The
     /// standard multi-point average control: the loop drives the weighted MEAN of the
     /// control points to target.
     WeightedAvg,
-    /// Per-bin MIN of the weighted channel PSDs: `min_i (w_i * psd_i[k])`. Controls
-    /// so the QUIETEST (weighted) point reaches target - the loop keeps pushing until
-    /// the weakest control point is satisfied (drives everything else higher). The
-    /// weighting is applied to each channel's PSD BEFORE the min so a de-emphasized
-    /// (small weight) channel is less likely to be the binding minimum.
+    /// Per-bin MIN of the weighted channel PSDs: `min_i (w_i / w_max * psd_i[k])`.
+    /// Controls so the QUIETEST (weighted) point reaches target - the loop keeps
+    /// pushing until the weakest control point is satisfied (drives everything else
+    /// higher). The weighting is applied to each channel's PSD BEFORE the min so a
+    /// de-emphasized (small weight) channel is less likely to be the binding minimum;
+    /// equally weighted channels are compared unscaled.
     Min,
-    /// Per-bin MAX of the weighted channel PSDs: `max_i (w_i * psd_i[k])`. Controls so
-    /// the LOUDEST (weighted) point does not exceed target - the protective mode that
-    /// backs off as soon as any control point is at target. Weighting applied before
-    /// the max, so an up-weighted channel dominates the max sooner.
+    /// Per-bin MAX of the weighted channel PSDs: `max_i (w_i / w_max * psd_i[k])`.
+    /// Controls so the LOUDEST (weighted) point does not exceed target - the
+    /// protective mode that backs off as soon as any control point is at target.
+    /// Weighting applied before the max, so an up-weighted channel dominates the max
+    /// sooner; equally weighted channels are compared unscaled.
     Max,
 }
 
@@ -369,16 +372,17 @@ pub enum CompositeMode {
 ///
 /// # Semantics (precise)
 ///
-/// Weights are normalized so `sum w_i == 1` (a zero-sum or all-negative weight set is
-/// rejected). Let `p_i[k]` be channel `i`'s PSD at bin `k`.
+/// A zero-sum or all-negative weight set is rejected. Let `p_i[k]` be channel `i`'s
+/// PSD at bin `k`, `W = sum_i w_i` and `w_max = max_i w_i`.
 ///
-/// - [`CompositeMode::WeightedAvg`]: `composite[k] = sum_i w_i * p_i[k]`.
-/// - [`CompositeMode::Min`]: `composite[k] = min_i (w_i * p_i[k])`.
-/// - [`CompositeMode::Max`]: `composite[k] = max_i (w_i * p_i[k])`.
+/// - [`CompositeMode::WeightedAvg`]: `composite[k] = sum_i (w_i / W) * p_i[k]`.
+/// - [`CompositeMode::Min`]: `composite[k] = min_i ((w_i / w_max) * p_i[k])`.
+/// - [`CompositeMode::Max`]: `composite[k] = max_i ((w_i / w_max) * p_i[k])`.
 ///
-/// Min/Max operate on the WEIGHTED channel PSDs (`w_i * p_i[k]`), not the raw ones,
-/// so the weighting still expresses emphasis in those modes: down-weighting a channel
-/// makes it a less likely binding min and a less likely dominating max.
+/// Min/Max operate on the WEIGHTED channel PSDs, scaled relative to the LARGEST
+/// weight: equal weights leave every PSD unscaled, so `max` is the loudest control
+/// and `min` the quietest, whatever the number of controls. Down-weighting a channel
+/// still makes it a less likely binding min and a less likely dominating max.
 ///
 /// Returns [`ControlError::BadComposite`] on zero channels, a channel/weight count
 /// mismatch, a ragged grid, or a non-positive normalizer.
@@ -418,6 +422,9 @@ pub fn composite_psd(
         )));
     }
     let wnorm: Vec<f64> = weights.iter().map(|&w| w / wsum).collect();
+    // Min/max scale relative to the largest weight (positive, since the sum is).
+    let wmax = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let wrel: Vec<f64> = weights.iter().map(|&w| w / wmax).collect();
 
     let mut out = vec![0.0f64; n];
     match mode {
@@ -431,7 +438,7 @@ pub fn composite_psd(
         CompositeMode::Min => {
             for (k, o) in out.iter_mut().enumerate() {
                 let mut m = f64::INFINITY;
-                for (ch, &w) in channels.iter().zip(wnorm.iter()) {
+                for (ch, &w) in channels.iter().zip(wrel.iter()) {
                     m = m.min(w * ch[k]);
                 }
                 *o = m;
@@ -440,7 +447,7 @@ pub fn composite_psd(
         CompositeMode::Max => {
             for (k, o) in out.iter_mut().enumerate() {
                 let mut m = f64::NEG_INFINITY;
-                for (ch, &w) in channels.iter().zip(wnorm.iter()) {
+                for (ch, &w) in channels.iter().zip(wrel.iter()) {
                     m = m.max(w * ch[k]);
                 }
                 *o = m;
