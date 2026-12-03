@@ -34,9 +34,16 @@ fn mimo_twr_the_catalog_shows_the_builtins_then_an_imported_law_file_and_resolve
     let mut catalog = LawCatalog::open(&dir.0).unwrap();
     let facts = all_facts(&catalog);
     let ids: Vec<&str> = facts.iter().map(|f| f.id.as_str()).collect();
-    assert_eq!(ids, ["matrix", "gradient", "paired", "followed"]);
-    // `gradient`, `paired` and `followed` run on the simulator only.
-    assert_eq!(SIMULATOR_ONLY, ["gradient", "paired", "followed"]);
+    assert_eq!(
+        ids,
+        ["matrix", "gradient", "paired", "followed", "tempered"]
+    );
+    // `gradient`, `paired`, `followed` and `tempered` run on the simulator
+    // only.
+    assert_eq!(
+        SIMULATOR_ONLY,
+        ["gradient", "paired", "followed", "tempered"]
+    );
     for f in &facts {
         assert!(f.builtin, "{}", f.id);
         assert_eq!(f.simulator_only, f.id != "matrix", "{}", f.id);
@@ -53,8 +60,8 @@ fn mimo_twr_the_catalog_shows_the_builtins_then_an_imported_law_file_and_resolve
         .import(&law_path(file_of("gradient")))
         .expect("the law file imports");
     let facts = all_facts(&catalog);
-    assert_eq!(facts.len(), 5);
-    let file = &facts[4];
+    assert_eq!(facts.len(), 6);
+    let file = &facts[5];
     assert_eq!(file.id, e.id);
     assert!(!file.builtin && file.limits.is_none() && !file.simulator_only);
     assert!(file.known_failures.is_empty());

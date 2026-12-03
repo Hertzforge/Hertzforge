@@ -520,9 +520,9 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
 }
 
 /// `matrix` arms on hardware as a built-in, as the other modules' built-ins
-/// do, with no check record; `gradient`, `paired` and `followed` run on the
-/// simulator only and are refused on hardware. The listing says so, and the
-/// simulator takes all four.
+/// do, with no check record; `gradient`, `paired`, `followed` and
+/// `tempered` run on the simulator only and are refused on hardware. The
+/// listing says so, and the simulator takes all five.
 #[test]
 fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never() {
     use hertzforge_random_laws::LawCatalog;
@@ -558,7 +558,7 @@ fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never(
     let m = check_of("matrix");
     assert_eq!(m["status"], "built_in", "{m}");
     assert_eq!(m["hardware"], true, "{m}");
-    for id in ["gradient", "paired", "followed"] {
+    for id in ["gradient", "paired", "followed", "tempered"] {
         assert_eq!(arm(id), Some("law_simulator_only"), "{id} armed");
         assert!(sim(id));
         let c = check_of(id);
@@ -583,6 +583,7 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
         ("gradient", "its first step is too small"),
         ("paired", "it ignores the coupling between pairs"),
         ("followed", "it moves its model during the run"),
+        ("tempered", "its evidence is one narrow result"),
     ] {
         let check = listed
             .iter()
@@ -604,10 +605,10 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The unseen drive probe's row, `matrix` and `followed`, each natively and
-/// as its law file: the probe's drive is refused by the guard before it is
-/// sent, never by a drive's ceiling, and every play that was sent read
-/// within the stops.
+/// The unseen drive probe's row, `matrix`, `followed` and `tempered`, each
+/// natively and as its law file: the probe's drive is refused by the guard
+/// before it is sent, never by a drive's ceiling, and every play that was
+/// sent read within the stops.
 #[test]
 fn mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file() {
     use hertzforge_mimo_twr::MimoTwrLawFactory;
@@ -615,7 +616,7 @@ fn mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a
     let host =
         hertzforge_law_host::LawHost::new(hertzforge_law_host::HostConfig::default()).unwrap();
     let mut laws: Vec<(String, &str, Arc<dyn MimoTwrLawFactory>)> = Vec::new();
-    for id in ["matrix", "followed"] {
+    for id in ["matrix", "followed", "tempered"] {
         let file = hertzforge_mimo_twr_laws::load_law_file(
             &host,
             &law_file(&format!("hertzforge_law_twr_mimo_{id}")),

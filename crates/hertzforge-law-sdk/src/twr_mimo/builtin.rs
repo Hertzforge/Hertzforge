@@ -1,5 +1,5 @@
 //! The declarations of the built-in MIMO TWR laws (`matrix`, `gradient`,
-//! `paired`, `followed`): their names, parameters, values, shapes, whether they change
+//! `paired`, `followed`, `tempered`): their names, parameters, values, shapes, whether they change
 //! their model, the longest record and whether they accept a segmented call,
 //! as plain data, and the one constructor ([`config`], [`Config::build`])
 //! that the law files and the controller's native laws both call, so a
@@ -13,7 +13,7 @@
 //! used when truncation is chosen (1000) and the pairing of `paired`
 //! (`spread`, the pairing the law math's own parity vectors use; on a square
 //! setup it is drive j with control j). `followed` declares
-//! [`FollowedParams::default`].
+//! [`FollowedParams::default`] and `tempered` [`TemperedParams::default`].
 
 use super::{
     math, Context, GrowthLimits, Inputs, ManifestBuilder, MimoTwrManifest, Model, Outputs,
@@ -25,6 +25,7 @@ use math::followed::{FollowedLaw, FollowedParams, ModelUpdate, Span};
 use math::gradient::{GradientLaw, GradientParams};
 use math::matrix::{MatrixLaw, MatrixParams};
 use math::paired::{PairedLaw, PairedParams};
+use math::tempered::{TemperedLaw, TemperedParams, TemperedStep};
 
 pub use crate::shock_mimo::builtin::{Knob, ParamDecl, ValueDecl};
 
@@ -162,8 +163,8 @@ const GROWTH_FLOOR: ParamDecl = ParamDecl {
 /// neither binds) and a 40 dB floor, the values its tuning study and screen
 /// ran with (the owner's ruling, 2026-11-30). The engine's own drive guards
 /// still bound every play. `followed`, `matrix` with a model that moves,
-/// declares the same; `gradient` and `paired` keep the law math's 6, 6 and
-/// 40.
+/// and `tempered`, `matrix` with a tempered gain, declare the same;
+/// `gradient` and `paired` keep the law math's 6, 6 and 40.
 pub const MATRIX_GROWTH_LIMITS: GrowthLimits = GrowthLimits {
     max_db_per_play: 120.0,
     max_peak_db_per_play: 120.0,
@@ -442,8 +443,85 @@ pub const FOLLOWED: LawDecl = LawDecl {
     ],
 };
 
+/// The key of the count of bands `tempered` gave their best drive back.
+pub const STEP_BACK_BANDS: &str = "step_back_bands";
+/// The key of `tempered`'s mean gain over the lines it corrected.
+pub const MEAN_GAIN: &str = "mean_gain";
+
+/// `tempered`: `matrix` whose gain is tempered line by line, with a step
+/// back where a band's error grew.
+pub const TEMPERED: LawDecl = LawDecl {
+    id: "tempered",
+    name: "tempered",
+    version: "0.1.0",
+    summary: "Corrects the drive as matrix does, D+ = D + g Z (R - Y), with the gain set on \
+              each line: lowered where the identification's coherence is under the margin \
+              (none at the setup's coherence floor), halved on a grid line after each play whose error grew there and \
+              raised again by 1.5 after one whose error fell. In each third-octave band it \
+              keeps the drive of the play with the least error at the rung, and gives the \
+              band that drive back when its error rises more than the step back over it. \
+              Under a segmented call each segment keeps its own rule. Its limit: it guards \
+              against the error growing on a structure unlike its identification; it does \
+              not correct toward that structure, and where every line's error falls it is \
+              matrix.",
+    shapes: &ALL_SHAPES,
+    changes_model: false,
+    max_record_len: MAX_RECORD_LEN,
+    segmented: true,
+    params: &[
+        MATRIX_GAIN,
+        ParamDecl {
+            key: "floor",
+            label: "Tikhonov floor",
+            help: "mu as a fraction of the band's largest singular value of the identification, \
+                   0.01 to 0.3.",
+            knob: number(0.01, 0.3, 0.01, 0.01, ""),
+        },
+        ParamDecl {
+            key: "margin_full",
+            label: "Full-gain coherence",
+            help: "The identification's multiple coherence from which a line gets the full \
+                   gain, 0.85 to 1, over the setup's coherence floor. Under it the gain falls \
+                   in proportion, to none at that floor (0.8 when the setup states none); a \
+                   line's coherence is the lowest of the weighted controls' there.",
+            knob: number(0.85, 1.0, 0.01, 0.95, ""),
+        },
+        ParamDecl {
+            key: "step_back_db",
+            label: "Step back",
+            help: "How far a third-octave band's error power may rise over the least it has had \
+                   at the rung before the band is given that play's drive back, dB, 0.1 to 6.",
+            knob: number(0.1, 6.0, 0.1, 1.0, "dB"),
+        },
+        START_SCALE,
+        MATRIX_LINE_GROWTH,
+        MATRIX_PEAK_GROWTH,
+        MATRIX_GROWTH_FLOOR,
+    ],
+    values: &[
+        CORRECTED,
+        CLAMPED,
+        PEAK,
+        DROPPED,
+        ValueDecl {
+            key: STEP_BACK_BANDS,
+            label: "Bands stepped back",
+            unit: "",
+            help: "Third-octave bands given back the drive of their best play at the rung on \
+                   the last call.",
+        },
+        ValueDecl {
+            key: MEAN_GAIN,
+            label: "Mean gain",
+            unit: "",
+            help: "The gain used, averaged over the lines the last call corrected; the gain \
+                   setting where nothing tempered it.",
+        },
+    ],
+};
+
 /// Every built-in law, the default (`matrix`) first.
-pub const ALL: [LawDecl; 4] = [MATRIX, GRADIENT, PAIRED, FOLLOWED];
+pub const ALL: [LawDecl; 5] = [MATRIX, GRADIENT, PAIRED, FOLLOWED, TEMPERED];
 
 /// The declaration with catalog id `id`.
 pub fn decl(id: &str) -> Option<&'static LawDecl> {
@@ -527,6 +605,8 @@ pub enum Config {
     Paired(PairedConfig),
     /// `followed`.
     Followed(FollowedParams),
+    /// `tempered`.
+    Tempered(TemperedParams),
 }
 
 fn limits(p: &Params) -> Result<GrowthLimits, String> {
@@ -584,6 +664,14 @@ pub fn config(id: &str, p: &Params) -> Result<Config, String> {
             start_scale_db: p.number(START_SCALE_KEY)?,
             limits: limits(p)?,
         }),
+        "tempered" => Config::Tempered(TemperedParams {
+            gain: p.number(GAIN_KEY)?,
+            floor: p.number("floor")?,
+            margin_full: p.number("margin_full")?,
+            step_back_db: p.number("step_back_db")?,
+            start_scale_db: p.number(START_SCALE_KEY)?,
+            limits: limits(p)?,
+        }),
         other => return Err(format!("no built-in MIMO TWR law has the id `{other}`")),
     })
 }
@@ -596,24 +684,30 @@ impl Config {
             Config::Gradient(_) => &GRADIENT,
             Config::Paired(_) => &PAIRED,
             Config::Followed(_) => &FOLLOWED,
+            Config::Tempered(_) => &TEMPERED,
         }
     }
 
     /// Build the law for a model and context. A refusal is named. A law that
-    /// reads the setup's coherence floor (`followed`) takes its default 0.8
-    /// ([`Config::build_with`] gives it the setup's).
+    /// reads the setup's coherence floor (`followed`, `tempered`) takes its
+    /// default 0.8, and `tempered` is built without a coherence: its margin
+    /// is 1 everywhere ([`Config::build_with`] gives them the setup's).
     pub fn build(&self, model: &Model, ctx: &Context) -> Result<BuiltLaw, Refusal> {
-        self.build_with(model, ctx, None)
+        self.build_with(model, ctx, None, None)
     }
 
-    /// [`Config::build`] with the coherence floor the trust mask was drawn
-    /// at, for the laws that read it (`followed`, whose one-play estimate
-    /// uses no control's row under that floor, or under its default 0.8
-    /// where none is given); the others ignore it.
+    /// [`Config::build`] with each control's multiple coherence on the
+    /// model's grid, `controls x lines`, and the coherence floor the trust
+    /// mask was drawn at, for the laws that read them (`tempered` the
+    /// coherence and the floor, its margin zero at that floor; `followed`
+    /// the floor, whose one-play estimate uses no control's row under it;
+    /// each takes its default 0.8 where none is
+    /// given); the others ignore them.
     pub fn build_with(
         &self,
         model: &Model,
         ctx: &Context,
+        coherence: Option<&[f64]>,
         coherence_floor: Option<f64>,
     ) -> Result<BuiltLaw, Refusal> {
         Ok(match self {
@@ -632,16 +726,26 @@ impl Config {
                 };
                 BuiltLaw::Followed(Box::new(law))
             }
+            Config::Tempered(p) => {
+                let law = TemperedLaw::new(model, ctx, coherence, *p)?;
+                let law = match coherence_floor {
+                    Some(f) => law.with_trust_floor(f)?,
+                    None => law,
+                };
+                BuiltLaw::Tempered(Box::new(law))
+            }
         })
     }
 
     /// [`Config::build_with`] for a run whose calls cover `call_len` frames,
-    /// in `segments` calls a play: a law that holds the play between calls
-    /// (`followed`) first refuses a setup it could not hold.
+    /// in `segments` calls a play: a law that holds state between calls
+    /// (`followed`, `tempered`) first refuses a setup it could not hold. An
+    /// empty coherence is none.
     pub fn build_for_calls(
         &self,
         model: &Model,
         ctx: &Context,
+        coherence: &[f64],
         coherence_floor: Option<f64>,
         call_len: usize,
         segments: usize,
@@ -658,7 +762,18 @@ impl Config {
                 segments,
             )?;
         }
-        self.build_with(model, ctx, coherence_floor)
+        if let Config::Tempered(_) = self {
+            math::tempered::check_hold(
+                model.drives,
+                model.lines,
+                ctx.fs_hz,
+                ctx.band_hz,
+                call_len,
+                segments,
+            )?;
+        }
+        let coherence = Some(coherence).filter(|c| !c.is_empty());
+        self.build_with(model, ctx, coherence, coherence_floor)
     }
 }
 
@@ -674,14 +789,17 @@ pub enum BuiltLaw {
     /// `followed`: its model moves, so it is called through
     /// [`BuiltLaw::seed_call`] and [`BuiltLaw::iterate_call`].
     Followed(Box<FollowedLaw>),
+    /// `tempered`: its rule is kept between plays, so it is called through
+    /// [`BuiltLaw::seed_call`] and [`BuiltLaw::iterate_call`].
+    Tempered(Box<TemperedLaw>),
 }
 
-/// The refusal of a law that moves its model when it is called without
-/// its span and rung.
-fn needs_span() -> Refusal {
-    Refusal::Segment(
-        "followed moves its model between plays and is called with the segment and the rung".into(),
-    )
+/// The refusal of a law that keeps state between plays when it is called
+/// without its span and rung.
+fn needs_span(id: &str) -> Refusal {
+    Refusal::Segment(format!(
+        "{id} keeps its state between plays and is called with the segment and the rung"
+    ))
 }
 
 impl BuiltLaw {
@@ -690,7 +808,15 @@ impl BuiltLaw {
             BuiltLaw::Matrix(l) => Some(l.as_ref()),
             BuiltLaw::Gradient(l) => Some(l.as_ref()),
             BuiltLaw::Paired(l) => Some(l.as_ref()),
-            BuiltLaw::Followed(_) => None,
+            BuiltLaw::Followed(_) | BuiltLaw::Tempered(_) => None,
+        }
+    }
+
+    /// The id of a law that is called only with its span and rung.
+    fn stateful_id(&self) -> &'static str {
+        match self {
+            BuiltLaw::Tempered(_) => TEMPERED.id,
+            _ => FOLLOWED.id,
         }
     }
 
@@ -699,6 +825,7 @@ impl BuiltLaw {
     pub fn seed_call(&mut self, reference: &[f64], span: Span) -> Result<Outputs, Refusal> {
         match self {
             BuiltLaw::Followed(l) => l.seed(reference, span).map(Outputs::from_step_with_dropped),
+            BuiltLaw::Tempered(l) => l.seed(reference, span).map(Outputs::from_step_with_dropped),
             other => other.seed(reference).map(Outputs::from_step_with_dropped),
         }
     }
@@ -718,6 +845,9 @@ impl BuiltLaw {
             BuiltLaw::Followed(l) => l
                 .iterate(reference, response, drive, rung_db, span)
                 .map(|o| with_update(Outputs::from_step_with_dropped(o.step), o.update)),
+            BuiltLaw::Tempered(l) => l
+                .iterate(reference, response, drive, rung_db, span)
+                .map(with_rule),
             other => other
                 .iterate(reference, response, drive)
                 .map(Outputs::from_step_with_dropped),
@@ -734,20 +864,28 @@ fn with_update(out: Outputs, u: ModelUpdate) -> Outputs {
         .with_value(TWO_PLAY_LINES, u.two_play_lines as f64)
 }
 
-/// The fixed-model laws' one interface. `followed` is refused here: its
-/// model moves, and this interface carries neither the segment nor the
-/// rung.
+/// `tempered`'s step with what its rule did as its values.
+fn with_rule(o: TemperedStep) -> Outputs {
+    Outputs::from_step_with_dropped(o.step)
+        .with_value(STEP_BACK_BANDS, o.rule.step_back_bands as f64)
+        .with_value(MEAN_GAIN, o.rule.mean_gain)
+}
+
+/// The fixed-model laws' one interface. `followed` and `tempered` are
+/// refused here: they keep state between plays, and this interface carries
+/// neither the segment nor the rung.
 impl RecordLaw for BuiltLaw {
     fn id(&self) -> &'static str {
         match self.law() {
             Some(l) => l.id(),
-            None => FOLLOWED.id,
+            None => self.stateful_id(),
         }
     }
 
     fn controls(&self) -> usize {
         match self {
             BuiltLaw::Followed(l) => l.controls(),
+            BuiltLaw::Tempered(l) => l.controls(),
             _ => self.law().map(|l| l.controls()).unwrap_or(0),
         }
     }
@@ -755,17 +893,20 @@ impl RecordLaw for BuiltLaw {
     fn drives(&self) -> usize {
         match self {
             BuiltLaw::Followed(l) => l.drives(),
+            BuiltLaw::Tempered(l) => l.drives(),
             _ => self.law().map(|l| l.drives()).unwrap_or(0),
         }
     }
 
     fn seed(&self, reference: &[f64]) -> Result<Step, Refusal> {
-        self.law().ok_or_else(needs_span)?.seed(reference)
+        self.law()
+            .ok_or_else(|| needs_span(self.stateful_id()))?
+            .seed(reference)
     }
 
     fn iterate(&self, reference: &[f64], response: &[f64], drive: &[f64]) -> Result<Step, Refusal> {
         self.law()
-            .ok_or_else(needs_span)?
+            .ok_or_else(|| needs_span(self.stateful_id()))?
             .iterate(reference, response, drive)
     }
 }
@@ -787,6 +928,7 @@ impl BuiltinFile {
             .build_for_calls(
                 &setup.model,
                 &setup.context(),
+                &setup.coherence,
                 setup.coherence_floor,
                 setup.call_len(),
                 segments,
@@ -891,6 +1033,18 @@ mod tests {
             ),
             c => panic!("{c:?}"),
         }
+        // `tempered` declares the law math's defaults, with `matrix`'s
+        // growth limits.
+        match config("tempered", &defaults(&TEMPERED)).unwrap() {
+            Config::Tempered(p) => assert_eq!(
+                p,
+                TemperedParams {
+                    limits: MATRIX_GROWTH_LIMITS,
+                    ..TemperedParams::default()
+                }
+            ),
+            c => panic!("{c:?}"),
+        }
     }
 
     /// `followed`'s one-play estimate uses no control's row under the
@@ -899,25 +1053,9 @@ mod tests {
     /// by name.
     #[test]
     fn mimo_twr_followed_takes_the_setup_s_coherence_floor() {
-        let model = Model {
-            df_hz: 8.0,
-            lines: 33,
-            controls: 2,
-            drives: 2,
-            response: (0..33 * 4)
-                .map(|i| {
-                    super::super::C64::new(if i % 4 == 0 || i % 4 == 3 { 1.0 } else { 0.1 }, 0.0)
-                })
-                .collect(),
-            trusted: vec![true; 66],
-        };
-        let ctx = Context {
-            fs_hz: 512.0,
-            band_hz: (20.0, 200.0),
-            weights: vec![1.0; 2],
-        };
+        let (model, ctx) = small();
         let c = config("followed", &defaults(&FOLLOWED)).unwrap();
-        let floor_of = |f: Option<f64>| match c.build_for_calls(&model, &ctx, f, 256, 1) {
+        let floor_of = |f: Option<f64>| match c.build_for_calls(&model, &ctx, &[], f, 256, 1) {
             Ok(BuiltLaw::Followed(l)) => Ok(l.trust_floor()),
             Ok(other) => panic!("{other:?}"),
             Err(e) => Err(e.name()),
@@ -930,11 +1068,12 @@ mod tests {
         }
         // The fixed-model laws ignore it.
         let m = config("matrix", &defaults(&MATRIX)).unwrap();
-        assert!(m.build_for_calls(&model, &ctx, Some(0.6), 256, 1).is_ok());
+        assert!(m
+            .build_for_calls(&model, &ctx, &[], Some(0.6), 256, 1)
+            .is_ok());
     }
 
-    #[test]
-    fn mimo_twr_followed_is_refused_without_its_span_and_rung() {
+    fn small() -> (Model, Context) {
         let model = Model {
             df_hz: 8.0,
             lines: 33,
@@ -952,6 +1091,12 @@ mod tests {
             band_hz: (20.0, 200.0),
             weights: vec![1.0; 2],
         };
+        (model, ctx)
+    }
+
+    #[test]
+    fn mimo_twr_followed_is_refused_without_its_span_and_rung() {
+        let (model, ctx) = small();
         let mut law = config("followed", &defaults(&FOLLOWED))
             .unwrap()
             .build(&model, &ctx)
@@ -1015,7 +1160,8 @@ mod tests {
     /// The owner's ruling of 2026-11-30: `matrix`'s growth limits default to
     /// the values the tuning study and the screen ran with, 120 dB a line,
     /// 120 dB a peak and a 40 dB floor, and are accepted by the law math;
-    /// `gradient` and `paired` keep 6, 6 and 40.
+    /// `followed` and `tempered` declare the same; `gradient` and `paired`
+    /// keep 6, 6 and 40.
     #[test]
     fn mimo_twr_matrix_declares_the_owners_growth_limits_and_the_others_keep_theirs() {
         let at = |d: &LawDecl| match config(d.id, &defaults(d)).unwrap() {
@@ -1023,6 +1169,7 @@ mod tests {
             Config::Gradient(p) => p.limits,
             Config::Paired(p) => p.limits,
             Config::Followed(p) => p.limits,
+            Config::Tempered(p) => p.limits,
         };
         let m = at(&MATRIX);
         assert_eq!(
@@ -1031,6 +1178,7 @@ mod tests {
         );
         assert!(m.check().is_ok());
         assert_eq!(at(&FOLLOWED), m, "followed");
+        assert_eq!(at(&TEMPERED), m, "tempered");
         for d in [&GRADIENT, &PAIRED] {
             assert_eq!(at(d), GrowthLimits::default(), "{}", d.id);
         }
@@ -1043,6 +1191,65 @@ mod tests {
             ),
             (6.0, 6.0, 40.0)
         );
+    }
+
+    #[test]
+    fn mimo_twr_tempered_is_refused_without_its_span_and_rung_and_reads_the_coherence() {
+        let (model, ctx) = small();
+        let c = config("tempered", &defaults(&TEMPERED)).unwrap();
+        let mut law = c.build(&model, &ctx).unwrap();
+        let r: Vec<f64> = (0..2 * 256).map(|k| (0.3 * k as f64).sin() * 0.5).collect();
+        assert_eq!(law.seed(&r).unwrap_err().name(), "segment");
+        assert_eq!(RecordLaw::id(&law), "tempered");
+        let d = law.seed_call(&r, Span::WHOLE).unwrap().drive;
+        let out = law.iterate_call(&r, &r, &d, -6.0, Span::WHOLE).unwrap();
+        let keys: Vec<&str> = out.values.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(keys, TEMPERED.value_keys(), "every value on every play");
+        // A coherence of the wrong size is refused; an empty one is none.
+        let e = c
+            .build_for_calls(&model, &ctx, &[0.9; 3], None, 256, 1)
+            .unwrap_err();
+        assert_eq!(e.name(), "model");
+        assert!(c.build_for_calls(&model, &ctx, &[], None, 256, 1).is_ok());
+        // At the trust floor everywhere, no line is stepped: the default
+        // floor when the setup states none, and the setup's when it does.
+        for floor in [None, Some(0.8)] {
+            let mut held = c
+                .build_for_calls(&model, &ctx, &[0.8; 66], floor, 256, 1)
+                .unwrap();
+            let d = held.seed_call(&r, Span::WHOLE).unwrap().drive;
+            let y: Vec<f64> = d.iter().map(|v| 0.5 * v).collect();
+            let out = held.iterate_call(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+            assert_eq!(out.values[5], (MEAN_GAIN.to_string(), 0.0), "{floor:?}");
+        }
+        // The setup's floor reaches the law: at 0.7 the same lines get
+        // 0.25 x (0.8 - 0.7) / (0.95 - 0.7) = 0.1.
+        let mut lower = c
+            .build_for_calls(&model, &ctx, &[0.8; 66], Some(0.7), 256, 1)
+            .unwrap();
+        let d = lower.seed_call(&r, Span::WHOLE).unwrap().drive;
+        let y: Vec<f64> = d.iter().map(|v| 0.5 * v).collect();
+        let out = lower.iterate_call(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+        assert_eq!(out.values[5].0, MEAN_GAIN);
+        assert!((out.values[5].1 - 0.1).abs() < 1e-12, "{:?}", out.values[5]);
+        // A floor at or over margin_full is refused by name.
+        let e = c
+            .build_for_calls(&model, &ctx, &[0.8; 66], Some(0.95), 256, 1)
+            .unwrap_err();
+        assert_eq!(e.name(), "model");
+        let mut held = c
+            .build_for_calls(&model, &ctx, &[0.8; 66], None, 256, 1)
+            .unwrap();
+        let d = held.seed_call(&r, Span::WHOLE).unwrap().drive;
+        let y: Vec<f64> = d.iter().map(|v| 0.5 * v).collect();
+        let out = held.iterate_call(&r, &y, &d, -6.0, Span::WHOLE).unwrap();
+        assert_eq!(out.values[5], (MEAN_GAIN.to_string(), 0.0));
+        let moved = out
+            .drive
+            .iter()
+            .zip(&d)
+            .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(moved < 1e-12, "{moved:e}");
     }
 
     #[test]

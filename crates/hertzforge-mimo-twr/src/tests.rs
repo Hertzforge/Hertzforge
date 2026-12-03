@@ -526,7 +526,7 @@ fn mimo_twr_the_fault_and_rule_names_are_stable() {
     assert_eq!(PlayKind::Repeat.as_str(), "repeat");
     assert_eq!(
         BUILTIN_LAW_IDS,
-        ["matrix", "gradient", "paired", "followed"]
+        ["matrix", "gradient", "paired", "followed", "tempered"]
     );
     assert_eq!(DEFAULT_LAW_ID, BUILTIN_LAW_IDS[0]);
 }

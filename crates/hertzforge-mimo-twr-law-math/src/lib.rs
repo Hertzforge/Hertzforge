@@ -19,6 +19,9 @@
 //! - [`followed`]: `matrix` whose model follows the plays: after each play
 //!   the model moves toward what the play measured (one play's spectral
 //!   estimate, or two plays' secant), then `matrix`'s step.
+//! - [`tempered`]: `matrix` whose gain is tempered line by line by the
+//!   identification's coherence and by whether the line's error grew, with a
+//!   step back to the best drive where a band's error grew.
 //! - [`gradient`]: `D+ = D + g a H^H (R - Y)`, `a = 1 / s_max^2` per line. No
 //!   inverse is formed.
 //! - [`paired`]: each drive corrected from its paired control through that
@@ -69,6 +72,7 @@ pub mod predict;
 pub mod refusal;
 pub mod segment;
 pub mod spectrum;
+pub mod tempered;
 
 pub use hertzforge_sdm::C64;
 pub use law::{Context, RecordLaw, Shape, Step};
