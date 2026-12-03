@@ -26,7 +26,8 @@ play's control and limit-channel responses, the drive that last played (after ev
 
 Whatever the law returns, the controller tapers every drive to 0 V at both ends before its guards
 judge it: a raised cosine over the outer half of the quiet lead-in and of the quiet time after the
-section, the section itself untouched. The drive in force the law is handed back is that tapered
+section, the section itself untouched when those margins are 2 frames or more (with no margin the
+section's end frame is set to 0 V). The drive in force the law is handed back is that tapered
 drive. A law need not taper its own drive and cannot turn the taper off. It costs a little error
 just after the lead-in, and the taper spreads a little drive across the band's edges, which the
 controller's unseen drive guard counts.

@@ -260,11 +260,14 @@ is not stopped for it. The Convergence plot draws each control's own gate.
 Every drive a law answers, built-in or a law file, is tapered to 0 V at both ends before any
 guard judges it, whatever the law returned. The taper is single-output TWR's: a raised cosine over
 the outer half of the quiet lead-in and the outer half of the quiet time after the section (the
-lead-out and the padding), 0 at the record's first and last frame; the section and the inner
-halves of the quiet margins are untouched. A quiet margin of 0 or 1 frames is given a taper of one
-frame. The drive the guards judge is the drive played, the drive recorded and the drive the law
-is handed back as the drive in force; a repeat, a replay or a move to another rung plays that drive
-again and does not taper it a second time. Without the taper a law's drive ended where its
+lead-out and the padding), 0 at the record's first and last frame. With quiet margins of 2 frames
+or more the section and the inner halves of the margins are untouched. A quiet margin of 0 or 1
+frames is given a taper of one frame, the record's end frame set to 0 V: with a margin of 1 frame
+that frame is the margin's, and with no margin (a lead-in of 0 s, or no quiet time after the
+section) it is the section's own end frame, the one frame of the section the taper changes. The
+drive the guards judge is the drive played, the drive recorded and the drive the law is handed back
+as the drive in force; a repeat, a replay or a move to another rung plays that drive again and does
+not taper it a second time. Without the taper a law's drive ended where its
 correction left it: on the law check's plays the end samples stood at 0.25 % to 4.8 % of the
 drive's peak (22 % on the unseen drive row), a step the shakers were asked to make at the start
 and the end of every play.

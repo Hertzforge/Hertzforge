@@ -6,11 +6,14 @@
 //! of the quiet time after the section (the lead-out and the padding to a
 //! power of two) falls to zero on a raised cosine, `0` at the record's first
 //! and last frame and rising to just under `1` at the inner end of the
-//! taper. The section and the inner halves of the quiet margins are
-//! untouched. The one difference: a quiet margin of 0 or 1 frames, where
-//! that rule would taper nothing, is given a taper of one frame (the end
-//! frame set to 0 V), so the ends are at rest whatever the setup's lead-in
-//! and lead-out. Every drive of a record shares the one window.
+//! taper. With quiet margins of 2 frames or more the section and the inner
+//! halves of the margins are untouched. The one difference: a quiet margin
+//! of 0 or 1 frames, where that rule would taper nothing, is given a taper
+//! of one frame, the record's end frame set to 0 V, so the ends are at rest
+//! whatever the setup's lead-in and lead-out. With a margin of 1 frame that
+//! frame is the margin's own; with a margin of 0 it is the section's end
+//! frame, the one frame of the section the taper changes. Every drive of a
+//! record shares the one window.
 
 use hertzforge_mimo_twr_law_math::clamp::clamp_line;
 use hertzforge_mimo_twr_law_math::spectrum::{channels_irfft, channels_rfft};
@@ -227,13 +230,27 @@ mod tests {
         }
     }
 
+    /// A quiet margin of 0 or 1 frames is given a taper of one frame: the
+    /// record's end frame is set to 0 V and nothing else is changed. With a
+    /// margin of 0 that frame is the section's own end frame, the one frame
+    /// of the section the taper changes; with a margin of 1 it is the
+    /// margin's frame, and the section is untouched.
     #[test]
     fn a_margin_under_two_frames_still_rests_its_end_frame() {
+        // No margin: frames 0 and 1023 are the section's first and last.
         let t = RestTaper::new(1024, 0, 1024).unwrap();
         assert_eq!((t.head, t.tail), (1, 1));
         let mut d = vec![1.0; 1024];
         t.apply(&mut d);
         assert_eq!((d[0], d[1], d[1022], d[1023]), (0.0, 1.0, 1.0, 0.0));
+        // A margin of 1 frame each side: the section, frames 1 to 1022, is
+        // untouched.
+        let t = RestTaper::new(1024, 1, 1022).unwrap();
+        assert_eq!((t.head, t.tail), (1, 1));
+        let mut d = vec![1.0; 1024];
+        t.apply(&mut d);
+        assert_eq!((d[0], d[1023]), (0.0, 0.0));
+        assert!(d[1..1023].iter().all(|v| *v == 1.0));
         assert!(RestTaper::new(1024, 600, 600).is_none());
         assert!(RestTaper::new(1, 0, 1).is_none());
     }
