@@ -12,7 +12,7 @@ use hertzforge_dsp::sine::AmplitudeServo;
 use hertzforge_dsp::tracking::BandwidthMode;
 use hertzforge_engine::ProcessStep;
 use hertzforge_sine::service::engine::{
-    ColaState, Command, SchedulerBuild, SineProcessStep, StepBuild, StepHandles,
+    ColaState, SchedulerBuild, SineProcessStep, StepBuild, StepHandles,
 };
 use hertzforge_sine::{
     BidirSweep, BidirSweepConfig, BlendConfig, BlendLaw, ColaWaveform, CompositeMode, DriveGuard,
