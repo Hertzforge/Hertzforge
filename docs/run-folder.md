@@ -90,7 +90,9 @@ be told to be so.
 
 ### `setup.json`
 
-`config`, the configuration exactly as the service accepted it; `resolved`,
+`config`, the configuration exactly as the service accepted it (for Random,
+with `schedule.mode` the ladder mode in force at arm, when `random.mode` handed
+it over before arm, so `config` and `resolved` agree); `resolved`,
 what the service made of it (the profile as anchors in g²/Hz, each with the
 alarm and abort bands that hold from it to the next; the level schedule; the
 tolerances; every limit and every abort in force with its channel; the control
@@ -675,17 +677,22 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `results/drive_psd` | The drive's spectrum (`kind` `psd`, one record per keeping) |
 | `end.json` | The end, as the run's state reports it |
 
-The spectra are kept from the last control loop before each level change and
-from the last loop of the run, and when a protection trips, from the loop it
-tripped on (`trip`; after an envelope abort its composite is the estimate the
-envelope judged, which can be a new level's own); each record's line says which (`why`), the level
+The spectra are kept from the last control loop before each level change
+(`why` `level`), from the last loop at full level when a controlled stop starts
+there, however short its ramp (`full_level`), from the last loop of the run
+(`end`), and when a protection trips, from the loop it tripped on (`trip`; after
+an envelope abort its composite is the estimate the envelope judged, which can be
+a new level's own); each record's line says which (`why`), the level
 the loop ran at, the loop and the station frame. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of
 their composite, built by the run's composite rule and weights from each control's own
 transfer function, written as `composite_frf` and `composite_coherence` and kept
 as arrays. With `record.streams` false there is no `streams/` folder. A run that
-ends before its system identification has no identification or spectra.
+ends before its system identification has no identification or spectra. An armed
+run that `random.reset` or `random.clear` replaces is closed, not abandoned: its
+`end.json` has the outcome `reset` or `cleared`, its log an entry naming who sent
+it, and `run.json` is complete.
 
 The golden folder is written by `cargo test -p sds-control --test
 random_golden_run` from a short run on the simulator, with fixed seeds, its wall

@@ -1642,11 +1642,11 @@ path such as `control.damping`) locates the problem. Item reasons:
 
 | Where | Errors | Warnings |
 |---|---|---|
-| Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
-| Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative` | `alarm_wider_than_abort` |
+| Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families`, `range_over_input` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
+| Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative`, `psd_zero` (an anchor of 0 g²/Hz), `band_zero` (an alarm or abort band of `[0, 0]`) | `alarm_wider_than_abort` |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
-| Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing` | |
-| Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more) |
+| Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing`; `out_of_range` on `schedule.full_level_s` 0 in `auto` | `last_dwell_ignored` (a `dwell_s` on the last level, which is held for `full_level_s` instead), `no_time_at_full_level` (`full_level_s` 0 in `manual`) |
+| Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | `drive_abort_under_start` (`drive_abort_vrms` is at or under `pretest.start_vrms`), `trust_floor_holds_band` (`trust_h_floor_frac` is 0.5 or more), `max_lines_out_zero` (0 trips at 1 line, as 1 does), `abort_above_ceiling` (a `drive_abort_vrms` above `drive_ceiling_vrms`, which holds the drive under it, never fires) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
@@ -1891,7 +1891,10 @@ input wired to a voltage source, such as a loopback from an output or a signal g
 listed under Refusals. On the simulator, `physical` is kept but not used or checked. On an NI
 station, every enabled row must be bound to a channel of the selected devices in the right
 direction (an input row to an input, a drive row to an output), no two rows to one channel, and
-all in one timing family. Selecting another station checks the table again: `channels.get`
+all in one timing family. An enabled input row whose Range x Sensitivity asks for more volts than
+its device measures is refused `range_over_input`, naming the largest Range that fits; the check
+runs only for a device whose input ranges the scan read, and the arm checks the same limit again
+when it opens the devices. Selecting another station checks the table again: `channels.get`
 reports the errors until the table is fixed, and `random.configure` is refused `table_invalid`.
 
 **Revisions.** Every write increments `revision`. A `channels.set` that quotes an older revision
@@ -1977,7 +1980,9 @@ anchor and frequencies rise strictly. The test band runs from the first row to t
 `alarm_db` and `abort_db` are `[below, above]` in positive dB: the band runs from the reference
 times 10^(-below/10) to the reference times 10^(above/10). A row's own bands hold from that row
 to the next; elsewhere the profile's bands hold (defaults `[3,3]` and `[6,6]`). An alarm band
-wider than its abort band is a warning.
+wider than its abort band is a warning. An anchor of 0 g²/Hz is refused `psd_zero` (the loop
+would have nothing to control to there), and a band of `[0,0]` is refused `band_zero` (every
+line would be outside it on every loop).
 
 **Acquisition.** `fs_hz` is the rate requested of the station; hardware may run at a nearby
 rate, and the run reports the rate it actually ran at. `n_pts` is the FFT length (a power of
@@ -1991,10 +1996,13 @@ in the band is refused `too_few_lines`; both are checked again at arm against th
 hardware programmed.
 
 **Schedule.** `levels` are dB relative to the reference, in non-decreasing order; the last is
-full level. Every level but the last has a `dwell_s`. In `auto`, the run starts at the first
-level, holds each for its dwell, holds full level for `full_level_s`, and ends `completed`. In
-`manual`, the run starts at the first level and moves only on `random.level`, between the first
-and last levels, until stopped; `full_level_s` applies if the ladder is handed back to `auto`.
+full level. Every level but the last has a `dwell_s`; one on the last level is not used (full
+level is held for `full_level_s`), and is a warning, `last_dwell_ignored`. In `auto`, the run
+starts at the first level, holds each for its dwell, holds full level for `full_level_s`, and
+ends `completed`; `full_level_s` is then above 0 (0 is refused `out_of_range`: the run would end
+as it arrived at full level). In `manual`, the run starts at the first level and moves only on
+`random.level`, between the first and last levels, until stopped; `full_level_s` applies if the
+ladder is handed back to `auto`, and 0 is a warning, `no_time_at_full_level`.
 
 **Control.** Every field is optional:
 
@@ -2004,11 +2012,11 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 | `weights` | 1 each | `[{"channel","weight"}]` for control rows, each 0 or above (0 leaves that row out of the composite). A weight does not make a row a control: the table does |
 | `control_dof` | 120 | Statistical degrees of freedom of the control estimate; higher is steadier and slower to adapt |
 | `damping` | 4 | Correction damping, 0 (correct fully every loop) to 10 |
-| `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort. Under it, those lines count in the alarm with the lines outside the alarm band |
+| `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort. Under it, those lines count in the alarm with the lines outside the alarm band. 0 trips at 1 line, as 1 does, and is a warning, `max_lines_out_zero` |
 | `max_loops_out` | 5 | Consecutive diverging loops that trip the divergence abort |
 | `max_sigma` | 5 | Drive clip, in standard deviations; null for no clip |
 | `drive_ceiling_vrms` | 10 | The drive is held at or below this rms |
-| `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none |
+| `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none. Above `drive_ceiling_vrms` it can never fire (the ceiling holds the drive under it), and is a warning, `abort_above_ceiling` |
 | `coherence_floor` | 0.5 | Band coherence the system identification must reach |
 | `trust_coherence` | 0.5 | The control law's trust gate: a line whose identified coherence is under this keeps the shape of its starting drive (0 to 1) |
 | `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives, and warns when they are more than half the band's lines (the run is then mostly open loop); 0.5 or more is a configure warning |
@@ -2038,7 +2046,9 @@ new level for the station's output-to-input lag, and at least one second, before
 so a step is never read on the response to the drive before it. The drive never exceeds
 `max_vrms` (null: no ceiling of its own) or `drive_ceiling_vrms`. When the response cannot reach
 its level within that, or does not settle on it, the run ends `sysid_level_unreachable` without
-driving further. `start_vrms` is greater than 0 and at most `max_vrms`. With several control
+driving further. `start_vrms` is greater than 0 and at most `max_vrms`; when `max_vrms` alone is given and is under
+the default start, 0.01 V rms, the refusal says that the start is the default and asks for a
+`start_vrms`. With several control
 channels it measures each one's transfer function from the drive and combines them by the run's
 `composite` rule and `weights`, as the loop combines their spectra, and it measures each limit
 channel's own. The run's aborts (each channel's `abort` limits, and `drive_abort_vrms`) are armed
@@ -2133,22 +2143,34 @@ Result column is the `random.state` object below.
   `manual_mode_required`, `not_a_rung`, `wrong_state`, `not_controller`.
 - **`random.mode`** hands the ladder over live. `auto` to `manual` holds the present level;
   `manual` to `auto` resumes from the present level with its dwell restarted, and from a level
-  between two of the schedule's, it moves to the one above when the dwell ends.
+  between two of the schedule's, it moves to the one above when the dwell ends. Before arm it
+  sets the mode the run arms with, and the run folder's `setup.json` gives that mode in `config`
+  as in `resolved`; a change while armed or running is a log entry.
 - **`random.stop`** is the controlled stop: while driving, the drive starts down at the next
   output block, not the next control loop, and ramps 40 dB down over `shutdown_ramp_s`; the run
   ends `operator_stop` at the end of the control loop in which the ramp arrives. From the request
-  on, `random.state` and the live frames say state `stopping`, phase `ramping_down`. It answers
+  on, `random.state` and the live frames say state `stopping`, phase `ramping_down`. However
+  short the ramp, `shutdown_ramp_s` 0 and a ramp that ends inside one control loop included, the
+  phase goes from `engaged` or `full_level` straight to `ramping_down` and then to `stopped`
+  (the end of the schedule, the law-fault stop and the safe stop the same), and a stop from full
+  level keeps the last loop at full level in the record. It answers
   when the run takes the request, at the end of the control loop in progress. From `armed` or
   `review` it ends at once.
 - **`random.abort`** ends the run within one control loop (`grid.loop_s`), without the shutdown
-  ramp; the station takes the drive down with its own stop. The outcome is `operator_abort`. It
-  answers when the loop has ended.
+  ramp; the station takes the drive down with its own stop. The outcome is `operator_abort` and
+  the finished phase `aborted`, from any live state, a controlled stop's ramp-down included; the
+  log has an "abort requested by" entry naming who sent it, as a stop has. It answers when the
+  loop has ended.
 - `random.stop` and `random.abort` are accepted from any connection (see "Controller and
   Observers"); every other verb in this table needs control.
 - `random.stop` and `random.abort` on a run that is not live answer with the state, unchanged.
 - **`random.reset`** builds a new run from the same configuration (`configured`, a new
   `run_id`). It and `random.configure` are the ways out of `finished`.
 - **`random.clear`** drops the configuration and releases the station (`unconfigured`).
+- From `armed`, `random.reset` and `random.clear` first end the armed run, releasing the
+  station: its outcome is `reset` or `cleared`, its message and its log entry name who sent it,
+  and its run folder is closed with that end (`end.json`, `run.json` complete), not left as a
+  run that did not end.
 
 ### Shutting Down
 
@@ -2230,9 +2252,11 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `sysid_level_unreachable` | System identification could not bring the control response to `pretest.level_db` within its drive ceiling, or the response did not settle on it; the run never drove at test level |
 | `fault` | The loop or the station failed; `message` is the controller's words |
 | `law_fault` | The control law did not produce a usable drive for several loops in a row (3 by default); the run took its controlled stop, with its shutdown ramp. `trip` says why |
+| `reset` | `random.reset` while `armed`: the run ended before start, having driven nothing, and a new run took its configuration |
+| `cleared` | `random.clear` while `armed`: the run ended before start, having driven nothing |
 
-The shell shows every outcome but `completed` and `operator_stop` as an abort with `message`.
-`trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
+The shell shows every outcome but `completed`, `operator_stop`, `reset` and `cleared` as an
+abort with `message`. `trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
 and its `kind`'s facts. A trip during system identification has `at_loop` 0 and `at_level_db`
 `pretest.level_db`, and `message` says it came during system identification:
 

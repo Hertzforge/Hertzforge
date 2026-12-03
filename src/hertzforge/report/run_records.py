@@ -49,6 +49,7 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',
             'operator_stop': 'stopped by the operator',
             'law_fault': 'stopped: the control law faulted',
+            'reset': 'reset before start', 'cleared': 'cleared before start',
             'held': 'held', 'stopped': 'stopped',
             'run_panicked': 'stopped by a fault in the control service',
             'run_not_started': 'not started', 'source_failed': 'stopped when the drive source failed'}

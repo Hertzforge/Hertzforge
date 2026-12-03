@@ -435,3 +435,275 @@ async fn a_writer_stalled_on_every_write_leaves_the_loop_and_the_outcome_unchang
     // The record is still being written: the run did not wait for it.
     assert!(!folder.join("end.json").exists(), "the writer kept up");
 }
+
+/// The log's phase changes, as `from>to`.
+fn phase_changes(log: &[Value]) -> Vec<String> {
+    log.iter()
+        .filter(|e| e["kind"] == "state")
+        .map(|e| {
+            format!(
+                "{}>{}",
+                e["data"]["from"].as_str().unwrap_or("?"),
+                e["data"]["to"].as_str().unwrap_or("?")
+            )
+        })
+        .collect()
+}
+
+/// Why each spectrum record was kept, in order.
+fn kept_whys(folder: &Path) -> Vec<String> {
+    read_lines(&folder.join("results/control_psd.jsonl"))
+        .iter()
+        .map(|l| l["why"].as_str().unwrap_or("?").to_owned())
+        .collect()
+}
+
+/// A stop from full level, however short its ramp, goes straight from full level
+/// to ramping down: the state says so, the log has no step back to engaged, and
+/// the record keeps the last loop at full level. `stop` says who ends it: the
+/// schedule (auto) or the operator (manual, stopped once at full level).
+async fn stop_from_full_level(ramp_s: f64, stop: bool) -> (Value, Vec<String>, Vec<String>) {
+    let mut o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.record.stream_buffer_s = 120.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let levels = json!([{"db": -6, "dwell_s": 1}, {"db": 0}]);
+    let mut config = if stop {
+        sim_config("manual", levels, 60.0)
+    } else {
+        sim_config("auto", levels, 2.0)
+    };
+    config["control"]["shutdown_ramp_s"] = json!(ramp_s);
+    config["control"]["level_ramp_s"] = json!(0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    if stop {
+        c.wait_phase("engaged", LONG).await;
+        c.ok("random.level", json!({"to_db": 0})).await;
+        c.wait_phase("full_level", LONG).await;
+        // a few loops at full level
+        let loops = |c: &Client| {
+            c.of_topic("random.live")
+                .iter()
+                .filter(|e| e.data()["phase"] == "full_level")
+                .count()
+        };
+        let t0 = Instant::now();
+        while loops(&c) < 3 && t0.elapsed() < LONG {
+            c.pump(Duration::from_millis(20)).await;
+        }
+        c.ok("random.stop", json!({})).await;
+    }
+    let end = c.wait_state("finished", LONG).await;
+    let states: Vec<String> = c
+        .of_topic("random.state")
+        .iter()
+        .map(|e| format!("{}/{}", e.data()["state"], e.data()["phase"]).replace('"', ""))
+        .collect();
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    println!("states: {states:?}\nphases: {:?}", phase_changes(&log));
+    assert!(
+        states.iter().any(|s| s == "stopping/ramping_down"),
+        "random.state never said stopping: {states:?}"
+    );
+    (end, phase_changes(&log), kept_whys(&folder))
+}
+
+fn assert_stopped_through_ramp_down(phases: &[String], whys: &[String], end: &Value) {
+    assert!(
+        !phases.iter().any(|p| p == "full_level>engaged"),
+        "the stop stepped back to engaged: {phases:?}"
+    );
+    assert!(
+        phases.iter().any(|p| p == "full_level>ramping_down"),
+        "the stop did not go from full level to ramping down: {phases:?}"
+    );
+    assert_eq!(
+        phases.last().map(String::as_str),
+        Some("ramping_down>stopped"),
+        "{phases:?}"
+    );
+    assert!(
+        whys.iter().any(|w| w == "full_level"),
+        "no full-level record: {whys:?} ({end})"
+    );
+}
+
+/// The end of the schedule with no shutdown ramp. Red before: full level, then
+/// engaged, then stopped; no full-level record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_schedule_end_with_no_ramp_still_passes_through_ramping_down() {
+    let (end, phases, whys) = stop_from_full_level(0.0, false).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_stopped_through_ramp_down(&phases, &whys, &end);
+}
+
+/// The end of the schedule with a ramp shorter than one control loop (the loop
+/// here is half a second). Red before: as with no ramp.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_schedule_end_with_a_ramp_inside_one_loop_passes_through_ramping_down() {
+    let (end, phases, whys) = stop_from_full_level(0.1, false).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_stopped_through_ramp_down(&phases, &whys, &end);
+}
+
+/// The operator's stop at full level, with no ramp and with one inside a loop.
+/// Red before: no ramping down with no ramp, and full level to engaged first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_operator_stop_at_full_level_passes_through_ramping_down() {
+    for ramp_s in [0.0, 0.1, 2.0] {
+        let (end, phases, whys) = stop_from_full_level(ramp_s, true).await;
+        assert_eq!(end["end"]["outcome"], "operator_stop", "{ramp_s} s: {end}");
+        assert_stopped_through_ramp_down(&phases, &whys, &end);
+    }
+}
+
+/// An abort during a controlled stop's ramp-down ends the run `operator_abort`,
+/// and the record says so as it does for a stop: an "abort requested by" entry
+/// naming who sent it, and a state change to `aborted`, not `stopped`. Red
+/// before: no request entry, and "ramping down to stopped".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abort_during_the_ramp_down_is_logged_and_ends_aborted() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    config["control"]["shutdown_ramp_s"] = json!(20.0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.pump(Duration::from_millis(600)).await;
+    let s = c.ok("random.stop", json!({})).await;
+    assert_eq!(s["phase"], "ramping_down", "{s}");
+    c.pump(Duration::from_millis(400)).await;
+    let r = c.ok("random.abort", json!({})).await;
+    assert_eq!(r["end"]["outcome"], "operator_abort", "{r}");
+    assert_eq!(r["phase"], "aborted", "{r}");
+    let folder = PathBuf::from(r["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    let asked: Vec<&Value> = log
+        .iter()
+        .filter(|e| e["data"]["action"] == "abort")
+        .collect();
+    assert_eq!(asked.len(), 1, "{log:?}");
+    assert!(
+        asked[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("abort requested by Shell"),
+        "{}",
+        asked[0]
+    );
+    let phases = phase_changes(&log);
+    assert_eq!(
+        phases.last().map(String::as_str),
+        Some("ramping_down>aborted"),
+        "{phases:?}"
+    );
+}
+
+/// `random.reset` and `random.clear` while armed release the station and close
+/// the armed run's folder as an end, not as a run that died: `end.json` with the
+/// outcome `reset` or `cleared` and a message naming who, `run.json` complete, and
+/// a log entry naming who. Red before: `complete` false, no `end.json`, no entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_or_clear_while_armed_closes_the_armed_folder() {
+    for (verb, outcome) in [("random.reset", "reset"), ("random.clear", "cleared")] {
+        let addr = serve(Service::with_options(options(
+            no_driver(),
+            0.0,
+            Duration::from_secs(30),
+            Duration::from_secs(5),
+        )))
+        .await;
+        let mut c = Client::connect(addr).await;
+        c.ok("session.claim", json!({"name": "Shell"})).await;
+        c.ok("station.select", json!({"kind": "sim"})).await;
+        c.ok("random.configure", json!({ "config": short_config() }))
+            .await;
+        let armed = c.ok("random.arm", json!({})).await;
+        assert_eq!(armed["state"], "armed", "{armed}");
+        let folder = PathBuf::from(armed["record"]["folder"].as_str().unwrap());
+        let after = c.ok(verb, json!({})).await;
+        let want = if verb == "random.reset" {
+            "configured"
+        } else {
+            "unconfigured"
+        };
+        assert_eq!(after["state"], want, "{after}");
+
+        wait_complete(&folder, LONG);
+        let ended = read_json(&folder.join("end.json"));
+        assert_eq!(ended["end"]["outcome"], outcome, "{ended}");
+        let message = ended["end"]["message"].as_str().unwrap();
+        assert!(message.contains("Shell"), "{message}");
+        assert_eq!(ended["end"]["level_db"], Value::Null, "{ended}");
+        let log = read_lines(&folder.join("log.jsonl"));
+        let asked = log
+            .iter()
+            .find(|e| e["data"]["action"] == outcome)
+            .unwrap_or_else(|| panic!("no {outcome} entry: {log:?}"));
+        assert!(asked["text"].as_str().unwrap().contains("Shell"), "{asked}");
+
+        // The station is free: the next run arms.
+        if verb == "random.clear" {
+            c.ok("random.configure", json!({ "config": short_config() }))
+                .await;
+        }
+        let again = c.ok("random.arm", json!({})).await;
+        assert_eq!(again["state"], "armed", "{again}");
+        c.ok("random.stop", json!({})).await;
+    }
+}
+
+/// A ladder mode handed over before arm is the mode the run arms with, and the
+/// setup says so in both places: `config` (the configuration the run armed with)
+/// and `resolved`. Red before: `config` said auto, `resolved` manual.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_change_before_arm_is_in_the_setups_config() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let config = short_config();
+    assert_eq!(config["schedule"]["mode"], "auto");
+    c.ok("random.configure", json!({ "config": config.clone() }))
+        .await;
+    c.ok("random.mode", json!({"mode": "manual"})).await;
+    let armed = c.ok("random.arm", json!({})).await;
+    assert_eq!(armed["mode"], "manual", "{armed}");
+    let folder = PathBuf::from(armed["record"]["folder"].as_str().unwrap());
+    let setup = read_json(&folder.join("setup.json"));
+    assert_eq!(setup["resolved"]["schedule"]["mode"], "manual", "{setup}");
+    assert_eq!(setup["config"]["schedule"]["mode"], "manual", "{setup}");
+    // Everything else in it is the configuration as accepted.
+    let mut want = config;
+    want["schedule"]["mode"] = json!("manual");
+    assert_eq!(setup["config"], want);
+    c.ok("random.stop", json!({})).await;
+}

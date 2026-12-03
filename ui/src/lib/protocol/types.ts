@@ -1136,6 +1136,7 @@ export type ItemReason =
 	| 'physical_channel_wrong_direction'
 	| 'physical_channel_shared'
 	| 'mixed_timing_families'
+	| 'range_over_input'
 	| 'bias_on_single_ended'
 	| 'drive_channel_present'
 	| 'unit_unknown'
@@ -1148,6 +1149,8 @@ export type ItemReason =
 	| 'frequency_not_positive'
 	| 'frequency_not_ascending'
 	| 'psd_negative'
+	| 'psd_zero'
+	| 'band_zero'
 	| 'alarm_wider_than_abort'
 	// acquisition
 	| 'n_pts_not_power_of_two'
@@ -1157,6 +1160,8 @@ export type ItemReason =
 	| 'levels_empty'
 	| 'levels_not_ascending'
 	| 'dwell_missing'
+	| 'last_dwell_ignored'
+	| 'no_time_at_full_level'
 	// control and limits
 	| 'no_control_channel'
 	| 'weight_unknown_channel'
@@ -1167,6 +1172,8 @@ export type ItemReason =
 	| 'limit_rows_not_ascending'
 	| 'drive_abort_under_start'
 	| 'trust_floor_holds_band'
+	| 'max_lines_out_zero'
+	| 'abort_above_ceiling'
 	| 'out_of_range'
 	// MIMO Random setup
 	| 'control_unknown_channel'
@@ -1654,7 +1661,7 @@ export type Trip = { at_level_db: number; at_loop: number } & (
 /** What was wrong with the control law's last unusable output. */
 export type LawFaultReason = 'error' | 'panicked' | 'over_budget' | 'wrong_length' | 'non_finite' | 'negative' | 'non_finite_level' | 'over_memory' | 'bad_diagnostics';
 
-export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault';
+export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault' | 'reset' | 'cleared';
 
 export interface RunEnd {
 	outcome: RandomOutcome;
