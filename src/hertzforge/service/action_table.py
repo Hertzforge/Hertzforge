@@ -696,7 +696,7 @@ def _several_row(op: Operation, names: list[str], kinds: list[str],
 def _merge_row(project: Any, op: Operation, names: list[str],
                kinds: list[str]) -> dict[str, Any] | None:
     """Merge for more than two objects picked: the first two its First and Second and the
-    rest its And, none of them asked for, and off with the core's reason when they do not
+    rest its And, run at once as for two, and off with the core's reason when they do not
     merge. No row when they are of more than one kind, as for two."""
     from hertzforge.core.merge import mergeable
 
@@ -705,8 +705,8 @@ def _merge_row(project: Any, op: Operation, names: list[str],
     said = mergeable([project[name] for name in names])
     if said:
         return _op_row(op, said[0].upper() + said[1:])
-    fill = {'first': names[0], 'second': names[1], 'more': '; '.join(names[2:])}
-    return _op_row(op, fill=fill, omit=list(fill))
+    fill = {'first': names[0], 'second': names[1], 'more': '; '.join(names[2:]), 'name': ''}
+    return _op_row(op, fill=fill, omit=list(fill), instant=True)
 
 
 def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
@@ -793,10 +793,11 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # two histories picked: no set has more than its one
                 fill[param.name] = ''
                 unasked.append(param.name)
-            elif op.id in _ONE_TYPE and param.name == 'more':
-                # two objects picked: there are no more to name
-                fill['more'] = ''
-                unasked.append('more')
+            elif op.id in _ONE_TYPE and param.name in ('more', 'name'):
+                # two objects picked: there are no more to name, and the merge keeps the
+                # first one's name, renamed in the tree like anything else
+                fill[param.name] = ''
+                unasked.append(param.name)
             elif op.id in SEVERAL_HISTORIES and param.name in ('more', 'more_records'):
                 # one history picked: there are no more
                 fill[param.name] = ''
@@ -867,6 +868,10 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 and not _shells_among(project[fill['geometry']], verbs.picked_ids(part))):
             # a thickness is a shell's: a group of solid or beam elements is not asked for one
             more['omit'] = [*more.get('omit', []), 'thickness']
+        if op.id in _ONE_TYPE:
+            # the objects picked are all a merge needs: it runs at once (Brandon, 2026-12-02)
+            more['instant'] = True
+            more['omit'] = list(dict.fromkeys([*more.get('omit', []), 'first', 'second']))
         if where == 'solids' and op.id in _adds():
             # a shape is made at once and then edited (Brandon, 2026-11-10)
             more['instant'] = True

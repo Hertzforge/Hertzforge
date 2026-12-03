@@ -162,8 +162,8 @@ def test_a_merge_only_pairs_objects_of_one_type(plate):
 
 
 def test_three_frfs_picked_merge_in_one_row(plate):
-    """Merge takes every object of one type picked in the tree: the first two fill
-    First and Second, the rest its And, and the form asks for none of them."""
+    """Merge takes every object of one type picked in the tree and runs at once: the
+    first two fill First and Second, the rest its And, and nothing is asked."""
     project = plate.project
     frf = project[named(plate, 'frf')]
     for i, name in enumerate(('A', 'B', 'C')):
@@ -172,10 +172,10 @@ def test_three_frfs_picked_merge_in_one_row(plate):
         first = table(plate, 'A', 'B', 'C')[0]
         merge = row(first, 'Merge')
         assert merge['ready'], merge.get('reason')
-        assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': 'C'}
-        assert {'first', 'second', 'more'} <= set(merge['omit'])
-        next(op for op in OPERATIONS if op.id == 'project.merge').run(
-            project, {**merge['fill'], 'name': ''})
+        assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': 'C', 'name': ''}
+        assert {'first', 'second', 'more', 'name'} <= set(merge['omit'])
+        assert merge['instant'] is True
+        next(op for op in OPERATIONS if op.id == 'project.merge').run(project, merge['fill'])
         assert project['A'].num_records == 3 and 'C' not in project
     finally:
         for name in ('A', 'B', 'C'):
@@ -197,14 +197,16 @@ def test_three_picked_that_do_not_merge_say_why(plate):
             project.remove(name)
 
 
-def test_two_picked_merge_without_asking_for_more(plate):
+def test_two_picked_merge_at_once(plate):
     project = plate.project
     frf = project[named(plate, 'frf')]
     project.add('A', frf.kept([0]))
     project.add('B', frf.kept([1]))
     try:
         merge = row(table(plate, 'A', 'B')[0], 'Merge')
-        assert merge['fill']['more'] == '' and 'more' in merge['omit']
+        assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': '', 'name': ''}
+        assert {'first', 'second', 'more', 'name'} <= set(merge['omit'])
+        assert merge['instant'] is True
     finally:
         project.remove('A')
         project.remove('B')
