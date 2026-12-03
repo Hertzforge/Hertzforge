@@ -1981,7 +1981,11 @@ wider than its abort band is a warning.
 
 **Acquisition.** `fs_hz` is the rate requested of the station; hardware may run at a nearby
 rate, and the run reports the rate it actually ran at. `n_pts` is the FFT length (a power of
-two) and `n_avg` the averages per control loop. The lines are `fs_hz / n_pts` apart. A profile
+two) and `n_avg` the averages per control loop. The lines are `fs_hz / n_pts` apart. The band's
+lines are the grid's lines from the profile's first breakpoint to its last, both included: the
+first line at or above the first breakpoint and the last at or below the last, a line within a
+rounding hair (a part in 10^9) of a breakpoint counting as on it, so every band line has the
+reference and its bands. A profile
 whose top breakpoint the grid cannot reach is refused `band_above_grid`, and fewer than 8 lines
 in the band is refused `too_few_lines`; both are checked again at arm against the rate the
 hardware programmed.

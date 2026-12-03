@@ -1521,7 +1521,10 @@ impl RandomService {
         // The settle in whole discarded segments, and the rest dropped from the
         // head of the measured segment while that keeps at least half of it.
         let (settle_segments, trim) = {
-            let (settle, w) = (self.sysid_settle_frames(), self.loop_cfg.window_len().max(1));
+            let (settle, w) = (
+                self.sysid_settle_frames(),
+                self.loop_cfg.window_len().max(1),
+            );
             if settle % w <= w / 2 {
                 (settle / w, settle % w)
             } else {
@@ -1545,7 +1548,8 @@ impl RandomService {
             let Some((_drive, mut seg)) = self.sysid_segment(&psd, segment)? else {
                 return Ok(None);
             };
-            seg.interleaved.drain(..(trim * seg.n_ch).min(seg.interleaved.len()));
+            seg.interleaved
+                .drain(..(trim * seg.n_ch).min(seg.interleaved.len()));
             segment += 1;
             probes += 1;
             let per_channel = self.measure_per_channel(&seg);
