@@ -190,6 +190,9 @@ pub(crate) struct GridPlant {
     pub eps: f64,
     /// The fraction of the reference's energy the trusted bins cover.
     pub coverage: f64,
+    /// The coherence floor a line must reach for [`GridPlant::predict`] to
+    /// run a drive through it.
+    pub vouch_floor: f64,
 }
 
 impl GridPlant {
@@ -241,13 +244,28 @@ impl GridPlant {
             trusted,
             eps: inv.eps,
             coverage,
+            vouch_floor: control.inverse.coherence_floor,
         })
     }
 
-    /// The response the plant predicts to `drive` (one grid record), EU.
+    /// The response the plant predicts to `drive` (one grid record), EU,
+    /// through the lines the identification vouched for (coherence at or over
+    /// the inverse's floor); elsewhere the identified gain is noise over a
+    /// drive that did not reach the line, and none is predicted there.
     pub fn predict(&self, drive: &[f64]) -> Result<Vec<f64>, String> {
         let d = rfft_half(drive)?;
-        let y: Vec<Cplx> = d.iter().zip(&self.h).map(|(&a, &b)| mul(a, b)).collect();
+        let y: Vec<Cplx> = d
+            .iter()
+            .zip(&self.h)
+            .zip(&self.coherence)
+            .map(|((&a, &b), &c)| {
+                if c >= self.vouch_floor {
+                    mul(a, b)
+                } else {
+                    (0.0, 0.0)
+                }
+            })
+            .collect();
         irfft_half(&y, drive.len())
     }
 }
@@ -577,5 +595,78 @@ mod tests {
         assert_eq!(c.diverging(-12.0, 12.0, 1.0, 3), 0);
         assert_eq!(c.diverging(-9.0, 15.0, 1.0, 3), 0);
         assert_eq!(c.div_rises, 0);
+    }
+}
+
+#[cfg(test)]
+mod unexcited_bins {
+    use super::*;
+    use crate::spec::ClassicalShape;
+    use hertzforge_dsp::shock::{pulse_kinematics, CompensationConfig, CompensationShape};
+    use hertzforge_twr::sysid::SysIdResult;
+
+    /// The response predicted for a drive (the first-drive bound, the
+    /// pre-pulse kinematic check, the run's prediction) runs only through the
+    /// lines the identification vouched for. On a shaker bench (2026-12-02)
+    /// the identification covered 10 Hz to 2 kHz of a 5 kHz correction band;
+    /// above 2 kHz its gain was noise over nothing, up to 68,000 g/V, and the
+    /// small content the grid's taper puts there predicted 96 in/s for a pulse
+    /// of about 11 in/s and stopped the run before its first pulse.
+    #[test]
+    fn the_prediction_does_not_run_through_lines_the_identification_did_not_excite() {
+        let fs = 51_200.0;
+        let mut spec = ClassicalPulseSpec::new(ClassicalShape::TerminalPeakSawtooth, 5.0, 11.0);
+        spec.compensation = CompensationConfig {
+            shape: CompensationShape::HalfSine,
+            pre_frac: 2.0,
+            post_frac: 2.0,
+            symmetric: true,
+        };
+        let grid = PulseGrid::new(&spec, fs, Polarity::Positive);
+        // A 1 g/V plant identified to 2 kHz; above it, noise over nothing.
+        let nfft = 16_384;
+        let df = fs / nfft as f64;
+        let (mut h, mut coherence) = (Vec::new(), Vec::new());
+        for k in 0..=nfft / 2 {
+            if k as f64 * df <= 2000.0 {
+                h.push((1.0, 0.0));
+                coherence.push(0.99);
+            } else {
+                h.push((50_000.0, 0.0));
+                coherence.push(0.001);
+            }
+        }
+        let sysid = SysIdResult {
+            h,
+            coherence,
+            nfft,
+            fs_hz: fs,
+            in_band_mean_coherence: 0.99,
+        };
+        let mut control = ClassicalControl::new(fs, 1.0, 1.5);
+        control.band_lo_hz = 10.0;
+        control.band_hi_hz = 5000.0;
+        let plant = GridPlant::new(&sysid, &control, &grid).unwrap();
+        // On a 1 g/V plant the drive is the reference, tapered as the core
+        // tapers every drive.
+        let mut drive = grid.reference.clone();
+        grid.taper(&mut drive);
+        let own = pulse_kinematics(&grid.reference, fs);
+        let predicted = pulse_kinematics(&plant.predict(&drive).unwrap(), fs);
+        assert!(
+            (predicted.peak_velocity_ips / own.peak_velocity_ips - 1.0).abs() < 0.05,
+            "predicted {:.2} in/s for a pulse of {:.2}",
+            predicted.peak_velocity_ips,
+            own.peak_velocity_ips
+        );
+        // The prediction stops where the identification stopped, 2 kHz: the
+        // sawtooth's sharp fall rings a little there (Gibbs), so the peak is
+        // within 15 %, not 5.
+        assert!(
+            (predicted.peak_accel_g / own.peak_accel_g - 1.0).abs() < 0.15,
+            "predicted {:.2} g for a pulse of {:.2}",
+            predicted.peak_accel_g,
+            own.peak_accel_g
+        );
     }
 }

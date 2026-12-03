@@ -375,13 +375,29 @@ fn bins_the_identification_did_not_excite_do_not_shrink_the_seed() {
         s.identify().unwrap();
         let p = s.status().prediction.unwrap();
         s.stop().ok();
-        p.drive_vpk
+        (p.drive_vpk, p.velocity_pk_ips, p.displacement_pk_pk_in)
     };
     let whole = seed(2000.0);
     let part = seed(800.0);
-    eprintln!("seeded drive: {whole:.4} V pk identified to 2 kHz, {part:.4} V pk to 800 Hz");
+    eprintln!("identified to 2 kHz: {whole:?}; to 800 Hz: {part:?} (drive V pk, velocity in/s, displacement in)");
     assert!(
-        (part / whole - 1.0).abs() < 0.1,
-        "identified to 800 Hz of a 2 kHz band, the seed is {part:.4} V pk against {whole:.4}"
+        (part.0 / whole.0 - 1.0).abs() < 0.1,
+        "identified to 800 Hz of a 2 kHz band, the seed is {:.4} V pk against {:.4}",
+        part.0,
+        whole.0
+    );
+    // The kinematics predicted for that drive do not run through the unexcited
+    // bins either (on the bench: 96 in/s predicted for a pulse of about 11).
+    assert!(
+        (part.1 / whole.1 - 1.0).abs() < 0.1,
+        "predicted velocity {:.3} in/s against {:.3}",
+        part.1,
+        whole.1
+    );
+    assert!(
+        (part.2 / whole.2 - 1.0).abs() < 0.1,
+        "predicted displacement {:.5} in against {:.5}",
+        part.2,
+        whole.2
     );
 }
