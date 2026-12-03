@@ -34,7 +34,7 @@ use super::report::{
     ConvergenceLimit, DrivePrediction, EventKind, HeldReason, LawReport, LawStatus, PulseLawCall,
     RunState, TripKind, TripRecord,
 };
-use super::{ServiceError, SrsShockService};
+use super::{MeasuredFrf, ServiceError, SrsShockService};
 use crate::control::{SrsControl, SrsInputs, SrsLaw, SrsLawFactory, SrsLawSetup, SrsOutputs};
 use crate::law::LawLimitStatus;
 use crate::limit::predict_response_waveform;
@@ -746,8 +746,7 @@ impl SrsShockService {
             .iter()
             .map(|v| v * s)
             .collect();
-        let response = predict_response_waveform(&drive, self.fs_hz, &frf.freqs_hz, &frf.mag);
-        let k = hertzforge_dsp::shock::pulse_kinematics(&response, self.fs_hz);
+        let k = self.predicted_kinematics(&drive, frf);
         self.prediction = Some(DrivePrediction {
             level_db,
             drive_vpk: peak(&drive),
@@ -759,13 +758,55 @@ impl SrsShockService {
         });
     }
 
+    /// The kinematics of the control response predicted for `drive` from the
+    /// identified gain, judged only where the identification measured it: the
+    /// gain inside the run's band, held at the band's edge value outside it, and
+    /// none at DC. Below the band the drive carries almost nothing, so the
+    /// identified magnitude there is the sensor's offset and noise over it; used
+    /// as a gain it put up to 21 times the pulse's own displacement into the
+    /// prediction (a shaker bench, 2026-12-02: 0.38 in predicted for a 0.080 in
+    /// pulse). Holding the edge value below the band keeps the prediction on the
+    /// high side of a shaker's real response, which falls there.
+    fn predicted_kinematics(
+        &self,
+        drive: &[f64],
+        frf: &MeasuredFrf,
+    ) -> hertzforge_dsp::shock::PulseKinematics {
+        let (lo, hi) = (self.cfg.f_lo_hz, self.cfg.f_hi_hz);
+        let in_band = |f: f64| f >= lo && f <= hi;
+        let first = frf.freqs_hz.iter().position(|&f| in_band(f));
+        let last = frf.freqs_hz.iter().rposition(|&f| in_band(f));
+        let mag: Vec<f64> = match (first, last) {
+            (Some(a), Some(b)) => frf
+                .freqs_hz
+                .iter()
+                .enumerate()
+                .map(|(i, &f)| {
+                    if f <= 0.0 {
+                        0.0
+                    } else if i < a {
+                        frf.mag[a]
+                    } else if i > b {
+                        frf.mag[b]
+                    } else {
+                        frf.mag[i]
+                    }
+                })
+                .collect(),
+            // No bin inside the band: nothing is trusted; keep the measured
+            // magnitude, as before.
+            _ => frf.mag.clone(),
+        };
+        let response = predict_response_waveform(drive, self.fs_hz, &frf.freqs_hz, &mag);
+        hertzforge_dsp::shock::pulse_kinematics(&response, self.fs_hz)
+    }
+
     /// The predicted kinematics of the control response to `drive` through
     /// the identified gain, against the run's kinematic aborts and the
     /// shaker's ratings: the breach, if any, as `(axis, value, limit)`.
     pub(super) fn predicted_kinematic_breach(&self, drive: &[f64]) -> Option<(String, f64, f64)> {
         let frf = self.control_frf.as_ref()?;
-        let response = predict_response_waveform(drive, self.fs_hz, &frf.freqs_hz, &frf.mag);
-        let k = hertzforge_dsp::shock::pulse_kinematics(&response, self.fs_hz);
+        let k = self.predicted_kinematics(drive, frf);
         let ka = &self.cfg.kinematic_abort;
         let shaker_v = self
             .cfg
