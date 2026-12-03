@@ -51,7 +51,8 @@ fn whole_seed(law: &mut FollowedLaw, r: &[f64]) -> Step {
     law.seed(r, Span::WHOLE).unwrap()
 }
 
-/// One seed or iterate of `law` over `plan`'s segments, joined.
+/// One seed or iterate of `law` over `plan`'s segments, joined as the law
+/// host joins them, keeping the band ([`SegmentPlan::join_in_band`]).
 fn segmented(
     law: &mut FollowedLaw,
     plan: &SegmentPlan,
@@ -82,7 +83,7 @@ fn segmented(
             }
         }
     }
-    (plan.join(&parts, m).unwrap(), moved)
+    (plan.join_in_band(&parts, m, FS, BAND).unwrap(), moved)
 }
 
 #[test]
@@ -103,9 +104,10 @@ fn mimo_twr_followed_at_an_update_ratio_of_zero_is_matrix() {
     assert!(!out.update.moved);
     let plan = SegmentPlan::new(NR, 4096).unwrap();
     let (seg, moved) = segmented(&mut law, &plan, &r, Some((&y, &d0.drive, -6.0)));
-    let theirs =
-        hertzforge_mimo_twr_law_math::segment::iterate_segmented(&matrix, &plan, &r, &y, &d0.drive)
-            .unwrap();
+    let theirs = hertzforge_mimo_twr_law_math::segment::iterate_segmented(
+        &matrix, &ctx, &plan, &r, &y, &d0.drive,
+    )
+    .unwrap();
     assert_eq!(seg, theirs.drive);
     assert!(moved.iter().all(|m| !m));
 }
@@ -131,7 +133,7 @@ fn mimo_twr_followed_moves_its_model_after_the_last_segment_of_a_play() {
     // Every segment of the first play was corrected through the
     // identification: the joined drive is `matrix`'s.
     let theirs =
-        hertzforge_mimo_twr_law_math::segment::iterate_segmented(&matrix, &plan, &r, &y, &d0)
+        hertzforge_mimo_twr_law_math::segment::iterate_segmented(&matrix, &ctx, &plan, &r, &y, &d0)
             .unwrap();
     assert_eq!(d1, theirs.drive);
     let changed = law

@@ -1339,7 +1339,8 @@ What differs from the single-output TWR law:
   4 194 304 samples (the reference, the responses, the limit channels, the drive in force and the
   drive returned, together), the record is split into half-overlapped segments and each seed or
   iterate is one call per segment; the controller joins the drives under a window that sums to
-  one. A built-in law runs through the same split whenever its law-file form would.
+  one and keeps the record's band (nothing outside it, and nothing at DC, in the joined drive). A
+  built-in law runs through the same split whenever its law-file form would.
 
 ### Writing a MIMO TWR law in Rust
 

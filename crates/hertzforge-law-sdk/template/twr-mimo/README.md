@@ -42,7 +42,8 @@ ladder.
 
 When a record is too long for one call the controller splits it into half-overlapped segments
 and calls the law once per segment, in index order; each call carries that segment only, and the
-controller joins the drives with a window that sums to one. `paired` works on whatever span it
+controller joins the drives with a window that sums to one, then sets every record line outside
+the band, and DC, to zero. `paired` works on whatever span it
 is given, so its manifest says `segmented(true)`. A law that needs the whole record at once says
 `segmented(false)` and is refused a record the controller would split.
 

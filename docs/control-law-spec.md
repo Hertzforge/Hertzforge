@@ -919,7 +919,10 @@ returns. When that is over 4 194 304 the record is split into half-overlapped se
 largest power of two that fits (32 768 frames on 24 controls, 8 limit channels and 12 drives, 4 s at
 8192 Hz), the setup is sent once, and each seed or iterate is one call per segment in index order on
 the same law instance, before the next play. Each call carries that segment's span of every record
-and its index. The controller joins the returned drive segments under a window that sums to one.
+and its index. The controller joins the returned drive segments under a window that sums to one
+and keeps the record's band: every record line outside the band, and DC, is set to zero in the
+joined drive, as a whole-record call leaves them (the windows spread each segment's answer a little
+across the band's edges, where no law would correct it).
 Each segment's answer is checked as a call of its own, and a miss on any segment is a miss of the
 whole: the drive in force is held for the whole record. A built-in law runs through the same split
 whenever its law-file form would, so the two forms give the same drive. A law that needs the whole

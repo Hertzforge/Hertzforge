@@ -3,7 +3,8 @@
 //! and each option that changes the mathematics, square, tall and wide where
 //! the law accepts the shape, over a seed and three plays with a rung change,
 //! and on a record split into segments; both forms agree with the law math's
-//! parity vectors; the segmented call joins by the law math's own join; a
+//! parity vectors; the segmented call joins by the law math's own join, and
+//! `followed`'s, which is not the law math's, keeps the band as well; a
 //! fault in any segment is a miss for the whole call.
 
 mod common;
@@ -16,9 +17,11 @@ use hertzforge_mimo_twr::{
     check_law_accepts, LawFault, LawKind, LawRule, MimoTwrLaw, MimoTwrLawFactory, OutputRule,
     PlayInputs, PlayKind, PlayOutputs, Setup,
 };
-use hertzforge_mimo_twr_law_math::segment::{iterate_segmented, seed_segmented, SegmentPlan};
+use hertzforge_mimo_twr_law_math::segment::{
+    iterate_segmented, keep_band, seed_segmented, SegmentPlan,
+};
 use hertzforge_mimo_twr_laws::native::{law_context, law_model};
-use hertzforge_mimo_twr_laws::segment::plan_of;
+use hertzforge_mimo_twr_laws::segment::{plan_of, WholeAnswer};
 use hertzforge_mimo_twr_laws::wasm::WasmTwrMimoLawFactory;
 use hertzforge_mimo_twr_laws::{builtin_id, call_whole, choice::builtin_factory};
 use std::time::Duration;
@@ -180,7 +183,7 @@ fn mimo_twr_the_segmented_call_joins_by_the_law_maths_own_join() {
             verdict: None,
         };
         let ours = call_whole(native.as_mut(), &s, &keys, &seed).unwrap();
-        let maths = seed_segmented(&law, &plan, &r).unwrap();
+        let maths = seed_segmented(&law, &law_context(&s), &plan, &r).unwrap();
         assert_eq!(ours.drive, maths.drive, "{id}: the seed's join");
         let corrected: f64 = ours.segments.iter().map(|o| o.values[0].value).sum();
         assert_eq!(corrected, maths.corrected_lines as f64);
@@ -198,15 +201,89 @@ fn mimo_twr_the_segmented_call_joins_by_the_law_maths_own_join() {
             ..seed
         };
         let ours = call_whole(native.as_mut(), &s, &keys, &play).unwrap();
-        let maths = iterate_segmented(&law, &plan, &r, &y, &d).unwrap();
+        let maths = iterate_segmented(&law, &law_context(&s), &plan, &r, &y, &d).unwrap();
         assert_eq!(ours.drive, maths.drive, "{id}: the iterate's join");
     }
 }
 
-/// A law that answers every segment but `bad`, where it faults.
+/// The share of `x`'s energy outside the band of `s` and at DC, as a
+/// fraction.
+fn outside_share(s: &Setup, x: &[f64]) -> f64 {
+    let band = (s.band_lo_hz, s.band_hi_hz);
+    let kept = keep_band(x, s.drives, s.record_len, s.fs_hz, band).unwrap();
+    let off: f64 = x.iter().zip(&kept).map(|(a, b)| (a - b) * (a - b)).sum();
+    off / x.iter().map(|v| v * v).sum::<f64>().max(f64::MIN_POSITIVE)
+}
+
+/// `followed` carries its model from segment to segment, so its segmented
+/// call is not the law math's `iterate_segmented`; it is still joined by the
+/// same band-keeping join, seed and iterate: the drive is the band-kept join
+/// of its segments, and carries nothing outside the band or at DC beyond
+/// rounding, where the plain cross-fade of the same segments does.
+#[test]
+fn mimo_twr_followed_s_segmented_call_keeps_the_band() {
+    let s = setup(3, 3, 1024, Some(256));
+    let plan = plan_of(&s).unwrap();
+    let band = (s.band_lo_hz, s.band_hi_hz);
+    let r = reference(3, 1024);
+    let f = builtin_factory("followed", &[]).unwrap();
+    let keys = f.manifest().values;
+    let mut native = f.build(&s).unwrap();
+    let seed = PlayInputs {
+        play_index: 0,
+        rung_db: -6.0,
+        plays_at_rung: 0,
+        kind: PlayKind::Seed,
+        segment_index: 0,
+        reference: &r,
+        response: &[],
+        limits: &[],
+        drive_in_force: &[],
+        limited: false,
+        verdict: None,
+    };
+    let check = |what: &str, ours: &WholeAnswer| {
+        let parts: Vec<Vec<f64>> = ours.segments.iter().map(|o| o.drive.clone()).collect();
+        let kept = plan.join_in_band(&parts, s.drives, s.fs_hz, band).unwrap();
+        assert_eq!(ours.drive, kept, "followed: the {what}'s join");
+        let plain = plan.join(&parts, s.drives).unwrap();
+        let (k, p) = (outside_share(&s, &ours.drive), outside_share(&s, &plain));
+        println!("followed {what}: outside the band {k:e} joined, {p:e} cross-faded");
+        assert!(k <= 1e-20, "{what}: {k:e}");
+        assert!(p > 1e-8, "{what}: the cross-fade alone leaves {p:e}");
+    };
+    let ours = call_whole(native.as_mut(), &s, &keys, &seed).unwrap();
+    check("seed", &ours);
+    let d = ours.drive.clone();
+    let (y, z) = respond(&s, &d);
+    let v = verdict(3);
+    let play = PlayInputs {
+        play_index: 1,
+        kind: PlayKind::Play,
+        plays_at_rung: 1,
+        response: &y,
+        limits: &z,
+        drive_in_force: &d,
+        verdict: Some(&v),
+        ..seed
+    };
+    let ours = call_whole(native.as_mut(), &s, &keys, &play).unwrap();
+    check("iterate", &ours);
+}
+
+/// A law that answers every segment but `bad`, where it faults. Its answer
+/// is 0.1 V on every drive plus [`TONE`] at the segment's own frames (`hop`
+/// frames from one segment's start to the next).
 struct FaultsIn {
     bad: usize,
     calls: Vec<usize>,
+    hop: usize,
+}
+
+/// A tone of 0.2 V at 100 Hz on the 1024 Hz setups here, on a record line of
+/// a 1024-frame record and in its band, at record frame `k`.
+fn tone(k: usize) -> f64 {
+    0.2 * (2.0 * std::f64::consts::PI * 100.0 * k as f64 / 1024.0).sin()
 }
 
 impl MimoTwrLaw for FaultsIn {
@@ -223,7 +300,11 @@ impl MimoTwrLaw for FaultsIn {
         if i.segment_index == self.bad {
             return Err(LawFault::Failed("segment refused on purpose".into()));
         }
-        out.drive.fill(0.1);
+        let len = out.drive.len() / 2;
+        let start = i.segment_index * self.hop;
+        for (j, v) in out.drive.iter_mut().enumerate() {
+            *v = 0.1 + tone(start + j % len);
+        }
         Ok(())
     }
 }
@@ -249,6 +330,7 @@ fn mimo_twr_a_fault_in_any_segment_is_a_miss_for_the_whole_call() {
         let mut law = FaultsIn {
             bad,
             calls: Vec::new(),
+            hop: 128,
         };
         let miss = call_whole(&mut law, &s, &[], &seed).unwrap_err();
         assert_eq!(miss.segment, bad);
@@ -289,16 +371,31 @@ fn mimo_twr_a_fault_in_any_segment_is_a_miss_for_the_whole_call() {
     let mut ok = FaultsIn {
         bad: usize::MAX,
         calls: Vec::new(),
+        hop: 128,
     };
     let a = call_whole(&mut ok, &whole, &[], &seed).unwrap();
     assert_eq!((a.segments.len(), a.drive.len()), (1, 2 * 1024));
-    // Every frame of a joined drive of 0.1 is 0.1: the windows sum to one.
+    // The one-segment case is the law's answer as it gave it, DC and all.
+    assert!(a
+        .drive
+        .iter()
+        .enumerate()
+        .all(|(k, v)| (v - 0.1 - tone(k % 1024)).abs() < 1e-15));
+    // Joined from seven segments, the tone in the band comes back frame for
+    // frame (the windows sum to one) and the 0.1 V at DC does not (the join
+    // keeps the band, and DC is never in it).
     let mut ok = FaultsIn {
         bad: usize::MAX,
         calls: Vec::new(),
+        hop: 128,
     };
     let a = call_whole(&mut ok, &s, &[], &seed).unwrap();
-    assert!(a.drive.iter().all(|v| (v - 0.1).abs() < 1e-15));
+    let worst = a
+        .drive
+        .iter()
+        .enumerate()
+        .fold(0.0f64, |m, (k, v)| m.max((v - tone(k % 1024)).abs()));
+    assert!(worst < 1e-12, "{worst:e}");
 }
 
 #[test]

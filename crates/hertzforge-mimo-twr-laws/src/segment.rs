@@ -5,7 +5,10 @@
 //! law math's [`SegmentPlan`] (a segment is the records' frames under it, not
 //! windowed), the law is called once per segment with that segment's index,
 //! in index order, and the drives it returns are joined by the plan's
-//! cross-fade, whose windows sum to one. Each segment's answer is checked on
+//! cross-fade, whose windows sum to one, keeping the setup's band
+//! (`SegmentPlan::join_in_band`): the joined drive carries nothing outside
+//! the band, and nothing at DC, on the record's own lines, as a whole-record
+//! call of a built-in law leaves them. Each segment's answer is checked on
 //! its own ([`check_outputs`]). A fault in any segment is a miss for the
 //! whole call: no drive is joined and the core holds the drive in force for
 //! the whole record. When the setup does not split the record the law is
@@ -132,7 +135,12 @@ pub fn call_whole(
     }
     let drives: Vec<Vec<f64>> = segments.iter().map(|o| o.drive.clone()).collect();
     let drive = plan
-        .join(&drives, setup.drives)
+        .join_in_band(
+            &drives,
+            setup.drives,
+            setup.fs_hz,
+            (setup.band_lo_hz, setup.band_hi_hz),
+        )
         .map_err(|r| miss(plan.count() - 1, LawFault::Failed(format!("the join: {r}"))))?;
     Ok(WholeAnswer { drive, segments })
 }

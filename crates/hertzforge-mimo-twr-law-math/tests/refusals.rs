@@ -291,7 +291,7 @@ fn mimo_twr_refuses_segments_by_name() {
     assert_eq!(name(plan.join(&segs, 2)), "segment");
     let law = MatrixLaw::new(&model(2, 2), &ctx(2), MatrixParams::default()).unwrap();
     assert_eq!(
-        name(iterate_segmented(&law, &plan, &x, &x, &x[..1024])),
+        name(iterate_segmented(&law, &ctx(2), &plan, &x, &x, &x[..1024])),
         "record_length"
     );
 }

@@ -323,13 +323,10 @@ What it does not cover:
 - **What the unseen drive does away from the controls.** Monitor channels with limits are the
   guard for that.
 
-A known limit: when a law file's record is long enough to be split into segments (see "Imported
-Laws"), the joined drive today carries a small amount of drive outside the band, and it counts
-toward this guard. Measured through the controller on the 24 by 12 structure at 65,536 frames, its
-share was at most 0.06 % of the drive's energy and its peak at most 2.3 % of a ceiling, 13 to 17 %
-of the drive's own peak, growing slowly over the plays. At the default limits the peak alarm would
-be reached only by a drive peaking above about 60 % of its ceiling. A fix to the join is in
-progress separately.
+When a law file's record is long enough to be split into segments (see "Imported Laws"), the
+segments' drives are joined with every record line outside the band, and DC, set to zero, so a
+joined drive carries no drive outside the band beyond the arithmetic's rounding, as a drive from a
+whole-record call does.
 
 ## What the Verdict Checks
 

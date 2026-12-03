@@ -6562,7 +6562,7 @@ limit channel, the drive in force and the drive returned; the law's setup carrie
 record a law file cannot carry in one call ((2 x controls + limit channels + 2 x drives) x frames
 over 4194304) is split into segments for the law: the longest power of two that fits (32768
 frames at 24 controls, 12 drives and 8 limit channels), half of it shared with each neighbour, the
-drive joined under a window that sums to one. A call of the whole record is the one-segment case. A built-in law takes
+drive joined under a window that sums to one, with every record line outside the band, and DC, set to zero. A call of the whole record is the one-segment case. A built-in law takes
 the whole record within (controls + monitors with a reference + limit channels + drives) x frames
 at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
