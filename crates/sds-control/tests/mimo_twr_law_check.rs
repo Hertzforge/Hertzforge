@@ -565,10 +565,10 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The unseen drive probe's row, `matrix` and `followed`, each natively and
-/// as its law file: the probe's drive is refused by the guard before it is
-/// sent, never by a drive's ceiling, and every play that was sent read
-/// within the stops.
+/// The unseen drive probe's row, `matrix`, `followed` and `tempered`, each
+/// natively and as its law file: the probe's drive is refused by the guard
+/// before it is sent, never by a drive's ceiling, and every play that was
+/// sent read within the stops.
 #[test]
 fn mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file() {
     use hertzforge_mimo_twr::MimoTwrLawFactory;
@@ -576,7 +576,7 @@ fn mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a
     let host =
         hertzforge_law_host::LawHost::new(hertzforge_law_host::HostConfig::default()).unwrap();
     let mut laws: Vec<(String, &str, Arc<dyn MimoTwrLawFactory>)> = Vec::new();
-    for id in ["matrix", "followed"] {
+    for id in ["matrix", "followed", "tempered"] {
         let file = hertzforge_mimo_twr_laws::load_law_file(
             &host,
             &law_file(&format!("hertzforge_law_twr_mimo_{id}")),
