@@ -95,6 +95,36 @@ export function clickRecord(
 	return { objects, records, part: null, anchor: name };
 }
 
+/**
+ * A row or column header of `name`'s grid clicked: every record under it (`indices`, holes as
+ * negative). A plain click picks those alone; Cmd (Ctrl) or Shift adds them to the records picked,
+ * or takes them out when they are all picked already, as a group's row does for objects.
+ */
+export function clickRecords(selection: Selection, name: string, indices: number[], mods: Modifiers = {}): Selection {
+	const wanted = indices.filter((i) => i >= 0);
+	if (!wanted.length) return selection;
+	const together = mods.toggle || mods.extend;
+	const picked = selection.records[name] ?? [];
+	let next: number[];
+	if (!together) next = wanted;
+	else if (wanted.every((i) => picked.includes(i))) next = picked.filter((i) => !wanted.includes(i));
+	else next = [...picked, ...wanted.filter((i) => !picked.includes(i))];
+	const objects = together ? (selection.objects.includes(name) ? selection.objects : [...selection.objects, name]) : [name];
+	const records = together ? { ...selection.records, [name]: next } : { [name]: next };
+	if (next.length === 0) delete records[name];
+	return { objects, records, part: null, anchor: name };
+}
+
+/** The records in row `r` of a grid, holes left out. */
+export function gridRow(grid: number[][], r: number): number[] {
+	return (grid[r] ?? []).filter((i) => i >= 0);
+}
+
+/** The records in column `c` of a grid, holes left out. */
+export function gridColumn(grid: number[][], c: number): number[] {
+	return grid.map((row) => row[c]).filter((i) => i !== undefined && i >= 0);
+}
+
 /** The records in the rectangle of `grid` cells spanned by two record indices; holes left out. */
 export function rectangle(grid: number[][], from: number, to: number): number[] {
 	const at = (index: number) => {

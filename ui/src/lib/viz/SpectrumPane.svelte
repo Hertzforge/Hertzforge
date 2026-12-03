@@ -23,7 +23,7 @@
 	import { cursors, playheadGroup, playheads } from './cursor';
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
-	import { drawBox, drawMarker, haloText, markerSvgPath, type Area, type BoxRow } from './paneDraw';
+	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
 	import { drawnEdges, heldIn, heldWithin, letGo, pressed, pressedPart, previewCuts, settled, spanText } from './keptSpan';
 	import { axesAt, CLICK_PX, dragScale, panFractions, wheelScale } from './mouseModel';
 	import { markerIndices, minorSplits, panBy, TICK_SPACE, zoomAbout, type Corner, type GridMode, type LegendMode, type PaneMarks, type PaneNote, type SeriesOverride, type TickDensity, type ZoomChange } from './paneOptions';
@@ -902,11 +902,15 @@
 		ctx.rect(left, top, width, height);
 		ctx.clip();
 		ctx.font = `${Math.round(11 * r)}px ${cssVar('--font-mono')}`;
+		// the axes leave the context aligned right: a label starts just right of its line
+		ctx.textAlign = 'left';
 		ctx.textBaseline = 'top';
 		ctx.strokeStyle = ink;
-		for (const line of marks.lines) {
-			const x = u.valToPos(line.x, 'x', true);
-			if (!(x >= left && x <= left + width)) continue;
+		const shown = marks.lines
+			.map((line) => ({ line, x: u.valToPos(line.x, 'x', true) }))
+			.filter(({ x }) => x >= left && x <= left + width);
+		const rows = labelRows(shown.map(({ x }) => x + 4 * r), shown.map(({ line }) => ctx.measureText(line.label).width), 6 * r);
+		shown.forEach(({ line, x }, i) => {
 			ctx.save();
 			ctx.strokeStyle = ink;
 			ctx.globalAlpha = 0.85;
@@ -917,8 +921,8 @@
 			ctx.lineTo(x, top + height);
 			ctx.stroke();
 			ctx.restore();
-			haloText(ctx, line.label, x + 4 * r, top + 4 * r, ink, halo, r);
-		}
+			haloText(ctx, line.label, x + 4 * r, top + (4 + 14 * rows[i]) * r, ink, halo, r);
+		});
 		ctx.textBaseline = 'bottom';
 		for (const p of marks.points) {
 			if (logY && !(p.y > 0)) continue;
