@@ -1669,7 +1669,7 @@ impl SrsShockService {
         let kin = self
             .store
             .get(seq)
-            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz));
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, r.peak_accel_g()));
         if let Some(k) = kin {
             let checks = [
                 ("accel", k.peak_accel_g, self.cfg.kinematic_abort.accel_g),
@@ -1883,12 +1883,13 @@ impl SrsShockService {
         judged: Option<&EnvelopeCheck>,
         facts: &PlayedFacts,
     ) {
-        // The row reports the kinematics the ceilings judged (offset removed), so
-        // the record and the decision agree.
+        // The row reports the kinematics the ceilings judged (velocity and
+        // displacement with the offset removed, acceleration as measured), so the
+        // record and the decision agree.
         let kin = self
             .store
             .get(seq)
-            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz));
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, r.peak_accel_g()));
         let (mut worst, mut worst_band) = (None::<f64>, None::<usize>);
         let scale = 10.0_f64.powf(level_db / 20.0);
         for (b, (&t, &m)) in self.target_full.iter().zip(measured_srs).enumerate() {
@@ -2509,13 +2510,21 @@ fn interp_clamped(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 #[cfg(test)]
 mod tests;
 
-/// The kinematics the ceilings judge: the record with its mean (the sensor's
-/// offset) taken out, then the pure double integral.
-fn ceiling_kinematics(accel_g: &[f64], fs_hz: f64) -> hertzforge_dsp::shock::PulseKinematics {
+/// The kinematics the ceilings judge: velocity and displacement from the record
+/// with its mean (the sensor's offset) taken out, then the pure double integral;
+/// the peak acceleration as measured (`measured_peak_g`, the stored record's), so
+/// the acceleration ceiling and the row see the acceleration the sensor read.
+fn ceiling_kinematics(
+    accel_g: &[f64],
+    fs_hz: f64,
+    measured_peak_g: f64,
+) -> hertzforge_dsp::shock::PulseKinematics {
     if accel_g.is_empty() {
         return hertzforge_dsp::shock::pulse_kinematics(accel_g, fs_hz);
     }
     let offset = accel_g.iter().sum::<f64>() / accel_g.len() as f64;
     let corrected: Vec<f64> = accel_g.iter().map(|a| a - offset).collect();
-    hertzforge_dsp::shock::pulse_kinematics(&corrected, fs_hz)
+    let mut k = hertzforge_dsp::shock::pulse_kinematics(&corrected, fs_hz);
+    k.peak_accel_g = measured_peak_g;
+    k
 }

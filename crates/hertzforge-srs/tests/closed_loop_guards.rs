@@ -452,6 +452,18 @@ fn a_sensor_offset_does_not_trip_the_displacement_ceiling() {
             r.pk_pk_disp_in
         );
     }
+    // Only the integrals lose the offset: the peak acceleration a row reports (and the
+    // acceleration ceiling judges) is the record's as measured, offset included.
+    let rows = &s.report_data().pulses;
+    let records = s.store().records();
+    assert_eq!(rows.len(), records.len(), "a row per stored pulse");
+    for (r, rec) in rows.iter().zip(records) {
+        assert_eq!(
+            r.peak_accel_g,
+            rec.peak_accel_g(),
+            "a row's peak acceleration is the measured record's"
+        );
+    }
     assert!(
         !matches!(s.trip().map(|t| &t.kind), Some(TripKind::Kinematic { .. })),
         "an offset of {:.4} g tripped the kinematic ceiling ({:.4} in): {:?}",
