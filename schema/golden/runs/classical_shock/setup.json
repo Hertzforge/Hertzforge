@@ -194,7 +194,7 @@
     "acquisition": {
       "requested_fs_hz": 2048,
       "fs_hz": 2048,
-      "record_len": 256
+      "record_len": 1024
     },
     "control_channel": 1,
     "drive_channel": 3
@@ -202,14 +202,14 @@
   "derived": {
     "grid": {
       "fs_hz": 2048,
-      "record_len": 256,
+      "record_len": 1024,
       "actual": false
     },
     "reference": {
       "peak_g": 1,
       "velocity_change_ips": 2.6359,
       "displacement_pk_pk_in": 0.034261,
-      "main_start": 104,
+      "main_start": 348,
       "main_len": 23
     },
     "quiet_window": {

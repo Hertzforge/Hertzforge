@@ -345,7 +345,9 @@ What differs from a Random law:
 
 - **The drive is a whole record**, phase included, not a spectrum the controller randomizes. Every
   record is `record_len` samples (a power of two) at `fs_hz`, starting with the quiet lead-in.
-- **Everything is at full level.** The reference is the full-level compensated pulse; the response
+- **Everything is at full level.** The target is the full-level compensated pulse, limited to the
+  correction band and at rest where the controller tapers the drive (the pulse is judged against
+  the compensated pulse itself); the response
   the law sees is the last pulse referred to full level by the scale the controller commanded,
   limits included. A law never sees the level and cannot change it.
 - **The plant comes with the setup**: `H`, coherence, the controller's regularized inverse and the

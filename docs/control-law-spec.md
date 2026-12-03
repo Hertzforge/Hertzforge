@@ -295,8 +295,10 @@ of the minimum time between pulses (`law_budget`, default 0.25: 250 ms at the de
 a law file's host deadline is the same number.
 
 **What it sees.** Fixed for the run: the rate and the record length (a power of two), the
-correction band, the full-level reference on the grid (the compensated pulse with its quiet
-margins; the main pulse's first sample and length), the identified plant on the grid's bins
+correction band, the full-level target on the grid (the compensated pulse with its quiet
+margins, limited to the correction band and brought to rest where the controller tapers every
+drive, so a target the played drive can reach; the main pulse's first sample and length; pulses
+are judged against the reference itself), the identified plant on the grid's bins
 (`H` in EU per volt, coherence, the controller's regularized inverse
 `conj(H) / (|H|^2 + epsilon)` with its epsilon, and the bins the controller trusts: in the band,
 coherence at or over its floor, reference within its dynamic-range floor) and the drive ceiling.
@@ -317,7 +319,7 @@ the spacing, a train, the polarity, the verdict or any abort.
 | Drive in volts | From the identified plant. Identification is band-limited random at a stated V rms, its peak held under the drive ceiling |
 | Drive ceiling and abort | On the commanded record before it plays: over the abort it is refused and the run aborts (`drive_vpk`); over the ceiling it is scaled to it and the action logged. At proceed, the drive at the highest level the run is scheduled to reach over the abort ends the run before any pulse (`predicted`); a level move that would pass it is refused |
 | Predicted response | Through `H` before every pulse: its peak against the drive limit, its velocity and displacement against the shaker's ratings (`kinematic`, `predicted`) |
-| At rest | The outer half of each quiet margin tapers to zero, so every record starts and ends at 0 V |
+| At rest | The outer half of each quiet margin tapers to zero, so every record starts and ends at 0 V. Each margin is the standard's quiet surround or half a period of the correction band's low edge, whichever is longer: below the shaker's suspension the drive carries slow content through the margins, and the taper must cut where little of it is left. The margins never make the record longer than twice the identification's block size (nor shorter than the quiet surround), so every line above DC has an identification line to vouch for it |
 | Output checks | Length, finite, at most eight declared values |
 | Change caps | At full level, the drive's peak and any bin may rise at most `max_peak_rise_db` and `max_bin_rise_db` (default 10 dB each) over the drive in force, never tighter than the built-in's own limit plus 1 dB; bins under -40 dB of the largest count as that small |
 | First drive | The seed's predicted response peak at most `first_drive_ratio` (default 2) times the reference's |
