@@ -926,6 +926,23 @@ impl WireConfig {
                 ),
             );
         }
+        // The identification steps its drive up toward the start drive; an abort
+        // at or under it may end the identification before its level.
+        if let Some(abort) = c.drive_abort_vrms.filter(|a| *a > 0.0) {
+            if c.pretest_start_vrms > 0.0 && abort <= c.pretest_start_vrms {
+                r.warnings.push(Item::field(
+                    "drive_abort_under_start",
+                    "control.drive_abort_vrms",
+                    format!(
+                        "control.drive_abort_vrms, {} rms, is at or under the identification's \
+                         start drive, control.pretest.start_vrms, {} rms: the identification \
+                         aborts if its level search reaches the abort",
+                        hertzforge_random::service::vrms_words(abort),
+                        hertzforge_random::service::vrms_words(c.pretest_start_vrms)
+                    ),
+                ));
+            }
+        }
         for (k, v) in [
             ("soft_start_db", c.soft_start_db),
             ("soft_start_relax_db", c.soft_start_relax_db),
@@ -1640,6 +1657,45 @@ mod tests {
             .errors
             .iter()
             .any(|i| i.at == crate::table::At::Field("control.pretest.level_db".into())));
+    }
+
+    #[test]
+    fn a_drive_abort_at_or_under_the_identification_start_is_a_warning() {
+        let field = |r: &Report| {
+            r.warnings
+                .iter()
+                .find(|i| i.reason == "drive_abort_under_start")
+                .cloned()
+        };
+        let mut v = golden_config();
+        v["control"]["pretest"]["start_vrms"] = json!(0.05);
+        v["control"]["drive_abort_vrms"] = json!(0.02);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(
+            r.errors.is_empty(),
+            "a warning, not an error: {:?}",
+            r.errors
+        );
+        let item = field(&r).expect("the drive abort under the start drive is named");
+        assert_eq!(
+            item.at,
+            crate::table::At::Field("control.drive_abort_vrms".into())
+        );
+        assert!(
+            item.message.contains("control.drive_abort_vrms")
+                && item.message.contains("control.pretest.start_vrms")
+                && item.message.contains("20.0 mV")
+                && item.message.contains("50.0 mV"),
+            "{}",
+            item.message
+        );
+
+        v["control"]["drive_abort_vrms"] = json!(0.5);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(field(&r).is_none(), "an abort over the start is quiet");
+        v["control"]["drive_abort_vrms"] = Value::Null;
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(field(&r).is_none(), "no abort, nothing to warn");
     }
 
     #[test]

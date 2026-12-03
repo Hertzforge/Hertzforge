@@ -1163,6 +1163,7 @@ export type ItemReason =
 	| 'weights_sum_not_positive'
 	| 'limit_unknown_channel'
 	| 'limit_rows_not_ascending'
+	| 'drive_abort_under_start'
 	| 'out_of_range'
 	// MIMO Random setup
 	| 'control_unknown_channel'

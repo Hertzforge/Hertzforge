@@ -590,6 +590,8 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v > 0, 'it must be above 0');
 	if (c.pretest.max_vrms !== null && c.pretest.max_vrms > 0)
 		range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v <= 0 || v <= (c.pretest.max_vrms as number), `it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms`);
+	if (c.drive_abort_vrms != null && c.drive_abort_vrms > 0 && c.pretest.start_vrms > 0 && c.drive_abort_vrms <= c.pretest.start_vrms)
+		warnings.push(item('drive_abort_under_start', `control.drive_abort_vrms, ${c.drive_abort_vrms} V rms, is at or under the identification's start drive, control.pretest.start_vrms, ${c.pretest.start_vrms} V rms: the identification aborts if its level search reaches the abort`, { field: 'control.drive_abort_vrms' }));
 	for (const key of ['soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
 		range(`control.${key}`, c[key], (v) => v >= 0, 'it must not be negative');
 	}
