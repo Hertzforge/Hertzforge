@@ -707,12 +707,33 @@ export class MimoTwrStore {
 		return res !== null;
 	}
 
+	/** The law the service holds for this run is a law file, not a built-in. */
+	get heldLawIsFile(): boolean {
+		const id = this.runConfig?.law.id;
+		const law = id ? (this.laws ?? []).find((l) => l.id === id) : undefined;
+		return !!law && !law.builtin;
+	}
+
+	/**
+	 * Arm, or Start from the setup held: before anything is opened the service times a law file's
+	 * iterate on the run's record, which takes some seconds; while the verb waits the screen says so.
+	 */
+	private async arming(verb: 'Arm' | 'Start', method: string): Promise<boolean> {
+		const text = this.status?.state === 'configured' && this.heldLawIsFile ? `Timing the law file on this record before the run is armed. ${verb} waits for it; this takes some seconds.` : null;
+		if (text) this.acq.note = { tone: 'info', text };
+		try {
+			return await this.verb(verb, method);
+		} finally {
+			if (text && this.acq.note?.text === text) this.acq.note = null;
+		}
+	}
+
 	arm(): Promise<boolean> {
-		return this.verb('Arm', 'mimo_twr.arm');
+		return this.arming('Arm', 'mimo_twr.arm');
 	}
 
 	async start(): Promise<boolean> {
-		const ok = await this.verb('Start', 'mimo_twr.start');
+		const ok = await this.arming('Start', 'mimo_twr.start');
 		if (ok) this.step = 'run';
 		return ok;
 	}

@@ -281,6 +281,25 @@ describe('the MIMO TWR store', () => {
 		expect(mt.counts.law.errors).toBe(1);
 	});
 
+	it('says the law file is being timed while Arm waits, and says nothing of it for a built-in law', async () => {
+		const first = (await screen()).mt;
+		await withReference(first);
+		await apply(first);
+		expect(first.heldLawIsFile).toBe(false);
+		const builtin = first.arm();
+		expect(first.note?.text ?? '').not.toMatch(/Timing the law file/);
+		expect(await builtin).toBe(true);
+		const { mt } = await screen();
+		await withReference(mt);
+		expect(await mt.importLaw('/laws/site_twr_mimo')).toBe(true);
+		await apply(mt);
+		expect(mt.heldLawIsFile).toBe(true);
+		const file = mt.arm();
+		expect(mt.note).toEqual({ tone: 'info', text: 'Timing the law file on this record before the run is armed. Arm waits for it; this takes some seconds.' });
+		expect(await file).toBe(true);
+		expect(mt.note?.text ?? '').not.toMatch(/Timing the law file/);
+	});
+
 	it("refuses to arm a drive with no ceiling on a hardware station, saying why and marking the drive's ceiling", async () => {
 		const { client, acq, mt } = await screen({ niReal: true });
 		await client.request('station.select', { kind: 'ni', devices: ['cDAQ1Mod1', 'cDAQ1Mod2'] });

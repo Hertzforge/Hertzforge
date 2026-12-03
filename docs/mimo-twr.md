@@ -427,7 +427,7 @@ it took, the budget, and what to do: a shorter record, a smaller setup (fewer co
 limit channels), or a built-in law. A correction over the budget is timed a second time and the
 better of the two counts, so a busy moment on the computer does not refuse a law that keeps its
 budget. The timing takes up to three of the law's calls, seconds on a long record with many
-channels; the Arm button waits meanwhile. A law within its budget arms, and its time is on the
+channels; the Arm button waits meanwhile, and the screen says the law file is being timed. A law within its budget arms, and its time is on the
 run's timeline. Built-in laws are not timed. The budget is the same as before; the run still
 holds every call to it.
 
