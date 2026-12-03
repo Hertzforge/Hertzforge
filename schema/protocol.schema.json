@@ -1520,7 +1520,7 @@
                "law_wrong_world", "adjust_not_built", "exclude_not_built",
                "budget_cannot_fit", "tone_model_not_finite",
                "identification_save_not_built", "identification_load_not_built",
-               "ceiling_missing", "station_changed"]
+               "ceiling_missing", "station_changed", "law_over_budget"]
     },
     "itemReason": {
       "enum": ["no_floor", "too_many_floors", "unknown_part_kind", "duplicate_part_id", "part_out_of_band", "parts_too_close", "too_many_tones", "too_many_bands", "follow_unknown_part", "follow_self", "follow_loop", "schedule_unsupported", "not_power_of_two", "row_not_recorded", "frf_same_row",

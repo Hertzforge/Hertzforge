@@ -128,9 +128,10 @@ fn law_json(case: &Case, law: Result<Box<dyn RecordLaw>, Refusal>) -> Value {
         Some(l) => {
             let plan = SegmentPlan::new(case.record_len, l).unwrap();
             (
-                seed_segmented(law.as_ref(), &plan, &case.reference).unwrap(),
+                seed_segmented(law.as_ref(), &case.ctx, &plan, &case.reference).unwrap(),
                 iterate_segmented(
                     law.as_ref(),
+                    &case.ctx,
                     &plan,
                     &case.reference,
                     &case.response,

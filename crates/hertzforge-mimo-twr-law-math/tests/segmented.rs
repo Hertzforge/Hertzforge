@@ -47,7 +47,9 @@ use hertzforge_mimo_twr_law_math::gradient::{GradientLaw, GradientParams};
 use hertzforge_mimo_twr_law_math::inverse::Regularization;
 use hertzforge_mimo_twr_law_math::matrix::{MatrixLaw, MatrixParams};
 use hertzforge_mimo_twr_law_math::paired::{PairedLaw, PairedParams};
-use hertzforge_mimo_twr_law_math::segment::{iterate_segmented, seed_segmented, SegmentPlan};
+use hertzforge_mimo_twr_law_math::segment::{
+    iterate_segmented, keep_band, seed_segmented, SegmentPlan,
+};
 use hertzforge_mimo_twr_law_math::{Context, Model, RecordLaw, C64};
 
 #[test]
@@ -117,20 +119,35 @@ fn mimo_twr_segmented_call_is_exact_for_a_law_local_in_time() {
     let reference = reference(92, 3, nr, fs, (5.0, 400.0), 64, 64);
     let d = law.seed(&reference).unwrap().drive;
     let y: Vec<f64> = reference.iter().map(|v| 0.9 * v).collect();
+    // The joined drive carries nothing at DC, whatever the band's lower
+    // edge: the split reproduces the whole-record call on every other line,
+    // and DC is zero.
+    let kept = |x: &[f64]| keep_band(x, 3, nr, fs, ctx.band_hz).unwrap();
+    let dc = |x: &[f64]| {
+        x.chunks(nr)
+            .map(|c| c.iter().sum::<f64>().abs() / nr as f64)
+            .fold(0.0f64, f64::max)
+    };
     for l in [256usize, 1024] {
         let plan = SegmentPlan::new(nr, l).unwrap();
-        let ws = seed_segmented(&law, &plan, &reference).unwrap().drive;
-        assert!(rms_diff(&ws, &d) / rms(&d) < 1e-10, "seed {l}");
+        let ws = seed_segmented(&law, &ctx, &plan, &reference).unwrap().drive;
+        assert!(rms_diff(&ws, &kept(&d)) / rms(&d) < 1e-10, "seed {l}");
+        assert!(dc(&ws) / rms(&d) < 1e-12, "seed {l}: DC");
         let whole = law.iterate(&reference, &y, &d).unwrap().drive;
-        let seg = iterate_segmented(&law, &plan, &reference, &y, &d)
+        let seg = iterate_segmented(&law, &ctx, &plan, &reference, &y, &d)
             .unwrap()
             .drive;
-        assert!(rms_diff(&seg, &whole) / rms(&whole) < 1e-10, "iterate {l}");
+        assert!(
+            rms_diff(&seg, &kept(&whole)) / rms(&whole) < 1e-10,
+            "iterate {l}"
+        );
+        assert!(dc(&seg) / rms(&whole) < 1e-12, "iterate {l}: DC");
     }
 }
 
 struct Bench {
     s: Structure,
+    ctx: Context,
     fs: f64,
     nr: usize,
     reference: Vec<f64>,
@@ -170,6 +187,7 @@ fn bench() -> Bench {
     let reference = reference(82, 4, nr, fs, (20.0, 1000.0), 2048, 512);
     Bench {
         s,
+        ctx,
         fs,
         nr,
         reference,
@@ -180,10 +198,12 @@ fn bench() -> Bench {
 /// Reading 1: (seed, step, drive) relative differences of one call.
 fn one_call(b: &Bench, law: &dyn RecordLaw, plan: &SegmentPlan) -> (f64, f64, f64) {
     let seed_whole = law.seed(&b.reference).unwrap().drive;
-    let seed_seg = seed_segmented(law, plan, &b.reference).unwrap().drive;
+    let seed_seg = seed_segmented(law, &b.ctx, plan, &b.reference)
+        .unwrap()
+        .drive;
     let y = b.s.respond(b.fs, &seed_whole, b.nr);
     let whole = law.iterate(&b.reference, &y, &seed_whole).unwrap().drive;
-    let seg = iterate_segmented(law, plan, &b.reference, &y, &seed_whole)
+    let seg = iterate_segmented(law, &b.ctx, plan, &b.reference, &y, &seed_whole)
         .unwrap()
         .drive;
     let diff = rms_diff(&seg, &whole);
@@ -198,12 +218,14 @@ fn one_call(b: &Bench, law: &dyn RecordLaw, plan: &SegmentPlan) -> (f64, f64, f6
 /// segmented.
 fn loops(b: &Bench, law: &dyn RecordLaw, plan: &SegmentPlan, plays: usize) -> (Vec<f64>, Vec<f64>) {
     let mut dw = law.seed(&b.reference).unwrap().drive;
-    let mut ds = seed_segmented(law, plan, &b.reference).unwrap().drive;
+    let mut ds = seed_segmented(law, &b.ctx, plan, &b.reference)
+        .unwrap()
+        .drive;
     for _ in 1..plays {
         let yw = b.s.respond(b.fs, &dw, b.nr);
         dw = law.iterate(&b.reference, &yw, &dw).unwrap().drive;
         let ys = b.s.respond(b.fs, &ds, b.nr);
-        ds = iterate_segmented(law, plan, &b.reference, &ys, &ds)
+        ds = iterate_segmented(law, &b.ctx, plan, &b.reference, &ys, &ds)
             .unwrap()
             .drive;
     }
@@ -223,8 +245,11 @@ fn mimo_twr_segmented_call_stays_within_its_bound_of_the_whole_record_call() {
     // 0.3613 (its step is the small step of a nearly settled loop, so only
     // the seed and the points are bounded); paired 2.414e-2, 8.103e-2, 2.35
     // (paired diverges on this coupled structure, its error near 400
-    // percent, so its points are of a growing error). The bounds keep a
-    // margin over those for platform differences.
+    // percent, so its points are of a growing error). With the join keeping
+    // the band (2026-12-02): matrix 2.291e-2, 1.968e-2, 0.0112; gradient
+    // 1.753e-2, 2.571e-2, 0.0072; truncated matrix 1.166e-1, 5.553e-1,
+    // 0.2374; paired 2.331e-2, 7.998e-2, 2.4158. The bounds keep a margin
+    // over those for platform differences.
     let bounds = [
         ("matrix", 0.03, 0.03, 0.02),
         ("matrix", 0.15, f64::INFINITY, 0.5),
@@ -252,6 +277,126 @@ fn mimo_twr_segmented_call_stays_within_its_bound_of_the_whole_record_call() {
                 assert!(step <= bound.2, "{} step {step}", law.id());
                 assert!(pp <= bound.3, "{} after eight plays {pp}", law.id());
             }
+        }
+    }
+}
+
+/// `x` (`channels x n`) split into its part on the band's lines and its part
+/// on every other line and DC.
+fn by_band(x: &[f64], channels: usize, n: usize, fs: f64, band: (f64, f64)) -> [Vec<f64>; 2] {
+    let inside = keep_band(x, channels, n, fs, band).unwrap();
+    let outside = x.iter().zip(&inside).map(|(a, b)| a - b).collect();
+    [inside, outside]
+}
+
+fn worst(x: &[f64]) -> f64 {
+    x.iter().fold(0.0f64, |m, v| m.max(v.abs()))
+}
+
+/// The segments of one call joined by the plain cross-fade, as the join was
+/// before it kept the band: read beside the join, for the record.
+fn plain_join(
+    law: &dyn RecordLaw,
+    plan: &SegmentPlan,
+    r: &[f64],
+    played: Option<(&[f64], &[f64])>,
+) -> Vec<f64> {
+    let (n, m) = (law.controls(), law.drives());
+    let segs: Vec<Vec<f64>> = (0..plan.count())
+        .map(|s| {
+            let rs = plan.split(r, n, s).unwrap();
+            match played {
+                None => law.seed(&rs).unwrap().drive,
+                Some((y, d)) => {
+                    let (ys, ds) = (plan.split(y, n, s).unwrap(), plan.split(d, m, s).unwrap());
+                    law.iterate(&rs, &ys, &ds).unwrap().drive
+                }
+            }
+        })
+        .collect();
+    plan.join(&segs, m).unwrap()
+}
+
+/// The segmented drive against the whole-record drive, each in percent of
+/// the whole-record drive's rms: off the band (rms); in the band, its rms,
+/// its worst sample away from the record's first and last half-segment, and
+/// its worst sample anywhere.
+fn seam(b: &Bench, plan: &SegmentPlan, seg: &[f64], whole: &[f64]) -> [f64; 4] {
+    let d: Vec<f64> = seg.iter().zip(whole).map(|(a, c)| a - c).collect();
+    let [inside, outside] = by_band(&d, 4, b.nr, b.fs, b.ctx.band_hz);
+    let (n, h) = (b.nr, plan.hop());
+    let away = inside
+        .chunks(n)
+        .map(|c| worst(&c[h..n - h]))
+        .fold(0.0f64, f64::max);
+    let r = rms(whole);
+    [
+        100.0 * rms(&outside) / r,
+        100.0 * rms(&inside) / r,
+        100.0 * away / r,
+        100.0 * worst(&inside) / r,
+    ]
+}
+
+/// A segmented call's drive differs from the whole-record call's only in the
+/// band, for the seed and for one iterate, for each law, at 8 192-frame
+/// segments. Off the band (and at DC) the difference is rounding, since both
+/// carry nothing there; the plain cross-fade, printed beside, left 0.07 to
+/// 0.8 percent of the drive's rms there. In the band it is held to a stated
+/// bound on its rms and on its worst sample away from the record's first and
+/// last half-segment. At those two ends the segmented drive carries each
+/// outer segment's own wrap where the whole-record drive carries the
+/// record's (the outer halves are not cross-faded); the worst sample there
+/// is printed (60 to 260 percent of the drive's rms on this bench) and not
+/// bounded here: the ends are read against the unsplit drive's in the
+/// engine's evidence.
+#[test]
+fn mimo_twr_a_segmented_drive_differs_from_the_whole_record_drive_only_in_the_band() {
+    let b = bench();
+    let plan = SegmentPlan::new(b.nr, 8192).unwrap();
+    // (law, rms bound, bound on the worst sample away from the ends), in
+    // percent of the whole-record drive's rms, over the seed and the
+    // iterate. Measured on 2026-12-02 (seed / iterate): matrix rms 2.29 /
+    // 0.52, worst 1.95 / 0.41; matrix with truncation rms 11.7 / 0.33, worst
+    // 51.5 / 0.82 (its seed's inverse rings longest); gradient rms 1.75 /
+    // 0.45, worst 0.50 / 0.08; paired rms 2.33 / 2.64, worst 2.75 / 15.0.
+    // The bounds keep a margin over those for platform differences.
+    let bounds = [
+        ("matrix", 3.0, 3.0),
+        ("matrix", 15.0, 75.0),
+        ("gradient", 3.0, 1.0),
+        ("paired", 4.0, 22.0),
+    ];
+    for (law, bound) in b.laws.iter().zip(bounds) {
+        let law = law.as_ref();
+        assert_eq!(law.id(), bound.0);
+        let seed_whole = law.seed(&b.reference).unwrap().drive;
+        let y = b.s.respond(b.fs, &seed_whole, b.nr);
+        let whole = law.iterate(&b.reference, &y, &seed_whole).unwrap().drive;
+        let seed_seg = seed_segmented(law, &b.ctx, &plan, &b.reference)
+            .unwrap()
+            .drive;
+        let seg = iterate_segmented(law, &b.ctx, &plan, &b.reference, &y, &seed_whole)
+            .unwrap()
+            .drive;
+        let plain_seed = plain_join(law, &plan, &b.reference, None);
+        let plain = plain_join(law, &plan, &b.reference, Some((&y, &seed_whole)));
+        for (call, s, w, p) in [
+            ("seed", &seed_seg, &seed_whole, &plain_seed),
+            ("iterate", &seg, &whole, &plain),
+        ] {
+            let [off, rms_in, away, ends] = seam(&b, &plan, s, w);
+            let [p_off, p_rms_in, p_away, p_ends] = seam(&b, &plan, p, w);
+            eprintln!(
+                "{} {call}: off the band {off:.3e} %; in the band rms {rms_in:.3e} %, worst \
+                 away from the ends {away:.3e} %, worst {ends:.3e} %. The plain join: off the \
+                 band {p_off:.3e} %; in the band rms {p_rms_in:.3e} %, worst away from the ends \
+                 {p_away:.3e} %, worst {p_ends:.3e} %",
+                law.id()
+            );
+            assert!(off <= 1e-10, "{} {call}: off the band {off:e} %", law.id());
+            assert!(rms_in <= bound.1, "{} {call}: rms {rms_in} %", law.id());
+            assert!(away <= bound.2, "{} {call}: worst {away} %", law.id());
         }
     }
 }

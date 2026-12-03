@@ -2,19 +2,25 @@
 //! seed to full level, each built-in under each rung rule, the tall
 //! structure's hold and its two ways on, the wide and the near-singular
 //! structures, the softening plates under each rule, the repeats, a law
-//! file against its native form, and a record long enough to segment. A law
-//! that cannot pass a structure is a result: those runs print how far they
-//! got and assert only that the run ended under a named outcome.
+//! file against its native form, a record long enough to segment and the
+//! band its joined drive keeps. A law that cannot pass a structure is a
+//! result: those runs print how far they got and assert only that the run
+//! ended under a named outcome.
 
 mod common;
 
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
-    HoldAnswer, HoldChoice, LevelRule, MimoTwrConfig, MimoTwrEngine, Outcome, Phase, PlayKind,
-    Repeats, RunEnd, RunState, RungRule, TripKind,
+    HoldAnswer, HoldChoice, LawDescriptor, LawFault, LawKind, LawManifest, LevelRule,
+    MimoTwrConfig, MimoTwrEngine, MimoTwrLaw, MimoTwrLawFactory, Outcome, Phase, PlayInputs,
+    PlayKind, PlayOutputs, PlayRecord, Repeats, RestTaper, RunEnd, RunState, RungRule, Setup,
+    TripKind,
 };
+use hertzforge_mimo_twr_law_math::spectrum::channels_rfft;
 use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
+use hertzforge_module_abi::StationClass;
+use hertzforge_shock_common::law_guard::LawClock;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -718,6 +724,379 @@ fn mimo_twr_a_record_too_long_for_one_law_file_call_is_played_in_segments() {
     // it gets through.
     assert!(first.trip.is_none(), "{:?}", first.trip);
     ended_cleanly(&e, &end);
+}
+
+/// A native law the engine treats as a law file: split into segments
+/// whenever its law-file form would be.
+struct AsLawFile(Arc<dyn MimoTwrLawFactory>);
+
+impl MimoTwrLawFactory for AsLawFile {
+    fn build(&self, setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
+        let whole = Setup {
+            segmenting: None,
+            ..setup.clone()
+        };
+        self.0.build(&whole)
+    }
+    fn describe(&self) -> LawDescriptor {
+        self.0.describe()
+    }
+    fn manifest(&self) -> LawManifest {
+        self.0.manifest()
+    }
+    fn kind(&self) -> LawKind {
+        LawKind::LawFile
+    }
+}
+
+/// A law clock that never moves. A segmented call on the 24 x 12 takes
+/// seconds; what these runs read is the drive each call gives, not whether
+/// the call kept its budget (the budget has its own tests).
+struct Unhurried;
+
+impl LawClock for Unhurried {
+    fn now_s(&self) -> f64 {
+        0.0
+    }
+}
+
+/// The smallest record the 24 x 12 plays in segments for a law file.
+const SEGMENTED_RECORD: usize = 65_536;
+
+/// The share of `drives`' energy (`drive_ids` drives of `n` frames at
+/// `fs_hz`) on the record lines outside the band, and at DC, in percent.
+fn outside_share_of(drives: &[f64], nd: usize, n: usize, fs_hz: f64, band: (f64, f64)) -> f64 {
+    let lines = n / 2 + 1;
+    let spec = channels_rfft(drives, nd, n).unwrap();
+    let (mut out, mut all) = (0.0, 0.0);
+    for k in 0..lines {
+        let f = k as f64 * fs_hz / n as f64;
+        let inside = k > 0 && f >= band.0 && f <= band.1;
+        for d in 0..nd {
+            let e = spec[d * lines + k].norm_sqr();
+            all += e;
+            if !inside {
+                out += e;
+            }
+        }
+    }
+    100.0 * out / all
+}
+
+/// The drive outside the band of one played record: every drive's energy on
+/// the record lines outside the band, and at DC, in percent of all of it.
+fn outside_share_pct(rec: &PlayRecord, band: (f64, f64)) -> f64 {
+    outside_share_of(
+        &rec.drives,
+        rec.drive_ids.len(),
+        rec.record_len,
+        rec.fs_hz,
+        band,
+    )
+}
+
+/// One whole-record law call as [`recording_whole`] saw it: the drive it
+/// answered (the segments joined, before any guard of the engine's).
+#[derive(Clone)]
+struct SeenCall {
+    answer: Option<Vec<f64>>,
+}
+
+thread_local! {
+    /// The calls [`recording_whole`] made on this thread.
+    static SEEN: std::cell::RefCell<Vec<SeenCall>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The laws crate's whole-record call ([`whole`]), keeping what it
+/// answered in [`SEEN`]. The engine makes its law calls on the
+/// thread that plays.
+fn recording_whole(
+    law: &mut dyn MimoTwrLaw,
+    setup: &Setup,
+    declared: &[String],
+    inputs: &PlayInputs<'_>,
+) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)> {
+    let r = whole(law, setup, declared, inputs);
+    SEEN.with(|s| {
+        s.borrow_mut().push(SeenCall {
+            answer: r.as_ref().ok().map(|(d, _)| d.clone()),
+        })
+    });
+    r
+}
+
+/// One play of [`ladder_run`]: its report index, its rung (dB), the share
+/// of its drive's energy outside the band (percent), its drive as played
+/// and that drive at 0 dB (the drive in force).
+struct LadderPlay {
+    play: u64,
+    rung_db: f64,
+    share: f64,
+    drives: Vec<f64>,
+    in_force: Vec<f64>,
+}
+
+/// What [`ladder_run`] gives back: the plays, the law calls in order (the
+/// seed first, then the iterate after each play), and the engine.
+struct LadderRun {
+    plays: Vec<LadderPlay>,
+    calls: Vec<SeenCall>,
+    e: MimoTwrEngine,
+}
+
+/// A run of `law` on the 24 x 12 over the segmented record's length, the
+/// hold answered by widening, played to its end or to `max_plays`, the
+/// engine's law clock [`Unhurried`], its law calls recorded
+/// ([`recording_whole`]). The record is split for a law the engine treats as
+/// a law file ([`AsLawFile`] or a law file) and whole for a built-in.
+fn ladder_run(
+    cfg_edit: impl FnOnce(&mut MimoTwrConfig),
+    law: Arc<dyn MimoTwrLawFactory>,
+    max_plays: usize,
+) -> LadderRun {
+    SEEN.with(|s| s.borrow_mut().clear());
+    let s = TwrStructure::Linear24x12;
+    let section = SEGMENTED_RECORD - (2.0 * LEAD_S * s.rate_hz()) as usize;
+    let r = reference(s, section, 5);
+    let mut cfg = config(s, &r, "matrix");
+    cfg_edit(&mut cfg);
+    let mut e = MimoTwrEngine::new(cfg, Arc::new(r), law, recording_whole)
+        .unwrap()
+        .with_clock(Arc::new(Unhurried));
+    e.arm(Box::new(station(s)), table(s), StationClass::HertzforgeSim)
+        .unwrap();
+    let p = e.identify().unwrap().clone();
+    if p.held {
+        let answers: Vec<HoldAnswer> = p
+            .controls
+            .iter()
+            .filter(|c| c.held)
+            .map(|c| HoldAnswer {
+                channel: c.channel.clone(),
+                choice: HoldChoice::WidenTolerance {
+                    gate_pct: c.out_of_reach_pct() + 0.5,
+                },
+            })
+            .collect();
+        e.resolve_hold(&answers).unwrap();
+    }
+    let mut plays = Vec::new();
+    while e.state().0 != RunState::Finished && plays.len() < max_plays {
+        if e.state().1 == Phase::Holding {
+            e.advance().unwrap();
+            continue;
+        }
+        e.play().unwrap();
+        let setup = e.setup().unwrap();
+        let band = (setup.band_lo_hz, setup.band_hi_hz);
+        for rec in e.take_play_records() {
+            let at = 10f64.powf(rec.rung_db / 20.0);
+            plays.push(LadderPlay {
+                play: rec.play_index,
+                rung_db: rec.rung_db,
+                share: outside_share_pct(&rec, band),
+                in_force: rec.drives.iter().map(|v| v / at).collect(),
+                drives: rec.drives,
+            });
+        }
+    }
+    let calls = SEEN.with(|s| s.borrow_mut().split_off(0));
+    LadderRun { plays, calls, e }
+}
+
+/// [`ladder_run`] on a record that must be split.
+fn segmented_run(
+    cfg_edit: impl FnOnce(&mut MimoTwrConfig),
+    law: Arc<dyn MimoTwrLawFactory>,
+    max_plays: usize,
+) -> LadderRun {
+    let run = ladder_run(cfg_edit, law, max_plays);
+    let seg = run
+        .e
+        .setup()
+        .unwrap()
+        .segmenting
+        .expect("the record is segmented");
+    assert!(seg.count > 1, "{seg:?}");
+    run
+}
+
+/// The rest taper of `e`'s record.
+fn rest_of(e: &MimoTwrEngine) -> RestTaper {
+    let st = e.setup().unwrap();
+    RestTaper::new(st.record_len, st.section_start, st.section_len).unwrap()
+}
+
+/// A segmented drive carries nothing outside the band but what the rest
+/// taper puts there, over a whole ladder, the seed and every iterate:
+///
+/// - the join itself, before the engine's guards, keeps the band to rounding:
+///   every joined answer's share outside the band and at DC is at most
+///   1e-12 percent (about 1e-23 percent measured, as an unsplit drive's);
+///   before the join kept the band, this run's first answer read 1.628e-3
+///   percent, and a 16-play ladder grew to 4.03e-3 percent;
+/// - every play the guards did not limit played exactly the joined answer
+///   tapered to rest (within 1e-12 of its peak), so what it carries outside
+///   the band is the taper's alone, and its ends are at 0 V;
+/// - the segmented drive carries no more outside the band than its unsplit
+///   twin (the same law and run on the whole record, tapered the same way):
+///   at most twice the twin's share on every play. The two cannot agree
+///   more closely than that: the taper acts at the record's ends, where the
+///   segmented and the whole-record drives differ in the band (the outer
+///   segments' own wrap stands in for the record's). Measured on 2026-12-02
+///   over the 10 plays: 1.42e-4 down to 3.23e-5 percent segmented, 8.06e-5
+///   up to 2.67e-4 percent unsplit, the segmented share 0.12 to 1.76 times
+///   the twin's.
+///
+/// The native law is split as its law file is (the law file gives the same
+/// drive, which [`mimo_twr_a_segmented_law_file_run_and_its_native_twin_agree`]
+/// checks).
+#[test]
+fn mimo_twr_a_segmented_drive_carries_nothing_outside_the_band_but_its_rest_taper_over_a_full_ladder(
+) {
+    let LadderRun { plays, calls, e } = segmented_run(
+        |c| c.ladder.max_plays_per_rung = 2,
+        Arc::new(AsLawFile(builtin("matrix"))),
+        usize::MAX,
+    );
+    let twin = ladder_run(
+        |c| c.ladder.max_plays_per_rung = 2,
+        builtin("matrix"),
+        usize::MAX,
+    );
+    assert!(twin.e.setup().unwrap().segmenting.is_none());
+    let mut rungs: Vec<f64> = plays.iter().map(|p| p.rung_db).collect();
+    rungs.dedup();
+    eprintln!(
+        "24x12 segmented, {} plays over the rungs {rungs:?}: {}; unsplit twin {} plays",
+        plays.len(),
+        e.end().map(|x| x.reason.clone()).unwrap_or_default(),
+        twin.plays.len()
+    );
+    assert_eq!(rungs, vec![-12.0, -9.0, -6.0, -3.0, 0.0], "a full ladder");
+    let st = e.setup().unwrap();
+    let (nd, n, fs, band) = (
+        st.drives,
+        st.record_len,
+        st.fs_hz,
+        (st.band_lo_hz, st.band_hi_hz),
+    );
+    let rest = rest_of(&e);
+    for (k, c) in calls.iter().enumerate() {
+        let a = c.answer.as_ref().expect("every call answered");
+        let joined = outside_share_of(a, nd, n, fs, band);
+        eprintln!("call {k}: the join's answer {joined:.3e} % outside the band");
+        assert!(joined <= 1e-12, "call {k}: {joined:e} %");
+    }
+    for p in &plays {
+        let report = &e.reports()[p.play as usize - 1];
+        // The play's drive came from the call before it: the seed for the
+        // first play, the iterate after play k for play k + 1.
+        let answer = calls[p.play as usize - 1].answer.clone().unwrap();
+        let mut tapered = answer;
+        rest.apply(&mut tapered);
+        let top = tapered.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let off = p
+            .in_force
+            .iter()
+            .zip(&tapered)
+            .fold(0.0f64, |m, (x, y)| m.max((x - y).abs()));
+        let twin_share = twin
+            .plays
+            .iter()
+            .find(|q| q.play == p.play)
+            .map(|q| q.share);
+        eprintln!(
+            "play {} at {} dB: {:.3e} % outside the band (unsplit twin {:?}); {} the tapered \
+             answer within {off:.1e} of {top:.3}",
+            p.play,
+            p.rung_db,
+            p.share,
+            twin_share,
+            if report.limited { "limited," } else { "played" },
+        );
+        for rec in p.drives.chunks(n) {
+            assert_eq!((rec[0], rec[n - 1]), (0.0, 0.0), "play {}", p.play);
+        }
+        if !report.limited {
+            assert!(off <= 1e-12 * top, "play {}: {off:e} of {top}", p.play);
+        }
+        let t = twin_share.expect("the twin played as many");
+        assert!(
+            p.share <= 2.0 * t,
+            "play {}: {} % against the twin's {t} %",
+            p.play,
+            p.share
+        );
+    }
+}
+
+/// A segmented law-file run and its native twin split the same way give the
+/// same run, play for play: the same rungs, drives within 1e-7 of their peak
+/// (the two forms' arithmetic differs in its last bits, and each play feeds
+/// the next: 9e-16 V, 1.3e-10 V and 2.0e-9 V on drives peaking near 0.7 V
+/// over the three plays here on 2026-12-02), the same share outside the band
+/// within 1e-6 of it (the rest taper's, the same on both), and both joins
+/// keeping the band to rounding before the taper (at most 1e-12 percent of
+/// each answer's energy outside the band and at DC).
+#[test]
+fn mimo_twr_a_segmented_law_file_run_and_its_native_twin_agree() {
+    let edit = |c: &mut MimoTwrConfig| {
+        c.ladder.rungs_db = vec![-6.0, 0.0];
+        c.ladder.max_plays_per_rung = 2;
+    };
+    let loaded = law_host()
+        .load_twr_mimo(&law_file("hertzforge_law_twr_mimo_matrix"))
+        .unwrap();
+    let file = Arc::new(WasmTwrMimoLawFactory::new(
+        loaded,
+        vec![],
+        Duration::from_secs(60),
+    ));
+    let a = segmented_run(edit, file, 3);
+    let b = segmented_run(edit, Arc::new(AsLawFile(builtin("matrix"))), 3);
+    assert_eq!(a.plays.len(), 3);
+    assert_eq!(a.plays.len(), b.plays.len());
+    let st = b.e.setup().unwrap();
+    let (nd, n, fs, band) = (
+        st.drives,
+        st.record_len,
+        st.fs_hz,
+        (st.band_lo_hz, st.band_hi_hz),
+    );
+    for (x, y) in a.plays.iter().zip(&b.plays) {
+        assert_eq!((x.play, x.rung_db), (y.play, y.rung_db));
+        let worst = x
+            .drives
+            .iter()
+            .zip(&y.drives)
+            .fold(0.0f64, |m, (p, q)| m.max((p - q).abs()));
+        let top = y.drives.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        eprintln!(
+            "play {}: law file and native within {worst:e} V of {top:.3} V; outside the band \
+             {:.6e} % and {:.6e} %",
+            x.play, x.share, y.share
+        );
+        assert!(
+            worst <= 1e-7 * top,
+            "play {}: {worst:e} V of {top} V",
+            x.play
+        );
+        assert!(
+            (x.share - y.share).abs() <= 1e-6 * y.share,
+            "play {}: {} % {} %",
+            x.play,
+            x.share,
+            y.share
+        );
+    }
+    for (form, run) in [("law file", &a), ("native", &b)] {
+        for (k, c) in run.calls.iter().enumerate() {
+            let joined = outside_share_of(c.answer.as_ref().unwrap(), nd, n, fs, band);
+            eprintln!("{form} call {k}: the join's answer {joined:.3e} % outside the band");
+            assert!(joined <= 1e-12, "{form} call {k}: {joined:e} %");
+        }
+    }
 }
 
 /// Blocker 1 stays closed on the 24 x 12: with each control's reachable

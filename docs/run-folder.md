@@ -618,7 +618,8 @@ tolerances and the drive limits, the band; the derived grid, record and
 section in `derived`; the reference set's facts in `reference`; the structure),
 `law/law.json` (the law's identity and parameters, and its file as
 `law/<sha256>.wasm` when the run uses one) and `log.jsonl` (every state, the
-station, identification and its outcome, the prediction's hold and the answer
+station, a law file's iterate as timed on the record at arm against its budget,
+identification and its outcome, the prediction's hold and the answer
 given, each play with its rung and verdict, each rung the operator steps to, alarms and trips
 with channel, frame and value, the operator's actions and the end, each with
 its facts in `data`), and these files, each checked against the golden run

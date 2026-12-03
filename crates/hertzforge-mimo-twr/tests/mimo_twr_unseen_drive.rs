@@ -12,7 +12,7 @@ use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::{
     ChannelRole, EngineError, LadderMode, MimoTwrConfig, MimoTwrEngine, MimoTwrLawFactory, Outcome,
-    Phase, RunState, TripKind, UnseenHoldChoice,
+    Phase, RestTaper, RunState, TripKind, UnseenHoldChoice,
 };
 use hertzforge_mimo_twr_laws::{UnseenProbe, UnseenProbeFactory};
 use hertzforge_module_abi::StationClass;
@@ -325,6 +325,11 @@ struct ToneFactory {
     hz: f64,
     first_v: f64,
     growth: f64,
+    /// Set every line of the inner law's answer outside the band, DC
+    /// included, to zero before the tone is added, so the answer's drive
+    /// outside the band is the tone alone, whatever the inner law carried
+    /// from the drive in force.
+    band_only: bool,
 }
 struct ToneLaw {
     inner: Box<dyn hertzforge_mimo_twr::MimoTwrLaw + Send>,
@@ -332,6 +337,9 @@ struct ToneLaw {
     w: f64,
     amp: f64,
     growth: f64,
+    /// The band's record lines, first and last, when the answer is set to
+    /// the band before the tone is added.
+    band_lines: Option<(usize, usize)>,
 }
 
 impl MimoTwrLawFactory for ToneFactory {
@@ -348,6 +356,12 @@ impl MimoTwrLawFactory for ToneFactory {
             w: std::f64::consts::TAU * f / setup.fs_hz,
             amp: self.first_v,
             growth: self.growth,
+            band_lines: self.band_only.then(|| {
+                (
+                    ((setup.band_lo_hz / df).ceil() as usize).max(1),
+                    (setup.band_hi_hz / df).floor() as usize,
+                )
+            }),
         }))
     }
     fn describe(&self) -> hertzforge_mimo_twr::LawDescriptor {
@@ -365,7 +379,18 @@ impl ToneLaw {
     /// The first drive's span of the call's drive (drives are laid out one
     /// after another) takes the tone; the next call's is larger.
     fn add(&mut self, out: &mut hertzforge_mimo_twr::PlayOutputs) {
+        use hertzforge_mimo_twr::law_math::spectrum::{channels_irfft, channels_rfft};
         let n = out.drive.len() / self.drives;
+        if let Some((lo, hi)) = self.band_lines {
+            let lines = n / 2 + 1;
+            let mut spec = channels_rfft(&out.drive, self.drives, n).unwrap();
+            for (k, v) in spec.iter_mut().enumerate() {
+                if !(lo..=hi).contains(&(k % lines)) {
+                    *v = hertzforge_sdm::C64::new(0.0, 0.0);
+                }
+            }
+            out.drive = channels_irfft(&spec, self.drives, n).unwrap();
+        }
         for (t, x) in out.drive.iter_mut().take(n).enumerate() {
             *x += self.amp * (self.w * t as f64).cos();
         }
@@ -403,6 +428,20 @@ fn tone(hz: f64, first_v: f64, growth: f64) -> Arc<dyn MimoTwrLawFactory> {
         hz,
         first_v,
         growth,
+        band_only: false,
+    })
+}
+
+/// `matrix`'s answer set to the band, and a tone of `v` volts at `hz` on
+/// the first drive every call: the answer's drive outside the band is that
+/// tone and nothing else.
+fn known_tone(hz: f64, v: f64) -> Arc<dyn MimoTwrLawFactory> {
+    Arc::new(ToneFactory {
+        inner: builtin("matrix"),
+        hz,
+        first_v: v,
+        growth: 1.0,
+        band_only: true,
     })
 }
 
@@ -507,21 +546,60 @@ fn mimo_twr_drive_outside_the_band_is_stopped_before_it_is_sent_on_square_and_ta
     }
 }
 
+/// How far a test's stops sit above the drive the rest taper alone puts
+/// outside the band: the engine tapers every drive's ends to rest on a raised
+/// cosine, which spreads a little of a drive that is in the band outside it.
+/// The guard counts that drive, as it should; these tests set their stops
+/// this factor above the largest leak measured on their own runs.
+const TAPER_LEAK_MARGIN: f64 = 2.0;
+
+/// The largest share and peak (percent, of the drive's energy and of a
+/// ceiling) the rest taper put outside the band on any play of `matrix` on
+/// the square 4 x 4 and the tall 6 x 3, the runs of [`inert_on`]. Measured
+/// on 2026-12-02: 3.568e-4 % and 1.430e-2 % on the 4 x 4, 1.764e-3 % and
+/// 2.574e-2 % on the 6 x 3.
+const MATRIX_TAPER_LEAK_PCT: (f64, f64) = (1.764e-3, 2.574e-2);
+
+/// The same for the in-band tone of
+/// [`mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide`]
+/// (a 20 mV tone at 300 Hz over the whole record, the quiet margins
+/// included, so more of it lies under the taper): at most 2.294e-4 % and
+/// 2.835e-2 % on the 4 x 4, 1.465e-3 % and 2.542e-1 % on the 6 x 3, the peak
+/// growing with the rung. The 2 mV offset of the same test reads 6.229e-3 %
+/// and 5.706e-2 % on its first play on the 4 x 4, 1.430e-2 % and 6.971e-2 %
+/// on the 6 x 3: over the share stop by 2.1 and 4.9 times, under the
+/// peak stop, so the share stop is the one it meets.
+const TONE_TAPER_LEAK_PCT: (f64, f64) = (1.465e-3, 2.542e-1);
+
+/// Every unseen-drive alarm and stop at [`TAPER_LEAK_MARGIN`] times `leak`
+/// (share, peak).
+fn stops_over(leak: (f64, f64)) -> impl Fn(&mut MimoTwrConfig) + Copy {
+    move |c: &mut MimoTwrConfig| {
+        c.limits.unseen_share_alarm_pct = Some(TAPER_LEAK_MARGIN * leak.0);
+        c.limits.unseen_share_stop_pct = Some(TAPER_LEAK_MARGIN * leak.0);
+        c.limits.unseen_peak_alarm_pct = Some(TAPER_LEAK_MARGIN * leak.1);
+        c.limits.unseen_peak_stop_pct = Some(TAPER_LEAK_MARGIN * leak.1);
+    }
+}
+
 /// What the guard judges on each kind of setup. On a square or tall setup
-/// it judges drive outside the band: a 2 mV steady offset on the first drive,
-/// at stops of 1e-6 %, is stopped before the first play is sent. In band it
-/// judges nothing there: an in-band tone added to the drive, at the same
-/// stops, reads nothing and neither alarms nor stops, and the run plays. With
-/// more drives than controls it judges in band as well.
+/// it judges drive outside the band: a 2 mV steady offset on the first drive
+/// is stopped before the first play is sent, at stops twice the largest
+/// share and peak the rest taper alone put outside the band on these runs
+/// ([`TONE_TAPER_LEAK_PCT`]). In band it judges nothing there: an in-band
+/// tone added to the drive, at the same stops, reads no more than the
+/// taper's own leak and neither alarms nor stops, and the run plays; each
+/// of its readings is the drive outside the band computed here on the drive
+/// as played ([`outside_band`]). With more drives than controls it judges
+/// in band as well.
 #[test]
 fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide(
 ) {
-    let tight = |c: &mut MimoTwrConfig| {
-        c.limits.unseen_share_alarm_pct = Some(1e-6);
-        c.limits.unseen_share_stop_pct = Some(1e-6);
-        c.limits.unseen_peak_alarm_pct = Some(1e-6);
-        c.limits.unseen_peak_stop_pct = Some(1e-6);
-    };
+    let tight = stops_over(TONE_TAPER_LEAK_PCT);
+    let (share_stop, peak_stop) = (
+        TAPER_LEAK_MARGIN * TONE_TAPER_LEAK_PCT.0,
+        TAPER_LEAK_MARGIN * TONE_TAPER_LEAK_PCT.1,
+    );
     for s in NOT_WIDE {
         // Outside the band: judged.
         let st = Station::new(station(s));
@@ -549,7 +627,7 @@ fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in
         // In the band: not judged.
         let st = Station::new(station(s));
         let mut e = engine_on(s, LadderMode::Auto, tone(300.0, 0.02, 1.0), &st, tight);
-        let end = e.run_to_end().unwrap();
+        let (end, played) = run_keeping_drives(&mut e);
         eprintln!(
             "{} in band: {:?}: {}\n{}\n{}",
             s.name(),
@@ -560,10 +638,30 @@ fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in
         );
         assert_ne!(end.reason, "unseen_drive", "{}: {}", s.name(), end.detail);
         assert!(!e.reports().is_empty(), "{}: nothing played", s.name());
-        for p in e.reports() {
+        assert_eq!(played.len(), e.reports().len());
+        let setup = e.setup().expect("identified").clone();
+        for (p, (index, drive)) in e.reports().iter().zip(&played) {
             let u = p.unseen_drive.as_ref().expect("read on every setup");
+            // The reading is the drive outside the band as played,
+            // computed here, so it is under the stops because the drive
+            // is, not because the guard read less.
+            assert_eq!(p.play_index, *index);
+            let (share, peak) = outside_band(
+                drive,
+                setup.record_len,
+                setup.fs_hz,
+                (setup.band_lo_hz, setup.band_hi_hz),
+                &setup.drive_ceiling_v,
+            );
             assert!(
-                u.share_pct < 1e-6 && u.worst_peak().0 < 1e-6,
+                within(u.share_pct, share, LEAK_READING_TOL)
+                    && within(u.worst_peak().0, peak, LEAK_READING_TOL),
+                "{}: #{} read {u:?}, computed {share:.6e} % and {peak:.6e} %",
+                s.name(),
+                p.play_index
+            );
+            assert!(
+                u.share_pct < share_stop && u.worst_peak().0 < peak_stop,
                 "{}: #{} {u:?}",
                 s.name(),
                 p.play_index
@@ -585,30 +683,113 @@ fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in
     assert!(engine(wide_config(LadderMode::Auto), builtin("matrix"), &st).judges_in_band());
 }
 
-/// Every play of `matrix` on `s`, at stops far under anything the wide
-/// setup's laws read: on a square or tall setup `matrix` puts no drive
-/// outside the band, so the readings are nothing and the guard never stops
-/// the run.
+/// The run to its end as [`MimoTwrEngine::run_to_end`] plays it, every
+/// play's record taken as it is made (the engine holds one): the run's end
+/// and each play's drives as played, by play index.
+fn run_keeping_drives(
+    e: &mut MimoTwrEngine,
+) -> (hertzforge_mimo_twr::RunEnd, Vec<(u64, Vec<f64>)>) {
+    let mut played = Vec::new();
+    while e.state().0 != RunState::Finished {
+        match e.state().1 {
+            Phase::Holding => e.advance().unwrap(),
+            _ => {
+                if let Err(err) = e.play() {
+                    assert_eq!(e.state().0, RunState::Finished, "{err}");
+                }
+            }
+        }
+        for rec in e.take_play_records() {
+            played.push((rec.play_index, rec.drives));
+        }
+    }
+    (e.end().cloned().expect("finished"), played)
+}
+
+/// The drive outside `band` (DC included) of `drive` (`nd` drives of `n`
+/// frames, as played), computed here from its spectrum: its share of the
+/// drive's energy, percent, and its largest peak on any drive against that
+/// drive's ceiling in `ceilings_v`, percent. What the guard reads on a
+/// square or tall setup, made apart from it.
+fn outside_band(
+    drive: &[f64],
+    n: usize,
+    fs: f64,
+    band: (f64, f64),
+    ceilings_v: &[f64],
+) -> (f64, f64) {
+    let nd = ceilings_v.len();
+    use hertzforge_mimo_twr::law_math::spectrum::{channels_irfft, channels_rfft};
+    let lines = n / 2 + 1;
+    let mut spec = channels_rfft(drive, nd, n).unwrap();
+    let df = fs / n as f64;
+    for d in 0..nd {
+        for k in 1..lines {
+            let f = k as f64 * df;
+            if f >= band.0 && f <= band.1 {
+                spec[d * lines + k] = hertzforge_sdm::C64::new(0.0, 0.0);
+            }
+        }
+    }
+    let out = channels_irfft(&spec, nd, n).unwrap();
+    let energy = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
+    let peak = out
+        .chunks(n)
+        .zip(ceilings_v)
+        .map(|(x, c)| 100.0 * x.iter().fold(0.0f64, |m, v| m.max(v.abs())) / c)
+        .fold(0.0f64, f64::max);
+    (100.0 * energy(&out) / energy(drive), peak)
+}
+
+/// `a` within `tol` (a fraction) of `b`.
+fn within(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol * b.abs()
+}
+
+/// Every play of `matrix` on `s`, at stops twice the largest the rest taper
+/// alone put outside the band on these runs ([`MATRIX_TAPER_LEAK_PCT`]), far
+/// under anything the wide setup's laws read: on a square or tall setup
+/// `matrix` puts no drive outside the band of its own, so the readings are
+/// the taper's and the guard never stops the run. Each play's reading is
+/// the taper's leak computed here on the drive as played
+/// ([`outside_band`]), within [`LEAK_READING_TOL`], so a guard that read
+/// less than the drive carries fails here and not only at a stop.
 fn inert_on(s: TwrStructure) {
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
-    cfg.limits.unseen_share_alarm_pct = Some(1e-6);
-    cfg.limits.unseen_share_stop_pct = Some(1e-6);
-    cfg.limits.unseen_peak_alarm_pct = Some(1e-6);
-    cfg.limits.unseen_peak_stop_pct = Some(1e-6);
+    stops_over(MATRIX_TAPER_LEAK_PCT)(&mut cfg);
     let st = Station::new(station(s));
     let mut e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
     e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
         .unwrap();
     e.identify().unwrap();
     widen_held(&mut e);
-    let end = e.run_to_end().unwrap();
+    let (end, played) = run_keeping_drives(&mut e);
     eprintln!("{:?}: {}\n{}", end.outcome, end.detail, plays_line(&e));
     assert_ne!(end.reason, "unseen_drive", "{}", end.detail);
     assert!(!e.reports().is_empty());
+    assert_eq!(played.len(), e.reports().len());
+    let setup = e.setup().expect("identified").clone();
+    let band = (setup.band_lo_hz, setup.band_hi_hz);
     let mut top = (0.0f64, 0.0f64);
-    for p in e.reports() {
+    for (p, (index, drive)) in e.reports().iter().zip(&played) {
         let u = p.unseen_drive.as_ref().expect("read on every setup");
+        assert_eq!(p.play_index, *index);
+        let (share, peak) = outside_band(
+            drive,
+            setup.record_len,
+            setup.fs_hz,
+            band,
+            &setup.drive_ceiling_v,
+        );
+        assert!(
+            within(u.share_pct, share, LEAK_READING_TOL)
+                && within(u.worst_peak().0, peak, LEAK_READING_TOL),
+            "#{}: read {:.6e} % and {:.6e} %, computed {share:.6e} % and {peak:.6e} %",
+            p.play_index,
+            u.share_pct,
+            u.worst_peak().0
+        );
         top = (top.0.max(u.share_pct), top.1.max(u.worst_peak().0));
         assert!(
             p.alarms
@@ -627,13 +808,176 @@ fn inert_on(s: TwrStructure) {
         top.0,
         top.1
     );
-    assert!(top.0 < 1e-6 && top.1 < 1e-6, "{top:?}");
+    let bound = (
+        TAPER_LEAK_MARGIN * MATRIX_TAPER_LEAK_PCT.0,
+        TAPER_LEAK_MARGIN * MATRIX_TAPER_LEAK_PCT.1,
+    );
+    assert!(top.0 < bound.0 && top.1 < bound.1, "{top:?} {bound:?}");
 }
 
 #[test]
 fn mimo_twr_square_and_tall_setups_read_no_unseen_drive_and_never_trip() {
     inert_on(TwrStructure::Linear4x4);
     inert_on(TwrStructure::Tall6x3);
+}
+
+/// How close the guard's reading of the taper's leak must be to the leak
+/// computed on the drive as played ([`outside_band`]), as a fraction of it.
+const LEAK_READING_TOL: f64 = 1e-6;
+
+/// How close the guard's reading of a known tone must be to the value
+/// computed from the tone's amplitude, as a fraction of it.
+const TONE_READING_TOL: f64 = 0.02;
+
+/// The tone's amplitude on the first drive at full level, volts.
+const KNOWN_TONE_V: f64 = 0.05;
+
+/// The part of `drive` (as played) in the band that the controls do not
+/// see on a setup with more drives than controls, computed here on the
+/// identified model, `(I - H^+ H) D` on each record line's nearest grid
+/// line, as a time record per drive; zero on a square or tall setup, where
+/// nothing in band is judged.
+fn unseen_in_band(drive: &[f64], setup: &hertzforge_mimo_twr::Setup) -> Vec<f64> {
+    use hertzforge_mimo_twr::law_math::spectrum::{channels_irfft, channels_rfft};
+    use hertzforge_sdm::C64;
+    let (nd, n) = (setup.drives, setup.record_len);
+    if nd <= setup.controls {
+        return vec![0.0; drive.len()];
+    }
+    let p = hertzforge_mimo_twr::judge::projection(&setup.model).expect("a split");
+    let lines = n / 2 + 1;
+    let spec = channels_rfft(drive, nd, n).unwrap();
+    let mut out = vec![C64::new(0.0, 0.0); spec.len()];
+    let df = setup.fs_hz / n as f64;
+    for k in 1..lines {
+        let f = k as f64 * df;
+        if f < setup.band_lo_hz || f > setup.band_hi_hz {
+            continue;
+        }
+        let g = ((f / setup.model.grid_df_hz).round() as usize).min(p.lines() - 1);
+        for i in 0..nd {
+            let seen = (0..nd)
+                .map(|j| p.get(g, i, j) * spec[j * lines + k])
+                .fold(C64::new(0.0, 0.0), |a, b| a + b);
+            out[i * lines + k] = spec[i * lines + k] - seen;
+        }
+    }
+    channels_irfft(&out, nd, n).unwrap()
+}
+
+/// The guard's reading pinned to a known drive. `matrix`'s answer, set to
+/// the band, with a tone of [`KNOWN_TONE_V`] at 200 Hz over the band added
+/// on the first drive every call ([`known_tone`]), is played on a square, a
+/// tall and a wide setup. Its share and peak are computed here: the tone
+/// from its amplitude alone, with the rest taper and the rung applied, and
+/// on the wide setup with the in-band part the controls do not see
+/// ([`unseen_in_band`]); their energy over the played drive's, and the
+/// largest sample on any drive against its ceiling of 1 V. On every play
+/// the guard's reading and the alarms it raises (set low, so every play
+/// raises both) are within [`TONE_READING_TOL`] of those values. A guard
+/// that read a tenth less than the drive carries, or judged a tenth less
+/// than it read, fails here. What is left between the two is the drive the
+/// taper spreads across the band's edges (measured at most 0.02 % of the
+/// share and 1.4 % of the peak).
+#[test]
+fn mimo_twr_the_unseen_drive_guard_reads_a_known_tone_outside_the_band_at_its_computed_share_and_peak(
+) {
+    for s in [TwrStructure::Linear4x4, TwrStructure::Tall6x3, WIDE] {
+        let hz = s.band_hz().1 + 200.0;
+        let st = Station::new(station(s));
+        let low = |c: &mut MimoTwrConfig| {
+            c.limits.unseen_share_alarm_pct = Some(1e-6);
+            c.limits.unseen_peak_alarm_pct = Some(1e-6);
+        };
+        let mut e = engine_on(s, LadderMode::Auto, known_tone(hz, KNOWN_TONE_V), &st, low);
+        let (end, played) = run_keeping_drives(&mut e);
+        eprintln!("{}: {:?}: {}", s.name(), end.outcome, end.detail);
+        assert_ne!(end.reason, "unseen_drive", "{}: {}", s.name(), end.detail);
+        assert!(!e.reports().is_empty(), "{}: nothing played", s.name());
+        assert_eq!(played.len(), e.reports().len());
+        let setup = e.setup().expect("identified").clone();
+        let n = setup.record_len;
+        let taper = RestTaper::new(n, setup.section_start, setup.section_len).unwrap();
+        let df = setup.fs_hz / n as f64;
+        let w = std::f64::consts::TAU * (hz / df).round() * df / setup.fs_hz;
+        let shape: Vec<f64> = (0..n)
+            .map(|t| taper.weight(t) * (w * t as f64).cos())
+            .collect();
+        let shape_energy = shape.iter().map(|v| v * v).sum::<f64>();
+        let (mut worst_share, mut worst_peak) = (0.0f64, 0.0f64);
+        for (p, (index, drive)) in e.reports().iter().zip(&played) {
+            assert_eq!(p.play_index, *index);
+            let what = format!("{} #{}", s.name(), p.play_index);
+            let amp = KNOWN_TONE_V * 10f64.powf(p.rung_db / 20.0);
+            // The tone as played, fitted on the first drive: the known
+            // amplitude.
+            let fitted = drive[..n]
+                .iter()
+                .zip(&shape)
+                .map(|(x, s)| x * s)
+                .sum::<f64>()
+                / shape_energy;
+            assert!(
+                within(fitted, amp, 1e-3),
+                "{what}: tone {fitted} V, known {amp} V"
+            );
+            let mut unseen = unseen_in_band(drive, &setup);
+            for (u, s) in unseen.iter_mut().zip(&shape) {
+                *u += amp * s;
+            }
+            let energy = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>();
+            let share = 100.0 * energy(&unseen) / energy(drive);
+            let peak = unseen
+                .chunks(n)
+                .zip(&setup.drive_ceiling_v)
+                .map(|(x, c)| 100.0 * x.iter().fold(0.0f64, |m, v| m.max(v.abs())) / c)
+                .fold(0.0f64, f64::max);
+            let u = p.unseen_drive.as_ref().expect("read on every setup");
+            let alarm = |k: TripKind| {
+                p.alarms
+                    .iter()
+                    .find(|t| t.kind == k)
+                    .map_or(f64::NAN, |t| t.value)
+            };
+            let (a_share, a_peak) = (alarm(TripKind::UnseenShare), alarm(TripKind::UnseenPeak));
+            let off = |a: f64, b: f64| 100.0 * (a / b - 1.0);
+            eprintln!(
+                "{what} {} dB: share read {:.6e} %, alarm {a_share:.6e} %, computed {share:.6e} % \
+                 ({:+.4} %); peak read {:.6e} %, alarm {a_peak:.6e} %, computed {peak:.6e} % \
+                 ({:+.4} %)",
+                p.rung_db,
+                u.share_pct,
+                off(u.share_pct, share),
+                u.worst_peak().0,
+                off(u.worst_peak().0, peak),
+            );
+            worst_share = worst_share.max(off(u.share_pct, share).abs());
+            worst_peak = worst_peak.max(off(u.worst_peak().0, peak).abs());
+            assert!(
+                within(u.share_pct, share, TONE_READING_TOL),
+                "{what}: {u:?}, {share}"
+            );
+            assert!(
+                within(u.worst_peak().0, peak, TONE_READING_TOL),
+                "{what}: {u:?}, {peak}"
+            );
+            assert!(
+                within(a_share, share, TONE_READING_TOL),
+                "{what}: {:?}",
+                p.alarms
+            );
+            assert!(
+                within(a_peak, peak, TONE_READING_TOL),
+                "{what}: {:?}",
+                p.alarms
+            );
+        }
+        eprintln!(
+            "{}: the reading at most {worst_share:.4} % (share) and {worst_peak:.4} % (peak) off \
+             the computed value",
+            s.name()
+        );
+    }
 }
 
 /// The tone probe on the manual ladder, held a few plays in: the hold, with

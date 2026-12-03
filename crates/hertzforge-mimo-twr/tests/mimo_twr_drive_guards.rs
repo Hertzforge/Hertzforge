@@ -9,13 +9,15 @@ use common::station::{Fault, Station};
 use common::*;
 use hertzforge_hal_sim::plants::TwrStructure;
 use hertzforge_mimo_twr::limits::{
-    DEFAULT_LADDER_DB, MAX_DRIVE_VPK, MAX_ENVELOPE_ABORT_FRAC, RUNG_LEAVE_MAX_TOLERANCES,
+    DEFAULT_LADDER_DB, LINE_RISE_FLOOR_DB, MAX_DRIVE_VPK, MAX_ENVELOPE_ABORT_FRAC,
+    RUNG_LEAVE_MAX_TOLERANCES,
 };
 use hertzforge_mimo_twr::{
     LadderMode, LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrConfig, MimoTwrEngine,
     MimoTwrLaw, MimoTwrLawFactory, Outcome, Phase, PlayInputs, PlayKind, PlayOutputs, RunState,
     RungRule, Setup, TripKind,
 };
+use hertzforge_mimo_twr_law_math::spectrum::channels_rfft;
 use hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory;
 use hertzforge_module_abi::StationClass;
 use std::sync::Arc;
@@ -120,6 +122,84 @@ fn mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_
         p2 / p1
     );
     assert!(p2 / p1 <= allowed * 1.001, "{} against {allowed}", p2 / p1);
+}
+
+/// No record line of a played drive rises over the line cap: a law asking
+/// for one and a half times the drive in force (3.5 dB, and more on the
+/// lines the rest taper moves) against a 1 dB cap is held to the cap on
+/// every line, the drive's ends at rest. The cap is applied, its change
+/// tapered, up to four times, and what is left over it scaled off by one
+/// factor; nothing over the cap is ever sent. (A 1 dB cap keeps the plays
+/// inside the response guards, so each capped drive is played and read.)
+#[test]
+fn mimo_twr_no_line_of_a_played_drive_rises_over_the_line_cap_and_its_ends_stay_at_rest() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let mut cfg = config(s, &r, "matrix");
+    cfg.tolerances.envelope_alarm_frac = MAX_ENVELOPE_ABORT_FRAC;
+    cfg.tolerances.envelope_abort_frac = MAX_ENVELOPE_ABORT_FRAC;
+    // The line cap alone: the peak cap would otherwise hold the drive first.
+    cfg.limits.max_peak_rise_db = 60.0;
+    cfg.limits.max_line_rise_db = 1.0;
+    let max_db = cfg.limits.max_line_rise_db;
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg, scaled(1.0, 1.5));
+    arm(&mut e, s, &st);
+    e.identify().unwrap();
+    let mut played = Vec::new();
+    for _ in 0..4 {
+        if e.state().0 == RunState::Finished {
+            break;
+        }
+        e.play().unwrap();
+        for rec in e.take_play_records() {
+            let at = 10f64.powf(rec.rung_db / 20.0);
+            played.push(rec.drives.iter().map(|v| v / at).collect::<Vec<f64>>());
+        }
+    }
+    assert!(played.len() >= 2, "{}", plays_line(&e));
+    let nd = e.setup().unwrap().drives;
+    let n = e.setup().unwrap().record_len;
+    let lines = n / 2 + 1;
+    let line_norms = |x: &[f64]| {
+        let sp = channels_rfft(x, nd, n).unwrap();
+        (0..lines)
+            .map(|k| {
+                (0..nd)
+                    .map(|d| sp[d * lines + k].norm_sqr())
+                    .sum::<f64>()
+                    .sqrt()
+            })
+            .collect::<Vec<f64>>()
+    };
+    for (p, pair) in played.windows(2).enumerate() {
+        let (old, new) = (line_norms(&pair[0]), line_norms(&pair[1]));
+        let top = old.iter().cloned().fold(0.0f64, f64::max);
+        let base = top * 10f64.powf(-LINE_RISE_FLOOR_DB / 20.0);
+        let worst = old
+            .iter()
+            .zip(&new)
+            .map(|(o, c)| c / (o.max(base) * 10f64.powf(max_db / 20.0)))
+            .fold(0.0f64, f64::max);
+        let call = e.reports()[p + 1].law_call.clone().unwrap();
+        eprintln!(
+            "play {}: asked {:?} dB, worst line at {worst:.12} of its cap, limited by {:?}",
+            p + 2,
+            call.line_rise_db,
+            call.limited_by
+        );
+        assert!(call.limited_by.iter().any(|l| l == "line_rise"), "{call:?}");
+        assert!(
+            worst <= 1.0 + 1e-9,
+            "play {}: a line at {worst} of its cap",
+            p + 2
+        );
+        for x in [&pair[0], &pair[1]] {
+            for rec in x.chunks(n) {
+                assert_eq!((rec[0], rec[n - 1]), (0.0, 0.0), "play {}", p + 2);
+            }
+        }
+    }
 }
 
 #[test]

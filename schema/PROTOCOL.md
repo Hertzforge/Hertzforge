@@ -6481,7 +6481,9 @@ either of the unseen drive's stops off, or at 100 or more, which is off in effec
 an answer when the run is not so held is `wrong_state`, its `detail` giving the `choice` and, when
 the run's engine refused it, the engine's `state` and `phase` as `engine`),
 `station_changed` (`arm` when the station class found at arm is not the one the law gate read;
-`detail` gives `gated` and `armed`), `drive_vpk` (`start` when the prediction puts a drive over its
+`detail` gives `gated` and `armed`), `law_over_budget` (`arm`, or `start` that arms, with a law
+file whose iterate on the run's record is over its budget, as "Running a MIMO TWR Test" states;
+`detail` gives `took_ms`, `budget_ms`, `limit_ms`, `timings_ms`, `stopped`, `unanswered`, `record_len` and `segments`), `drive_vpk` (`start` when the prediction puts a drive over its
 ceiling at full level), `level_not_available` (`mimo_twr.level` asks for a move
 the ladder does not offer now: up from a rung that has not passed, up more than one rung, or to the
 rung in force; `detail` gives `rung` and `asked`), `not_a_rung` (a rung the ladder does not have,
@@ -6564,7 +6566,7 @@ limit channel, the drive in force and the drive returned; the law's setup carrie
 record a law file cannot carry in one call ((2 x controls + limit channels + 2 x drives) x frames
 over 4194304) is split into segments for the law: the longest power of two that fits (32768
 frames at 24 controls, 12 drives and 8 limit channels), half of it shared with each neighbour, the
-drive joined under a window that sums to one. A call of the whole record is the one-segment case. A built-in law takes
+drive joined under a window that sums to one, with every record line outside the band, and DC, set to zero. A call of the whole record is the one-segment case. A built-in law takes
 the whole record within (controls + monitors with a reference + limit channels + drives) x frames
 at most 16777216. `derived` states the grid (`fs_hz`, `record_len`, `df_hz`, `record_s`,
 `section_start`, `section_len`), the identification grid (`grid_points`, `grid_df_hz`), the
@@ -6576,6 +6578,29 @@ under their own keys, as the `tolerances` row states); the law's are `law_shape_
 
 ### Running a MIMO TWR Test
 
+- **A law file is timed before the station opens.** On every station, `mimo_twr.arm` (and
+  `mimo_twr.start` from `configured`) with a law file first builds a second instance of it on the
+  run's own record, shape, band and segment plan, with a model made on the identification grid
+  (no identification has run), seeds it, and times one iterate (once per segment when the record
+  is split) on the run's reference against the budget every iterate of the run is held to: 0.25
+  times the longer of the record and 4 s, or, when it is less, what the law's own deadline on each
+  call lets the iterate's calls take (the deadline times the calls). An iterate over it is timed
+  once more, and the better of the two is judged; an iterate past it is stopped between segments.
+  A call that answers nothing (it faults, it is stopped at the law's deadline, or an earlier
+  deadline left the law unusable), and a seed past the run's seed budget (4 times the iterate's),
+  refuse the law too: the run would miss the same call. Refused, the arm is refused
+  `law_over_budget` before the station is opened, nothing written and the run left `configured`;
+  the message gives the time, the budget and what to do (a shorter record, a smaller setup, or a
+  built-in law), or the call that answered nothing and why, and `detail` gives `took_ms`,
+  `budget_ms`, `limit_ms` (what the time was judged against), `timings_ms`, `stopped` (the
+  iterate judged was stopped at the limit, its time the time to the stop), `unanswered` (the call
+  that answered nothing and why, or null), `record_len` and `segments`. Within it, the time is on
+  the timeline once the run is armed (a `law` entry, its `data` the same members). The instance
+  and its answers are dropped; nothing is driven. At most three calls are made: after the law's
+  constructor, the seed takes at most the smaller of the deadline times the calls and 4 times the
+  budget plus one deadline, and each iterate the smaller of the deadline times the calls and the
+  budget plus one deadline. The arm answers when they are done. A built-in law is not timed. The
+  run's own budget on every call is unchanged.
 - `mimo_twr.arm` opens the station and gates it (as MIMO Shock's); `mimo_twr.start` identifies,
   then predicts (`predicting`). The prediction is shown and recorded: per control, the part of its
   reference the drives cannot reach by the model, percent of the reference's rms, against its

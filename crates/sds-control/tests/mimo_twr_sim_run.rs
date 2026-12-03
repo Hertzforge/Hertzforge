@@ -43,8 +43,9 @@ fn row(index: usize, role: &str) -> Value {
 }
 
 /// Band-limited random over the structure's band at its full level, a sum of
-/// sines at random phases, faded in and out so it starts and ends at rest.
-fn random(s: TwrStructure, seed: u64) -> Vec<f64> {
+/// sines at random phases, faded in and out so it starts and ends at rest,
+/// `section` frames.
+fn random(s: TwrStructure, seed: u64, section: usize) -> Vec<f64> {
     let fs = s.rate_hz();
     let (lo, hi) = s.band_hz();
     let mut st = seed.max(1);
@@ -62,7 +63,7 @@ fn random(s: TwrStructure, seed: u64) -> Vec<f64> {
             )
         })
         .collect();
-    let mut x: Vec<f64> = (0..SECTION)
+    let mut x: Vec<f64> = (0..section)
         .map(|i| {
             let t = i as f64 / fs;
             tones
@@ -75,18 +76,18 @@ fn random(s: TwrStructure, seed: u64) -> Vec<f64> {
     for i in 0..fade {
         let w = 0.5 - 0.5 * (std::f64::consts::PI * i as f64 / fade as f64).cos();
         x[i] *= w;
-        x[SECTION - 1 - i] *= w;
+        x[section - 1 - i] *= w;
     }
     x[0] = 0.0;
-    x[SECTION - 1] = 0.0;
-    let m = x.iter().sum::<f64>() / SECTION as f64;
-    let r = (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / SECTION as f64).sqrt();
+    x[section - 1] = 0.0;
+    let m = x.iter().sum::<f64>() / section as f64;
+    let r = (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / section as f64).sqrt();
     let rms = s.full_level_g_rms();
     x.iter().map(|v| (v - m) * rms / r).collect()
 }
 
 /// Write a reference set for every control of `s` into a folder of its own.
-fn reference_folder(s: TwrStructure, seed: u64) -> PathBuf {
+fn reference_folder(s: TwrStructure, seed: u64, section: usize) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
@@ -96,7 +97,7 @@ fn reference_folder(s: TwrStructure, seed: u64) -> PathBuf {
     ));
     let _ = std::fs::remove_dir_all(&dir);
     let cols: Vec<(String, Vec<f64>)> = (0..s.n_controls())
-        .map(|c| (format!("c{c}"), random(s, seed + 7919 * c as u64)))
+        .map(|c| (format!("c{c}"), random(s, seed + 7919 * c as u64, section)))
         .collect();
     let refs: Vec<(&str, &str, &[f64])> = cols
         .iter()
@@ -110,6 +111,11 @@ fn reference_folder(s: TwrStructure, seed: u64) -> PathBuf {
 /// then its limit responses as monitor rows, then the drives, from 1) and
 /// import a reference for it; the set's SHA-256.
 async fn controller(c: &mut Client, s: TwrStructure, seed: u64) -> String {
+    controller_of(c, s, seed, SECTION).await
+}
+
+/// [`controller`] with a reference of `section` frames.
+async fn controller_of(c: &mut Client, s: TwrStructure, seed: u64, section: usize) -> String {
     c.ok("session.claim", json!({"name": "Shell"})).await;
     c.ok(
         "station.select",
@@ -133,7 +139,7 @@ async fn controller(c: &mut Client, s: TwrStructure, seed: u64) -> String {
         .collect();
     c.ok("channels.set", json!({"revision": rev, "channels": rows}))
         .await;
-    let dir = reference_folder(s, seed);
+    let dir = reference_folder(s, seed, section);
     let r = c
         .ok(
             "mimo_twr.reference.import",
@@ -1236,6 +1242,30 @@ async fn mimo_twr_a_law_file_runs_the_simulator_to_full_level_and_is_kept_in_the
     );
     let dir = folder(&end);
     complete(&dir).await;
+    // The file was timed on this record when the run armed, once, well
+    // within its budget, and the time is on the timeline.
+    let timed: Vec<Value> = log_lines(&dir)
+        .into_iter()
+        .filter(|l| l["kind"] == "law" && l["data"]["timings_ms"].is_array())
+        .collect();
+    assert_eq!(timed.len(), 1, "{timed:?}");
+    let d = &timed[0]["data"];
+    assert_eq!(d["budget_ms"], 1000.0, "{d}");
+    assert_eq!(d["limit_ms"], 1000.0, "{d}");
+    assert_eq!(
+        (&d["stopped"], &d["unanswered"]),
+        (&json!(false), &Value::Null),
+        "{d}"
+    );
+    assert_eq!(d["segments"], 1, "{d}");
+    assert_eq!(d["timings_ms"].as_array().unwrap().len(), 1, "{d}");
+    assert!(d["took_ms"].as_f64().unwrap() <= 1000.0, "{d}");
+    let text = timed[0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("the law file's iterate took ")
+            && text.ends_with(" ms on this record, within its budget of 1000 ms"),
+        "{text}"
+    );
     let kept = read_json(&dir.join("law/law.json"));
     assert_eq!(kept["sha256"], id.as_str(), "{kept}");
     assert_eq!(kept["builtin"], false, "{kept}");
@@ -1247,6 +1277,104 @@ async fn mimo_twr_a_law_file_runs_the_simulator_to_full_level_and_is_kept_in_the
         .collect();
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!(std::fs::read(&copies[0]).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Every file under `dir`, with its size.
+fn files_under(dir: &Path) -> Vec<(PathBuf, u64)> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                todo.push(p);
+            } else {
+                out.push((p, e.metadata().map(|m| m.len()).unwrap_or(0)));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The 24 x 12 on a record of 65 536 frames (three segments for a law
+/// file): the `matrix` law file, whose iterate there takes about 3.4 s
+/// against the 2 s budget of an 8 s record (measured 2026-12-02), is timed
+/// when the run arms and refused `law_over_budget` before the station is
+/// opened, by `arm` and by `start`, with the time, the budget and what to
+/// do; the run stays configured, no station is named, and no file is
+/// written. The built-in `matrix` on the same run is not timed and arms.
+/// On the wall clock: the refusal is the law's time, not an injected one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and_a_built_in_arms() {
+    let o = opts(Duration::from_secs(120));
+    let root = o.data_root.clone();
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let s = TwrStructure::Linear24x12;
+    let section = 65_536 - (2.0 * 0.25 * s.rate_hz()) as usize;
+    let sha = controller_of(&mut c, s, 5, section).await;
+    let law = import_law(&mut c, "hertzforge_law_twr_mimo_matrix").await;
+    let id = law["id"].as_str().unwrap().to_owned();
+    let mut cfg = config(s, &sha);
+    cfg["law"] = json!({"id": id, "params": {}});
+    let run = configure(&mut c, cfg.clone()).await;
+    let before = files_under(&root);
+    for verb in ["mimo_twr.arm", "mimo_twr.start"] {
+        let t0 = std::time::Instant::now();
+        let e = c.refused(verb, json!({})).await;
+        eprintln!(
+            "{verb}: refused in {:.1} s: {e}",
+            t0.elapsed().as_secs_f64()
+        );
+        assert_eq!(e["reason"], "law_over_budget", "{e}");
+        let d = &e["detail"];
+        assert_eq!(d["budget_ms"], 2000.0, "{d}");
+        assert_eq!(d["record_len"], 65_536, "{d}");
+        assert_eq!(d["segments"], 3, "{d}");
+        assert_eq!(d["limit_ms"], 2000.0, "{d}");
+        assert!(d["unanswered"].is_null(), "{d}");
+        let took = d["took_ms"].as_f64().unwrap();
+        assert!(took > 2000.0, "{d}");
+        // An iterate past the budget after its second segment is stopped
+        // there, its third segment not called.
+        let took = if d["stopped"] == true {
+            format!("was stopped after {took:.0} ms of")
+        } else {
+            format!("took {took:.0} ms for")
+        };
+        assert_eq!(
+            e["message"].as_str().unwrap(),
+            format!(
+                "The control law matrix {took} one iterate on this record (65536 frames in 3 \
+                 segments), over its budget of 2000 ms, so every call of the run would miss. \
+                 Use a shorter record, a smaller setup (fewer controls, drives or limit \
+                 channels), or a built-in law."
+            ),
+            "{e}"
+        );
+        let st = c.ok("mimo_twr.state", json!({})).await;
+        assert_eq!(st["run_id"], run, "{st}");
+        assert_eq!(st["state"], "configured", "{st}");
+        assert!(st["source"].is_null(), "no station was opened: {st}");
+    }
+    assert_eq!(files_under(&root), before, "nothing was written");
+    // The built-in on the same run is not timed: it arms.
+    cfg["law"] = json!({"id": "matrix", "params": {}});
+    let run = configure(&mut c, cfg).await;
+    let st = c.ok("mimo_twr.arm", json!({})).await;
+    assert_eq!(st["run_id"], run, "{st}");
+    assert_eq!(st["state"], "armed", "{st}");
+    c.ok("mimo_twr.stop", json!({})).await;
+    let end = wait_state(&mut c, &run, "finished").await;
+    let dir = folder(&end);
+    complete(&dir).await;
+    let timed: Vec<Value> = log_lines(&dir)
+        .into_iter()
+        .filter(|l| l["data"]["timings_ms"].is_array())
+        .collect();
+    assert!(timed.is_empty(), "{timed:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
 

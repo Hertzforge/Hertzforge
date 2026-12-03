@@ -226,4 +226,12 @@ pub trait MimoTwrLawFactory: Send + Sync {
 
     /// Native or a law file: a law file is held to the per-call cap.
     fn kind(&self) -> LawKind;
+
+    /// The deadline the host holds each call of the law to, seconds (one
+    /// call per segment when the record is split): a call past it is
+    /// stopped and answers nothing. `None` (the default) when the host
+    /// holds the law to none, as for a built-in law.
+    fn call_deadline_s(&self) -> Option<f64> {
+        None
+    }
 }

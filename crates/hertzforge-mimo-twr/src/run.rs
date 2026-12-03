@@ -25,13 +25,14 @@ use crate::limits::*;
 use crate::play::{LawFault, OutputRule, PlayInputs, PlayKind, PlayOutputs, PlayVerdict};
 use crate::record::*;
 use crate::reference::ReferenceSet;
+use crate::rest::RestTaper;
 use crate::setup::{LimitBound, Model, Setup, Tolerance};
 use crate::shot::{FirerShot, ShotPath, StationFacts};
 use crate::watch::{BlockJudge, WatchPlan, WatchedControl, WatchedInput, WatchedLimit};
 use hertzforge_channel_table::{ChannelRole as TableRole, ChannelTable};
 use hertzforge_hal::Backend;
 use hertzforge_mimo_random::estimate::lag_scores;
-use hertzforge_mimo_twr_law_math::clamp::{clamp_line, clamp_peak};
+use hertzforge_mimo_twr_law_math::clamp::clamp_peak;
 use hertzforge_mimo_twr_law_math::matrix::MatrixParams;
 use hertzforge_mimo_twr_law_math::spectrum::{channels_irfft, channels_rfft, peak};
 use hertzforge_module_abi::StationClass;
@@ -57,6 +58,9 @@ pub type WholeCall = fn(
     &[String],
     &PlayInputs<'_>,
 ) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)>;
+
+mod law_timing;
+pub use law_timing::LawTiming;
 
 /// What a control's envelope is centred on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,6 +163,8 @@ pub struct MimoTwrEngine {
     phase: Phase,
     band: (f64, f64),
     rec: Conditioned,
+    /// Every drive's ends brought to rest, on the record's layout.
+    rest: RestTaper,
     ref_full: Vec<f64>,
     monitor_ref: Vec<Option<Vec<f64>>>,
     units: Vec<String>,
@@ -345,6 +351,8 @@ impl MimoTwrEngine {
             )));
         }
         let n = rec.record_len;
+        let rest = RestTaper::new(n, rec.section_start, rec.section_len)
+            .ok_or_else(|| cfg_err("the record has no room for its ends to come to rest"))?;
         let nc = cs.len();
         let ref_full = rec.samples[..nc * n].to_vec();
         let monitor_ref = monitor_cols
@@ -509,6 +517,7 @@ impl MimoTwrEngine {
             phase: Phase::Idle,
             band,
             rec,
+            rest,
             ref_full,
             monitor_ref,
             units,
@@ -1821,10 +1830,13 @@ impl MimoTwrEngine {
         }
     }
 
-    /// The controller's limits on an answer at full level: the line and
-    /// peak growth caps against the drive in force (applied, and the drive
-    /// marked limited), the first drive's bound on the seed, and every
-    /// drive's ceiling (refused).
+    /// The controller's limits on an answer at full level. In order: the
+    /// answer's ends brought to rest ([`RestTaper`]), so that everything
+    /// after judges the drive that will play; the line and peak growth caps
+    /// against the drive in force (applied, and the drive marked limited;
+    /// a line cap's change is tapered too, and what that tapering puts back
+    /// over the cap is scaled off, so the ends stay at rest); the
+    /// first drive's bound on the seed; and every drive's ceiling (refused).
     fn guard_answer(
         &mut self,
         kind: PlayKind,
@@ -1840,9 +1852,16 @@ impl MimoTwrEngine {
         if cand.iter().any(|v| !v.is_finite()) {
             return Err(LawFault::BadOutput(OutputRule::NonFinite));
         }
+        if cand.len() != nd * n {
+            return Err(LawFault::BadOutput(OutputRule::WrongLength));
+        }
+        // The ends at rest before any guard: the guards, the readings, the
+        // record, the drive in force the law is next given and the output
+        // all see this drive. A drive is tapered once, here, as the law's
+        // answer; a drive replayed or scaled to a rung is not tapered again.
+        self.rest.apply(&mut cand);
         if let Some(old) = self.drive.clone() {
-            let (Ok(os), Ok(mut cs)) = (channels_rfft(&old, nd, n), channels_rfft(&cand, nd, n))
-            else {
+            let Ok(os) = channels_rfft(&old, nd, n) else {
                 return Err(LawFault::BadOutput(OutputRule::WrongLength));
             };
             let lines = n / 2 + 1;
@@ -1852,26 +1871,15 @@ impl MimoTwrEngine {
                 .map(|k| norm(&line(&os, k)))
                 .fold(0.0f64, f64::max);
             let base = top * db(-LINE_RISE_FLOOR_DB);
-            let mut worst = f64::NEG_INFINITY;
-            let mut clamped = false;
-            for k in 0..lines {
-                let o = line(&os, k);
-                let mut c = line(&cs, k);
-                let (no, nn) = (norm(&o).max(base), norm(&c));
-                if no > 0.0 && nn > 0.0 {
-                    worst = worst.max(20.0 * (nn / no).log10());
-                }
-                if clamp_line(&o, &mut c, lim.max_line_rise_db, base) {
-                    clamped = true;
-                    for d in 0..nd {
-                        cs[d * lines + k] = c[d];
-                    }
-                }
-            }
-            rep.line_rise_db = worst.is_finite().then_some(worst);
+            // The line cap, its change tapered so the ends stay at rest
+            // ([`RestTaper::cap_lines`]).
+            let cap = self
+                .rest
+                .cap_lines(&old, &mut cand, nd, lim.max_line_rise_db, base)
+                .map_err(|_| LawFault::BadOutput(OutputRule::WrongLength))?;
+            rep.line_rise_db = cap.asked_db;
+            let clamped = cap.clamped();
             if clamped {
-                cand = channels_irfft(&cs, nd, n)
-                    .map_err(|_| LawFault::BadOutput(OutputRule::WrongLength))?;
                 rep.limited_by.push("line_rise".into());
             }
             let mut worst_pk = f64::NEG_INFINITY;

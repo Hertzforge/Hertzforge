@@ -61,7 +61,8 @@ prediction for the structure as identified, at low level.
 ## What a Run Does
 
 1. **Arm.** The station opens with every drive row as an output and every control, monitor and
-   limit row as an input, on one clock. Nothing is driven.
+   limit row as an input, on one clock. Nothing is driven. With a law file, the file is first timed
+   on this run's record (see "Imported Laws").
 2. **Identification.** Independent random on every drive at once, at a level under the references,
    and the controller estimates every control's and limit channel's response to every drive on its
    own frequency grid, with each control's coherence, the lines it trusts and the condition number
@@ -270,6 +271,41 @@ reference is drawn against it, and its envelope follows it. A widened control ke
 its full reference, with the bands grown by the part it cannot reach, so a run doing what was chosen
 is not stopped for it. The Convergence plot draws each control's own gate.
 
+## The Drive's Ends at Rest
+
+Every drive a law answers, built-in or a law file, is tapered to 0 V at both ends before any
+guard judges it, whatever the law returned. The taper is single-output TWR's: a raised cosine over
+the outer half of the quiet lead-in and the outer half of the quiet time after the section (the
+lead-out and the padding), 0 at the record's first and last frame. With quiet margins of 2 frames
+or more the section and the inner halves of the margins are untouched. A quiet margin of 0 or 1
+frames is given a taper of one frame, the record's end frame set to 0 V: with a margin of 1 frame
+that frame is the margin's, and with no margin (a lead-in of 0 s, or no quiet time after the
+section) it is the section's own end frame, the one frame of the section the taper changes. The
+drive the guards judge is the drive played, the drive recorded and the drive the law is handed back
+as the drive in force; a repeat, a replay or a move to another rung plays that drive again and does
+not taper it a second time. Without the taper a law's drive ended where its
+correction left it: on the law check's plays the end samples stood at 0.25 % to 4.8 % of the
+drive's peak (22 % on the unseen drive row), a step the shakers were asked to make at the start
+and the end of every play.
+
+What it costs:
+
+- **The error just after the lead-in.** The drive in the quiet margins is no longer what the law
+  asked, and the structure carries that change into the section. Over the law check's plays the
+  worst control's rms error over the section's first 0.1 s, as a share of its reference's rms over
+  the section, moved by -0.30 to +0.72 points (+0.15 on average); over the whole section by -0.07
+  to +0.46 points. No scored verdict of the check changed.
+- **A little drive outside the band.** Tapering a drive spreads it over the lines next to the
+  band's edges, and the unseen drive guard counts that drive (see "The Unseen Drive"). On the
+  simulator's structures it was at most 0.002 % of the drive's energy and 0.3 % of a ceiling,
+  against stops of 20 % and 25 %.
+
+When a line of a drive rises over the line cap (**Guards**, `max_line_rise_db`), the line is
+clamped and the change tapered again, up to four times; whatever is still over the cap after that
+is taken off by scaling every drive by one factor under 1. A drive is never scaled up, and every
+line of the drive played is within its cap. The peak cap and the ceilings are then applied as
+before.
+
 ## The Unseen Drive
 
 The guard judges drive the error cannot be trusted to see, before every play, where the ceilings
@@ -339,13 +375,11 @@ What it does not cover:
 - **What the unseen drive does away from the controls.** Monitor channels with limits are the
   guard for that.
 
-A known limit: when a law file's record is long enough to be split into segments (see "Imported
-Laws"), the joined drive today carries a small amount of drive outside the band, and it counts
-toward this guard. Measured through the controller on the 24 by 12 structure at 65,536 frames, its
-share was at most 0.06 % of the drive's energy and its peak at most 2.3 % of a ceiling, 13 to 17 %
-of the drive's own peak, growing slowly over the plays. At the default limits the peak alarm would
-be reached only by a drive peaking above about 60 % of its ceiling. A fix to the join is in
-progress separately.
+When a law file's record is long enough to be split into segments (see "Imported Laws"), the
+segments' drives are joined with every record line outside the band, and DC, set to zero, so a
+joined drive carries no drive outside the band beyond the arithmetic's rounding before it is
+tapered to rest; after the taper it carries what any tapered drive carries (see "The Drive's Ends
+at Rest").
 
 ## What the Verdict Checks
 
@@ -402,6 +436,23 @@ not been checked. The arm's refusal says so too. When one call
 of a law file cannot carry the whole record, the record is passed to it in overlapping segments,
 one call each, and the section says how many: a law that does not accept a segmented call is
 refused for that record.
+
+Before the station opens, Arm (or Start) times a law file on this run's own record, on any
+station: it seeds a separate copy of the law and times one correction on the record's size,
+controls, drives and segments, against the time budget every correction of the run has (a quarter
+of the longer of the record and 4 s). A law file that is over its budget would miss every call
+and stop the run after a few plays, so the arm is refused before anything opens, with the time
+it took, the budget, and what to do: a shorter record, a smaller setup (fewer controls, drives or
+limit channels), or a built-in law. Where the law's own deadline on each call (10 s) allows less
+than the budget, the time is held to that. A correction over the budget is timed a second time and
+the better of the two counts, so a busy moment on the computer does not refuse a law that keeps its
+budget; a correction is stopped between segments once it is over. A law file that does not answer
+its first drive or a correction (it faults, or is stopped at its deadline), or whose first drive
+takes over its own budget (four times a correction's), is refused the same way, with the reason:
+the run would miss that call too. The timing takes up to three of the law's calls, seconds on a
+long record with many channels; the Arm button waits meanwhile, and the screen says the law file
+is being timed. A law within its budget arms, and its time is on the run's timeline. Built-in laws
+are not timed. The budget is the same as before; the run still holds every call to it.
 
 ## The Run Screen
 

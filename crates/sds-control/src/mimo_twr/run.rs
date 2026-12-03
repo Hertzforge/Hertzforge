@@ -262,6 +262,22 @@ pub fn hold_answer_refusal(
     }
 }
 
+/// A law file's timed iterate, as the refusal's `detail` and the log
+/// entry's `data` give it: milliseconds, rounded to 0.1.
+fn timing_json(t: &hertzforge_mimo_twr::run::LawTiming) -> Value {
+    let ms = |s: f64| (1e4 * s).round() / 10.0;
+    json!({
+        "took_ms": ms(t.took_s),
+        "budget_ms": ms(t.budget_s),
+        "limit_ms": ms(t.limit_s),
+        "timings_ms": t.timings_s.iter().map(|s| ms(*s)).collect::<Vec<_>>(),
+        "stopped": t.stopped,
+        "unanswered": t.unanswered,
+        "record_len": t.record_len,
+        "segments": t.segments,
+    })
+}
+
 /// The class that drives is the class the law gate read: a station that
 /// changed between the two (simulated devices found real at arm) could
 /// otherwise arm a law the gate passed for the other class. Refused
@@ -1053,6 +1069,14 @@ impl Actor {
             every_drive_has_a_ceiling(&cfg.config)?;
             setup_states_its_unseen_guard(&cfg.config)?;
         }
+        // A law file is timed on this run's record before anything is
+        // opened, on every station; a built-in law is not.
+        let law_timing = engine.time_law_file();
+        if let Some(t) = &law_timing {
+            if let Some(m) = t.refusal() {
+                return Err(refuse("law_over_budget", m).with_detail(timing_json(t)));
+            }
+        }
         let built = crate::station::build(&ctx.station, &*ctx.scanner)?;
         same_station_class(ctx.gate_class, built.station)?;
         let hardware = built.station.is_hardware();
@@ -1235,6 +1259,17 @@ impl Actor {
                         "drives": self.view.drives, "source": self.view.source}),
             ),
         );
+        if let Some(t) = law_timing {
+            self.shared.add_log_data(
+                "law",
+                format!(
+                    "the law file's iterate took {} ms on this record, within its budget of {} ms",
+                    num((1e3 * t.took_s).round()),
+                    num((1e3 * t.limit_s).round())
+                ),
+                Some(timing_json(&t)),
+            );
+        }
         Ok(())
     }
 
