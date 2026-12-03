@@ -11,6 +11,7 @@
 	import Icon from '$lib/shell/Icon.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+	import { modeMarks } from './modeMarks';
 
 	interface Props {
 		fit: FitState;
@@ -74,6 +75,7 @@
 		anchor = null;
 	});
 
+	const modeLines = $derived(modeMarks(s?.modes ?? []));
 	/** Where the half-power reading crosses, drawn beside the cursor. */
 	const crossings = $derived([s?.half_power?.low, s?.half_power?.high].filter((x): x is number => x !== null && x !== undefined));
 
@@ -202,6 +204,7 @@
 				minHeight={320}
 				marker={s.pending.frequency}
 				guides={crossings}
+				marks={modeLines}
 				onMarkerDrag={dragCursor}
 				onPick={moveTo}
 				onRange={keepCursorInView}

@@ -740,16 +740,24 @@ class AnalyzeState {
 		if (changed) this.values = { ...this.values, [op.id]: values };
 	}
 
-	/** The plot's cursor moved on a stage that reads at a line: the line follows, once the cursor rests. */
-	moveLine(frequency: number | null): void {
-		if (frequency === null) return;
+	/**
+	 * The frequency line on the plot beside a stage that reads at a line, dragged or clicked to
+	 * `frequency`: the line moves at once and the stage follows once it rests. It stays where it
+	 * was put when the pointer leaves the plot; following the hover moved it on the way out.
+	 */
+	moveLine(frequency: number): void {
+		if (this.line === frequency) return;
+		this.line = frequency;
 		if (this.lineTimer) clearTimeout(this.lineTimer);
 		this.lineTimer = setTimeout(() => {
 			this.lineTimer = null;
-			if (this.line === frequency) return;
-			this.line = frequency;
 			void this.showSelection();
 		}, 150);
+	}
+
+	/** Where the frequency line beside a stage that reads at a line stands: where it was put, or the line the stage was drawn at. */
+	get stageLine(): number | null {
+		return this.line ?? this.shownLine();
 	}
 
 	/** The frequency the stage that reads at the cursor's line is drawn at; null with no such stage. */

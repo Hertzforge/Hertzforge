@@ -911,6 +911,18 @@ describe('the force of a modal FRF response moved', () => {
 		expect(asked.at(-1)).toEqual({ drive: '505Z+', line: 0 });
 	});
 
+	it('draws the frequency line where it was put, at once, and asks for the stage there once it rests', async () => {
+		const { a, asked } = driven();
+		await a.showSelection();
+		expect(a.stageLine).toBe(120);
+		a.moveLine(30);
+		expect(a.stageLine).toBe(30);
+		expect(asked.at(-1)?.line).not.toBe(30);
+		await rest();
+		expect(asked.at(-1)?.line).toBe(30);
+		expect(a.stageLine).toBe(30);
+	});
+
 	it('starts a fresh selection at its strongest line again', async () => {
 		const { app, a, asked } = driven();
 		a.setPref('drive', null);

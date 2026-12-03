@@ -54,7 +54,7 @@ OPERATIONS = (
     Operation(
         id='project.merge', title='Merge into One', workspace='signals', everywhere=True,
         summary='Two or more objects of one type made into one, in place of its parts: '
-                'geometries, shape sets, channel tables, or data on one abscissa. Name more '
-                'after the second, separated by semicolons.',
+                'geometries, shape sets, channel tables, or data on one abscissa. It merges '
+                'every object picked in the tree, into the first one picked.',
         params=(FIRST, SECOND, MORE, NAME), outputs=('reading',), run=merge),
 )
