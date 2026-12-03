@@ -676,7 +676,9 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `end.json` | The end, as the run's state reports it |
 
 The spectra are kept from the last control loop before each level change and
-from the last loop of the run; each record's line says which (`why`), the level
+from the last loop of the run, and when a protection trips, from the loop it
+tripped on (`trip`; after an envelope abort its composite is the estimate the
+envelope judged, which can be a new level's own); each record's line says which (`why`), the level
 the loop ran at, the loop and the station frame. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of

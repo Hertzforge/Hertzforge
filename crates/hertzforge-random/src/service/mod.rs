@@ -466,6 +466,10 @@ pub struct RandomService {
     // --- feasibility + trip ---------------------------------------------------------
     feasibility: Option<FeasibilityDigest>,
     trip: Option<TripRecord>,
+    /// The control estimate an envelope abort was judged on (the accumulated
+    /// estimate, or a new level's own), so the record keeps the spectrum that
+    /// tripped and not only the last accumulated one.
+    trip_judged_psd: Option<Vec<f64>>,
     /// Whether an override was armed past a feasibility exceedance.
     override_ack: Option<String>,
 }
@@ -674,6 +678,7 @@ impl RandomService {
             level_settle_remaining_s: 0.0,
             feasibility: None,
             trip: None,
+            trip_judged_psd: None,
             override_ack: None,
         })
     }
@@ -795,6 +800,12 @@ impl RandomService {
     /// The trip record if the run aborted, or stopped because its control law
     /// stopped producing a usable drive ([`TripKind::LawFault`], with the run
     /// `Stopped`).
+    /// The composite control PSD an envelope abort was judged on (absolute, on the
+    /// run's grid); `None` unless the envelope aborted the run.
+    pub fn trip_judged_psd(&self) -> Option<&[f64]> {
+        self.trip_judged_psd.as_deref()
+    }
+
     pub fn trip(&self) -> Option<&TripRecord> {
         self.trip.as_ref()
     }
@@ -2958,6 +2969,7 @@ impl RandomService {
             // budget, breaches ride the ALARM indicator instead.
             if report.abort_bins.len() >= self.cfg.max_lines_out.max(1) {
                 let worst = report.worst_abort_db.unwrap_or(0.0);
+                self.trip_judged_psd = Some(composite.to_vec());
                 self.abort(TripKind::Envelope {
                     abort_lines: report.abort_bins.len(),
                     worst_db: worst,
@@ -2989,6 +3001,7 @@ impl RandomService {
                 if report.abort_bins.len() >= self.cfg.max_lines_out.max(1) {
                     let worst = report.worst_abort_db.unwrap_or(0.0);
                     self.last_abort_lines = report.abort_bins.len();
+                    self.trip_judged_psd = Some(f.to_vec());
                     self.abort(TripKind::Envelope {
                         abort_lines: report.abort_bins.len(),
                         worst_db: worst,

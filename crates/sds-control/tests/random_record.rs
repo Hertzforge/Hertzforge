@@ -209,6 +209,80 @@ async fn a_random_run_leaves_a_complete_self_describing_folder() {
     assert_eq!(ended["streams"]["inputs"]["drops"], 0);
 }
 
+fn read_f64(path: &Path, offset_bytes: usize, n: usize) -> Vec<f64> {
+    let bytes = std::fs::read(path).unwrap();
+    (0..n)
+        .map(|i| {
+            let at = offset_bytes + 8 * i;
+            f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
+        })
+        .collect()
+}
+
+/// An envelope abort keeps the spectra of the loop it tripped on, `why` `trip`,
+/// with the composite the envelope judged: its worst line against the reference is
+/// the trip's worst. Red when the record holds only the level and end spectra (the
+/// accumulated estimate, which can read nearer the reference than the one judged).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_envelope_abort_keeps_the_spectrum_it_tripped_on() {
+    let o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let svc = Service::with_options(o);
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    // A band no loop's scatter stays inside: the first judged loop trips.
+    let mut config = sim_config("auto", json!([{"db": 0}]), 5.0);
+    config["profile"]["alarm_db"] = json!([0.2, 0.2]);
+    config["profile"]["abort_db"] = json!([0.3, 0.3]);
+    config["control"]["max_lines_out"] = json!(1);
+    config["control"]["soft_start_db"] = json!(0);
+    let (end, folder) = run_to_end(&mut c, config).await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    assert_eq!(end["end"]["trip"]["kind"], "envelope", "{end}");
+    wait_complete(&folder, LONG);
+
+    let kept = read_lines(&folder.join("results/control_psd.jsonl"));
+    let whys: Vec<&str> = kept.iter().map(|k| k["why"].as_str().unwrap()).collect();
+    assert!(whys.ends_with(&["trip", "end"]), "{whys:?}");
+    let trip_at = whys.len() - 2;
+    assert_eq!(kept[trip_at]["level_db"], 0.0);
+
+    let reference = read_json(&folder.join("results/reference.json"));
+    let n = reference["arrays"][1]["shape"][0].as_u64().unwrap() as usize;
+    let refv = read_f64(
+        &folder.join("results/reference.bin"),
+        reference["arrays"][1]["offset"].as_u64().unwrap() as usize,
+        n,
+    );
+    let control = read_json(&folder.join("results/control_psd.json"));
+    let composite = &control["arrays"][1];
+    assert_eq!(composite["name"], "composite");
+    let record_bytes = std::fs::metadata(folder.join("results/control_psd.bin"))
+        .unwrap()
+        .len() as usize
+        / kept.len();
+    let judged = read_f64(
+        &folder.join("results/control_psd.bin"),
+        trip_at * record_bytes + composite["offset"].as_u64().unwrap() as usize,
+        n,
+    );
+    let worst = judged
+        .iter()
+        .zip(refv.iter())
+        .filter(|(_, r)| **r > 0.0)
+        .map(|(m, r)| 10.0 * (m / r).log10())
+        .fold(0.0f64, |a, d| if d.abs() > a.abs() { d } else { a });
+    let tripped = end["end"]["trip"]["worst_db"].as_f64().unwrap();
+    assert!(
+        (worst - tripped).abs() < 0.02,
+        "the trip record's worst line is {worst:.3} dB, the trip's {tripped} dB"
+    );
+}
+
 /// The arm gate: a record that cannot be written refuses the arm, naming the path
 /// and the reason, and nothing is armed. Red if the arm went ahead without a record.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
