@@ -1642,7 +1642,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 
 | Where | Errors | Warnings |
 |---|---|---|
-| Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
+| Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families`, `range_over_input` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
 | Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative`, `psd_zero` (an anchor of 0 g²/Hz), `band_zero` (an alarm or abort band of `[0, 0]`) | `alarm_wider_than_abort` |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
 | Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing`; `out_of_range` on `schedule.full_level_s` 0 in `auto` | `last_dwell_ignored` (a `dwell_s` on the last level, which is held for `full_level_s` instead), `no_time_at_full_level` (`full_level_s` 0 in `manual`) |
@@ -1891,7 +1891,10 @@ input wired to a voltage source, such as a loopback from an output or a signal g
 listed under Refusals. On the simulator, `physical` is kept but not used or checked. On an NI
 station, every enabled row must be bound to a channel of the selected devices in the right
 direction (an input row to an input, a drive row to an output), no two rows to one channel, and
-all in one timing family. Selecting another station checks the table again: `channels.get`
+all in one timing family. An enabled input row whose Range x Sensitivity asks for more volts than
+its device measures is refused `range_over_input`, naming the largest Range that fits; the check
+runs only for a device whose input ranges the scan read, and the arm checks the same limit again
+when it opens the devices. Selecting another station checks the table again: `channels.get`
 reports the errors until the table is fixed, and `random.configure` is refused `table_invalid`.
 
 **Revisions.** Every write increments `revision`. A `channels.set` that quotes an older revision

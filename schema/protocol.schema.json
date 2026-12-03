@@ -1527,7 +1527,7 @@
                "duplicate_index", "no_channel_enabled", "zero_sensitivity", "negative_sensitivity", "non_positive_range",
                "control_group_gap", "reference_without_control", "unsupported_schema",
                "channel_unbound", "physical_channel_unknown", "physical_channel_wrong_direction",
-               "physical_channel_shared", "mixed_timing_families",
+               "physical_channel_shared", "mixed_timing_families", "range_over_input",
                "bias_on_single_ended",
                "drive_channel_present", "unit_unknown", "drive_not_in_volts", "abort_not_in_g",
                "profile_empty", "first_row_not_anchor", "row_level_ambiguous",
