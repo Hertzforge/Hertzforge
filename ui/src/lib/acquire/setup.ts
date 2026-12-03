@@ -355,6 +355,8 @@ const BREAKPOINT_COLUMN: Partial<Record<ReportItem['reason'], string>> = {
 	frequency_not_positive: 'freq_hz',
 	frequency_not_ascending: 'freq_hz',
 	psd_negative: 'value',
+	psd_zero: 'value',
+	band_zero: 'bands',
 	alarm_wider_than_abort: 'bands'
 };
 

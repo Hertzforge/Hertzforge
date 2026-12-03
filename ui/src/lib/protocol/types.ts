@@ -1148,6 +1148,8 @@ export type ItemReason =
 	| 'frequency_not_positive'
 	| 'frequency_not_ascending'
 	| 'psd_negative'
+	| 'psd_zero'
+	| 'band_zero'
 	| 'alarm_wider_than_abort'
 	// acquisition
 	| 'n_pts_not_power_of_two'
@@ -1157,12 +1159,16 @@ export type ItemReason =
 	| 'levels_empty'
 	| 'levels_not_ascending'
 	| 'dwell_missing'
+	| 'last_dwell_ignored'
+	| 'no_time_at_full_level'
 	// control and limits
 	| 'no_control_channel'
 	| 'weight_unknown_channel'
 	| 'weights_sum_not_positive'
 	| 'limit_unknown_channel'
 	| 'limit_rows_not_ascending'
+	| 'max_lines_out_zero'
+	| 'abort_above_ceiling'
 	| 'out_of_range'
 	// MIMO Random setup
 	| 'control_unknown_channel'

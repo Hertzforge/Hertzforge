@@ -554,12 +554,20 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 			errors.push(item('frequency_not_ascending', `row ${i}: frequency ${row.freq_hz} Hz is not strictly greater than the previous row`, { row: i }));
 		}
 		if (anchor && (row.psd_g2_hz as number) < 0) errors.push(item('psd_negative', `row ${i}: PSD anchor ${row.psd_g2_hz} g²/Hz must not be negative`, { row: i }));
+		if (anchor && row.psd_g2_hz === 0) errors.push(item('psd_zero', `row ${i}: an anchor of 0 g2/Hz gives the loop nothing to control to`, { row: i }));
+		for (const [name, band] of [['alarm_db', row.alarm_db], ['abort_db', row.abort_db]] as const) {
+			if (band && band[0] === 0 && band[1] === 0) errors.push(item('band_zero', `row ${i}: ${name} is [0, 0]: every line is outside it on every loop`, { row: i }));
+		}
 		const alarm = row.alarm_db ?? config.profile.alarm_db ?? [3, 3];
 		const abort = row.abort_db ?? config.profile.abort_db ?? [6, 6];
 		if (alarm[0] > abort[0] || alarm[1] > abort[1]) {
 			warnings.push(item('alarm_wider_than_abort', `row ${i}: alarm band is wider than the abort band (alarm should trip first)`, { row: i }));
 		}
 	});
+
+	for (const [field, band] of [['profile.alarm_db', config.profile.alarm_db], ['profile.abort_db', config.profile.abort_db]] as const) {
+		if (band && band[0] === 0 && band[1] === 0) errors.push(item('band_zero', `${field} is [0, 0]: every line is outside it on every loop`, { field }));
+	}
 
 	// schedule
 	const levels = config.schedule.levels ?? [];
@@ -572,6 +580,15 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	levels.slice(0, -1).forEach((l, i) => {
 		if (l.dwell_s === undefined) errors.push(item('dwell_missing', `level ${i} (${l.db} dB) has no dwell_s; every level but the last needs one`, { field: `schedule.levels.${i}` }));
 	});
+	const lastLevel = levels.length - 1;
+	if (lastLevel > 0 && levels[lastLevel].dwell_s !== undefined && levels[lastLevel].dwell_s !== null) {
+		warnings.push(item('last_dwell_ignored', `level ${lastLevel} (${levels[lastLevel].db} dB) is full level, which is held for full_level_s; its dwell_s is not used`, { field: `schedule.levels.${lastLevel}.dwell_s` }));
+	}
+	if (config.schedule.mode === 'auto') {
+		range('schedule.full_level_s', config.schedule.full_level_s, (v) => v > 0, 'an auto schedule holds full level for some time: it runs from above 0 to 86400 s');
+	} else if (config.schedule.full_level_s === 0) {
+		warnings.push(item('no_time_at_full_level', 'full_level_s is 0: if the ladder is handed to auto, the run ends as soon as it is at full level', { field: 'schedule.full_level_s' }));
+	}
 
 	// control
 	const c = withDefaults(config.control);
@@ -583,13 +600,24 @@ function checkConfig(config: RandomConfig, rows: ChannelRow[]): Checked {
 	range('control.drive_abort_vrms', c.drive_abort_vrms, (v) => v > 0, 'it must be above 0, or null for none');
 	range('control.max_loops_out', c.max_loops_out, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');
 	range('control.max_lines_out', c.max_lines_out, (v) => Number.isInteger(v) && v >= 0, 'it must be a whole number of at least 0');
+	if (c.max_lines_out === 0) warnings.push(item('max_lines_out_zero', 'max_lines_out is 0: the envelope abort trips at 1 line outside the abort band, as if it were 1', { field: 'control.max_lines_out' }));
+	if (c.drive_abort_vrms !== null && c.drive_abort_vrms > 0 && c.drive_ceiling_vrms > 0 && c.drive_abort_vrms > c.drive_ceiling_vrms) {
+		warnings.push(item('abort_above_ceiling', `the drive abort, ${c.drive_abort_vrms} V rms, is above the drive ceiling, ${c.drive_ceiling_vrms} V rms, which holds the drive at or below it: the drive abort can never fire`, { field: 'control.drive_abort_vrms' }));
+	}
 	range('control.control_dof', c.control_dof, (v) => v >= 2, 'it must be at least 2');
 	range('control.max_sigma', c.max_sigma, (v) => v >= 1, 'it must be at least 1, or null for no clip');
 	range('control.pretest.averages', c.pretest.averages, (v) => Number.isInteger(v) && v >= 1, 'it must be a whole number of at least 1');
 	range('control.pretest.level_db', c.pretest.level_db, (v) => v >= -60 && v <= 0, 'it runs from -60 to 0 dB');
 	range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v > 0, 'it must be above 0');
 	if (c.pretest.max_vrms !== null && c.pretest.max_vrms > 0)
-		range('control.pretest.start_vrms', c.pretest.start_vrms, (v) => v <= 0 || v <= (c.pretest.max_vrms as number), `it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms`);
+		range(
+			'control.pretest.start_vrms',
+			c.pretest.start_vrms,
+			(v) => v <= 0 || v <= (c.pretest.max_vrms as number),
+			config.control?.pretest?.start_vrms === undefined || config.control?.pretest?.start_vrms === null
+				? `that is the default start, as start_vrms was not given, and it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms (max_vrms): give a start_vrms at or below it`
+				: `it must not exceed the largest identification drive, ${c.pretest.max_vrms} V rms`
+		);
 	for (const key of ['soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
 		range(`control.${key}`, c[key], (v) => v >= 0, 'it must not be negative');
 	}

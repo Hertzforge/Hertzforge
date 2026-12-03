@@ -1643,10 +1643,10 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Where | Errors | Warnings |
 |---|---|---|
 | Channel table | `duplicate_index`, `no_channel_enabled`, `zero_sensitivity`, `negative_sensitivity`, `non_positive_range`, `control_group_gap`, `reference_without_control`, `unsupported_schema`, and on an NI station `channel_unbound`, `physical_channel_unknown`, `physical_channel_wrong_direction`, `physical_channel_shared`, `mixed_timing_families` | `bias_on_single_ended`, `drive_channel_present`, `unit_unknown`, `drive_not_in_volts`, `abort_not_in_g` |
-| Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative` | `alarm_wider_than_abort` |
+| Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative`, `psd_zero` (an anchor of 0 g²/Hz), `band_zero` (an alarm or abort band of `[0, 0]`) | `alarm_wider_than_abort` |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
-| Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing` | |
-| Control and limits | `no_control_channel`, `weight_unknown_channel`, `weights_sum_not_positive`, `limit_unknown_channel`, `limit_rows_not_ascending` | |
+| Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing`; `out_of_range` on `schedule.full_level_s` 0 in `auto` | `last_dwell_ignored` (a `dwell_s` on the last level, which is held for `full_level_s` instead), `no_time_at_full_level` (`full_level_s` 0 in `manual`) |
+| Control and limits | `no_control_channel`, `weight_unknown_channel`, `weights_sum_not_positive`, `limit_unknown_channel`, `limit_rows_not_ascending` | `max_lines_out_zero` (0 trips at 1 line, as 1 does), `abort_above_ceiling` (a `drive_abort_vrms` above `drive_ceiling_vrms`, which holds the drive under it, never fires) |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
@@ -1977,7 +1977,9 @@ anchor and frequencies rise strictly. The test band runs from the first row to t
 `alarm_db` and `abort_db` are `[below, above]` in positive dB: the band runs from the reference
 times 10^(-below/10) to the reference times 10^(above/10). A row's own bands hold from that row
 to the next; elsewhere the profile's bands hold (defaults `[3,3]` and `[6,6]`). An alarm band
-wider than its abort band is a warning.
+wider than its abort band is a warning. An anchor of 0 g²/Hz is refused `psd_zero` (the loop
+would have nothing to control to there), and a band of `[0,0]` is refused `band_zero` (every
+line would be outside it on every loop).
 
 **Acquisition.** `fs_hz` is the rate requested of the station; hardware may run at a nearby
 rate, and the run reports the rate it actually ran at. `n_pts` is the FFT length (a power of
@@ -1987,10 +1989,13 @@ in the band is refused `too_few_lines`; both are checked again at arm against th
 hardware programmed.
 
 **Schedule.** `levels` are dB relative to the reference, in non-decreasing order; the last is
-full level. Every level but the last has a `dwell_s`. In `auto`, the run starts at the first
-level, holds each for its dwell, holds full level for `full_level_s`, and ends `completed`. In
-`manual`, the run starts at the first level and moves only on `random.level`, between the first
-and last levels, until stopped; `full_level_s` applies if the ladder is handed back to `auto`.
+full level. Every level but the last has a `dwell_s`; one on the last level is not used (full
+level is held for `full_level_s`), and is a warning, `last_dwell_ignored`. In `auto`, the run
+starts at the first level, holds each for its dwell, holds full level for `full_level_s`, and
+ends `completed`; `full_level_s` is then above 0 (0 is refused `out_of_range`: the run would end
+as it arrived at full level). In `manual`, the run starts at the first level and moves only on
+`random.level`, between the first and last levels, until stopped; `full_level_s` applies if the
+ladder is handed back to `auto`, and 0 is a warning, `no_time_at_full_level`.
 
 **Control.** Every field is optional:
 
@@ -2000,11 +2005,11 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 | `weights` | 1 each | `[{"channel","weight"}]` for control rows |
 | `control_dof` | 120 | Statistical degrees of freedom of the control estimate; higher is steadier and slower to adapt |
 | `damping` | 4 | Correction damping, 0 (correct fully every loop) to 10 |
-| `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort. Under it, those lines count in the alarm with the lines outside the alarm band |
+| `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort. Under it, those lines count in the alarm with the lines outside the alarm band. 0 trips at 1 line, as 1 does, and is a warning, `max_lines_out_zero` |
 | `max_loops_out` | 5 | Consecutive diverging loops that trip the divergence abort |
 | `max_sigma` | 5 | Drive clip, in standard deviations; null for no clip |
 | `drive_ceiling_vrms` | 10 | The drive is held at or below this rms |
-| `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none |
+| `drive_abort_vrms` | null | A drive rms at or above this aborts; null for none. Above `drive_ceiling_vrms` it can never fire (the ceiling holds the drive under it), and is a warning, `abort_above_ceiling` |
 | `coherence_floor` | 0.5 | Band coherence the system identification must reach |
 | `trust_coherence` | 0.5 | The control law's trust gate: a line whose identified coherence is under this keeps the shape of its starting drive (0 to 1) |
 | `trust_h_floor_frac` | 0.05 | The control law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive (0 up to 1). The run's log names those lines before anything drives |
@@ -2029,7 +2034,8 @@ to the reference's rms over the band, within 1 dB, then measures the system over
 control loops at that drive. The drive never exceeds `max_vrms` (null: no ceiling of its own)
 or `drive_ceiling_vrms`. When the response cannot reach its level within that, or does not settle
 on it, the run ends `sysid_level_unreachable` without driving further. `start_vrms` is greater
-than 0 and at most `max_vrms`. The run's aborts (each channel's `abort` limits, and
+than 0 and at most `max_vrms`; when `max_vrms` alone is given and is under the default start,
+0.01 V rms, the refusal says that the start is the default and asks for a `start_vrms`. The run's aborts (each channel's `abort` limits, and
 `drive_abort_vrms`) are armed from the first identification drive, exactly as in the control
 loop.
 

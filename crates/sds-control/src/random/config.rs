@@ -747,6 +747,44 @@ impl WireConfig {
                 }
             });
         }
+        // A zero anchor makes the reference zero there (and over every slope from
+        // it): nothing to control to, and the run ends in a divergence abort.
+        for (i, row) in self.rows.iter().enumerate() {
+            if row.psd_g2_hz == Some(0.0) {
+                r.errors.push(Item::row(
+                    "psd_zero",
+                    i,
+                    format!("row {i}: an anchor of 0 g2/Hz gives the loop nothing to control to"),
+                ));
+            }
+        }
+        // A band of [0, 0] puts every line outside it on every loop.
+        let zero = |b: (f64, f64)| b.0 == 0.0 && b.1 == 0.0;
+        for (field, band) in [
+            ("profile.alarm_db", self.alarm_db),
+            ("profile.abort_db", self.abort_db),
+        ] {
+            if zero(band) {
+                r.errors.push(Item::field(
+                    "band_zero",
+                    field,
+                    format!("{field} is [0, 0]: every line is outside it on every loop"),
+                ));
+            }
+        }
+        for (i, row) in self.rows.iter().enumerate() {
+            for (name, band) in [("alarm_db", row.alarm_db), ("abort_db", row.abort_db)] {
+                if band.is_some_and(zero) {
+                    r.errors.push(Item::row(
+                        "band_zero",
+                        i,
+                        format!(
+                            "row {i}: {name} is [0, 0]: every line is outside it on every loop"
+                        ),
+                    ));
+                }
+            }
+        }
         for w in report.warnings {
             if let BreakpointWarning::AlarmWiderThanAbort(row) = w {
                 r.warnings
@@ -804,14 +842,47 @@ impl WireConfig {
                 |v| v >= 0.0,
                 "it must not be negative",
             );
+            if i == last && i > 0 && dwell.is_some() {
+                r.warnings.push(Item::field(
+                    "last_dwell_ignored",
+                    format!("schedule.levels.{i}.dwell_s"),
+                    format!(
+                        "level {i} ({db} dB) is full level, which is held for full_level_s; its \
+                         dwell_s is not used"
+                    ),
+                ));
+            }
         }
-        range(
-            r,
-            "schedule.full_level_s",
-            Some(self.full_level_s),
-            |v| (0.0..=MAX_FULL_LEVEL_S).contains(&v),
-            &format!("it runs from 0 to {MAX_FULL_LEVEL_S} s"),
-        );
+        // An automatic schedule ends once it has held full level for full_level_s:
+        // with none, it would end as it arrives, having never run at full level.
+        if self.mode == RunMode::Auto {
+            range(
+                r,
+                "schedule.full_level_s",
+                Some(self.full_level_s),
+                |v| v > 0.0 && v <= MAX_FULL_LEVEL_S,
+                &format!(
+                    "an auto schedule holds full level for some time: it runs from above 0 to \
+                     {MAX_FULL_LEVEL_S} s"
+                ),
+            );
+        } else {
+            range(
+                r,
+                "schedule.full_level_s",
+                Some(self.full_level_s),
+                |v| (0.0..=MAX_FULL_LEVEL_S).contains(&v),
+                &format!("it runs from 0 to {MAX_FULL_LEVEL_S} s"),
+            );
+            if self.full_level_s == 0.0 {
+                r.warnings.push(Item::field(
+                    "no_time_at_full_level",
+                    "schedule.full_level_s",
+                    "full_level_s is 0: if the ladder is handed to auto, the run ends as soon as \
+                     it is at full level",
+                ));
+            }
+        }
     }
 
     fn check_control(&self, r: &mut Report, table: &ChannelTable) {
@@ -872,6 +943,28 @@ impl WireConfig {
             |v| v >= 0.0,
             "it must be a whole number of at least 0",
         );
+        if c.max_lines_out == 0 {
+            r.warnings.push(Item::field(
+                "max_lines_out_zero",
+                "control.max_lines_out",
+                "max_lines_out is 0: the envelope abort trips at 1 line outside the abort band, as \
+                 if it were 1",
+            ));
+        }
+        if let Some(abort) = c.drive_abort_vrms.filter(|a| *a > 0.0) {
+            if c.drive_ceiling_vrms > 0.0 && abort > c.drive_ceiling_vrms {
+                r.warnings.push(Item::field(
+                    "abort_above_ceiling",
+                    "control.drive_abort_vrms",
+                    format!(
+                        "the drive abort, {} V rms, is above the drive ceiling, {} V rms, which \
+                         holds the drive at or below it: the drive abort can never fire",
+                        num(abort),
+                        num(c.drive_ceiling_vrms)
+                    ),
+                ));
+            }
+        }
         range(
             r,
             "control.control_dof",
@@ -915,15 +1008,30 @@ impl WireConfig {
             "it must be above 0",
         );
         if let Some(mx) = c.pretest_max_vrms.filter(|m| *m > 0.0) {
+            // A start the operator did not give is the default: say so, or the
+            // refusal reads as if they had set it.
+            let given = self
+                .raw
+                .pointer("/control/pretest/start_vrms")
+                .is_some_and(|v| !v.is_null());
             range(
                 r,
                 "control.pretest.start_vrms",
                 Some(c.pretest_start_vrms),
                 |v| v <= 0.0 || v <= mx,
-                &format!(
-                    "it must not exceed the largest identification drive, {} V rms",
-                    num(mx)
-                ),
+                &if given {
+                    format!(
+                        "it must not exceed the largest identification drive, {} V rms",
+                        num(mx)
+                    )
+                } else {
+                    format!(
+                        "that is the default start, as start_vrms was not given, and it must not \
+                         exceed the largest identification drive, {} V rms (max_vrms): give a \
+                         start_vrms at or below it",
+                        num(mx)
+                    )
+                },
             );
         }
         for (k, v) in [
@@ -1640,6 +1748,118 @@ mod tests {
             .errors
             .iter()
             .any(|i| i.at == crate::table::At::Field("control.pretest.level_db".into())));
+    }
+
+    fn field_item<'a>(items: &'a [Item], field: &str) -> Option<&'a Item> {
+        items
+            .iter()
+            .find(|i| i.at == crate::table::At::Field(field.into()))
+    }
+
+    /// An automatic schedule with no time at full level never runs at full level:
+    /// it reached full level, took the shutdown ramp at once and read completed.
+    /// Red before: accepted.
+    #[test]
+    fn an_auto_schedule_with_no_time_at_full_level_is_refused() {
+        let mut v = golden_config();
+        v["schedule"]["full_level_s"] = json!(0);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_none());
+        let item = field_item(&r.errors, "schedule.full_level_s").expect("refused by field");
+        assert_eq!(item.reason, "out_of_range");
+        assert!(item.message.contains("above 0"), "{}", item.message);
+
+        // In manual it is legal, and said: handed to auto at full level, the run
+        // would end at once.
+        v["schedule"]["mode"] = json!("manual");
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_some(), "{:?}", r.errors);
+        assert_eq!(reasons(&r.warnings), ["no_time_at_full_level"]);
+    }
+
+    /// Settings that can never work as meant are refused: a 0 g2/Hz anchor (the
+    /// run ends in a divergence abort) and a band of [0, 0]. Red before: accepted.
+    #[test]
+    fn a_zero_anchor_and_a_zero_band_are_refused() {
+        let mut v = golden_config();
+        v["profile"]["breakpoints"][2]["psd_g2_hz"] = json!(0);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let item = r
+            .errors
+            .iter()
+            .find(|i| i.reason == "psd_zero")
+            .expect("a zero anchor is refused");
+        assert_eq!(item.at, crate::table::At::Row(2));
+
+        let mut v = golden_config();
+        v["profile"]["abort_db"] = json!([0, 0]);
+        v["profile"]["breakpoints"][2]["alarm_db"] = json!([0, 0]);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let zero: Vec<&Item> = r
+            .errors
+            .iter()
+            .filter(|i| i.reason == "band_zero")
+            .collect();
+        assert_eq!(zero.len(), 2, "{:?}", r.errors);
+        assert!(zero
+            .iter()
+            .any(|i| i.at == crate::table::At::Field("profile.abort_db".into())));
+        assert!(zero.iter().any(|i| i.at == crate::table::At::Row(2)));
+    }
+
+    /// Settings that are legal but do not do what they say are warned: zero lines
+    /// out (it trips at one), a drive abort above the ceiling (the ceiling holds
+    /// the drive under it, so it never fires) and a dwell on the last level (full
+    /// level is held for full_level_s). Red before: no warnings.
+    #[test]
+    fn settings_that_do_not_do_what_they_say_are_warned() {
+        let mut v = golden_config();
+        v["control"]["max_lines_out"] = json!(0);
+        v["control"]["drive_abort_vrms"] = json!(3);
+        v["schedule"]["levels"][2]["dwell_s"] = json!(10);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_some(), "{:?}", r.errors);
+        let mut got = reasons(&r.warnings);
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                "abort_above_ceiling",
+                "last_dwell_ignored",
+                "max_lines_out_zero"
+            ]
+        );
+        assert!(field_item(&r.warnings, "control.max_lines_out").is_some());
+        assert!(field_item(&r.warnings, "control.drive_abort_vrms").is_some());
+        assert!(field_item(&r.warnings, "schedule.levels.2.dwell_s").is_some());
+
+        // An abort at or under the ceiling can fire: no warning.
+        v["control"]["drive_abort_vrms"] = json!(2.5);
+        v["control"]["max_lines_out"] = json!(1);
+        v["schedule"]["levels"][2]["dwell_s"] = Value::Null;
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    }
+
+    /// A start above the identification ceiling the operator never gave: the
+    /// message says 0.01 V rms is the default start. Red before: it read as if
+    /// the operator had set 0.01.
+    #[test]
+    fn the_start_refusal_names_the_default_start() {
+        let mut v = golden_config();
+        v["control"]["pretest"] = json!({"max_vrms": 0.005});
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let item = field_item(&r.errors, "control.pretest.start_vrms").expect("refused");
+        assert!(
+            item.message.contains("default") && item.message.contains("0.01"),
+            "{}",
+            item.message
+        );
+        // Given, it says nothing of a default.
+        v["control"]["pretest"]["start_vrms"] = json!(0.01);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let item = field_item(&r.errors, "control.pretest.start_vrms").expect("refused");
+        assert!(!item.message.contains("default"), "{}", item.message);
     }
 
     #[test]
