@@ -1883,7 +1883,12 @@ impl SrsShockService {
         judged: Option<&EnvelopeCheck>,
         facts: &PlayedFacts,
     ) {
-        let kin = self.store.get(seq).map(|r| r.kinematics);
+        // The row reports the kinematics the ceilings judged (offset removed), so
+        // the record and the decision agree.
+        let kin = self
+            .store
+            .get(seq)
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz));
         let (mut worst, mut worst_band) = (None::<f64>, None::<usize>);
         let scale = 10.0_f64.powf(level_db / 20.0);
         for (b, (&t, &m)) in self.target_full.iter().zip(measured_srs).enumerate() {

@@ -444,6 +444,14 @@ fn a_sensor_offset_does_not_trip_the_displacement_ceiling() {
     p.offset = 0.005 * peak_g;
     let mut s = service(cfg, p);
     run(&mut s);
+    // The pulse rows report what the ceiling judged, not the offset's parabola.
+    for r in &s.report_data().pulses {
+        assert!(
+            r.pk_pk_disp_in <= 1.5 * clean,
+            "a row reports {:.4} in against the clean run's {clean:.4}",
+            r.pk_pk_disp_in
+        );
+    }
     assert!(
         !matches!(s.trip().map(|t| &t.kind), Some(TripKind::Kinematic { .. })),
         "an offset of {:.4} g tripped the kinematic ceiling ({:.4} in): {:?}",
