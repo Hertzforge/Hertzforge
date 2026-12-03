@@ -1,5 +1,6 @@
 //! Closed-loop control DSP tests for `hertzforge-dsp`:
-//! `cola::ColaSynth`, `frf::h_estimate_hv`, `frf::h_inverse_regularized`,
+//! `cola::ColaSynth`, `frf::h_estimate_hv`, `frf::h_estimate_h1_with_coherence`,
+//! `frf::h_inverse_regularized`,
 //! `sine::TrackingFilter`, `sine::AmplitudeServo`.
 //!
 //! Every reference is analytic and independent of the implementation's own
@@ -727,6 +728,76 @@ fn zero_drive_bins_have_zero_coherence() {
         assert_eq!(c, 0.0, "coherence at zero-drive bin {k} was {c}");
         assert_eq!(h[k], (0.0, 0.0), "FRF at zero-drive bin {k} was nonzero");
     }
+}
+
+#[test]
+fn h1_is_unbiased_by_output_noise_where_hv_reads_high() {
+    // y = H*x + n with independent output noise n sized so coherence falls to
+    // about 0.45 to 0.75 above the resonance. There |Hv| = sqrt(Gyy/Gxx) reads
+    // high by 1/sqrt(coherence); |H1| = |Gxy|/Gxx does not. Reference: the
+    // analytic biquad, not the crate FFT.
+    let fs = 8192.0;
+    let nfft = 1024;
+    let plant = Biquad::resonator(600.0, 8.0, fs);
+    let mut synth = cola::ColaSynth::with_seed(256, 0.5, fs, 0xA1_01);
+    let drive_target = vec![1.0f64; 256 / 2 + 1];
+    let mut drive = Vec::new();
+    while drive.len() < 240_000 {
+        drive.extend_from_slice(&synth.next_frame(&drive_target));
+    }
+    let mut noise = cola::ColaSynth::with_seed(256, 0.5, fs, 0xA1_02);
+    let noise_target = vec![1e-2f64; 256 / 2 + 1];
+    let mut nbuf: Vec<f64> = Vec::new();
+    while nbuf.len() < drive.len() {
+        nbuf.extend_from_slice(&noise.next_frame(&noise_target));
+    }
+    let mut p = plant.clone();
+    let response: Vec<f64> = drive
+        .iter()
+        .zip(nbuf.iter())
+        .map(|(&x, &n)| p.step(x) + n)
+        .collect();
+
+    let (h1, coh1) = frf::h_estimate_h1_with_coherence(&drive, &response, fs, nfft);
+    let (hv, cohv) = frf::h_estimate_hv_with_coherence(&drive, &response, fs, nfft);
+    assert_eq!(h1.len(), nfft / 2 + 1);
+    assert_eq!(coh1, cohv, "same coherence as the Hv estimator");
+
+    let df = fs / nfft as f64;
+    let db = |a: f64, b: f64| 20.0 * (a / b).log10();
+    let (mut sum_h1, mut sum_hv, mut n) = (0.0, 0.0, 0usize);
+    for k in 1..h1.len() - 1 {
+        let f = k as f64 * df;
+        // Relation to Hv on every driven bin: same phase, |H1| = |Hv|*sqrt(coh).
+        if cmag(hv[k]) > 0.0 {
+            let ph1 = h1[k].1.atan2(h1[k].0);
+            let phv = hv[k].1.atan2(hv[k].0);
+            assert!((ph1 - phv).abs() < 1e-9, "bin {k}: phase {ph1} vs {phv}");
+            let want = cmag(hv[k]) * coh1[k].sqrt();
+            assert!(
+                (cmag(h1[k]) - want).abs() <= 1e-9 * want.max(1e-300),
+                "bin {k}: |H1| {} vs |Hv|*sqrt(coh) {want}",
+                cmag(h1[k])
+            );
+        }
+        if (900.0..=3500.0).contains(&f) && (0.45..=0.75).contains(&coh1[k]) {
+            let truth = cmag(plant.h_at(f, fs));
+            sum_h1 += db(cmag(h1[k]), truth);
+            sum_hv += db(cmag(hv[k]), truth);
+            n += 1;
+        }
+    }
+    assert!(n >= 10, "too few bins at coherence 0.45 to 0.75 ({n})");
+    let (mean_h1, mean_hv) = (sum_h1 / n as f64, sum_hv / n as f64);
+    eprintln!("{n} bins at coherence 0.45..0.75: H1 {mean_h1:+.2} dB, Hv {mean_hv:+.2} dB");
+    assert!(
+        mean_h1.abs() < 0.3,
+        "H1 off the true |H| by {mean_h1:+.2} dB"
+    );
+    assert!(
+        mean_hv > 1.0,
+        "Hv bias {mean_hv:+.2} dB: the noise did not bite"
+    );
 }
 
 #[test]

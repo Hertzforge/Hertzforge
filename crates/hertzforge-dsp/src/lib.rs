@@ -1280,8 +1280,10 @@ pub mod frf {
     /// `|Hv| = sqrt(Gyy/Gxx)` is the geometric mean `sqrt(|H1|*|H2|)`. It is biased
     /// HIGH by output noise: with additive output noise of spectral density `Gnn`,
     /// `E|Hv|` scales roughly as `sqrt(1 + Gnn/Gxx)` (an H2-flavored magnitude, so
-    /// output noise inflates it). The adaptive-random loop should budget this bias at
-    /// low output SNR; it is within the in-band recover-test tolerance (15%).
+    /// output noise inflates it), reading high by `1/sqrt(gamma^2)`. It is within the
+    /// in-band recover-test tolerance (15%). A caller that needs the magnitude at low
+    /// output SNR uses [`h_estimate_h1_with_coherence`], whose cross-spectrum
+    /// magnitude output noise does not bias.
     ///
     /// Returns complex `H` as `(re, im)` for bins `0 ..= nfft/2` (length
     /// `nfft/2 + 1`). Bins where `Gxx` is zero (no drive energy) return `(0, 0)`.
@@ -1420,6 +1422,90 @@ pub mod frf {
         if drive.len() < nfft || response.len() < nfft {
             return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
         }
+        let Some((gxx, gyy, gxy)) = welch_cross_spectra(drive, response, nfft) else {
+            return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
+        };
+        let mut h = vec![(0.0f64, 0.0f64); nout];
+        let mut coherence = vec![0.0f64; nout];
+        for k in 0..nout {
+            // Guard BOTH denominators: a zero Gxx (no drive) or zero Gyy (no
+            // response) leaves coherence 0 and H (0,0) - matching h_estimate_hv's
+            // zero-drive contract and giving the trust gate an "untrusted" bin.
+            if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
+                continue;
+            }
+            let mag = (gyy[k] / gxx[k]).sqrt();
+            let phase = gxy[k].1.atan2(gxy[k].0);
+            h[k] = (mag * phase.cos(), mag * phase.sin());
+            let cross_mag2 = gxy[k].0 * gxy[k].0 + gxy[k].1 * gxy[k].1;
+            coherence[k] = (cross_mag2 / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
+        }
+        (h, coherence)
+    }
+
+    /// The H1 estimate `H1 = Gxy / Gxx` with the per-bin ordinary coherence.
+    ///
+    /// Same Welch accumulators and the same `Gxy = <X*conj(Y)>` phase convention as
+    /// [`h_estimate_hv_with_coherence`], so the phase is identical to that
+    /// function's on every bin. Only the magnitude differs:
+    ///
+    /// ```text
+    ///   |H1| = |Gxy| / Gxx = |Hv| * sqrt(gamma^2)
+    /// ```
+    ///
+    /// Output noise that is uncorrelated with the drive averages out of the cross
+    /// spectrum, so `|H1|` is unbiased by it, where `|Hv| = sqrt(Gyy/Gxx)` reads
+    /// high by `1/sqrt(gamma^2)`. Input (drive-side) noise biases `|H1|` low, but
+    /// the drive here is the commanded signal, which carries none. A plant-inverse
+    /// drive seed taken from `|Hv|^2` starts low by `1/gamma^2` where the response
+    /// SNR is poor; taken from `|H1|^2` it does not.
+    ///
+    /// Zero-denominator guard as [`h_estimate_hv_with_coherence`]: a bin with
+    /// `Gxx == 0` or `Gyy == 0` returns `H1 = (0, 0)` and coherence `0`.
+    ///
+    /// Returns `(h1, coherence)`, both of length `nfft/2 + 1`.
+    pub fn h_estimate_h1_with_coherence(
+        drive: &[f64],
+        response: &[f64],
+        _fs_hz: f64,
+        nfft: usize,
+    ) -> (Vec<(f64, f64)>, Vec<f64>) {
+        assert!(
+            nfft >= 2 && nfft.is_power_of_two(),
+            "h_estimate_h1_with_coherence: nfft must be a power of two >= 2 (got {nfft})"
+        );
+        let nout = nfft / 2 + 1;
+        if drive.len() < nfft || response.len() < nfft {
+            return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
+        }
+        let Some((gxx, gyy, gxy)) = welch_cross_spectra(drive, response, nfft) else {
+            return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
+        };
+        let mut h = vec![(0.0f64, 0.0f64); nout];
+        let mut coherence = vec![0.0f64; nout];
+        for k in 0..nout {
+            if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
+                continue;
+            }
+            h[k] = (gxy[k].0 / gxx[k], gxy[k].1 / gxx[k]);
+            let cross_mag2 = gxy[k].0 * gxy[k].0 + gxy[k].1 * gxy[k].1;
+            coherence[k] = (cross_mag2 / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
+        }
+        (h, coherence)
+    }
+
+    /// The Welch auto and cross spectra `(Gxx, Gyy, Gxy)` the coherence-returning
+    /// estimators share: Hann window, 50% overlap, `Gxy = <X*conj(Y)>` on this
+    /// crate's spectra (see [`h_estimate_hv`] for why). Unscaled sums: every
+    /// estimator built on them is a ratio. `None` when no full block fits.
+    /// The caller has checked `nfft` and that both records hold one block.
+    #[allow(clippy::type_complexity)]
+    fn welch_cross_spectra(
+        drive: &[f64],
+        response: &[f64],
+        nfft: usize,
+    ) -> Option<(Vec<f64>, Vec<f64>, Vec<(f64, f64)>)> {
+        let nout = nfft / 2 + 1;
         let n = drive.len().min(response.len());
         let w = window::hann(nfft);
         // 50% overlap Welch averaging - identical to `h_estimate_hv`.
@@ -1454,26 +1540,7 @@ pub mod frf {
             nseg += 1;
             start += hop;
         }
-        if nseg == 0 {
-            return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
-        }
-
-        let mut h = vec![(0.0f64, 0.0f64); nout];
-        let mut coherence = vec![0.0f64; nout];
-        for k in 0..nout {
-            // Guard BOTH denominators: a zero Gxx (no drive) or zero Gyy (no
-            // response) leaves coherence 0 and H (0,0) - matching h_estimate_hv's
-            // zero-drive contract and giving the trust gate an "untrusted" bin.
-            if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
-                continue;
-            }
-            let mag = (gyy[k] / gxx[k]).sqrt();
-            let phase = gxy[k].1.atan2(gxy[k].0);
-            h[k] = (mag * phase.cos(), mag * phase.sin());
-            let cross_mag2 = gxy[k].0 * gxy[k].0 + gxy[k].1 * gxy[k].1;
-            coherence[k] = (cross_mag2 / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
-        }
-        (h, coherence)
+        (nseg > 0).then_some((gxx, gyy, gxy))
     }
 
     /// Tikhonov-regularized inverse of an FRF: `Hinv = conj(H) / (|H|^2 + eps)`.
