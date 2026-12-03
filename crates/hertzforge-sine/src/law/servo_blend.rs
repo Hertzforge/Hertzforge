@@ -514,8 +514,13 @@ impl SineControlLaw for ServoBlendLaw {
         };
         let level = 20.0 * self.servo.drive_scale().log10();
         if inputs.hold == Hold::Probe {
-            // The search maps the plant at a fixed drive: the blend does not
-            // move, and the drive in force is what the law asks for.
+            // The core holds the drive (a resonance search mapping the plant, or
+            // the hold after a jump in the target): the blend does not move, and
+            // the drive in force is what the law asks for. The blend re-anchors on
+            // this tick's prediction, so a move the prediction made during the
+            // hold is not applied when it ends: after a target jump the core has
+            // already scaled the drive by the targets' ratio, most of that move.
+            let _ = self.blend.step_parts(inputs.prediction_db, 0.0);
             put(values, servo_step_db, 0.0, 0.0, level);
             self.asked = inputs.drive;
             return Ok(TickOutputs {

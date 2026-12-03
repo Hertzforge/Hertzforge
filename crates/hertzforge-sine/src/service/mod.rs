@@ -2860,7 +2860,7 @@ impl SineService {
             "fields": fields,
             "diagnostics": d.diagnostics,
             "miss": law_records::MISS_NAMES,
-            "hold": ["free", "notch", "probe"],
+            "hold": ["free", "notch", "probe", "jump"],
         });
         let wrote = std::fs::write(
             dir.join("law.json"),

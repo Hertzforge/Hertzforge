@@ -531,7 +531,12 @@ What differs from the other worlds:
   level up.
 - **Holds.** `hold` is `notch` while a limit channel holds the drive down (the controller holds it
   at the notch ceiling, so a law cannot raise it) and `probe` while a resonance search maps the
-  plant (the law is still called, and its drive is not used).
+  plant (the law is still called, and its drive is not used). After a jump in the profile's
+  target the controller scales the drive in force by the ratio of the targets and holds it, the
+  law told `probe`, for the transport lag plus the tracking filter's settling time at the new
+  frequency: until then `measured` still reads the old amplitude, and a law acting on it would
+  pull a drive that is already right away from the new target. The run's law-call record marks
+  these calls `jump`.
 - **Live parameters.** A number parameter the manifest lists as `live` can be changed while the
   test runs; the controller checks the value against its declared range and calls `adjust`, and
   the value applies from the next tick.
