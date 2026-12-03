@@ -162,17 +162,22 @@ impl std::fmt::Display for ServiceError {
                 if *drive_vrms >= *ceiling_vrms * (1.0 - 1e-9) && reached_rms < target_rms {
                     write!(
                         f,
-                        "system identification could not reach its level: at the {ceiling_vrms:.4} \
-                         V rms drive ceiling the control response was {reached_rms:.4} rms, short \
-                         of the {target_rms:.4} rms that {below:.1} dB below the reference asks for"
+                        "system identification could not reach its level: at the {} rms drive \
+                         ceiling the control response was {} rms, short of the {} rms that \
+                         {below:.1} dB below the reference asks for",
+                        vrms_words(*ceiling_vrms),
+                        sig3(*reached_rms),
+                        sig3(*target_rms)
                     )
                 } else {
                     write!(
                         f,
                         "system identification did not settle on its level: after {probes} \
-                         drives the control response was {reached_rms:.4} rms at {drive_vrms:.4} \
-                         V rms, against the {target_rms:.4} rms that {below:.1} dB below the \
-                         reference asks for"
+                         drives the control response was {} rms at {} rms, against the {} rms \
+                         that {below:.1} dB below the reference asks for",
+                        sig3(*reached_rms),
+                        vrms_words(*drive_vrms),
+                        sig3(*target_rms)
                     )
                 }
             }
@@ -1453,7 +1458,11 @@ impl RandomService {
         }
         if (out / vrms - 1.0).abs() > 1e-12 {
             self.log.push(EventKind::Note {
-                text: format!("pretest drive scaled to Vrms bounds: {vrms:.4} -> {out:.4} Vrms"),
+                text: format!(
+                    "pretest drive scaled to Vrms bounds: {} -> {} rms",
+                    vrms_words(vrms),
+                    vrms_words(out)
+                ),
             });
         }
         out
@@ -1653,13 +1662,15 @@ impl RandomService {
         }
         // eprintln, not a log Note: in the failing case the pretest aborts on
         // segment 0, and the abort path's event tail did not carry the note
-        // through. A diagnostic that only survives the HEALTHY path is no
-        // diagnostic at all - it is absent from exactly the run you need it for.
-        eprintln!(
-            "pretest segment {index}: synth {synth_ms:.1} ms for {} frames (nfft {})",
-            self.loop_cfg.window_len(),
-            self.loop_cfg.nfft
-        );
+        // through. Behind the station diagnostics switch: on every segment of
+        // every run it was hundreds of lines of a bench session's log.
+        if engine::station_diag_enabled() {
+            eprintln!(
+                "pretest segment {index}: synth {synth_ms:.1} ms for {} frames (nfft {})",
+                self.loop_cfg.window_len(),
+                self.loop_cfg.nfft
+            );
+        }
         if let Some(sig) = self.cfg.drive_clip_sigma {
             Self::clip_sigma(&mut leadin, sig);
             Self::clip_sigma(&mut drive, sig);

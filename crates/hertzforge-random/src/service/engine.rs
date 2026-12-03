@@ -324,6 +324,15 @@ impl LoopConfig {
     }
 }
 
+/// Whether the station's stderr diagnostics are asked for
+/// (`HERTZFORGE_NI_DIAG`, the switch the NI backend and the shock and TWR
+/// players read), read once. Off, a run prints nothing to stderr on its
+/// healthy path.
+pub(crate) fn station_diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HERTZFORGE_NI_DIAG").is_some())
+}
+
 /// The fewest control lines a Random loop will run a profile on.
 ///
 /// A FLOOR, not a target. `nfft` is fixed by the caller while `df = fs/nfft`
@@ -1239,9 +1248,10 @@ impl PlantLoop {
             }
             let start_r = self.backend.start();
             let space_before = self.backend.output_space();
-            if cold {
-                // TEMP-DIAG (temporary cold-start diagnostic): the one number that
-                // discriminates "prefill landed" from "prefill refused".
+            if cold && station_diag_enabled() {
+                // Cold-start diagnostic, behind the station diagnostics switch:
+                // the one number that discriminates "prefill landed" from
+                // "prefill refused".
                 eprintln!(
                     "cold prologue: leadin={} prefilled={prefilled_frames} arm_ok={} \
                      start_ok={} space_after_start={space_before:?} drive_len={}",

@@ -32,6 +32,7 @@ use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_random::service::engine::BlockObserver;
 use hertzforge_random::service::ramp::DriveRamp;
 use hertzforge_random::service::report::EventKind;
+use hertzforge_random::service::vrms_words;
 use hertzforge_random::{RandomService, RunMode, RunState, ServiceError, TripKind};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -882,18 +883,22 @@ impl Actor {
                 {
                     format!(
                         "System identification could not reach its level: at its largest drive, \
-                         {ceiling_vrms:.3} V rms, the control response was {reached_rms:.4} \
-                         {unit} rms, short of the {target_rms:.4} {unit} rms that {below} dB below \
-                         the reference asks for. Raise the largest identification drive, or check \
-                         the drive and the sensor."
+                         {} rms, the control response was {} {unit} rms, short of the {} {unit} \
+                         rms that {below} dB below the reference asks for. Raise the largest \
+                         identification drive, or check the drive and the sensor.",
+                        vrms_words(ceiling_vrms),
+                        sig3_text(reached_rms),
+                        sig3_text(target_rms)
                     )
                 } else {
                     format!(
                         "System identification did not settle on its level: after {probes} \
-                         drives the control response was {reached_rms:.4} {unit} rms at \
-                         {drive_vrms:.3} V rms, against the {target_rms:.4} {unit} rms that \
-                         {below} dB below the reference asks for. Check the drive and the \
-                         sensor."
+                         drives the control response was {} {unit} rms at {} rms, against the \
+                         {} {unit} rms that {below} dB below the reference asks for. Check the \
+                         drive and the sensor.",
+                        sig3_text(reached_rms),
+                        vrms_words(drive_vrms),
+                        sig3_text(target_rms)
                     )
                 };
                 self.end(

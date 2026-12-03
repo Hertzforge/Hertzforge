@@ -275,4 +275,19 @@ fn a_level_the_ceiling_cannot_reach_is_refused_by_name() {
     }
     .to_string();
     assert!(e.contains("could not reach its level"), "{e}");
+    // Drives in a readable unit, three significant figures.
+    assert!(e.contains("200 mV rms drive ceiling"), "{e}");
+    let e = ServiceError::SysIdLevelUnreachable {
+        level_db: -20.0,
+        target_rms: 0.5,
+        reached_rms: 0.6,
+        drive_vrms: 2.0e-5,
+        ceiling_vrms: 0.2,
+        probes: 16,
+    }
+    .to_string();
+    assert!(
+        e.contains("did not settle") && e.contains("20.0 uV rms"),
+        "{e}"
+    );
 }
