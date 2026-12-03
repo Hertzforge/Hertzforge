@@ -294,11 +294,12 @@ Rung** (that drive, one rung below that; the next play is yours) and **End the R
 raises the level: after a move down a rung, a replay stays at the rung in force. A choice the hold
 does not offer is refused and changes nothing.
 
-The yardstick is always the identified model, whatever model a law keeps for itself. A law that
-uses the spare drives on purpose needs the limits raised, up to off (an empty field); the record
-keeps the values used. On a hardware station every setup must state both stops as numbers under
-100 %: with either off, or at 100 % or more (which never stops a play), arming is refused, as it is
-for a drive with no ceiling.
+The yardstick is always the identified model, whatever model a law keeps for itself: `followed`
+moves its own model during the run, and its drive is read against the identified one, as every
+law's is. A law that uses the spare drives on purpose needs the limits raised, up to off (an empty
+field); the record keeps the values used. On a hardware station every setup must state both stops
+as numbers under 100 %: with either off, or at 100 % or more (which never stops a play), arming is
+refused, as it is for a drive with no ceiling.
 
 Drive at DC counts as outside the band on every setup, so a law that drives a reference's mean is
 held to these limits, and on a hardware station it cannot turn the stops off. The built-in laws

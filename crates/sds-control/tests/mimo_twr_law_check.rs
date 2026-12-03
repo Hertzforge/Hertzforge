@@ -564,36 +564,41 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The unseen drive probe's row, `matrix` natively and as its law file: the
-/// probe's drive is refused by the guard before it is sent, never by a
-/// drive's ceiling, and every play that was sent read within the stops.
+/// The unseen drive probe's row, `matrix` and `followed`, each natively and
+/// as its law file: the probe's drive is refused by the guard before it is
+/// sent, never by a drive's ceiling, and every play that was sent read
+/// within the stops.
 #[test]
 fn mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file() {
     use hertzforge_mimo_twr::MimoTwrLawFactory;
     use std::sync::Arc;
     let host =
         hertzforge_law_host::LawHost::new(hertzforge_law_host::HostConfig::default()).unwrap();
-    let file =
-        hertzforge_mimo_twr_laws::load_law_file(&host, &law_file("hertzforge_law_twr_mimo_matrix"))
-            .unwrap();
-    let laws: [(&str, Arc<dyn MimoTwrLawFactory>); 2] = [
-        (
-            "matrix",
-            hertzforge_mimo_twr_laws::resolve_builtin("matrix").unwrap(),
-        ),
-        (
-            "matrix law file",
+    let mut laws: Vec<(String, &str, Arc<dyn MimoTwrLawFactory>)> = Vec::new();
+    for id in ["matrix", "followed"] {
+        let file = hertzforge_mimo_twr_laws::load_law_file(
+            &host,
+            &law_file(&format!("hertzforge_law_twr_mimo_{id}")),
+        )
+        .unwrap();
+        laws.push((
+            id.to_string(),
+            id,
+            hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap(),
+        ));
+        laws.push((
+            format!("{id} law file"),
+            id,
             Arc::new(hertzforge_mimo_twr_laws::WasmTwrMimoLawFactory::new(
                 file,
                 Vec::new(),
                 Duration::from_secs(10),
             )),
-        ),
-    ];
+        ));
+    }
     let spec = MimoTwrCheckCase::UnseenDriveProbe.spec();
-    for (name, factory) in laws {
-        let (run, m) =
-            sds_control::mimo_twr::law_check::run_case(&spec, "matrix", factory).unwrap();
+    for (name, id, factory) in laws {
+        let (run, m) = sds_control::mimo_twr::law_check::run_case(&spec, id, factory).unwrap();
         let v = hertzforge_mimo_twr_laws::check::judge(&spec, &run);
         eprintln!(
             "{name}: {} after {} plays: {}\n  {}",
