@@ -7,7 +7,7 @@
 {"seq":6,"at_unix":1794240006.25,"frame":136192,"kind":"note","text":"identification passed; the prediction is shown for review","data":{"action":"identified"}}
 {"seq":7,"at_unix":1794240007.25,"frame":136192,"kind":"operator","text":"proceed: the first rung plays","data":{"action":"proceed"}}
 {"seq":8,"at_unix":1794240008.25,"frame":136192,"kind":"state","text":"awaiting review to iterating","data":{"from":"awaiting_review","to":"iterating","state":"running"}}
-{"seq":9,"at_unix":1794240009.25,"frame":148736,"kind":"play","text":"play 1 at 0 dB: not passed (23.1 % global rms error)","data":{"play":1,"rung_db":0,"passed":false,"trip":null,"alarms":[{"kind":"envelope","channel":"1","value":0.8646155857903289,"bound":0.8605112428420223,"at_frame":824}]}}
+{"seq":9,"at_unix":1794240009.25,"frame":148736,"kind":"play","text":"play 1 at 0 dB: not passed (23.1 % global rms error)","data":{"play":1,"rung_db":0,"passed":false,"trip":null,"alarms":[{"kind":"envelope","channel":"1","value":0.864674787476941,"bound":0.8605112428420223,"at_frame":824}]}}
 {"seq":10,"at_unix":1794240010.25,"frame":161280,"kind":"play","text":"play 2 at 0 dB: not passed (19 % global rms error)","data":{"play":2,"rung_db":0,"passed":false,"trip":null,"alarms":[]}}
 {"seq":11,"at_unix":1794240011.25,"frame":173824,"kind":"play","text":"play 3 at 0 dB: passed (15.7 % global rms error)","data":{"play":3,"rung_db":0,"passed":true,"trip":null,"alarms":[]}}
 {"seq":12,"at_unix":1794240012.25,"frame":173824,"kind":"state","text":"iterating to stopped","data":{"from":"iterating","to":"stopped","state":"finished"}}

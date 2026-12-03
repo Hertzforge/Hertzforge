@@ -507,21 +507,58 @@ fn mimo_twr_drive_outside_the_band_is_stopped_before_it_is_sent_on_square_and_ta
     }
 }
 
+/// How far a test's stops sit above the drive the rest taper alone puts
+/// outside the band: the engine tapers every drive's ends to rest on a raised
+/// cosine, which spreads a little of a drive that is in the band outside it.
+/// The guard counts that drive, as it should; these tests set their stops
+/// this factor above the largest leak measured on their own runs.
+const TAPER_LEAK_MARGIN: f64 = 2.0;
+
+/// The largest share and peak (percent, of the drive's energy and of a
+/// ceiling) the rest taper put outside the band on any play of `matrix` on
+/// the square 4 x 4 and the tall 6 x 3, the runs of [`inert_on`]. Measured
+/// on 2026-12-02: 3.568e-4 % and 1.430e-2 % on the 4 x 4, 1.764e-3 % and
+/// 2.574e-2 % on the 6 x 3.
+const MATRIX_TAPER_LEAK_PCT: (f64, f64) = (1.764e-3, 2.574e-2);
+
+/// The same for the in-band tone of
+/// [`mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide`]
+/// (a 20 mV tone at 300 Hz over the whole record, the quiet margins
+/// included, so more of it lies under the taper): at most 2.294e-4 % and
+/// 2.835e-2 % on the 4 x 4, 1.465e-3 % and 2.542e-1 % on the 6 x 3, the peak
+/// growing with the rung. The 2 mV offset of the same test reads 6.229e-3 %
+/// and 5.706e-2 % on its first play on the 4 x 4, 1.430e-2 % and 6.971e-2 %
+/// on the 6 x 3: over the share stop by 2.1 and 4.9 times, under the
+/// peak stop, so the share stop is the one it meets.
+const TONE_TAPER_LEAK_PCT: (f64, f64) = (1.465e-3, 2.542e-1);
+
+/// Every unseen-drive alarm and stop at [`TAPER_LEAK_MARGIN`] times `leak`
+/// (share, peak).
+fn stops_over(leak: (f64, f64)) -> impl Fn(&mut MimoTwrConfig) + Copy {
+    move |c: &mut MimoTwrConfig| {
+        c.limits.unseen_share_alarm_pct = Some(TAPER_LEAK_MARGIN * leak.0);
+        c.limits.unseen_share_stop_pct = Some(TAPER_LEAK_MARGIN * leak.0);
+        c.limits.unseen_peak_alarm_pct = Some(TAPER_LEAK_MARGIN * leak.1);
+        c.limits.unseen_peak_stop_pct = Some(TAPER_LEAK_MARGIN * leak.1);
+    }
+}
+
 /// What the guard judges on each kind of setup. On a square or tall setup
-/// it judges drive outside the band: a 2 mV steady offset on the first drive,
-/// at stops of 1e-6 %, is stopped before the first play is sent. In band it
-/// judges nothing there: an in-band tone added to the drive, at the same
-/// stops, reads nothing and neither alarms nor stops, and the run plays. With
+/// it judges drive outside the band: a 2 mV steady offset on the first drive
+/// is stopped before the first play is sent, at stops twice the largest
+/// share and peak the rest taper alone put outside the band on these runs
+/// ([`TONE_TAPER_LEAK_PCT`]). In band it judges nothing there: an in-band
+/// tone added to the drive, at the same stops, reads no more than the
+/// taper's own leak and neither alarms nor stops, and the run plays. With
 /// more drives than controls it judges in band as well.
 #[test]
 fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide(
 ) {
-    let tight = |c: &mut MimoTwrConfig| {
-        c.limits.unseen_share_alarm_pct = Some(1e-6);
-        c.limits.unseen_share_stop_pct = Some(1e-6);
-        c.limits.unseen_peak_alarm_pct = Some(1e-6);
-        c.limits.unseen_peak_stop_pct = Some(1e-6);
-    };
+    let tight = stops_over(TONE_TAPER_LEAK_PCT);
+    let (share_stop, peak_stop) = (
+        TAPER_LEAK_MARGIN * TONE_TAPER_LEAK_PCT.0,
+        TAPER_LEAK_MARGIN * TONE_TAPER_LEAK_PCT.1,
+    );
     for s in NOT_WIDE {
         // Outside the band: judged.
         let st = Station::new(station(s));
@@ -563,7 +600,7 @@ fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in
         for p in e.reports() {
             let u = p.unseen_drive.as_ref().expect("read on every setup");
             assert!(
-                u.share_pct < 1e-6 && u.worst_peak().0 < 1e-6,
+                u.share_pct < share_stop && u.worst_peak().0 < peak_stop,
                 "{}: #{} {u:?}",
                 s.name(),
                 p.play_index
@@ -585,17 +622,15 @@ fn mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in
     assert!(engine(wide_config(LadderMode::Auto), builtin("matrix"), &st).judges_in_band());
 }
 
-/// Every play of `matrix` on `s`, at stops far under anything the wide
-/// setup's laws read: on a square or tall setup `matrix` puts no drive
-/// outside the band, so the readings are nothing and the guard never stops
-/// the run.
+/// Every play of `matrix` on `s`, at stops twice the largest the rest taper
+/// alone put outside the band on these runs ([`MATRIX_TAPER_LEAK_PCT`]), far
+/// under anything the wide setup's laws read: on a square or tall setup
+/// `matrix` puts no drive outside the band of its own, so the readings are
+/// the taper's and the guard never stops the run.
 fn inert_on(s: TwrStructure) {
     let r = reference(s, SECTION, 11);
     let mut cfg = config(s, &r, "matrix");
-    cfg.limits.unseen_share_alarm_pct = Some(1e-6);
-    cfg.limits.unseen_share_stop_pct = Some(1e-6);
-    cfg.limits.unseen_peak_alarm_pct = Some(1e-6);
-    cfg.limits.unseen_peak_stop_pct = Some(1e-6);
+    stops_over(MATRIX_TAPER_LEAK_PCT)(&mut cfg);
     let st = Station::new(station(s));
     let mut e = MimoTwrEngine::new(cfg, Arc::new(r), builtin("matrix"), whole).unwrap();
     e.arm(Box::new(st.clone()), table(s), StationClass::HertzforgeSim)
@@ -627,7 +662,11 @@ fn inert_on(s: TwrStructure) {
         top.0,
         top.1
     );
-    assert!(top.0 < 1e-6 && top.1 < 1e-6, "{top:?}");
+    let bound = (
+        TAPER_LEAK_MARGIN * MATRIX_TAPER_LEAK_PCT.0,
+        TAPER_LEAK_MARGIN * MATRIX_TAPER_LEAK_PCT.1,
+    );
+    assert!(top.0 < bound.0 && top.1 < bound.1, "{top:?} {bound:?}");
 }
 
 #[test]

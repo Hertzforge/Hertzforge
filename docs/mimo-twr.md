@@ -255,6 +255,38 @@ reference is drawn against it, and its envelope follows it. A widened control ke
 its full reference, with the bands grown by the part it cannot reach, so a run doing what was chosen
 is not stopped for it. The Convergence plot draws each control's own gate.
 
+## The Drive's Ends at Rest
+
+Every drive a law answers, built-in or a law file, is tapered to 0 V at both ends before any
+guard judges it, whatever the law returned. The taper is single-output TWR's: a raised cosine over
+the outer half of the quiet lead-in and the outer half of the quiet time after the section (the
+lead-out and the padding), 0 at the record's first and last frame; the section and the inner
+halves of the quiet margins are untouched. A quiet margin of 0 or 1 frames is given a taper of one
+frame. The drive the guards judge is the drive played, the drive recorded and the drive the law
+is handed back as the drive in force; a repeat, a replay or a move to another rung plays that drive
+again and does not taper it a second time. Without the taper a law's drive ended where its
+correction left it: on the law check's plays the end samples stood at 0.25 % to 4.8 % of the
+drive's peak (22 % on the unseen drive row), a step the shakers were asked to make at the start
+and the end of every play.
+
+What it costs:
+
+- **The error just after the lead-in.** The drive in the quiet margins is no longer what the law
+  asked, and the structure carries that change into the section. Over the law check's plays the
+  worst control's rms error over the section's first 0.1 s, as a share of its reference's rms over
+  the section, moved by -0.30 to +0.72 points (+0.15 on average); over the whole section by -0.07
+  to +0.46 points. No scored verdict of the check changed.
+- **A little drive outside the band.** Tapering a drive spreads it over the lines next to the
+  band's edges, and the unseen drive guard counts that drive (see "The Unseen Drive"). On the
+  simulator's structures it was at most 0.002 % of the drive's energy and 0.3 % of a ceiling,
+  against stops of 20 % and 25 %.
+
+When a line of a drive rises over the line cap (**Guards**, `max_line_rise_db`), the line is
+clamped and the change tapered again, up to four times; whatever is still over the cap after that
+is taken off by scaling every drive by one factor under 1. A drive is never scaled up, and every
+line of the drive played is within its cap. The peak cap and the ceilings are then applied as
+before.
+
 ## The Unseen Drive
 
 The guard judges drive the error cannot be trusted to see, before every play, where the ceilings
@@ -326,8 +358,9 @@ What it does not cover:
 
 When a law file's record is long enough to be split into segments (see "Imported Laws"), the
 segments' drives are joined with every record line outside the band, and DC, set to zero, so a
-joined drive carries no drive outside the band beyond the arithmetic's rounding, as a drive from a
-whole-record call does.
+joined drive carries no drive outside the band beyond the arithmetic's rounding before it is
+tapered to rest; after the taper it carries what any tapered drive carries (see "The Drive's Ends
+at Rest").
 
 ## What the Verdict Checks
 

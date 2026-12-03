@@ -413,6 +413,46 @@ async fn mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law
     let _ = std::fs::remove_dir_all(&data_root);
 }
 
+/// Every built-in law's drive on every row of the check starts and ends at
+/// rest: on every play of every case the law's manifest accepts, each drive's
+/// first and last sample as the station played it is within the rest
+/// fraction a reference must meet of that drive's peak in the play. The
+/// engine tapers every answer to 0 V at both ends; a row that delays the
+/// play moves the ends by its delay, a part of a frame of the taper's rise.
+/// Before the taper the ends stood at 0.35 to 4.8 percent of the drive's
+/// peak on these rows, and at 22 percent under the unseen drive probe.
+#[test]
+fn mimo_twr_every_built_in_law_s_drive_on_every_check_row_starts_and_ends_at_rest() {
+    use hertzforge_mimo_twr::reference::REST_END_FRACTION;
+    use hertzforge_mimo_twr_laws::check::cases_for;
+    use sds_control::mimo_twr::law_check::run_case;
+    let bound = 100.0 * REST_END_FRACTION;
+    for id in hertzforge_mimo_twr::BUILTIN_LAW_IDS {
+        let factory = hertzforge_mimo_twr_laws::resolve_builtin(id).unwrap();
+        let mut played = 0;
+        for spec in cases_for(&factory.manifest()) {
+            let case = spec.case.name();
+            match run_case(&spec, id, factory.clone()) {
+                Ok((_, m)) => {
+                    eprintln!(
+                        "{id} {case}: {} plays, worst end {:.3e} % of the drive's peak",
+                        m.plays, m.worst_end_pct
+                    );
+                    assert!(
+                        m.worst_end_pct <= bound,
+                        "{id} {case}: an end at {} % of the drive's peak, over {bound} %",
+                        m.worst_end_pct
+                    );
+                    played += m.plays;
+                }
+                // A case held before its first play plays nothing.
+                Err(why) => eprintln!("{id} {case}: no play ({why})"),
+            }
+        }
+        assert!(played > 0, "{id}: nothing was played");
+    }
+}
+
 /// The hardware arming gate reads the catalog's record of a MIMO TWR law
 /// file: no record, a failing one, or one at another check version is
 /// refused by name (the first version's record is old since the amendment

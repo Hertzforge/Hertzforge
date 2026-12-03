@@ -22,7 +22,8 @@
 //! - [`run`]: the run engine ([`MimoTwrEngine`]): identification, the
 //!   prediction and its hold, the ladder and its plays under the watch, the
 //!   guards, the verdict and the readings. Its parts: [`condition`],
-//!   [`ident`], [`watch`], [`judge`], [`shot`] and [`record`].
+//!   [`ident`], [`watch`], [`judge`], [`shot`], [`record`] and [`rest`] (every
+//!   drive's ends brought to rest before the guards judge it).
 //!
 //! The law file world is `wit/control-law/twr-mimo.wit`; its records mirror
 //! these types field for field.
@@ -36,6 +37,7 @@ pub mod limits;
 pub mod play;
 pub mod record;
 pub mod reference;
+pub mod rest;
 pub mod run;
 pub mod setup;
 pub mod shot;
@@ -66,6 +68,7 @@ pub use record::{
     RungDrive, PLAY_RECORDS_HELD,
 };
 pub use reference::{ReferenceColumn, ReferenceError, ReferenceRule, ReferenceSet};
+pub use rest::RestTaper;
 pub use run::{
     unseen_detail, ControlEnvelope, EnvelopeBasis, IdentificationPlan, MimoTwrEngine, RunEvent,
     RunHandles, WholeCall,

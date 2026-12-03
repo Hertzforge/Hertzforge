@@ -20,7 +20,10 @@
 //! - `model_line_off_grid`: a model report naming a line past the grid.
 //! - `model_line_twice`: a model report naming one line twice.
 //! - `model_negative_change`: a model report with a change under 0.
-//! - `over_ceiling`: the last drive at twice its ceiling.
+//! - `over_ceiling`: the last drive at twice its ceiling, at the middle of
+//!   its record (where the controller's rest taper leaves it whole).
+//! - `loud_ends`: the drive in force with each drive's first and last sample
+//!   set to that drive's peak, so the record starts and ends with a step.
 //! - `segment_state`: keeps every segment's drive and returns all it has
 //!   kept, so the second segment of a split record answers with two
 //!   segments' worth (state kept wrongly between segments).
@@ -48,6 +51,7 @@ const MODES: &[&str] = &[
     "model_line_twice",
     "model_negative_change",
     "over_ceiling",
+    "loud_ends",
     "segment_state",
     "law_error",
 ];
@@ -153,8 +157,15 @@ impl TwrMimoLaw for Misbehave {
             "model_line_twice" => o.model_report = Some(vec![change(1, 0.1), change(1, 0.2)]),
             "model_negative_change" => o.model_report = Some(vec![change(1, -0.1)]),
             "over_ceiling" => {
-                let last = o.drive.len() - 1;
-                o.drive[last] = 2.0 * self.ceiling[self.drives - 1];
+                let mid = (self.drives - 1) * len + len / 2;
+                o.drive[mid] = 2.0 * self.ceiling[self.drives - 1];
+            }
+            "loud_ends" => {
+                for rec in o.drive.chunks_mut(len) {
+                    let pk = rec.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                    let last = rec.len() - 1;
+                    (rec[0], rec[last]) = (pk, -pk);
+                }
             }
             "segment_state" => {
                 self.kept.push(inputs.drive_in_force.clone());

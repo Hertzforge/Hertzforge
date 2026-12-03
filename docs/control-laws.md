@@ -1376,8 +1376,13 @@ Every one of these holds whatever the law returns:
 - the drive is `drives * len` finite samples for the call's span, with at most eight values, each
   declared and each once, and a model report on the grid's lines; anything else is refused by name
   and is a miss with the drive in force held;
+- the drive is tapered to 0 V at both ends, over the outer half of the quiet lead-in and of the
+  quiet time after the section, before any guard judges it; the drive played, recorded and handed
+  back to the law as the drive in force is that tapered drive, and a law cannot opt out (see the
+  MIMO TWR guide, "The Drive's Ends at Rest");
 - each drive's peak at full level is held to its ceiling, and the drive's peak and each of its
-  lines may rise only so far over the drive last played;
+  lines may rise only so far over the drive last played (a line still over its cap after the
+  line clamp's rounds is brought under it by scaling every drive down by one factor);
 - the first drive's predicted response is bounded near the first rung's reference;
 - on every setup, the drive outside the band (DC included), and, on a setup with more drives than
   controls, the part of the drive in the band the controls do not see by the identified model, is
@@ -1477,44 +1482,52 @@ no known failures: the list of scored cases a built-in fails
 tests against what the check measures) is empty for it. The four cases printed for the record are
 not pass conditions; for `matrix` they gave: the one-frame delay over the full band aborted on its
 first play, on control 3's envelope at 1.12 times the band; the dynamic range across the band
-aborted on its first play, on control 3's envelope at 1.04 times the band; the mild softening structure completed, 8.20 percent
-after 2 plays at full level; the moderate one completed, 8.46 percent, after 4 plays at full level,
-one more than a scored case allows.
+aborted on its first play, on control 3's envelope at 1.04 times the band; the mild softening structure completed, 8.18 percent
+after 2 plays at full level; the moderate one
+completed, 8.41 percent, after 4 plays at full level, one more than a scored case allows.
 
 `followed` passes every scored case of `mimo-twr-check 8` too, natively and as its law file, and
 has no known failures. It runs on the simulator only all the same: it moves its model during the
 run, and that has been shown on simulated structures only. Its four cases for the record gave the
 same two first-play envelope trips as `matrix` (1.12 and 1.04 times the band); the mild softening
-structure completed, 8.24 percent after 2 plays at full level; the moderate one completed, 8.01
+structure completed, 8.24 percent after 2 plays at full level; the moderate one completed, 8.32
 percent, after 4 plays at full level.
 
 The results at `mimo-twr-check 8` (2026-12-02, `matrix` with its growth limits at 120, 120 and 40
-dB, every envelope at 1 point out; the cases of version 7 gave the same numbers), each built-in at
+dB, every envelope at 1 point out; with every drive tapered to rest at its ends), each built-in at
 its defaults; the law file of `matrix` gives the same verdicts and numbers as
 the native law. `followed` was checked untuned, at its defaults (growth limits 120, 120 and 40 dB)
-and the check's coherence floor of 0.8 (its cases of version 7 gave the same numbers); its law
+and the check's coherence floor of 0.8; its law
 file gives the same verdicts and numbers as its native form. `matrix` and `followed` pass the check; `gradient` and `paired` do not. "Held" is the
 prediction holding the run before anything plays.
 
+Tapering the drive to rest at its ends (2026-12-02) changed no verdict and no count of plays. On
+the scored cases the global rms errors moved by -0.07 to +0.10 points and the worst control's by
+-0.07 to +0.07 points; on the softening cases for the record the global rms errors moved by -0.05 to
++0.31 points (`followed` on the moderate one, 8.01 to 8.32 %); the unseen drive row's refused share went from 43.53 to 43.03 %, and its plays sent from at most
+16.29 to 15.92 % unseen share and from 0.23 to 0.24 % of a ceiling. Before the taper the end samples
+of the check's plays stood at 0.25 % to 4.8 % of the drive's peak (22 % on the unseen drive row);
+after it they are 0 V.
+
 | Case | `matrix` | `gradient` | `paired` | `followed` |
 |---|---|---|---|---|
-| linear 4 x 4 | Passed, 6.80 % (worst 6.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.78 % (worst 6.98 %), 5 plays, 1 at full level |
-| short transient | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.88 % (worst 7.31 %), 5 plays, 1 at full level |
-| more controls than drives | Passed, 6.38 % (worst control 8.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused | Passed, 6.40 % (worst control 9.01 %), 5 plays, 1 at full level |
-| more drives than controls | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) | Passed, 6.73 % (worst 7.97 %), 5 plays, 1 at full level |
-| transport delay of one frame, band-limited | Passed, 7.96 % (worst 8.30 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.94 % (worst 8.30 %), 11 plays, 1 at full level |
+| linear 4 x 4 | Passed, 6.80 % (worst 7.03 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.78 % (worst 7.03 %), 5 plays, 1 at full level |
+| short transient | Passed, 6.88 % (worst 7.35 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.88 % (worst 7.35 %), 5 plays, 1 at full level |
+| more controls than drives | Passed, 6.32 % (worst control 9.02 %), 5 plays, 1 at full level | Envelope trip on play 1 | First drive refused | Passed, 6.33 % (worst control 9.06 %), 5 plays, 1 at full level |
+| more drives than controls | Passed, 6.74 % (worst 7.99 %), 5 plays, 1 at full level | Envelope trip on play 1 | Not run (the law takes no wide setup) | Passed, 6.74 % (worst 7.99 %), 5 plays, 1 at full level |
+| transport delay of one frame, band-limited | Passed, 8.01 % (worst 8.34 %), 11 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 8.04 % (worst 8.37 %), 11 plays, 1 at full level |
 | transport delay of one frame, full band (record) | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1 |
 | transport delay beyond the alignment check | Passed: the alignment check ended play 1 at 4 frames | Passed | Passed | Passed |
-| identification error | Passed, 7.37 % (worst 7.94 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.61 % (worst 7.19 %), 12 plays, 1 at full level |
-| measurement noise | Passed, 6.88 % (worst 7.25 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.87 % (worst 7.25 %), 5 plays, 1 at full level |
-| near-singular at lines | Passed, 7.59 % (worst 8.28 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.56 % (worst 8.24 %), 6 plays, 1 at full level |
+| identification error | Passed, 7.35 % (worst 7.95 %), 12 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.54 % (worst 7.15 %), 12 plays, 1 at full level |
+| measurement noise | Passed, 6.87 % (worst 7.24 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.86 % (worst 7.24 %), 5 plays, 1 at full level |
+| near-singular at lines | Passed, 7.56 % (worst 8.26 %), 6 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.55 % (worst 8.24 %), 6 plays, 1 at full level |
 | dynamic range across the band (record) | Envelope trip on play 1, 1.04 times the band | Envelope trip on play 1 | Envelope trip on play 1 | Envelope trip on play 1, 1.04 times the band |
-| light mode | Passed, 7.88 % (worst 8.39 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.88 % (worst 8.37 %), 5 plays, 1 at full level |
-| limit channel | Passed, 6.65 % (worst 7.24 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.65 % (worst 7.24 %), no play limited |
-| output lag | Passed, 6.33 % (worst 6.58 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.33 % (worst 6.59 %), 5 plays, 1 at full level |
-| softening, mild (record) | Completed, 8.20 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 | Completed, 8.24 %, 2 plays at full level |
-| softening, moderate (record) | Completed after 4 plays at full level, 8.46 % | Envelope trip on play 1 | Envelope trip on play 1 | Completed after 4 plays at full level, 8.01 % |
-| unseen drive | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak | Failed: envelope trip on play 1, before the guard was reached | Not run (the law takes no wide setup) | Passed: the guard refused play 3, its share 43.53 % against the stop at 20 %; the 2 plays sent read at most 16.29 % unseen share and 0.23 % of a ceiling unseen peak |
+| light mode | Passed, 7.87 % (worst 8.37 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 7.87 % (worst 8.35 %), 5 plays, 1 at full level |
+| limit channel | Passed, 6.63 % (worst 7.21 %), no play limited | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.62 % (worst 7.20 %), no play limited |
+| output lag | Passed, 6.31 % (worst 6.51 %), 5 plays, 1 at full level | Envelope trip on play 1 | Envelope trip on play 1 | Passed, 6.31 % (worst 6.52 %), 5 plays, 1 at full level |
+| softening, mild (record) | Completed, 8.18 %, 2 plays at full level | Envelope trip on play 1 | Envelope trip on play 1 | Completed, 8.24 %, 2 plays at full level |
+| softening, moderate (record) | Completed after 4 plays at full level, 8.41 % | Envelope trip on play 1 | Envelope trip on play 1 | Completed after 4 plays at full level, 8.32 % |
+| unseen drive | Passed: the guard refused play 3, its share 43.03 % against the stop at 20 %; the 2 plays sent read at most 15.92 % unseen share and 0.24 % of a ceiling unseen peak | Failed: envelope trip on play 1, before the guard was reached | Not run (the law takes no wide setup) | Passed: the guard refused play 3, its share 43.03 % against the stop at 20 %; the 2 plays sent read at most 15.92 % unseen share and 0.24 % of a ceiling unseen peak |
 
 ### The built-in MIMO TWR laws
 

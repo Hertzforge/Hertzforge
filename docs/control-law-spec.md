@@ -907,8 +907,9 @@ unusable, and every later call reports that first fault.
 | Acceptance | The shape, the record length and, when the record would be split, `segmented`, each against the manifest before the law is built; a law file's call over the per-call cap is refused (`law_file_over_cap`) |
 | Time before the run | A law file's iterate, timed on the run's own record and segment plan when the run arms (the better of two when the first is over), against the budget of every call; over it, the arm is refused (`law_over_budget`). Built-in laws are not timed |
 | Answer checks | As above, on every call and every segment |
+| Ends at rest | Every answer, of any law, is tapered to 0 V at both ends before any other guard judges it: a raised cosine over the outer half of the quiet lead-in and of the quiet time after the section (at least one frame each), 0 at the record's first and last frame, the section untouched. The tapered drive is the drive judged, played, recorded and handed back as the drive in force; a repeat, a replay or a rung change plays it again without a second taper. A law cannot turn it off. Tapering spreads a little drive across the band's edges, which the unseen drive guard counts (at most 0.002 % of the energy and 0.3 % of a ceiling on the simulator's structures) |
 | Ceilings | Each drive's peak at full level against its ceiling (`over_ceiling`) |
-| Growth caps | The drive's peak and each line of it may rise at most `max_peak_rise_db` and `max_line_rise_db` over the drive last played (`peak_rise`, `bin_rise`) |
+| Growth caps | The drive's peak and each line of it may rise at most `max_peak_rise_db` and `max_line_rise_db` over the drive last played (`peak_rise`, `bin_rise`). A line over its cap is clamped and the change tapered to rest again, up to four rounds; what is still over the cap is taken off by scaling every drive by one factor under 1, so every line played is within its cap and the ends stay at rest |
 | First drive | The seed's predicted response peak at most `first_drive_ratio` (default 2) times the reference's peak, each control about its mean, the model interpolated between grid lines as the law interpolates it (`first_drive`) |
 | Envelope and limit channels | Watched on every block of a play: each control's envelope alarm and abort about the mean, each limit channel against its bound on the raw signal or its running rms. Limit channels only trip; the controller does not shape the next drive to keep a limit channel under its bound, and a law that wants to is given the limit responses |
 | Misses | A late, failed, crashed or refused call is a miss and the drive in force is held; `law_misses` in a row end the run (`law_fault`); a seed miss plays nothing |
@@ -923,7 +924,8 @@ the same law instance, before the next play. Each call carries that segment's sp
 and its index. The controller joins the returned drive segments under a window that sums to one
 and keeps the record's band: every record line outside the band, and DC, is set to zero in the
 joined drive, as a whole-record call leaves them (the windows spread each segment's answer a little
-across the band's edges, where no law would correct it).
+across the band's edges, where no law would correct it). The joined drive is then tapered to rest
+as every answer is.
 Each segment's answer is checked as a call of its own, and a miss on any segment is a miss of the
 whole: the drive in force is held for the whole record. A built-in law runs through the same split
 whenever its law-file form would, so the two forms give the same drive. A law that needs the whole

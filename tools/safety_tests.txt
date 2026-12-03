@@ -72,6 +72,8 @@ hertzforge-mimo-sine    tests/limit_channel.rs                 mimo_sine_the_bac
 hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_first_drive_over_its_bound_is_scaled_to_it    drive-ceiling  the first multiple-drive sine drive is bounded
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_over_its_ceiling_is_refused_and_never_played  drive-ceiling  a MIMO TWR drive over its ceiling is refused and never played
 hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_rise  drive-ceiling  a MIMO TWR drive is held to its rise from one play to the next
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_no_line_of_a_played_drive_rises_over_the_line_cap_and_its_ends_stay_at_rest  drive-ceiling  no line of a played MIMO TWR drive rises over the line cap, its ends at rest
+hertzforge-mimo-twr     src/rest.rs                            a_line_left_over_its_cap_after_the_rounds_is_scaled_off_and_nothing_over_it_remains  drive-ceiling  what the MIMO TWR line cap leaves over the cap once its change is tapered is scaled off, never played
 hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_neither_level_rule_plays_the_structure_over_the_first_rung_before_the_run  drive-ceiling  MIMO TWR identification never plays the structure over the first rung
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling  drive-ceiling  a MIMO TWR step up over a drive ceiling is refused
 hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_drive_sample_that_is_not_finite_is_over_every_ceiling  drive-ceiling  a MIMO TWR drive sample that is not finite is over every ceiling
@@ -236,6 +238,10 @@ hertzforge-shock-host   tests/closed_loop_guards.rs            a_slow_law_on_the
 hertzforge-shock-host   tests/closed_loop_guards.rs            a_panic_is_contained_and_counted                          law-guard      a panicking shock law is contained
 hertzforge-shock-host   tests/closed_loop_guards.rs            a_first_drive_three_times_the_reference_fires_nothing     law-guard      an outsized first shock drive fires nothing
 hertzforge-shock-host   tests/closed_loop_guards.rs            every_drive_starts_and_ends_at_rest_whatever_the_law_returns  law-guard  every shock drive starts and ends at rest
+hertzforge-mimo-twr     tests/mimo_twr_drive_rest.rs           mimo_twr_every_play_starts_and_ends_at_rest_and_the_law_is_handed_back_the_drive_played  law-guard  every MIMO TWR play starts and ends at rest, and the law is handed back the drive played
+hertzforge-mimo-twr     tests/mimo_twr_drive_rest.rs           mimo_twr_a_law_file_s_drive_with_loud_ends_is_played_and_recorded_tapered  law-guard  a MIMO TWR law file's drive is played and recorded at rest whatever its ends
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_segmented_drive_carries_nothing_outside_the_band_but_its_rest_taper_over_a_full_ladder  law-guard  a MIMO TWR segmented drive keeps the band at its joins and ends at rest
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_every_built_in_law_s_drive_on_every_check_row_starts_and_ends_at_rest  law-guard  every built-in MIMO TWR law's drive on every check row starts and ends at rest
 hertzforge-srs          tests/closed_loop_guards.rs            a_nan_gain_is_refused_and_three_in_a_row_end_the_run      law-guard      a NaN SRS gain is refused; three end the run
 hertzforge-srs          tests/closed_loop_guards.rs            a_zero_gain_is_refused                                    law-guard      a zero SRS gain is refused
 hertzforge-srs          tests/closed_loop_guards.rs            a_negative_gain_is_refused                                law-guard      a negative SRS gain is refused

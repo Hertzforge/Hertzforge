@@ -23,6 +23,13 @@ rung.
 A law sees, on every call, every control's reference over the span the call covers, the last
 play's control and limit-channel responses, the drive that last played (after every guard; the
 `limited` flag says whether a guard changed it), and the controller's verdict of the last play.
+
+Whatever the law returns, the controller tapers every drive to 0 V at both ends before its guards
+judge it: a raised cosine over the outer half of the quiet lead-in and of the quiet time after the
+section, the section itself untouched. The drive in force the law is handed back is that tapered
+drive. A law need not taper its own drive and cannot turn the taper off. It costs a little error
+just after the lead-in, and the taper spreads a little drive across the band's edges, which the
+controller's unseen drive guard counts.
 It is given once, at `new`, the identification's model on its own grid (`setup.model`), the
 rate, the band, the control weights, the drive ceilings, the limit bounds, the gates and the
 ladder.
@@ -43,7 +50,7 @@ ladder.
 When a record is too long for one call the controller splits it into half-overlapped segments
 and calls the law once per segment, in index order; each call carries that segment only, and the
 controller joins the drives with a window that sums to one, then sets every record line outside
-the band, and DC, to zero. `paired` works on whatever span it
+the band, and DC, to zero, then tapers the joined drive to rest. `paired` works on whatever span it
 is given, so its manifest says `segmented(true)`. A law that needs the whole record at once says
 `segmented(false)` and is refused a record the controller would split.
 

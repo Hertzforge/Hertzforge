@@ -526,6 +526,10 @@ pub struct CaseMeasure {
     /// For a case judged on a band's spectral error, the last full-level
     /// play's ([`band_spectral_error`]), dB.
     pub band_spectral_error_db: Option<f64>,
+    /// The largest first or last sample of any drive the station played, in
+    /// percent of that drive's peak in its play, over every play; 0 with no
+    /// play.
+    pub worst_end_pct: f64,
     /// The law's slowest call and its budget, s.
     pub slowest_call_s: f64,
     pub budget_s: f64,
@@ -701,6 +705,7 @@ pub fn run_case_on_grid(
     // band's spectral error.
     let reference_full = e.reference_full().to_vec();
     let mut band_spectral_error_db = None;
+    let mut worst_end_pct = 0.0f64;
     let end = loop {
         let (state, phase) = e.state();
         if state == hertzforge_mimo_twr::RunState::Finished {
@@ -711,6 +716,7 @@ pub fn run_case_on_grid(
             _ => e.play().map(|_| ()),
         };
         for rec in e.take_play_records() {
+            worst_end_pct = worst_end_pct.max(end_pct(&rec));
             if let Some(v) = band_spectral_error(spec, &reference_full, &rec) {
                 band_spectral_error_db = Some(v);
             }
@@ -744,6 +750,7 @@ pub fn run_case_on_grid(
         limited_plays: plays.iter().filter(|p| p.limited).count(),
         limit_peak,
         band_spectral_error_db,
+        worst_end_pct,
         slowest_call_s: calls.iter().fold(0.0f64, |m, c| m.max(c.took_s)),
         budget_s: calls.iter().fold(0.0f64, |m, c| m.max(c.budget_s)),
         took_s: started.elapsed().as_secs_f64(),
@@ -762,6 +769,24 @@ pub fn run_case_on_grid(
         },
         measure,
     ))
+}
+
+/// The largest first or last sample of any of `rec`'s drives, in percent of
+/// that drive's peak; 0 for a drive that is all zero.
+pub fn end_pct(rec: &hertzforge_mimo_twr::PlayRecord) -> f64 {
+    let n = rec.record_len;
+    rec.drives
+        .chunks(n.max(1))
+        .filter(|x| x.len() == n && n > 0)
+        .map(|x| {
+            let pk = x.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            if pk > 0.0 {
+                100.0 * x[0].abs().max(x[n - 1].abs()) / pk
+            } else {
+                0.0
+            }
+        })
+        .fold(0.0f64, f64::max)
 }
 
 fn round(v: f64) -> Value {
