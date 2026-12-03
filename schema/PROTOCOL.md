@@ -2132,8 +2132,10 @@ Result column is the `random.state` object below.
   when the run takes the request, at the end of the control loop in progress. From `armed` or
   `review` it ends at once.
 - **`random.abort`** ends the run within one control loop (`grid.loop_s`), without the shutdown
-  ramp; the station takes the drive down with its own stop. The outcome is `operator_abort`. It
-  answers when the loop has ended.
+  ramp; the station takes the drive down with its own stop. The outcome is `operator_abort` and
+  the finished phase `aborted`, from any live state, a controlled stop's ramp-down included; the
+  log has an "abort requested by" entry naming who sent it, as a stop has. It answers when the
+  loop has ended.
 - `random.stop` and `random.abort` are accepted from any connection (see "Controller and
   Observers"); every other verb in this table needs control.
 - `random.stop` and `random.abort` on a run that is not live answer with the state, unchanged.

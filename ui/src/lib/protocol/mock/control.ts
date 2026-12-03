@@ -2388,7 +2388,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				if (random && isLive()) {
 					random.endedBy = clientName(conn);
 					addLog('note', `abort requested by ${random.endedBy}`);
-					finish(random, 'operator_abort', 'stopped');
+					finish(random, 'operator_abort', 'aborted');
 				}
 				return stateOf(random);
 			},

@@ -848,7 +848,7 @@ async fn an_observer_aborts_and_the_answer_comes_when_the_loop_has_ended() {
         r["state"], "finished",
         "abort answers when the loop has ended: {r}"
     );
-    assert_eq!(r["phase"], "stopped");
+    assert_eq!(r["phase"], "aborted");
     assert_eq!(r["end"]["outcome"], "operator_abort");
     assert!(
         r["end"]["message"].as_str().unwrap().contains("observer"),

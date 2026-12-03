@@ -493,3 +493,56 @@ async fn an_operator_stop_at_full_level_passes_through_ramping_down() {
         assert_stopped_through_ramp_down(&phases, &whys, &end);
     }
 }
+
+/// An abort during a controlled stop's ramp-down ends the run `operator_abort`,
+/// and the record says so as it does for a stop: an "abort requested by" entry
+/// naming who sent it, and a state change to `aborted`, not `stopped`. Red
+/// before: no request entry, and "ramping down to stopped".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abort_during_the_ramp_down_is_logged_and_ends_aborted() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    config["control"]["shutdown_ramp_s"] = json!(20.0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.pump(Duration::from_millis(600)).await;
+    let s = c.ok("random.stop", json!({})).await;
+    assert_eq!(s["phase"], "ramping_down", "{s}");
+    c.pump(Duration::from_millis(400)).await;
+    let r = c.ok("random.abort", json!({})).await;
+    assert_eq!(r["end"]["outcome"], "operator_abort", "{r}");
+    assert_eq!(r["phase"], "aborted", "{r}");
+    let folder = PathBuf::from(r["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    let asked: Vec<&Value> = log
+        .iter()
+        .filter(|e| e["data"]["action"] == "abort")
+        .collect();
+    assert_eq!(asked.len(), 1, "{log:?}");
+    assert!(
+        asked[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("abort requested by Shell"),
+        "{}",
+        asked[0]
+    );
+    let phases = phase_changes(&log);
+    assert_eq!(
+        phases.last().map(String::as_str),
+        Some("ramping_down>aborted"),
+        "{phases:?}"
+    );
+}

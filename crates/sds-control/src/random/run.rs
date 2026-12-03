@@ -506,15 +506,7 @@ impl Actor {
                 }
             }
             Cmd::Abort { by, reply } => {
-                if self.view.state.is_live() {
-                    self.shared.add_log_data(
-                        "note",
-                        format!("abort requested by {by}"),
-                        Some(json!({"action": "abort", "by": by})),
-                    );
-                    self.stopped_by = by;
-                    self.end("operator_abort", "stopped", None, None);
-                }
+                self.operator_abort(Some(by));
                 self.publish();
                 let _ = reply.send(Ok(()));
             }
@@ -985,11 +977,31 @@ impl Actor {
         }
     }
 
+    /// The operator's abort: its request in the log, naming who sent it, then the
+    /// end. The abort's signal can end the run before its queued request is taken
+    /// (a loop it cut short, a ramp-down in progress); the name then comes from
+    /// the socket's thread, which set it before the signal.
+    fn operator_abort(&mut self, by: Option<String>) {
+        if !self.view.state.is_live() {
+            return;
+        }
+        let by = by
+            .or_else(|| self.shared.ended_by.lock().ok().and_then(|b| b.clone()))
+            .unwrap_or_else(|| self.stopped_by.clone());
+        self.shared.add_log_data(
+            "note",
+            format!("abort requested by {by}"),
+            Some(json!({"action": "abort", "by": by})),
+        );
+        self.stopped_by = by;
+        self.end("operator_abort", "aborted", None, None);
+    }
+
     /// Ended by the operator's signal while a long call ran.
     fn interrupted(&mut self) -> bool {
         match self.shared.signal.load(Ordering::SeqCst) {
             ABORT => {
-                self.end("operator_abort", "stopped", None, None);
+                self.operator_abort(None);
                 true
             }
             STOP => {
@@ -1040,7 +1052,7 @@ impl Actor {
 
     fn tick(&mut self) {
         if self.shared.signal.load(Ordering::SeqCst) == ABORT {
-            self.end("operator_abort", "stopped", None, None);
+            self.operator_abort(None);
             return;
         }
         let Some(svc) = self.svc.as_mut() else {
