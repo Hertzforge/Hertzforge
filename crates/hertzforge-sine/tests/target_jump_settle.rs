@@ -1,10 +1,12 @@
-//! A jump in the profile's target re-opens the settle window, as a rung change and a
-//! commanded retune do. On a shaker bench (2026-12-02) a stepped sine stepping across
+//! A jump in the profile's target scales the drive by the target's ratio and re-opens
+//! the settle window. On a shaker bench (2026-12-02) a stepped sine stepping across
 //! MIL-STD-810H Table 528.1-I's break (displacement halved from 25 to 26 Hz) arrived
 //! 5.3 dB over the new target with the drive that held the old one, and the
 //! high-side scalar abort tripped before the servo could bring it down. Here a sweep
-//! crosses a 6 dB break in two ticks: before the fix it trips `ScalarAbort { high }`;
-//! after it, the crossing rides the window and a dead loop afterwards still trips.
+//! crosses a 6 dB break in two ticks. Before the fix it trips `ScalarAbort { high }`;
+//! with the window alone it rides through but over-tests the article by about 6 dB;
+//! with the scaling the drive arrives on the new target, and a dead loop afterwards
+//! still trips.
 
 use hertzforge_dsp::sine::AmplitudeServo;
 use hertzforge_dsp::tracking::BandwidthMode;
@@ -139,4 +141,44 @@ fn a_target_jump_rides_the_settle_window_and_a_dead_loop_still_trips() {
         Some(TripKind::ScalarAbort { ref side, .. }) if side == "low" => {}
         other => panic!("a dead loop after the window must trip ScalarAbort low; got {other:?}"),
     }
+}
+
+/// The over-test the article sees across the break: the drive (the response, on this
+/// unity plant) against the new target, in dB, as the largest 64-sample peak from
+/// just after the crossing on. The window alone held the trip off but let the old
+/// drive through: about +6 dB.
+#[test]
+fn a_target_jump_does_not_over_test_the_article() {
+    let (mut step, handles) = step();
+    let mut prev = Vec::new();
+    tick_feedback(&mut step, &mut prev, 500);
+    let mut samples = Vec::new();
+    let mut drive = Vec::new();
+    for _ in 0..700 {
+        let input: Vec<f32> = if prev.len() == TICK_FRAMES {
+            prev.clone()
+        } else {
+            vec![0.0; TICK_FRAMES]
+        };
+        step.process(&input, TICK_FRAMES, &mut drive);
+        samples.extend_from_slice(&drive);
+        prev = drive.clone();
+    }
+    assert!(
+        !handles.abort.is_tripped(),
+        "{:?}",
+        handles.abort.take_record()
+    );
+    // From 30 ticks in (about 303 Hz, past the break) to the end: target 0.5 g.
+    let after = &samples[30 * TICK_FRAMES..];
+    let worst = after
+        .chunks(64)
+        .map(|c| c.iter().fold(0.0f32, |m, x| m.max(x.abs())))
+        .fold(0.0f32, f32::max);
+    let worst_db = 20.0 * (f64::from(worst) / 0.5).log10();
+    println!("worst over the new target after the break: {worst_db:+.2} dB");
+    assert!(
+        worst_db < 1.0,
+        "the drive that held the old target reached the article: {worst_db:+.2} dB over the new one"
+    );
 }

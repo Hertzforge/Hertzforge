@@ -1795,21 +1795,24 @@ impl SineProcessStep {
             self.settle_remaining = self.settle_ticks;
             self.last_level_db = level_now;
         }
-        // A jump in the profile's own target between two ticks is the same
-        // transient as a rung change: the drive that held the old target arrives at
-        // the new one before the servo has moved it. A stepped sine stepping across
-        // a profile break (MIL-STD-810H Table 528.1-I halves the displacement from
-        // 25 to 26 Hz) arrived 5.3 dB over the new target on a shaker bench and
-        // aborted; a level change and a jog re-opened the window, a step did not.
-        // Ordinary steps and sweeps move the target far less than
-        // `TARGET_JUMP_DB` in one tick and keep their protections.
+        // A jump in the profile's own target between two ticks: the drive that held
+        // the old target arrives at the new one before the servo has moved it. A
+        // stepped sine stepping across a profile break (MIL-STD-810H Table 528.1-I
+        // halves the displacement from 25 to 26 Hz) arrived 5.3 dB over the new
+        // target on a shaker bench and aborted. The target's ratio is known exactly,
+        // so the drive in force is scaled by it on the jump tick (below, outside a
+        // resonance search, whose drive is held), and the settle window re-opens for
+        // what the plant's own change across the break leaves. Ordinary steps and
+        // sweeps move the target far less than `TARGET_JUMP_DB` in one tick.
         let profile_target = self.profile.target_accel_g_pk(f).unwrap_or(f64::NAN);
+        let mut target_jump = None;
         if profile_target.is_finite()
             && profile_target > 0.0
             && self.last_profile_target_g.is_finite()
             && self.last_profile_target_g > 0.0
             && (20.0 * (profile_target / self.last_profile_target_g).log10()).abs() > TARGET_JUMP_DB
         {
+            target_jump = Some(profile_target / self.last_profile_target_g);
             self.settle_remaining = self.settle_remaining.max(self.settle_ticks);
         }
         self.last_profile_target_g = profile_target;
@@ -1860,6 +1863,12 @@ impl SineProcessStep {
             if settling {
                 self.settle_remaining -= 1;
             }
+        }
+
+        if let Some(ratio) = target_jump.filter(|_| !rstd_probe) {
+            // The law sees the scaled drive as the drive in force (and follows a
+            // drive the core lowered); the drive guard below still bounds it.
+            self.current_drive_scale *= ratio;
         }
 
         // 4. Composite the control channels' tracked amplitudes.
