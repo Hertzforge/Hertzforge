@@ -1395,10 +1395,16 @@ impl RandomService {
         // composites the control PSDs with: the drive is common, so each control's
         // PSD is `|H_i|^2` times the drive's, and the composite's gain is the
         // composite of the `|H_i|^2`.
+        //
+        // The estimate is H1, `Gxy/Gxx`: response noise averages out of the cross
+        // spectrum, where `sqrt(Gyy/Gxx)` reads high by 1/coherence in power and
+        // would seed the drive that much low wherever the response SNR is poor
+        // (the bottom of a shaker's band). The drive is the commanded signal, so
+        // there is no input noise to bias H1 low.
         let per_channel: Vec<ChannelEstimate> = all_chan
             .iter()
             .map(|rec| {
-                hertzforge_dsp::frf::h_estimate_hv_with_coherence(
+                hertzforge_dsp::frf::h_estimate_h1_with_coherence(
                     &last_drive,
                     rec,
                     self.loop_cfg.fs_hz,
@@ -3953,10 +3959,11 @@ impl RandomService {
     }
 
     /// The complex FRF from the last sysID, drive to composite control response,
-    /// per bin (empty before one has run): `hertzforge_dsp::h_estimate_hv`'s
-    /// estimate, `|H| = sqrt(Gyy/Gxx)` with the phase of the cross spectrum, whose
-    /// phase is that of `Y/X` (a delay lags). [`Self::frf_mag2`] is its squared
-    /// magnitude. For the run's record; control reads `frf_mag2` only.
+    /// per bin (empty before one has run): the H1 estimate of
+    /// `hertzforge_dsp::frf::h_estimate_h1_with_coherence`, `H = Gxy/Gxx`, whose
+    /// magnitude is `|Gxy|/Gxx` and whose phase is that of `Y/X` (a delay lags).
+    /// [`Self::frf_mag2`] is its squared magnitude, the `|H|^2` the control law
+    /// is seeded from. For the run's record; control reads `frf_mag2` only.
     pub fn frf_complex(&self) -> &[(f64, f64)] {
         &self.h_complex
     }

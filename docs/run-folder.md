@@ -670,7 +670,7 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`) |
 | `streams/drives` | Every enabled drive as the device accepted it, in volts (`kind` `drives`) |
 | `results/reference` | The reference and its alarm and abort bands at 0 dB on the run's lines (`kind` `envelope`, kept as arrays) |
-| `results/identification_frf` | The system identification's complex transfer function, drive to control response (`kind` `frf`) |
+| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the plant gain the control law starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
 | `results/control_psd` | Each control channel's spectrum and the composite (`kind` `psd`, one record per keeping) |
 | `results/response_psd` | Every enabled input's spectrum (`kind` `psd`, one record per keeping) |

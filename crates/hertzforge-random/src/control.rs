@@ -95,10 +95,11 @@ pub struct LoopInputs<'a> {
     pub target_psd: &'a [f64],
     /// Measured composite control PSD (post-[`composite_psd`]), same grid, `g^2/Hz`.
     pub measured_psd: &'a [f64],
-    /// Per-bin plant gain magnitude-squared `|H|^2` estimate (drive->response).
+    /// Per-bin plant gain magnitude-squared `|H|^2` estimate (drive->response):
+    /// the H1 estimate `|Gxy|^2/Gxx^2`, which response noise does not bias.
     pub h_mag2: &'a [f64],
     /// Per-bin ordinary coherence `gamma^2` in `[0,1]` from
-    /// [`hertzforge_dsp::frf::h_estimate_hv_with_coherence`].
+    /// [`hertzforge_dsp::frf::h_estimate_h1_with_coherence`].
     pub coherence: &'a [f64],
     /// The controller's current overall level in dB (0 dB = full shaped target).
     pub current_level_db: f64,

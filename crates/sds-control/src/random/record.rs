@@ -580,10 +580,12 @@ pub fn limit_result(limit: &LimitLines, table: &ChannelTable) -> Described {
 /// A cross term from the controller's estimate to the file's convention,
 /// `conj(X) Y` (Bendat and Piersol; `docs/hforge-format.md`, "Conventions").
 ///
-/// The identification's FRF comes from `hertzforge_dsp::frf::h_estimate_hv`,
-/// whose forward transform has the positive exponent and whose cross spectrum
-/// is `X conj(Y)` on those spectra: the two flips cancel, so its values ARE
-/// `conj(X) Y / |X|^2` in standard terms already, and a delay lags. This is the
+/// The identification's FRF comes from `hertzforge_dsp::frf` (the H1 estimate
+/// `h_estimate_h1_with_coherence` for single-output Random, magnitude
+/// `|Gxy|/Gxx`; `h_estimate_hv` and its coherence variant elsewhere, magnitude
+/// `sqrt(Gyy/Gxx)`). Each has the positive-exponent forward transform and the
+/// cross spectrum `X conj(Y)` on those spectra: the two flips cancel, so its
+/// phase IS that of `conj(X) Y` in standard terms already, and a delay lags. This is the
 /// one place that says so; a change of either flip in the estimator must change
 /// it, and `a_delay_lags_in_the_recorded_frf` fails until it does.
 pub fn frf_to_file(h: &[(f64, f64)]) -> Vec<(f64, f64)> {
