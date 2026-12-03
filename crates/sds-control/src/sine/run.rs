@@ -1461,7 +1461,14 @@ impl Actor {
         for ch in overloaded.iter().filter(|c| !self.overloaded.contains(c)) {
             self.shared.add_log_data(
                 "overload",
-                format!("channel {ch} overloaded its input range"),
+                // Sine's overload is the tracked amplitude at 95 % of the abort band's
+                // top, held for the run (`PROTOCOL.md`), not the input's range: the
+                // bench (2026-12-02) logged "overloaded its input range" for a 1.3 g
+                // peak on a 450 g row.
+                format!(
+                    "channel {ch} reached 95 % of its abort band's top (the overload indicator \
+                     stays on for the rest of the run)"
+                ),
                 Some(json!({"channel": ch, "at_hz": st.freq_hz, "level_db": st.level_db})),
             );
         }

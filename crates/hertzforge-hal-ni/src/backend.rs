@@ -1890,7 +1890,10 @@ impl Backend for NiBackend {
             self.ramp_drive_to_zero(CONTROLLED_STOP_RAMP_MS);
             if let Ok(d) = self.drv() {
                 if let Some(ao) = self.ao {
-                    let _ = d.stop_task(ao);
+                    let stopped = d.stop_task(ao);
+                    if ni_diag_enabled() {
+                        eprintln!("[ni-diag] stop(): AO stop_task -> {stopped:?}");
+                    }
                     // UNRESERVE, or the next start is a zombie: a stopped but
                     // still-reserved non-regenerating AO keeps its transfer
                     // position, and restarting it "succeeds" while consuming
@@ -1899,10 +1902,19 @@ impl Backend for NiBackend {
                     // 2026-07-30 and dodged by never stopping). Unreserved,
                     // the restart's prefill + start is the same known-good
                     // path as first bring-up.
-                    let _ = d.task_control(ao, val::TASK_UNRESERVE);
+                    let unreserved = d.task_control(ao, val::TASK_UNRESERVE);
+                    if ni_diag_enabled() {
+                        eprintln!("[ni-diag] stop(): AO unreserve -> {unreserved:?}");
+                    }
                 }
                 if let Some(ai) = self.ai {
-                    let _ = d.stop_task(ai);
+                    let stopped = d.stop_task(ai);
+                    if ni_diag_enabled() {
+                        eprintln!(
+                            "[ni-diag] stop(): AI stop_task -> {stopped:?}, kept reserved {}",
+                            self.keeps_ai_reserved_on_stop()
+                        );
+                    }
                     // An input task with IEPE inputs stays RESERVED: the stop
                     // returns the explicitly committed task to committed, and
                     // its excitation current stays on for the whole test -

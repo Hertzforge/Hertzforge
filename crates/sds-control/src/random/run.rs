@@ -445,6 +445,12 @@ impl Actor {
 
     fn set(&mut self, state: State, phase: &'static str) {
         if self.view.state != state || self.view.phase != phase {
+            if self.view.phase == "full_level" && phase == "ramping_down" {
+                // The last loop at full level, kept before the controlled stop ramps
+                // the drive down. The end record comes after the ramp, so without
+                // this a completed run held no spectrum taken at full level.
+                self.keep_spectra("full_level");
+            }
             if self.view.phase != phase {
                 self.shared.add_log_data(
                     "state",

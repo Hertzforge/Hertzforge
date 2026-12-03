@@ -1657,8 +1657,19 @@ impl SrsShockService {
             measured_srs: measured_srs.clone(),
         });
 
-        // --- kinematic ceilings (pure-integrator kinematics) -------
-        let kin = self.store.get(seq).map(|r| r.kinematics);
+        // --- kinematic ceilings (pure-integrator kinematics, offset removed) ---
+        // The record's own kinematics are the pure double integral, as the store
+        // keeps them. The ceilings judge the record with the sensor's offset taken
+        // out first: a constant offset integrates to a parabola, and on a shaker
+        // bench (2026-12-02) 0.011 g over a 2.5 s record read as 12.9 in pk-pk and
+        // tripped the displacement ceiling. The offset is the record's mean: the
+        // table starts and ends the record at rest, and the pulse's wavelets carry
+        // no net velocity, so the true acceleration's mean is about zero. Only the
+        // constant is removed; low-frequency motion still integrates.
+        let kin = self
+            .store
+            .get(seq)
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, r.peak_accel_g()));
         if let Some(k) = kin {
             let checks = [
                 ("accel", k.peak_accel_g, self.cfg.kinematic_abort.accel_g),
@@ -1872,7 +1883,13 @@ impl SrsShockService {
         judged: Option<&EnvelopeCheck>,
         facts: &PlayedFacts,
     ) {
-        let kin = self.store.get(seq).map(|r| r.kinematics);
+        // The row reports the kinematics the ceilings judged (velocity and
+        // displacement with the offset removed, acceleration as measured), so the
+        // record and the decision agree.
+        let kin = self
+            .store
+            .get(seq)
+            .map(|r| ceiling_kinematics(&r.time_history, r.fs_hz, r.peak_accel_g()));
         let (mut worst, mut worst_band) = (None::<f64>, None::<usize>);
         let scale = 10.0_f64.powf(level_db / 20.0);
         for (b, (&t, &m)) in self.target_full.iter().zip(measured_srs).enumerate() {
@@ -2492,3 +2509,22 @@ fn interp_clamped(xs: &[f64], ys: &[f64], x: f64) -> f64 {
 
 #[cfg(test)]
 mod tests;
+
+/// The kinematics the ceilings judge: velocity and displacement from the record
+/// with its mean (the sensor's offset) taken out, then the pure double integral;
+/// the peak acceleration as measured (`measured_peak_g`, the stored record's), so
+/// the acceleration ceiling and the row see the acceleration the sensor read.
+fn ceiling_kinematics(
+    accel_g: &[f64],
+    fs_hz: f64,
+    measured_peak_g: f64,
+) -> hertzforge_dsp::shock::PulseKinematics {
+    if accel_g.is_empty() {
+        return hertzforge_dsp::shock::pulse_kinematics(accel_g, fs_hz);
+    }
+    let offset = accel_g.iter().sum::<f64>() / accel_g.len() as f64;
+    let corrected: Vec<f64> = accel_g.iter().map(|a| a - offset).collect();
+    let mut k = hertzforge_dsp::shock::pulse_kinematics(&corrected, fs_hz);
+    k.peak_accel_g = measured_peak_g;
+    k
+}

@@ -1635,6 +1635,79 @@ impl RandomService {
         kin.is_active().then_some(kin)
     }
 
+    /// The control band's lines the law's trust gate holds, from the identification:
+    /// a line whose coherence is under `trust_coherence_floor`, or whose gain is under
+    /// `trust_h_floor_frac` of the in-band peak, the law's own rule
+    /// (`HinvLaw::untrusted_mask`).
+    pub fn untrusted_lines(&self) -> Vec<usize> {
+        let (lo, hi) = self.band;
+        let hi = hi.min(self.h_mag2.len()).min(self.coherence.len());
+        if lo >= hi {
+            return Vec::new();
+        }
+        let peak = self.h_mag2[lo..hi].iter().copied().fold(0.0f64, f64::max);
+        let frac = self.cfg.hinv.trust_h_floor_frac;
+        let floor2 = frac * frac * peak;
+        (lo..hi)
+            .filter(|&k| self.is_control_line(k))
+            .filter(|&k| {
+                self.coherence[k] < self.cfg.hinv.trust_coherence_floor || self.h_mag2[k] < floor2
+            })
+            .collect()
+    }
+
+    /// A line the loop controls: inside the band with a reference to hold. A band-edge
+    /// line whose reference is zero (below a 20 Hz profile's first breakpoint) is not
+    /// one, and the trust gate's note must not count it (bench, 2026-12-02: the note
+    /// named 18.8 Hz on a 20 Hz profile).
+    fn is_control_line(&self, k: usize) -> bool {
+        self.full_target.get(k).is_some_and(|t| *t > 0.0)
+    }
+
+    /// A log note naming the lines `untrusted_lines` holds, as frequency ranges;
+    /// `None` when every line is trusted.
+    fn untrusted_lines_note(&self) -> Option<String> {
+        let held = self.untrusted_lines();
+        if held.is_empty() {
+            return None;
+        }
+        let (lo, hi) = self.band;
+        let total = (lo..hi.min(self.h_mag2.len()))
+            .filter(|&k| self.is_control_line(k))
+            .count();
+        let df = self.df_hz;
+        let mut ranges: Vec<String> = Vec::new();
+        let mut start = held[0];
+        let mut prev = held[0];
+        for &k in held.iter().skip(1).chain(std::iter::once(&usize::MAX)) {
+            if k != prev + 1 {
+                let (a, b) = (start as f64 * df, prev as f64 * df);
+                ranges.push(if start == prev {
+                    format!("{a:.1} Hz")
+                } else {
+                    format!("{a:.1} to {b:.1} Hz")
+                });
+                start = k;
+            }
+            prev = k;
+        }
+        let shown = ranges.len().min(8);
+        let more = if ranges.len() > shown {
+            format!(" and {} more ranges", ranges.len() - shown)
+        } else {
+            String::new()
+        };
+        Some(format!(
+            "trust gate: {} of {total} control lines will not be corrected (gain under {:.3} of \
+             the in-band peak, or coherence under {:.2}); they keep the shape of their starting \
+             drive for the whole run: {}{more}",
+            held.len(),
+            self.cfg.hinv.trust_h_floor_frac,
+            self.cfg.hinv.trust_coherence_floor,
+            ranges[..shown].join(", ")
+        ))
+    }
+
     /// The coherence gate. If the band coherence is at or above the floor,
     /// engage the loop at the START level and transition `CoherenceGate -> Engaged`.
     /// If below, PARK at `CoherenceHold` (report + event, NEVER auto-raise). Returns
@@ -1673,6 +1746,14 @@ impl RandomService {
                 p.suspend();
             }
             return Ok(false);
+        }
+        // Say before anything drives which control lines the law's trust gate will
+        // never correct. Such a line keeps the shape of its starting drive for the
+        // whole run, and the run said nothing about it: on a stiffness-controlled
+        // shaker a gain floor relative to the in-band peak can hold the bottom of the
+        // band many dB low under the line budget.
+        if let Some(text) = self.untrusted_lines_note() {
+            self.log.push(EventKind::Note { text });
         }
         // HOLD for operator review before anything drives, unless the
         // test bypassed it. The safety gates above have already run and passed
@@ -2743,7 +2824,13 @@ impl RandomService {
             let Some(report) = self.envelope_report(composite) else {
                 return true;
             };
-            self.last_alarm_lines = report.alarm_bins.len();
+            // A line past the abort band is also outside the alarm band. The envelope
+            // files it under `abort_bins` only, so the alarm counts both: under the
+            // line budget a line past the abort band is still a line out of
+            // tolerance, and it must show in the alarm, its count and its worst
+            // value (Mixed Mode counts the same way). Without this, lines held past
+            // the abort band under the budget showed nowhere.
+            self.last_alarm_lines = report.alarm_bins.len() + report.abort_bins.len();
             self.last_abort_lines = report.abort_bins.len();
             // The abort fires at the operator's line budget (`max_lines_out`),
             // not on the first breached bin: per-line Welch scatter at small nAvg
@@ -2758,11 +2845,18 @@ impl RandomService {
                 });
                 return false;
             }
-            self.alarm_active = report.alarmed();
-            if report.alarmed() {
+            let out_of_alarm = report.alarmed() || report.aborted();
+            self.alarm_active = out_of_alarm;
+            if out_of_alarm {
+                // The worst of every line outside the alarm band, abort-band lines
+                // included.
+                let worst = match (report.worst_alarm_db, report.worst_abort_db) {
+                    (Some(a), Some(b)) => Some(if b.abs() >= a.abs() { b } else { a }),
+                    (a, b) => a.or(b),
+                };
                 self.log.push(EventKind::EnvelopeAlarm {
-                    lines: report.alarm_bins.len(),
-                    worst_db: report.worst_alarm_db.unwrap_or(0.0),
+                    lines: self.last_alarm_lines,
+                    worst_db: worst.unwrap_or(0.0),
                 });
             }
         } else {

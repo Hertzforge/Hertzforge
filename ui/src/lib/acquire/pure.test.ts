@@ -59,6 +59,19 @@ describe('setup', () => {
 		expect(toConfig(fromConfig(c))).toEqual(c);
 	});
 
+	it('keeps the law\'s trust gate through a load and a save', () => {
+		const c = toConfig(defaultSetup());
+		expect(c.control?.trust_coherence).toBe(0.5);
+		expect(c.control?.trust_h_floor_frac).toBe(0.05);
+		c.control = { ...c.control, trust_coherence: 0.3, trust_h_floor_frac: 0.01 };
+		const back = toConfig(fromConfig(c));
+		expect(back.control?.trust_coherence).toBe(0.3);
+		expect(back.control?.trust_h_floor_frac).toBe(0.01);
+		const d = defaultSetup();
+		d.control.trust_h_floor_frac = NaN;
+		expect(localErrors(d)['control.trust_h_floor_frac']).toEqual(['Enter a number.']);
+	});
+
 	it('locates every finding the way the editor keys its fields', () => {
 		expect(itemKey({ reason: 'frequency_not_ascending', message: '', row: 2 })).toBe('profile.breakpoints.2.freq_hz');
 		expect(itemKey({ reason: 'first_row_not_anchor', message: '', row: 0 })).toBe('profile.breakpoints.0.kind');

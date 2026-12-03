@@ -1907,6 +1907,8 @@
         "drive_ceiling_vrms": {"type": "number"},
         "drive_abort_vrms": {"type": ["number", "null"]},
         "coherence_floor": {"type": "number"},
+        "trust_coherence": {"type": "number", "minimum": 0, "maximum": 1},
+        "trust_h_floor_frac": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
         "review_after_sysid": {"type": "boolean"},
         "pretest": {
           "type": "object", "additionalProperties": false,
