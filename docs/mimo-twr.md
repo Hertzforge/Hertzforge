@@ -61,7 +61,8 @@ prediction for the structure as identified, at low level.
 ## What a Run Does
 
 1. **Arm.** The station opens with every drive row as an output and every control, monitor and
-   limit row as an input, on one clock. Nothing is driven.
+   limit row as an input, on one clock. Nothing is driven. With a law file, the file is first timed
+   on this run's record (see "Imported Laws").
 2. **Identification.** Independent random on every drive at once, at a level under the references,
    and the controller estimates every control's and limit channel's response to every drive on its
    own frequency grid, with each control's coherence, the lines it trusts and the condition number
@@ -383,6 +384,19 @@ not been checked. The arm's refusal says so too. When one call
 of a law file cannot carry the whole record, the record is passed to it in overlapping segments,
 one call each, and the section says how many: a law that does not accept a segmented call is
 refused for that record.
+
+Before the station opens, Arm (or Start) times a law file on this run's own record, on any
+station: it seeds a separate copy of the law and times one correction on the record's size,
+controls, drives and segments, against the time budget every correction of the run has (a quarter
+of the longer of the record and 4 s). A law file that is over its budget would miss every call
+and stop the run after a few plays, so the arm is refused before anything opens, with the time
+it took, the budget, and what to do: a shorter record, a smaller setup (fewer controls, drives or
+limit channels), or a built-in law. A correction over the budget is timed a second time and the
+better of the two counts, so a busy moment on the computer does not refuse a law that keeps its
+budget. The timing takes up to three of the law's calls, seconds on a long record with many
+channels; the Arm button waits meanwhile. A law within its budget arms, and its time is on the
+run's timeline. Built-in laws are not timed. The budget is the same as before; the run still
+holds every call to it.
 
 ## The Run Screen
 

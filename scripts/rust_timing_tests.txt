@@ -650,6 +650,10 @@ sds-control  test:mimo_twr_law_check  mimo_twr_a_misbehaving_law_fails_and_the_h
 sds-control  test:mimo_twr_law_check  mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file
 sds-control  test:mimo_twr_law_check  mimo_twr_a_wide_band_probe_through_the_check_ends_on_the_unseen_peak_stop
 
+# A law file timed on the run's record when the run arms, on the wall clock: the
+# refusal rests on the iterate being over its budget on this machine
+sds-control  test:mimo_twr_sim_run  mimo_twr_a_law_file_over_its_budget_on_the_record_is_refused_at_arm_and_a_built_in_arms
+
 # The play watch: watched plays whose verdict rests on the watch's wall-clock budget,
 # or on watches that cost a real millisecond a block
 hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_stop_mid_play_ends_two_drives_at_zero_within_the_stated_frames

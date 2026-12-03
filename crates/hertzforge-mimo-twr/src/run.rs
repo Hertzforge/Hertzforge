@@ -58,6 +58,9 @@ pub type WholeCall = fn(
     &PlayInputs<'_>,
 ) -> Result<(Vec<f64>, Vec<PlayOutputs>), (usize, LawFault)>;
 
+mod law_timing;
+pub use law_timing::LawTiming;
+
 /// What a control's envelope is centred on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EnvelopeBasis {

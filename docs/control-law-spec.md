@@ -905,6 +905,7 @@ unusable, and every later call reports that first fault.
 | Guard | Rule |
 |---|---|
 | Acceptance | The shape, the record length and, when the record would be split, `segmented`, each against the manifest before the law is built; a law file's call over the per-call cap is refused (`law_file_over_cap`) |
+| Time before the run | A law file's iterate, timed on the run's own record and segment plan when the run arms (the better of two when the first is over), against the budget of every call; over it, the arm is refused (`law_over_budget`). Built-in laws are not timed |
 | Answer checks | As above, on every call and every segment |
 | Ceilings | Each drive's peak at full level against its ceiling (`over_ceiling`) |
 | Growth caps | The drive's peak and each line of it may rise at most `max_peak_rise_db` and `max_line_rise_db` over the drive last played (`peak_rise`, `bin_rise`) |

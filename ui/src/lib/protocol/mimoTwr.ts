@@ -48,7 +48,8 @@ export type MimoTwrRefusalReason =
 	| 'ceiling_missing'
 	| 'unseen_guard_off'
 	| 'choice_not_offered'
-	| 'station_changed';
+	| 'station_changed'
+	| 'law_over_budget';
 
 /**
  * A MIMO TWR law's catalog entry (PROTOCOL.md, "Control Laws"). The section names `shapes` only;
