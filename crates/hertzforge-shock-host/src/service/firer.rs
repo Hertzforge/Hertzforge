@@ -91,6 +91,38 @@ pub fn quiet_lead_frames(pulse_duration_s: f64, fs_hz: f64) -> usize {
     }
 }
 
+/// The closed loop's quiet margin either side of the compensated pulse, as a
+/// fraction of one period of the control band's low edge (see
+/// [`drive_margin_frames`]).
+pub const DRIVE_MARGIN_PERIODS_OF_BAND_LO: f64 = 0.5;
+
+/// The quiet margin a closed-loop record puts either side of the compensated
+/// pulse, in frames at `fs_hz`: the larger of the quiet surround
+/// ([`quiet_lead_frames`]) and half a period of the control band's low edge.
+///
+/// The drive a closed loop plays is the plant's inverse applied to the
+/// reference, and below the shaker's suspension the inverse is large: the
+/// drive carries slow content at the band's low edge that runs through the
+/// quiet margins, not just the pulse. The core tapers the outer half of each
+/// margin to zero so a record starts and ends at 0 V; on a margin a few
+/// milliseconds long that taper cut a third of the drive's peak away in under
+/// 3 ms, and the cut rang the shaker before its compensation began (2.6 g ahead
+/// of a 5 g sawtooth on the bench). Half a period of the low edge leaves the
+/// slow content time to fall before the taper, which then works on a few
+/// percent of the peak.
+pub fn drive_margin_frames(pulse_duration_s: f64, fs_hz: f64, band_lo_hz: f64) -> usize {
+    let quiet = quiet_lead_frames(pulse_duration_s, fs_hz);
+    if !band_lo_hz.is_finite() || band_lo_hz <= 0.0 || !fs_hz.is_finite() || fs_hz <= 0.0 {
+        return quiet;
+    }
+    let frames = (DRIVE_MARGIN_PERIODS_OF_BAND_LO / band_lo_hz * fs_hz).ceil();
+    if frames.is_finite() && frames >= 0.0 {
+        quiet.max(frames as usize)
+    } else {
+        quiet
+    }
+}
+
 /// Live per-fire channels from the SERVICE into the fire path.
 ///
 /// Grouped into one borrowed struct rather than added as two more positional

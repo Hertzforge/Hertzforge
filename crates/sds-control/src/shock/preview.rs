@@ -14,7 +14,7 @@ use crate::codec::Arrays;
 use crate::protocol::num;
 use hertzforge_dsp::fft::next_pow2;
 use hertzforge_dsp::shock::{pulse_kinematic_series, pulse_kinematics};
-use hertzforge_shock_host::service::firer::quiet_lead_frames;
+use hertzforge_shock_host::service::firer::{drive_margin_frames, quiet_lead_frames};
 use hertzforge_shock_host::{Polarity, ToleranceStandard};
 use serde_json::{json, Value};
 
@@ -66,10 +66,25 @@ pub struct Reference {
 }
 
 /// The reference for `pulse` under `standard` at `fs_hz`.
-pub fn reference(pulse: &WirePulse, standard: ToleranceStandard, fs_hz: f64) -> Reference {
+///
+/// With `band_lo_hz`, on the closed loop's record for a control band whose low
+/// edge it is: the quiet margins are the service's (`drive_margin_frames`), so
+/// the record here is the record the run plays. Without, the pulse alone in
+/// the standard's quiet surround (`quiet_lead_frames`), as the pulse editor
+/// draws it.
+pub fn reference(
+    pulse: &WirePulse,
+    standard: ToleranceStandard,
+    fs_hz: f64,
+    band_lo_hz: Option<f64>,
+) -> Reference {
     let spec = pulse.spec();
     let comp = spec.synthesize(fs_hz);
-    let quiet = quiet_lead_frames(pulse.duration_ms / 1000.0, fs_hz);
+    let duration_s = pulse.duration_ms / 1000.0;
+    let quiet = match band_lo_hz {
+        Some(lo) => drive_margin_frames(duration_s, fs_hz, lo),
+        None => quiet_lead_frames(duration_s, fs_hz),
+    };
     let n_comp = comp.waveform_g.len();
     let record_len = next_pow2(n_comp + 2 * quiet).max(1);
     let sign = match pulse.polarity {
@@ -264,6 +279,7 @@ mod tests {
             &half_sine(super::super::config::default_compensation()),
             ToleranceStandard::Mil810_516,
             51_200.0,
+            None,
         );
         assert!(r.record_len.is_power_of_two());
         let (c0, c1) = r.composite;
@@ -285,12 +301,18 @@ mod tests {
     fn the_libraries_half_sine_shoulders_leave_the_quiet_window_and_rectangular_ones_do_not() {
         let lib = CompensationConfig::default();
         assert_eq!(lib.shape, CompensationShape::HalfSine);
-        let r = reference(&half_sine(lib), ToleranceStandard::Mil810_516, 51_200.0);
+        let r = reference(
+            &half_sine(lib),
+            ToleranceStandard::Mil810_516,
+            51_200.0,
+            None,
+        );
         assert!(!r.quiet_window.inside(), "{:?}", r.quiet_window);
         let r = reference(
             &half_sine(super::super::config::default_compensation()),
             ToleranceStandard::Mil810_516,
             51_200.0,
+            None,
         );
         assert!(r.quiet_window.inside(), "{:?}", r.quiet_window);
         assert!((r.quiet_window.limit_frac - 0.15).abs() < 1e-12);
@@ -302,6 +324,7 @@ mod tests {
             &half_sine(super::super::config::default_compensation()),
             ToleranceStandard::Mil810_516,
             51_200.0,
+            None,
         );
         let b = r.band(0.5);
         let s = r.facts.main_start;
@@ -319,9 +342,9 @@ mod tests {
     #[test]
     fn a_negative_pulse_is_the_positive_one_negated() {
         let mut p = half_sine(super::super::config::default_compensation());
-        let pos = reference(&p, ToleranceStandard::Mil810_516, 20_480.0);
+        let pos = reference(&p, ToleranceStandard::Mil810_516, 20_480.0, None);
         p.polarity = Polarity::Negative;
-        let neg = reference(&p, ToleranceStandard::Mil810_516, 20_480.0);
+        let neg = reference(&p, ToleranceStandard::Mil810_516, 20_480.0, None);
         assert!(pos
             .full_level
             .iter()

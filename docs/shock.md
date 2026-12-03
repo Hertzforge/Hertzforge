@@ -100,6 +100,13 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   from the moment the station starts one pulse to the moment it starts the next. It also sets the
   control law's time budget, a share of it.
 
+Each pulse's record holds the compensated pulse with a quiet margin on either side: the standard's
+quiet surround or half a period of the control band's low edge, whichever is longer (50 ms at a
+10 Hz edge). Below the shaker's suspension the drive needs slow content to make the compensation,
+and it runs into the margins; the controller brings the drive to rest over the outer half of each
+margin, and a margin shorter than that slow content cut it off in a few milliseconds and rang the
+shaker ahead of the pulse.
+
 Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
 NI chassis); the measured record does not include them. Without that silence, the second pulse of
 a run on the NI chassis stopped on an output underflow before its record was through. The cause

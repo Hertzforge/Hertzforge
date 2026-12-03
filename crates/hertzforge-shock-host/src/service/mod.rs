@@ -792,7 +792,12 @@ impl<F: PulseFirer> ClassicalShockService<F> {
                     "at the adopted rate of {adopted} Hz: {e}"
                 )))
             })?;
-            let grid = closed::PulseGrid::new(&self.cfg.spec, adopted, control.polarity);
+            let grid = closed::PulseGrid::new(
+                &self.cfg.spec,
+                adopted,
+                control.polarity,
+                (control.band_lo_hz, control.band_hi_hz),
+            );
             self.quiet_frames = 0;
             self.firer.set_quiet_frames(0);
             self.log.push(EventKind::Note {

@@ -14,7 +14,7 @@
     "how": "declared"
   },
   "name": "drives",
-  "frames": 2304,
+  "frames": 3840,
   "gaps": [],
   "complete": true,
   "fault": null,
@@ -32,24 +32,24 @@
     {
       "first_station_frame": 1280,
       "first_frame": 1280,
-      "frames": 512,
+      "frames": 1280,
       "what": "pulse",
       "pulse": 0,
       "origin": "ladder",
       "level_db": -6,
-      "pre_frames": 104,
-      "station_frame": 1384
+      "pre_frames": 348,
+      "station_frame": 1628
     },
     {
-      "first_station_frame": 1792,
-      "first_frame": 1792,
-      "frames": 512,
+      "first_station_frame": 2560,
+      "first_frame": 2560,
+      "frames": 1280,
       "what": "pulse",
       "pulse": 1,
       "origin": "ladder",
-      "level_db": -0.688810787140247,
-      "pre_frames": 104,
-      "station_frame": 1896
+      "level_db": -0.6868410860289714,
+      "pre_frames": 348,
+      "station_frame": 2908
     }
   ]
 }

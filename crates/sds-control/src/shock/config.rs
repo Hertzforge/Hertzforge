@@ -1763,7 +1763,12 @@ impl WireShock {
         if !pulse_sound {
             return (r, None);
         }
-        let figures = preview::reference(&self.pulse(), self.standard, self.fs_hz);
+        let figures = preview::reference(
+            &self.pulse(),
+            self.standard,
+            self.fs_hz,
+            Some(self.band_hz.0),
+        );
         let record_s = figures.record_len as f64 / self.fs_hz;
         if record_s >= ctx.timeout_s {
             r.errors.push(Item::field(

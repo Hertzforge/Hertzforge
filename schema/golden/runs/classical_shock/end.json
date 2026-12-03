@@ -9,7 +9,7 @@
     "trip": null
   },
   "at_unix": 1794240060.25,
-  "station_frames": 2304,
+  "station_frames": 3840,
   "summary": {
     "pulses_fired": 2,
     "pulses_passed": 2,
@@ -18,13 +18,13 @@
   },
   "streams": {
     "inputs": {
-      "frames": 2304,
+      "frames": 3840,
       "drops": 0,
       "gaps": 0,
       "fault": null
     },
     "drives": {
-      "frames": 2304,
+      "frames": 3840,
       "drops": 0,
       "gaps": 0,
       "fault": null
