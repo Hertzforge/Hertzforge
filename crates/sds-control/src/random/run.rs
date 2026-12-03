@@ -1095,6 +1095,9 @@ impl Actor {
                 match trip {
                     Some(t) => {
                         let during_sysid = self.view.phase == "sysid";
+                        if !during_sysid {
+                            self.keep_trip_spectra();
+                        }
                         let (json, message) = trip_facts(&t, during_sysid);
                         self.shared
                             .add_log_data("trip", message.clone(), Some(json.clone()));
@@ -1564,6 +1567,26 @@ impl Actor {
             r.put_result(&name, d, arrays, Some(line.clone()));
         }
         self.spectra_kept += 1;
+    }
+
+    /// Keep the tripping loop's spectra as a record of their own (`why` `trip`):
+    /// for an envelope abort its composite is the estimate the envelope judged
+    /// (a new level's own estimate can trip while the accumulated one reads
+    /// nearer the reference), so the record shows what the run tripped on.
+    fn keep_trip_spectra(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let Some(mut s) = self.last_spectra.clone() else {
+            return;
+        };
+        if let Some(judged) = svc.trip_judged_psd() {
+            let (lo, hi) = svc.loop_config().band_bins();
+            s.composite = (lo..hi)
+                .map(|k| judged.get(k).copied().unwrap_or(0.0).max(0.0))
+                .collect();
+        }
+        let kept = self.last_spectra.replace(s);
+        self.keep_spectra("trip");
+        self.last_spectra = kept;
     }
 
     /// End the record: the last spectra, `end.json` with the run's end as its

@@ -1160,8 +1160,10 @@ export type ItemReason =
 	// control and limits
 	| 'no_control_channel'
 	| 'weight_unknown_channel'
+	| 'weight_negative'
 	| 'weights_sum_not_positive'
 	| 'limit_unknown_channel'
+	| 'limit_on_control_channel'
 	| 'limit_rows_not_ascending'
 	| 'out_of_range'
 	// MIMO Random setup

@@ -1646,7 +1646,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | Profile | `profile_empty`, `first_row_not_anchor`, `row_level_ambiguous`, `frequency_not_positive`, `frequency_not_ascending`, `psd_negative` | `alarm_wider_than_abort` |
 | Acquisition | `n_pts_not_power_of_two`, `band_above_grid`, `too_few_lines` | |
 | Schedule | `levels_empty`, `levels_not_ascending`, `dwell_missing` | |
-| Control and limits | `no_control_channel`, `weight_unknown_channel`, `weights_sum_not_positive`, `limit_unknown_channel`, `limit_rows_not_ascending` | |
+| Control and limits | `no_control_channel`, `weight_unknown_channel` (a weight on a row the table does not make a control), `weight_negative` (`field` `control.weights[i].weight`), `weights_sum_not_positive`, `limit_unknown_channel`, `limit_on_control_channel` (a limit names a control row; Random limits other inputs), `limit_rows_not_ascending` | |
 | Any number | `out_of_range` (`field` names it, `message` states the range) | |
 | MIMO channels and control space | `control_unknown_channel`, `drive_unknown_channel`, `duplicate_channel`, `no_control_channel`, `no_drive_channel`, `transform_shape`, `transform_rank_deficient`, `backend_not_selected`, and on the simulator `plant_unknown` (the table's enabled inputs by drives is not a size the simulator plays; the message names the sizes it plays) | `transform_ill_conditioned`, `alarm_wider_than_abort` |
 | MIMO reference | `reference_shape`, `reference_too_large_inline`, `reference_not_hermitian`, `reference_not_psd`, `too_few_lines`, `frequency_not_ascending` | `reference_repaired`, `reference_rank_above_drives`, `reference_file_unread` |
@@ -1996,8 +1996,8 @@ and last levels, until stopped; `full_level_s` applies if the ladder is handed b
 
 | Field | Default | Meaning |
 |---|---|---|
-| `composite` | `weighted_avg` | How the control channels (the table's enabled `control` rows) combine: `weighted_avg`, `min` or `max` |
-| `weights` | 1 each | `[{"channel","weight"}]` for control rows |
+| `composite` | `weighted_avg` | How the control channels (the table's enabled `control` rows) combine on each line: `weighted_avg` (the weighted mean of their PSDs, the weights taken as shares of their sum), `min` or `max` (the smallest or largest of their PSDs, each scaled by its weight over the largest weight, so equal weights compare the channels as measured) |
+| `weights` | 1 each | `[{"channel","weight"}]` for control rows, each 0 or above (0 leaves that row out of the composite). A weight does not make a row a control: the table does |
 | `control_dof` | 120 | Statistical degrees of freedom of the control estimate; higher is steadier and slower to adapt |
 | `damping` | 4 | Correction damping, 0 (correct fully every loop) to 10 |
 | `max_lines_out` | 10 | Lines outside the abort band in one loop that trip the envelope abort. Under it, those lines count in the alarm with the lines outside the alarm band |
@@ -2029,13 +2029,22 @@ to the reference's rms over the band, within 1 dB, then measures the system over
 control loops at that drive. The drive never exceeds `max_vrms` (null: no ceiling of its own)
 or `drive_ceiling_vrms`. When the response cannot reach its level within that, or does not settle
 on it, the run ends `sysid_level_unreachable` without driving further. `start_vrms` is greater
-than 0 and at most `max_vrms`. The run's aborts (each channel's `abort` limits, and
+than 0 and at most `max_vrms`. With several control channels it measures each one's transfer
+function from the drive and combines them by the run's `composite` rule and `weights`, as the loop
+combines their spectra, and it measures each limit channel's own. The run's aborts (each channel's `abort` limits, and
 `drive_abort_vrms`) are armed from the first identification drive, exactly as in the control
 loop.
 
 **Limits.** `[{"channel","kind","rows":[{"freq_hz","ceiling"}...]}]`, `kind` `response` or
-`force`, `ceiling` a PSD in the channel's unit squared per Hz. The controller lowers the drive
-where the channel would pass its ceiling. A limit never aborts.
+`force`, `ceiling` a PSD in the channel's unit squared per Hz. `channel` is an enabled input that
+is not a control row (`limit_on_control_channel` otherwise). The controller lowers the drive
+where the channel would pass its ceiling, through that channel's own transfer function from the
+drive as the system identification measured it, so the limited channel is held at its ceiling;
+the run's log says when a limit starts holding the drive down (the channel, its lines and the
+deepest cut) and when it lets go. On the lines a limit holds down, the envelope's low alarm and
+abort bands follow the notch: they are judged against what the lowered drive gives the control
+composite, not against the reference, so a limit deeper than the abort band does not abort its
+own run. The high bands are unchanged. A limit never aborts.
 
 **Feasibility.** Optional `{"shaker","moving_mass_lb","crest_factor"}`: `shaker` is a shaker
 record in the controller's shaker-database form, `moving_mass_lb` is `{"armature","slip_table",
@@ -5388,7 +5397,7 @@ and meaning are theirs, and the field applies as stated here:
 | `limits.drive_vpk_ceiling` | (required) | Sine's: volts peak, above 0, at most 10. The summed drive (random part plus tones) is held at or under it, judged on every frame; how the cut is shared between the parts is the service's, and `limiting` says when it binds |
 | `limits.drive_vpk_abort` | (required) | Sine's: volts peak, at least the ceiling (`abort_below_ceiling`) and at most 10. A summed drive sample at or over it aborts the run (`drive_vpk`) |
 | `limits.kinematic_monitor` | true | Sine's: with `feasibility`, abort when the response's velocity or displacement, read on raw samples (tones in), passes the shaker's rating (`kinematic`). Off, the station's own raw-sample watchdog still trips on each channel's own velocity limit: the switch does not turn raw-sample protection off |
-| `limits.channels` | none | Random's limit rows, `{"channel","kind","rows":[{"freq_hz","ceiling"}]}`, on any enabled input, a control channel too, as Random's, ceilings in the channel's unit squared per Hz. The service lowers the random part where a channel would pass its ceiling; a limit never aborts, and it does not lower a tone |
+| `limits.channels` | none | Random's limit rows, `{"channel","kind","rows":[{"freq_hz","ceiling"}]}`, on any enabled input, a control channel too (Random's own limits name only other inputs), ceilings in the channel's unit squared per Hz. The service lowers the random part where a channel would pass its ceiling; a limit never aborts, and it does not lower a tone |
 | `feasibility` | null | Random's shaker record, moving mass and `crest_factor` (default 3). Checked at configure and arm against the predicted peaks (below) |
 | `operator`, `article`, `notes`, `specification`, `record` | empty, null, `{"streams":true}` | Random's, for the run's record (see Mixed Mode Run Folders): the operator's words, the document and clause the test is run to, and whether the record keeps the inputs and the drive as streams. None of them changes how the run drives |
 | `metadata` | the default fields | Random's |

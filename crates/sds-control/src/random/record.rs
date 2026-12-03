@@ -709,7 +709,8 @@ pub fn spectra_results(s: &Spectra, table: &ChannelTable) -> Vec<Described> {
     let axis = frequency_axis(s.first_hz, s.df_hz);
     let records = json!({"index": "record", "why": "level (the last loop before a level \
                          change), full_level (the last loop at full level, before a controlled \
-                         stop ramps down) or end (the last loop)", "level_db": "the level the loop ran at",
+                         stop ramps down), trip (the loop a protection tripped on; after an envelope abort the \
+                         composite is the estimate the envelope judged) or end (the last loop)", "level_db": "the level the loop ran at",
                          "loop": "the control loop", "frame": "the station frame when it was kept"});
     let mut out = Vec::new();
     let n = s.composite.len();

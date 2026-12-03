@@ -363,11 +363,13 @@ export function itemKey(item: ReportItem): FieldKey | null {
 	if (item.row !== undefined && item.row !== null) {
 		return `profile.breakpoints.${item.row}.${BREAKPOINT_COLUMN[item.reason] ?? 'row'}`;
 	}
+	// A negative weight names its entry; the weights are edited as one field.
+	if (item.reason === 'weight_negative') return 'control.weights';
 	if (item.field) return item.field;
 	if (item.channel !== undefined && item.channel !== null) {
 		// Weights and limits name the channel they refer to.
 		if (item.reason === 'weight_unknown_channel') return 'control.weights';
-		if (item.reason === 'limit_unknown_channel') return 'limits';
+		if (item.reason === 'limit_unknown_channel' || item.reason === 'limit_on_control_channel') return 'limits';
 		return null;
 	}
 	return null;
