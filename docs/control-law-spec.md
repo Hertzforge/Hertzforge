@@ -937,14 +937,19 @@ model lines, 32 768-frame segments). Measured on the built-in law files: the lar
 holds 33.2 MiB of linear memory for each of the three; at the whole largest setup `matrix` holds
 87.7 MiB, reached while it is built, because the law math keeps its own copy of the model's
 response beside the setup the law reads, and the 63 calls of a seed and of an iterate add nothing to
-it. Either is well under the 256 MiB cap.
+it. Either is well under the 256 MiB cap. `followed`, which moves its model, holds the model, the
+last play's spectra and a segmented play's sums between calls: 141.2 MiB at the largest setup with
+the band 20 to 2 000 Hz, and its law file's memory peaked at 182.4 MiB.
 
-**The built-in laws.** `matrix` (the default), `gradient` and `paired` (the contributor's
-template). Each runs natively and as a law file (`laws/twr-mimo-matrix`, `laws/twr-mimo-gradient`,
-`laws/twr-mimo-paired`) from the same mathematics and the same declaration. On the same inputs, on
+**The built-in laws.** `matrix` (the default), `gradient`, `paired` (the contributor's template)
+and `followed` (`matrix` with a model that follows the plays). Each runs natively and as a law file
+(`laws/twr-mimo-matrix`, `laws/twr-mimo-gradient`, `laws/twr-mimo-paired`,
+`laws/twr-mimo-followed`) from the same mathematics and the same declaration. On the same inputs, on
 square, tall and wide setups, over a seed and three plays with a rung change, and on a segmented
-record, the law file gives the native law's drive within 2e-15 V; both forms give the law math's
-stored parity vectors within rounding (8e-16 of the largest sample). Their parameters, what each is
+record, the law file gives the native law's drive within 2e-15 V (within 1e-12 V for `followed`);
+the first three give the law math's stored parity vectors within rounding (8e-16 of the largest
+sample), and `followed` gives the research testbed's within 5e-14 of the largest drive sample and
+1e-11 of the largest model element. Their parameters, what each is
 for and their limits are in `docs/control-laws.md`.
 
 **The check.** Its cases and requirements are written, before any law was run against them, and

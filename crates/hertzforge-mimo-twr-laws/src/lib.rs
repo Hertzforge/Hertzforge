@@ -65,7 +65,7 @@ mod tests {
     fn mimo_twr_the_built_in_laws_are_named_and_the_world_is_twr_mimo() {
         assert_eq!(WORLD.as_str(), "twr_mimo");
         assert_eq!(WORLD.test_type(), "MIMO TWR");
-        for id in ["matrix", "gradient", "paired"] {
+        for id in ["matrix", "gradient", "paired", "followed"] {
             assert!(is_builtin(id), "{id}");
             assert_eq!(builtin_id(id), Some(id));
         }

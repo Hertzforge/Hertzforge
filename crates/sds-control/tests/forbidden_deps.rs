@@ -398,6 +398,7 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-shock-srs-ratio",
     "hertzforge-law-sine-servo",
     "hertzforge-law-twr-correct",
+    "hertzforge-law-twr-mimo-followed",
     "hertzforge-law-twr-mimo-gradient",
     "hertzforge-law-twr-mimo-matrix",
     "hertzforge-law-twr-mimo-paired",

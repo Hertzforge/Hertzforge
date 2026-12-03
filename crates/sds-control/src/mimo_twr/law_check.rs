@@ -1659,9 +1659,9 @@ mod tests {
                 }
             }
         }
-        // matrix and gradient on the wide row, each at two seeds; paired
-        // takes no wide setup.
-        assert_eq!(wide_runs, 4);
+        // matrix, gradient and followed on the wide row, each at two seeds;
+        // paired takes no wide setup.
+        assert_eq!(wide_runs, 6);
         assert!(runs > 40 && played > runs, "{runs} runs, {played} plays");
     }
 

@@ -59,7 +59,7 @@ fn print_table(id: &str, report: &Value) {
     for k in report["cases"].as_array().unwrap() {
         eprintln!(
             "  {:<34} {:<6} {:<5} failed {:<20} number {:<10} plays {} full {} {} ({}) \
-             global {} worst {} limited {} limit {} call {}/{} ms {} s | {} | {}",
+             global {} worst {} limited {} limit {} bands {} dB call {}/{} ms {} s | {} | {}",
             k["case"].as_str().unwrap_or(""),
             if k["scored"] == true {
                 "scored"
@@ -77,6 +77,7 @@ fn print_table(id: &str, report: &Value) {
             k["worst_rms_error_pct"],
             k["limited_plays"],
             k["limit_peak"],
+            k["band_spectral_error_db"],
             k["worst_call_ms"],
             k["budget_ms"],
             k["took_s"],
@@ -255,7 +256,7 @@ async fn controller(c: &mut Client, s: TwrStructure) -> String {
 /// The built-in laws, each checked through the service: every case its
 /// manifest accepts, in the laws crate's order, one event as each starts and
 /// ends, the result reported and not recorded. A built-in is listed as built
-/// in, `matrix` cleared for hardware and `gradient` and `paired` not; the
+/// in, `matrix` cleared for hardware and the simulator-only laws not; the
 /// scored cases `matrix` fails are the ones its facts state. Each case's
 /// numbers are printed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -281,7 +282,7 @@ async fn mimo_twr_check_every_builtin_through_the_service() {
         assert_eq!(r["law"]["id"], id);
         let check = &r["law"]["check"];
         assert_eq!(check["status"], "built_in", "{check}");
-        let sim_only = ["gradient", "paired"].contains(&id);
+        let sim_only = hertzforge_mimo_twr_laws::SIMULATOR_ONLY.contains(&id);
         assert_eq!(check["hardware"], !sim_only, "{check}");
         let cases = report["cases"].as_array().unwrap();
         let names: Vec<&str> = cases.iter().map(|k| k["case"].as_str().unwrap()).collect();
@@ -479,9 +480,9 @@ fn mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_
 }
 
 /// `matrix` arms on hardware as a built-in, as the other modules' built-ins
-/// do, with no check record; `gradient` and `paired` run on the simulator
-/// only and are refused on hardware. The listing says so, and the
-/// simulator takes all three.
+/// do, with no check record; `gradient`, `paired` and `followed` run on the
+/// simulator only and are refused on hardware. The listing says so, and the
+/// simulator takes all four.
 #[test]
 fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never() {
     use hertzforge_random_laws::LawCatalog;
@@ -517,7 +518,7 @@ fn mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never(
     let m = check_of("matrix");
     assert_eq!(m["status"], "built_in", "{m}");
     assert_eq!(m["hardware"], true, "{m}");
-    for id in ["gradient", "paired"] {
+    for id in ["gradient", "paired", "followed"] {
         assert_eq!(arm(id), Some("law_simulator_only"), "{id} armed");
         assert!(sim(id));
         let c = check_of(id);
@@ -541,6 +542,7 @@ fn mimo_twr_a_simulator_only_built_in_says_why_in_the_picker_and_the_refusal() {
     for (id, why) in [
         ("gradient", "its first step is too small"),
         ("paired", "it ignores the coupling between pairs"),
+        ("followed", "it moves its model during the run"),
     ] {
         let check = listed
             .iter()

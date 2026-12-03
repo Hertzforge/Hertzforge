@@ -11,7 +11,7 @@ give.
 
 This guide is for a test engineer who has run single-shaker waveform replication (see
 [twr.md](twr.md)). It covers what a MIMO TWR test holds and what it cannot, how to set one up, the
-three built-in control laws and when to pick which, what the verdict checks, what stops a run, the
+four built-in control laws and when to pick which, what the verdict checks, what stops a run, the
 ladder, imported laws, what a run saves, and the limits of what has been shown. It shares its
 channel table, run bar, setup bar and control-law panel with the other test types.
 
@@ -123,7 +123,8 @@ the size cap.
 The grid (its spacing, or the spacing the run's rate and the record give when left empty), the
 level the identification rises to, the most it may drive, and the coherence floor under which a
 control's line is not trusted. The section states the grid spacing and how long the identification
-is expected to take.
+is expected to take. `followed` reads the same floor: a play's measurement of a control under it
+does not move that control's model.
 
 ### Prediction
 
@@ -187,11 +188,11 @@ with why.
 run should start from, are still being chosen by a tuning study. Until this section is written,
 start from the values the screen fills in and treat none of them as a recommendation.
 
-## The Three Laws
+## The Four Laws
 
 Each law is offered only for the shapes it accepts, and each runs in the controller and as a law
-file from the same mathematics. None changes its model during the run: each corrects through the
-identification as taken.
+file from the same mathematics. All but `followed` correct through the identification as taken;
+`followed` moves its model during the run.
 
 **`matrix`** is the law to start with on a structure that was identified well, and it takes every
 shape. After each play it adds to the drive a share of the identification's regularized inverse
@@ -218,10 +219,23 @@ has no model of the coupling between pairs, and on a strongly coupled structure 
 fail. On a setup with more controls than drives a control no drive is paired with is not corrected
 directly.
 
+**`followed`** is `matrix` with a model that follows the plays, and it takes every shape. After
+each play it moves its model a share of the way toward what the play measured, where the play
+measured it well (a control's coherence in the play at or over the coherence floor set under
+Identification), then corrects as `matrix` does through the moved model. It is for a structure
+expected to differ from its identification in a way the plays can see, such as a resonance that
+moves with level. It runs on the simulator only. Its limits: it learns only where the plays excite
+the structure, it must be told the measurement noise (a parameter), and a model moved by noise or
+distortion corrects toward the wrong structure. On a record too long for one law call the model
+moves once per play, one play late. Where a play is too short for its estimate (fewer windows than
+drives) the model moves only from pairs of plays at one rung, and where it does not move the law
+corrects exactly as `matrix` does. The research behind it, and the law check here, were run at the
+default coherence floor of 0.8.
+
 **Choosing.** Start with `matrix`. If the identification's condition number is high, or the run
 corrects some frequencies wildly from play to play, try `gradient`. Use `paired` only where the
-drives and controls pair up with little coupling. `gradient` and `paired` run on the simulator
-only: a hardware station refuses them, and the law picker says why beside each. `matrix` arms on
+drives and controls pair up with little coupling. `gradient`, `paired` and `followed` run on the
+simulator only: a hardware station refuses them, and the law picker says why beside each. `matrix` arms on
 hardware as a built-in; the check case it fails is stated with the law. A law file arms on
 hardware only once its check has passed. The law reference is in
 [control-laws.md](control-laws.md), "MIMO TWR laws".

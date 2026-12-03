@@ -40,6 +40,7 @@ pub fn file_of(id: &str) -> &'static str {
         "matrix" => "hertzforge_law_twr_mimo_matrix",
         "gradient" => "hertzforge_law_twr_mimo_gradient",
         "paired" => "hertzforge_law_twr_mimo_paired",
+        "followed" => "hertzforge_law_twr_mimo_followed",
         _ => unreachable!(),
     }
 }

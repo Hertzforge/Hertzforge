@@ -22,7 +22,7 @@
 use crate::clamp::GrowthLimits;
 use crate::inverse::{mat_vec, tikhonov_mu, try_line_inverse, Regularization};
 use crate::law::{check_gain, iterate_with, seed_with, Context, Prepared, RecordLaw, Step};
-use crate::model::Model;
+use crate::model::{Model, ModelGrid};
 use crate::refusal::Refusal;
 use crate::C64;
 
@@ -70,6 +70,27 @@ impl MatrixLaw {
         let p = Prepared::new(model, ctx)?;
         let mu = tikhonov_mu(&p.grid, p.band_hz, &p.sqrt_w, params.regularization)?;
         Ok(MatrixLaw { p, params, mu })
+    }
+
+    /// The model it inverts.
+    pub fn model_grid(&self) -> &ModelGrid {
+        &self.p.grid
+    }
+
+    /// Put new values on the model's grid lines from `first` (see
+    /// [`ModelGrid::replace_lines`]) and set the Tikhonov floor again from
+    /// the model, as [`MatrixLaw::new`] sets it. The grid is changed in
+    /// place (no second copy is made); values of the wrong size or not
+    /// finite are refused before anything changes.
+    pub fn replace_model_lines(&mut self, first: usize, values: &[C64]) -> Result<(), Refusal> {
+        self.p.grid.replace_lines(first, values)?;
+        self.mu = tikhonov_mu(
+            &self.p.grid,
+            self.p.band_hz,
+            &self.p.sqrt_w,
+            self.params.regularization,
+        )?;
+        Ok(())
     }
 
     /// The step on one line, `Z x`; `false`, and the line counted in
