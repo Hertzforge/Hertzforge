@@ -15,7 +15,7 @@
   ],
   "first_station_frame": 0,
   "name": "inputs",
-  "frames": 1536,
+  "frames": 2304,
   "gaps": [],
   "complete": true,
   "fault": null,
@@ -23,7 +23,7 @@
     {
       "first_station_frame": 0,
       "first_frame": 0,
-      "frames": 1024,
+      "frames": 1280,
       "what": "identification",
       "pulse": null,
       "level_db": null,
@@ -31,26 +31,26 @@
       "station_frame": 0
     },
     {
-      "first_station_frame": 1024,
-      "first_frame": 1024,
-      "frames": 256,
+      "first_station_frame": 1280,
+      "first_frame": 1280,
+      "frames": 512,
       "what": "pulse",
       "pulse": 0,
       "origin": "ladder",
       "level_db": -6,
       "pre_frames": 104,
-      "station_frame": 1128
+      "station_frame": 1384
     },
     {
-      "first_station_frame": 1280,
-      "first_frame": 1280,
-      "frames": 256,
+      "first_station_frame": 1792,
+      "first_frame": 1792,
+      "frames": 512,
       "what": "pulse",
       "pulse": 1,
       "origin": "ladder",
-      "level_db": -0.6874167738983188,
+      "level_db": -0.688810787140247,
       "pre_frames": 104,
-      "station_frame": 1384
+      "station_frame": 1896
     }
   ]
 }
