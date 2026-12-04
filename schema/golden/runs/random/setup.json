@@ -215,7 +215,7 @@
       "drive_abort_vrms": null,
       "coherence_floor": 0.5,
       "trust_coherence": 0.5,
-      "trust_h_floor_frac": 0.05,
+      "trust_h_floor_frac": 0,
       "review_after_sysid": false,
       "pretest": {
         "averages": 1,
