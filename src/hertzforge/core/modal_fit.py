@@ -78,6 +78,38 @@ from .shapes import ShapeSet, _split_sign
 DAMPING_LIMITS = (1e-4, 0.5)
 
 _POWERS = {'length': 0, 'velocity': 1, 'acceleration': 2}
+
+#: the mode indicators a fit draws and searches: the CMIF, the singular values of the complex
+#: FRF matrix, and the QMIF, those of its quadrature part alone
+INDICATORS = ('cmif', 'qmif')
+
+#: the fraction of a peak's height its half-power crossings are read at, by indicator: a
+#: magnitude falls to 0.707 at the half-power frequencies, the quadrature part to 0.5
+INDICATOR_FRACTION = {'cmif': HALF_POWER, 'qmif': 0.5}
+
+
+def measured_power(frf: Frf, rows: Sequence[int]) -> int:
+    """The power of i omega the records measure, from the first that says: 0 for
+    receptance (displacement over force), 1 for mobility (velocity), 2 for accelerance.
+    Accelerance, the modal-test norm, when none says."""
+    for i in rows:
+        numerator = frf.known_dim(i).partition('/')[0]
+        if numerator in _POWERS:
+            return _POWERS[numerator]
+    return 2
+
+
+def quadrature(values: Any, power: int) -> np.ndarray:
+    """The quadrature part of FRF values that measure the `power` of i omega
+    (`measured_power`): the part a lightly damped real mode puts at its resonance, which the
+    QMIF decomposes. Receptance and accelerance are imaginary there, mobility real.
+
+    Most of the response of modes outside the band is in phase, in the other part, so the
+    quadrature part's peaks stand sharper and two close modes separate more clearly. It
+    assumes nearly real modes: a strongly complex mode, or a channel with a phase error, puts
+    part of each mode in the part left out."""
+    values = np.asarray(values)
+    return values.real if power == 1 else values.imag
 #: what a residue that means mass-normalized shapes has over a force
 _MOTIONS = (*_POWERS, 'angle', 'angular_velocity', 'angular_acceleration')
 
@@ -144,7 +176,7 @@ def adoptable_records(frf: Frf, shapes: ShapeSet,
             and _split_sign(frf.reference_dof[i])[0] in lookup]
 
 
-def _mixed_quantities(frf: Frf, rows: Sequence[int]) -> str:
+def mixed_quantities(frf: Frf, rows: Sequence[int]) -> str:
     """Why these records cannot be fitted together for what they measure, or ''
     when they measure one quantity. The fit holds one power of i omega for all
     of them (accelerance, mobility or receptance), so a velocity record in an
@@ -175,7 +207,7 @@ def fit_refusal(frf: Frf, records: Sequence[int] | None = None,
         rows = adoptable_records(frf, shapes, rows)
         if not rows:
             return 'The shape set has no value at the DOFs of any record of this FRF'
-    why = _missing_pairs(*_fit_table(frf, rows)) or _mixed_quantities(frf, rows)
+    why = _missing_pairs(*_fit_table(frf, rows)) or mixed_quantities(frf, rows)
     return why[0].upper() + why[1:] if why else ''
 
 
@@ -240,17 +272,14 @@ class ModalFitSession:
         self.references: list[str]
         self.responses, self.references, self._places = _fit_table(frf, self.rows)
         missing = (_missing_pairs(self.responses, self.references, self._places)
-                   or _mixed_quantities(frf, self.rows))
+                   or mixed_quantities(frf, self.rows))
         if missing:
             raise ValueError(missing)
         # the measured quantity, from the first record that says;
         # accelerance is the modal-test norm when nothing does
-        self.power: int = 2
-        for i in self.rows:
-            numerator = frf.known_dim(i).partition('/')[0]
-            if numerator in _POWERS:
-                self.power = _POWERS[numerator]
-                break
+        self.power: int = measured_power(frf, self.rows)
+        #: the indicator drawn, searched by Find Mode and read for Q (`set_indicator`)
+        self.indicator: str = 'cmif'
         lines = np.asarray(frf.abscissa, dtype=np.float64)
         matrix = np.zeros((len(lines), len(self.responses), len(self.references)),
                           dtype=np.complex128)
@@ -297,6 +326,8 @@ class ModalFitSession:
         self._residual = None
         self._residual_stamp = None
         self._cmif = None
+        #: the residual's first QMIF singular value, plain and trusted, held as `_cmif` is
+        self._qmif: dict[bool, np.ndarray] = {}
         self.pending: dict[str, Any] = {'frequency': 0.0, 'damping': 0.01,
                         'description': '', 'overridden': False}
         #: the pending mode once Fit Mode has run, before Confirm
@@ -463,6 +494,7 @@ class ModalFitSession:
             self._residual_stamp = stamp
             self._cmif = None
             self._trusted_cmif = None
+            self._qmif = {}
         residual = self._residual
         assert residual is not None
         return residual
@@ -483,7 +515,8 @@ class ModalFitSession:
         same as the full SVD gives, to rounding.
 
         `include_preview` adds the previewed mode (fitted, not yet
-        confirmed). The result is padded with zero rows up to
+        confirmed). Under the QMIF (`set_indicator`) these are the
+        singular values of the synthesis's quadrature part. The result is padded with zero rows up to
         min(responses, references), the number of rows the full SVD
         returns: the extra singular values of a rank-m matrix are zero,
         and the plot's floor test counts rows. None when there is no
@@ -504,11 +537,15 @@ class ModalFitSession:
               for dof in self.references] for mode in modes], axis=1)
         scalars = np.stack([self._mode_scalars(mode) for mode in modes],
                            axis=1)                       # (freqs, m)
+        full = min(len(self.responses), len(self.references))
+        if self.indicator != 'cmif':
+            # a fit's shapes are real (a complex set is refused), so the quadrature part of
+            # U diag(q) V^T is U diag(part of q) V^T and the factoring holds
+            scalars = quadrature(scalars, self.power)
         r_left = np.linalg.qr(left, mode='r')            # (min(nr,m), m)
         r_right = np.linalg.qr(right, mode='r')          # (min(nc,m), m)
         core = np.einsum('im,fm,jm->fij', r_left, scalars, r_right)
         singular = np.linalg.svd(core, compute_uv=False).T   # (k, freqs)
-        full = min(len(self.responses), len(self.references))
         if singular.shape[0] < full:
             singular = np.vstack([
                 singular, np.zeros((full - singular.shape[0],
@@ -544,6 +581,45 @@ class ModalFitSession:
             self._trusted_cmif = np.linalg.svd(
                 residual * self._trust[None, :, None], compute_uv=False)[:, 0]
         return self._trusted_cmif
+
+    # ---- the indicator drawn: CMIF or QMIF -----------------------------------
+
+    def set_indicator(self, indicator: str) -> None:
+        """Draw, search and read Q on the CMIF (`'cmif'`) or the QMIF (`'qmif'`), the
+        singular values of the quadrature part (`quadrature`). The fit itself is unchanged:
+        its modes are always fitted to the complex FRFs, and its damping seeds and bands are
+        read off the CMIF."""
+        if indicator not in INDICATORS:
+            raise ValueError(f'the indicator is one of {", ".join(INDICATORS)}; '
+                             f'not {indicator!r}')
+        self.indicator = indicator
+
+    def _indicated(self, matrix: np.ndarray) -> np.ndarray:
+        """`matrix` as the indicator decomposes it: itself, or its quadrature part."""
+        return matrix if self.indicator == 'cmif' else quadrature(matrix, self.power)
+
+    def measured_singular_values(self) -> np.ndarray:
+        """The measured matrix's singular values under the indicator, (k, lines)."""
+        return np.linalg.svd(self._indicated(self.matrix), compute_uv=False).T
+
+    def residual_singular_values(self) -> np.ndarray:
+        """The residual's singular values under the indicator, (k, lines)."""
+        return np.linalg.svd(self._indicated(self.residual_matrix()), compute_uv=False).T
+
+    def _indicator_curve(self, trusted: bool = False) -> np.ndarray:
+        """The residual's first singular value under the indicator: the curve drawn, or with
+        `trusted` the one Find Mode searches, each channel weighted by its coherence
+        (`_search_cmif`)."""
+        if self.indicator == 'cmif':
+            return self._search_cmif() if trusted else self._residual_cmif()
+        residual = self.residual_matrix()
+        trusted = trusted and self._trust is not None
+        if trusted not in self._qmif:
+            part = quadrature(residual, self.power)
+            if trusted:
+                part = part * self._trust[None, :, None]
+            self._qmif[trusted] = np.linalg.svd(part, compute_uv=False)[:, 0]
+        return self._qmif[trusted]
 
     # ---- suggesting where the next mode is ----------------------------------
 
@@ -616,7 +692,7 @@ class ModalFitSession:
         # without moving on. Frequency alone cannot tell that ridge from
         # a real neighbor (a repeated pair's second mode was shadowed for
         # exactly that reason), and shape can.
-        s1 = self._search_cmif()
+        s1 = self._indicator_curve(trusted=True)
         low, high = self.searched(within)
         inside = (self.frequencies >= low) & (self.frequencies <= high)
         if not inside.any():
@@ -636,7 +712,8 @@ class ModalFitSession:
                     and (free[i] or self._another_mode_at(i))]
         if modes_only:
             measured = np.linalg.svd(
-                self.matrix * (1.0 if self._trust is None else self._trust[None, :, None]),
+                self._indicated(self.matrix)
+                * (1.0 if self._trust is None else self._trust[None, :, None]),
                 compute_uv=False)[:, 0]
             interior = [i for i in interior
                         if s1[i] >= self.NEIGHBOR_FLOOR * measured[i]]
@@ -810,11 +887,11 @@ class ModalFitSession:
         band = self._search_band(index, max(2.0 * damping, 0.005))
         omega = self.omega[band]
         omega_r = 2.0 * np.pi * max(frequency, 1e-9)
-        q = np.abs((1j * omega) ** self.power
-                   / (omega_r ** 2 - omega ** 2
-                      + 2j * damping * omega_r * omega))
+        q = ((1j * omega) ** self.power
+             / (omega_r ** 2 - omega ** 2 + 2j * damping * omega_r * omega))
+        q = np.abs(self._indicated(q))
         peak = float(q.max()) or 1.0
-        height = float(self._residual_cmif()[index])
+        height = float(self._indicator_curve()[index])
         values = np.asarray(height * q / peak, dtype=np.float64)
         return self.frequencies[band], self._displayed(values, unit_system)
 
@@ -881,8 +958,9 @@ class ModalFitSession:
         """
         near = (self.pending['frequency'] if frequency is None
                 else float(frequency))
-        reading = read_half_power(self.frequencies, self._residual_cmif(),
-                                  near, warn=warn, stacklevel=2)
+        reading = read_half_power(self.frequencies, self._indicator_curve(), near,
+                                  fraction=INDICATOR_FRACTION[self.indicator],
+                                  warn=warn, stacklevel=2)
         height = float(self._displayed(np.array([reading.height]),
                                        unit_system)[0])
         return replace(reading, height=height)
@@ -1284,6 +1362,7 @@ class ModalFitSession:
         self._residual = None
         self._cmif = None
         self._trusted_cmif = None
+        self._qmif = {}
         self.preview = None
         return count
 

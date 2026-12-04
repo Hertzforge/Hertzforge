@@ -229,6 +229,33 @@ def test_the_residual_cmif_is_drawn_on_request(project, validate):
     assert state['residual'] and 'CMIF 1, residual' in names()
 
 
+def test_the_fit_is_drawn_on_the_qmif_on_request(project, validate):
+    fit = _two_confirmed(project)
+    fitting.act(fit, 'fit.residual', {'show': True})
+    assert fitting.state(fit)['indicator'] == 'cmif'
+    fitting.act(fit, 'fit.indicator', {'indicator': 'qmif'})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    view = state['view']
+    assert state['indicator'] == 'qmif' and view['title'] == 'FRF: QMIF'
+    assert view['y']['label'] == 'QMIF'
+    names = [s['name'] for s in view['series']]
+    assert {'QMIF 1', 'QMIF 1, synthesized', 'QMIF 1, residual', 'Pending mode'} <= set(names)
+    assert not any(name.startswith('CMIF') for name in names)
+    # the measured curve is the quadrature part's, not the CMIF's
+    session = fit.session
+    expected = np.linalg.svd(session.matrix.imag, compute_uv=False).T[0]
+    first = next(s for s in view['series'] if s['name'] == 'QMIF 1')
+    kept = expected > 0
+    np.testing.assert_allclose(first['y'], expected[kept], rtol=1e-9)
+    fitting.act(fit, 'fit.indicator', {'indicator': 'cmif'})
+    assert fitting.state(fit)['view']['title'] == 'FRF: CMIF'
+    with pytest.raises(ProtocolError, match='"indicator"'):
+        fitting.act(fit, 'fit.indicator', {})
+    with pytest.raises(ProtocolError, match="not 'nmif'"):
+        fitting.act(fit, 'fit.indicator', {'indicator': 'nmif'})
+
+
 def test_the_half_power_reading_is_under_the_cursor(project):
     fit = fitting.start(project, {'frf': 'FRF'})
     reading = fitting.state(fit)['half_power']

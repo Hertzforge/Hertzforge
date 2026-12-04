@@ -630,8 +630,9 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     outside a fit: the singular values of the response-by-reference
     matrix at every line, a missing pair taken as zero
     (`drawing.plot.cmif_curves`, the matrix of
-    `core.matrix_checks.frf_matrix`), one curve per singular value. Values numerically zero are
-    left out. Records "1-8"; blank for every record."""
+    `core.matrix_checks.frf_matrix`), one curve per singular value; or with `indicator` "qmif"
+    those of its quadrature part, the QMIF, whose peaks stand sharper where modes are nearly
+    real. Values numerically zero are left out. Records "1-8"; blank for every record."""
     import hertzforge as hz
     from hertzforge.drawing.plot import cmif_curves
 
@@ -641,19 +642,21 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     frf = project[name]
     records = (chosen_records(params['records'], frf.num_records)
                if params['records'].strip() else None)
+    indicator = params.get('indicator', 'cmif')
+    label = indicator.upper()
     try:
-        singular, x = cmif_curves(frf, records, hz.SI)
+        singular, x = cmif_curves(frf, records, hz.SI, indicator)
     except ValueError as error:
         raise refused(str(error)) from None
     if not np.isfinite(singular).any():
         raise refused(f'no line of {name} is a finite matrix to decompose')
     floor = np.nanmax(singular) * 1e-10
-    lines = [v.drawable(f'CMIF {k + 1}', 'measured', x, singular[k], True)
+    lines = [v.drawable(f'{label} {k + 1}', 'measured', x, singular[k], True)
              for k in range(singular.shape[0]) if np.nanmax(singular[k]) > floor]
     unit = unit_text(str(frf.ordinate_dim[0]))
-    return [v.spectrum(f'CMIF of {name}: {len(lines)} singular value '
+    return [v.spectrum(f'{label} of {name}: {len(lines)} singular value '
                        f'curve{"s" * (len(lines) != 1)}', FREQUENCY,
-                       v.axis('CMIF', unit, 'log'), lines, link='frequency')]
+                       v.axis(label, unit, 'log'), lines, link='frequency')]
 
 
 def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -694,6 +697,10 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
         title += f' ({left} of another quantity left out)'
     return [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
                        lines, link='frequency')]
+
+
+INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
+                  options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
 
 
 OPERATIONS = (
@@ -750,8 +757,9 @@ OPERATIONS = (
     Operation(
         id='project.cmif', title='CMIF', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
-                'modes. Records "1-8"; blank for every record.',
-        params=(FRF, RECORDS), outputs=('spectrum',), run=cmif),
+                'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
+                'where modes are nearly real. Records "1-8"; blank for every record.',
+        params=(FRF, RECORDS, INDICATOR), outputs=('spectrum',), run=cmif),
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '

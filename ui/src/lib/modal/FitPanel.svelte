@@ -11,6 +11,12 @@
 	import Icon from '$lib/shell/Icon.svelte';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
+
+	/** The indicators the fit can be drawn on, as the toggle offers them. */
+	const INDICATORS: ['cmif' | 'qmif', string, string][] = [
+		['cmif', 'CMIF', 'The singular values of the FRF matrix at every line'],
+		['qmif', 'QMIF', "The singular values of the FRFs' quadrature part: the imaginary part of receptance and accelerance, the real part of mobility. Modes outside the band mostly fall in the other part, so close modes stand apart; it assumes nearly real modes"]
+	];
 	import { modeMarks } from './modeMarks';
 
 	interface Props {
@@ -164,12 +170,19 @@
 		<div class="bar" role="toolbar" aria-label="Fit">
 			<button class="btn sm" data-testid="fit-find" onclick={findMode} disabled={fit.busy !== null}>Find Mode</button>
 			<button class="btn primary sm" data-testid="fit-confirm" onclick={confirm} disabled={fit.busy !== null}>Confirm Mode</button>
+			<div class="seg" role="radiogroup" aria-label="Mode indicator" data-testid="fit-indicator">
+				{#each INDICATORS as [value, label, title] (value)}
+					<button type="button" role="radio" data-testid="fit-indicator-{value}" {title}
+						aria-checked={(s.indicator ?? 'cmif') === value} class:on={(s.indicator ?? 'cmif') === value}
+						disabled={fit.busy !== null} onclick={() => fit.showIndicator(value)}>{label}</button>
+				{/each}
+			</div>
 			<span class="sep"></span>
 			{#if s.modes.length}
 				<button class="btn ghost sm" data-testid="fit-refine" onclick={() => fit.refine()} disabled={fit.busy !== null}>Refine</button>
 			{/if}
 			{#if s.modes.length}
-				<label class="toggle" title="Draw the residual's own CMIF: what is left after the confirmed modes, the curve Find Mode hunts">
+				<label class="toggle" title="Draw the residual's own {(s.indicator ?? 'cmif').toUpperCase()}: what is left after the confirmed modes, the curve Find Mode hunts">
 					<input type="checkbox" data-testid="fit-residual" checked={s.residual ?? false} onchange={(e) => fit.showResidual(e.currentTarget.checked)} disabled={fit.busy !== null} />
 					Residual
 				</label>
@@ -184,10 +197,11 @@
 			<span>Cursor <b class="num">{formatFixed(s.pending.frequency, 4)}</b> Hz</span>
 			<span>Damping <b class="num" data-testid="fit-damping">{formatFixed((dragged ?? s.pending.damping) * 100, 3)}</b> %{s.pending.held || dragged !== null ? ' (held)' : ''}</span>
 			{#if s.preview}<span class="preview">Previewing the mode at {formatFixed(s.preview.frequency, 4)} Hz</span>{/if}
+			{#if s.indicator === 'qmif'}<span data-testid="fit-qmif-note" title="The QMIF is the CMIF of the FRFs' quadrature part. A strongly complex mode, or a channel with a phase error, puts part of each mode in the part left out: where the two disagree, trust the CMIF">QMIF: assumes nearly real modes</span>{/if}
 			{#if s.coherence}<span data-testid="fit-weighted" title="Each channel at each line counts by its coherence, γ²/(1 − γ²): a noisy line pulls the fit less">Weighted by {s.coherence}</span>{/if}
 			{#if s.half_power}
 				{@const hp = s.half_power}
-				<span data-testid="fit-half-power" title={hp.notes.join('; ') || 'Q from the half-power width of the residual CMIF peak under the cursor'}>
+				<span data-testid="fit-half-power" title={hp.notes.join('; ') || (s.indicator === 'qmif' ? 'Q from the width of the residual QMIF peak under the cursor, read at half its height, where the quadrature part falls at the half-power frequencies' : 'Q from the half-power width of the residual CMIF peak under the cursor')}>
 					Half-power {#if hp.q !== null && hp.damping !== null}Q <b class="num">{formatFixed(hp.q, 1)}</b>, <b class="num">{formatFixed(hp.damping * 100, 3)}</b> %{:else}not read{/if}
 				</span>
 			{/if}
@@ -273,6 +287,30 @@
 
 	.sep {
 		flex: 1;
+	}
+
+	.seg {
+		display: flex;
+		padding: 2px;
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-md);
+	}
+
+	.seg button {
+		height: 22px;
+		padding: 0 var(--sp-2);
+		font-size: var(--text-xs);
+		color: var(--text-2);
+		background: transparent;
+		border: 0;
+		border-radius: 4px;
+	}
+
+	.seg button.on {
+		color: var(--text-1);
+		background: var(--bg-4);
+		box-shadow: inset 0 0 0 1px var(--line-3);
 	}
 
 	.readout {

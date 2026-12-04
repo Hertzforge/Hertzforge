@@ -754,6 +754,8 @@ def test_cmif_plots_the_whole_frf_with_no_form(plate):
     frf = named(plate, 'frf')
     cmif = next(r for r in table(plate, frf)[0]['rows'] if r['id'] == 'project.cmif')
     assert cmif['ready'] and cmif['fill']['records'] == '' and cmif['fill']['frf'] == frf
+    # drawn as it opens and again as its CMIF/QMIF toggle changes, the toggle in its form
+    assert cmif['live'] and cmif['shows'] and 'indicator' not in cmif.get('omit', [])
 
 
 def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):

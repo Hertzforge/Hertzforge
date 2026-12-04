@@ -909,6 +909,7 @@
         "mac": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/matrixView"}]},
         "coherence": {"type": ["string", "null"]},
         "residual": {"type": "boolean"},
+        "indicator": {"enum": ["cmif", "qmif"]},
         "half_power": {
           "type": "object", "required": ["frequency", "low", "high", "q", "damping", "notes"],
           "properties": {
