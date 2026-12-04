@@ -445,11 +445,31 @@ class ModalFitSession:
         rather than a NaN that stops the whole residual's SVD converging.
         """
         q = self._mode_scalars(mode)
-        shape = mode['shape']
-        residue = np.outer(shape[:len(self.responses)],
-                           [shape[self.coordinate.index(dof)]
-                            for dof in self.references])
+        residue = np.outer(mode['shape'][:len(self.responses)], self._participation(mode))
         return q[:, None, None] * residue[None, :, :]
+
+    def _participation(self, mode):
+        """What this mode's shape at the responses is multiplied by, one value per
+        reference, to give its residues: the residues its fit found, on the shape's scale.
+
+        A fitted mode keeps these apart from its shape at the references. The shape is
+        mass-normalized from the drive points' votes, which ties a drive point's
+        participation to its own response value, and that reciprocal form is not what the
+        least squares fitted: on the plate it differed from the fit by up to 46 %, and the
+        residual rose with each mode confirmed after the eighth. The residual, the synthesis
+        and Refine use the fit; the published set carries the shapes. An adopted mode has
+        no fit of its own and participates as its shape says.
+        """
+        if 'participation' in mode:
+            return mode['participation']
+        shape = mode['shape']
+        return np.array([shape[self.coordinate.index(dof)] for dof in self.references])
+
+    def _fitted_participation(self, shape, direction, residues):
+        """The participation that gives back `outer(direction, residues)` exactly with the
+        shape `_shape_from` made of them, which is the direction times a signed scale."""
+        along = float(direction @ shape[:len(self.responses)])
+        return residues / along if along else np.zeros_like(residues)
 
     def _mode_scalars(self, mode, omega=None):
         """This mode's frequency response, one complex value per line, or at
@@ -532,9 +552,7 @@ class ModalFitSession:
             return None
         left = np.stack([mode['shape'][:len(self.responses)]
                          for mode in modes], axis=1)
-        right = np.stack(
-            [[mode['shape'][self.coordinate.index(dof)]
-              for dof in self.references] for mode in modes], axis=1)
+        right = np.stack([self._participation(mode) for mode in modes], axis=1)
         scalars = np.stack([self._mode_scalars(mode) for mode in modes],
                            axis=1)                       # (freqs, m)
         full = min(len(self.responses), len(self.references))
@@ -791,9 +809,23 @@ class ModalFitSession:
         lying entirely in their span. Two SVDs of one line, on a Find
         Mode click — never on the drag path.
         """
+        # A confirmed mode narrower than a line is that line, not a
+        # resonance with a width a second mode could share, so nothing more
+        # is offered inside its claim by shape. A one-line spike forty times
+        # its neighbors on the plate's FRFs took four of five automatic
+        # modes, each at the search's least damping, once each confirm took
+        # out exactly what its fit found: the real-mode fit leaves the
+        # line's complex part, which lies outside the confirmed shapes' span
+        # and so passed the test below. The plate's repeated pair at
+        # 1142 Hz, 2 % wide, is still found.
+        here = self.frequencies[index]
+        if any(abs(here - mode['frequency']) <= self._claim(mode)
+               and mode['damping'] * mode['frequency'] < 0.5 * self._spacing(index)
+               for mode in self.modes):
+            return False
         covering = [mode['shape'][:len(self.responses)]
                     for mode in self.modes
-                    if abs(self.frequencies[index] - mode['frequency'])
+                    if abs(here - mode['frequency'])
                     <= self._claim(mode)]
         basis = np.array([shape for shape in covering
                           if np.vdot(shape, shape).real > 0.0]).T
@@ -1064,7 +1096,9 @@ class ModalFitSession:
         the peak line, rotated to the nearest real vector; the residues
         come from a least-squares fit of the SDOF term over the half-power
         band, one per reference; a drive point ties down the
-        mass-normalized scale.
+        mass-normalized scale. The residues are kept beside the shape as
+        its participation (`_participation`), which is what the residual
+        loses when the mode is confirmed.
         """
         index = int(np.argmin(np.abs(self.frequencies - frequency)))
 
@@ -1109,7 +1143,8 @@ class ModalFitSession:
         shape, scaled = self._shape_from(direction, residues)
         return {'frequency': frequency, 'damping': damping,
                 'shape': shape, 'description': description,
-                'scaled': scaled}
+                'scaled': scaled,
+                'participation': self._fitted_participation(shape, direction, residues)}
 
     @staticmethod
     def _nearest_real(vector, weights=1.0):
@@ -1287,10 +1322,7 @@ class ModalFitSession:
         # and the ladder's safety net
         prior = []
         for mode in self.modes:
-            phi = mode['shape'][:responses]
-            psi = np.array([mode['shape'][self.coordinate.index(dof)]
-                            for dof in self.references])
-            prior.append(np.outer(phi, psi))
+            prior.append(np.outer(mode['shape'][:responses], self._participation(mode)))
         prior = np.stack(prior).reshape(count, -1)
 
         # Modes couple through the solve only when their bands overlap.
@@ -1317,7 +1349,8 @@ class ModalFitSession:
                 current = [r]
         clusters.append(current)
 
-        refined = [(mode['frequency'], mode['damping'], mode['shape'], mode['scaled'])
+        refined = [(mode['frequency'], mode['damping'],
+                    (mode['shape'], mode['scaled'], self._participation(mode)))
                    for mode in self.modes]
         for members in clusters:
             if len(members) == 1:
@@ -1352,14 +1385,16 @@ class ModalFitSession:
                 # arithmetic to another's
                 if moved < score - 1e-9:
                     poles, shapes = searched, moved_shapes
-            for r, (frequency, damping), (shape, scaled) in zip(members, poles, shapes):
-                refined[r] = (frequency, damping, shape, scaled)
+            for r, (frequency, damping), fitted in zip(members, poles, shapes):
+                refined[r] = (frequency, damping, fitted)
 
-        for mode, (frequency, damping, shape, scaled) in zip(self.modes, refined):
+        for mode, (frequency, damping, (shape, scaled, participation)) in zip(self.modes,
+                                                                              refined):
             mode['frequency'] = float(frequency)
             mode['damping'] = float(damping)
             mode['shape'] = shape
             mode['scaled'] = scaled
+            mode['participation'] = participation
         self.modes.sort(key=lambda entry: entry['frequency'])
         # the caches stamp on the frequencies and dampings, which may not
         # have changed — the shapes did, so the residual is stale and must
@@ -1372,7 +1407,7 @@ class ModalFitSession:
         return count
 
     def _ladder(self, lines, background, basis, prior):
-        """(score, [(shape, scaled) per mode]) of the refine's best
+        """(score, [(shape, scaled, participation) per mode]) of the refine's best
         candidate for one cluster, at the poles `basis` holds.
 
         `lines` are the cluster's lines, `background` the other modes over
@@ -1411,11 +1446,11 @@ class ModalFitSession:
                 matrix = row.reshape(responses, references)
                 u, _s, _vh = np.linalg.svd(matrix)
                 direction = u[:, 0]
-                shape, scaled = self._shape_from(direction, direction @ matrix)
-                shapes.append((shape, scaled))
-                adopted.append(np.outer(
-                    shape[:responses],
-                    [shape[self.coordinate.index(dof)] for dof in self.references]).ravel())
+                residues = direction @ matrix
+                shape, scaled = self._shape_from(direction, residues)
+                participation = self._fitted_participation(shape, direction, residues)
+                shapes.append((shape, scaled, participation))
+                adopted.append(np.outer(shape[:responses], participation).ravel())
             synthesis = background + (basis @ np.stack(adopted)).reshape(
                 len(lines), responses, references)
             if trust is not None:

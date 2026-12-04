@@ -1434,3 +1434,73 @@ def test_records_of_two_quantities_are_refused_and_of_one_are_fitted():
     one = list(range(mixed.num_records - 1))
     assert fit_refusal(mixed, one) == ''
     assert ModalFitSession(mixed, one).power == 2
+
+
+def _miscalibrated_plant(gain=1.3, second=57.0):
+    """Two real modes, four responses by two drive-point references, the second force gauge
+    reading `gain` times low, so its column is `gain` times what reciprocity says. The drive
+    points then disagree about the mass-normalized scale, as noisy or miscalibrated drive
+    points do on a real test."""
+    from hertzforge.core.data import Frf
+
+    responses, references = ['1Z+', '2Z+', '3Z+', '4Z+'], ['1Z+', '3Z+']
+    modes = ((50.0, 0.01, [1.0, 0.6, -0.4, 0.8]), (second, 0.01, [0.5, -0.9, 0.7, 0.3]))
+    f = np.linspace(20.0, 90.0, 1401)
+    omega = 2.0 * np.pi * f
+    rows, response, reference = [], [], []
+    for j, out in enumerate(responses):
+        for k, ref in enumerate(references):
+            value = np.zeros(len(f), dtype=complex)
+            for frequency, damping, shape in modes:
+                w = 2.0 * np.pi * frequency
+                value += (shape[j] * shape[responses.index(ref)] * (gain if k else 1.0)
+                          * (1j * omega) ** 2 / (w ** 2 - omega ** 2 + 2j * damping * w * omega))
+            rows.append(value)
+            response.append(out)
+            reference.append(ref)
+    return Frf(f, np.array(rows), response_dof=response, reference_dof=reference,
+               ordinate_dim='acceleration/force')
+
+
+def test_a_confirmed_mode_takes_out_what_its_fit_found():
+    # The residual is the measurement less the modes as fitted. Subtracting the
+    # mass-normalized shape instead, whose drive-point participation reciprocity ties to its
+    # response there, left a quarter of each mode behind here, and on the plate the residual
+    # rose with every mode confirmed after the eighth.
+    session = ModalFitSession(_miscalibrated_plant())
+    scale = float(np.linalg.norm(session.matrix))
+    for frequency in (50.0, 57.0):
+        session.confirm(frequency, 0.01)
+    assert np.linalg.norm(session.residual_matrix()) < 1e-3 * scale
+    singular = np.linalg.svd(session.synthesis_matrix(), compute_uv=False).T
+    assert np.allclose(session.synthesis_singular_values()[:len(singular)], singular)
+
+
+def test_each_confirm_lowers_the_residual_over_its_band():
+    session = ModalFitSession(_miscalibrated_plant())
+    for _ in range(3):
+        frequency, _damping = session.suggest()
+        band = session._band(int(np.argmin(np.abs(session.frequencies - frequency))))
+        before = float(np.linalg.norm(session.residual_matrix()[band]))
+        session.confirm()
+        assert np.linalg.norm(session.residual_matrix()[band]) <= before * (1 + 1e-9)
+
+
+def test_refine_keeps_the_fitted_participation():
+    # half-power bands that overlap, so Refine solves the pair together and replaces both fits
+    session = ModalFitSession(_miscalibrated_plant(second=51.0))
+    for frequency in (50.0, 51.0):
+        session.confirm(frequency, 0.01)
+    before = float(np.linalg.norm(session.residual_matrix()))
+    session.refine_residues()
+    after = float(np.linalg.norm(session.residual_matrix()))
+    assert after < 1e-3 * np.linalg.norm(session.matrix) < before
+
+
+def test_the_published_shapes_stay_mass_normalized_from_the_drive_points():
+    # what is published is the shape, not the fit's participation: at the first drive point
+    # the residue is phi squared, so the shape there is the root of it
+    session = ModalFitSession(_miscalibrated_plant(gain=1.0))
+    session.confirm(50.0, 0.01)
+    shape = session.shape_set().shape_matrix[0]
+    assert abs(abs(shape[0]) - 1.0) < 1e-3
