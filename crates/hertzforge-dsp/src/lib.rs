@@ -1478,20 +1478,89 @@ pub mod frf {
         if drive.len() < nfft || response.len() < nfft {
             return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
         }
-        let Some((gxx, gyy, gxy)) = welch_cross_spectra(drive, response, nfft) else {
-            return (vec![(0.0, 0.0); nout], vec![0.0; nout]);
-        };
-        let mut h = vec![(0.0f64, 0.0f64); nout];
-        let mut coherence = vec![0.0f64; nout];
-        for k in 0..nout {
-            if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
-                continue;
+        let mut sums = CrossSpectra::new(nfft);
+        sums.add(drive, response);
+        sums.h1_with_coherence()
+    }
+
+    /// The Welch auto and cross spectra of a drive and a response, summed over
+    /// Hann blocks at 50% overlap, kept so an H1 estimate can be built from
+    /// blocks taken out of several records.
+    ///
+    /// The sums are those [`h_estimate_h1_with_coherence`] forms over one
+    /// record: [`Self::add`] adds a record's blocks (the record's own blocks
+    /// only, none spanning two records), and [`Self::h1_with_coherence`] is that
+    /// function's estimate over every block added. One record added to an empty
+    /// accumulator gives that function's result exactly.
+    #[derive(Debug, Clone, PartialEq)]
+    pub struct CrossSpectra {
+        nfft: usize,
+        gxx: Vec<f64>,
+        gyy: Vec<f64>,
+        gxy: Vec<(f64, f64)>,
+        blocks: usize,
+    }
+
+    impl CrossSpectra {
+        /// An empty accumulator for `nfft`-point blocks (`nfft` a power of two,
+        /// at least 2).
+        pub fn new(nfft: usize) -> Self {
+            assert!(
+                nfft >= 2 && nfft.is_power_of_two(),
+                "CrossSpectra: nfft must be a power of two >= 2 (got {nfft})"
+            );
+            let nout = nfft / 2 + 1;
+            CrossSpectra {
+                nfft,
+                gxx: vec![0.0; nout],
+                gyy: vec![0.0; nout],
+                gxy: vec![(0.0, 0.0); nout],
+                blocks: 0,
             }
-            h[k] = (gxy[k].0 / gxx[k], gxy[k].1 / gxx[k]);
-            let cross_mag2 = gxy[k].0 * gxy[k].0 + gxy[k].1 * gxy[k].1;
-            coherence[k] = (cross_mag2 / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
         }
-        (h, coherence)
+
+        /// Add the blocks of one record pair, aligned sample for sample (the
+        /// shorter record sets the length). Returns the blocks added: none when
+        /// the records hold no full block.
+        pub fn add(&mut self, drive: &[f64], response: &[f64]) -> usize {
+            let added = welch_accumulate(
+                drive,
+                response,
+                self.nfft,
+                &mut self.gxx,
+                &mut self.gyy,
+                &mut self.gxy,
+            );
+            self.blocks += added;
+            added
+        }
+
+        /// The blocks added so far.
+        pub fn blocks(&self) -> usize {
+            self.blocks
+        }
+
+        /// The H1 estimate `Gxy / Gxx` and the ordinary coherence over every
+        /// block added, both of length `nfft/2 + 1`; zeros with no block. A bin
+        /// with `Gxx == 0` or `Gyy == 0` returns `H1 = (0, 0)` and coherence `0`.
+        pub fn h1_with_coherence(&self) -> (Vec<(f64, f64)>, Vec<f64>) {
+            let nout = self.nfft / 2 + 1;
+            let mut h = vec![(0.0f64, 0.0f64); nout];
+            let mut coherence = vec![0.0f64; nout];
+            if self.blocks == 0 {
+                return (h, coherence);
+            }
+            let (gxx, gyy, gxy) = (&self.gxx, &self.gyy, &self.gxy);
+            for k in 0..nout {
+                if gxx[k] <= 0.0 || gyy[k] <= 0.0 {
+                    continue;
+                }
+                h[k] = (gxy[k].0 / gxx[k], gxy[k].1 / gxx[k]);
+                let cross_mag2 = gxy[k].0 * gxy[k].0 + gxy[k].1 * gxy[k].1;
+                coherence[k] = (cross_mag2 / (gxx[k] * gyy[k])).clamp(0.0, 1.0);
+            }
+            (h, coherence)
+        }
     }
 
     /// The Welch auto and cross spectra `(Gxx, Gyy, Gxy)` the coherence-returning
@@ -1506,14 +1575,32 @@ pub mod frf {
         nfft: usize,
     ) -> Option<(Vec<f64>, Vec<f64>, Vec<(f64, f64)>)> {
         let nout = nfft / 2 + 1;
-        let n = drive.len().min(response.len());
-        let w = window::hann(nfft);
-        // 50% overlap Welch averaging - identical to `h_estimate_hv`.
-        let hop = (nfft / 2).max(1);
-
         let mut gxx = vec![0.0f64; nout]; // <|X|^2>
         let mut gyy = vec![0.0f64; nout]; // <|Y|^2>
         let mut gxy = vec![(0.0f64, 0.0f64); nout]; // <X*conj(Y)>
+        let nseg = welch_accumulate(drive, response, nfft, &mut gxx, &mut gyy, &mut gxy);
+        (nseg > 0).then_some((gxx, gyy, gxy))
+    }
+
+    /// Add the Hann-windowed, 50%-overlapped blocks of one record pair to the
+    /// sums `gxx`, `gyy`, `gxy` (each `nfft/2 + 1` long). Returns the blocks
+    /// added.
+    fn welch_accumulate(
+        drive: &[f64],
+        response: &[f64],
+        nfft: usize,
+        gxx: &mut [f64],
+        gyy: &mut [f64],
+        gxy: &mut [(f64, f64)],
+    ) -> usize {
+        let nout = nfft / 2 + 1;
+        let n = drive.len().min(response.len());
+        if n < nfft {
+            return 0;
+        }
+        let w = window::hann(nfft);
+        // 50% overlap Welch averaging - identical to `h_estimate_hv`.
+        let hop = (nfft / 2).max(1);
         let mut nseg = 0usize;
 
         let mut xbuf = vec![(0.0f64, 0.0f64); nfft];
@@ -1540,7 +1627,7 @@ pub mod frf {
             nseg += 1;
             start += hop;
         }
-        (nseg > 0).then_some((gxx, gyy, gxy))
+        nseg
     }
 
     /// Tikhonov-regularized inverse of an FRF: `Hinv = conj(H) / (|H|^2 + eps)`.

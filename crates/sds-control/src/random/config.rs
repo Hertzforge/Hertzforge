@@ -69,10 +69,12 @@ pub struct Control {
     pub drive_ceiling_vrms: f64,
     pub drive_abort_vrms: Option<f64>,
     pub coherence_floor: f64,
-    /// The law's trust gate: a line whose coherence is under this holds its shape.
+    /// The law's trust gate: a line whose coherence is under this holds its shape
+    /// until the control loop measures it coherent at test level.
     pub trust_coherence: f64,
     /// The law's trust gate, optional gain criterion: a line whose gain is under
-    /// this fraction of the in-band peak holds its shape. 0, the default, is off:
+    /// this fraction of the in-band peak holds its shape for the whole run. 0, the
+    /// default, is off:
     /// the gate holds a line for low coherence only. The same field name as
     /// Mixed Mode's.
     pub trust_h_floor_frac: f64,

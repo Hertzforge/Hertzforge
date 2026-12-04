@@ -965,6 +965,22 @@ impl HinvConfig {
 ///   servo still owns level with its own fault-hold, so a globally dead
 ///   measurement still freezes the level.
 ///
+/// # A new gain for a line
+///
+/// The caller may hand the law a new `|H|^2` for a line during the run: the
+/// run service does so when a line the trust gate held at the identification
+/// is measured coherent at test level and released. A trusted line whose
+/// `|H|^2` differs from the one its shape was last seeded from is seeded
+/// again: its shape moves toward the seed rule's inverse of the new gain at
+/// the present level, `target * (level / drive scale)^2 / |H|^2`, by at most
+/// `max_correction_db_per_iter` a loop (undamped, so a line several dB off
+/// arrives in a few loops). While it moves it is outside the mean-preserving
+/// set, as a held or notched line is: a low-gain line's shape is many times
+/// the others', and its rise shared out would pull the rest of the band down.
+/// Once there the trim corrects it like any other line, and the level servo
+/// holds the in-band rms throughout. A line whose gain never changes is
+/// never seeded again.
+///
 /// What bounds the drive a coherent low-gain line takes is the run's overall
 /// drive rms ceiling, which scales the whole drive down uniformly, and the
 /// trim's per-loop step clamp with its divergence accounting; no per-line
@@ -1002,6 +1018,12 @@ pub struct HinvLaw {
     /// The damped per-bin trim gain, `1 / (1 + cfg.damping)`, precomputed at
     /// construction (see `HinvConfig::damping`).
     trim_gain: f64,
+    /// Per line, the `|H|^2` its shape was last seeded from (see "A new gain
+    /// for a line" above). Set at [`ControlLaw::init`].
+    seeded_h2: Vec<f64>,
+    /// Per line, the shape a line seeded again is moving to, at most
+    /// `max_correction_db_per_iter` a loop; 0 when none is pending.
+    reseed_goal: Vec<f64>,
 }
 
 impl HinvLaw {
@@ -1064,6 +1086,8 @@ impl HinvLaw {
             band,
             initialized: false,
             trim_gain,
+            seeded_h2: vec![0.0; n],
+            reseed_goal: vec![0.0; n],
         })
     }
 
@@ -1206,23 +1230,82 @@ impl HinvLaw {
                 }
             }
             None => {
-                // The floor over the IN-BAND window only: out-of-band lines carry
-                // no drive, so their |H| is noise-dominated.
-                let peak_h2 = inputs.h_mag2[lo..hi].iter().copied().fold(0.0f64, f64::max);
-                let floor2 = self.cfg.trust_h_floor_frac.powi(2) * peak_h2;
+                let floor2 = self.seed_floor2(inputs);
                 for k in lo..hi {
-                    let h2 = inputs.h_mag2[k];
-                    if !(h2.is_finite() && h2 > 0.0) {
-                        continue;
-                    }
-                    // A floor of 0 (the default, or no in-band peak) is off.
-                    let den = if floor2 > 0.0 { h2.max(floor2) } else { h2 };
-                    let s = self.target[k] / den;
-                    if s.is_finite() {
-                        self.shape[k] = s.max(0.0);
+                    if let Some(s) = self.seed_line(k, inputs.h_mag2[k], floor2) {
+                        self.shape[k] = s;
                     }
                 }
             }
+        }
+        self.seeded_h2 = inputs.h_mag2.to_vec();
+        for g in self.reseed_goal.iter_mut() {
+            *g = 0.0;
+        }
+    }
+
+    /// The seed's gain floor, `(trust_h_floor_frac * Hmax)^2` with `Hmax` the
+    /// in-band peak; 0 (off) by default. The floor is taken over the IN-BAND
+    /// window only: out-of-band lines carry no drive, so their `|H|` is
+    /// noise-dominated.
+    fn seed_floor2(&self, inputs: &LoopInputs) -> f64 {
+        let (lo, hi) = self.band;
+        let hi = hi.min(inputs.h_mag2.len());
+        if lo >= hi {
+            return 0.0;
+        }
+        let peak_h2 = inputs.h_mag2[lo..hi].iter().copied().fold(0.0f64, f64::max);
+        self.cfg.trust_h_floor_frac.powi(2) * peak_h2
+    }
+
+    /// One line's seed shape from its gain `h2` with no `lambda`: `target /
+    /// |H|^2`, with `|H|^2` raised to `floor2` when a floor is set. `None` for
+    /// a line with no measured gain or whose inverse overflows.
+    fn seed_line(&self, k: usize, h2: f64, floor2: f64) -> Option<f64> {
+        if !(h2.is_finite() && h2 > 0.0) {
+            return None;
+        }
+        // A floor of 0 (the default, or no in-band peak) is off.
+        let den = if floor2 > 0.0 { h2.max(floor2) } else { h2 };
+        let s = self.target[k] / den;
+        s.is_finite().then_some(s.max(0.0))
+    }
+
+    /// The shape a trusted line handed a new gain moves to: the seed rule's
+    /// inverse of that gain (Tikhonov when the operator set `lambda`), carried
+    /// to the present level so the response it asks for is the scheduled
+    /// target, `target * level_scale^2`, at the servo's present drive scale.
+    /// Lines whose gain is unchanged keep no goal. Records the new gains.
+    fn reseed_changed_gains(&mut self, inputs: &LoopInputs, untrusted: &[bool]) {
+        let (lo, hi) = self.band;
+        let hi = hi.min(inputs.h_mag2.len()).min(self.seeded_h2.len());
+        let floor2 = self.seed_floor2(inputs);
+        let scale = self.servo.drive_scale();
+        let carry = if scale > 0.0 {
+            (self.level_scale / scale).powi(2)
+        } else {
+            0.0
+        };
+        for k in lo..hi {
+            let h2 = inputs.h_mag2[k];
+            if untrusted[k] || h2.to_bits() == self.seeded_h2[k].to_bits() {
+                continue;
+            }
+            self.seeded_h2[k] = h2;
+            let inverse = match self.cfg.lambda {
+                Some(l) if h2.is_finite() && h2 > 0.0 => {
+                    let l = l.max(1e-30);
+                    Some((self.target[k] * h2 / ((h2 + l) * (h2 + l))).max(0.0))
+                }
+                Some(_) => None,
+                None => self.seed_line(k, h2, floor2),
+            };
+            let goal = inverse.map(|s| s * carry).unwrap_or(0.0);
+            self.reseed_goal[k] = if goal.is_finite() && goal > 0.0 {
+                goal
+            } else {
+                0.0
+            };
         }
     }
 
@@ -1250,8 +1333,16 @@ impl HinvLaw {
         let mut divergent_bins = Vec::new();
 
         // The renormalization SET is the trusted, non-notched in-band bins (the
-        // notch exclusion contract). Capture its mean BEFORE trimming.
-        let in_set = |k: usize| -> bool { !untrusted[k] && !inputs.is_notched(k) };
+        // notch exclusion contract), less the lines moving to a new seed this
+        // loop: a planned move, like a held or notched line's hold, is not a
+        // shape correction to share out. A low-gain line's shape is many times
+        // the others', so a re-seeded line in the set would pull every other
+        // line down by most of its own rise. Capture the set's mean BEFORE
+        // trimming.
+        let moving: Vec<bool> = (0..self.shape.len())
+            .map(|k| self.reseed_goal[k] > 0.0 && self.shape[k] > 0.0)
+            .collect();
+        let in_set = |k: usize| -> bool { !untrusted[k] && !inputs.is_notched(k) && !moving[k] };
         let mut set_sum_before = 0.0;
         let mut set_count = 0usize;
         for (k, &s) in self.shape.iter().enumerate().take(hi).skip(lo) {
@@ -1278,6 +1369,22 @@ impl HinvLaw {
                 self.clamp_streak[k] = 0;
                 continue;
             }
+            // A line handed a new gain moves to its new seed at the clamp rate,
+            // undamped; a planned move, so it does not count toward divergence.
+            let goal = self.reseed_goal[k];
+            if goal > 0.0 && self.shape[k] > 0.0 {
+                let raw = goal / self.shape[k];
+                let step = raw.clamp(ratio_lo, ratio_hi);
+                if step == raw {
+                    self.reseed_goal[k] = 0.0;
+                } else {
+                    clamped_bins.push(k);
+                }
+                self.clamp_streak[k] = 0;
+                self.shape[k] = (self.shape[k] * step).max(0.0);
+                continue;
+            }
+            self.reseed_goal[k] = 0.0;
             let meas = inputs.measured_psd[k].max(1e-30);
             // The SCHEDULED per-bin target: the stored line is full-level, the
             // measurement is at the rung - see `level_scale`.
@@ -1396,6 +1503,9 @@ impl ControlLaw for HinvLaw {
         let dt = 1.0;
         self.servo.update(inband_rms_g, dt);
         let servo_faulted = self.servo.faulted();
+
+        // A trusted line handed a new gain is seeded again from it.
+        self.reseed_changed_gains(inputs, &untrusted);
 
         // Shape trim over trusted, non-notched bins.
         let (untrusted_bins, clamped_bins, divergent_bins) = self.trim_shape(inputs, &untrusted);

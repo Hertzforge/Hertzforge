@@ -70,6 +70,7 @@ pub mod guard;
 pub mod law;
 pub mod ramp;
 pub mod report;
+mod trust;
 
 use crate::control::{
     composite_psd, CompositeMode, ControlLaw, LevelCommand, LoopInputs, LoopOutputs, NotchReport,
@@ -427,8 +428,12 @@ pub struct RandomService {
     /// The referenced identification's level steps, in the order they ran.
     sysid_level_steps: Vec<LevelStep>,
     /// The last synthesized drive record, kept so a DRIVE-referenced FRF pair
-    /// has its reference signal (the drive is not an acquired channel).
+    /// has its reference signal (the drive is not an acquired channel), and so
+    /// the trust gate's release can judge the held lines (see [`trust`]).
     last_drive_record: Vec<f64>,
+    /// The trust gate's release of lines held at the identification for low
+    /// coherence (see [`trust`]).
+    trust_release: trust::TrustRelease,
     /// The previous loop's notch mask (fed back into LoopInputs, notch seam).
     notch_mask: Vec<bool>,
     /// The drive-PSD ceiling the notch applied last loop (`+inf` where unlimited).
@@ -667,6 +672,7 @@ impl RandomService {
             sysid_lag_frames: 0,
             sysid_level_steps: Vec::new(),
             last_drive_record: Vec::new(),
+            trust_release: trust::TrustRelease::default(),
             notch_mask: Vec::new(),
             notch_ceiling: Vec::new(),
             limit_binding: Vec::new(),
@@ -1445,6 +1451,7 @@ impl RandomService {
         if self.coherence.len() < nbins {
             self.coherence.resize(nbins, 0.0);
         }
+        self.begin_trust_release();
 
         // Band coherence = mean coherence over the in-band window.
         let (lo, hi) = band;
@@ -2067,22 +2074,7 @@ impl RandomService {
         let total = (lo..hi.min(self.h_mag2.len()))
             .filter(|&k| self.is_control_line(k))
             .count();
-        let df = self.df_hz;
-        let mut ranges: Vec<String> = Vec::new();
-        let mut start = held[0];
-        let mut prev = held[0];
-        for &k in held.iter().skip(1).chain(std::iter::once(&usize::MAX)) {
-            if k != prev + 1 {
-                let (a, b) = (start as f64 * df, prev as f64 * df);
-                ranges.push(if start == prev {
-                    format!("{a:.1} Hz")
-                } else {
-                    format!("{a:.1} to {b:.1} Hz")
-                });
-                start = k;
-            }
-            prev = k;
-        }
+        let ranges = trust::line_ranges(&held, self.df_hz);
         let shown = ranges.len().min(8);
         let more = if ranges.len() > shown {
             format!(" and {} more ranges", ranges.len() - shown)
@@ -2090,17 +2082,26 @@ impl RandomService {
             String::new()
         };
         let frac = self.cfg.hinv.trust_h_floor_frac;
-        let why = if frac > 0.0 {
-            format!(
-                "gain under {frac:.3} of the in-band peak, or coherence under {:.2}",
-                self.cfg.hinv.trust_coherence_floor
+        let (why, keep) = if frac > 0.0 {
+            (
+                format!(
+                    "gain under {frac:.3} of the in-band peak, or coherence under {:.2}",
+                    self.cfg.hinv.trust_coherence_floor
+                ),
+                "a line held for its gain keeps the shape of its starting drive for the whole \
+                 run, and one held for its coherence only until the control loop measures it \
+                 coherent at test level",
             )
         } else {
-            format!("coherence under {:.2}", self.cfg.hinv.trust_coherence_floor)
+            (
+                format!("coherence under {:.2}", self.cfg.hinv.trust_coherence_floor),
+                "they keep the shape of their starting drive until the control loop measures \
+                 them coherent at test level",
+            )
         };
         Some(format!(
-            "trust gate: {} of {total} control lines will not be corrected ({why}); they keep \
-             the shape of their starting drive for the whole run: {}{more}",
+            "trust gate: {} of {total} control lines will not be corrected ({why}); {keep}: \
+             {}{more}",
             held.len(),
             ranges[..shown].join(", ")
         ))
@@ -2767,7 +2768,7 @@ impl RandomService {
             Self::clip_sigma(&mut drive, sig);
         }
         let drive = drive;
-        if !self.frf_pairs.is_empty() {
+        if !self.frf_pairs.is_empty() || self.trust_release.pending() {
             self.last_drive_record = drive.clone();
         }
         let synth_ms = t_synth.elapsed().as_secs_f64() * 1e3;
@@ -2951,6 +2952,8 @@ impl RandomService {
             self.control_est = None;
             self.est_loops = 0;
             self.fresh_est = None;
+            // Nor does the trust gate judge a held line on it.
+            self.trust_release.clear_window();
             self.advance_capture_clocks();
             return Ok(true);
         }
@@ -2995,6 +2998,15 @@ impl RandomService {
         // control loop just consumed - so what the pane shows and what the
         // loop acted on are the same data, not two nearby acquisitions.
         self.measure_frf_pairs(&seg);
+
+        // The trust gate judges its held lines again at this level, and
+        // releases those coherent here (see `trust`). A release reaches the law
+        // through the gain and coherence below.
+        if self.trust_release.pending() {
+            let drive = std::mem::take(&mut self.last_drive_record);
+            self.judge_trust_release(&seg, &drive);
+            self.last_drive_record = drive;
+        }
 
         let inputs = LoopInputs {
             target_psd: &self.full_target,

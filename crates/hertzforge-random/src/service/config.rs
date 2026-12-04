@@ -61,6 +61,14 @@ pub const PRETEST_SETTLE_S: f64 = 1.0;
 /// many whole segments past its settle as this takes: 8.5 `nfft` of frames.
 pub const PRETEST_STEP_MIN_BLOCKS: usize = 16;
 
+/// Consecutive judged windows a line the trust gate held for low coherence must
+/// read coherent (at or above `hinv.trust_coherence_floor`) at test level before
+/// the control loop releases it. Each judged window is at least
+/// [`PRETEST_STEP_MIN_BLOCKS`] Welch blocks of the drive and the control
+/// response, gathered over as many consecutive loops as that takes; two in a
+/// row keep one lucky window from releasing a line.
+pub const TRUST_RELEASE_WINDOWS: u32 = 2;
+
 /// How far the part of a referenced identification step's response the drive
 /// does not explain may grow over the smallest seen at a lower drive, dB,
 /// while it is the larger part of the response, before the level search

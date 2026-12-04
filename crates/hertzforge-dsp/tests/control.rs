@@ -1272,3 +1272,97 @@ fn servo_handles_variable_dt() {
         "variable-dt servo off target: {meas}"
     );
 }
+
+#[test]
+fn cross_spectra_build_the_h1_estimate_from_several_records() {
+    // The accumulator over one record is the one-record H1 estimate exactly;
+    // over records added one by one it is the estimate over all their blocks,
+    // none spanning two records.
+    let fs = 8192.0;
+    let nfft = 256;
+    let plant = Biquad::resonator(600.0, 8.0, fs);
+    let mut synth = cola::ColaSynth::with_seed(256, 0.5, fs, 0xC5_01);
+    let flat = vec![1.0f64; nfft / 2 + 1];
+    let mut drive = Vec::new();
+    while drive.len() < 3 * 2048 {
+        drive.extend_from_slice(&synth.next_frame(&flat));
+    }
+    drive.truncate(3 * 2048);
+    let mut noise = cola::ColaSynth::with_seed(256, 0.5, fs, 0xC5_02);
+    let quiet = vec![1e-5f64; nfft / 2 + 1];
+    let mut nbuf: Vec<f64> = Vec::new();
+    while nbuf.len() < drive.len() {
+        nbuf.extend_from_slice(&noise.next_frame(&quiet));
+    }
+    let mut p = plant.clone();
+    let response: Vec<f64> = drive
+        .iter()
+        .zip(nbuf.iter())
+        .map(|(&x, &n)| p.step(x) + n)
+        .collect();
+
+    let mut one = frf::CrossSpectra::new(nfft);
+    assert_eq!(
+        one.add(&drive, &response),
+        (drive.len() - nfft) / (nfft / 2) + 1
+    );
+    assert_eq!(
+        one.h1_with_coherence(),
+        frf::h_estimate_h1_with_coherence(&drive, &response, fs, nfft),
+        "one record: the one-record estimate exactly"
+    );
+
+    // Three records of 2048 samples: 15 blocks each, none across a seam.
+    let mut three = frf::CrossSpectra::new(nfft);
+    for i in 0..3 {
+        let r = i * 2048..(i + 1) * 2048;
+        assert_eq!(three.add(&drive[r.clone()], &response[r]), 15);
+    }
+    assert_eq!(three.blocks(), 45);
+    let (h, coh) = three.h1_with_coherence();
+    // More blocks, less coherence bias: between the drive and noise it does not
+    // drive, the mean coherence is about 1 over the blocks' independent count,
+    // so three records read about a third of what one does.
+    let mean_coh = |c: &[f64]| c[1..c.len() - 1].iter().sum::<f64>() / (c.len() - 2) as f64;
+    let (_, c1) = frf::h_estimate_h1_with_coherence(&drive[..2048], &nbuf[..2048], fs, nfft);
+    let mut n3 = frf::CrossSpectra::new(nfft);
+    for i in 0..3 {
+        let r = i * 2048..(i + 1) * 2048;
+        n3.add(&drive[r.clone()], &nbuf[r]);
+    }
+    let (_, c3) = n3.h1_with_coherence();
+    let (m1, m3) = (mean_coh(&c1), mean_coh(&c3));
+    eprintln!("noise coherence: one record {m1:.3}, three {m3:.3}");
+    assert!(
+        m1 > 0.04 && m3 < 0.6 * m1,
+        "one record {m1:.3}, three {m3:.3}"
+    );
+    // Over the three records the estimate is the whole record's, less the two
+    // blocks that span a seam.
+    let (hw, cw) = one.h1_with_coherence();
+    let err_db = (1..h.len() - 1)
+        .filter(|&k| cw[k] > 0.9)
+        .map(|k| (20.0 * (cmag(h[k]) / cmag(hw[k])).log10()).abs())
+        .fold(0.0f64, f64::max);
+    assert!(
+        err_db < 0.5,
+        "three records off the whole record by up to {err_db:.2} dB"
+    );
+    let coherent = cw.iter().filter(|&&c| c > 0.9).count();
+    eprintln!(
+        "{coherent} of {} lines coherent over 0.9; three records within {err_db:.3} dB",
+        cw.len()
+    );
+    assert!(
+        coherent > cw.len() / 2,
+        "the plant is not coherent on most lines"
+    );
+    assert_eq!(coh.len(), nfft / 2 + 1);
+
+    // An empty accumulator, or records shorter than a block, estimate nothing.
+    let mut empty = frf::CrossSpectra::new(nfft);
+    assert_eq!(empty.add(&drive[..nfft - 1], &response[..nfft - 1]), 0);
+    assert_eq!(empty.blocks(), 0);
+    let (h0, c0) = empty.h1_with_coherence();
+    assert!(h0.iter().all(|&z| z == (0.0, 0.0)) && c0.iter().all(|&c| c == 0.0));
+}
