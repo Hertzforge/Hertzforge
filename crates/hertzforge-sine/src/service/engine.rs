@@ -833,6 +833,13 @@ pub struct SineProcessStep {
     /// shaker bench, 2026-12-02, the article ran 2.4 dB under the new target for
     /// about half a second).
     jump_hold_remaining: u32,
+    /// The level scale the overload mark keeps reading after a step DOWN in level,
+    /// for the settle window the step opens (NaN when none). The edge drops on the
+    /// step's tick while the article is still at the old level for the lag and the
+    /// tracker's settling; reading the new edge latched the mark on a healthy 6 dB
+    /// step (bench, 2026-12-04). The mark reads the higher edge until the window
+    /// closes, so a response over the old edge still latches it.
+    overload_hold_scale: f64,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1174,6 +1181,7 @@ impl SineProcessStep {
             last_level_db: start_level_db,
             last_profile_target_g: f64::NAN,
             jump_hold_remaining: 0,
+            overload_hold_scale: f64::NAN,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -1837,6 +1845,14 @@ impl SineProcessStep {
         let level_now = self.ladder.level_db();
         if (level_now - self.last_level_db).abs() > 1e-9 {
             self.settle_remaining = self.settle_ticks;
+            if level_now < self.last_level_db {
+                let was = 10f64.powf(self.last_level_db / 20.0);
+                self.overload_hold_scale = if self.overload_hold_scale.is_finite() {
+                    self.overload_hold_scale.max(was)
+                } else {
+                    was
+                };
+            }
             self.last_level_db = level_now;
         }
         // A jump in the profile's own target between two ticks: the drive that held
@@ -2164,8 +2180,16 @@ impl SineProcessStep {
 
         // 15. Overload proxy per control channel: |tracked| beyond 95% of the
         //     abort-band high edge latches the indicator (not an abort).
+        if !settling {
+            self.overload_hold_scale = f64::NAN;
+        }
         if let Some((_, hi)) = self.profile.abort_bounds(f) {
-            let hi = hi * rung_scale;
+            let scale = if self.overload_hold_scale.is_finite() {
+                rung_scale.max(self.overload_hold_scale)
+            } else {
+                rung_scale
+            };
+            let hi = hi * scale;
             for (slot, latched) in self
                 .control_slots
                 .iter()
