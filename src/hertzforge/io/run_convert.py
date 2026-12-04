@@ -128,6 +128,10 @@ _SDM_LIMITS = {'warning_upper': 'alarm_upper', 'warning_lower': 'alarm_lower',
 #: the name of the one tone a Sine run's specification and levels hold
 SINE_TONE = 'Tone 1'
 
+#: the record line (`why`) of the spectra a run kept at full level, before
+#: its controlled stop ramps down; the record a report compares
+FULL_LEVEL = 'full_level'
+
 
 @dataclass
 class Conversion:
@@ -992,6 +996,23 @@ def _sine_levels(result: run_folder.Result, table: Any, units: Mapping[int, str]
 
 # ---- results -----------------------------------------------------------
 
+def record_label(line: Mapping[str, Any], k: int) -> str:
+    """The label (`block`) the `k`th record a result kept carries in its
+    analysis object: its index in the run folder, as its record line
+    gives it."""
+    return f'record {line.get("index", k)}'
+
+
+def full_level_label(lines: Sequence[Mapping[str, Any]] | None) -> str | None:
+    """The label of the record a result kept at full level (`FULL_LEVEL`),
+    the last when there are several, or None when it kept none: a run
+    written before the full-level record was kept, or one that stopped
+    before it reached full level."""
+    found = [record_label(line, k) for k, line in enumerate(lines or ())
+             if isinstance(line, Mapping) and line.get('why') == FULL_LEVEL]
+    return found[-1] if found else None
+
+
 def _abscissa(result: run_folder.Result, lines: int) -> np.ndarray | None:
     from ..units import si_transform
 
@@ -1094,7 +1115,7 @@ def _analysis_object(result: run_folder.Result, table: Any,
                           f'{first_i}' + (f' against {first_j}' if first_j is not None
                                           else '') + ' gives')
     count = flat.shape[0]
-    record_labels = [f'record {r.get("index", k)}' for k, r in enumerate(result.records)
+    record_labels = [record_label(r, k) for k, r in enumerate(result.records)
                      ] if repeated else None
     # channel-major: each channel's records together, in record order
     ordinate = np.concatenate([np.asarray(r) for r in records], axis=0)

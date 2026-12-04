@@ -1,10 +1,10 @@
-//! The station backend a Random run drives, with the operator's stop and abort
+//! The station backend a Random run drives, with the run's stop and abort signals
 //! reaching it directly.
 //!
 //! The controller's system identification and each control loop are single blocking
 //! calls that run many engine ticks. A stop or an abort from the shell must not wait
 //! for one to finish, so the run hands the controller its station wrapped in
-//! [`Interruptible`]: when the operator's signal is set, the next engine read takes
+//! [`Interruptible`]: when the run's signal is set, the next engine read takes
 //! the drive down with the STATION's own stop (`emergency_stop` for an abort, the
 //! controlled `stop` otherwise) and fails, which ends the controller's call within
 //! one engine block. Nothing else changes: every other call passes straight
@@ -17,14 +17,15 @@ use hertzforge_hal::{
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-/// No operator signal.
+/// No signal.
 pub const NONE: u8 = 0;
-/// The operator stopped the run: the station's controlled stop.
+/// A stop command or the service's safe stop: the station's controlled stop.
 pub const STOP: u8 = 1;
-/// The operator aborted the run, or a protection tripped: the station's own abort stop.
+/// An abort command, a protection trip or the service giving up a run: the station's
+/// own abort stop.
 pub const ABORT: u8 = 2;
 
-/// A station backend that honors the operator's signal at the next engine block.
+/// A station backend that honors the run's signal at the next engine block.
 pub struct Interruptible {
     inner: Box<dyn Backend>,
     signal: Arc<AtomicU8>,
@@ -43,8 +44,8 @@ impl Interruptible {
 
     fn refusal(&self) -> HalError {
         match self.signal.load(Ordering::SeqCst) {
-            ABORT => HalError::Io("aborted by the operator".into()),
-            _ => HalError::Io("stopped by the operator".into()),
+            ABORT => HalError::Io("aborted on the run's abort signal".into()),
+            _ => HalError::Io("stopped on the run's stop signal".into()),
         }
     }
 

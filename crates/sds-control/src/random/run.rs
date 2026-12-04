@@ -244,7 +244,10 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Level {
@@ -484,8 +487,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
-                let r = self.proceed_cmd();
+            Cmd::Proceed { by, reply } => {
+                let r = self.proceed_cmd(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -1346,7 +1349,7 @@ impl Actor {
 
     // ---- level, mode, review, stop -------------------------------------------------
 
-    fn proceed_cmd(&mut self) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
@@ -1358,8 +1361,8 @@ impl Actor {
             .map_err(|e| refuse("wrong_state", e.to_string()))?;
         self.shared.add_log_data(
             "note",
-            "the operator reviewed system identification and proceeded",
-            Some(json!({"action": "proceed"})),
+            format!("{by} reviewed system identification and proceeded"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.forward_log_now();
         self.engaged();
@@ -1637,11 +1640,12 @@ impl Actor {
         self.set(State::Finished, phase);
         self.view.live_level_db = None;
         self.view.drive_now_db = None;
-        self.shared.add_log_data(
-            "note",
-            message,
-            Some(json!({"outcome": outcome, "by": self.stopped_by})),
-        );
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop")
+            .then(|| self.stopped_by.clone());
+        self.shared
+            .add_log_data("note", message, Some(json!({"outcome": outcome, "by": by})));
         self.publish();
         self.finish_record();
     }

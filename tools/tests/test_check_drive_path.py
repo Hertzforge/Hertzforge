@@ -682,6 +682,31 @@ def test_a_run_data_change_with_the_section_filled_passes_and_none_is_an_answer(
     assert _pr(repo, body=FILLED + RUN_FILLED) == ([], [])
 
 
+@pytest.mark.parametrize('answer', [
+    'no run data touched', 'No run data touched.', '"no run data touched"',
+    '`no run data touched`',
+])
+def test_no_run_data_touched_is_a_bridge_test_answer(repo, answer):
+    # docs/run-data.md allows it for a change on a listed path that adds
+    # nothing a run holds; there it is the field's value, not the line kept
+    # by a pull request that touches no listed path.
+    _commit(repo, {'crates/a/src/setup.rs': '// the setup, refactored\n'})
+    body = FILLED + RUN_FILLED.replace('row not possible yet', answer)
+    assert _pr(repo, body=body) == ([], [])
+
+
+@pytest.mark.parametrize('section', [
+    RUN_FILLED.replace('## Run data\n', '## Run data\n\nNo run data touched.\n'),
+    RUN_FILLED.replace('row not possible yet', 'row not possible yet\n\nNo run data touched.'),
+    RUN_FILLED.replace('row not possible yet', 'row added or updated; no run data touched'),
+    RUN_FILLED.replace('Adds to the setup: none', 'Adds to the setup: no run data touched'),
+])
+def test_the_untouched_line_beside_filled_fields_still_fails(repo, section):
+    _commit(repo, {'crates/a/src/setup.rs': '// the setup, with a new field\n'})
+    findings, _ = _pr(repo, body=FILLED + section)
+    assert len(findings) == 1 and 'says "No run data touched."' in findings[0]
+
+
 def test_an_edit_under_a_listed_heading_is_run_data(repo):
     _commit(repo, {'docs/format.md': FORMAT.replace('Samples.', 'Samples, with units.')})
     findings, _ = _pr(repo, body=TEMPLATE)

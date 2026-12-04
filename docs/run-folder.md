@@ -116,6 +116,16 @@ an operator took and who took it, what a `record` entry could not write. Every
 state change, level change, alarm, trip, overload, override and operator action
 is an entry.
 
+In a Random or Sine run's log, the entry that ends the run has the `outcome`
+and `by` in its `data`. `by` names who sent the end: for a stop or an abort, the
+client that sent it as the session names it (the controller by the name it
+claimed with, such as `Shell (controller)`, or an observer by its address); for
+a safe stop, the service (`the service (nobody held control)` or
+`the service (shutting down)`). An end nobody sent (the schedule completing, a
+protection, the control law's own end or a fault) has `by` null. The proceed
+from the review hold names the controller that sent it, in its `text` and in
+`data.by`.
+
 In a Recorder run's log, `frame` is the station frame when the run's thread
 passed the entry to the record (it does so ten times a second), not when the
 entry was made, and null for the entries made before the first batch; a mark's
@@ -683,7 +693,12 @@ there, however short its ramp (`full_level`), from the last loop of the run
 (`end`), and when a protection trips, from the loop it tripped on (`trip`; after
 an envelope abort its composite is the estimate the envelope judged, which can be
 a new level's own); each record's line says which (`why`), the level
-the loop ran at, the loop and the station frame. A run with a limit adds
+the loop ran at, the loop and the station frame. On the analysis side each record
+is one record of its `Psd` per channel, labeled by its index (`record 1`), and a
+report compares the full-level record with the specification: the figure draws it,
+its caption names it and the bars judge it. A run with no full-level record (one
+written before it was kept, or one that stopped before full level) is compared from
+all its records, as any `Psd` of several records is. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of
 their composite, built by the run's composite rule and weights from each control's own
