@@ -24,4 +24,4 @@
 {"seq":23,"at_unix":1794240023.25,"frame":14592,"kind":"state","text":"full level to ramping down","data":{"from":"full_level","to":"ramping_down","state":"stopping"}}
 {"seq":24,"at_unix":1794240024.25,"frame":14592,"kind":"note","text":"controlled stop: ramping down over 0.1 s, then stopping (from +0.0 dB)"}
 {"seq":25,"at_unix":1794240025.25,"frame":14720,"kind":"state","text":"ramping down to stopped","data":{"from":"ramping_down","to":"stopped","state":"finished"}}
-{"seq":26,"at_unix":1794240026.25,"frame":14720,"kind":"note","text":"Test complete: 0.5 s held at full level.","data":{"outcome":"completed","by":"the operator"}}
+{"seq":26,"at_unix":1794240026.25,"frame":14720,"kind":"note","text":"Test complete: 0.5 s held at full level.","data":{"outcome":"completed","by":null}}
