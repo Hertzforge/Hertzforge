@@ -313,6 +313,8 @@ struct Actor {
     /// The last control loop's spectra, kept at a level change and at the end.
     last_spectra: Option<Spectra>,
     spectra_kept: u64,
+    /// Lines the trust gate has released so far, as the coherence view last showed.
+    released_shown: usize,
 }
 
 fn now_unix() -> f64 {
@@ -393,6 +395,7 @@ pub fn spawn(
             utc_offset_s: None,
             last_spectra: None,
             spectra_kept: 0,
+            released_shown: 0,
         };
         a.run(rx);
     })
@@ -1240,6 +1243,15 @@ impl Actor {
         });
         self.view.lines_alarm = rep.final_alarm_lines;
         self.view.lines_abort = rep.final_abort_lines;
+        // The trust gate released lines this loop: the coherence view shows the
+        // coherence it measured them at, at test level.
+        let released = svc.trust_released_lines().len();
+        if released != self.released_shown {
+            self.released_shown = released;
+            let curve = svc.coherence_curve();
+            self.view.coherence =
+                (curve.len() >= hi && lo < hi).then(|| Arc::new(curve[lo..hi].to_vec()));
+        }
 
         // Each enabled input's rms over the band, in its own unit: the controller's
         // own per-channel spectrum for a control row, the same estimate of the last

@@ -262,7 +262,9 @@ pub struct RunView {
     pub drive_psd: Option<Arc<Vec<f64>>>,
     /// Every enabled input's PSD and samples from the last control loop.
     pub inputs: Option<Arc<Inputs>>,
-    /// The system identification's ordinary coherence on the band's lines.
+    /// The system identification's ordinary coherence on the band's lines; a line
+    /// the trust gate released during the control loop shows the coherence it was
+    /// measured at, at test level.
     pub coherence: Option<Arc<Vec<f64>>>,
     /// Each limited channel's ceiling, fixed when the run arms.
     pub limits: Arc<Vec<LimitLines>>,

@@ -1535,9 +1535,9 @@ export interface ControlParams {
 	drive_ceiling_vrms?: number;
 	drive_abort_vrms?: number | null;
 	coherence_floor?: number;
-	/** The law's trust gate: a line whose identified coherence is under this keeps its starting drive's shape (0 to 1). */
+	/** The law's trust gate: a line whose identified coherence is under this keeps its starting drive's shape (0 to 1) until the control loop measures it coherent at test level. */
 	trust_coherence?: number;
-	/** The law's trust gate, optional gain criterion (0 up to 1; 0, the default, is off): above 0, a line whose identified gain is under this fraction of the in-band peak keeps its starting drive's shape. */
+	/** The law's trust gate, optional gain criterion (0 up to 1; 0, the default, is off): above 0, a line whose identified gain is under this fraction of the in-band peak keeps its starting drive's shape for the whole run. */
 	trust_h_floor_frac?: number;
 	review_after_sysid?: boolean;
 	pretest?: PretestParams;

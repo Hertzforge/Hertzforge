@@ -1021,3 +1021,70 @@ fn a_knob_refuses_what_is_outside_its_declaration() {
     c.set_knob("divergence_n", 12.0).unwrap();
     assert_eq!(c.divergence_n, 12);
 }
+
+/// A held line handed a new gain once it is trusted moves to the inverse of
+/// that gain at the clamp rate; a held line whose coherence recovers with its
+/// gain unchanged is trimmed as before, not seeded again.
+#[test]
+fn a_released_line_with_a_new_gain_moves_to_its_inverse_at_the_clamp_rate() {
+    let n = 20;
+    let band = (2, 18);
+    let target = flat_target(n, band.0, band.1, 1.0);
+    let cfg = HinvConfig::default();
+    let clamp_db = cfg.max_correction_db_per_iter;
+    let mut law = HinvLaw::new(cfg, &target, band, 1.0).unwrap();
+    // Lines 4 and 6 identify at coherence 0.1; line 4's gain read 8 dB high
+    // (so its seed is 8 dB low), line 6's is right.
+    let mut h_mag2 = vec![1.0; n];
+    let mut coherence = vec![1.0; n];
+    coherence[4] = 0.1;
+    coherence[6] = 0.1;
+    h_mag2[4] = 10f64.powf(0.8);
+    let mut fx = Fixture {
+        target: target.clone(),
+        measured: target.clone(),
+        h_mag2,
+        coherence,
+        notched: vec![],
+        level_db: 0.0,
+        df_hz: 1.0,
+        band,
+    };
+    law.init(&fx.inputs()).expect("seed");
+    let seed4 = law.shape()[4];
+    assert!((10.0 * seed4.log10() + 8.0).abs() < 1e-9, "seed {seed4}");
+    // Held: the plant's true gain is 1, so line 4 measures 8 dB low.
+    fx.measured[4] = seed4;
+    let out = law.iterate(&fx.inputs()).expect("held loop");
+    assert_eq!(out.diagnostics.untrusted_bins, vec![4, 6]);
+    assert_eq!(law.shape()[4], seed4, "a held line moved");
+
+    // Released: coherent, line 4 with its true gain, line 6 with its own.
+    fx.coherence[4] = 0.9;
+    fx.coherence[6] = 0.9;
+    fx.h_mag2[4] = 1.0;
+    let mut steps = Vec::new();
+    for _ in 0..6 {
+        let before = law.shape().to_vec();
+        // The measurement follows the drive on a unit plant.
+        fx.measured = law.drive_psd();
+        let out = law.iterate(&fx.inputs()).expect("loop");
+        assert!(out.diagnostics.untrusted_bins.is_empty());
+        let after = law.shape();
+        steps.push(10.0 * (after[4] / before[4]).log10());
+        // Line 6 (gain unchanged, on target) is trimmed, not seeded again.
+        assert!((10.0 * (after[6] / before[6]).log10()).abs() < 0.2);
+    }
+    eprintln!("released line 4 steps (dB) {steps:+.2?}");
+    // At most the clamp a loop (the renorm adds a hair), the first ones at it.
+    assert!(steps.iter().all(|s| *s <= clamp_db + 0.05), "{steps:?}");
+    assert!(
+        steps[0] > clamp_db - 0.1 && steps[1] > clamp_db - 0.1,
+        "{steps:?}"
+    );
+    let end_db = 10.0 * law.shape()[4].log10();
+    assert!(
+        end_db.abs() < 0.3,
+        "line 4 ends {end_db:+.2} dB off its inverse"
+    );
+}
