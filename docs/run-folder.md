@@ -114,6 +114,16 @@ an operator took and who took it, what a `record` entry could not write. Every
 state change, level change, alarm, trip, overload, override and operator action
 is an entry.
 
+In a Random or Sine run's log, the entry that ends the run has the `outcome`
+and `by` in its `data`. `by` names who sent the end: for a stop or an abort, the
+client that sent it as the session names it (the controller by the name it
+claimed with, such as `Shell (controller)`, or an observer by its address); for
+a safe stop, the service (`the service (nobody held control)` or
+`the service (shutting down)`). An end nobody sent (the schedule completing, a
+protection, the control law's own end or a fault) has `by` null. The proceed
+from the review hold names the controller that sent it, in its `text` and in
+`data.by`.
+
 In a Recorder run's log, `frame` is the station frame when the run's thread
 passed the entry to the record (it does so ten times a second), not when the
 entry was made, and null for the entries made before the first batch; a mark's

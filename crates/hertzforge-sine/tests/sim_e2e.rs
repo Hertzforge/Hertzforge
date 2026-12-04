@@ -621,6 +621,44 @@ fn dwell_holds_amplitude() {
     }
 }
 
+/// A run that meets its schedule's target ends on the schedule, and its reason
+/// says so: nobody sent a stop, so nothing in the event log credits one.
+#[test]
+fn a_schedule_completion_is_not_a_stop_command() {
+    let fs = 8_192.0;
+    let profile = flat_profile(60.0, 1000.0, 1.0);
+    let mut cfg = sweep_cfg((60.0, 1000.0), SweepRate::LogOctPerMin(10.0), profile);
+    cfg.mode = SineMode::Dwell(DwellPlan {
+        freq_hz: 400.0,
+        for_: DwellFor::Seconds(0.5),
+    });
+    cfg.control_tick_frames = 32;
+    let svc = sine_svc(cfg, table_1ctrl(), sim_cfg(250.0, 20.0, fs), None).unwrap();
+    let svc = run_full_auto(svc, 200);
+    assert_eq!(svc.state(), RunState::Stopped, "the dwell completes");
+    let reason = svc.end_reason().unwrap_or_default();
+    assert!(
+        reason.starts_with("schedule complete"),
+        "the end names the schedule: {reason}"
+    );
+    let ended: Vec<String> = svc
+        .log()
+        .events()
+        .iter()
+        .map(|e| format!("{e:?}"))
+        .filter(|t| t.contains("run ended"))
+        .collect();
+    assert!(!ended.is_empty(), "the end is logged");
+    for t in &ended {
+        assert!(
+            t.contains("schedule complete")
+                && !t.contains("operator")
+                && !t.contains("stop command"),
+            "a completion is logged as the schedule's end: {t}"
+        );
+    }
+}
+
 // =============================================================================
 // 6. rstd_phase_hold
 // =============================================================================
