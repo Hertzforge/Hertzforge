@@ -68,13 +68,24 @@ fn rolled_off_plant(lc: &LoopConfig, fc: f64) -> FrfPlant {
 /// Per loop, the mean error (dB) of the control PSD against the target over the
 /// band's first `edge` lines, for the first `loops` loops after engage.
 fn low_edge_errors(edge: usize, loops: usize) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+    rolled_off_errors(120.0, 0.1, edge, loops)
+}
+
+/// [`low_edge_errors`] on the demo plant behind a high-pass at `fc` Hz, with
+/// response noise `noise` (g rms per sample).
+fn rolled_off_errors(
+    fc: f64,
+    noise: f64,
+    edge: usize,
+    loops: usize,
+) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let lc = LoopConfig::demo_default();
-    let plant = rolled_off_plant(&lc, 120.0);
+    let plant = rolled_off_plant(&lc, fc);
     let exact: Vec<f64> = plant.stack.data().iter().map(|h| h.norm_sqr()).collect();
     let backend = SimConfig::new()
         .sample_rate_hz(lc.fs_hz)
         .plant(PlantModel::Frf(plant))
-        .noise_level(0.1)
+        .noise_level(noise)
         .shared_clock(true)
         .seed(0x10_ED_6E)
         .max_input_channels(1)
@@ -144,5 +155,34 @@ fn the_first_loops_hold_the_rolled_off_low_edge_on_target() {
     assert!(errs[0].abs() < 2.0, "loop 1: low edge {:+.2} dB", errs[0]);
     for (i, e) in errs.iter().enumerate().skip(1) {
         assert!(e.abs() < 1.0, "loop {}: low edge {e:+.2} dB", i + 1);
+    }
+}
+
+/// A low edge whose gain is under 0.05 of the peak but which identifies
+/// coherently is corrected like any other line.
+///
+/// The demo plant behind a high-pass at 250 Hz puts the band's lowest lines at
+/// about 0.01 to 0.05 of the peak gain. With little response noise they
+/// identify at coherence near 1, so the trust gate has no reason to hold them.
+/// The gate held every line under 0.05 of the peak at its starting drive, and
+/// that drive was seeded as if the line's gain were 0.05 of the peak, so these
+/// lines started and stayed several dB low.
+#[test]
+fn a_coherent_low_gain_edge_is_corrected() {
+    let edge = 5;
+    let (errs, gain, coh) = rolled_off_errors(250.0, 2e-4, edge, 8);
+    eprintln!("low-gain edge |H|/Hmax {gain:.4?}");
+    eprintln!("low-gain edge identification coherence {coh:.3?}");
+    eprintln!("low-gain edge mean error by loop (dB) {errs:+.2?}");
+    assert!(
+        gain.iter().all(|&g| g < 0.05),
+        "the low edge is not under 0.05 of the peak gain: {gain:.4?}"
+    );
+    assert!(
+        coh.iter().all(|&c| c > 0.9),
+        "the low edge does not identify coherently: {coh:.3?}"
+    );
+    for (i, e) in errs.iter().enumerate().skip(3) {
+        assert!(e.abs() < 1.0, "loop {}: low-gain edge {e:+.2} dB", i + 1);
     }
 }

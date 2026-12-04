@@ -378,12 +378,16 @@ fn low_end_rolloff_fixture() -> (Fixture, Vec<f64>) {
 
 #[test]
 fn seed_is_the_exact_inverse_on_lines_above_the_trust_gain_floor() {
-    // Lines at 0.08, 0.15 and 0.2 of the peak gain are above the 0.05 trust
+    // Lines at 0.08, 0.15 and 0.2 of the peak gain are above a 0.05 trust
     // floor, so the seed is target/|H|^2 there. A (0.05*Hmax)^2 Tikhonov seed
     // is short by (1 + eps/|H|^2)^2: -2.9 dB at 0.08, -0.9 dB at 0.15, -0.5 dB
     // at 0.2.
     let (fx, target) = low_end_rolloff_fixture();
-    let mut law = HinvLaw::new(HinvConfig::default(), &target, fx.band, 1.0).unwrap();
+    let cfg = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
     let out = law.init(&fx.inputs()).expect("valid inputs");
     let mut worst = 0.0f64;
     for k in 5..=12 {
@@ -404,11 +408,64 @@ fn seed_is_the_exact_inverse_on_lines_above_the_trust_gain_floor() {
 }
 
 #[test]
-fn seed_holds_a_line_under_the_trust_gain_floor_at_the_floor() {
-    // A line at 0.03 of the peak is under the 0.05 floor: its seed is target over
-    // the floor's |H|^2, (0.05 * 1)^2, finite and bounded, not target/0.03^2.
+fn seed_is_the_exact_inverse_on_every_line_with_the_default_gate() {
+    // The gain floor is off by default: the line at 0.03 of the peak, which a
+    // 0.05 floor seeds 4.4 dB short, is seeded at target/|H|^2 like the rest.
     let (fx, target) = low_end_rolloff_fixture();
     let cfg = HinvConfig::default();
+    assert_eq!(
+        cfg.trust_h_floor_frac, 0.0,
+        "the gain floor is off by default"
+    );
+    let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    for k in fx.band.0..fx.band.1 {
+        let err_db = 10.0 * (out.drive_psd[k] * fx.h_mag2[k] / target[k]).log10();
+        assert!(
+            err_db.abs() < 1e-9,
+            "line {k}: |H| {:.2}, seed {err_db:+.3} dB off target/|H|^2",
+            fx.h_mag2[k].sqrt()
+        );
+    }
+}
+
+#[test]
+fn a_line_with_no_usable_gain_gets_no_drive_and_is_held() {
+    // With the floor off, nothing bounds the inverse but the gain itself: a line
+    // whose |H|^2 is 0, NaN or infinite gets no drive, and so does one whose
+    // inverse overflows. None of them reaches the drive as a non-finite value,
+    // and the gate holds the three with no usable gain.
+    let (mut fx, target) = low_end_rolloff_fixture();
+    fx.h_mag2[4] = 0.0;
+    fx.h_mag2[5] = f64::NAN;
+    fx.h_mag2[6] = f64::INFINITY;
+    fx.h_mag2[7] = 1e-320;
+    let mut law = HinvLaw::new(HinvConfig::default(), &target, fx.band, 1.0).unwrap();
+    let out = law.init(&fx.inputs()).expect("valid inputs");
+    for k in 4..=7 {
+        assert_eq!(out.drive_psd[k], 0.0, "line {k} (|H|^2 {})", fx.h_mag2[k]);
+    }
+    assert!(out.drive_psd.iter().all(|d| d.is_finite()));
+    let out = law.iterate(&fx.inputs()).expect("valid inputs");
+    for k in [4, 5, 6] {
+        assert!(
+            out.diagnostics.untrusted_bins.contains(&k),
+            "line {k} (|H|^2 {}) is not held",
+            fx.h_mag2[k]
+        );
+    }
+    assert!(out.drive_psd.iter().all(|d| d.is_finite()));
+}
+
+#[test]
+fn seed_holds_a_line_under_the_trust_gain_floor_at_the_floor() {
+    // With a 0.05 floor set, a line at 0.03 of the peak is under it: its seed is
+    // target over the floor's |H|^2, (0.05 * 1)^2, not target/0.03^2.
+    let (fx, target) = low_end_rolloff_fixture();
+    let cfg = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
     let floor2 = (cfg.trust_h_floor_frac * 1.0f64).powi(2);
     let mut law = HinvLaw::new(cfg, &target, fx.band, 1.0).unwrap();
     let out = law.init(&fx.inputs()).expect("valid inputs");
@@ -424,7 +481,11 @@ fn seed_holds_a_line_under_the_trust_gain_floor_at_the_floor() {
     // And a line with no measured gain at all gets no drive.
     let mut fx0 = fx;
     fx0.h_mag2[4] = 0.0;
-    let mut law0 = HinvLaw::new(HinvConfig::default(), &target, fx0.band, 1.0).unwrap();
+    let cfg0 = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let mut law0 = HinvLaw::new(cfg0, &target, fx0.band, 1.0).unwrap();
     let out0 = law0.init(&fx0.inputs()).expect("valid inputs");
     assert_eq!(out0.drive_psd[4], 0.0);
 }
@@ -451,18 +512,22 @@ fn an_explicit_lambda_is_still_tikhonov() {
     }
 }
 
-#[test]
-fn trust_gate_holds_low_coherence_and_low_h_bins() {
+/// One trim of a 16-line band with a low-coherence line (5, coherence 0.2), a
+/// coherent low-gain line (9, `|H|` 0.001 of the peak) and line 3 4x high,
+/// under `cfg`. Returns the lines held and the shape before and after.
+fn trim_with_a_low_coherence_and_a_low_gain_line(
+    cfg: HinvConfig,
+) -> (Vec<usize>, Vec<f64>, Vec<f64>) {
     let n = 20;
     let band = (2, 18);
     let target = flat_target(n, band.0, band.1, 1.0);
-    let mut law = HinvLaw::new(HinvConfig::default(), &target, band, 1.0).unwrap();
+    let mut law = HinvLaw::new(cfg, &target, band, 1.0).unwrap();
 
     let mut h_mag2 = vec![1.0; n];
     let mut coherence = vec![1.0; n];
     // Bin 5: low coherence (below 0.5 default floor).
     coherence[5] = 0.2;
-    // Bin 9: low |H| (below 0.05 * peak |H|; peak |H| = 1 so |H|^2 floor = 0.0025).
+    // Bin 9: low |H| (0.001 of the peak), fully coherent.
     h_mag2[9] = 1e-6;
     let fx0 = Fixture {
         target: target.clone(),
@@ -477,12 +542,14 @@ fn trust_gate_holds_low_coherence_and_low_h_bins() {
     law.init(&fx0.inputs()).expect("valid inputs");
     let shape_before = law.shape().to_vec();
 
-    // Measure a NON-UNIFORM error (bin 3 is 4x high, others on target). A uniform
-    // error is a level error the servo owns and the mean-preserving renorm cancels;
-    // a differential error is a SHAPE error the trim must correct at bin 3. The two
-    // untrusted bins (5 low-coherence, 9 low-|H|) must be held regardless.
+    // Measure a NON-UNIFORM error (bin 3 is 4x high, bins 5 and 9 4x low, the
+    // others on target). A uniform error is a level error the servo owns and
+    // the mean-preserving renorm cancels; a differential error is a SHAPE error
+    // the trim must correct at every trusted bin.
     let mut measured = target.clone();
     measured[3] = target[3] * 4.0;
+    measured[5] = target[5] * 0.25;
+    measured[9] = target[9] * 0.25;
     let fx = Fixture {
         target,
         measured,
@@ -494,19 +561,51 @@ fn trust_gate_holds_low_coherence_and_low_h_bins() {
         band,
     };
     let out = law.iterate(&fx.inputs()).expect("valid inputs");
-    assert!(out.diagnostics.untrusted_bins.contains(&5));
-    assert!(out.diagnostics.untrusted_bins.contains(&9));
-    // Held bins' shape is unchanged; the differentially-errored trusted bin moved.
+    (
+        out.diagnostics.untrusted_bins,
+        shape_before,
+        law.shape().to_vec(),
+    )
+}
+
+#[test]
+fn trust_gate_holds_low_coherence_bins_and_corrects_coherent_low_gain_bins() {
+    let (held, before, after) =
+        trim_with_a_low_coherence_and_a_low_gain_line(HinvConfig::default());
+    assert_eq!(
+        held,
+        vec![5],
+        "the default gate holds the low-coherence line only"
+    );
+    assert!((after[5] - before[5]).abs() < 1e-12, "held bin 5 moved");
+    // The trim is a shape: bin 9 against an on-target trusted bin. (Bin 9's
+    // seed carries most of the shape's sum, so the mean-preserving renorm
+    // moves the other lines down rather than bin 9 up; the servo owns level.)
+    let up_db = 10.0 * ((after[9] / after[10]) / (before[9] / before[10])).log10();
+    eprintln!("coherent low-gain bin 9: trimmed {up_db:+.3} dB against bin 10");
     assert!(
-        (law.shape()[5] - shape_before[5]).abs() < 1e-12,
-        "held bin 5 moved"
+        up_db > 1.0,
+        "coherent low-gain bin 9 was not raised: {up_db:+.3} dB"
     );
     assert!(
-        (law.shape()[9] - shape_before[9]).abs() < 1e-12,
-        "held bin 9 moved"
+        (after[3] - before[3]).abs() > 1e-9,
+        "trusted bin 3 did not move"
     );
+}
+
+#[test]
+fn an_operator_gain_floor_still_holds_low_gain_bins() {
+    let cfg = HinvConfig {
+        trust_h_floor_frac: 0.05,
+        ..Default::default()
+    };
+    let (held, before, after) = trim_with_a_low_coherence_and_a_low_gain_line(cfg);
+    assert_eq!(held, vec![5, 9]);
+    for k in [5, 9] {
+        assert!((after[k] - before[k]).abs() < 1e-12, "held bin {k} moved");
+    }
     assert!(
-        (law.shape()[3] - shape_before[3]).abs() > 1e-9,
+        (after[3] - before[3]).abs() > 1e-9,
         "trusted bin 3 did not move"
     );
 }

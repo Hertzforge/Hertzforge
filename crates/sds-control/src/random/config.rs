@@ -71,8 +71,10 @@ pub struct Control {
     pub coherence_floor: f64,
     /// The law's trust gate: a line whose coherence is under this holds its shape.
     pub trust_coherence: f64,
-    /// The law's trust gate: a line whose gain is under this fraction of the
-    /// in-band peak holds its shape. The same field as Mixed Mode's floor.
+    /// The law's trust gate, optional gain criterion: a line whose gain is under
+    /// this fraction of the in-band peak holds its shape. 0, the default, is off:
+    /// the gate holds a line for low coherence only. The same field name as
+    /// Mixed Mode's.
     pub trust_h_floor_frac: f64,
     pub review_after_sysid: bool,
     pub pretest_averages: i64,
@@ -103,7 +105,7 @@ impl Default for Control {
             drive_abort_vrms: None,
             coherence_floor: 0.5,
             trust_coherence: 0.5,
-            trust_h_floor_frac: 0.05,
+            trust_h_floor_frac: 0.0,
             review_after_sysid: true,
             pretest_averages: 4,
             pretest_level_db: -20.0,
@@ -942,9 +944,10 @@ impl WireConfig {
             |v| (0.0..1.0).contains(&v),
             "it must be from 0 up to (not including) 1",
         );
-        // A gain floor near the peak holds most of a resonant article's band at
-        // its starting drive's shape: the run is then mostly open loop. The run's
-        // log says how many lines it held once the identification has run.
+        // The gain floor is off by default (0). One the operator sets near the
+        // peak holds most of a resonant article's band at its starting drive's
+        // shape: the run is then mostly open loop. The run's log says how many
+        // lines it held once the identification has run.
         if (TRUST_FLOOR_WARNING..1.0).contains(&c.trust_h_floor_frac) {
             r.warnings.push(Item::field(
                 "trust_floor_holds_band",
@@ -1797,7 +1800,10 @@ mod tests {
             .build(&table_with_monitor())
             .unwrap()
             .test;
-        assert_eq!(t.hinv.trust_h_floor_frac, 0.05, "the default is unchanged");
+        assert_eq!(
+            t.hinv.trust_h_floor_frac, 0.0,
+            "the gain floor is off by default"
+        );
         assert_eq!(
             t.hinv.trust_coherence_floor, 0.5,
             "the default is unchanged"
@@ -2051,7 +2057,8 @@ mod tests {
         );
         assert!(item.message.contains("0.9"), "{}", item.message);
         assert!(held(0.5).is_some(), "the warning starts at 0.5");
-        assert!(held(0.05).is_none(), "the default is quiet");
+        assert!(held(0.0).is_none(), "the default is quiet");
+        assert!(held(0.05).is_none(), "a low floor is quiet");
         assert!(held(0.49).is_none());
     }
 

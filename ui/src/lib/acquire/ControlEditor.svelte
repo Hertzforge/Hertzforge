@@ -44,7 +44,7 @@
 	const SYSID: Spec[] = [
 		{ key: 'coherence_floor', label: 'Coherence floor', step: 0.05, min: 0, max: 1, help: 'The band coherence identification must reach. Below it, the run holds and never drives at test level.' },
 		{ key: 'trust_coherence', label: 'Trust gate coherence', step: 0.05, min: 0, max: 1, help: 'A line whose identified coherence is under this keeps the shape of its starting drive; the run\'s log names those lines before anything drives.' },
-		{ key: 'trust_h_floor_frac', label: 'Trust gate gain floor', step: 0.01, min: 0, max: 0.99, help: 'A line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive.' }
+		{ key: 'trust_h_floor_frac', label: 'Trust gate gain floor', step: 0.01, min: 0, max: 0.99, help: 'Off at 0, the default: the gate holds a line for low coherence only, and a coherent line of low gain is corrected like any other. Above 0, a line whose identified gain is under this fraction of the in-band peak also keeps the shape of its starting drive.' }
 	];
 	const LOOP: Spec[] = [
 		{ key: 'control_dof', label: 'Control degrees of freedom', step: 10, min: 2, help: 'Of the control estimate. Higher is steadier and slower to adapt.' },

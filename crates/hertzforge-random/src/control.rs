@@ -624,19 +624,24 @@ impl NotchSet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HinvConfig {
     /// Tikhonov epsilon for the H-inverse seed, in `|H|^2` units. `None` (the
-    /// default) seeds from the exact inverse on every line at or above the trust
-    /// gate's gain floor ([`Self::trust_h_floor_frac`]) and from the floor's gain
-    /// on the lines below it. `Some(eps)` uses `conj(H)/(|H|^2 + eps)` on every
-    /// line, as the operator chose.
+    /// default) seeds from the exact inverse on every line with a measured gain
+    /// (`|H|^2` finite and above 0). When the operator sets a trust gain floor
+    /// ([`Self::trust_h_floor_frac`] above 0), the exact inverse stops at the
+    /// floor and the lines below it are seeded from the floor's gain.
+    /// `Some(eps)` uses `conj(H)/(|H|^2 + eps)` on every line, as the operator
+    /// chose.
     pub lambda: Option<f64>,
     /// Measurement TRUST gate: coherence floor. A bin with coherence
     /// below this SKIPS its shape-trim update this iteration (drive shape held).
     /// Default 0.5.
     pub trust_coherence_floor: f64,
-    /// Measurement TRUST gate: `|H|` floor as a fraction of the peak in-band `|H|`.
-    /// A bin whose `|H|` is below `trust_h_floor_frac * max|H|` SKIPS
-    /// its trim update (untrusted low-gain bin). Default 0.05. A bin failing EITHER
-    /// floor is untrusted.
+    /// Measurement TRUST gate: optional `|H|` floor as a fraction of the peak
+    /// in-band `|H|`. Default 0, which is off: a line is held for low coherence
+    /// only, so a coherent line of low plant gain is seeded from its exact
+    /// inverse and trimmed like any other. Above 0, a bin whose `|H|` is below
+    /// `trust_h_floor_frac * max|H|` also SKIPS its trim update, and a bin
+    /// failing EITHER floor is untrusted. A bin with no measured gain (`|H|^2`
+    /// zero or not finite) is always untrusted.
     pub trust_h_floor_frac: f64,
     /// Maximum per-bin shape-trim step magnitude, dB per iteration.
     /// Every trim step is clamped to `+/- this`. Default 2.0.
@@ -681,7 +686,7 @@ impl Default for HinvConfig {
         HinvConfig {
             lambda: None,
             trust_coherence_floor: 0.5,
-            trust_h_floor_frac: 0.05,
+            trust_h_floor_frac: 0.0,
             max_correction_db_per_iter: 2.0,
             svd_keep: None,
             damping: 4.0,
@@ -839,8 +844,9 @@ impl HinvConfig {
         HinvKnob {
             key: "trust_h_floor_frac",
             label: "Trust gain floor",
-            help: "A line whose plant gain is below this fraction of the in-band peak holds \
-                   its shape this loop.",
+            help: "Off at 0, the default: a line is held for low coherence only. Above 0, a \
+                   line whose plant gain is below this fraction of the in-band peak also \
+                   holds its shape.",
             unit: "",
             kind: KnobKind::Number,
             min: 0.0,
@@ -851,9 +857,10 @@ impl HinvConfig {
             key: "lambda",
             label: "Inversion regularization",
             help: "Regularization of the plant inverse the starting drive is shaped from, in \
-                   the plant's power-gain units. 0 inverts the plant exactly on every line at \
-                   or above the trust gain floor, and shapes the lines below it as if their \
-                   gain were the floor.",
+                   the plant's power-gain units. 0 inverts the plant exactly on every line \
+                   with a measured gain. With a trust gain floor set, the exact inverse stops \
+                   at the floor and the lines below it are shaped as if their gain were the \
+                   floor.",
             unit: "",
             kind: KnobKind::Number,
             min: 0.0,
@@ -926,10 +933,10 @@ impl HinvConfig {
 ///
 /// - **Seed** ([`Self::init`]): from the low-level system-ID measurement, seed the
 ///   per-bin drive shape from the plant inverse so the RESPONSE matches the
-///   target: `shape[k] = target[k] / |H|^2[k]`, exact on every line at or above
-///   the trust gate's gain floor, with `|H|^2` held at the floor below it (or
-///   Tikhonov-regularized when the operator sets `lambda`). Only in-band bins are
-///   ever driven.
+///   target: `shape[k] = target[k] / |H|^2[k]`, exact on every line with a
+///   measured gain (down to the trust gate's gain floor when the operator sets
+///   one, with `|H|^2` held at the floor below it), or Tikhonov-regularized when
+///   the operator sets `lambda`. Only in-band bins are ever driven.
 /// - **Level** ([`Self::iterate`]): a scalar [`hertzforge_dsp::sine::AmplitudeServo`]
 ///   holds the in-band RMS on target - velocity-form dB PI, rate-clamped, with the
 ///   fault-hold on a dead measurement and an absolute drive ceiling. It owns the
@@ -943,18 +950,25 @@ impl HinvConfig {
 ///
 /// # Seed floor vs trust gate
 ///
-/// These are DIFFERENT mechanisms that share one gain floor:
+/// These are DIFFERENT mechanisms that share one optional gain floor,
+/// `trust_h_floor_frac`, which is off (0) by default:
 ///
-/// - **The seed floor** bounds the one-shot INVERSION: a line whose `|H|` is
-///   below `trust_h_floor_frac * max|H|` is seeded at the floor's inverse gain
-///   instead of its own. A line above it is seeded exactly, so the starting drive
-///   is not short of `target / |H|^2` where the plant gain rolls off. An explicit
-///   `lambda` replaces this with Tikhonov softening, which attenuates the seed
-///   toward zero at a low-`|H|` line.
-/// - **The trust gate** (`trust_coherence_floor`, `trust_h_floor_frac`) decides each
-///   ITERATION whether a bin's shape-trim UPDATE applies: an untrusted bin's drive
-///   shape is HELD (not chased into noise). The scalar servo still owns level with
-///   its own fault-hold, so a globally dead measurement still freezes the level.
+/// - **The seed** is the one-shot INVERSION: every line with a measured gain is
+///   seeded exactly, so the starting drive is not short of `target / |H|^2`
+///   where the plant gain rolls off. With a gain floor set, a line whose `|H|`
+///   is below `trust_h_floor_frac * max|H|` is seeded at the floor's inverse
+///   gain instead of its own. An explicit `lambda` replaces this with Tikhonov
+///   softening, which attenuates the seed toward zero at a low-`|H|` line.
+/// - **The trust gate** (`trust_coherence_floor`, and `trust_h_floor_frac` when
+///   set) decides each ITERATION whether a bin's shape-trim UPDATE applies: an
+///   untrusted bin's drive shape is HELD (not chased into noise). The scalar
+///   servo still owns level with its own fault-hold, so a globally dead
+///   measurement still freezes the level.
+///
+/// What bounds the drive a coherent low-gain line takes is the run's overall
+/// drive rms ceiling, which scales the whole drive down uniformly, and the
+/// trim's per-loop step clamp with its divergence accounting; no per-line
+/// bound applies.
 pub struct HinvLaw {
     cfg: HinvConfig,
     target: Vec<f64>,
@@ -1002,8 +1016,8 @@ impl HinvLaw {
         regularized inverse of the identified plant, so the response starts on the target \
         shape. Each loop a level servo holds the in-band RMS on target and a per-line trim \
         flattens the remaining error while keeping the in-band mean, a damped step at a time \
-        and never more than the largest step. Lines with low coherence or low plant gain hold \
-        their shape instead of chasing noise, and lines the limiter holds down are left alone.";
+        and never more than the largest step. Lines with low coherence hold their shape \
+        instead of chasing noise, and lines the limiter holds down are left alone.";
 
     /// Build the law for a `target` PSD line grid and in-band window `band = [lo,hi)`.
     /// Validates the config; returns [`ControlError`] on a bad knob or band.
@@ -1134,8 +1148,11 @@ impl HinvLaw {
     }
 
     /// Compute the untrusted-bin set for this measurement: a bin is
-    /// untrusted if coherence < floor OR `|H| < h_floor_frac * max_inband|H|`.
-    /// `|H|` is `sqrt(h_mag2)`; the peak is taken over the in-band window only.
+    /// untrusted if coherence < floor, OR (with a gain floor set,
+    /// `h_floor_frac > 0`) `|H| < h_floor_frac * max_inband|H|`, OR it has no
+    /// measured gain (`|H|^2` zero or not finite: the trim cannot move a line
+    /// the seed gave no drive). `|H|` is `sqrt(h_mag2)`; the peak is taken over
+    /// the in-band window only.
     fn untrusted_mask(&self, inputs: &LoopInputs) -> Vec<bool> {
         let (lo, hi) = self.band;
         let hi = hi.min(inputs.h_mag2.len());
@@ -1144,9 +1161,11 @@ impl HinvLaw {
         let n = inputs.nbins();
         let mut mask = vec![false; n];
         for (k, m) in mask.iter_mut().enumerate().take(hi).skip(lo) {
+            let h2 = inputs.h_mag2[k];
             let low_coh = inputs.coherence[k] < self.cfg.trust_coherence_floor;
-            let low_h = inputs.h_mag2[k] < h_floor2;
-            *m = low_coh || low_h;
+            let no_gain = !(h2.is_finite() && h2 > 0.0);
+            let low_h = h_floor2 > 0.0 && h2 < h_floor2;
+            *m = low_coh || no_gain || low_h;
         }
         mask
     }
@@ -1154,12 +1173,12 @@ impl HinvLaw {
     /// Seed the drive shape from the plant inverse over the in-band window:
     /// `shape[k] = target[k] / |H|^2[k]`.
     ///
-    /// With no `lambda` the inverse is exact on every line whose `|H|^2` is at or
-    /// above the trust gate's gain floor, `(trust_h_floor_frac * Hmax)^2` with
-    /// `Hmax` the in-band peak (the floor [`Self::untrusted_mask`] uses). A line
-    /// below the floor is seeded as if its gain were the floor, so the seed's
-    /// inverse gain is bounded by the rule the gate holds lines with. A line
-    /// whose `|H|^2` is zero (or a floor of zero under it) gets no drive.
+    /// With no `lambda` the inverse is exact on every line whose `|H|^2` is finite
+    /// and above 0. When the operator sets a trust gain floor, it is exact only at
+    /// or above `(trust_h_floor_frac * Hmax)^2`, with `Hmax` the in-band peak (the
+    /// floor [`Self::untrusted_mask`] uses), and a line below the floor is seeded
+    /// as if its gain were the floor. A line whose `|H|^2` is zero or not finite
+    /// gets no drive, and so does a line whose inverse overflows.
     ///
     /// An explicit `lambda` is the operator's Tikhonov regularization and is
     /// honored as given: `|Hinv|^2 = |H|^2 / (|H|^2 + lambda)^2`.
@@ -1193,12 +1212,14 @@ impl HinvLaw {
                 let floor2 = self.cfg.trust_h_floor_frac.powi(2) * peak_h2;
                 for k in lo..hi {
                     let h2 = inputs.h_mag2[k];
-                    if h2.is_nan() || h2 <= 0.0 {
+                    if !(h2.is_finite() && h2 > 0.0) {
                         continue;
                     }
-                    let den = h2.max(floor2);
-                    if den.is_finite() {
-                        self.shape[k] = (self.target[k] / den).max(0.0);
+                    // A floor of 0 (the default, or no in-band peak) is off.
+                    let den = if floor2 > 0.0 { h2.max(floor2) } else { h2 };
+                    let s = self.target[k] / den;
+                    if s.is_finite() {
+                        self.shape[k] = s.max(0.0);
                     }
                 }
             }

@@ -455,30 +455,35 @@ fn acceptance_c_response_limit_notch_holds_no_oscillation() {
 // (d) Envelope abort
 // ===========================================================================
 
+/// The drive ceiling the unfillable-null tests (d, d2) run under, V rms.
+///
+/// The null's deepest line identifies at about 0.027 of the peak gain, at
+/// coherence about 0.9: the trust gate does not hold it, and the seed inverts it
+/// exactly, as it does every coherent line. Filled, the band takes about 3.3 V
+/// rms of drive, against about 1.1 V without the lines under 0.1 of the peak
+/// gain. So what leaves this null unfillable is the drive the run may use: at
+/// this ceiling the run's drive rms clamp scales the whole drive down about 7
+/// dB, and the band sits past the 6 dB abort floor.
+const UNFILLABLE_NULL_CEILING_VRMS: f64 = 1.5;
+
 #[test]
 fn acceptance_d_envelope_abort_on_unfillable_antiresonance() {
     // A plant with a deep anti-resonance the flat target cannot reach: the measured PSD
-    // is stuck FAR below the reference in the null, breaching the abort LOW band -> the
-    // envelope engine aborts with a trip recorded. (This is the "drop the plant gain"
+    // is stuck FAR below the reference, breaching the abort LOW band -> the envelope
+    // engine aborts with a trip recorded. (This is the "drop the plant gain"
     // scenario: a band the drive physically cannot fill.)
     let mut plant = demo_plant();
     plant.resonances = vec![(200.0, 8.0), (550.0, 8.0)];
-    plant.feedthrough = 5e-3; // deep inter-mode null around ~375 Hz
+    plant.feedthrough = 5e-3; // deep inter-mode null around ~340 Hz
     plant.cfg.band_lo_hz = 120.0;
     plant.cfg.band_hi_hz = 640.0;
     let table = siso_table(500.0);
     let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
     cfg.schedule = LevelSchedule::manual_default();
-    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.drive_ceiling_vrms = UNFILLABLE_NULL_CEILING_VRMS;
     // A tight LOW abort band so the un-fillable null breaches abort_lo.
     cfg.alarm_db = (3.0, 12.0);
     cfg.abort_db = (6.0, 24.0);
-    // The seed inverts exactly down to the trust gain floor and holds the lines
-    // under it at the floor's gain, so a null is unfillable only where it is
-    // well under the floor. This null's deepest line is about 0.03 of the peak
-    // gain: under the default 0.05 floor the seed brings it within 5 dB. A 0.1
-    // floor leaves the bottom of the null 6 to 11 dB low, held by the gate.
-    cfg.hinv.trust_h_floor_frac = 0.1;
     // Do NOT notch (we want the envelope, not a notch, to catch it) and give the loop
     // plenty of divergence headroom so the ENVELOPE is the trip, not divergence.
     cfg.divergence_loops = 1_000;
@@ -525,6 +530,8 @@ fn acceptance_d_envelope_abort_on_unfillable_antiresonance() {
 fn acceptance_d2_lines_past_abort_under_the_budget_show_in_the_alarm() {
     // The same unfillable null as (d), with a line budget the null cannot reach: the
     // run continues, and the lines held past the abort band must show in the alarm.
+    // (The null is unfillable through the drive ceiling, which holds the band down
+    // with it; see UNFILLABLE_NULL_CEILING_VRMS.)
     // The envelope files a line past the abort band under its abort lines only; the
     // alarm once counted only the lines between the alarm and abort bands, so a run
     // could hold lines far below the abort band, under the budget, with the alarm
@@ -538,15 +545,9 @@ fn acceptance_d2_lines_past_abort_under_the_budget_show_in_the_alarm() {
     let table = siso_table(500.0);
     let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
     cfg.schedule = LevelSchedule::manual_default();
-    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.drive_ceiling_vrms = UNFILLABLE_NULL_CEILING_VRMS;
     cfg.alarm_db = (3.0, 12.0);
     cfg.abort_db = (6.0, 24.0);
-    // The seed inverts exactly down to the trust gain floor and holds the lines
-    // under it at the floor's gain, so a null is unfillable only where it is
-    // well under the floor. This null's deepest line is about 0.03 of the peak
-    // gain: under the default 0.05 floor the seed brings it within 5 dB. A 0.1
-    // floor leaves the bottom of the null 6 to 11 dB low, held by the gate.
-    cfg.hinv.trust_h_floor_frac = 0.1;
     cfg.divergence_loops = 1_000;
     cfg.max_lines_out = 10_000; // never reached: the run carries on with lines past abort
 
@@ -1512,6 +1513,10 @@ fn the_trust_gate_names_the_lines_it_will_hold() {
     println!("{note}");
     assert!(note.contains(&format!("{} of ", held.len())), "{note}");
     assert!(note.contains(" Hz"), "the note names frequencies: {note}");
+    assert!(
+        note.contains("(gain under 0.600 of the in-band peak, or coherence under 0.50)"),
+        "the note names the criteria in force: {note}"
+    );
     // No floor: nothing held, and no note.
     let (held, note) = note_after(0.0);
     assert!(
@@ -1565,6 +1570,29 @@ fn the_trust_gate_counts_only_lines_with_a_reference() {
     assert!(
         first_hz >= 200.0 - 1e-9,
         "the first held line is below the profile's 200 Hz start: {note}"
+    );
+    // The gain floor is off by default, and the note names only the coherence.
+    assert!(
+        note.contains("will not be corrected (coherence under 1.00);"),
+        "the note names only the criterion in force: {note}"
+    );
+    let warning = svc
+        .log()
+        .events()
+        .iter()
+        .find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("warning: the trust gate") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("every line is held, so the gate warns");
+    assert!(
+        warning.contains("Lower trust_coherence (now 1.00)")
+            && !warning.contains("trust_h_floor_frac"),
+        "the warning names only the knob in force: {warning}"
     );
     let (held, total) = {
         let t = note.trim_start_matches("trust gate: ");

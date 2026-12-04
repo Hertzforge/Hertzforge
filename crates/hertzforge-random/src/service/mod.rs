@@ -1800,8 +1800,9 @@ impl RandomService {
     }
 
     /// The control band's lines the law's trust gate holds, from the identification:
-    /// a line whose coherence is under `trust_coherence_floor`, or whose gain is under
-    /// `trust_h_floor_frac` of the in-band peak, the law's own rule
+    /// a line whose coherence is under `trust_coherence_floor`, or with no measured
+    /// gain, or (when the operator sets one, `trust_h_floor_frac` above 0) whose gain
+    /// is under `trust_h_floor_frac` of the in-band peak, the law's own rule
     /// (`HinvLaw::untrusted_mask`).
     pub fn untrusted_lines(&self) -> Vec<usize> {
         let (lo, hi) = self.band;
@@ -1815,7 +1816,10 @@ impl RandomService {
         (lo..hi)
             .filter(|&k| self.is_control_line(k))
             .filter(|&k| {
-                self.coherence[k] < self.cfg.hinv.trust_coherence_floor || self.h_mag2[k] < floor2
+                let h2 = self.h_mag2[k];
+                self.coherence[k] < self.cfg.hinv.trust_coherence_floor
+                    || !(h2.is_finite() && h2 > 0.0)
+                    || (floor2 > 0.0 && h2 < floor2)
             })
             .collect()
     }
@@ -1845,15 +1849,24 @@ impl RandomService {
         if total == 0 || (held as f64) <= config::TRUST_HELD_WARNING_FRACTION * total as f64 {
             return None;
         }
+        let frac = self.cfg.hinv.trust_h_floor_frac;
+        let lower = if frac > 0.0 {
+            format!(
+                "Lower trust_h_floor_frac (now {frac:.3}) or trust_coherence (now {:.2})",
+                self.cfg.hinv.trust_coherence_floor
+            )
+        } else {
+            format!(
+                "Lower trust_coherence (now {:.2})",
+                self.cfg.hinv.trust_coherence_floor
+            )
+        };
         Some(format!(
             "warning: the trust gate will hold {held} of {total} control lines ({:.0} %) at the \
              shape of their starting drive: the run is mostly open loop, and a held line can \
-             drift over the reference as well as under it. Lower trust_h_floor_frac \
-             (now {:.3}) or trust_coherence (now {:.2}), or improve the identification's \
-             coherence",
+             drift over the reference as well as under it. {lower}, or improve the \
+             identification's coherence",
             100.0 * held as f64 / total as f64,
-            self.cfg.hinv.trust_h_floor_frac,
-            self.cfg.hinv.trust_coherence_floor,
         ))
     }
 
@@ -1890,13 +1903,19 @@ impl RandomService {
         } else {
             String::new()
         };
+        let frac = self.cfg.hinv.trust_h_floor_frac;
+        let why = if frac > 0.0 {
+            format!(
+                "gain under {frac:.3} of the in-band peak, or coherence under {:.2}",
+                self.cfg.hinv.trust_coherence_floor
+            )
+        } else {
+            format!("coherence under {:.2}", self.cfg.hinv.trust_coherence_floor)
+        };
         Some(format!(
-            "trust gate: {} of {total} control lines will not be corrected (gain under {:.3} of \
-             the in-band peak, or coherence under {:.2}); they keep the shape of their starting \
-             drive for the whole run: {}{more}",
+            "trust gate: {} of {total} control lines will not be corrected ({why}); they keep \
+             the shape of their starting drive for the whole run: {}{more}",
             held.len(),
-            self.cfg.hinv.trust_h_floor_frac,
-            self.cfg.hinv.trust_coherence_floor,
             ranges[..shown].join(", ")
         ))
     }
@@ -2973,8 +2992,9 @@ impl RandomService {
     /// for a profile off the run's grid). A profile's response ceiling is mapped
     /// through ITS OWN channel's `|H|^2` from the drive, as identified, so the
     /// notch holds the limited channel at its ceiling whatever the controls read.
-    /// Lines where that channel's gain is under the trust gain floor of its own
-    /// in-band peak are not limited (the drive cannot move them there).
+    /// Lines where that channel has no measured gain, or (when the operator sets
+    /// a trust gain floor) a gain under that floor of its own in-band peak, are not
+    /// limited (the drive cannot move them there).
     fn limit_drive_ceilings(&self) -> Vec<Option<NotchSet>> {
         let nbins = self.loop_cfg.nbins();
         self.cfg

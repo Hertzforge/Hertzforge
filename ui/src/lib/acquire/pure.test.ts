@@ -62,7 +62,7 @@ describe('setup', () => {
 	it('keeps the law\'s trust gate through a load and a save', () => {
 		const c = toConfig(defaultSetup());
 		expect(c.control?.trust_coherence).toBe(0.5);
-		expect(c.control?.trust_h_floor_frac).toBe(0.05);
+		expect(c.control?.trust_h_floor_frac).toBe(0);
 		c.control = { ...c.control, trust_coherence: 0.3, trust_h_floor_frac: 0.01 };
 		const back = toConfig(fromConfig(c));
 		expect(back.control?.trust_coherence).toBe(0.3);

@@ -1018,7 +1018,8 @@ pub struct ControlProps {
     /// Per-bin trust gate: coherence floor below which a bin's trim is held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_coherence_floor: Option<f64>,
-    /// Per-bin trust gate: |H| floor as a fraction of the in-band peak.
+    /// Per-bin trust gate: optional |H| floor as a fraction of the in-band peak
+    /// (0, the default, is off: the gate holds for low coherence only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_h_floor_frac: Option<f64>,
     /// Maximum per-bin shape-trim step, dB per control loop.

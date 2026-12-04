@@ -138,7 +138,7 @@ export function defaultControl(): ControlDraft {
 		drive_abort_vrms: null,
 		coherence_floor: 0.5,
 		trust_coherence: 0.5,
-		trust_h_floor_frac: 0.05,
+		trust_h_floor_frac: 0,
 		review_after_sysid: true,
 		pretest: { averages: 4, level_db: -20, max_vrms: 1, start_vrms: 0.01, shaped: false },
 		soft_start_db: 9,
