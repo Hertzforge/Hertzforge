@@ -1514,6 +1514,11 @@ export class FitState {
 		return this.step(show ? 'Drawing the residual' : 'Hiding the residual', 'fit.residual', { show });
 	}
 
+	/** Draw, search and read Q on the CMIF or the QMIF (`fit.indicator`). */
+	showIndicator(indicator: 'cmif' | 'qmif'): Promise<boolean> {
+		return this.step(`Drawing the ${indicator.toUpperCase()}`, 'fit.indicator', { indicator });
+	}
+
 	async publish(name?: string): Promise<boolean> {
 		this.busy = 'Publishing';
 		this.error = null;

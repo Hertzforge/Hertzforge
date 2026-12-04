@@ -122,6 +122,14 @@ pub fn watchdog_accel_headroom(station: hertzforge_module_abi::StationClass) -> 
     }
 }
 
+/// A controlled stop the host asked for with [`SineService::stop`] or
+/// [`SineService::request_stop`], whoever sent it: the end's reason begins with it.
+const STOP_COMMAND: &str = "stop command";
+/// The scheduler met its completion target and the run took the controlled stop.
+const SCHEDULE_COMPLETE: &str = "schedule complete";
+/// `run_auto` reached the chunk limit its caller set before the schedule completed.
+const CHUNK_LIMIT: &str = "chunk limit reached";
+
 /// The engine chunk length in test SECONDS: how much test time one `run_chunk`
 /// call covers. The caller's contract, unchanged across the batch conversion.
 const CHUNK_SECONDS: f64 = 0.25;
@@ -350,6 +358,11 @@ pub struct SineService {
     /// unexplained, which is exactly how an early chassis abort was first reported
     /// with nothing but the word `aborted` attached to it.
     end_reason: Option<String>,
+    /// What asked for the controlled stop in flight, for the end's reason: a stop
+    /// command from the host ([`STOP_COMMAND`]) or the schedule completing
+    /// ([`SCHEDULE_COMPLETE`]). The service cannot tell a person's stop from the
+    /// schedule's by the stop flag alone, since both post the same command.
+    stop_cause: &'static str,
     override_ack: Option<String>,
 
     // --- station-derived engine knobs -------------------------------------------
@@ -631,6 +644,7 @@ impl SineService {
             feasibility: None,
             trip: None,
             end_reason: None,
+            stop_cause: STOP_COMMAND,
             override_ack: None,
             station,
             run_mode: RunMode::Auto,
@@ -2860,7 +2874,7 @@ impl SineService {
             "fields": fields,
             "diagnostics": d.diagnostics,
             "miss": law_records::MISS_NAMES,
-            "hold": ["free", "notch", "probe"],
+            "hold": ["free", "notch", "probe", "jump"],
         });
         let wrote = std::fs::write(
             dir.join("law.json"),
@@ -3143,7 +3157,7 @@ impl SineService {
         }
         if matches!(self.state, RunState::Engaged | RunState::FullLevel) {
             // Safety cap hit; stop cleanly.
-            self.stop()?;
+            self.stop_for(CHUNK_LIMIT)?;
         }
         Ok(self.state)
     }
@@ -3254,9 +3268,11 @@ impl SineService {
                 .map(|h| h.stop_requested.load(Ordering::Acquire))
                 .unwrap_or(false);
             if stopping && self.drive_is_zero() {
-                self.finish_stopped(
-                    "operator stop: drive ramped to zero, generation drained, tasks stopped",
+                let reason = format!(
+                    "{}: drive ramped to zero, generation drained, tasks stopped",
+                    self.stop_cause
                 );
+                self.finish_stopped(&reason);
                 return Ok(false);
             }
 
@@ -3529,7 +3545,7 @@ impl SineService {
         }
         // Stopped when the scheduler completes (the mode's target met).
         if scheduler_done {
-            self.stop()?;
+            self.stop_for(SCHEDULE_COMPLETE)?;
         }
         Ok(())
     }
@@ -4098,8 +4114,21 @@ impl SineService {
     /// `run_auto`, a host tearing down): it drives the ramp to completion itself
     /// rather than returning with the device still driving.
     pub fn stop(&mut self) -> Result<(), ServiceError> {
+        self.stop_for(STOP_COMMAND)
+    }
+
+    /// [`SineService::stop`], naming what asked for it in the end's reason. A stop
+    /// already in flight keeps the cause it was asked with.
+    fn stop_for(&mut self, cause: &'static str) -> Result<(), ServiceError> {
         if matches!(self.state, RunState::Stopped | RunState::Aborted) {
             return Ok(());
+        }
+        let in_flight = self
+            .handles
+            .as_ref()
+            .is_some_and(|h| h.stop_requested.load(Ordering::Acquire));
+        if !in_flight {
+            self.stop_cause = cause;
         }
         let _ = self.post(Command::Stop);
         // Ramp the drive down HERE if the caller is not going to pump it down.
@@ -4113,7 +4142,7 @@ impl SineService {
             // end, and its reason, stand.
             return Ok(());
         }
-        self.finish_stopped("operator stop");
+        self.finish_stopped(self.stop_cause);
         Ok(())
     }
 

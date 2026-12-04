@@ -824,6 +824,53 @@ def _captioned(block):
     return {**block, 'record_caption': True}
 
 
+def _full_level(measured, name, against, objects, object_groups):
+    """(the measurement a comparison with `against` reads, the records
+    of `measured` it holds): the records its run kept at full level
+    when it is compared with a spectral specification and its run kept
+    one (`run_records.full_level_records`), else `measured` itself and
+    None. A Random run keeps an earlier spectrum a step below full
+    level and a last one after the controlled stop ramped down, and
+    pairing by channel took the first."""
+    from ..core.data import Specification
+    from .run_records import full_level_records
+
+    if not isinstance(against, Specification) or not name:
+        return measured, None
+    records = full_level_records(objects, name, object_groups)
+    if records is None:
+        return measured, None
+    return measured.kept(records), records
+
+
+def _records_onto(built, records):
+    """Put the records a figure names for its caption (`_record`,
+    `_records`) back on the object's own numbering, after the figure
+    was drawn from a copy holding only `records` (`_full_level`)."""
+    if built is None or records is None:
+        return
+
+    def back(held):
+        return (records[int(held)] if np.ndim(held) == 0
+                else [records[int(r)] for r in held])
+
+    def figure(drawn):
+        for channel in drawn.get('channels') or []:
+            if isinstance(channel, dict) and channel.get('_record') is not None:
+                channel['_record'] = back(channel['_record'])
+        if drawn.get('_records'):
+            drawn['_records'] = back(drawn['_records'])
+
+    for drawn in built if isinstance(built, list) else [built]:
+        if drawn.get('kind') == 'grid':
+            for row in drawn.get('rows') or []:
+                for column in row.get('cells') or []:
+                    for cell in column:
+                        figure(cell)
+        else:
+            figure(drawn)
+
+
 def _build_block(block, objects, us, object_groups=None):
     from ..core.report import resolve_binding
 
@@ -859,15 +906,17 @@ def _build_block(block, objects, us, object_groups=None):
         source = objects.get(block.get('source'))
         if source is None:
             return None
+        drawn, records = _full_level(source, block.get('source'),
+                                     objects.get(block.get('specification') or ''),
+                                     objects, object_groups)
         if block.get('grid'):
             geometry = objects.get(
                 resolve_binding('@basis:Geometry', objects, object_groups) or '')
-            built = _grid_block(block, source, objects, us, geometry)
-            if built is not None and block.get('record_caption'):
-                _caption_figures(built, block, source, objects, us)
-            return _without_records(built)
-        built = _plot_block(block, source, objects, us)
+            built = _grid_block(block, drawn, objects, us, geometry)
+        else:
+            built = _plot_block(block, drawn, objects, us)
         if built is not None and block.get('record_caption'):
+            _records_onto(built, records)
             _caption_figures(built, block, source, objects, us)
         return _without_records(built)
     if kind == 'scene':
@@ -922,6 +971,8 @@ def _build_block(block, objects, us, object_groups=None):
         measured = objects.get(block.get('measured'))
         if source is None or measured is None:
             return None
+        measured, _records = _full_level(measured, block.get('measured'), source,
+                                         objects, object_groups)
         return _bars_block(block, source, measured, us)
     if kind == 'pairs':
         return _pairs_block(block, objects)
@@ -993,7 +1044,12 @@ def block_caption(block: Mapping[str, Any], objects: Mapping[str, Any],
         if measured is None:
             return None
     if kind == 'spectrum' and isinstance(against, Specification):
-        pairs = [mi for _label, si, mi in matched_records(against, source)
+        from .run_records import full_level_records
+
+        # the records the figure compares (`_full_level`)
+        kept = full_level_records(objects, name or '', object_groups)
+        pairs = [mi for _label, si, mi
+                 in matched_records(against, source, measured_records=kept)
                  if not named or _channel_label(against, si) == str(named)]
         if not pairs:
             return None

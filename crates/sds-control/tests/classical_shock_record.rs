@@ -234,7 +234,10 @@ async fn a_classical_shock_run_leaves_a_complete_self_describing_folder() {
         let shots = side["shots"].as_array().unwrap();
         assert_eq!(shots.len(), 4, "{side}");
         assert_eq!(shots[0]["what"], "identification");
-        assert_eq!(shots[0]["frames"], 1024, "{side}");
+        // Every shot is its record and then four blocks (64 frames at this
+        // rate) of silence: the identification's 1024 frames, and each pulse's
+        // record, the pulse with margins of half a period of the 5 Hz band edge.
+        assert_eq!(shots[0]["frames"], 1024 + 256, "{side}");
         let mut at = 0;
         for (k, s) in shots.iter().enumerate() {
             assert_eq!(s["first_frame"], at, "{name} shot {k}: {s}");
@@ -242,7 +245,7 @@ async fn a_classical_shock_run_leaves_a_complete_self_describing_folder() {
             if k > 0 {
                 assert_eq!(s["what"], "pulse");
                 assert_eq!(s["pulse"], k - 1);
-                assert_eq!(s["frames"], 256, "{s}");
+                assert_eq!(s["frames"], 1024 + 256, "{s}");
                 assert!(s["level_db"].is_number());
                 assert_eq!(
                     s["station_frame"].as_u64().unwrap(),

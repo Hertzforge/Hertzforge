@@ -17,7 +17,7 @@
       "name": "time",
       "dtype": "f8",
       "shape": [
-        231
+        719
       ],
       "unit": "s",
       "offset": 0
@@ -26,28 +26,28 @@
       "name": "reference",
       "dtype": "f8",
       "shape": [
-        231
+        719
       ],
       "unit": "g",
-      "offset": 1848
+      "offset": 5752
     },
     {
       "name": "band_low",
       "dtype": "f8",
       "shape": [
-        231
+        719
       ],
       "unit": "g",
-      "offset": 3696
+      "offset": 11504
     },
     {
       "name": "band_high",
       "dtype": "f8",
       "shape": [
-        231
+        719
       ],
       "unit": "g",
-      "offset": 5544
+      "offset": 17256
     }
   ]
 }

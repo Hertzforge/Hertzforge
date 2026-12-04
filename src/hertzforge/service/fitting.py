@@ -30,7 +30,7 @@ from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
                'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.residual',
-               'fit.publish', 'fit.end')
+               'fit.indicator', 'fit.publish', 'fit.end')
 
 #: the most measured singular values drawn: the rest are noise floor
 CMIF_LINES = 4
@@ -47,8 +47,8 @@ class Fit:
     session: Any
     frf: str
     shapes: str | None
-    #: the measured CMIF (k, lines), computed once
-    measured: np.ndarray = field(repr=False)
+    #: the measured singular values (k, lines) under each indicator drawn, computed once each
+    measured: dict[str, np.ndarray] = field(repr=False)
     #: the coherence the least squares is weighted by, or None
     coherence: str | None = None
     #: whether the view draws the residual's own CMIF
@@ -119,8 +119,8 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
             session.adopt(project[shapes])
     except ValueError as error:
         raise refused(str(error)) from None
-    measured = np.linalg.svd(session.matrix, compute_uv=False).T
-    return Fit(session, name, shapes, measured[:CMIF_LINES], coherence)
+    measured = session.measured_singular_values()
+    return Fit(session, name, shapes, {'cmif': measured[:CMIF_LINES]}, coherence)
 
 
 def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
@@ -157,6 +157,13 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             if not isinstance(show, bool):
                 raise bad_request('fit.residual needs "show", true or false')
             fit.residual = show
+        elif method == 'fit.indicator':
+            indicator = params.get('indicator')
+            if not isinstance(indicator, str):
+                raise bad_request('fit.indicator needs "indicator", "cmif" or "qmif"')
+            session.set_indicator(indicator)
+            if indicator not in fit.measured:
+                fit.measured[indicator] = session.measured_singular_values()[:CMIF_LINES]
     except ValueError as error:
         raise refused(str(error)) from None
 
@@ -312,14 +319,16 @@ def state(fit: Fit) -> dict[str, Any]:
         'mac': _mac(fit),
         'coherence': fit.coherence,
         'residual': fit.residual,
+        'indicator': session.indicator,
         'half_power': _half_power(fit)}
     return out
 
 
 def _half_power(fit: Fit) -> dict[str, Any]:
-    """The half-power reading of the residual CMIF peak under the cursor
+    """The half-power reading of the residual CMIF or QMIF peak under the cursor
     (`ModalFitSession.half_power`): the peak's frequency, the two crossings, Q and the damping they
-    give, or why it could not be read."""
+    give, or why it could not be read. On the QMIF the crossings are read at half the peak, where
+    the quadrature part falls at the half-power frequencies."""
     try:
         reading = fit.session.half_power(warn=False)
     except ValueError as error:
@@ -360,25 +369,27 @@ def _view(fit: Fit) -> dict[str, Any]:
     frf = session.frf
     f = session.frequencies
     unit = unit_text(frf.known_dim(session.rows[0])) if frf.num_records else None
-    lines = [v.series(f'CMIF {k + 1}', 'measured', *_finite(f, fit.measured[k]))
-             for k in range(len(fit.measured))]
+    label = session.indicator.upper()
+    measured = fit.measured[session.indicator]
+    lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
+             for k in range(len(measured))]
     synthesized = session.synthesis_singular_values()
     if synthesized is not None:
-        for k in range(min(len(synthesized), len(fit.measured))):
-            lines.append(v.series(f'CMIF {k + 1}, synthesized', 'measured',
+        for k in range(min(len(synthesized), len(measured))):
+            lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
                                   *_finite(f, synthesized[k]), follows=k))
     if fit.residual and session.modes:
-        residual = np.linalg.svd(session.residual_matrix(), compute_uv=False).T
+        residual = session.residual_singular_values()
         floor = residual.max() * 1e-10
         for k in range(min(len(residual), CMIF_LINES)):
             if residual[k].max() > floor:
-                lines.append(v.series(f'CMIF {k + 1}, residual', 'drive',
+                lines.append(v.series(f'{label} {k + 1}, residual', 'drive',
                                       *_finite(f, residual[k])))
     curve = session.pending_curve()
     if curve is not None and len(curve[0]):
         lines.append(v.series('Pending mode', 'reference', *_finite(*curve)))
-    return v.spectrum(f'{fit.frf}: CMIF', v.axis('Frequency', 'Hz', 'linear'),
-                      v.axis('CMIF', unit, 'log'), lines, link='frequency')
+    return v.spectrum(f'{fit.frf}: {label}', v.axis('Frequency', 'Hz', 'linear'),
+                      v.axis(label, unit, 'log'), lines, link='frequency')
 
 
 def _finite(x: Any, y: Any) -> tuple[np.ndarray, np.ndarray]:

@@ -44,7 +44,7 @@
   "grid": {
     "requested_fs_hz": 2048,
     "fs_hz": 2048,
-    "record_len": 256
+    "record_len": 1024
   },
   "build": {
     "version": "0.0.0",

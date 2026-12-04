@@ -93,23 +93,24 @@ impl GridInverse {
             )));
         }
         let df_sysid = sysid.df();
-        // In-band peak |H| on the sysid grid.
-        let mut hmax = 0.0f64;
-        for (k, &(re, im)) in sysid.h.iter().enumerate() {
-            let f = k as f64 * df_sysid;
-            if f >= f_lo_hz && f <= f_hi_hz {
-                hmax = hmax.max((re * re + im * im).sqrt());
-            }
-        }
+        // The regularization keys off the in-band peak |H| the identification
+        // can vouch for: bins at or over the coherence floor. A bin the
+        // excitation did not reach (a band wider than the identification's)
+        // carries noise over nothing, often orders of magnitude over the real
+        // gain, and an epsilon set from it holds the whole inverse down.
+        let vouched = h_band_only(sysid, f_lo_hz, f_hi_hz, cfg.coherence_floor);
+        let hmax = vouched
+            .iter()
+            .map(|&(re, im)| (re * re + im * im).sqrt())
+            .fold(0.0f64, f64::max);
         if hmax <= 0.0 {
-            return Err(TwrError::SysId(
-                "no in-band plant gain identified (|H| = 0 across the band)".into(),
-            ));
+            return Err(TwrError::SysId(format!(
+                "no in-band plant gain identified at or over the coherence floor {} \
+                 (|H| = 0 across the band's trusted bins)",
+                cfg.coherence_floor
+            )));
         }
-        let eps = frf::suggest_epsilon(
-            &h_band_only(sysid, f_lo_hz, f_hi_hz),
-            cfg.tikhonov_beta_floor,
-        );
+        let eps = frf::suggest_epsilon(&vouched, cfg.tikhonov_beta_floor);
 
         // CONVENTION BRIDGE (load-bearing - the TWR analog of hertzforge-dsp's pinned
         // FRF phase sign; do not "simplify"). `h_estimate_hv` returns H in the
@@ -155,9 +156,10 @@ impl GridInverse {
     }
 }
 
-/// The sysid FRF restricted to the band (zeros elsewhere) - so `suggest_epsilon`
-/// keys off the IN-BAND peak only.
-fn h_band_only(sysid: &SysIdResult, f_lo_hz: f64, f_hi_hz: f64) -> Vec<Cplx> {
+/// The sysid FRF restricted to the band's bins at or over the coherence floor
+/// (zeros elsewhere) - so `suggest_epsilon` keys off the peak the
+/// identification can vouch for.
+fn h_band_only(sysid: &SysIdResult, f_lo_hz: f64, f_hi_hz: f64, coherence_floor: f64) -> Vec<Cplx> {
     let df = sysid.df();
     sysid
         .h
@@ -165,7 +167,8 @@ fn h_band_only(sysid: &SysIdResult, f_lo_hz: f64, f_hi_hz: f64) -> Vec<Cplx> {
         .enumerate()
         .map(|(k, &h)| {
             let f = k as f64 * df;
-            if f >= f_lo_hz && f <= f_hi_hz {
+            let c = sysid.coherence.get(k).copied().unwrap_or(0.0);
+            if f >= f_lo_hz && f <= f_hi_hz && c >= coherence_floor {
                 h
             } else {
                 (0.0, 0.0)
@@ -212,6 +215,41 @@ mod tests {
         let inv = GridInverse::from_sysid(&sysid, &InverseConfig::default(), &grid, 20.0, 2000.0)
             .unwrap();
         assert!((inv.hmax_inband - 2.0).abs() < 1e-12);
+        let expect = (0.05f64 * 2.0).powi(2);
+        assert!((inv.eps - expect).abs() < 1e-12, "eps {}", inv.eps);
+    }
+
+    /// A bin inside the band that the identification did not excite (its
+    /// coherence near zero) carries a gain that is noise over nothing. On a
+    /// shaker bench (2026-12-02) such bins near the top of a band wider than
+    /// the identification's read 8,800 to 68,000 g/V against a real 133 g/V
+    /// peak, and the epsilon they set held the first drive about fifty times
+    /// too low. The epsilon keys off the bins the coherence floor admits.
+    #[test]
+    fn eps_ignores_in_band_bins_under_the_coherence_floor() {
+        let fs = 8192.0;
+        let mut sysid = flat_sysid(fs, 2048);
+        let df = fs / 2048.0;
+        for (k, (h, c)) in sysid
+            .h
+            .iter_mut()
+            .zip(sysid.coherence.iter_mut())
+            .enumerate()
+        {
+            let f = k as f64 * df;
+            if (1800.0..=2000.0).contains(&f) {
+                *h = (5000.0, 0.0);
+                *c = 0.01;
+            }
+        }
+        let grid = RecordGrid::new(fs, 6000, 512, 512);
+        let inv = GridInverse::from_sysid(&sysid, &InverseConfig::default(), &grid, 20.0, 2000.0)
+            .unwrap();
+        assert!(
+            (inv.hmax_inband - 2.0).abs() < 1e-12,
+            "the in-band peak came from an unexcited bin: {}",
+            inv.hmax_inband
+        );
         let expect = (0.05f64 * 2.0).powi(2);
         assert!((inv.eps - expect).abs() < 1e-12, "eps {}", inv.eps);
     }

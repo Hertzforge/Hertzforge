@@ -294,6 +294,15 @@ def test_one_frf_s_cmif_is_its_magnitude(modal_project, validate):
     assert [s['name'] for s in whole['series']] == ['CMIF 1', 'CMIF 2']
     with pytest.raises(ProtocolError, match='not a record number'):
         run(modal_project, 'project.cmif', frf='Time History Hv FRFs', records='x')
+    (quadrature,) = run(modal_project, 'project.cmif', frf='Time History Hv FRFs',
+                        records='3', indicator='qmif')
+    wire_views([quadrature], validate)
+    assert quadrature['title'].startswith('QMIF of') and quadrature['y']['label'] == 'QMIF'
+    (part,) = quadrature['series']
+    k = len(part['x']) // 2
+    line = np.flatnonzero(np.isclose(frf.abscissa, part['x'][k]))[0]
+    # one accelerance record: its QMIF is the size of its imaginary part
+    assert part['y'][k] == pytest.approx(abs(frf.ordinate[2, line].imag), rel=1e-6)
 
 
 def test_the_drive_points_are_the_frfs_at_their_own_reference(modal_project, validate):
