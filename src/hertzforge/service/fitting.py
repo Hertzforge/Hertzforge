@@ -310,10 +310,12 @@ def state(fit: Fit) -> dict[str, Any]:
                     'held': bool(pending['overridden'])},
         'preview': None if not preview else {
             'frequency': float(preview['frequency']),
-            'damping': float(preview['damping'])},
+            'damping': float(preview['damping']),
+            'mpc': _mpc(preview)},
         'modes': [{'frequency': float(mode['frequency']),
                    'damping': float(mode['damping']),
-                   'description': str(mode.get('description') or '')}
+                   'description': str(mode.get('description') or ''),
+                   'mpc': _mpc(mode)}
                   for mode in session.modes],
         'view': _view(fit),
         'mac': _mac(fit),
@@ -322,6 +324,13 @@ def state(fit: Fit) -> dict[str, Any]:
         'indicator': session.indicator,
         'half_power': _half_power(fit)}
     return out
+
+
+def _mpc(mode: Mapping[str, Any]) -> float | None:
+    """A mode's phase collinearity as the fit measured it, or None for a mode the fit did not
+    measure (adopted from a set) or one whose shape was all zero."""
+    value = mode.get('mpc')
+    return None if value is None or not np.isfinite(value) else float(value)
 
 
 def _half_power(fit: Fit) -> dict[str, Any]:

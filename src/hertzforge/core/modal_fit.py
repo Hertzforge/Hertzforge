@@ -239,6 +239,21 @@ def prominence(values: Any, peaks: Any, window: int) -> np.ndarray:
     return out
 
 
+def phase_collinearity(vector: np.ndarray) -> float:
+    """The modal phase collinearity (MPC) of a complex shape, |v^T v|^2 / (v^H v)^2:
+    1 when every DOF moves in phase or in antiphase (a real normal mode, at any overall
+    phase), falling toward 0 as the DOFs' phases spread. NaN for an all-zero vector.
+
+    It is the eigenvalue form of the collinearity of the shape's real and imaginary parts
+    plotted against each other, (l1 - l2)^2 / (l1 + l2)^2, written without the eigenvalues.
+    """
+    vector = np.asarray(vector)
+    size = float(np.vdot(vector, vector).real)
+    if size == 0.0:
+        return float('nan')
+    return float(abs(np.sum(vector * vector)) ** 2 / size ** 2)
+
+
 class ModalFitSession:
     """An interactive fit of real normal modes to one FRF set.
 
@@ -1104,8 +1119,11 @@ class ModalFitSession:
 
         band = self._band(index)
         q = self._mode_scalars({'frequency': frequency, 'damping': damping}, self.omega[band])
-        direction = (self._line_direction(index) if self.weights is None
-                     else self._band_direction(index, band, q))
+        if self.weights is None:
+            measured, weights = self._line_vector(index), 1.0
+        else:
+            measured, weights = self._band_vector(index, band, q)
+        direction = self._nearest_real(measured, weights)
         projected, root = self._projected(direction, band)
         q = q * root
         weight = float(np.sum(np.abs(q) ** 2)) or 1.0
@@ -1144,7 +1162,8 @@ class ModalFitSession:
         return {'frequency': frequency, 'damping': damping,
                 'shape': shape, 'description': description,
                 'scaled': scaled,
-                'participation': self._fitted_participation(shape, direction, residues)}
+                'participation': self._fitted_participation(shape, direction, residues),
+                'mpc': phase_collinearity(measured)}
 
     @staticmethod
     def _nearest_real(vector, weights=1.0):
@@ -1156,15 +1175,19 @@ class ModalFitSession:
         return direction / norm if norm else direction
 
     def _line_direction(self, index):
-        """The shape direction the residual gives at one line. With coherence
+        """The shape direction the residual gives at one line, real (`_line_vector`)."""
+        return self._nearest_real(self._line_vector(index))
+
+    def _line_vector(self, index):
+        """The complex shape the residual gives at one line. With coherence
         the references' pattern comes from the channels at their weights, and
         each channel's value is then its own least squares on that pattern,
         which no weight on the channel alone can change."""
         line = self.residual_matrix()[index]
         if self.weights is None:
             u, _s, _vh = np.linalg.svd(line)
-            return self._nearest_real(u[:, 0])
-        return self._nearest_real(line @ self._reference_pattern(index))
+            return u[:, 0]
+        return line @ self._reference_pattern(index)
 
     def _reference_pattern(self, index):
         """The references' pattern at a line, the channels at their weights."""
@@ -1173,17 +1196,18 @@ class ModalFitSession:
         _u, _s, vh = np.linalg.svd(line * root, full_matrices=False)
         return vh[0].conj()
 
-    def _band_direction(self, index, band, q):
-        """The shape direction over a band with coherence: each channel's
-        weighted least squares on this mode's SDOF term, so the channel's
-        better lines set its value where one line would carry its noise."""
+    def _band_vector(self, index, band, q):
+        """The complex shape over a band with coherence, and the channels'
+        mean weights: each channel's weighted least squares on this mode's
+        SDOF term, so the channel's better lines set its value where one
+        line would carry its noise."""
         lines = self.weights[band]
         along = self.residual_matrix()[band] @ self._reference_pattern(index)
         above = np.sum(lines * np.conj(q)[:, None] * along, axis=0)
         below = np.sum(lines * (np.abs(q) ** 2)[:, None], axis=0)
         values = np.divide(above, below, out=np.zeros_like(above),
                            where=below > 0.0)
-        return self._nearest_real(values, lines.mean(axis=0))
+        return values, lines.mean(axis=0)
 
     def _projected(self, direction, band):
         """The residual over a band projected on a direction, (lines,
