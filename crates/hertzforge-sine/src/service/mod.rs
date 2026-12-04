@@ -349,6 +349,8 @@ pub struct SineService {
     /// The step's operator level-move count when the last level change was
     /// recorded: a change is the operator's when the count moved since.
     operator_level_seen: u64,
+    /// Whether the drive guard held the drive at its ceiling at the last batch.
+    drive_was_at_ceiling: bool,
     last_snapshot: ControlSnapshot,
     tick_count: u64,
 
@@ -652,6 +654,7 @@ impl SineService {
             engine: None,
             level_history: Vec::new(),
             operator_level_seen: 0,
+            drive_was_at_ceiling: false,
             last_snapshot: ControlSnapshot::default(),
             tick_count: 0,
             capture: None,
@@ -2723,6 +2726,7 @@ impl SineService {
             at_freq_hz: self.start_freq(),
             at_level_db: self.cfg.ladder.start_db,
             at_tick: 0,
+            drive_ceiling_vpk: None,
         };
         if let Some(step) = self.step.as_mut() {
             step.zero_drive();
@@ -3450,6 +3454,7 @@ impl SineService {
                     at_freq_hz: ctx.freq_hz,
                     at_level_db: ctx.level_db,
                     at_tick: self.tick_count,
+                    drive_ceiling_vpk: None,
                 };
                 self.finish_abort(Some(record));
                 Ok(false)
@@ -3576,6 +3581,24 @@ impl SineService {
             }
         }
         let _ = sweeps;
+        // The drive guard holding the drive at its ceiling: logged when it starts
+        // and when it ends. A run held there falls short of its target with
+        // nothing else in the record saying why (bench S3a and S3b, 2026-12-04).
+        let at_ceiling = self.step.as_ref().is_some_and(|s| s.drive_at_ceiling());
+        if at_ceiling != self.drive_was_at_ceiling {
+            self.drive_was_at_ceiling = at_ceiling;
+            let f = self.step.as_ref().map_or(f64::NAN, |s| s.freq_hz());
+            self.log.push(EventKind::Note {
+                text: if at_ceiling {
+                    format!(
+                        "the drive reached its {} V ceiling at {:.2} Hz, {} dB and is held there",
+                        self.cfg.drive_vpk_ceiling, f, level_db
+                    )
+                } else {
+                    format!("the drive came off its ceiling at {:.2} Hz, {} dB", f, level_db)
+                },
+            });
+        }
         // FullLevel when the ladder finishes.
         if ladder_done && matches!(self.state, RunState::Engaged) {
             self.transition(RunState::FullLevel);

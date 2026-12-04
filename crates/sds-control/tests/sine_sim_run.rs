@@ -573,3 +573,39 @@ async fn a_lost_controller_is_logged_when_it_is_lost() {
         .expect("the safe stop's entry");
     assert!(lost < stop, "lost before the stop: {entries:?}");
 }
+
+/// A run whose drive is held at its ceiling says so (bench S3a, 2026-12-04: a 6 g
+/// target 2.3 times over what the ceiling allowed ended "outside its abort band (low
+/// side)" with nothing naming the ceiling). The log notes when the hold starts, and
+/// the low-side abort's message and facts name the ceiling.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort() {
+    let addr = serve(service(10.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config(
+        json!({"kind": "dwell", "freq_hz": 200, "end": {"seconds": 30}}),
+        json!({"mode": "auto", "levels_db": [0], "full_level": {"seconds": 30}}),
+    );
+    // Far under what 0.2 g needs on the simulator; the burst kept under it too.
+    cfg["limits"] = json!({"drive_vpk_ceiling": 0.01, "drive_vpk_abort": 0.02});
+    cfg["identification"]["level_db"] = json!(-20);
+    c.ok("sine.configure", json!({"config": cfg})).await;
+    c.ok("sine.start", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{}", end["end"]);
+    assert_eq!(end["end"]["trip"]["side"], "low", "{}", end["end"]);
+    assert_eq!(end["end"]["trip"]["drive_ceiling_vpk"].as_f64(), Some(0.01), "{}", end["end"]);
+    let m = end["end"]["message"].as_str().unwrap();
+    assert!(m.contains("held at its 0.01 V ceiling"), "{m}");
+    let log = c.ok("sine.log", json!({})).await;
+    assert!(
+        log["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["text"].as_str().unwrap_or("").starts_with("the drive reached its 0.01 V ceiling")),
+        "{}",
+        log["entries"]
+    );
+}

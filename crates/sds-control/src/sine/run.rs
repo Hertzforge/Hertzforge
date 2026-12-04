@@ -2605,6 +2605,19 @@ pub fn trip_facts(t: &TripRecord, unit: &str) -> (Value, String) {
     );
     out.insert("at_tick".into(), Value::from(t.at_tick));
     out.extend(m);
+    // The drive held at its ceiling is the cause of a low-side trip, and context
+    // for any other (bench S3a, 2026-12-04, said only "outside its abort band").
+    let words = match t.drive_ceiling_vpk {
+        Some(c) => {
+            out.insert("drive_ceiling_vpk".into(), num(super::profile::sig(c, 4)));
+            format!(
+                "{} The drive was held at its {} V ceiling.",
+                words,
+                super::profile::sig(c, 3)
+            )
+        }
+        None => words,
+    };
     (Value::Object(out), words)
 }
 

@@ -461,7 +461,13 @@ export type SineLawFaultReason =
 	| 'undeclared_value'
 	| 'too_many_values';
 
-export type SineTrip = { at_hz: number; at_level_db: number; at_tick: number } & (
+export type SineTrip = {
+	at_hz: number;
+	at_level_db: number;
+	at_tick: number;
+	/** Set when the drive was held at its ceiling on the trip's tick. */
+	drive_ceiling_vpk?: number;
+} & (
 	| { kind: 'abort_band'; side: 'high' | 'low'; measured_g: number; limit_g: number }
 	| { kind: 'kinematic'; axis: 'velocity' | 'displacement'; value: number; limit: number }
 	| { kind: 'limit_channel'; channel: number; measured: number; limit: number }

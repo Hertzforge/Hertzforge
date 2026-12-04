@@ -4228,7 +4228,9 @@ service's clock: it measures how long nobody has held control.
 | `fault` | The loop or the station failed; `message` is the controller's words |
 
 `trip` is null unless `outcome` is `aborted` or `law_fault`; it has `kind`, `at_hz`,
-`at_level_db`, `at_tick` and its kind's facts:
+`at_level_db`, `at_tick`, `drive_ceiling_vpk` when the drive guard was holding the drive at its
+ceiling on the trip's tick (the `message` then ends "The drive was held at its ... V ceiling."),
+and its kind's facts:
 
 | `kind` | Facts |
 |---|---|

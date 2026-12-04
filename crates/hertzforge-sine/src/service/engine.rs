@@ -840,6 +840,8 @@ pub struct SineProcessStep {
     /// step (bench, 2026-12-04). The mark reads the higher edge until the window
     /// closes, so a response over the old edge still latches it.
     overload_hold_scale: f64,
+    /// The drive guard clamped this tick's drive to its ceiling.
+    drive_clamped: bool,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1182,6 +1184,7 @@ impl SineProcessStep {
             last_profile_target_g: f64::NAN,
             jump_hold_remaining: 0,
             overload_hold_scale: f64::NAN,
+            drive_clamped: false,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -1275,6 +1278,11 @@ impl SineProcessStep {
 
     /// How many level moves the operator has made, and the level the last one
     /// landed on (NaN before the first). See `operator_level_moves`.
+    /// Whether the drive guard clamped the last tick's drive to its ceiling.
+    pub fn drive_at_ceiling(&self) -> bool {
+        self.drive_clamped
+    }
+
     pub fn operator_level(&self) -> (u64, f64) {
         (self.operator_level_moves, self.operator_level_db)
     }
@@ -1782,6 +1790,7 @@ impl SineProcessStep {
             at_freq_hz: f,
             at_level_db: self.ladder.level_db(),
             at_tick: self.tick_count,
+            drive_ceiling_vpk: self.drive_clamped.then_some(self.drive_guard.vpk_ceiling),
         };
         self.abort.set_controlled(record);
         self.law_stopped = true;
@@ -2039,9 +2048,13 @@ impl SineProcessStep {
         let notch_binding = effective_notched;
 
         // 10. Drive Vpk guard.
+        self.drive_clamped = false;
         match self.drive_guard.check(requested) {
             DriveVerdict::Ok => {}
-            DriveVerdict::Clamped(v) => requested = v,
+            DriveVerdict::Clamped(v) => {
+                requested = v;
+                self.drive_clamped = true;
+            }
             DriveVerdict::Abort => {
                 self.trip(
                     TripKind::DriveVpk {
@@ -2419,6 +2432,7 @@ impl SineProcessStep {
             at_freq_hz: f,
             at_level_db: self.ladder.level_db(),
             at_tick: self.tick_count,
+            drive_ceiling_vpk: self.drive_clamped.then_some(self.drive_guard.vpk_ceiling),
         };
         self.abort.set(record);
         self.ramping_down = true;
