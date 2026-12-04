@@ -1953,6 +1953,13 @@ checks of the table: a restored table not yet applied is refused `table_not_appl
 the project table "Bracket table" at 2026-11-09 16:00:00 UTC and has not been applied; review it and
 apply it before arming.*, with `detail` `{"revision", "restored"}`. Configuring is not refused.
 
+**The IEPE settle at arm.** On an NI station with IEPE inputs, the backend's arm waits, with
+nothing driving, until those inputs have settled from their bias step (about 12 s on the NI 9234;
+an input that never settles refuses the arm). It runs once per test, while the input task stays
+reserved. Every arm, and every start that arms from `configured`, answers after it: where a start
+below "answers at once", that is from `armed`, and from `configured` it answers once the arm is
+done (12 to 15 s on the bench's NI 9234 for `sine.start`, 2026-12-04).
+
 **Applying.** `channels.apply` is the operator's own action: the shell shows the table (every row's
 channel, role, unit, sensitivity, range and polarity at least) and sends the revision it showed. It
 needs control and no live run. A revision that is not the current one is refused `stale_revision`;
@@ -4095,13 +4102,18 @@ equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_la
 
 - **`sine.arm`** checks feasibility (when given), opens the station, adopts its rate, converts
   the tick to the nearest whole frame at that rate, narrows the band to under 0.45 times it (logged) and
-  passes the arm gate. Nothing is driven. Refusals as `random.arm`'s, with `law_not_checked` on
-  a hardware station for an imported law without a passed check for its exact file.
-- **`sine.start`** from `configured` arms first. It runs identification (`phase` `sysid`): a
+  passes the arm gate. Nothing is driven. On an NI station with IEPE inputs the arm also waits,
+  with nothing driving, until those inputs have settled from their bias step (about 12 s on the
+  NI 9234; once per test, while the input task stays reserved), and it answers after that.
+  Refusals as `random.arm`'s, with `law_not_checked` on a hardware station for an imported law
+  without a passed check for its exact file.
+- **`sine.start`** from `configured` arms first, and answers once the arm is done (so after the
+  IEPE settle, above: 12 to 15 s on the bench's NI 9234, 2026-12-04); from `armed` it answers at
+  once. It runs identification (`phase` `sysid`): a
   white-noise burst at `identification.level_db`, measuring the gain and coherence to each
   control row and the drive-to-response lag, then the coherence gate (`coherence_gate`). Under
   `gate_coherence` the run ends `held`; otherwise it holds for review (`review`) or, without
-  one, goes on as `sine.proceed` does. It answers at once.
+  one, goes on as `sine.proceed` does.
 - **`sine.proceed`** builds the law from the identification (a law that cannot be built ends the
   run `law_fault` before the tone starts) and engages at `schedule.start_db`. The first drive is
   at most the identification's prediction at the start frequency and level plus 6 dB, and never
