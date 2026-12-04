@@ -217,3 +217,49 @@ fn level_steps_read_their_own_drive_through_a_pipeline_longer_than_a_window() {
         "the identification response is {err_db:+.2} dB from its target"
     );
 }
+
+#[test]
+fn a_response_the_drive_cannot_explain_is_judged_on_its_total() {
+    // A transport delay over a second is past the identification's lag search,
+    // so a step's record cannot be aligned and its coherence reads near 0 at
+    // every drive: the response the drive does not explain grows with the
+    // drive. Judged on the coherence alone, the search would read every step
+    // short and step the drive up 20 dB at a time to the ceiling. It judges the
+    // total instead once that part grows, so no step overshoots the target by
+    // more than it did when every step was judged on the total.
+    let lc = LoopConfig::demo_default();
+    let delay = (1.5 * lc.fs_hz) as usize;
+    let mut cfg = RandomTestConfig::siso(flat(1.0e-4), 1);
+    cfg.schedule = LevelSchedule::manual_default();
+    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.pretest_max_vrms = Some(50.0);
+    cfg.pretest_reference_db = Some(-20.0);
+    cfg.pretest_start_vrms = Some(0.5);
+    let mut s = armed(cfg, lc.clone(), delay);
+    let target = s.full_target_grms() * 0.1;
+    let _ = s.run_sysid(3);
+    let readings = s.identification_level_readings().to_vec();
+    for r in &readings {
+        println!(
+            "drive {:.4e} V: total {:+.1} dB, correlated {:+.1} dB",
+            r.drive_vrms,
+            20.0 * (r.total_rms / target).log10(),
+            20.0 * (r.correlated_rms / target).log10()
+        );
+    }
+    let worst = readings
+        .iter()
+        .map(|r| 20.0 * (r.total_rms / target).log10())
+        .fold(f64::NEG_INFINITY, f64::max);
+    let margin_db = hertzforge_random::service::config::PRETEST_LEVEL_TOLERANCE_DB + 2.0;
+    assert!(
+        worst <= margin_db,
+        "a step drove the control {worst:+.1} dB over the identification target"
+    );
+    assert!(
+        notes(&s)
+            .iter()
+            .any(|n| n.contains("the response the drive does not explain grew with the drive")),
+        "the switch to the total is logged"
+    );
+}

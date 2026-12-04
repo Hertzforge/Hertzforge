@@ -2037,16 +2037,27 @@ or more). No envelope alarm or abort is judged on fewer than 16 degrees of freed
 
 **System identification.** It excites relative to the reference. Its first drive is 40 dB under
 `start_vrms` (held to the identification's ceiling; the run's log says when it is), and it steps
-its drive up until the control response's rms over the band is `level_db` (-60 to 0) relative to
-the reference's rms over the band, within 1 dB, then measures the system over `averages` control
-loops at that drive. Each next drive is the one the last step's measured gain predicts puts the
-response on that level, and at most 20 dB above the last drive, so no step drives the response
-past its level by more than the tolerance and the measurement's noise. Each step drives at its
-new level for the station's output-to-input lag, and at least one second, before it is measured,
-so a step is never read on the response to the drive before it. The drive never exceeds
-`max_vrms` (null: no ceiling of its own) or `drive_ceiling_vrms`. When the response cannot reach
-its level within that, or does not settle on it, the run ends `sysid_level_unreachable` without
-driving further. `start_vrms` is greater than 0 and at most `max_vrms`; when `max_vrms` alone is given and is under
+its drive up until the rms over the band of the control response correlated with the drive is
+`level_db` (-60 to 0) relative to the reference's rms over the band, within 1 dB, then measures
+the system over `averages` control loops at that drive. The level is judged on the correlated
+response, not the total, because on a quiet profile the bench's noise can be as large as the
+target whatever the drive: per line it is the coherence with the drive times the response's
+spectrum, measured over at least 16 Hann blocks of `n_pts` at 50 % overlap (as many whole loops
+as that takes) and corrected for the coherence noise alone reads over them. Each step's log line
+gives both the total and the correlated rms. Each next drive is the one the last step's
+correlated gain predicts puts the response on that level, and at most 20 dB above the last
+drive, so no step drives the correlated response past its level by more than the tolerance and
+the measurement's noise. Each step drives at its new level for the station's output-to-input
+lag, and at least one second, before it is measured, so a step is never read on the response to
+the drive before it, and its response is paired with the drive by the pipeline lag, measured on
+the steps' own records. Until a step has found that lag, a step goes no more than 6 dB over the
+drive the total response predicts; and once the part of the response the drive does not explain
+grows more than 6 dB with the drive while it is the larger part (not noise, but a record that
+cannot be aligned or an article far from linear), the level is judged on the total response, and
+the log says so. The drive never exceeds `max_vrms` (null: no ceiling of its own) or
+`drive_ceiling_vrms`. When the correlated response cannot reach its level within that, or does
+not settle on it, the run ends `sysid_level_unreachable` without driving further; its message
+gives the correlated level reached and the noise seen. `start_vrms` is greater than 0 and at most `max_vrms`; when `max_vrms` alone is given and is under
 the default start, 0.01 V rms, the refusal says that the start is the default and asks for a
 `start_vrms`. With several control
 channels it measures each one's transfer function from the drive and combines them by the run's

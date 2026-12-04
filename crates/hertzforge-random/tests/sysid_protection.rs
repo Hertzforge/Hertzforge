@@ -269,18 +269,26 @@ fn a_level_the_ceiling_cannot_reach_is_refused_by_name() {
         level_db: -20.0,
         target_rms: 0.5,
         reached_rms: 0.1,
+        noise_rms: 0.03,
         drive_vrms: 0.2,
         ceiling_vrms: 0.2,
         probes: 3,
     }
     .to_string();
     assert!(e.contains("could not reach its level"), "{e}");
+    // The level is judged on the response correlated with the drive, and the
+    // noise the step saw is named.
+    assert!(
+        e.contains("correlated with the drive was 0.100 rms") && e.contains("0.0300 rms of noise"),
+        "{e}"
+    );
     // Drives in a readable unit, three significant figures.
     assert!(e.contains("200 mV rms drive ceiling"), "{e}");
     let e = ServiceError::SysIdLevelUnreachable {
         level_db: -20.0,
         target_rms: 0.5,
         reached_rms: 0.6,
+        noise_rms: 0.03,
         drive_vrms: 2.0e-5,
         ceiling_vrms: 0.2,
         probes: 16,

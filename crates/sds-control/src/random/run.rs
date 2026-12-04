@@ -866,6 +866,7 @@ impl Actor {
                 level_db,
                 target_rms,
                 reached_rms,
+                noise_rms,
                 drive_vrms,
                 ceiling_vrms,
                 probes,
@@ -879,22 +880,26 @@ impl Actor {
                 {
                     format!(
                         "System identification could not reach its level: at its largest drive, \
-                         {} rms, the control response was {} {unit} rms, short of the {} {unit} \
-                         rms that {below} dB below the reference asks for. Raise the largest \
-                         identification drive, or check the drive and the sensor.",
+                         {} rms, the control response correlated with the drive was {} {unit} \
+                         rms, short of the {} {unit} rms that {below} dB below the reference \
+                         asks for, with {} {unit} rms of noise the drive does not explain. Raise \
+                         the largest identification drive, or check the drive and the sensor.",
                         vrms_words(ceiling_vrms),
                         sig3_text(reached_rms),
-                        sig3_text(target_rms)
+                        sig3_text(target_rms),
+                        sig3_text(noise_rms)
                     )
                 } else {
                     format!(
                         "System identification did not settle on its level: after {probes} \
-                         drives the control response was {} {unit} rms at {} rms, against the \
-                         {} {unit} rms that {below} dB below the reference asks for. Check the \
-                         drive and the sensor.",
+                         drives the control response correlated with the drive was {} {unit} rms \
+                         at {} rms, against the {} {unit} rms that {below} dB below the \
+                         reference asks for, with {} {unit} rms of noise the drive does not \
+                         explain. Check the drive and the sensor.",
                         sig3_text(reached_rms),
                         vrms_words(drive_vrms),
-                        sig3_text(target_rms)
+                        sig3_text(target_rms),
+                        sig3_text(noise_rms)
                     )
                 };
                 self.end(

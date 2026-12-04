@@ -133,8 +133,12 @@ pub enum ServiceError {
         level_db: f64,
         /// The control response's in-band rms the level asks for (EU).
         target_rms: f64,
-        /// The control response's in-band rms at the last drive tried (EU).
+        /// The in-band rms of the control response correlated with the drive at
+        /// the last drive tried (EU): the reading the level is judged on.
         reached_rms: f64,
+        /// The in-band rms of the control response the drive did not explain at
+        /// the last drive tried (EU): the noise the step saw.
+        noise_rms: f64,
         /// The last drive tried, V rms.
         drive_vrms: f64,
         /// The identification's drive ceiling, V rms.
@@ -155,6 +159,7 @@ impl std::fmt::Display for ServiceError {
                 level_db,
                 target_rms,
                 reached_rms,
+                noise_rms,
                 drive_vrms,
                 ceiling_vrms,
                 probes,
@@ -164,21 +169,25 @@ impl std::fmt::Display for ServiceError {
                     write!(
                         f,
                         "system identification could not reach its level: at the {} rms drive \
-                         ceiling the control response was {} rms, short of the {} rms that \
-                         {below:.1} dB below the reference asks for",
+                         ceiling the control response correlated with the drive was {} rms, \
+                         short of the {} rms that {below:.1} dB below the reference asks for, \
+                         with {} rms of noise the drive does not explain",
                         vrms_words(*ceiling_vrms),
                         sig3(*reached_rms),
-                        sig3(*target_rms)
+                        sig3(*target_rms),
+                        sig3(*noise_rms)
                     )
                 } else {
                     write!(
                         f,
                         "system identification did not settle on its level: after {probes} \
-                         drives the control response was {} rms at {} rms, against the {} rms \
-                         that {below:.1} dB below the reference asks for",
+                         drives the control response correlated with the drive was {} rms at \
+                         {} rms, against the {} rms that {below:.1} dB below the reference asks \
+                         for, with {} rms of noise the drive does not explain",
                         sig3(*reached_rms),
                         vrms_words(*drive_vrms),
-                        sig3(*target_rms)
+                        sig3(*target_rms),
+                        sig3(*noise_rms)
                     )
                 }
             }
@@ -415,9 +424,8 @@ pub struct RandomService {
     /// manufacture a phase error out of nothing. Stored rather than
     /// re-measured per loop because it is a queue depth, not a variable.
     sysid_lag_frames: usize,
-    /// The referenced identification's level steps, `(drive V rms, control
-    /// response in-band rms)`, in the order they ran.
-    sysid_level_steps: Vec<(f64, f64)>,
+    /// The referenced identification's level steps, in the order they ran.
+    sysid_level_steps: Vec<LevelStep>,
     /// The last synthesized drive record, kept so a DRIVE-referenced FRF pair
     /// has its reference signal (the drive is not an acquired channel).
     last_drive_record: Vec<f64>,
@@ -1364,6 +1372,7 @@ impl RandomService {
             self.loop_cfg.fs_hz,
             band_hi_hz,
             self.loop_cfg.window_len(),
+            true,
         );
         // Instrumentation: the alignment is the single point where a
         // healthy jumper turns into an unusable FRF, and until now its inputs
@@ -1540,9 +1549,20 @@ impl RandomService {
     }
 
     /// The referenced identification's drive, V rms: step the drive until the
-    /// control response's in-band rms is the reference's in-band rms plus
-    /// `level_db`, within [`config::PRETEST_LEVEL_TOLERANCE_DB`]. `unit_psd` is
-    /// the excitation shape at 1 V rms.
+    /// in-band rms of the control response CORRELATED WITH THE DRIVE is the
+    /// reference's in-band rms plus `level_db`, within
+    /// [`config::PRETEST_LEVEL_TOLERANCE_DB`]. `unit_psd` is the excitation shape
+    /// at 1 V rms.
+    ///
+    /// THE LEVEL IS JUDGED ON THE CORRELATED RESPONSE, not the total: on a quiet
+    /// profile the target can sit on the bench's noise floor, and the total rms
+    /// then reads the noise whatever the drive (on the bench a -20 dB
+    /// identification stopped at 100 uV with the control reading 0.030 g rms of
+    /// noise against a 0.027 g target). Each step reads both
+    /// ([`Self::level_step_reading`]) and logs both. A step whose uncorrelated
+    /// part grows with the drive past [`config::PRETEST_UNCORRELATED_GROWTH_DB`]
+    /// while it is the larger part is not noise, and from it on the search
+    /// judges the total.
     ///
     /// THE FIRST PROBE is [`config::PRETEST_FIRST_PROBE_DB`] (40 dB) under the
     /// start drive (`pretest_start_vrms`, held to the ceiling), not the start
@@ -1550,19 +1570,22 @@ impl RandomService {
     /// reading, and on the bench the start drive itself put the control 17 dB
     /// over the profile's FULL level. Each later drive is the one the last
     /// step's MEASURED gain predicts puts the response on the target,
-    /// `v * target / measured`, never more than 20 dB above the last drive and
-    /// never above the ceiling (`pretest_max_vrms` and the test's own
-    /// `drive_ceiling_vrms`, whichever is lower). A reading that noise
-    /// dominates overstates the gain, so its prediction falls short and the
-    /// walk comes up from below; on a linear article no step's response passes
-    /// the target by more than the level tolerance and the estimate's noise.
+    /// `v * target / measured` on the correlated reading, never more than 20 dB
+    /// above the last drive and never above the ceiling (`pretest_max_vrms` and
+    /// the test's own `drive_ceiling_vrms`, whichever is lower); on a linear
+    /// article no step's correlated response passes the target by more than the
+    /// level tolerance and the estimate's noise.
     ///
     /// EACH STEP WAITS OUT THE PIPELINE before it is read: after a drive change
     /// the station's output-to-input pipeline still carries the previous drive,
     /// so the step first drives [`Self::sysid_settle_frames`] frames at its new
-    /// level (whole protected segments, discarded, and the rest of it dropped
-    /// from the head of the measured segment when that keeps at least half
-    /// the segment) and is measured on what follows. On the bench a step read on its own segment carried the
+    /// level (whole protected segments, and the rest of it from the head of
+    /// the next segment when that keeps at least half the segment) and is
+    /// measured on what follows: at least [`config::PRETEST_STEP_MIN_BLOCKS`]
+    /// Welch blocks, in as many whole segments as that takes, with the drive
+    /// paired to the response by the pipeline lag (measured on the step's own
+    /// record until one step finds it decisively, the station's declared lag
+    /// before that). On the bench a step read on its own segment carried the
     /// step before it, and on short frames the search settled 20 dB low.
     ///
     /// Every segment, discarded or measured, is a protected identification
@@ -1611,52 +1634,135 @@ impl RandomService {
                 (settle / w + 1, 0)
             }
         };
-        let mut reached = 0.0f64;
+        let window = self.loop_cfg.window_len().max(1);
+        let nfft = self.loop_cfg.nfft;
+        // The step is measured from `measure_at` on, after its settle, on at
+        // least PRETEST_STEP_MIN_BLOCKS Welch blocks.
+        let measure_at = settle_segments * window + trim;
+        let need = measure_at + nfft + (config::PRETEST_STEP_MIN_BLOCKS - 1) * (nfft / 2).max(1);
+        let control_slots: Vec<usize> = self
+            .cfg
+            .control
+            .indices()
+            .iter()
+            .map(|&idx| self.slot_of(idx).unwrap_or(0))
+            .collect();
+        let mut reading = LevelStep::default();
+        let mut judged = 0.0f64;
         let mut probes = 0usize;
         let mut segment = 0usize;
+        // The pipeline lag the steps are aligned by, once a step has measured
+        // it decisively; until then the lag the station declares.
+        let mut lag: Option<usize> = None;
+        // The smallest part of a step's response the drive did not explain, and
+        // whether the search has stopped trusting the coherence (see
+        // config::PRETEST_UNCORRELATED_GROWTH_DB).
+        let mut quietest = f64::INFINITY;
+        let mut on_total = false;
         self.sysid_level_steps.clear();
         while probes < MAX_PROBES {
             let psd: Vec<f64> = unit_psd.iter().map(|p| p * v * v).collect();
-            // Wait out the pipeline at the new drive; these readings carry the
-            // drive before it and are discarded.
-            for _ in 0..settle_segments {
-                if self.sysid_segment(&psd, segment)?.is_none() {
+            // The step's whole record: the settle (which carries the drive
+            // before it at its head) and then at least the blocks it is
+            // measured on. The stream is gapless across segments.
+            let mut drive_rec: Vec<f64> = Vec::new();
+            let mut comp_rec: Vec<f64> = Vec::new();
+            let mut chan_rec: Vec<Vec<f64>> = vec![Vec::new(); control_slots.len()];
+            let mut ran = 0usize;
+            while ran <= settle_segments || drive_rec.len() < need {
+                let Some((drive, seg)) = self.sysid_segment(&psd, segment)? else {
                     return Ok(None);
-                }
+                };
                 segment += 1;
+                ran += 1;
+                let r = self.composite_control_signal(&seg);
+                if drive.is_empty() || r.len() != drive.len() {
+                    return Err(ServiceError::Plant(format!(
+                        "identification level step segment {segment} returned {} response \
+                         samples against a {} sample drive",
+                        r.len(),
+                        drive.len()
+                    )));
+                }
+                for (rec, &slot) in chan_rec.iter_mut().zip(control_slots.iter()) {
+                    rec.extend(seg.channel(slot));
+                }
+                comp_rec.extend(r);
+                drive_rec.extend(drive);
             }
-            let Some((_drive, mut seg)) = self.sysid_segment(&psd, segment)? else {
-                return Ok(None);
-            };
-            seg.interleaved
-                .drain(..(trim * seg.n_ch).min(seg.interleaved.len()));
-            segment += 1;
             probes += 1;
-            let per_channel = self.measure_per_channel(&seg);
-            let composite = self.composite_of(&per_channel)?;
-            reached = Self::inband_rms(&composite, band, df);
-            self.sysid_level_steps.push((v, reached));
-            let err_db = if reached > 0.0 && target > 0.0 {
-                20.0 * (reached / target).log10()
+            if lag.is_none() {
+                let (l, peak_r, _) = measured_pipeline_lag(
+                    &drive_rec,
+                    &comp_rec,
+                    self.loop_cfg.fs_hz,
+                    band.1 as f64 * df,
+                    window,
+                    false,
+                );
+                if peak_r >= LAG_PEAK_FLOOR {
+                    lag = Some(l);
+                }
+            }
+            let declared = self
+                .plant_loop
+                .as_ref()
+                .map(|p| p.pipeline_lag_frames())
+                .unwrap_or(0);
+            reading = self.level_step_reading(
+                v,
+                &drive_rec,
+                &chan_rec,
+                measure_at,
+                lag.unwrap_or(declared),
+            )?;
+            self.sysid_level_steps.push(reading);
+            let noise = reading.uncorrelated_rms();
+            if !on_total
+                && noise > reading.correlated_rms
+                && noise > quietest * 10f64.powf(config::PRETEST_UNCORRELATED_GROWTH_DB / 20.0)
+            {
+                on_total = true;
+                self.log.push(EventKind::Note {
+                    text: format!(
+                        "identification level step {probes}: the response the drive does not \
+                         explain grew with the drive, from {} to {} rms; the level is judged \
+                         on the total response from here",
+                        sig3(quietest),
+                        sig3(noise)
+                    ),
+                });
+            }
+            quietest = quietest.min(noise);
+            judged = if on_total {
+                reading.total_rms
+            } else {
+                reading.correlated_rms
+            };
+            let err_db = if judged > 0.0 && target > 0.0 {
+                20.0 * (judged / target).log10()
             } else {
                 f64::NEG_INFINITY
             };
             self.log.push(EventKind::Note {
                 text: format!(
-                    "identification level step {probes}: drive {} rms, control {} rms \
-                     against {} rms ({err_db:+.1} dB)",
+                    "identification level step {probes}: drive {} rms, control {} rms ({} rms \
+                     correlated with the drive) against {} rms ({err_db:+.1} dB)",
                     vrms_words(v),
-                    sig3(reached),
+                    sig3(reading.total_rms),
+                    sig3(reading.correlated_rms),
                     sig3(target)
                 ),
             });
             if err_db.abs() <= tol {
                 self.log.push(EventKind::Note {
                     text: format!(
-                        "identification at {} rms: the control response is {} rms, {:+.1} dB \
-                         against the reference ({level_db:+.1} dB asked)",
+                        "identification at {} rms: the control response is {} rms, {} rms of it \
+                         correlated with the drive, {:+.1} dB against the reference \
+                         ({level_db:+.1} dB asked)",
                         vrms_words(v),
-                        sig3(reached),
+                        sig3(reading.total_rms),
+                        sig3(reading.correlated_rms),
                         level_db + err_db
                     ),
                 });
@@ -1666,21 +1772,101 @@ impl RandomService {
                 break; // at the ceiling and still short: refuse
             }
             // The measured gain's prediction for the target, and never more
-            // than one step above the last drive.
-            let want = if reached > 0.0 {
-                v * target / reached
+            // than one step above the last drive. The gain is the correlated
+            // response's, so the noise does not stop the walk short. Until a
+            // step has found the pipeline lag the record may be misaligned,
+            // and a misaligned record reads its own drive as noise: then the
+            // drive goes no more than PRETEST_UNALIGNED_STEP_DB over what the
+            // total predicts, so a step cannot pass the target by much more
+            // than that before the growth check above sees it.
+            let mut want = if judged > 0.0 {
+                v * target / judged
             } else {
                 v * step
             };
+            if lag.is_none() && reading.total_rms > 0.0 {
+                let by_total = v * target / reading.total_rms;
+                let unaligned = 10f64.powf(config::PRETEST_UNALIGNED_STEP_DB / 20.0);
+                want = want.min(by_total.max(v * unaligned));
+            }
             v = want.clamp(v / step, v * step).min(ceiling);
         }
         Err(ServiceError::SysIdLevelUnreachable {
             level_db,
             target_rms: target,
-            reached_rms: reached,
+            reached_rms: judged,
+            noise_rms: reading.uncorrelated_rms(),
             drive_vrms: v,
             ceiling_vrms: ceiling,
             probes,
+        })
+    }
+
+    /// One referenced identification level step's reading at drive `v`: the
+    /// control composite's in-band rms, total and correlated with the drive.
+    ///
+    /// The response is read from `measure_at` on (after the step's settle) and
+    /// paired with the drive `lag` frames before it, the pipeline lag the
+    /// identification aligns its own record by. Per control channel, the
+    /// correlated PSD is the H1 coherence times the response PSD
+    /// (`|H1|^2 Gxx`), composited by the run's own rule as the total is; the
+    /// band's sum is then corrected for the coherence pure noise reads over
+    /// the step's blocks (about `1/n` over `n` of them).
+    fn level_step_reading(
+        &self,
+        v: f64,
+        drive: &[f64],
+        responses: &[Vec<f64>],
+        measure_at: usize,
+        lag: usize,
+    ) -> Result<LevelStep, ServiceError> {
+        let (band, df, nbins) = (self.band, self.df_hz, self.loop_cfg.nbins());
+        let (fs, nfft) = (self.loop_cfg.fs_hz, self.loop_cfg.nfft);
+        let lag = lag.min(measure_at);
+        let len = drive.len();
+        let n = len.saturating_sub(measure_at);
+        let x = &drive[measure_at - lag..len - lag];
+        let blocks = if n >= nfft {
+            (n - nfft) / (nfft / 2).max(1) + 1
+        } else {
+            0
+        };
+        // The coherence pure noise reads over `blocks` Hann blocks at 50 %
+        // overlap: 1 over their equivalent independent count, `blocks / (1 + 2
+        // rho^2)` with rho = 1/6 the overlapped blocks' correlation.
+        let bias = if blocks > 1 {
+            ((1.0 + 2.0 / 36.0) / blocks as f64).min(0.5)
+        } else {
+            0.0
+        };
+        let mut total_pc = Vec::with_capacity(responses.len());
+        let mut corr_pc = Vec::with_capacity(responses.len());
+        for rec in responses {
+            let y = &rec[measure_at.min(rec.len())..rec.len().min(len)];
+            let (_f, mut psd) =
+                hertzforge_dsp::spectrum::psd_welch(y, fs, nfft, self.loop_cfg.overlap);
+            psd.resize(nbins, 0.0);
+            let (_h, mut coh) = hertzforge_dsp::frf::h_estimate_h1_with_coherence(
+                &x[..y.len().min(x.len())],
+                y,
+                fs,
+                nfft,
+            );
+            coh.resize(nbins, 0.0);
+            let corr: Vec<f64> = psd.iter().zip(coh.iter()).map(|(&p, &c)| p * c).collect();
+            total_pc.push(psd);
+            corr_pc.push(corr);
+        }
+        let total = Self::inband_rms(&self.composite_of(&total_pc)?, band, df);
+        let raw = Self::inband_rms(&self.composite_of(&corr_pc)?, band, df);
+        // The noise's coherence bias is taken off the band's sum, not line by
+        // line: held at 0 per line, the lines where noise reads under its mean
+        // could not cancel the lines where it reads over it.
+        let corr2 = ((raw * raw - bias * total * total) / (1.0 - bias)).clamp(0.0, total * total);
+        Ok(LevelStep {
+            drive_vrms: v,
+            total_rms: total,
+            correlated_rms: corr2.sqrt(),
         })
     }
 
@@ -3996,8 +4182,20 @@ impl RandomService {
 
     /// The referenced identification's level steps, `(drive V rms, control
     /// response in-band rms)` in the order they ran; empty before one has run
-    /// and for the absolute identification level.
-    pub fn identification_level_steps(&self) -> &[(f64, f64)] {
+    /// and for the absolute identification level. The rms is the total response;
+    /// [`Self::identification_level_readings`] has the part correlated with the
+    /// drive as well.
+    pub fn identification_level_steps(&self) -> Vec<(f64, f64)> {
+        self.sysid_level_steps
+            .iter()
+            .map(|r| (r.drive_vrms, r.total_rms))
+            .collect()
+    }
+
+    /// The referenced identification's level steps with both readings, in the
+    /// order they ran; empty before one has run and for the absolute
+    /// identification level.
+    pub fn identification_level_readings(&self) -> &[LevelStep] {
         &self.sysid_level_steps
     }
 
@@ -4258,6 +4456,31 @@ fn engine_table_with_drive(table: &ChannelTable) -> ChannelTable {
     engine_table
 }
 
+/// The normalized correlation peak [`measured_pipeline_lag`] must reach for its
+/// lag to be trusted.
+const LAG_PEAK_FLOOR: f64 = 0.2;
+
+/// One referenced identification level step's reading.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LevelStep {
+    /// The step's drive, V rms.
+    pub drive_vrms: f64,
+    /// The control response's in-band rms (EU), all of it.
+    pub total_rms: f64,
+    /// The in-band rms (EU) of the part of the control response correlated with
+    /// the drive: per line, the coherence times the response PSD.
+    pub correlated_rms: f64,
+}
+
+impl LevelStep {
+    /// The in-band rms of the part of the response the drive does not explain.
+    pub fn uncorrelated_rms(&self) -> f64 {
+        (self.total_rms.powi(2) - self.correlated_rms.powi(2))
+            .max(0.0)
+            .sqrt()
+    }
+}
+
 /// The drive->response pipeline lag, measured by cross-correlation.
 ///
 /// Returns the lag (frames) of the dominant correlation peak, or 0 when no peak
@@ -4282,6 +4505,7 @@ fn measured_pipeline_lag(
     fs_hz: f64,
     band_hi_hz: f64,
     segment_frames: usize,
+    scan_on_failure: bool,
 ) -> (usize, f64, usize) {
     let len = drive.len().min(resp.len());
     if len < 64 {
@@ -4376,7 +4600,7 @@ fn measured_pipeline_lag(
     // for it. A FAILED one has nothing better to spend that time on, and the
     // alternative (rebuild with instrumentation, redeploy, re-run) costs the
     // next person an hour to learn what this prints for free.
-    if best.1 < 0.2 {
+    if scan_on_failure && best.1 < LAG_PEAK_FLOOR {
         let dw = 2048usize.min(len / 4);
         if dw >= 256 {
             let dr = (drive[..dw].iter().map(|x| x * x).sum::<f64>() / dw as f64).sqrt();
@@ -4409,7 +4633,7 @@ fn measured_pipeline_lag(
             );
         }
     }
-    if best.1 >= 0.2 {
+    if best.1 >= LAG_PEAK_FLOOR {
         (best.0, best.1, searched)
     } else {
         (0, best.1, searched)

@@ -114,3 +114,104 @@ fn response_noise_does_not_bias_the_plant_gain_the_law_receives() {
     assert!(n >= 10, "only {n} lines at coherence 0.45 to 0.75");
     assert!(err.abs() < 0.5, "noisy |H|^2 off the plant by {err:+.2} dB");
 }
+
+/// The referenced identification's level search on a bench whose response
+/// noise is about the size of the identification target.
+///
+/// On a quiet profile the -20 dB identification target can sit on the bench's
+/// noise floor: the control's total in-band rms is then mostly noise, whatever
+/// the drive. Judged on the total, the search stopped at its first drive, where
+/// the noise alone was within the 1 dB tolerance, and identified with a
+/// response the drive barely moved. Judged on the response correlated with the
+/// drive, it settles where the plant's own response is on the target.
+#[test]
+fn the_level_search_settles_on_the_response_correlated_with_the_drive() {
+    let lc = LoopConfig::demo_default();
+    let (lo, hi) = lc.band_bins();
+    let lines = (hi - lo) as f64;
+    // The flat 0.01 g^2/Hz profile's in-band rms, and its -20 dB target.
+    let target = (0.01 * lines * lc.df()).sqrt() * 0.1;
+    // White response noise whose in-band rms is 1.05 times the target: at the
+    // target, 52 % of the control's in-band power is noise.
+    let noise_inband = 1.05 * target;
+    let sigma = noise_inband / (2.0 * lines * lc.df() / lc.fs_hz).sqrt();
+    let sim = SimConfig::new()
+        .sample_rate_hz(lc.fs_hz)
+        .resonances(vec![(200.0, 2.5), (550.0, 2.5)])
+        .noise_level(sigma)
+        .feedthrough(0.35)
+        .shared_clock(true)
+        .seed(0x1D_E5_7B)
+        .max_input_channels(1)
+        .max_output_channels(1);
+    // The drive that puts the noise-free plant's in-band response on the
+    // target: the excitation is flat in band at 1 V rms, so the response is
+    // v * sqrt(mean |H|^2) over the band.
+    let mean_h2 = {
+        let stack = sim.plant.analytic_frf(lc.nbins(), lc.df(), lc.fs_hz);
+        (lo..hi).map(|k| stack.get(k, 0, 0).norm_sqr()).sum::<f64>() / lines
+    };
+    let v_exact = target / mean_h2.sqrt();
+    let mut cfg = RandomTestConfig::siso(flat_profile(), 1);
+    cfg.schedule = LevelSchedule::manual_default();
+    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.pretest_reference_db = Some(-20.0);
+    cfg.pretest_start_vrms = Some(v_exact);
+    let mut s = RandomService::new(
+        cfg,
+        table(),
+        lc.clone(),
+        Box::new(sim.build()),
+        hertzforge_module_abi::StationClass::HertzforgeSim,
+        Some(std::env::temp_dir().join("hertzforge-identification-noise-level")),
+    )
+    .expect("service builds");
+    s.set_review_after_sysid(false);
+    s.assess_feasibility().expect("feasibility");
+    s.arm().expect("arm");
+    assert!(
+        (s.full_target_grms() * 0.1 - target).abs() < 1e-9 * target,
+        "target {target} vs {}",
+        s.full_target_grms() * 0.1
+    );
+    s.run_sysid(3).expect("sysid");
+    let steps = s.identification_level_steps().to_vec();
+    let &(v, total) = steps.last().expect("level steps");
+    for r in s.identification_level_readings() {
+        eprintln!(
+            "step: drive {:.4e} V, total {:+.2} dB, correlated {:+.2} dB, plant's own {:+.2} dB",
+            r.drive_vrms,
+            20.0 * (r.total_rms / target).log10(),
+            20.0 * (r.correlated_rms / target).log10(),
+            20.0 * (r.drive_vrms * mean_h2.sqrt() / target).log10()
+        );
+    }
+    // The plant's own response at the drive chosen, from the noise-free FRF.
+    let correlated = v * mean_h2.sqrt();
+    let drive_db = 20.0 * (v / v_exact).log10();
+    let correlated_db = 20.0 * (correlated / target).log10();
+    let total_db = 20.0 * (total / target).log10();
+    eprintln!(
+        "noise {noise_inband:.4} rms in band against a {target:.4} rms target; {} steps; \
+         drive {v:.4e} V against {v_exact:.4e} V ({drive_db:+.2} dB); total {total_db:+.2} dB, \
+         plant's own response {correlated_db:+.2} dB",
+        steps.len()
+    );
+    // The controller judged its level on the correlated part, and the total it
+    // read there is mostly noise.
+    let last = *s.identification_level_readings().last().expect("readings");
+    let judged_db = 20.0 * (last.correlated_rms / target).log10();
+    assert!(judged_db.abs() <= 1.0, "judged {judged_db:+.2} dB");
+    assert!(
+        total_db >= 2.5,
+        "the total at the target is not mostly noise: {total_db:+.2} dB"
+    );
+    assert!(
+        correlated_db.abs() <= 1.0,
+        "the plant's own response at the chosen drive is {correlated_db:+.2} dB from the target"
+    );
+    assert!(
+        drive_db.abs() <= 1.0,
+        "the chosen drive is {drive_db:+.2} dB from the noise-free plant's"
+    );
+}
