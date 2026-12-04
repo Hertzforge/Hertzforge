@@ -10,7 +10,7 @@
 //! # The control law (implemented in [`law`])
 //!
 //! ```text
-//! sysid:   H(f), gamma^2(f)  from low-level broadband ranging (Welch Hv)
+//! sysid:   H(f), gamma^2(f)  from low-level broadband ranging (Welch H1)
 //! inverse: G(f) = conj(H) / (|H|^2 + eps)      (Tikhonov; eps from beta_floor)
 //! init:    D_0(f)     = G(f) * R_L(f)          (R_L = level-scaled target FFT)
 //! iterate: D_{n+1}(f) = D_n(f) + beta * G(f) * (R_L(f) - Y_n(f))
@@ -29,7 +29,7 @@
 //! - [`grid`] - the padded working grid + half-spectrum FFT helpers (the
 //!   wraparound pad).
 //! - [`sysid`] - ranging excitation (band-limited COLA random or log chirp) + the
-//!   Hv/coherence estimate + the coherence hold gate.
+//!   H1/coherence estimate + the coherence hold gate.
 //! - [`inverse`] - regularized inverse on the sysid grid + interpolation onto the
 //!   record grid + the per-bin trust mask.
 //! - [`law`] - the pure iterative correction law (unit-testable with no backend).

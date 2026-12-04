@@ -43,6 +43,15 @@
 //! a last bit apart on macOS, and only one of them matched this file. Every
 //! drive hash moved and `drive_rms` by at most 3.1e-16 relative; every other
 //! number, gate, clamp, clip, state, level and end held.
+//!
+//! Re-recorded when the identification came to estimate the plant gain with
+//! H1 (`|Gxy|/Gxx`) instead of `sqrt(Gyy/Gxx)`. At the fixtures' coherence
+//! (band mean 0.998) the identified gain falls slightly, so every first drive
+//! rose: `drive_rms` by 0.26% (0.42% at most, in the sign flip), the plays'
+//! `rms_pct` by at most 0.20 points outside the two aborting fixtures (2.57
+//! points in the sign flip's last diverging play), and the clip fixture's
+//! clipped counts by one to three samples. Every gate, state, level, iteration
+//! and end held, and both trips are of the same kind at the same play.
 
 mod common;
 

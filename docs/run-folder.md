@@ -295,7 +295,7 @@ against the golden run folder (`schema/golden/runs/classical_shock/`) by
 | `streams/drives` | The drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
 | `results/pulse_reference` | The nominal pulse at full level and its time-domain tolerance band, time from the main pulse's start (`kind` `pulse_reference`, kept as arrays) |
 | `results/srs_reference` | The nominal pulse's SRS at full level and its informational band (`kind` `srs_reference`) |
-| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the correction band (`kind` `frf`) |
+| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the correction band, the H1 estimate (cross spectrum over drive autospectrum) whose inverse seeds the first pulse (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence, and the lines the control trusts (`kind` `coherence`) |
 | `results/pulse_srs` | Each pulse's SRS, with the reference's at the level fired and its band (`kind` `srs`, one record per pulse measured) |
 | `results/pulses` | Each pulse as judged: its level, scheduled level, limit scale, drive peak, peak, peak ratio, velocity change and its ratio, peak velocity, peak-to-peak displacement, error, the three verdicts and the overall one, and its SRS bands (`kind` `pulse_results`, kept as arrays, one record per pulse) |
@@ -586,7 +586,7 @@ the golden run folder (`schema/golden/runs/twr/`) by
 | `streams/drives` | The drive as the device accepted it, in volts, shot for shot with the inputs, with the lag every play is aligned at (`kind` `drives`) |
 | `results/reference` | The reference as imported, at its own rate (`kind` `waveform`, kept as arrays) |
 | `results/target` | The target at full level: the prepared section between its pads on the record's samples, time from the section's start, with the alarm and abort bands' share of its peak (`kind` `transient_reference`) |
-| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the identification band (`kind` `frf`) |
+| `results/identification_frf` | The identification's complex transfer function, drive to control response, on the identification band, the H1 estimate (cross spectrum over drive autospectrum) whose inverse seeds the first play (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence, and the lines the correction trusts (`kind` `coherence`) |
 | `results/plays` | Each play: its level, kind and iteration, its rms, peak and spectral error, whether it met the gate, its clipped samples and clamped bins, its drive and response peaks, its lag and drift, its start and length in station frames, and whether it tripped or was cancelled (`kind` `play_results`, kept as arrays, one record per play) |
 | `results/law_calls` | Every call of the control law: the drive it returned at full level on the record's samples, the level and error it was handed, its caps, whether it was used and how long it took (`kind` `law_calls`, kept as arrays, one record per call) |

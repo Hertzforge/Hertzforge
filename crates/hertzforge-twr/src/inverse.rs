@@ -113,7 +113,7 @@ impl GridInverse {
         let eps = frf::suggest_epsilon(&vouched, cfg.tikhonov_beta_floor);
 
         // CONVENTION BRIDGE (load-bearing - the TWR analog of hertzforge-dsp's pinned
-        // FRF phase sign; do not "simplify"). `h_estimate_hv` returns H in the
+        // FRF phase sign; do not "simplify"). The H1 estimate returns H in the
         // STANDARD z-domain convention (a lagging plant has negative phase),
         // pinned by hertzforge-dsp's delay-plant test. But this crate SYNTHESIZES
         // drive spectra with `hertzforge_dsp::fft`, whose forward transform is the
