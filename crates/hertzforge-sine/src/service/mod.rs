@@ -44,6 +44,17 @@ use engine::{
     StepBuild, StepHandles,
 };
 pub use engine::{RunMode, RAMP_DB_PER_S};
+
+/// The identification burst's peak drive, V pk, at 0 dB: the burst at `level_db` is
+/// uniform white noise whose samples never exceed `SYSID_BURST_FULL_VPK * 10^(level_db/20)`.
+pub const SYSID_BURST_FULL_VPK: f64 = 0.05;
+
+/// The largest drive the identification burst at `level_db` can play, V pk. The burst is
+/// built from this (`run_sysid`), and the configuration checks it against the drive
+/// ceiling, so the two cannot drift apart.
+pub fn sysid_burst_peak_vpk(level_db: f64) -> f64 {
+    10f64.powf(level_db / 20.0) * SYSID_BURST_FULL_VPK
+}
 use hertzforge_capture::{
     default_data_root, save_snapshot, CaptureConfig, CaptureSink, Mark, Snapshot,
 };
@@ -2049,7 +2060,7 @@ impl SineService {
         // Build a low-level WHITE noise burst (bare xorshift, no shaping - the xcorr must treat it as white) as the sysID drive (in
         // NCO-command units: the drive is recorded in drive-scale units,
         // not volts). Reuse the sim PRNG shape via a simple LCG for determinism.
-        let sysid_scale = 10f64.powf(self.cfg.sysid_level_db / 20.0) * 0.05;
+        let sysid_scale = sysid_burst_peak_vpk(self.cfg.sysid_level_db);
         let mut rng: u64 = self.sysid_seed ^ 0x5EED_1234;
         let mut drive: Vec<f64> = Vec::with_capacity(n);
         for _ in 0..n {

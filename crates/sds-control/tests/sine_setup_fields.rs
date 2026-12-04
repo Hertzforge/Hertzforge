@@ -720,3 +720,55 @@ fn the_built_in_named_without_its_compression_takes_its_declared_default() {
         );
     }
 }
+
+/// The identification burst plays before the loop engages, unclamped by the drive
+/// ceiling. The bench case: a -3 dB burst (0.0354 V pk) under a 0.03 V ceiling was
+/// accepted by configure and by arm. It is refused at `identification.level_db`, and a
+/// burst at the ceiling's own level passes.
+#[test]
+fn an_identification_burst_over_the_drive_ceiling_is_refused_by_name() {
+    let mut c = golden();
+    set(&mut c, "limits.drive_vpk_ceiling", json!(0.03));
+    set(&mut c, "limits.drive_vpk_abort", json!(0.06));
+    set(&mut c, "identification.level_db", json!(-3));
+    let got = refusals(&c, 1);
+    assert!(
+        got.iter()
+            .any(|(r, f)| r == "identification_over_ceiling" && f == "identification.level_db"),
+        "{got:?}"
+    );
+    // -4.4 dB peaks at 0.0301 V, still over; -4.5 dB at 0.0297 V is under.
+    set(&mut c, "identification.level_db", json!(-4.4));
+    assert!(refusals(&c, 1).iter().any(|(r, _)| r == "identification_over_ceiling"));
+    set(&mut c, "identification.level_db", json!(-4.5));
+    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+}
+
+/// An abort equal to the ceiling is allowed but aborts the run the first time the drive
+/// is held at the ceiling (a bench run aborted on its first tick). Configure warns.
+#[test]
+fn an_abort_at_the_ceiling_is_warned_at_configure() {
+    let mut c = golden();
+    set(&mut c, "limits.drive_vpk_abort", json!(0.5));
+    let w = wire(&c);
+    let t = table(false);
+    let law = |id: &str| sds_control::laws::sine_lookup(None, id);
+    let ctx = CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+        station_outputs: 1,
+    };
+    let (r, _) = w.check(&ctx);
+    assert!(r.errors.is_empty(), "{:?}", r.errors.iter().map(|i| i.reason).collect::<Vec<_>>());
+    let warned = |r: &sds_control::table::Report| {
+        r.warnings.iter().any(|i| {
+            i.reason == "abort_at_ceiling" && matches!(&i.at, table::At::Field(f) if f == "limits.drive_vpk_abort")
+        })
+    };
+    assert!(warned(&r));
+    // Above the ceiling, no warning.
+    set(&mut c, "limits.drive_vpk_abort", json!(0.8));
+    let (r, _) = wire(&c).check(&ctx);
+    assert!(!warned(&r));
+}

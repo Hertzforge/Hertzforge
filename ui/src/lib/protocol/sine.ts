@@ -254,6 +254,8 @@ export type SineItemReason =
 	| 'end_before_full_level'
 	| 'tick_out_of_range'
 	| 'abort_below_ceiling'
+	| 'identification_over_ceiling'
+	| 'abort_at_ceiling'
 	| 'limit_on_control_channel'
 	| 'cola_needs_two_outputs'
 	| 'safe_stop_budget'
