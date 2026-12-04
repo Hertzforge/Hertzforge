@@ -414,9 +414,9 @@ fn a_level_move_past_the_abort_is_refused() {
 /// (2026-12-02) a 0.011 g offset over a 2.5 s record integrated to 12.9 in pk-pk
 /// and stopped the run. Here the ceiling is 10 times what the clean run measured,
 /// and a plant with a 0.5 percent of peak offset must still finish: its pure
-/// double integral is about 20 times the clean run's. (The offset also raises the
-/// displacement predicted from the identification, about 6 times the clean run's
-/// here; the ceiling leaves room for that, so the test judges the measured check.)
+/// double integral is about 20 times the clean run's. (The prediction from the
+/// identification is judged in band and does not move with the offset; see
+/// `the_predicted_displacement_is_the_pulses_own_and_an_offset_does_not_raise_it`.)
 #[test]
 fn a_sensor_offset_does_not_trip_the_displacement_ceiling() {
     let clean = {
@@ -470,5 +470,51 @@ fn a_sensor_offset_does_not_trip_the_displacement_ceiling() {
         0.005 * peak_g,
         10.0 * clean,
         s.trip()
+    );
+}
+
+/// The displacement predicted from the identification is the pulse's own, near
+/// what the run then measures, and a sensor's DC offset during the
+/// identification does not raise it. On a shaker bench (2026-12-02) the
+/// prediction was 0.38 in pk-pk for a pulse whose reference moved 0.080 in, and
+/// a corrected 0.503 in stopped the run before full level: the prediction
+/// filtered the drive through the identified magnitude at every bin, and below
+/// the band (DC included) that magnitude is the offset and the noise over a
+/// drive with nothing there.
+#[test]
+fn the_predicted_displacement_is_the_pulses_own_and_an_offset_does_not_raise_it() {
+    let predicted = |offset_of_peak: f64| {
+        let mut p = Linear::new(1.0);
+        p.offset = offset_of_peak;
+        let mut s = service(closed_cfg(1.0), p);
+        identify(&mut s);
+        s.proceed_after_review().unwrap();
+        s.status().prediction.unwrap().displacement_pk_pk_in
+    };
+    let (measured, peak_g) = {
+        let mut s = service(closed_cfg(1.0), Linear::new(1.0));
+        run(&mut s);
+        assert_ne!(s.state(), RunState::Aborted, "trip: {:?}", s.trip());
+        let rows = &s.report_data().pulses;
+        let full: Vec<_> = rows.iter().filter(|r| r.level_db == 0.0).collect();
+        assert!(!full.is_empty(), "the clean run reached full level");
+        (
+            full.iter().map(|r| r.pk_pk_disp_in).fold(0.0f64, f64::max),
+            rows.iter().map(|r| r.peak_accel_g).fold(0.0f64, f64::max),
+        )
+    };
+    let clean = predicted(0.0);
+    let with_offset = predicted(0.005 * peak_g);
+    println!(
+        "predicted {clean:.5} in clean, {with_offset:.5} in with a {:.4} g offset; measured {measured:.5} in",
+        0.005 * peak_g
+    );
+    assert!(
+        clean <= 1.5 * measured && clean >= measured / 1.5,
+        "predicted {clean:.5} in against the {measured:.5} in a clean run measured at full level"
+    );
+    assert!(
+        with_offset <= 1.5 * clean,
+        "an offset raised the prediction from {clean:.5} to {with_offset:.5} in"
     );
 }
