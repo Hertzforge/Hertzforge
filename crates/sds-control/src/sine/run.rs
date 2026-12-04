@@ -458,7 +458,7 @@ pub fn spawn(
             // own stop, and the run says so.
             a.shared.signal.store(ABORT, Ordering::SeqCst);
             if let Some(svc) = a.svc.as_mut() {
-                let _ = svc.abort("the run thread failed");
+                let _ = svc.fault("the run thread failed");
             }
             a.svc = None;
             a.lock = None;
@@ -518,7 +518,7 @@ impl Actor {
     fn abandon(&mut self) {
         if let Some(svc) = self.svc.as_mut() {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
-            let _ = svc.abort("the service released the run");
+            let _ = svc.fault("the service released the run");
         }
         self.svc = None;
         self.lock = None;
@@ -1150,7 +1150,7 @@ impl Actor {
     fn fault(&mut self, words: &str) {
         self.shared.signal.store(ABORT, Ordering::SeqCst);
         if let Some(svc) = self.svc.as_mut() {
-            let _ = svc.abort(words);
+            let _ = svc.fault(words);
         }
         self.forward_log_now();
         self.end(

@@ -380,6 +380,42 @@ fn a_control_tick_trip_reaches_the_backend() {
 }
 
 // =============================================================================
+// A fault is not an operator abort
+// =============================================================================
+
+/// Bench S1c (2026-12-04): identification failed and the run log read "run ended:
+/// operator abort: identification failed: ...", while the end said `fault` with
+/// nobody named. A fault takes the same immediate stop and says what it was.
+#[test]
+fn a_fault_takes_the_abort_path_and_is_recorded_as_a_fault() {
+    let (mut svc, c) = engaged(false, 10.0, 1.0);
+    for _ in 0..4 {
+        svc.run_batches(2).expect("batches");
+    }
+    svc.fault("identification failed: plant error").expect("fault");
+    assert_eq!(svc.state(), RunState::Aborted);
+    assert!(
+        c.estops.load(Ordering::Relaxed) > 0,
+        "a fault takes emergency_stop, the same as an abort"
+    );
+    let reason = svc.end_reason().expect("an end reason");
+    assert_eq!(reason, "fault: identification failed: plant error");
+    assert!(!reason.contains("operator"), "nobody aborted: {reason}");
+}
+
+/// The operator's abort keeps its words.
+#[test]
+fn an_operator_abort_is_still_recorded_as_one() {
+    let (mut svc, _c) = engaged(false, 10.0, 1.0);
+    svc.run_batches(2).expect("batches");
+    svc.abort("aborted by the operator").expect("abort");
+    assert_eq!(
+        svc.end_reason(),
+        Some("operator abort: aborted by the operator")
+    );
+}
+
+// =============================================================================
 // The batch pump's own contract
 // =============================================================================
 

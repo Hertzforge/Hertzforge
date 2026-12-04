@@ -4170,6 +4170,22 @@ impl SineService {
     /// Before the conversion Sine had no operator abort at all: the Tauri host's
     /// `abort` was `self.stop()`, so the panel's ABORT button issued a RAMP.
     pub fn abort(&mut self, reason: &str) -> Result<(), ServiceError> {
+        self.abort_as("operator abort", reason)
+    }
+
+    /// FAULT: the same immediate stop as [`Self::abort`], recorded as a fault.
+    ///
+    /// The host ends a run this way when something failed and nobody asked for an
+    /// abort (identification failed, the run thread failed, the service released
+    /// the run). Before this the host called `abort`, and the run log said
+    /// "operator abort: identification failed: ..." while the end said `fault`
+    /// with no one named (bench S1c, 2026-12-04). The drive path is identical:
+    /// only the recorded words differ.
+    pub fn fault(&mut self, reason: &str) -> Result<(), ServiceError> {
+        self.abort_as("fault", reason)
+    }
+
+    fn abort_as(&mut self, kind: &str, reason: &str) -> Result<(), ServiceError> {
         if matches!(self.state, RunState::Stopped | RunState::Aborted) {
             return Ok(());
         }
@@ -4178,7 +4194,7 @@ impl SineService {
         if let Some(s) = self.step.as_mut() {
             s.begin_ramp_down();
         }
-        self.finish(RunState::Aborted, format!("operator abort: {reason}"));
+        self.finish(RunState::Aborted, format!("{kind}: {reason}"));
         Ok(())
     }
 
