@@ -1673,13 +1673,19 @@ impl Actor {
             }
         }
         .map_err(|e| refuse("wrong_state", e.to_string()))?;
+        let before = self.view.level_db;
         self.settle_command();
         let level = self.view.level_db.unwrap_or(0.0);
-        self.shared.add_log_data(
-            "level",
-            format!("level {} (operator)", db(level)),
-            Some(json!({"level_db": level, "by": "operator", "action": "level"})),
-        );
+        // A level the run moved to is logged by the controller's own level event,
+        // labelled the operator's (bench S3c, 2026-12-04, logged it twice). Only a
+        // request that left the level where it was is noted here.
+        if before == Some(level) {
+            self.shared.add_log_data(
+                "level",
+                format!("level {} (operator; already there)", db(level)),
+                Some(json!({"level_db": level, "by": "operator", "action": "level"})),
+            );
+        }
         Ok(level)
     }
 
@@ -2360,8 +2366,12 @@ impl Actor {
                     from_db,
                     to_db,
                     auto,
-                } => Some(json!({"level_db": to_db, "from_db": from_db,
-                                 "by": if *auto { "schedule" } else { "operator" }})),
+                } => Some(if *auto {
+                    json!({"level_db": to_db, "from_db": from_db, "by": "schedule"})
+                } else {
+                    json!({"level_db": to_db, "from_db": from_db, "by": "operator",
+                           "action": "level"})
+                }),
                 EventKind::CoherenceGate {
                     band_coherence,
                     floor,

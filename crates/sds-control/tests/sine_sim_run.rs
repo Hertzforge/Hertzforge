@@ -511,3 +511,36 @@ async fn a_stop_from_review_reads_before_the_loop_engaged() {
     assert!(!m.contains("at before"), "{m}");
     assert!(m.starts_with("Stopped by Shell"), "{m}");
 }
+
+/// An operator's level change is logged once, as the operator's (bench S3c,
+/// 2026-12-04: "level 12 dB (schedule)" then "level 12 dB (operator)").
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_operator_level_change_is_logged_once_as_the_operators() {
+    let addr = serve(service(10.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let cfg = config(
+        json!({"kind": "dwell", "freq_hz": 200, "end": {"seconds": 30}}),
+        json!({"mode": "manual", "levels_db": [-12, -6, 0], "start_db": -6,
+               "per_level": {"seconds": 30}, "full_level": {"seconds": 30}}),
+    );
+    c.ok("sine.configure", json!({"config": cfg})).await;
+    c.ok("sine.start", json!({})).await;
+    phase(&mut c, "engaged").await;
+    c.pump(Duration::from_millis(300)).await;
+    let r = c.ok("sine.level", json!({"delta_db": -6})).await;
+    assert_eq!(r["level_db"], -12);
+    c.pump(Duration::from_millis(300)).await;
+    let log = c.ok("sine.log", json!({})).await;
+    let levels: Vec<Value> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "level" && e["text"].as_str().unwrap_or("").starts_with("level -12 dB"))
+        .cloned()
+        .collect();
+    assert_eq!(levels.len(), 1, "one entry for one change: {levels:?} in {}", log["entries"]);
+    assert_eq!(levels[0]["text"], "level -12 dB (operator)", "{levels:?}");
+    c.ok("sine.stop", json!({})).await;
+    let _ = finished(&mut c).await;
+}

@@ -346,6 +346,9 @@ pub struct SineService {
 
     // --- run bookkeeping --------------------------------------------------------
     level_history: Vec<LevelHistoryEntry>,
+    /// The step's operator level-move count when the last level change was
+    /// recorded: a change is the operator's when the count moved since.
+    operator_level_seen: u64,
     last_snapshot: ControlSnapshot,
     tick_count: u64,
 
@@ -648,6 +651,7 @@ impl SineService {
             backend: Some(backend),
             engine: None,
             level_history: Vec::new(),
+            operator_level_seen: 0,
             last_snapshot: ControlSnapshot::default(),
             tick_count: 0,
             capture: None,
@@ -3537,28 +3541,37 @@ impl SineService {
     /// ladder reaches its full rung; FullLevel -> Stopped when the scheduler's
     /// completion target is met. Records level history on rung changes.
     fn advance_state_between_chunks(&mut self) -> Result<(), ServiceError> {
-        let (ladder_done, scheduler_done, level_db, sweeps) = {
+        let (ladder_done, scheduler_done, level_db, sweeps, (op_moves, op_db)) = {
             let step = self.step.as_ref().unwrap();
             (
                 step.ladder_done(),
                 step.scheduler_done(),
                 step.level_db(),
                 step.sweeps_done(),
+                step.operator_level(),
             )
         };
         // Record a level change if the ladder advanced since last snapshot.
         let last_level = self.level_history.last().map(|e| e.level_db);
         if let Some(last_db) = last_level {
             if (last_db - level_db).abs() > 1e-9 {
+                // The operator's move, when the step counted one since the last
+                // change and the level is where it landed. Before this every
+                // change was labelled the schedule's, and the host logged an
+                // operator's level twice: "(schedule)" then "(operator)" (bench
+                // S3c, 2026-12-04).
+                let auto = !(op_moves != self.operator_level_seen
+                    && (op_db - level_db).abs() <= 1e-9);
+                self.operator_level_seen = op_moves;
                 self.level_history.push(LevelHistoryEntry {
                     level_db,
-                    auto: true,
+                    auto,
                     at_tick: self.tick_count,
                 });
                 self.log.push(EventKind::LevelChange {
                     from_db: last_db,
                     to_db: level_db,
-                    auto: true,
+                    auto,
                 });
             }
         }

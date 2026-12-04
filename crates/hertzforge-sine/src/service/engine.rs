@@ -814,6 +814,12 @@ pub struct SineProcessStep {
     /// The frequency at the last control tick, to detect a step test's step to its next
     /// frequency (NaN before the first tick).
     last_tick_hz: f64,
+    /// Level moves the OPERATOR made (a step, jump or set that changed the rung),
+    /// counted, and the level the last one landed on. The service labels a level
+    /// change it sees as the operator's only when this moved and the level
+    /// matches; every other change is the schedule's.
+    operator_level_moves: u64,
+    operator_level_db: f64,
     /// The profile's target (g pk, at full level) at the last tick's frequency, to
     /// detect a jump in the target (a stepped sine's step across a profile break,
     /// a sweep across a break) and re-open the settle window as a rung change does.
@@ -1163,6 +1169,8 @@ impl SineProcessStep {
             scalar_abort_streak: 0,
             settle_remaining: b.settle_ticks,
             last_tick_hz: f64::NAN,
+            operator_level_moves: 0,
+            operator_level_db: f64::NAN,
             last_level_db: start_level_db,
             last_profile_target_g: f64::NAN,
             jump_hold_remaining: 0,
@@ -1255,6 +1263,20 @@ impl SineProcessStep {
     /// The current ladder level in dB (for the service's level history).
     pub fn level_db(&self) -> f64 {
         self.ladder.level_db()
+    }
+
+    /// How many level moves the operator has made, and the level the last one
+    /// landed on (NaN before the first). See `operator_level_moves`.
+    pub fn operator_level(&self) -> (u64, f64) {
+        (self.operator_level_moves, self.operator_level_db)
+    }
+
+    fn note_operator_level(&mut self, before: f64) {
+        let after = self.ladder.level_db();
+        if (after - before).abs() > 1e-9 {
+            self.operator_level_moves += 1;
+            self.operator_level_db = after;
+        }
     }
 
     /// Cumulative RUN FRAMES processed, in `AbortTrip.at_frame`'s numbering.
@@ -2520,13 +2542,19 @@ impl SineProcessStep {
                 }
             }
             Command::StepLevel(ddb) => {
+                let before = self.ladder.level_db();
                 self.ladder.step_db(ddb);
+                self.note_operator_level(before);
             }
             Command::JumpLevel(i) => {
+                let before = self.ladder.level_db();
                 let _ = self.ladder.jump_to(i);
+                self.note_operator_level(before);
             }
             Command::SetLevelDb(db) => {
+                let before = self.ladder.level_db();
                 let _ = self.ladder.jump_to_nearest_db(db);
+                self.note_operator_level(before);
             }
             Command::SetRunMode(mode) => {
                 self.ladder.set_manual(matches!(mode, RunMode::Manual));
