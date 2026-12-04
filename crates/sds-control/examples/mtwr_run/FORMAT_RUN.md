@@ -41,10 +41,15 @@ hold part of the run and is not a run.
 
 Nothing is converted. The structures give every output in m/s^2 and every drive input in volts;
 the references are in the outputs' units; the simulator returns its samples in those units and
-the engine works in them (the channel table states `m/s**2`). The engine's drives are engine
-volts; the station multiplies each drive sample by `drive_gain` before the structure plays it
-(see the case), so every drive in the run file is in engine volts, as the testbed's are in
-amplifier volts.
+the engine works in them (the channel table states `m/s**2`). Every drive in the run file and
+the record is in the case's volts: the structure plays `drive_gain` times it, as the testbed's
+amplifier volts. Under `default` the engine's volts are the case's. Under `widened` the engine
+works 100 times smaller (the station's amplifier is `drive_gain` times 100, and the
+identification's largest drive, `identification.max_drive_vrms`, is the protocol's 1 V rms over
+100), so that the engine's 10 V drive ceiling sits 100 times further over the drive; the run
+file gives the engine's drives times 100. The engine's identification and plays are otherwise
+the same: on `frame-6x6-realistic_s00` the identification and every play's errors agree with an
+unscaled run to 8 significant digits.
 
 ## The Case File, `mtwr-case/1`
 
@@ -73,21 +78,26 @@ JSON. Unknown keys are refused at every level. Optional keys may be left out or 
 | `run.ladder.max_plays_per_rung` | integer, 1 to 8 | `8` (the product's) | The most plays at one rung |
 | `run.ladder.rung_rule` | `"when_settled"` or `"on_pass"` | `"when_settled"` (the product's default, the stall rule) | How a lower rung is left (the engine's `RungRule`) |
 | `run.identification.level_rule` | `"first_rung_drive"` or `"under_reference"` | `"first_rung_drive"` (the product's default) | How the identification's level is set (the engine's `LevelRule`); the identification is otherwise the product's own at its defaults |
-| `run.judge_reachable` | boolean | true when `judge_reference` is given, false otherwise | The engine's `prediction.judge_reachable`: the engine judges each control against the reachable reference its own prediction forms, and the prediction does not hold the run |
+| `run.judge_reachable` | boolean | true when `judge_reference` is given, false otherwise | The engine's `prediction.judge_reachable`: the engine judges each control against the reachable reference its own prediction forms, and the prediction does not hold the run. When false, a prediction hold ends a `default` run and is answered in a `widened` run (below) |
 | `run.noise.rms` | number >= 0 | `0` | Measurement noise on every simulated output the station reads, in the outputs' units, rms per sample. The suite sets it at 1e-3 times the reference's rms over all controls, as the testbed does |
 | `run.noise.seed` | integer >= 0 | `11` | The seed of the simulator's noise |
 
 ### `run.guard`
 
-| Setting | `default` (what a user's run gets) | `widened` (as the screen ran) |
+`widened` is the testbed's `widened` (the Python loop's `harness.GUARDS`) wherever the engine
+has a setting for it; where it has none, the difference is listed under "Where this producer
+differs from the Python loop" below. `default` is the product's defaults throughout.
+
+| Setting | `default` (what a user's run gets) | `widened` (the testbed's `widened`) |
 |---|---|---|
-| Drive ceiling, every drive | 10 V peak in engine volts (the engine's default and largest) | 10 V peak (the same; the engine has no setting above it) |
+| Drive ceiling, every drive | 10 V peak in engine volts, the case's volts (the engine's default and largest) | 10 V peak in engine volts, 1000 V in the case's (Units): 1000 times the yardstick drive's peak with the suite's drive gain; the testbed has none |
 | Growth caps (`max_peak_rise_db`, `max_line_rise_db`) | 10 dB, 10 dB | 120 dB, 120 dB (the engine's largest) |
 | First drive's predicted peak over the reference's (`first_drive_ratio`) | 2 | 10 (the engine's largest) |
 | Envelope abort (`envelope_abort_frac`, `envelope_points_out`) | 0.5 of each control's reference peak at the rung, 1 sample | 1.0, 64 samples (the engine's largest) |
 | The setup's divergence count (`divergence_plays`) | 3 | 1000 (in effect off; the rung rule's own divergence end still applies) |
-| Unseen drive's stops (`unseen_*_pct`) | the protocol's defaults | off |
-| Gate, ladder, rung rule, law misses, identification, alignment, response-loss and input-overload checks | the protocol's defaults | unchanged |
+| Unseen drive's stops (`unseen_*_pct`) | the protocol's defaults | off (the testbed has none) |
+| Prediction hold | ends the run (`held`) | answered `judge_reachable` for each held control (above); the testbed has none |
+| Gate, ladder, rung rule, law misses, identification, alignment, response-loss and input-overload checks | the protocol's defaults | unchanged (gate 10 %, the ladder and 8 plays a rung, the rung rule `when_settled`: the testbed's) |
 
 Every value in force is in the run file (`settings.engine_config`).
 
@@ -112,9 +122,68 @@ Every value in force is in the run file (`settings.engine_config`).
   judges nothing on them. The simulator is given only those outputs of the structure; the modes,
   their level rules and their drive shapes are the structure's own, so the outputs given behave
   as in the whole structure.
-- A prediction hold (a control whose reference is out of reach over its gate) is never
-  answered by the runner: with `run.judge_reachable` false the run ends there with outcome
-  `held` (exit 1).
+- A prediction hold (a control whose reference is out of reach over its gate, with
+  `run.judge_reachable` false): under `default` the run ends there with outcome `held` (exit 1),
+  as a user's run waits for an answer. Under `widened` the runner answers it as an operator
+  would, through the engine's `resolve_hold`, choosing for each held control `judge_reachable`
+  (the engine's other answer, a widened gate over what is out of reach, would change the gate
+  the pass and the rung rule use). The held controls are then judged against their reachable
+  reference; the others against their reference. `prediction` in the run file gives the
+  reading either way (`held`, `held_controls`, `hold_answered`, `judged_reachable_controls`).
+
+## Where this producer differs from the Python loop
+
+The testbed's loop (`mtwr_gym/harness.py`, `run` with `ladder_rule="stall"`) and this program
+under `widened` differ where the engine has no setting to match. Each difference is the
+engine's own behavior; none is changed here.
+
+- **The drive ceiling.** The testbed's `widened` has none; the engine's ceiling is at most
+  10 V. With the headroom (Units) it sits at 1000 times the yardstick drive's peak. A law output
+  over it is a law miss; a drive carried up over it ends the run `drive_vpk`.
+- **The prediction hold.** The testbed has none and judges every control against its
+  reference (Own) or the case's judge reference (Field). The engine's only ways past a hold are
+  to judge the held control against the engine's reachable reference or to widen its gate;
+  `widened` takes the first, so held controls are judged (pass, rung rule, divergence) against
+  the engine's reachable reference, not the full one. The run file's own readings
+  (`rms_error_pct` and the outcome's errors) stay against the case's references.
+- **Judging against the reachable reference.** With a judge reference the testbed judges
+  against that file; the engine judges against the reachable reference its own prediction forms
+  from its own identification (`judge_reachable`). The run file's readings are against the
+  case's judge reference.
+- **The bound on leaving a rung.** The engine leaves a rung below full level (by the rung rule
+  or an operator's jump up) only when every control's error on the rung's best play is at most
+  5 times its gate (`RUNG_LEAVE_MAX_TOLERANCES`, 50 % at the 10 % gate); a rung on a plateau or
+  improving over it ends the run `not_converged` (`rung_not_left` here). This is part of the
+  product's rung rule as the engine applies it, checked when the rule says leave, with no setting.
+  The testbed's `stall_decision` has no such bound: a plateau or an improving rung is left
+  whatever its error.
+- **The rung rule's details.** Otherwise the engine's `when_settled` is the testbed's `stall`
+  with the same numbers (5 % fraction, 2 plays for a plateau, 2 rises in a row or 1.5 times the
+  rung's best for a divergence, the eighth play's improving rule). Where they differ: (a) the
+  engine checks the divergence before the pass, so a passing play more than 1.5 times the rung's
+  best ends the run; the testbed checks the pass first; (b) the engine's plateau asks that no
+  growth limit acted on the law call that made the last drive (or that the call was used); the
+  testbed asks it of the last two drives; (c) the engine's plateau excludes an improvement of
+  exactly 5 %, the testbed's includes it; (d) on a diverged run the testbed's `final` is the
+  rung's best play and `final_last` the last; here `final_worst_rms_error_pct` is the last play
+  and `best_worst_rms_error_pct` the run's best.
+- **The envelope abort.** The testbed's `widened` has none; the engine's cannot be turned off.
+  `widened` sets it at its widest: 1.0 of each control's reference peak for 64 samples.
+- **The first drive's check.** The testbed has none; the engine refuses a first drive whose
+  predicted response peak is over `first_drive_ratio` times the reference's, at most 10.
+- **The law's compute budget.** The testbed has none. The engine gives each law call 0.25 times
+  the record's length (4 s on the benchmark's 16 s record; the seed four times that), and 3
+  unusable calls in a row end the run `law_fault` (`law_misses`; a testbed law refusal ends the
+  run at once). The budget is wall clock: on `frame-24x12-strong_s00` the matrix law's calls took
+  up to 3.5 s alone and over 4 s with 9 runs at once on a loaded machine, which ended those runs.
+  Run large structures with spare cores.
+- **The identification.** The testbed takes its identification from its own `rh_drive1`; the
+  engine identifies the structure its own way (its probe, level rule and averages), and its
+  prediction and reachable reference come from that.
+- **Other engine checks** with no testbed counterpart, all at the protocol's defaults: input
+  overload (made unreachable by the input range), response loss, alignment, and the station's.
+- **Noise.** The testbed adds noise at the controls only; the simulator adds it to every
+  output it gives, held-out gauges included.
 
 ## The Reference File, `mtwr-reference/1`
 
@@ -169,7 +238,7 @@ order, per-drive lists in `structure.drives` order.
 | `law` | common: `id`, `params`; engine: `name`, `version` | `params` as given |
 | `settings` | common: `guard`, `gate_pct`, `ladder_db`, `max_plays_per_rung`, `rung_rule`, `level_rule`, `judge_reachable`, `drive_gain`, `band_hz`, `noise_rms`, `noise_seed`, `exposure`; engine: `engine_config` | `exposure` is `{"window", "hop", "floor", "overtest_db"}` (below); `engine_config` the engine's whole configuration as run |
 | `identification` | engine | The engine's identification record: `level_rule`, `level_db`, `drive_vrms`, `grid_points`, `grid_df_hz`, `blocks`, `trusted_pct` (per control), `frames`, `seconds` |
-| `prediction` | engine | Per control `unreachable_pct`, `not_judged_pct`; `held` for the run and `held_controls` (names); the condition number of the identified plant over the band's grid lines, summarized as `condition_max`, `condition_median` and `condition_lines` (the finite lines counted) |
+| `prediction` | engine | Per control `unreachable_pct`, `not_judged_pct`, `out_of_reach_pct` (what the hold is judged on); `held` (the prediction held the run, answered or not), `held_controls` (names), `hold_answered`, `judged_reachable_controls` (names); the condition number of the identified plant over the band's grid lines, summarized as `condition_max`, `condition_median` and `condition_lines` (the finite lines counted) |
 | `outcome` | below | |
 | `plays` | below | One object per play, in order |
 
@@ -206,7 +275,7 @@ order, per-drive lists in `structure.drives` order.
 | `worst_control`, `worst_rms_error_pct` | common | The control with the largest `rms_error_pct`, and that value |
 | `worst_rms_error_full_pct` | common | The largest `rms_error_full_pct`; null when no judge reference is given |
 | `global_rms_error_pct` | common | The energy-weighted global error against the judged reference: `100 sqrt(sum_c rms(e_c)^2 / sum_c rms(J_c - J̄_c)^2)` |
-| `drive_rms_v`, `drive_peak_v` | common | Each drive's rms and peak as played at the rung, engine volts |
+| `drive_rms_v`, `drive_peak_v` | common | Each drive's rms and peak as played at the rung, in the case's volts (Units) |
 | `exposure` | common | Below; null when the play left no whole record |
 | `passed` | engine | The engine's verdict: every control within its gate against the engine's own target |
 | `engine_rms_error_pct` | engine | Each control's rms error as the engine judged it (against the reference, or the reachable reference of the engine's own prediction when `judge_reachable`) |
@@ -249,4 +318,4 @@ the held-out rows without noise.
 `record/record.json` names the play (`index`, `rung_db`), the frames, and the channels of each
 file; `record/controls.f8`, `record/held_out.f8` and `record/drives.f8` are the last play's
 control responses (as the engine's record aligns them), held-out responses (aligned as above)
-and drives as played (engine volts), each little-endian float64, `channels x frames`.
+and drives as played (in the case's volts, Units), each little-endian float64, `channels x frames`.

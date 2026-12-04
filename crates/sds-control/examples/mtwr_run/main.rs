@@ -19,6 +19,9 @@
 //! rule is re-implemented. What the runner adds: the station's amplifier (`drive_gain`), a
 //! tap on the station that keeps the samples of the held-out gauges the law never sees,
 //! and the readings of each play against the case's references (FORMAT_RUN.md, `plays`).
+//! Under the `widened` guard it also answers a prediction hold (`judge_reachable` for each
+//! held control) and gives the engine a drive 100 times smaller, so the engine's ceiling sits
+//! further over it (FORMAT_RUN.md, `run.guard`).
 //!
 //! Exit status: 0 the run reached the end of its ladder (pass or not); 1 it ended any other
 //! way (folder written); 2 the case was refused (nothing written).
@@ -32,8 +35,8 @@ use hertzforge_hal::{
 };
 use hertzforge_hal_sim::{PlantModel, SimBackend, SimConfig};
 use hertzforge_mimo_twr::{
-    MimoTwrEngine, Outcome, Phase, PlayRecord, PlayReport, ReferenceColumn, ReferenceSet, RunEnd,
-    RunState, TripKind, BUILTIN_LAW_IDS,
+    HoldAnswer, HoldChoice, MimoTwrEngine, Outcome, Phase, PlayRecord, PlayReport, ReferenceColumn,
+    ReferenceSet, RunEnd, RunState, TripKind, BUILTIN_LAW_IDS,
 };
 use hertzforge_mimo_twr_laws as mtl;
 use hertzforge_module_abi::StationClass;
@@ -64,8 +67,17 @@ const EXPOSURE_HOP: usize = 512;
 const EXPOSURE_FLOOR: f64 = 0.1;
 const OVERTEST_DB: f64 = 3.0;
 
-/// The setup's divergence count under the widened guard: in effect off.
+/// The setup's divergence count under the widened guard: in effect off (the count is
+/// kept per rung, and a rung has at most 8 plays; the engine refuses 0).
 const WIDENED_DIVERGENCE_PLAYS: u32 = 1000;
+
+/// Under the widened guard the engine's drive is this many times smaller than the case's
+/// (the station's amplifier this many times larger), and the identification's largest
+/// drive this many times smaller, so the engine's 10 V ceiling, its largest, sits this many
+/// times further over the drive than the case puts it: 60 dB over the case's 1 V with the
+/// suite's drive gain. The testbed's widened guard has no ceiling; the engine's cannot be
+/// raised past 10 V. Every drive the run file and the record give is in the case's volts.
+const WIDENED_HEADROOM: f64 = 100.0;
 
 /// Every input row's range, m/s^2: the simulator has no converter to overload, so the
 /// range is set far over any response of the set (about 100 000 g) and the engine's input
@@ -246,6 +258,13 @@ enum Guard {
 }
 
 impl Guard {
+    /// The case's volts per engine volt ([`WIDENED_HEADROOM`]).
+    fn headroom(self) -> f64 {
+        match self {
+            Guard::Widened => WIDENED_HEADROOM,
+            Guard::Default => 1.0,
+        }
+    }
     fn name(self) -> &'static str {
         match self {
             Guard::Widened => "widened",
@@ -1121,6 +1140,10 @@ fn config_json(r: &Resolved, ref_sha256: &str) -> Value {
             "envelope_abort_frac": hertzforge_mimo_twr::limits::MAX_ENVELOPE_ABORT_FRAC,
             "envelope_points_out": hertzforge_mimo_twr::limits::MAX_ENVELOPE_POINTS_OUT,
         });
+        let id_max = sds_control::mimo_twr::config::defaults()["identification"]["max_drive_vrms"]
+            .as_f64()
+            .expect("the protocol's default");
+        cfg["identification"]["max_drive_vrms"] = json!(id_max / WIDENED_HEADROOM);
         cfg["limits"] = json!({
             "max_peak_rise_db": lim, "max_line_rise_db": lim,
             "first_drive_ratio": hertzforge_mimo_twr::limits::MAX_FIRST_DRIVE_RATIO,
@@ -1237,11 +1260,13 @@ fn play_line(
                 out["worst_rms_error_full_pct"] = Value::Null;
             }
             let nd = rec.drive_ids.len();
+            // In the case's volts: the engine's times the guard's headroom.
+            let k = r.case.guard.headroom();
             let drives: Vec<&[f64]> = (0..nd).map(|d| &rec.drives[d * n..(d + 1) * n]).collect();
-            out["drive_rms_v"] = n9s(drives.iter().map(|d| rms(d)));
+            out["drive_rms_v"] = n9s(drives.iter().map(|d| k * rms(d)));
             out["drive_peak_v"] = n9s(drives
                 .iter()
-                .map(|d| d.iter().fold(0.0f64, |m, v| m.max(v.abs()))));
+                .map(|d| k * d.iter().fold(0.0f64, |m, v| m.max(v.abs()))));
             let (sc, pc) = exposures(&r.reference.samples, &rec.controls, n, r.case.section);
             let mut ex = json!({
                 "short_time_db_controls": n9s(sc.iter().copied()),
@@ -1428,7 +1453,7 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
         .build();
     let station = Station {
         sim,
-        gain: c.drive_gain,
+        gain: c.drive_gain * c.guard.headroom(),
         gbuf: Vec::new(),
         tap: tap.clone(),
     };
@@ -1457,6 +1482,32 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
                     end: e.end().cloned(),
                     message: Some(format!("the identification ended the run: {err}")),
                 })
+            }
+            Ok(p)
+                if p.held && e.state().1 == Phase::PredictionHold && c.guard == Guard::Widened =>
+            {
+                // The testbed has no prediction hold. The engine's two answers are to judge
+                // a held control against its reachable reference or to widen its gate; the
+                // first changes the judgment least, so the widened guard answers each held
+                // control so, as an operator would, and the run file says which.
+                let answers: Vec<HoldAnswer> = p
+                    .controls
+                    .iter()
+                    .filter(|c| c.held)
+                    .map(|c| HoldAnswer {
+                        channel: c.channel.clone(),
+                        choice: HoldChoice::JudgeReachable,
+                    })
+                    .collect();
+                if let Err(err) = e.resolve_hold(&answers) {
+                    ended = Some(Ended {
+                        class: "held",
+                        end: None,
+                        message: Some(format!(
+                            "the prediction's hold could not be answered: {err}"
+                        )),
+                    });
+                }
             }
             Ok(p) => {
                 if p.held && e.state().1 == Phase::PredictionHold {
@@ -1621,7 +1672,7 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
     let identification = rr.identification.as_ref().map(|i| {
         json!({
             "level_rule": i.level_rule.as_str(), "level_db": n9(i.level_db),
-            "drive_vrms": n9s(i.drive_vrms.iter().copied()), "grid_points": i.grid_points,
+            "drive_vrms": n9s(i.drive_vrms.iter().map(|v| v * c.guard.headroom())), "grid_points": i.grid_points,
             "grid_df_hz": n9(i.grid_df_hz), "blocks": i.blocks,
             "trusted_pct": n9s(i.trusted_pct.iter().copied()), "frames": i.frames,
             "seconds": n9(i.seconds),
@@ -1639,8 +1690,15 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
         json!({
             "unreachable_pct": n9s(p.controls.iter().map(|c| c.unreachable_pct)),
             "not_judged_pct": n9s(p.controls.iter().map(|c| c.not_judged_pct)),
-            "held": p.held,
-            "held_controls": p.controls.iter().filter(|c| c.held)
+            "out_of_reach_pct": n9s(p.controls.iter().map(|c| c.out_of_reach_pct())),
+            // The prediction's reading, answered or not: the controls it held.
+            "held": p.held || !rr.hold_answers.is_empty(),
+            "held_controls": p.controls.iter()
+                .filter(|c| c.held || rr.hold_answers.iter().any(|a| a.channel == c.channel))
+                .map(|c| channel_name(&r, &c.channel)).collect::<Vec<_>>(),
+            "hold_answered": !rr.hold_answers.is_empty(),
+            "judged_reachable_controls": p.controls.iter()
+                .filter(|c| c.choice == Some(HoldChoice::JudgeReachable))
                 .map(|c| channel_name(&r, &c.channel)).collect::<Vec<_>>(),
             "condition_max": n9(cond.last().copied().unwrap_or(f64::NAN)),
             "condition_median": n9(cond.get(cond.len() / 2).copied().unwrap_or(f64::NAN)),
@@ -1709,7 +1767,9 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
             .map_err(|e| no(format!("the record folder: {e}")))?;
         if let Some((rec, held)) = &last_arrays {
             write("record/controls.f8", &f8_bytes(&rec.controls))?;
-            write("record/drives.f8", &f8_bytes(&rec.drives))?;
+            let k = c.guard.headroom();
+            let case_volts: Vec<f64> = rec.drives.iter().map(|v| v * k).collect();
+            write("record/drives.f8", &f8_bytes(&case_volts))?;
             if let Some(h) = held {
                 write("record/held_out.f8", &f8_bytes(h))?;
             }

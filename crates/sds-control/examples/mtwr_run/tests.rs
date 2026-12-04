@@ -274,3 +274,96 @@ fn a_run_file_is_never_written_over() {
     assert_eq!(std::fs::read(&p).expect("kept"), b"first");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The tiny case with all three outputs as controls on two drives: more controls than
+/// drives, each with its own reference, so the prediction holds it.
+fn held_fixture(tag: &str, guard: &str) -> (PathBuf, Value) {
+    let (root, mut case) = fixture(tag);
+    case["controls"] = json!(["c01", "c02", "h01"]);
+    case["held_out"] = json!([]);
+    case["held_out_reference"] = Value::Null;
+    case["reference"] = write_reference(&root, "r3", &["c01", "c02", "h01"], &signal(3, 1));
+    case["run"]["guard"] = json!(guard);
+    (root, case)
+}
+
+fn run_json(root: &Path, case: &Value) -> (i32, Value) {
+    let cp = write_case(root, case);
+    let out = root.join("run");
+    let done = run(&cp, root, &out, false).expect("the case runs");
+    let v = serde_json::from_slice(&std::fs::read(out.join("run.json")).expect("run.json"))
+        .expect("JSON");
+    (done.exit, v)
+}
+
+#[test]
+fn the_default_guard_ends_a_held_run_and_the_widened_guard_answers_the_hold() {
+    let (root, case) = held_fixture("hold-default", "default");
+    let (exit, v) = run_json(&root, &case);
+    assert_eq!(exit, 1);
+    assert_eq!(v["outcome"]["class"], "held", "{}", v["outcome"]);
+    assert_eq!(v["plays"].as_array().expect("plays").len(), 0);
+    assert_eq!(v["prediction"]["held"], true);
+    assert_eq!(v["prediction"]["hold_answered"], false);
+    let _ = std::fs::remove_dir_all(&root);
+
+    let (root, case) = held_fixture("hold-widened", "widened");
+    let (_, v) = run_json(&root, &case);
+    assert_ne!(v["outcome"]["class"], "held", "{}", v["outcome"]);
+    assert!(!v["plays"].as_array().expect("plays").is_empty());
+    assert_eq!(v["prediction"]["held"], true);
+    assert_eq!(v["prediction"]["hold_answered"], true);
+    let held = v["prediction"]["held_controls"]
+        .as_array()
+        .expect("names")
+        .clone();
+    assert!(!held.is_empty());
+    assert_eq!(
+        v["prediction"]["judged_reachable_controls"]
+            .as_array()
+            .expect("names"),
+        &held
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn the_widened_headroom_leaves_the_drive_in_the_case_volts() {
+    // The seed play: the same drive and the same errors under either guard, the drive read
+    // in the case's volts.
+    let mut first = Vec::new();
+    for guard in ["default", "widened"] {
+        let (root, mut case) = fixture(&format!("headroom-{guard}"));
+        case["run"]["guard"] = json!(guard);
+        let (_, v) = run_json(&root, &case);
+        first.push(v["plays"][0].clone());
+        assert!(
+            v["identification"]["drive_vrms"]
+                .as_array()
+                .is_some_and(|d| d.len() == 2),
+            "{}",
+            v["identification"]
+        );
+        first.push(v["identification"].clone());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    let close = |a: &Value, b: &Value| {
+        let (a, b) = (a.as_f64().expect("a number"), b.as_f64().expect("a number"));
+        (a - b).abs() <= 1e-5 * a.abs().max(b.abs())
+    };
+    for k in ["drive_peak_v", "drive_rms_v", "rms_error_pct"] {
+        let (a, b) = (
+            first[0][k].as_array().expect(k),
+            first[2][k].as_array().expect(k),
+        );
+        assert!(
+            a.iter().zip(b).all(|(a, b)| close(a, b)),
+            "{k}: {a:?} {b:?}"
+        );
+    }
+    let (a, b) = (
+        first[1]["drive_vrms"].as_array().expect("drive_vrms"),
+        first[3]["drive_vrms"].as_array().expect("drive_vrms"),
+    );
+    assert!(a.iter().zip(b).all(|(a, b)| close(a, b)), "{a:?} {b:?}");
+}
