@@ -389,7 +389,10 @@ pub struct RandomService {
     /// perfect wire, the display drew fuzz where the operator expects the
     /// control line to sit ON the reference. The EMA (alpha 0.25) roughly
     /// quadruples the effective DOF within a second. Scaled in place on level
-    /// change (the estimate is level-proportional power), cleared at engage.
+    /// change (the estimate is level-proportional power), carried per line to
+    /// each segment's drive before that segment is folded in (so the average
+    /// does not lag the law's own steps; see
+    /// [`Self::carry_estimates_to_drive`]), cleared at engage.
     control_est: Option<Vec<f64>>,
     /// Loops folded into `control_est` since it last started (its warm-up count:
     /// the accumulator is a plain mean until it reaches its configured depth).
@@ -401,6 +404,12 @@ pub struct RandomService {
     /// it holds [`MIN_ENVELOPE_DOF`], until it reaches the carried estimate's
     /// depth.
     fresh_est: Option<(Vec<f64>, u32)>,
+    /// The drive behind the accumulated estimates, per line and carried to 0 dB:
+    /// the drive the last segment folded into `control_est` was synthesized
+    /// with. The next segment's drive is compared with it, and the estimates are
+    /// carried to that drive before its measurement is folded in (see
+    /// [`Self::carry_estimates_to_drive`]).
+    est_drive: Option<Vec<f64>>,
     /// The level the operator COMMANDED (the ramp walks toward it; equal to
     /// `schedule_level_db` when no ramp is in flight).
     level_target_db: f64,
@@ -447,6 +456,9 @@ pub struct RandomService {
 
     // --- last-loop measurements (for status + report) -------------------------------
     last_composite_psd: Option<Vec<f64>>,
+    /// The last loop's own composite, from that loop's channel spectra alone
+    /// (`last_composite_psd` is the estimate averaged over loops).
+    last_loop_composite_psd: Option<Vec<f64>>,
     last_per_channel_psds: Vec<Vec<f64>>,
     last_drive_psd: Option<Vec<f64>>,
     last_measured_grms: Option<f64>,
@@ -664,6 +676,7 @@ impl RandomService {
             control_est: None,
             est_loops: 0,
             fresh_est: None,
+            est_drive: None,
             level_target_db: 0.0,
             ramp: Arc::new(DriveRamp::new(STOP_RAMP_DEPTH_DB, shutdown_ramp_s)),
             soft_start_floor_db: None,
@@ -678,6 +691,7 @@ impl RandomService {
             limit_binding: Vec::new(),
             divergence_streak: 0,
             last_composite_psd: None,
+            last_loop_composite_psd: None,
             last_per_channel_psds: Vec::new(),
             last_drive_psd: None,
             last_measured_grms: None,
@@ -722,6 +736,15 @@ impl RandomService {
     }
 
     // --- introspection --------------------------------------------------------------
+
+    /// The last loop's own composite control PSD on the line grid, measured
+    /// from that loop's channel spectra alone; `None` before the first loop.
+    /// The report's `final_composite_psd` is the control estimate, the average
+    /// over loops the law and the envelope act on; this is what the loop
+    /// itself measured, the same quantity as the channel spectra.
+    pub fn last_loop_composite_psd(&self) -> Option<&[f64]> {
+        self.last_loop_composite_psd.as_deref()
+    }
 
     /// The drive PSD the last loop synthesized (after the notch and the drive
     /// ceiling), on the line grid; `None` before the first loop.
@@ -2749,6 +2772,10 @@ impl RandomService {
             }
         }
         self.last_drive_psd = Some(drive_psd.clone());
+        // The segment's drive carried to 0 dB: what the estimates are carried
+        // to before this segment's measurement is folded in.
+        let level_pow = 10f64.powf(-base_db / 10.0);
+        let seg_drive_ref: Vec<f64> = drive_psd.iter().map(|p| p * level_pow).collect();
 
         // 4. Synthesize the drive stream + run one plant segment.
         // Phase timing: synthesis is the LAST thing before acquisition
@@ -2885,6 +2912,7 @@ impl RandomService {
         let per_channel = self.measure_per_channel(&seg);
         let mut raw_composite = self.composite_of(&per_channel)?;
         self.last_per_channel_psds = per_channel;
+        self.last_loop_composite_psd = Some(raw_composite.clone());
         // A segment measured while the level moved holds a mixture of levels:
         // bring it to the level the ramp reached, by the drive power the ramp
         // actually applied over it (the response lags the drive by the pipeline,
@@ -2913,6 +2941,10 @@ impl RandomService {
         // its first one (an EMA started from one raw loop keeps most of that
         // loop's scatter for many loops at a small alpha).
         let est_alpha = (2.0 / (windows + 1.0)).max(1.0 / f64::from(self.est_loops + 1));
+        // The law moved the drive since the estimate's last loop: carry the
+        // estimate to the drive this segment ran on first, so it averages the
+        // measurement's scatter without lagging the law's own steps.
+        self.carry_estimates_to_drive(&seg_drive_ref);
         let composite: Vec<f64> = match self.control_est.take() {
             Some(mut est) if est.len() == raw_composite.len() => {
                 for (e, &m) in est.iter_mut().zip(raw_composite.iter()) {
@@ -4267,6 +4299,60 @@ impl RandomService {
             }
             _ => None,
         }
+    }
+
+    /// Carry the accumulated estimates (`control_est` and the level's own
+    /// `fresh_est`) to the drive the next measured segment ran on, `drive_ref`
+    /// (per line, carried to 0 dB), and record it as the estimates' drive.
+    ///
+    /// Why: the estimate is an average over many loops (at 4 averages a loop
+    /// and 120 DOF, about 15), and the law steps the drive every loop on it. An
+    /// average that only learned of a step from the loops measured after it
+    /// told the law, for about `1/alpha` loops, that its last steps had not
+    /// happened; the law took them again, and the level overshot and rang
+    /// (measured on a shaker at 4 s loops: +2.5 dB in 16 s while the estimate
+    /// read about -0.5 dB, then -4 dB). The response a line gets is its drive
+    /// times its gain plus the part not driven, so the coherent fraction of
+    /// the estimate (the identification's coherence) moves with the drive
+    /// ratio and the rest is left. A level change is carried the same way in
+    /// [`Self::apply_level_now`]; the drive here is at 0 dB so it is not
+    /// carried twice. The average still holds every loop's measurement at the
+    /// same weight, so its scatter is what it was.
+    fn carry_estimates_to_drive(&mut self, drive_ref: &[f64]) {
+        if let Some(prev) = self.est_drive.as_ref() {
+            if prev.len() == drive_ref.len() {
+                let coherence = &self.coherence;
+                let carry = |k: usize| -> f64 {
+                    let (old, new) = (prev[k], drive_ref[k]);
+                    if !(old > 0.0 && new > 0.0 && old.is_finite() && new.is_finite()) {
+                        return 1.0;
+                    }
+                    let r = (new / old).clamp(1e-4, 1e4);
+                    let c = coherence.get(k).copied().unwrap_or(0.0);
+                    let c = if c.is_finite() {
+                        c.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    c * r + (1.0 - c)
+                };
+                if let Some(est) = self.control_est.as_mut() {
+                    if est.len() == drive_ref.len() {
+                        for (k, p) in est.iter_mut().enumerate() {
+                            *p *= carry(k);
+                        }
+                    }
+                }
+                if let Some((f, _)) = self.fresh_est.as_mut() {
+                    if f.len() == drive_ref.len() {
+                        for (k, p) in f.iter_mut().enumerate() {
+                            *p *= carry(k);
+                        }
+                    }
+                }
+            }
+        }
+        self.est_drive = Some(drive_ref.to_vec());
     }
 
     // --- small math helpers ---------------------------------------------------------
