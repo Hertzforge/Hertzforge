@@ -30,7 +30,7 @@ from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
                'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.residual',
-               'fit.indicator', 'fit.publish', 'fit.end')
+               'fit.indicator', 'fit.complex', 'fit.publish', 'fit.end')
 
 #: the most measured singular values drawn: the rest are noise floor
 CMIF_LINES = 4
@@ -164,6 +164,11 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             session.set_indicator(indicator)
             if indicator not in fit.measured:
                 fit.measured[indicator] = session.measured_singular_values()[:CMIF_LINES]
+        elif method == 'fit.complex':
+            complex_modes = params.get('complex')
+            if not isinstance(complex_modes, bool):
+                raise bad_request('fit.complex needs "complex", true or false')
+            session.set_complex(complex_modes)
     except ValueError as error:
         raise refused(str(error)) from None
 
@@ -322,6 +327,7 @@ def state(fit: Fit) -> dict[str, Any]:
         'coherence': fit.coherence,
         'residual': fit.residual,
         'indicator': session.indicator,
+        'complex': session.complex_modes,
         'half_power': _half_power(fit)}
     return out
 

@@ -18,6 +18,11 @@
 		['qmif', 'QMIF', "The singular values of the FRFs' quadrature part: the imaginary part of receptance and accelerance, the real part of mobility. Modes outside the band mostly fall in the other part, so close modes stand apart; it assumes nearly real modes"]
 	];
 	import { modeMarks } from './modeMarks';
+	/** The kinds of mode the fit can hold, as the toggle offers them. */
+	const KINDS: [boolean, string, string][] = [
+		[false, 'Real', 'Real normal modes: every point moves in phase or in antiphase, the shapes mass-normalized'],
+		[true, 'Complex', "Complex modes: each point has its own phase, as a structure with non-proportional damping moves, the shapes scaled by modal A. The MPC column shows how far a real fit's modes are from real"]
+	];
 	/** What the MPC column reads, and where it cannot be trusted. */
 	const MPC_TITLE =
 		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";
@@ -178,6 +183,15 @@
 					<button type="button" role="radio" data-testid="fit-indicator-{value}" {title}
 						aria-checked={(s.indicator ?? 'cmif') === value} class:on={(s.indicator ?? 'cmif') === value}
 						disabled={fit.busy !== null} onclick={() => fit.showIndicator(value)}>{label}</button>
+				{/each}
+			</div>
+			<!-- one set holds one kind of mode, so the kind is chosen before the first confirm -->
+			<div class="seg" role="radiogroup" aria-label="Mode kind" data-testid="fit-kind">
+				{#each KINDS as [value, label, title] (label)}
+					<button type="button" role="radio" data-testid="fit-kind-{label.toLowerCase()}"
+						title={s.modes.length ? `${title}. Take back the confirmed modes to change the kind: one set holds one kind` : title}
+						aria-checked={(s.complex ?? false) === value} class:on={(s.complex ?? false) === value}
+						disabled={fit.busy !== null || s.modes.length > 0} onclick={() => fit.fitComplex(value)}>{label}</button>
 				{/each}
 			</div>
 			<span class="sep"></span>

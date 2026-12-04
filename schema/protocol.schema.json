@@ -912,6 +912,7 @@
         "coherence": {"type": ["string", "null"]},
         "residual": {"type": "boolean"},
         "indicator": {"enum": ["cmif", "qmif"]},
+        "complex": {"type": "boolean"},
         "half_power": {
           "type": "object", "required": ["frequency", "low", "high", "q", "damping", "notes"],
           "properties": {

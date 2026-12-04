@@ -1519,6 +1519,11 @@ export class FitState {
 		return this.step(`Drawing the ${indicator.toUpperCase()}`, 'fit.indicator', { indicator });
 	}
 
+	/** Fit complex modes or real normal modes (`fit.complex`); refused while modes are confirmed. */
+	fitComplex(complex: boolean): Promise<boolean> {
+		return this.step(complex ? 'Fitting complex modes' : 'Fitting real modes', 'fit.complex', { complex });
+	}
+
 	async publish(name?: string): Promise<boolean> {
 		this.busy = 'Publishing';
 		this.error = null;
