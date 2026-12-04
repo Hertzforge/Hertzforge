@@ -1288,6 +1288,7 @@ project, and opening or starting another project ends it.
 | `fit.delete` | `{"modes"}` | `{"fit","project"?}` |
 | `fit.edit` | `{"mode","damping"?,"description"?}` | `{"fit","project"?}` |
 | `fit.residual` | `{"show"}` | `{"fit"}` |
+| `fit.indicator` | `{"indicator"}` | `{"fit"}` |
 | `fit.publish` | `{"name"?}` | `{"name","project","fit"}` |
 | `fit.end` | `{}` | `{}` |
 
@@ -1305,7 +1306,13 @@ range, and searches the damping there; `fit.damping` holds the damping at a frac
 `fit.fit` fits the pending mode without adding it (the preview), so its synthesis can be judged,
 and `fit.confirm` adds it. `fit.refine` fits every confirmed mode's residues again, together.
 `fit.delete` takes back the confirmed modes at `modes` (indices into `modes`, from 0) and drops
-the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.residual` draws the residual's own CMIF in the view, or stops. With
+the preview. `fit.edit` types a confirmed mode's `damping` or `description` into its row; a damping changes the synthesis and the residual. `fit.residual` draws the residual's own CMIF in the view, or stops. `fit.indicator` draws the
+view on the CMIF (`"cmif"`, the default) or the QMIF (`"qmif"`), the singular values of the
+quadrature part of the FRF matrix: the imaginary part of receptance and accelerance, the real part
+of mobility. The measured, synthesized and residual curves, the pending mode's curve, `fit.find`'s
+search and the half-power reading all follow it, the reading's crossings taken at half the peak on
+the QMIF; the fit's modes are fitted to the complex FRFs either way. The state's `indicator` says
+which is drawn. With
 `coherence`, the name of a coherence or multiple coherence in the project, `fit.start` weights each
 response at each line by γ²/(1-γ²) in the frequency and damping search, the residues and `fit.refine`,
 and `fit.find` reads the residual CMIF with each response at its median weight (`ModalFitSession`).

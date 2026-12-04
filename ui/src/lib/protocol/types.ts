@@ -980,7 +980,12 @@ export interface FitStateView {
 	coherence?: string | null;
 	/** Whether the view draws the residual's own CMIF. */
 	residual?: boolean;
-	/** The half-power reading of the residual CMIF peak under the cursor. */
+	/**
+	 * The indicator the view draws, Find Mode searches and Q is read on: the CMIF, or the QMIF of
+	 * the FRF matrix's quadrature part (`fit.indicator`).
+	 */
+	indicator?: 'cmif' | 'qmif';
+	/** The half-power reading of the residual CMIF or QMIF peak under the cursor. */
 	half_power?: HalfPowerReading;
 }
 

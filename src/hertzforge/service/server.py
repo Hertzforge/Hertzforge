@@ -816,7 +816,7 @@ class Connection:
             keys = {'fit.find': ('low', 'high'), 'fit.move': ('frequency',),
                     'fit.damping': ('damping',), 'fit.confirm': ('description',),
                     'fit.delete': ('modes',), 'fit.edit': ('mode', 'damping', 'description'),
-                    'fit.residual': ('show',)}
+                    'fit.residual': ('show',), 'fit.indicator': ('indicator',)}
             _only(params, keys.get(method, ()), method)
             await call(fitting.act, fit, method, params)
             if method in fitting.SAVES and await call(fitting.save, project, fit):
