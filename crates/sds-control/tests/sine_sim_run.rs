@@ -486,3 +486,28 @@ async fn sim_overload_log_names_the_abort_band_not_the_input_range() {
         );
     }
 }
+
+/// A stop before the loop engaged (from the identification review) says so plainly.
+/// It read "Stopped by Shell (controller) at before driving." on a bench run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_from_review_reads_before_the_loop_engaged() {
+    let svc = service(4.0, Duration::from_secs(30));
+    let addr = serve(svc.clone()).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config(
+        json!({"kind": "dwell", "freq_hz": 100, "end": {"seconds": 5}}),
+        json!({"mode": "auto", "levels_db": [0], "full_level": {"seconds": 5}}),
+    );
+    cfg["identification"]["review"] = json!(true);
+    c.ok("sine.configure", json!({"config": cfg})).await;
+    c.ok("sine.start", json!({})).await;
+    phase(&mut c, "awaiting_review").await;
+    c.ok("sine.stop", json!({})).await;
+    let end = finished(&mut c).await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{}", end["end"]);
+    let m = end["end"]["message"].as_str().unwrap();
+    assert!(m.ends_with("before the loop engaged."), "{m}");
+    assert!(!m.contains("at before"), "{m}");
+    assert!(m.starts_with("Stopped by Shell"), "{m}");
+}

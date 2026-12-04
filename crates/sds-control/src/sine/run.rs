@@ -53,6 +53,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
+/// How a stop or abort that came before the loop engaged reads in the end message.
+const BEFORE_ENGAGE: &str = "before the loop engaged";
+
 /// Who stops a run when the service shuts down. Its safe stop says so.
 pub const SHUTDOWN_BY: &str = crate::random::run::SHUTDOWN_BY;
 /// The display's period: the run publishes its live numbers this often.
@@ -2039,16 +2042,23 @@ impl Actor {
             ),
             None => "before driving".to_owned(),
         };
+        // How the end reads: "at <level>" once the loop drove, and plainly "before the loop
+        // engaged" when it never did (it read "at before driving").
+        let (when, from) = if level.is_some() {
+            (format!("at {at}"), format!("from {at}"))
+        } else {
+            (BEFORE_ENGAGE.to_owned(), BEFORE_ENGAGE.to_owned())
+        };
         let message = message.unwrap_or_else(|| match outcome {
-            "operator_stop" => format!("Stopped by {by} at {at}."),
-            "operator_abort" => format!("Aborted by {by} at {at}."),
+            "operator_stop" => format!("Stopped by {by} {when}."),
+            "operator_abort" => format!("Aborted by {by} {when}."),
             "safe_stop" if by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its controlled \
-                 stop, from {at}."
+                 stop, {from}."
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its \
-                 controlled stop, from {at}.",
+                 controlled stop, {from}.",
                 num(self.plan.timeout_s)
             ),
             _ => "The run ended.".to_owned(),
