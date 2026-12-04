@@ -281,6 +281,25 @@ async fn an_envelope_abort_keeps_the_spectrum_it_tripped_on() {
         (worst - tripped).abs() < 0.02,
         "the trip record's worst line is {worst:.3} dB, the trip's {tripped} dB"
     );
+
+    // Beside the estimate, the record keeps the loop's own composite: with one
+    // control channel, that channel's spectrum from the loop.
+    let own = &control["arrays"][2];
+    assert_eq!(own["name"], "loop_composite");
+    let at = |a: &serde_json::Value| {
+        read_f64(
+            &folder.join("results/control_psd.bin"),
+            trip_at * record_bytes + a["offset"].as_u64().unwrap() as usize,
+            n,
+        )
+    };
+    let (own, channel) = (at(own), at(&control["arrays"][0]));
+    assert!(
+        own.iter()
+            .zip(channel.iter())
+            .all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1e-30)),
+        "the loop's own composite is not its one channel's spectrum"
+    );
 }
 
 /// The arm gate: a record that cannot be written refuses the arm, naming the path

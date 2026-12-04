@@ -1328,6 +1328,7 @@ impl Actor {
                 .map(|(i, l)| (*i, band(&l.psd)))
                 .collect(),
             composite: band(&c.psd),
+            loop_composite: svc.last_loop_composite_psd().map(band).unwrap_or_default(),
             inputs: self
                 .view
                 .channels

@@ -682,7 +682,7 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `results/reference` | The reference and its alarm and abort bands at 0 dB on the run's lines (`kind` `envelope`, kept as arrays) |
 | `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the plant gain the control law starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
-| `results/control_psd` | Each control channel's spectrum and the composite (`kind` `psd`, one record per keeping) |
+| `results/control_psd` | Each control channel's spectrum as that loop measured it (`values`), the loop's own composite of them (`loop_composite`), and the control estimate (`composite`), the composite averaged over loops that the control law and the envelope act on (`kind` `psd`, one record per keeping) |
 | `results/response_psd` | Every enabled input's spectrum (`kind` `psd`, one record per keeping) |
 | `results/drive_psd` | The drive's spectrum (`kind` `psd`, one record per keeping) |
 | `end.json` | The end, as the run's state reports it |
@@ -693,7 +693,11 @@ there, however short its ramp (`full_level`), from the last loop of the run
 (`end`), and when a protection trips, from the loop it tripped on (`trip`; after
 an envelope abort its composite is the estimate the envelope judged, which can be
 a new level's own); each record's line says which (`why`), the level
-the loop ran at, the loop and the station frame. On the analysis side each record
+the loop ran at, the loop and the station frame. The control estimate averages
+the loops it has seen, as many as the run's control degrees of freedom need (at the
+default 120 and 4 averages a loop, about 15), carried to each loop's drive: it is the
+smoother of the two, and the loop's own `loop_composite` and channel spectra are
+what the control reached on that loop. On the analysis side each record
 is one record of its `Psd` per channel, labeled by its index (`record 1`), and a
 report compares the full-level record with the specification: the figure draws it,
 its caption names it and the bars judge it. A run with no full-level record (one

@@ -684,8 +684,12 @@ pub struct Spectra {
     pub df_hz: f64,
     /// The control channels and each one's spectrum on the band's lines.
     pub controls: Vec<(u32, Vec<f64>)>,
-    /// The composite control spectrum.
+    /// The control estimate: the composite averaged over loops, which the
+    /// control law and the envelope act on.
     pub composite: Vec<f64>,
+    /// The loop's own composite, from its channel spectra alone (empty when
+    /// not measured).
+    pub loop_composite: Vec<f64>,
     /// Every enabled input and its spectrum (`None`: not measured this loop).
     pub inputs: Vec<(u32, Option<Vec<f64>>)>,
     /// The drive channel and its spectrum.
@@ -723,18 +727,33 @@ pub fn spectra_results(s: &Spectra, table: &ChannelTable) -> Vec<Described> {
             json!({"responses": s.controls.iter().map(|(i, _)| i).collect::<Vec<_>>()}),
         );
         d.insert("records".into(), records.clone());
+        d.insert(
+            "description".into(),
+            Value::from(
+                "values: each control channel's spectrum from the loop alone; \
+                 loop_composite: the loop's own composite of them; composite: the \
+                 control estimate, the composite averaged over loops that the control \
+                 law and the envelope act on",
+            ),
+        );
         let unit = common(s.controls.iter().map(|(i, _)| unit_of(*i)).collect());
         let values: Vec<f64> = s
             .controls
             .iter()
             .flat_map(|(_, p)| p.iter().copied())
             .collect();
+        let loop_composite = if s.loop_composite.len() == n {
+            s.loop_composite.clone()
+        } else {
+            vec![f64::NAN; n]
+        };
         out.push((
             "control_psd".to_owned(),
             d,
             vec![
                 f64s("values", vec![s.controls.len(), n], &unit, values),
                 f64s("composite", vec![n], &unit, s.composite.clone()),
+                f64s("loop_composite", vec![n], &unit, loop_composite),
             ],
         ));
     }
