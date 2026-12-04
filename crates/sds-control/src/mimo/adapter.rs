@@ -508,6 +508,7 @@ pub fn config_of(
     cfg.identification.below_reference_db = -setup.identification.level_db;
     cfg.identification.frames = setup.identification.frames.max(2 * n_d);
     cfg.identification.noise_frames = setup.identification.noise_frames.max(1);
+    cfg.identification.start_vrms = setup.identification.start_vrms;
     cfg.gates.coherence_threshold = setup.identification.coherence_floor;
     cfg.gates.condition_threshold = setup.identification.condition_limit;
     let levels: Vec<f64> = setup.schedule.levels.iter().map(|l| l.0).collect();
