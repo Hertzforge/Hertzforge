@@ -2347,6 +2347,21 @@ impl SineProcessStep {
         }
         // The scratch is taken BEFORE the governor is borrowed mutably: both live
         // on `self`, and the borrow checker sees the pair, not the disjointness.
+        // LOOK AHEAD on a sweep: the drive set now reaches the article after the
+        // lag and is read after the tracker settles, so the notch holds the
+        // channel under the lowest bound the sweep reaches within that time. A
+        // bound reading only the frequency the sweep is at let a step down in the
+        // limit profile through: on a shaker bench (2026-12-04) a 32 dB step at
+        // 80 Hz aborted a down sweep on its first tick below it. The limit
+        // channel's abort still reads the bound where the sweep is.
+        let ahead_hz = match &self.scheduler {
+            SchedulerState::Sweep(sw) => {
+                let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
+                let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
+                f + sw.rate_hz_per_s() * (lag_s + STEP_SETTLE_TIME_CONSTANTS * settling_s)
+            }
+            _ => f,
+        };
         let mut ticks = std::mem::take(&mut self.notch_ticks_buf);
         ticks.clear();
         ticks.extend(self.limit_channels.iter().map(|lc| {
@@ -2358,7 +2373,7 @@ impl SineProcessStep {
             // tripped on the first read a hair over.)
             let limit = lc
                 .profile
-                .target_accel_g_pk(f)
+                .min_accel_g_pk_between(f, ahead_hz)
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .unwrap_or(f64::INFINITY);
             let sysid_h = lc.sysid_h.as_ref().map(|(freqs, h)| interp_at(freqs, h, f));

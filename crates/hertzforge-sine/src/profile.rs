@@ -527,6 +527,41 @@ impl SineProfile {
         Some(accel_g_pk_of(q, v, f_hz))
     }
 
+    /// The lowest acceleration target, `g` peak, anywhere between `f_a` and `f_b`
+    /// (either order), clipped to the band; `None` when neither end is in band.
+    ///
+    /// Exact, not sampled: within a segment the target is a power of `f` (log-log
+    /// interpolation in one quantity, or one quantity's constant, converted to
+    /// acceleration), so it is monotonic there and its least is at an end. The
+    /// ends are the two frequencies and every row inside them, each read on both
+    /// sides, so a step between two close rows is not missed. The notch reads it
+    /// ahead of a sweep.
+    pub fn min_accel_g_pk_between(&self, f_a: f64, f_b: f64) -> Option<f64> {
+        let (lo, hi) = if f_a <= f_b { (f_a, f_b) } else { (f_b, f_a) };
+        let band_lo = self.rows.first()?.freq_hz;
+        let band_hi = self.rows.last()?.freq_hz;
+        let (lo, hi) = (lo.max(band_lo), hi.min(band_hi));
+        if !(lo <= hi) {
+            return None;
+        }
+        let mut least: Option<f64> = None;
+        let mut take = |f: f64| {
+            if let Some(v) = self.target_accel_g_pk(f) {
+                least = Some(least.map_or(v, |m: f64| m.min(v)));
+            }
+        };
+        take(lo);
+        take(hi);
+        for r in &self.rows {
+            if r.freq_hz > lo && r.freq_hz < hi {
+                take(r.freq_hz);
+                // The left side of a row: the segment that ends there.
+                take(r.freq_hz * (1.0 - 1e-9));
+            }
+        }
+        least
+    }
+
     /// Peak velocity (`in/s`) implied by the acceleration target at `f_hz`.
     pub fn velocity_ips_pk(&self, f_hz: f64) -> Option<f64> {
         Some(velocity_ips_pk_from_accel(
