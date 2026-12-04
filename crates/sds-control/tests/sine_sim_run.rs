@@ -540,6 +540,15 @@ async fn an_operator_level_change_is_logged_once_as_the_operators() {
         .cloned()
         .collect();
     assert_eq!(levels.len(), 1, "one entry for one change: {levels:?} in {}", log["entries"]);
+    // A run starting below full level never shows full level before it gets there
+    // (the status read before the first tick said 0 dB, the last level).
+    let full: Vec<&Value> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["text"].as_str().unwrap_or("").contains("to full level"))
+        .collect();
+    assert!(full.is_empty(), "the run was never at full level: {full:?}");
     assert_eq!(levels[0]["text"], "level -12 dB (operator)", "{levels:?}");
     c.ok("sine.stop", json!({})).await;
     let _ = finished(&mut c).await;

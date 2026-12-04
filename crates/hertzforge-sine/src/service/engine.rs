@@ -1077,6 +1077,15 @@ impl SineProcessStep {
         let mut b = b;
         b.ladder.set_manual(matches!(b.run_mode, RunMode::Manual));
         let start_level_db = b.ladder.level_db();
+        // The cell is read before the first tick publishes (a host's refresh on
+        // engage). Its default level of 0 dB read as the last level of any ladder
+        // ending at 0 dB, so a run starting below full showed "full level" and then
+        // "engaged" again on the next refresh (2026-12-04). It starts at the level
+        // and frequency the step starts at.
+        if let Ok(mut s) = status.inner.lock() {
+            s.level_db = start_level_db;
+            s.freq_hz = b.start_f_hz;
+        }
         let tick_s = b.control_tick_frames.max(1) as f64 / b.fs_hz;
         let display = Arc::new(DisplayCell {
             log: Mutex::new(DisplayLog::new(
