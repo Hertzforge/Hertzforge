@@ -485,6 +485,43 @@ def test_an_frf_beside_a_shape_set_shows_its_resynthesis(plate, validate):
         project.remove('Fit')
 
 
+def test_an_frf_picked_whole_resynthesizes_every_record(plate):
+    # an FRF picked whole stands for all of it: every record is drawn with its synthesis, not
+    # the first eight, and a record at a DOF with no shape is named as left out
+    project = plate.project
+    name = named(plate, 'frf')
+    frf = project[name]
+    count = int(frf.num_records)
+    assert count > 8
+    dofs = list(dict.fromkeys([*frf.response_dof, *frf.reference_dof]))
+    rng = np.random.default_rng(7)
+    project.add('Every', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
+                                  shape_matrix=rng.normal(size=(2, len(dofs))), coordinate=dofs))
+    try:
+        out = shown(plate, name, 'Every')
+        series = out['views'][0]['series']
+        followers = [s for s in series if 'follows' in s]
+        assert len(series) - len(followers) == count and len(followers) == count
+        assert out['note'] == f'{count} of {count} records resynthesized from 2 modes'
+        picked = shown(plate, name, 'Every', records={name: [0, count - 1]})
+        assert len(picked['views'][0]['series']) == 4, 'records picked are drawn alone'
+    finally:
+        project.remove('Every')
+    covered = [d for d in dofs if d != frf.response_dof[count - 1]]
+    project.add('Some', ShapeSet(frequency=[300.0], damping=[0.02],
+                                 shape_matrix=rng.normal(size=(1, len(covered))),
+                                 coordinate=covered))
+    try:
+        kept = sum(frf.response_dof[r] in covered and frf.reference_dof[r] in covered
+                   for r in range(count))
+        assert 0 < kept < count
+        note = shown(plate, name, 'Some')['note']
+        assert note.startswith(f'{kept} of {count} records resynthesized from 1 mode;')
+        assert 'the others are at a DOF Some has no shape for' in note
+    finally:
+        project.remove('Some')
+
+
 def test_a_channel_table_on_a_geometry_is_the_geometry_with_arrows_by_role(plate, validate):
     project = plate.project
     geometry, table = named(plate, 'geometry'), named(plate, 'channel_table')

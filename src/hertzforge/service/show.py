@@ -1569,7 +1569,7 @@ def _compared(project: Any, objects: list[str], prefs: dict[str, Any]
 def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, list[int]],
                  prefs: dict[str, Any]) -> tuple[list[dict], list[str]]:
     """An FRF beside a shape set: the modal model's prediction of the
-    picked records (the first few when none are picked), each synthesis
+    picked records (every record when the FRF is picked whole), each synthesis
     following its measurement dashed in its colour
     (`core.shapes.synthesize_overlay`, the Resynthesis reading); picked
     modes limit the synthesis to them. Edit Fit is the act beside it."""
@@ -1577,11 +1577,11 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     from hertzforge.core.shapes import synthesize_overlay
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
-    from .ops_project import FIRST_RECORDS
     from .waterfalls import axes
 
     frf, shapes = project[frf_name], project[set_name]
-    picks = records.get(frf_name, []) or list(range(min(int(frf.num_records), FIRST_RECORDS)))
+    # an object picked whole stands for all of it, as on every other plot
+    picks = records.get(frf_name, []) or list(range(int(frf.num_records)))
     modes = records.get(set_name) or None
     try:
         synth = synthesize_overlay(shapes, frf, records=picks, modes=modes)
@@ -1614,6 +1614,8 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     used = shapes.num_shapes if modes is None else len(modes)
     note = (f'{followed} of {len(arrays["drawn"])} records resynthesized from {used} '
             f'mode{"s" * (used != 1)}')
+    if followed < len(arrays['drawn']):
+        note += f'; the others are at a DOF {set_name} has no shape for'
     return [view], [note]
 
 
