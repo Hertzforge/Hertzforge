@@ -586,9 +586,9 @@ class ModalFitSession:
 
     def set_indicator(self, indicator: str) -> None:
         """Draw, search and read Q on the CMIF (`'cmif'`) or the QMIF (`'qmif'`), the
-        singular values of the quadrature part (`quadrature`). The fit itself is unchanged:
-        its modes are always fitted to the complex FRFs, and its damping seeds and bands are
-        read off the CMIF."""
+        singular values of the quadrature part (`quadrature`). The modes are always fitted to
+        the complex FRFs, and the damping seeds and bands are read off the CMIF; a mode fitted
+        with its damping held by hand is scaled to meet the curve drawn (`_fit_mode`)."""
         if indicator not in INDICATORS:
             raise ValueError(f'the indicator is one of {", ".join(INDICATORS)}; '
                              f'not {indicator!r}')
@@ -1081,7 +1081,10 @@ class ModalFitSession:
         # for a fit the user *aimed*. With the damping held by hand,
         # the amplitude is scaled so this mode's own CMIF at the fitted
         # line meets the residual CMIF there, the very value the
-        # cursor's parabola showed: the plain band LSQ traded that peak
+        # cursor's parabola showed, or on the QMIF its QMIF meets the
+        # residual QMIF, which the parabola shows there: the CMIF's
+        # height there counts the in-phase response of modes outside the
+        # band, which is not this mode's. The plain band LSQ traded that peak
         # away whenever the held damping differed from the data's, up
         # to 25 % low at twice the true width. For an *automatic* fit
         # the pin is exactly wrong, and it shipped on for one day: in a
@@ -1095,8 +1098,10 @@ class ModalFitSession:
         if pin:
             q_line = self._mode_scalars({'frequency': frequency, 'damping': damping},
                                         self.omega[[index]])[0]
-            base = float(np.abs(q_line) * np.linalg.norm(residues))
-            target = float(self._residual_cmif()[index])
+            # the mode's singular value at the line, near enough: its scalar's size there under
+            # the indicator times the residues' length, the direction being a unit vector
+            base = float(np.abs(self._indicated(q_line)) * np.linalg.norm(residues))
+            target = float(self._indicator_curve()[index])
             if base > 0 and np.isfinite(base) and target > 0:
                 residues = residues * float(
                     np.clip(target / base, 0.25, 4.0))

@@ -151,3 +151,24 @@ def test_find_mode_searches_the_indicator_drawn(monkeypatch):
     with pytest.raises(ValueError, match="not 'nmif'"):
         session.set_indicator('nmif')
     assert session.indicator == 'qmif'
+
+
+@pytest.mark.parametrize('indicator', ['cmif', 'qmif'])
+def test_a_held_damping_meets_the_crown_of_the_curve_drawn(indicator):
+    # with the damping held by hand the mode is scaled to meet the peak the cursor's curve
+    # showed: on the QMIF that is the residual QMIF, which leaves out the in-phase response
+    # of modes outside the band that the CMIF's height counts. On this plant the two heights
+    # differ by more than a tenth, so a mode pinned to the other curve misses the one drawn
+    session = ModalFitSession(plant(2, residual=1.0))
+    session.set_indicator(indicator)
+    session.move_to(50.0, damping=False)
+    session.override_damping(0.02)
+    mode = session.fit_pending()
+    index = int(np.argmin(np.abs(session.frequencies - mode['frequency'])))
+    drawn = session.synthesis_singular_values()[0, index] / (
+        session.measured_singular_values()[0, index])
+    assert drawn == pytest.approx(1.0, abs=0.005)
+    session.set_indicator('qmif' if indicator == 'cmif' else 'cmif')
+    other = session.synthesis_singular_values()[0, index] / (
+        session.measured_singular_values()[0, index])
+    assert abs(other - 1.0) > 0.1, 'the plant must tell the two pins apart'
