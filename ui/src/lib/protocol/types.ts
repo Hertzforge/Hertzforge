@@ -963,6 +963,11 @@ export interface FitMode {
 	/** A fraction of critical. */
 	damping: number;
 	description?: string;
+	/**
+	 * The modal phase collinearity of the complex shape the mode was fitted from: 1 for a real
+	 * normal mode, lower as its DOFs' phases spread. Null for a mode adopted from a set.
+	 */
+	mpc?: number | null;
 }
 
 /** `fit.*`: the mode fit under way on the project. */

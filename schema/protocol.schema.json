@@ -899,11 +899,13 @@
         },
         "preview": {"oneOf": [{"type": "null"}, {
           "type": "object", "required": ["frequency", "damping"],
-          "properties": {"frequency": {"type": "number"}, "damping": {"type": "number"}}
+          "properties": {"frequency": {"type": "number"}, "damping": {"type": "number"},
+                         "mpc": {"type": ["number", "null"], "minimum": 0, "maximum": 1}}
         }]},
         "modes": {"type": "array", "items": {
           "type": "object", "required": ["frequency", "damping", "description"],
-          "properties": {"frequency": {"type": "number"}, "damping": {"type": "number"}, "description": {"type": "string"}}
+          "properties": {"frequency": {"type": "number"}, "damping": {"type": "number"}, "description": {"type": "string"},
+                         "mpc": {"type": ["number", "null"], "minimum": 0, "maximum": 1}}
         }},
         "view": {"$ref": "#/$defs/spectrumView"},
         "mac": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/matrixView"}]},

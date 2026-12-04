@@ -672,3 +672,19 @@ def test_an_frf_of_two_quantities_is_not_fitted_and_the_rows_say_why(project):
     assert not rows['self.fit']['ready'] and 'a fit takes one quantity' in rows['self.fit']['reason']
     with pytest.raises(ProtocolError, match='a fit takes one quantity'):
         fitting.start(project, {'frf': 'FRF'})
+
+
+def test_each_mode_carries_the_phase_collinearity_it_was_fitted_from(project, validate):
+    # measured on the fit, so a mode adopted from a set has none, and the state says so
+    fit = fitting.start(project, {'frf': 'FRF'})
+    fitting.act(fit, 'fit.fit', {})
+    previewed = fitting.state(fit)
+    assert 0.0 < previewed['preview']['mpc'] <= 1.0
+    fitting.act(fit, 'fit.confirm', {})
+    confirmed = fitting.state(fit)
+    validate(frames.to_wire(confirmed)[0], 'fitState')
+    assert confirmed['modes'][0]['mpc'] == pytest.approx(previewed['preview']['mpc'])
+    name = fitting.publish(project, fit, {})
+    edit = fitting.state(fitting.start(project, {'frf': 'FRF', 'shapes': name}))
+    validate(frames.to_wire(edit)[0], 'fitState')
+    assert edit['modes'][0]['mpc'] is None
