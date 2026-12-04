@@ -37,11 +37,11 @@ fn composite_weighted_avg_is_normalized_dot_product() {
 fn composite_min_max_operate_on_weighted_values() {
     let amps = [1.0, 2.0, 3.0];
     let weights = [1.0, 2.0, 3.0];
-    // weighted values: [1/6, 2/3, 3/2]
+    // weights relative to the largest, [1/3, 2/3, 1]; weighted values [1/3, 4/3, 3]
     let min = composite_amplitude(&amps, &weights, CompositeMode::Min).unwrap();
     let max = composite_amplitude(&amps, &weights, CompositeMode::Max).unwrap();
-    assert_close(min, 1.0 / 6.0, 1e-12, "weighted min");
-    assert_close(max, 3.0 / 2.0, 1e-12, "weighted max");
+    assert_close(min, 1.0 / 3.0, 1e-12, "weighted min");
+    assert_close(max, 3.0, 1e-12, "weighted max");
 }
 
 #[test]
@@ -52,8 +52,26 @@ fn composite_equal_weights_reduce_to_plain_stats() {
     let min = composite_amplitude(&amps, &w, CompositeMode::Min).unwrap();
     let max = composite_amplitude(&amps, &w, CompositeMode::Max).unwrap();
     assert_close(avg, 5.0, 1e-12, "plain avg");
-    assert_close(min, 2.0 / 3.0, 1e-12, "plain min (weighted by 1/3)");
-    assert_close(max, 8.0 / 3.0, 1e-12, "plain max (weighted by 1/3)");
+    assert_close(min, 2.0, 1e-12, "plain min");
+    assert_close(max, 8.0, 1e-12, "plain max");
+}
+
+/// The bench case (two controls on one armature, both reading 0.50 g on a 0.25 g
+/// test): max and min of equal-weight controls must read the controls themselves.
+/// Before the fix max read 0.25 g, half the louder control, and the servo held the
+/// article at twice its target with the error at 0 dB.
+#[test]
+fn composite_max_of_two_equal_controls_is_the_louder_control_not_half_of_it() {
+    let amps = [0.501, 0.498];
+    let w = [1.0, 1.0];
+    let max = composite_amplitude(&amps, &w, CompositeMode::Max).unwrap();
+    let min = composite_amplitude(&amps, &w, CompositeMode::Min).unwrap();
+    assert_close(max, 0.501, 1e-12, "max of two equal-weight controls");
+    assert_close(min, 0.498, 1e-12, "min of two equal-weight controls");
+    // An unweighted single control is itself in every mode.
+    for m in [CompositeMode::WeightedAvg, CompositeMode::Min, CompositeMode::Max] {
+        assert_close(composite_amplitude(&[0.25], &[3.0], m).unwrap(), 0.25, 1e-12, "single");
+    }
 }
 
 #[test]
