@@ -2844,8 +2844,11 @@ impl MimoTwrEngine {
                 let _ = shot.emergency_stop();
             }
         }
+        // The error carries the end's detail: "the run ended: station" alone lost the
+        // cause (a late watch, a failed read) for every caller that prints the error.
+        let text = format!("the run ended: {}: {detail}", t.kind.as_str());
         self.finish(outcome, reason, detail, Some(t.clone()));
-        EngineError::Station(format!("the run ended: {}", t.kind.as_str()))
+        EngineError::Station(text)
     }
 
     /// End the run: stop and release the station, then record the end and
