@@ -544,3 +544,32 @@ async fn an_operator_level_change_is_logged_once_as_the_operators() {
     c.ok("sine.stop", json!({})).await;
     let _ = finished(&mut c).await;
 }
+
+/// A lost controller is logged when it is lost, not only at the safe stop the
+/// orphan clock takes later (bench S6, sine-0007, 2026-12-04: the log went from
+/// the run's notes straight to "nobody held control for 30 s").
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lost_controller_is_logged_when_it_is_lost() {
+    let svc = service(4.0, Duration::from_millis(1500));
+    let addr = serve(svc.clone()).await;
+    let mut c = Client::connect(addr).await;
+    let mut obs = Client::connect(addr).await;
+    controller(&mut c).await;
+    c.ok("sine.configure", json!({"config": sim1()})).await;
+    c.ok("sine.start", json!({})).await;
+    phase(&mut c, "engaged").await;
+    drop(c);
+    let end = finished(&mut obs).await;
+    assert_eq!(end["end"]["outcome"], "safe_stop", "{}", end["end"]);
+    let log = obs.ok("sine.log", json!({})).await;
+    let entries = log["entries"].as_array().unwrap().clone();
+    let lost = entries
+        .iter()
+        .position(|e| e["text"].as_str().unwrap_or("").starts_with("controller lost:"))
+        .unwrap_or_else(|| panic!("no controller-lost entry: {entries:?}"));
+    let stop = entries
+        .iter()
+        .position(|e| e["text"].as_str().unwrap_or("").starts_with("nobody held control"))
+        .expect("the safe stop's entry");
+    assert!(lost < stop, "lost before the stop: {entries:?}");
+}
