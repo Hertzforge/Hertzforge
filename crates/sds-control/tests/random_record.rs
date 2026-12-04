@@ -209,6 +209,99 @@ async fn a_random_run_leaves_a_complete_self_describing_folder() {
     assert_eq!(ended["streams"]["inputs"]["drops"], 0);
 }
 
+fn read_f64(path: &Path, offset_bytes: usize, n: usize) -> Vec<f64> {
+    let bytes = std::fs::read(path).unwrap();
+    (0..n)
+        .map(|i| {
+            let at = offset_bytes + 8 * i;
+            f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap())
+        })
+        .collect()
+}
+
+/// An envelope abort keeps the spectra of the loop it tripped on, `why` `trip`,
+/// with the composite the envelope judged: its worst line against the reference is
+/// the trip's worst. Red when the record holds only the level and end spectra (the
+/// accumulated estimate, which can read nearer the reference than the one judged).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_envelope_abort_keeps_the_spectrum_it_tripped_on() {
+    let o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let svc = Service::with_options(o);
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    // A band no loop's scatter stays inside: the first judged loop trips.
+    let mut config = sim_config("auto", json!([{"db": 0}]), 5.0);
+    config["profile"]["alarm_db"] = json!([0.2, 0.2]);
+    config["profile"]["abort_db"] = json!([0.3, 0.3]);
+    config["control"]["max_lines_out"] = json!(1);
+    config["control"]["soft_start_db"] = json!(0);
+    let (end, folder) = run_to_end(&mut c, config).await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    assert_eq!(end["end"]["trip"]["kind"], "envelope", "{end}");
+    wait_complete(&folder, LONG);
+
+    let kept = read_lines(&folder.join("results/control_psd.jsonl"));
+    let whys: Vec<&str> = kept.iter().map(|k| k["why"].as_str().unwrap()).collect();
+    assert!(whys.ends_with(&["trip", "end"]), "{whys:?}");
+    let trip_at = whys.len() - 2;
+    assert_eq!(kept[trip_at]["level_db"], 0.0);
+
+    let reference = read_json(&folder.join("results/reference.json"));
+    let n = reference["arrays"][1]["shape"][0].as_u64().unwrap() as usize;
+    let refv = read_f64(
+        &folder.join("results/reference.bin"),
+        reference["arrays"][1]["offset"].as_u64().unwrap() as usize,
+        n,
+    );
+    let control = read_json(&folder.join("results/control_psd.json"));
+    let composite = &control["arrays"][1];
+    assert_eq!(composite["name"], "composite");
+    let record_bytes = std::fs::metadata(folder.join("results/control_psd.bin"))
+        .unwrap()
+        .len() as usize
+        / kept.len();
+    let judged = read_f64(
+        &folder.join("results/control_psd.bin"),
+        trip_at * record_bytes + composite["offset"].as_u64().unwrap() as usize,
+        n,
+    );
+    let worst = judged
+        .iter()
+        .zip(refv.iter())
+        .filter(|(_, r)| **r > 0.0)
+        .map(|(m, r)| 10.0 * (m / r).log10())
+        .fold(0.0f64, |a, d| if d.abs() > a.abs() { d } else { a });
+    let tripped = end["end"]["trip"]["worst_db"].as_f64().unwrap();
+    assert!(
+        (worst - tripped).abs() < 0.02,
+        "the trip record's worst line is {worst:.3} dB, the trip's {tripped} dB"
+    );
+
+    // Beside the estimate, the record keeps the loop's own composite: with one
+    // control channel, that channel's spectrum from the loop.
+    let own = &control["arrays"][2];
+    assert_eq!(own["name"], "loop_composite");
+    let at = |a: &serde_json::Value| {
+        read_f64(
+            &folder.join("results/control_psd.bin"),
+            trip_at * record_bytes + a["offset"].as_u64().unwrap() as usize,
+            n,
+        )
+    };
+    let (own, channel) = (at(own), at(&control["arrays"][0]));
+    assert!(
+        own.iter()
+            .zip(channel.iter())
+            .all(|(a, b)| (a - b).abs() <= 1e-9 * b.abs().max(1e-30)),
+        "the loop's own composite is not its one channel's spectrum"
+    );
+}
+
 /// The arm gate: a record that cannot be written refuses the arm, naming the path
 /// and the reason, and nothing is armed. Red if the arm went ahead without a record.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -360,4 +453,428 @@ async fn a_writer_stalled_on_every_write_leaves_the_loop_and_the_outcome_unchang
     );
     // The record is still being written: the run did not wait for it.
     assert!(!folder.join("end.json").exists(), "the writer kept up");
+}
+
+/// The log's phase changes, as `from>to`.
+fn phase_changes(log: &[Value]) -> Vec<String> {
+    log.iter()
+        .filter(|e| e["kind"] == "state")
+        .map(|e| {
+            format!(
+                "{}>{}",
+                e["data"]["from"].as_str().unwrap_or("?"),
+                e["data"]["to"].as_str().unwrap_or("?")
+            )
+        })
+        .collect()
+}
+
+/// Why each spectrum record was kept, in order.
+fn kept_whys(folder: &Path) -> Vec<String> {
+    read_lines(&folder.join("results/control_psd.jsonl"))
+        .iter()
+        .map(|l| l["why"].as_str().unwrap_or("?").to_owned())
+        .collect()
+}
+
+/// A stop from full level, however short its ramp, goes straight from full level
+/// to ramping down: the state says so, the log has no step back to engaged, and
+/// the record keeps the last loop at full level. `stop` says who ends it: the
+/// schedule (auto) or the operator (manual, stopped once at full level).
+async fn stop_from_full_level(ramp_s: f64, stop: bool) -> (Value, Vec<String>, Vec<String>) {
+    let mut o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.record.stream_buffer_s = 120.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let levels = json!([{"db": -6, "dwell_s": 1}, {"db": 0}]);
+    let mut config = if stop {
+        sim_config("manual", levels, 60.0)
+    } else {
+        sim_config("auto", levels, 2.0)
+    };
+    config["control"]["shutdown_ramp_s"] = json!(ramp_s);
+    config["control"]["level_ramp_s"] = json!(0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    if stop {
+        c.wait_phase("engaged", LONG).await;
+        c.ok("random.level", json!({"to_db": 0})).await;
+        c.wait_phase("full_level", LONG).await;
+        // a few loops at full level
+        let loops = |c: &Client| {
+            c.of_topic("random.live")
+                .iter()
+                .filter(|e| e.data()["phase"] == "full_level")
+                .count()
+        };
+        let t0 = Instant::now();
+        while loops(&c) < 3 && t0.elapsed() < LONG {
+            c.pump(Duration::from_millis(20)).await;
+        }
+        c.ok("random.stop", json!({})).await;
+    }
+    let end = c.wait_state("finished", LONG).await;
+    let states: Vec<String> = c
+        .of_topic("random.state")
+        .iter()
+        .map(|e| format!("{}/{}", e.data()["state"], e.data()["phase"]).replace('"', ""))
+        .collect();
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    println!("states: {states:?}\nphases: {:?}", phase_changes(&log));
+    assert!(
+        states.iter().any(|s| s == "stopping/ramping_down"),
+        "random.state never said stopping: {states:?}"
+    );
+    (end, phase_changes(&log), kept_whys(&folder))
+}
+
+fn assert_stopped_through_ramp_down(phases: &[String], whys: &[String], end: &Value) {
+    assert!(
+        !phases.iter().any(|p| p == "full_level>engaged"),
+        "the stop stepped back to engaged: {phases:?}"
+    );
+    assert!(
+        phases.iter().any(|p| p == "full_level>ramping_down"),
+        "the stop did not go from full level to ramping down: {phases:?}"
+    );
+    assert_eq!(
+        phases.last().map(String::as_str),
+        Some("ramping_down>stopped"),
+        "{phases:?}"
+    );
+    assert!(
+        whys.iter().any(|w| w == "full_level"),
+        "no full-level record: {whys:?} ({end})"
+    );
+}
+
+/// The end of the schedule with no shutdown ramp. Red before: full level, then
+/// engaged, then stopped; no full-level record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_schedule_end_with_no_ramp_still_passes_through_ramping_down() {
+    let (end, phases, whys) = stop_from_full_level(0.0, false).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_stopped_through_ramp_down(&phases, &whys, &end);
+}
+
+/// The end of the schedule with a ramp shorter than one control loop (the loop
+/// here is half a second). Red before: as with no ramp.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_schedule_end_with_a_ramp_inside_one_loop_passes_through_ramping_down() {
+    let (end, phases, whys) = stop_from_full_level(0.1, false).await;
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_stopped_through_ramp_down(&phases, &whys, &end);
+}
+
+/// The operator's stop at full level, with no ramp and with one inside a loop.
+/// Red before: no ramping down with no ramp, and full level to engaged first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_operator_stop_at_full_level_passes_through_ramping_down() {
+    for ramp_s in [0.0, 0.1, 2.0] {
+        let (end, phases, whys) = stop_from_full_level(ramp_s, true).await;
+        assert_eq!(end["end"]["outcome"], "operator_stop", "{ramp_s} s: {end}");
+        assert_stopped_through_ramp_down(&phases, &whys, &end);
+    }
+}
+
+/// A stop sent in the middle of a long control loop at full level takes the drive
+/// down at the next output block, and `random.state` says `stopping` /
+/// `ramping_down` from the request on; the run still ends `operator_stop` at the
+/// end of the loop the ramp arrives in, with the full-level record kept. The loop
+/// here is five seconds and the stop comes 1.5 s into it. Red before the fix (the
+/// first Random run on the NI bench with a 15 s loop): the drive held full level
+/// and the state said `running` / `full_level` until the loop in progress ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_in_the_middle_of_a_long_loop_starts_down_at_the_next_block() {
+    let mut o = options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(60),
+        Duration::from_secs(5),
+    );
+    o.record.stream_buffer_s = 120.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let levels = json!([{"db": -6, "dwell_s": 1}, {"db": 0}]);
+    let mut config = sim_config("manual", levels, 600.0);
+    let (fs, n_pts, n_avg) = (8192.0, 2048.0, 20.0);
+    let loop_s = n_pts * n_avg / fs; // five seconds
+    config["acquisition"]["n_pts"] = json!(n_pts);
+    config["acquisition"]["n_avg"] = json!(n_avg);
+    config["control"]["shutdown_ramp_s"] = json!(1.0);
+    config["control"]["level_ramp_s"] = json!(0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.ok("random.level", json!({"to_db": 0})).await;
+    c.wait_phase("full_level", LONG).await;
+    // One whole loop at full level, then 1.5 s into the next.
+    let loop_ends = |c: &Client| {
+        c.of_topic("random.live")
+            .iter()
+            .filter(|e| e.data()["phase"] == "full_level")
+            .map(|e| e.data()["loop"].as_u64().unwrap_or(0))
+            .max()
+            .unwrap_or(0)
+    };
+    let first = loop_ends(&c);
+    c.wait_for("a loop at full level", LONG, |e| {
+        e.topic() == "random.live" && e.data()["loop"].as_u64().is_some_and(|n| n > first)
+    })
+    .await;
+    // The connection that reads the state while the stop is pending, opened
+    // here so it is not dropped for silence before the stop.
+    let mut watcher = Client::connect(addr).await;
+    c.pump(Duration::from_millis(1500)).await;
+
+    let unix = |t: std::time::SystemTime| {
+        t.duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+    };
+    let t0 = Instant::now();
+    let t0_unix = unix(std::time::SystemTime::now());
+    // The stop on one connection; another reads the state while it is pending.
+    let stop = async {
+        let answer = c.ok("random.stop", json!({})).await;
+        (answer, t0.elapsed().as_secs_f64())
+    };
+    let watch = async {
+        let mut seen: Vec<(f64, String)> = Vec::new();
+        while t0.elapsed() < LONG {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let s = watcher.ok("random.state", json!({})).await;
+            let said = format!("{}/{}", s["state"], s["phase"]).replace('"', "");
+            seen.push((t0.elapsed().as_secs_f64(), said.clone()));
+            if said.starts_with("finished") {
+                break;
+            }
+        }
+        seen
+    };
+    let ((answer, answered_s), seen) = tokio::join!(stop, watch);
+    println!("answered at +{answered_s:.2} s: {answer}");
+    println!("random.state after the stop: {seen:?}");
+    let end = c.wait_state("finished", LONG).await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
+
+    // The state: stopping from the first read after the request (0.1 s).
+    let first_stopping = seen
+        .iter()
+        .find(|(_, s)| s == "stopping/ramping_down")
+        .map(|(t, _)| *t);
+    assert!(
+        seen.first()
+            .is_some_and(|(_, s)| s == "stopping/ramping_down"),
+        "random.state after the stop: {seen:?}"
+    );
+
+    // The drive: the frame the request came at, from the log's station frames.
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    let anchor = log
+        .iter()
+        .rfind(|e| e["frame"].is_u64() && e["at_unix"].as_f64().is_some_and(|a| a <= t0_unix))
+        .expect("a log entry with a frame before the stop");
+    let req_frame = anchor["frame"].as_u64().unwrap() as f64
+        + (t0_unix - anchor["at_unix"].as_f64().unwrap()) * fs;
+    let drives = read_json(&folder.join("streams/drives/stream.json"));
+    let width = drives["channels"].as_array().unwrap().len();
+    let bytes = std::fs::read(folder.join("streams/drives/telemetry.f32")).unwrap();
+    let samples: Vec<f32> = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    // Block rms of the first drive, 1/16 s blocks.
+    let block = 512usize;
+    let rms: Vec<f64> = samples
+        .chunks_exact(width * block)
+        .map(|b| {
+            let s: f64 = b.iter().step_by(width).map(|&x| f64::from(x).powi(2)).sum();
+            (s / block as f64).sqrt()
+        })
+        .collect();
+    let req_block = (req_frame / block as f64) as usize;
+    assert!(
+        req_block > 40 && req_block < rms.len(),
+        "{req_block} of {}",
+        rms.len()
+    );
+    let mut before: Vec<f64> = rms[req_block - 40..req_block - 2].to_vec();
+    before.sort_by(f64::total_cmp);
+    let full = before[before.len() / 2];
+    let drop_block = (req_block..rms.len())
+        .find(|&k| rms[k] < full * 10f64.powf(-6.0 / 20.0))
+        .expect("the drive never fell 6 dB");
+    let drop_s = (drop_block as f64 + 1.0) * block as f64 / fs - req_frame / fs;
+    println!(
+        "full level {full:.4} V rms; the drive was 6 dB down {drop_s:.2} s after the stop, \
+         the state said stopping at +{first_stopping:?} s, the answer came at +{answered_s:.2} s \
+         (loop {loop_s:.1} s)"
+    );
+    // A 1 s ramp of 40 dB is 6 dB down in 0.15 s; allow the output queue and a block.
+    assert!(
+        drop_s < 0.6,
+        "the drive was still at full level {drop_s:.2} s after the stop"
+    );
+
+    // The rest as before: through ramping down, the full-level record kept.
+    let phases = phase_changes(&log);
+    assert_stopped_through_ramp_down(&phases, &kept_whys(&folder), &end);
+}
+
+/// An abort during a controlled stop's ramp-down ends the run `operator_abort`,
+/// and the record says so as it does for a stop: an "abort requested by" entry
+/// naming who sent it, and a state change to `aborted`, not `stopped`. Red
+/// before: no request entry, and "ramping down to stopped".
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abort_during_the_ramp_down_is_logged_and_ends_aborted() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        1.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    config["control"]["shutdown_ramp_s"] = json!(20.0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.pump(Duration::from_millis(600)).await;
+    let s = c.ok("random.stop", json!({})).await;
+    assert_eq!(s["phase"], "ramping_down", "{s}");
+    c.pump(Duration::from_millis(400)).await;
+    let r = c.ok("random.abort", json!({})).await;
+    assert_eq!(r["end"]["outcome"], "operator_abort", "{r}");
+    assert_eq!(r["phase"], "aborted", "{r}");
+    let folder = PathBuf::from(r["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let log = read_lines(&folder.join("log.jsonl"));
+    let asked: Vec<&Value> = log
+        .iter()
+        .filter(|e| e["data"]["action"] == "abort")
+        .collect();
+    assert_eq!(asked.len(), 1, "{log:?}");
+    assert!(
+        asked[0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("abort requested by Shell"),
+        "{}",
+        asked[0]
+    );
+    let phases = phase_changes(&log);
+    assert_eq!(
+        phases.last().map(String::as_str),
+        Some("ramping_down>aborted"),
+        "{phases:?}"
+    );
+}
+
+/// `random.reset` and `random.clear` while armed release the station and close
+/// the armed run's folder as an end, not as a run that died: `end.json` with the
+/// outcome `reset` or `cleared` and a message naming who, `run.json` complete, and
+/// a log entry naming who. Red before: `complete` false, no `end.json`, no entry.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_reset_or_clear_while_armed_closes_the_armed_folder() {
+    for (verb, outcome) in [("random.reset", "reset"), ("random.clear", "cleared")] {
+        let addr = serve(Service::with_options(options(
+            no_driver(),
+            0.0,
+            Duration::from_secs(30),
+            Duration::from_secs(5),
+        )))
+        .await;
+        let mut c = Client::connect(addr).await;
+        c.ok("session.claim", json!({"name": "Shell"})).await;
+        c.ok("station.select", json!({"kind": "sim"})).await;
+        c.ok("random.configure", json!({ "config": short_config() }))
+            .await;
+        let armed = c.ok("random.arm", json!({})).await;
+        assert_eq!(armed["state"], "armed", "{armed}");
+        let folder = PathBuf::from(armed["record"]["folder"].as_str().unwrap());
+        let after = c.ok(verb, json!({})).await;
+        let want = if verb == "random.reset" {
+            "configured"
+        } else {
+            "unconfigured"
+        };
+        assert_eq!(after["state"], want, "{after}");
+
+        wait_complete(&folder, LONG);
+        let ended = read_json(&folder.join("end.json"));
+        assert_eq!(ended["end"]["outcome"], outcome, "{ended}");
+        let message = ended["end"]["message"].as_str().unwrap();
+        assert!(message.contains("Shell"), "{message}");
+        assert_eq!(ended["end"]["level_db"], Value::Null, "{ended}");
+        let log = read_lines(&folder.join("log.jsonl"));
+        let asked = log
+            .iter()
+            .find(|e| e["data"]["action"] == outcome)
+            .unwrap_or_else(|| panic!("no {outcome} entry: {log:?}"));
+        assert!(asked["text"].as_str().unwrap().contains("Shell"), "{asked}");
+
+        // The station is free: the next run arms.
+        if verb == "random.clear" {
+            c.ok("random.configure", json!({ "config": short_config() }))
+                .await;
+        }
+        let again = c.ok("random.arm", json!({})).await;
+        assert_eq!(again["state"], "armed", "{again}");
+        c.ok("random.stop", json!({})).await;
+    }
+}
+
+/// A ladder mode handed over before arm is the mode the run arms with, and the
+/// setup says so in both places: `config` (the configuration the run armed with)
+/// and `resolved`. Red before: `config` said auto, `resolved` manual.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mode_change_before_arm_is_in_the_setups_config() {
+    let addr = serve(Service::with_options(options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    )))
+    .await;
+    let mut c = Client::connect(addr).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let config = short_config();
+    assert_eq!(config["schedule"]["mode"], "auto");
+    c.ok("random.configure", json!({ "config": config.clone() }))
+        .await;
+    c.ok("random.mode", json!({"mode": "manual"})).await;
+    let armed = c.ok("random.arm", json!({})).await;
+    assert_eq!(armed["mode"], "manual", "{armed}");
+    let folder = PathBuf::from(armed["record"]["folder"].as_str().unwrap());
+    let setup = read_json(&folder.join("setup.json"));
+    assert_eq!(setup["resolved"]["schedule"]["mode"], "manual", "{setup}");
+    assert_eq!(setup["config"]["schedule"]["mode"], "manual", "{setup}");
+    // Everything else in it is the configuration as accepted.
+    let mut want = config;
+    want["schedule"]["mode"] = json!("manual");
+    assert_eq!(setup["config"], want);
+    c.ok("random.stop", json!({})).await;
 }

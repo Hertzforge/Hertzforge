@@ -90,7 +90,9 @@ be told to be so.
 
 ### `setup.json`
 
-`config`, the configuration exactly as the service accepted it; `resolved`,
+`config`, the configuration exactly as the service accepted it (for Random,
+with `schedule.mode` the ladder mode in force at arm, when `random.mode` handed
+it over before arm, so `config` and `resolved` agree); `resolved`,
 what the service made of it (the profile as anchors in g²/Hz, each with the
 alarm and abort bands that hold from it to the next; the level schedule; the
 tolerances; every limit and every abort in force with its channel; the control
@@ -678,28 +680,38 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`) |
 | `streams/drives` | Every enabled drive as the device accepted it, in volts (`kind` `drives`) |
 | `results/reference` | The reference and its alarm and abort bands at 0 dB on the run's lines (`kind` `envelope`, kept as arrays) |
-| `results/identification_frf` | The system identification's complex transfer function, drive to control response (`kind` `frf`) |
+| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the plant gain the control law starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
-| `results/control_psd` | Each control channel's spectrum and the composite (`kind` `psd`, one record per keeping) |
+| `results/control_psd` | Each control channel's spectrum as that loop measured it (`values`), the loop's own composite of them (`loop_composite`), and the control estimate (`composite`), the composite averaged over loops that the control law and the envelope act on (`kind` `psd`, one record per keeping) |
 | `results/response_psd` | Every enabled input's spectrum (`kind` `psd`, one record per keeping) |
 | `results/drive_psd` | The drive's spectrum (`kind` `psd`, one record per keeping) |
 | `end.json` | The end, as the run's state reports it |
 
-The spectra are kept from the last control loop before each level change, from
-the last loop at full level before a controlled stop ramps down, and from the
-last loop of the run; each record's line says which (`why`: `level`,
-`full_level` or `end`), the level the loop ran at, the loop and the station
-frame. On the analysis side each record is one record of its `Psd` per channel,
-labeled by its index (`record 1`), and a report compares the full-level record
-with the specification: the figure draws it, its caption names it and the bars
-judge it. A run with no full-level record (one written before it was kept, or
-one that stopped before full level) is compared from all its records, as any
-`Psd` of several records is. A run with a limit adds
+The spectra are kept from the last control loop before each level change
+(`why` `level`), from the last loop at full level when a controlled stop starts
+there, however short its ramp (`full_level`), from the last loop of the run
+(`end`), and when a protection trips, from the loop it tripped on (`trip`; after
+an envelope abort its composite is the estimate the envelope judged, which can be
+a new level's own); each record's line says which (`why`), the level
+the loop ran at, the loop and the station frame. The control estimate averages
+the loops it has seen, as many as the run's control degrees of freedom need (at the
+default 120 and 4 averages a loop, about 15), carried to each loop's drive: it is the
+smoother of the two, and the loop's own `loop_composite` and channel spectra are
+what the control reached on that loop. On the analysis side each record
+is one record of its `Psd` per channel, labeled by its index (`record 1`), and a
+report compares the full-level record with the specification: the figure draws it,
+its caption names it and the bars judge it. A run with no full-level record (one
+written before it was kept, or one that stopped before full level) is compared from
+all its records, as any `Psd` of several records is. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of
-their composite, written as `composite_frf` and `composite_coherence` and kept
+their composite, built by the run's composite rule and weights from each control's own
+transfer function, written as `composite_frf` and `composite_coherence` and kept
 as arrays. With `record.streams` false there is no `streams/` folder. A run that
-ends before its system identification has no identification or spectra.
+ends before its system identification has no identification or spectra. An armed
+run that `random.reset` or `random.clear` replaces is closed, not abandoned: its
+`end.json` has the outcome `reset` or `cleared`, its log an entry naming who sent
+it, and `run.json` is complete.
 
 The golden folder is written by `cargo test -p sds-control --test
 random_golden_run` from a short run on the simulator, with fixed seeds, its wall

@@ -848,7 +848,7 @@ async fn an_observer_aborts_and_the_answer_comes_when_the_loop_has_ended() {
         r["state"], "finished",
         "abort answers when the loop has ended: {r}"
     );
-    assert_eq!(r["phase"], "stopped");
+    assert_eq!(r["phase"], "aborted");
     assert_eq!(r["end"]["outcome"], "operator_abort");
     assert!(
         r["end"]["message"].as_str().unwrap().contains("observer"),
@@ -967,7 +967,7 @@ async fn an_identification_level_the_ceiling_cannot_reach_ends_the_run_by_name()
     assert_eq!(end["end"]["trip"], Value::Null);
     let message = end["end"]["message"].as_str().unwrap();
     assert!(
-        message.contains("could not reach its level") && message.contains("0.002 V rms"),
+        message.contains("could not reach its level") && message.contains("2.00 mV rms"),
         "{message}"
     );
     assert!(message.contains("never drove at test level"), "{message}");

@@ -62,7 +62,7 @@ describe('setup', () => {
 	it('keeps the law\'s trust gate through a load and a save', () => {
 		const c = toConfig(defaultSetup());
 		expect(c.control?.trust_coherence).toBe(0.5);
-		expect(c.control?.trust_h_floor_frac).toBe(0.05);
+		expect(c.control?.trust_h_floor_frac).toBe(0);
 		c.control = { ...c.control, trust_coherence: 0.3, trust_h_floor_frac: 0.01 };
 		const back = toConfig(fromConfig(c));
 		expect(back.control?.trust_coherence).toBe(0.3);
@@ -77,6 +77,8 @@ describe('setup', () => {
 		expect(itemKey({ reason: 'first_row_not_anchor', message: '', row: 0 })).toBe('profile.breakpoints.0.kind');
 		expect(itemKey({ reason: 'out_of_range', message: '', field: 'control.damping' })).toBe('control.damping');
 		expect(itemKey({ reason: 'zero_sensitivity', message: '', channel: 3 })).toBeNull();
+		expect(itemKey({ reason: 'weight_negative', message: '', field: 'control.weights[1].weight' })).toBe('control.weights');
+		expect(itemKey({ reason: 'limit_on_control_channel', message: '', channel: 1 })).toBe('limits');
 		expect(byField([{ reason: 'dwell_missing', message: 'm', field: 'schedule.levels.0' }])).toEqual({ 'schedule.levels.0': ['m'] });
 	});
 
@@ -217,6 +219,8 @@ describe('words', () => {
 		]);
 		expect(outcomeTone('completed')).toBe('pass');
 		expect(outcomeTone('operator_stop')).toBe('info');
+		expect(outcomeTone('reset')).toBe('info');
+		expect(outcomeTone('cleared')).toBe('info');
 		for (const o of ['operator_abort', 'safe_stop', 'aborted', 'held', 'fault', 'law_fault'] as const) expect(outcomeTone(o)).toBe('fail');
 		expect(db(-6)).toBe('-6.0 dB');
 		expect(db(0)).toBe('0.0 dB');

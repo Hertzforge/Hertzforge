@@ -142,10 +142,38 @@ impl LoopConfig {
 
     /// The half-open interior band `[lo,hi)` in COLA/Welch bins, strictly inside
     /// `(0, Nyquist)` (the documented COLA edge-bin limitation).
+    ///
+    /// Every line of the band lies within `[band_lo_hz, band_hi_hz]`: the first
+    /// line at or above the low edge and the last at or below the high edge,
+    /// each within the breakpoint interpolation's rounding tolerance
+    /// ([`hertzforge_breakpoints::LINE_REL_TOLERANCE`]), so the band and the
+    /// reference agree on the end lines. Rounding the edges to the NEAREST line
+    /// put a line outside the profile with a zero reference (18.75 Hz on a 20 Hz
+    /// profile at 3.125 Hz lines). A grid whose lines land on the edges is
+    /// unchanged.
     pub fn band_bins(&self) -> (usize, usize) {
-        let lo = self.bin_of(self.band_lo_hz).max(1);
-        let hi = self.bin_of(self.band_hi_hz).min(self.nfft / 2 - 1) + 1;
+        let lo = self.first_bin_at_or_above(self.band_lo_hz).max(1);
+        let hi = self
+            .last_bin_at_or_below(self.band_hi_hz)
+            .min(self.nfft / 2 - 1)
+            + 1;
         (lo, hi.max(lo + 1))
+    }
+
+    /// The first line at or above `hz` (a line a rounding hair under it counts).
+    fn first_bin_at_or_above(&self, hz: f64) -> usize {
+        let x = hz / self.df();
+        (x - x.abs() * hertzforge_breakpoints::LINE_REL_TOLERANCE)
+            .ceil()
+            .max(0.0) as usize
+    }
+
+    /// The last line at or below `hz` (a line a rounding hair over it counts).
+    fn last_bin_at_or_below(&self, hz: f64) -> usize {
+        let x = hz / self.df();
+        (x + x.abs() * hertzforge_breakpoints::LINE_REL_TOLERANCE)
+            .floor()
+            .max(0.0) as usize
     }
 
     /// Samples in one analysis segment (a whole number of COLA hops).
@@ -270,7 +298,7 @@ impl LoopConfig {
             });
         }
         let top_usable = self.nfft / 2 - 1;
-        let hi_unclamped = (self.band_hi_hz / df).round() as usize;
+        let hi_unclamped = self.last_bin_at_or_below(self.band_hi_hz);
         if hi_unclamped > top_usable {
             return Err(GridRefusal::BandAboveGrid {
                 band_hi_hz: self.band_hi_hz,
@@ -294,6 +322,15 @@ impl LoopConfig {
         }
         Ok(())
     }
+}
+
+/// Whether the station's stderr diagnostics are asked for
+/// (`HERTZFORGE_NI_DIAG`, the switch the NI backend and the shock and TWR
+/// players read), read once. Off, a run prints nothing to stderr on its
+/// healthy path.
+pub(crate) fn station_diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HERTZFORGE_NI_DIAG").is_some())
 }
 
 /// The fewest control lines a Random loop will run a profile on.
@@ -1211,9 +1248,10 @@ impl PlantLoop {
             }
             let start_r = self.backend.start();
             let space_before = self.backend.output_space();
-            if cold {
-                // TEMP-DIAG (temporary cold-start diagnostic): the one number that
-                // discriminates "prefill landed" from "prefill refused".
+            if cold && station_diag_enabled() {
+                // Cold-start diagnostic, behind the station diagnostics switch:
+                // the one number that discriminates "prefill landed" from
+                // "prefill refused".
                 eprintln!(
                     "cold prologue: leadin={} prefilled={prefilled_frames} arm_ok={} \
                      start_ok={} space_after_start={space_before:?} drive_len={}",

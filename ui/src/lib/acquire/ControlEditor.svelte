@@ -43,8 +43,8 @@
 
 	const SYSID: Spec[] = [
 		{ key: 'coherence_floor', label: 'Coherence floor', step: 0.05, min: 0, max: 1, help: 'The band coherence identification must reach. Below it, the run holds and never drives at test level.' },
-		{ key: 'trust_coherence', label: 'Trust gate coherence', step: 0.05, min: 0, max: 1, help: 'A line whose identified coherence is under this keeps the shape of its starting drive; the run\'s log names those lines before anything drives.' },
-		{ key: 'trust_h_floor_frac', label: 'Trust gate gain floor', step: 0.01, min: 0, max: 0.99, help: 'A line whose identified gain is under this fraction of the in-band peak keeps the shape of its starting drive.' }
+		{ key: 'trust_coherence', label: 'Trust gate coherence', step: 0.05, min: 0, max: 1, help: 'A line whose identified coherence is under this keeps the shape of its starting drive until the control loop measures it at or over this at test level, on 2 judgements in a row; the run\'s log names the held lines before anything drives, and each release.' },
+		{ key: 'trust_h_floor_frac', label: 'Trust gate gain floor', step: 0.01, min: 0, max: 0.99, help: 'Off at 0, the default: the gate holds a line for low coherence only, and a coherent line of low gain is corrected like any other. Above 0, a line whose identified gain is under this fraction of the in-band peak also keeps the shape of its starting drive, for the whole run.' }
 	];
 	const LOOP: Spec[] = [
 		{ key: 'control_dof', label: 'Control degrees of freedom', step: 10, min: 2, help: 'Of the control estimate. Higher is steadier and slower to adapt.' },
@@ -161,7 +161,7 @@
 			<NumberField id="ctl-pre-level" label="Identification level" unit="dB" step={1} max={0} bind:value={c.pretest.level_db} errors={errs('control.pretest.level_db')} help="Of the control response, relative to the reference. The drive steps up from the starting drive until the response is there." disabled={locked} />
 			<NumberField id="ctl-pre-avg" label="Identification averages" integer step={1} min={1} bind:value={c.pretest.averages} errors={errs('control.pretest.averages')} help="More is steadier and takes longer." disabled={locked} />
 			<NumberField id="ctl-pre-max" label="Largest identification drive" unit="V rms" step={0.1} nullable="No limit" fallback={1} bind:value={c.pretest.max_vrms} errors={errs('control.pretest.max_vrms')} help="If the level needs more, the run stops before driving at test level." disabled={locked} />
-			<NumberField id="ctl-pre-start" label="Starting identification drive" unit="V rms" step={0.01} min={0} bind:value={c.pretest.start_vrms} errors={errs('control.pretest.start_vrms')} help="Identification starts here and steps up." disabled={locked} />
+			<NumberField id="ctl-pre-start" label="Starting identification drive" unit="V rms" step={0.01} min={0} bind:value={c.pretest.start_vrms} errors={errs('control.pretest.start_vrms')} help="The first identification drive is 40 dB under this; it steps up from there on the gain each step measures." disabled={locked} />
 		</div>
 	</div>
 

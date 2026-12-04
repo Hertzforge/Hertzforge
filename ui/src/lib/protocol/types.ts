@@ -1141,6 +1141,7 @@ export type ItemReason =
 	| 'physical_channel_wrong_direction'
 	| 'physical_channel_shared'
 	| 'mixed_timing_families'
+	| 'range_over_input'
 	| 'bias_on_single_ended'
 	| 'drive_channel_present'
 	| 'unit_unknown'
@@ -1153,6 +1154,8 @@ export type ItemReason =
 	| 'frequency_not_positive'
 	| 'frequency_not_ascending'
 	| 'psd_negative'
+	| 'psd_zero'
+	| 'band_zero'
 	| 'alarm_wider_than_abort'
 	// acquisition
 	| 'n_pts_not_power_of_two'
@@ -1162,12 +1165,20 @@ export type ItemReason =
 	| 'levels_empty'
 	| 'levels_not_ascending'
 	| 'dwell_missing'
+	| 'last_dwell_ignored'
+	| 'no_time_at_full_level'
 	// control and limits
 	| 'no_control_channel'
 	| 'weight_unknown_channel'
+	| 'weight_negative'
 	| 'weights_sum_not_positive'
 	| 'limit_unknown_channel'
+	| 'limit_on_control_channel'
 	| 'limit_rows_not_ascending'
+	| 'drive_abort_under_start'
+	| 'trust_floor_holds_band'
+	| 'max_lines_out_zero'
+	| 'abort_above_ceiling'
 	| 'out_of_range'
 	// MIMO Random setup
 	| 'control_unknown_channel'
@@ -1524,9 +1535,9 @@ export interface ControlParams {
 	drive_ceiling_vrms?: number;
 	drive_abort_vrms?: number | null;
 	coherence_floor?: number;
-	/** The law's trust gate: a line whose identified coherence is under this keeps its starting drive's shape (0 to 1). */
+	/** The law's trust gate: a line whose identified coherence is under this keeps its starting drive's shape (0 to 1) until the control loop measures it coherent at test level. */
 	trust_coherence?: number;
-	/** The law's trust gate: a line whose identified gain is under this fraction of the in-band peak keeps its starting drive's shape (0 up to 1). */
+	/** The law's trust gate, optional gain criterion (0 up to 1; 0, the default, is off): above 0, a line whose identified gain is under this fraction of the in-band peak keeps its starting drive's shape for the whole run. */
 	trust_h_floor_frac?: number;
 	review_after_sysid?: boolean;
 	pretest?: PretestParams;
@@ -1655,7 +1666,7 @@ export type Trip = { at_level_db: number; at_loop: number } & (
 /** What was wrong with the control law's last unusable output. */
 export type LawFaultReason = 'error' | 'panicked' | 'over_budget' | 'wrong_length' | 'non_finite' | 'negative' | 'non_finite_level' | 'over_memory' | 'bad_diagnostics';
 
-export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault';
+export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault' | 'reset' | 'cleared';
 
 export interface RunEnd {
 	outcome: RandomOutcome;

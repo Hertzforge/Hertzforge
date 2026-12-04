@@ -209,7 +209,7 @@ fn a_choice_resolves_to_a_factory_or_says_why_not() {
     let mut zero = cfg.clone();
     cat.resolve(&LawChoice::new("hinv", vec![num("lambda", 0.0)]), &mut zero)
         .unwrap();
-    assert_eq!(zero.hinv.lambda, None, "0 is the suggest policy");
+    assert_eq!(zero.hinv.lambda, None, "0 is the floored exact inverse");
     assert_eq!(
         zero.hinv.damping, 4.0,
         "a value left out is the declared default"

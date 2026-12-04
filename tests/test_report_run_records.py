@@ -36,7 +36,7 @@ GOLDEN = os.path.join(ROOT, 'schema', 'golden', 'runs')
 #: what each golden run's record holds, as the report must say it
 EXPECTED = {
     'random': {'clause': 'clause 3.1', 'level': 0.0,
-               'levels': '-3 dB at 15.0 s, 0 dB at 17.0 s',
+               'levels': '-3 dB at 19.0 s, 0 dB at 21.0 s',
                'counts': ('11 control loops', '3 spectra kept'),
                'outcome': 'completed: Test complete: 0.5 s held at full level'},
     'mimo_random': {'clause': 'clause 4.1', 'level': None,
@@ -189,9 +189,9 @@ def test_each_template_carries_the_record_facts(projects, name):
 
 def test_the_mixed_template_shows_each_part_with_its_unit(projects):
     _html, blocks, text = _page(projects['mixed'], _report(projects['mixed']))
-    assert 'narrowband 1 at 419.375 Hz: 0.002126 g^2/Hz measured, 0.0025 g^2/Hz its ' \
-        'reference, error -0.89 dB (at 5.75 s from engage, 0 dB)' in text
-    assert 'the floor: 0.3144 g rms measured, 0.4472 g rms its reference' in text
+    assert 'narrowband 1 at 419.375 Hz: 0.002125 g^2/Hz measured, 0.0025 g^2/Hz its ' \
+        'reference, error -0.90 dB (at 5.75 s from engage, 0 dB)' in text
+    assert 'the floor: 0.3142 g rms measured, 0.4472 g rms its reference' in text
     assert 'tone 1: no point recorded' in text
     captions = [b.get('caption', '') for b in blocks]
     assert any(c.startswith('Floor with the tones taken out') for c in captions)
@@ -315,7 +315,7 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
                            'data': {'level_db': -6.0}})
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
-    assert 'hold at 23.0 s: running to held; trip at 24.0 s: drive over its abort' in text
+    assert 'hold at 27.0 s: running to held; trip at 28.0 s: drive over its abort' in text
 
 
 def test_a_record_with_no_identification_leaves_the_conditioning_owed(projects):

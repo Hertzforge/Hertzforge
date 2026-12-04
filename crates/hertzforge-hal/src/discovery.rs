@@ -81,6 +81,11 @@ pub struct DiscoveredDevice {
     pub parent: Option<String>,
     /// Position within `parent`, when the backend can report one.
     pub slot: Option<u32>,
+    /// The largest symmetric input range the device measures, in millivolts
+    /// (`5000` for a +/-5 V input), as the driver reports it. `None` when the
+    /// device has no inputs or the backend cannot read its ranges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_max_mv: Option<u32>,
     /// Measurement (input) channels on this device.
     pub inputs: Vec<DiscoveredChannel>,
     /// Drive (output) channels on this device.
@@ -98,6 +103,7 @@ impl DiscoveredDevice {
             simulated: false,
             parent: None,
             slot: None,
+            ai_max_mv: None,
             inputs: Vec::new(),
             outputs: Vec::new(),
         }
@@ -124,6 +130,7 @@ mod tests {
         assert!(!d.simulated);
         assert_eq!(d.parent, None);
         assert_eq!(d.slot, None);
+        assert_eq!(d.ai_max_mv, None);
         assert_eq!(d.channel_count(), 0);
     }
 

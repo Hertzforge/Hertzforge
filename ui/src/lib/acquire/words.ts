@@ -91,15 +91,19 @@ export const OUTCOME_WORDS: Record<RandomOutcome, string> = {
 	held: 'Held at the Coherence Check',
 	sysid_level_unreachable: 'Stopped: Identification Level Not Reached',
 	fault: 'Stopped on a Fault',
-	law_fault: 'Stopped: No Usable Drive From the Control Law'
+	law_fault: 'Stopped: No Usable Drive From the Control Law',
+	reset: 'Reset Before Start',
+	cleared: 'Cleared Before Start'
 };
 
-/** Every outcome but a completed schedule and the operator's own stop is shown as an abort. */
+/** Every outcome but a completed schedule, the operator's own stop and a reset or clear before start is shown as an abort. */
 export function outcomeTone(outcome: RandomOutcome | (string & {})): Status {
 	if (outcome === 'completed') return 'pass';
 	// Playback's controlled stop is the operator's, as `operator_stop` is everywhere else
 	// a Modal Test's End Test is the operator's too
 	if (outcome === 'operator_stop' || outcome === 'stopped' || outcome === 'ended') return 'info';
+	// an armed Random run reset or cleared before it drove
+	if (outcome === 'reset' || outcome === 'cleared') return 'info';
 	return 'fail';
 }
 

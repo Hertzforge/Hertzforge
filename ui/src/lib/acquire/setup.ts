@@ -138,7 +138,7 @@ export function defaultControl(): ControlDraft {
 		drive_abort_vrms: null,
 		coherence_floor: 0.5,
 		trust_coherence: 0.5,
-		trust_h_floor_frac: 0.05,
+		trust_h_floor_frac: 0,
 		review_after_sysid: true,
 		pretest: { averages: 4, level_db: -20, max_vrms: 1, start_vrms: 0.01, shaped: false },
 		soft_start_db: 9,
@@ -355,6 +355,8 @@ const BREAKPOINT_COLUMN: Partial<Record<ReportItem['reason'], string>> = {
 	frequency_not_positive: 'freq_hz',
 	frequency_not_ascending: 'freq_hz',
 	psd_negative: 'value',
+	psd_zero: 'value',
+	band_zero: 'bands',
 	alarm_wider_than_abort: 'bands'
 };
 
@@ -363,11 +365,13 @@ export function itemKey(item: ReportItem): FieldKey | null {
 	if (item.row !== undefined && item.row !== null) {
 		return `profile.breakpoints.${item.row}.${BREAKPOINT_COLUMN[item.reason] ?? 'row'}`;
 	}
+	// A negative weight names its entry; the weights are edited as one field.
+	if (item.reason === 'weight_negative') return 'control.weights';
 	if (item.field) return item.field;
 	if (item.channel !== undefined && item.channel !== null) {
 		// Weights and limits name the channel they refer to.
 		if (item.reason === 'weight_unknown_channel') return 'control.weights';
-		if (item.reason === 'limit_unknown_channel') return 'limits';
+		if (item.reason === 'limit_unknown_channel' || item.reason === 'limit_on_control_channel') return 'limits';
 		return null;
 	}
 	return null;

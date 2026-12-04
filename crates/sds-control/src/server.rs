@@ -3463,6 +3463,8 @@ impl Service {
         if run.view().state.is_busy() {
             inner.run_active()?;
         }
+        let by = inner.session.client_name(conn.id, &conn.peer);
+        close_armed(&run, "reset", by).await;
         let cfg = rconfig::parse(&run.config)?;
         let table_report = table::validate(&inner.table.table, &inner.ctx());
         if !table_report.errors.is_empty() {
@@ -3484,6 +3486,10 @@ impl Service {
             if run.view().state.is_busy() {
                 inner.run_active()?;
             }
+        }
+        if let Some(run) = inner.random.clone() {
+            let by = inner.session.client_name(conn.id, &conn.peer);
+            close_armed(&run, "cleared", by).await;
         }
         inner.random = None;
         let state = view::state_json(None);
@@ -3707,6 +3713,25 @@ async fn stop_run(run: &RandomRun, outcome: &'static str, by: String, wait: bool
             reply: None,
         });
     }
+}
+
+/// End an armed run that `random.reset` or `random.clear` replaces, as `outcome`:
+/// its record closes with that end and a log entry naming who, rather than being
+/// left as a run that did not end. Nothing else is live when these are allowed.
+async fn close_armed(run: &RandomRun, outcome: &'static str, by: String) {
+    if run.view().state != State::Armed {
+        return;
+    }
+    let _ = run
+        .ask(
+            |reply| Cmd::Stop {
+                outcome,
+                by,
+                reply: Some(reply),
+            },
+            wait_for(run),
+        )
+        .await;
 }
 
 /// The refusal of a method that could start or raise a drive once shutdown has begun.

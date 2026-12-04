@@ -36,6 +36,57 @@ pub const DEFAULT_OVERLOAD_FRACTION: f64 = 0.9;
 /// its target, dB either side (see [`RandomTestConfig::pretest_reference_db`]).
 pub const PRETEST_LEVEL_TOLERANCE_DB: f64 = 1.0;
 
+/// Where the referenced identification's first drive sits against its start
+/// drive ([`RandomTestConfig::pretest_start_vrms`], held to the ceiling), dB.
+/// Nothing is known about the article's gain before the first reading, so the
+/// first drive is this far under the start drive and the search steps up from
+/// it on the gain each step measures.
+pub const PRETEST_FIRST_PROBE_DB: f64 = -40.0;
+
+/// The share of the band's control lines the law's trust gate may hold before
+/// the run's log warns that the run is mostly open loop (more than half).
+pub const TRUST_HELD_WARNING_FRACTION: f64 = 0.5;
+
+/// The least time each referenced identification level step drives at its new
+/// level before it is read, seconds: the station's pipeline still carries the
+/// previous drive until its output-to-input lag has passed. The step waits the
+/// larger of this and the lag the station declares.
+pub const PRETEST_SETTLE_S: f64 = 1.0;
+
+/// The fewest Welch blocks (Hann, `nfft` long, 50 % overlap) each referenced
+/// identification level step is measured on after its settle. The step judges
+/// its level on the response correlated with the drive, which it estimates from
+/// the coherence; one block gives coherence 1 whatever the noise, and the
+/// coherence of pure noise over `n` blocks reads about `1/n`. A step runs as
+/// many whole segments past its settle as this takes: 8.5 `nfft` of frames.
+pub const PRETEST_STEP_MIN_BLOCKS: usize = 16;
+
+/// Consecutive judged windows a line the trust gate held for low coherence must
+/// read coherent (at or above `hinv.trust_coherence_floor`) at test level before
+/// the control loop releases it. Each judged window is at least
+/// [`PRETEST_STEP_MIN_BLOCKS`] Welch blocks of the drive and the control
+/// response, gathered over as many consecutive loops as that takes; two in a
+/// row keep one lucky window from releasing a line.
+pub const TRUST_RELEASE_WINDOWS: u32 = 2;
+
+/// How far the part of a referenced identification step's response the drive
+/// does not explain may grow over the smallest seen at a lower drive, dB,
+/// while it is the larger part of the response, before the level search
+/// stops trusting its coherence and judges the total response instead. Noise
+/// does not grow with the drive; a misaligned record or a strongly nonlinear
+/// article does, and judged on the coherence alone the search would step the
+/// drive up into a response it cannot see.
+pub const PRETEST_UNCORRELATED_GROWTH_DB: f64 = 6.0;
+
+/// How far over the drive the TOTAL response predicts for the target a
+/// referenced identification step may go, dB, while no step has yet found the
+/// pipeline lag decisively. An unaligned record can read the response to its
+/// own drive as noise, so until the lag is known the correlated reading is
+/// trusted only this far past the total's prediction. On a noisy bench, where
+/// the total is already at or over the target, the walk then climbs this much
+/// a step until the lag is found.
+pub const PRETEST_UNALIGNED_STEP_DB: f64 = 6.0;
+
 /// The default sysID band-coherence floor: below this the coherence gate
 /// HOLDs and never engages.
 pub const DEFAULT_COHERENCE_FLOOR: f64 = 0.5;
@@ -391,9 +442,12 @@ pub struct RandomTestConfig {
     /// pretest ceiling held it at 0.200 V rms, and that was the FULL test level:
     /// the identification excited at test level while it said -20 dB.
     ///
-    /// With `Some(db)` the identification starts at [`Self::pretest_start_vrms`]
-    /// and steps the drive until the control response's in-band rms is the
-    /// reference's in-band rms plus `db` (within [`PRETEST_LEVEL_TOLERANCE_DB`]),
+    /// With `Some(db)` the identification's first drive is
+    /// [`PRETEST_FIRST_PROBE_DB`] under [`Self::pretest_start_vrms`], and it
+    /// steps the drive up on the gain each step measures (each step read after
+    /// the pipeline has passed, [`PRETEST_SETTLE_S`]) until the in-band rms of
+    /// the control response correlated with the drive is the reference's
+    /// in-band rms plus `db` (within [`PRETEST_LEVEL_TOLERANCE_DB`]),
     /// never above [`Self::pretest_max_vrms`] or [`Self::drive_ceiling_vrms`].
     /// A target the ceiling cannot reach is refused by name
     /// ([`crate::ServiceError::SysIdLevelUnreachable`]). `#[serde(default)]` so
@@ -401,8 +455,10 @@ pub struct RandomTestConfig {
     #[serde(default)]
     pub pretest_reference_db: Option<f64>,
     /// The drive the referenced identification starts from, V rms (`None`: the
-    /// identification ceiling less 40 dB). Used only with
-    /// [`Self::pretest_reference_db`]; it is a starting point, not a floor.
+    /// identification ceiling less 40 dB; a start over the ceiling is held to
+    /// it, and the log says so). Its first drive is [`PRETEST_FIRST_PROBE_DB`]
+    /// under this. Used only with [`Self::pretest_reference_db`]; it is a
+    /// starting point, not a floor.
     #[serde(default)]
     pub pretest_start_vrms: Option<f64>,
     /// SOFT-START depth, dB below the lowest scheduled level (operator, 2026-08-03;
@@ -537,6 +593,11 @@ impl RandomTestConfig {
 
         if self.control.channels.is_empty() {
             return Err(ConfigError::BadConfig("no control channels".into()));
+        }
+        if self.control.weights().iter().any(|w| *w < 0.0) {
+            return Err(ConfigError::BadConfig(
+                "a control weight is negative".into(),
+            ));
         }
         let wsum: f64 = self.control.weights().iter().sum();
         if wsum <= 0.0 || wsum.is_nan() {
@@ -702,6 +763,18 @@ mod tests {
         let mut cfg = RandomTestConfig::siso(demo_bt(), 1);
         cfg.schedule.table_db = vec![-12.0, -6.0, -9.0, 0.0]; // decreasing step
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_a_negative_weight_with_a_positive_sum() {
+        let mut cfg = RandomTestConfig::siso(demo_bt(), 1);
+        cfg.control.channels.push(ControlChannel {
+            channel_index: 2,
+            weight: -0.5,
+        });
+        assert!(matches!(cfg.validate(), Err(ConfigError::BadConfig(_))));
+        cfg.control.channels[1].weight = 0.0;
+        assert!(cfg.validate().is_ok());
     }
 
     #[test]
