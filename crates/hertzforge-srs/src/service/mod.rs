@@ -1101,6 +1101,15 @@ impl SrsShockService {
 
     /// Welch H + coherence via [`hertzforge_dsp::frf::h_estimate_hv_with_coherence`],
     /// digested to a magnitude curve + mean in-band coherence.
+    ///
+    /// SRS stays on Hv = sqrt(Gyy/Gxx) on purpose, not H1 = |Gxy|/Gxx. H1
+    /// removes Hv's high reading under response noise (up to 1 dB, which brings
+    /// the first pulse in low, the safe side). But SRS identifies on short
+    /// blocks (0.16 s), and on sharp modes leakage makes H1 read about 0.6 dB
+    /// low, which brings the first pulse in high. On two Q30 modes at 240 and
+    /// 260 Hz at 51.2 kHz that moves the law check's "close modes" case from
+    /// +2.99 dB to +3.01 dB against its 3 dB limit. Moving SRS to H1 needs
+    /// longer identification blocks first.
     fn estimate_frf(&self, drive: &[f64], response: &[f64], nfft: usize) -> MeasuredFrf {
         let (h, coh) =
             hertzforge_dsp::frf::h_estimate_hv_with_coherence(drive, response, self.fs_hz, nfft);
