@@ -8,9 +8,11 @@
 //!
 //! # The grid
 //!
-//! Every closed-loop record is one grid: a quiet lead-in (the open loop's
-//! quiet surround), the compensated pulse, and a quiet lead-out padded to a
-//! power of two so a record and its spectrum are one transform apart. The
+//! Every closed-loop record is one grid: a quiet lead-in, the compensated
+//! pulse, and a quiet lead-out padded to a power of two so a record and its
+//! spectrum are one transform apart. The margins are the open loop's quiet
+//! surround or half a period of the control band's low edge, whichever is
+//! longer (`firer::drive_margin_frames`). The
 //! station plays the grid as given and measures the same number of samples.
 //! The core tapers the outer half of each quiet margin to zero, so a drive
 //! starts and ends at 0 V whatever the law returns: an output holds its last
@@ -28,7 +30,7 @@ use crate::law::{
     ClassicalControl, ClassicalLaw, ClassicalLawFactory, ClassicalLawSetup, ClassicalPlant,
     Polarity, PulseInputs, PulseOutputs,
 };
-use crate::service::firer::quiet_lead_frames;
+use crate::service::firer::drive_margin_frames;
 use crate::service::report::IdentificationSummary;
 use crate::spec::ClassicalPulseSpec;
 use hertzforge_dsp::fft::Cplx;
@@ -72,16 +74,45 @@ pub(crate) struct PulseGrid {
     pub main_start: usize,
     /// The main pulse's length.
     pub main_len: usize,
-    /// The full-level reference on the grid, polarity applied, EU.
+    /// The full-level reference on the grid, polarity applied, EU. What a
+    /// pulse is judged against.
     pub reference: Vec<f64>,
+    /// What the law is asked to reach: the reference limited to the control
+    /// band and tapered as the core tapers every drive (see
+    /// [`PulseGrid::new`]).
+    pub target: Vec<f64>,
     /// `1` for a positive pulse, `-1` for a negative one.
     pub sign: f64,
 }
 
 impl PulseGrid {
-    pub fn new(spec: &ClassicalPulseSpec, fs_hz: f64, polarity: Polarity) -> Self {
+    /// The grid for `spec` at `fs_hz` and a control band `band_hz`, its quiet
+    /// margins sized for the band's low edge and held to what an
+    /// identification in blocks of `ident_nfft` resolves
+    /// ([`drive_margin_frames`]; 0, no cap).
+    ///
+    /// The law's target is the reference with the lines outside the band
+    /// removed and the core's taper applied. A law corrects its own drive
+    /// toward its target, and the core plays that drive tapered; a target the
+    /// played drive cannot reach (content outside the band, or inside the
+    /// taper) is error the law keeps adding drive for, pulse after pulse,
+    /// that the core keeps taking away. The judgement is still against the
+    /// reference.
+    pub fn new(
+        spec: &ClassicalPulseSpec,
+        fs_hz: f64,
+        polarity: Polarity,
+        band_hz: (f64, f64),
+        ident_nfft: usize,
+    ) -> Self {
         let comp = spec.synthesize(fs_hz);
-        let lead = quiet_lead_frames(spec.duration_ms / 1000.0, fs_hz);
+        let lead = drive_margin_frames(
+            spec.duration_ms / 1000.0,
+            fs_hz,
+            band_hz.0,
+            comp.waveform_g.len(),
+            ident_nfft,
+        );
         let grid = RecordGrid::new(fs_hz, comp.waveform_g.len(), lead, lead);
         let sign = match polarity {
             Polarity::Positive => 1.0,
@@ -93,16 +124,37 @@ impl PulseGrid {
                 *v = -*v;
             }
         }
-        PulseGrid {
+        let mut g = PulseGrid {
             fs_hz,
             n: grid.n,
             lead,
             composite_len: comp.waveform_g.len(),
             main_start: lead + comp.pre_len,
             main_len: comp.main_len,
+            target: Vec::new(),
             reference,
             sign,
+        };
+        g.target = g.reachable(band_hz);
+        g
+    }
+
+    /// The reference limited to `band_hz` and tapered (see [`PulseGrid::new`]).
+    fn reachable(&self, band_hz: (f64, f64)) -> Vec<f64> {
+        let Ok(mut half) = rfft_half(&self.reference) else {
+            return self.reference.clone();
+        };
+        for (k, v) in half.iter_mut().enumerate() {
+            let f = self.freq(k);
+            if f < band_hz.0 || f > band_hz.1 {
+                *v = (0.0, 0.0);
+            }
         }
+        let Ok(mut t) = irfft_half(&half, self.n) else {
+            return self.reference.clone();
+        };
+        self.taper(&mut t);
+        t
     }
 
     fn record_grid(&self) -> RecordGrid {
@@ -190,6 +242,9 @@ pub(crate) struct GridPlant {
     pub eps: f64,
     /// The fraction of the reference's energy the trusted bins cover.
     pub coverage: f64,
+    /// The coherence floor a line must reach for [`GridPlant::predict`] to
+    /// run a drive through it.
+    pub vouch_floor: f64,
 }
 
 impl GridPlant {
@@ -241,13 +296,28 @@ impl GridPlant {
             trusted,
             eps: inv.eps,
             coverage,
+            vouch_floor: control.inverse.coherence_floor,
         })
     }
 
-    /// The response the plant predicts to `drive` (one grid record), EU.
+    /// The response the plant predicts to `drive` (one grid record), EU,
+    /// through the lines the identification vouched for (coherence at or over
+    /// the inverse's floor); elsewhere the identified gain is noise over a
+    /// drive that did not reach the line, and none is predicted there.
     pub fn predict(&self, drive: &[f64]) -> Result<Vec<f64>, String> {
         let d = rfft_half(drive)?;
-        let y: Vec<Cplx> = d.iter().zip(&self.h).map(|(&a, &b)| mul(a, b)).collect();
+        let y: Vec<Cplx> = d
+            .iter()
+            .zip(&self.h)
+            .zip(&self.coherence)
+            .map(|((&a, &b), &c)| {
+                if c >= self.vouch_floor {
+                    mul(a, b)
+                } else {
+                    (0.0, 0.0)
+                }
+            })
+            .collect();
         irfft_half(&y, drive.len())
     }
 }
@@ -361,7 +431,7 @@ impl ClosedLoop {
             record_len: self.grid.n,
             band_lo_hz: band.0,
             band_hi_hz: band.1,
-            reference: &self.grid.reference,
+            reference: &self.grid.target,
             main_start: self.grid.main_start,
             main_len: self.grid.main_len,
             plant: ClassicalPlant {
@@ -531,11 +601,48 @@ mod tests {
         s
     }
 
+    /// The margin never makes a grid finer than the identification resolves:
+    /// on a 51.2 kHz station identified in 2048-sample blocks (25 Hz lines) a
+    /// 6 ms haversine's record stays at 4096 samples, its first line 12.5 Hz,
+    /// the nearest identification line to it 25 Hz, not DC. Identified in
+    /// 16384-sample blocks the band's margin stands.
+    #[test]
+    fn the_margin_holds_the_grid_to_what_the_identification_resolves() {
+        let mut s = spec();
+        s.shape = ClassicalShape::Haversine;
+        s.duration_ms = 6.0;
+        let band = (
+            crate::law::DEFAULT_BAND_LO_HZ,
+            crate::law::DEFAULT_BAND_HI_HZ,
+        );
+        let fs = 51_200.0;
+        let coarse = PulseGrid::new(&s, fs, Polarity::Positive, band, 2048);
+        assert!(coarse.n <= 2 * 2048, "{} samples", coarse.n);
+        assert!(coarse.lead >= crate::service::firer::quiet_lead_frames(0.006, fs));
+        assert!(fs / coarse.n as f64 >= 0.5 * fs / 2048.0);
+        let fine = PulseGrid::new(&s, fs, Polarity::Positive, band, 16_384);
+        assert_eq!(fine.lead, 5120, "half a period of 5 Hz");
+        let uncapped = PulseGrid::new(&s, fs, Polarity::Positive, band, 0);
+        assert_eq!(uncapped.lead, fine.lead);
+    }
+
     #[test]
     fn the_grid_holds_the_pulse_in_its_quiet_margins_on_a_power_of_two() {
-        let g = PulseGrid::new(&spec(), 51_200.0, Polarity::Positive);
+        let g = PulseGrid::new(
+            &spec(),
+            51_200.0,
+            Polarity::Positive,
+            (
+                crate::law::DEFAULT_BAND_LO_HZ,
+                crate::law::DEFAULT_BAND_HI_HZ,
+            ),
+            0,
+        );
         assert!(g.n.is_power_of_two());
-        assert_eq!(g.n, 8192, "an 11 ms half-sine at 51.2 kHz");
+        // An 11 ms half-sine with 4x shoulders is 99 ms; the default band's low
+        // edge (5 Hz) asks for 100 ms of margin either side.
+        assert_eq!(g.lead, 5120);
+        assert_eq!(g.n, 16_384, "an 11 ms half-sine at 51.2 kHz");
         assert!(g.reference[..g.lead].iter().all(|&v| v == 0.0));
         assert!(g.reference[g.lead + g.composite_len..]
             .iter()
@@ -544,7 +651,16 @@ mod tests {
             .iter()
             .fold(0.0f64, |m, &v| m.max(v));
         assert!((main_peak - 20.0).abs() < 0.01);
-        let neg = PulseGrid::new(&spec(), 51_200.0, Polarity::Negative);
+        let neg = PulseGrid::new(
+            &spec(),
+            51_200.0,
+            Polarity::Negative,
+            (
+                crate::law::DEFAULT_BAND_LO_HZ,
+                crate::law::DEFAULT_BAND_HI_HZ,
+            ),
+            0,
+        );
         assert!(neg
             .reference
             .iter()
@@ -552,9 +668,124 @@ mod tests {
             .all(|(a, b)| *a == -*b));
     }
 
+    /// The drive a closed loop asks for on a shaker above its suspension: the
+    /// target through the Tikhonov inverse of `K s^2 / (s^2 + w0 s / Q + w0^2)`,
+    /// on the band's lines, before the core's taper.
+    fn suspended_shaker_drive(g: &PulseGrid, band_hz: (f64, f64)) -> Vec<f64> {
+        let (k, f0, q) = (130.0, 60.0, 0.7);
+        let half = rfft_half(&g.target).unwrap();
+        let h: Vec<(f64, f64)> = (0..half.len())
+            .map(|i| {
+                let w = 2.0 * std::f64::consts::PI * g.freq(i);
+                let w0 = 2.0 * std::f64::consts::PI * f0;
+                // K (jw)^2 / ((jw)^2 + jw w0 / Q + w0^2)
+                let (nr, ni) = (-k * w * w, 0.0);
+                let (dr, di) = (w0 * w0 - w * w, w * w0 / q);
+                let d2 = dr * dr + di * di;
+                ((nr * dr + ni * di) / d2, (ni * dr - nr * di) / d2)
+            })
+            .collect();
+        let hmax2 = h
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| g.freq(*i) >= band_hz.0 && g.freq(*i) <= band_hz.1)
+            .map(|(_, &(r, i))| r * r + i * i)
+            .fold(0.0f64, f64::max);
+        let eps = 0.05 * 0.05 * hmax2;
+        let d: Vec<(f64, f64)> = half
+            .iter()
+            .zip(&h)
+            .enumerate()
+            .map(|(i, (&(rr, ri), &(hr, hi)))| {
+                let f = g.freq(i);
+                if f < band_hz.0 || f > band_hz.1 {
+                    return (0.0, 0.0);
+                }
+                let m = hr * hr + hi * hi + eps;
+                let (gr, gi) = (hr / m, -hi / m);
+                (rr * gr - ri * gi, rr * gi + ri * gr)
+            })
+            .collect();
+        irfft_half(&d, g.n).unwrap()
+    }
+
+    /// The quiet margins leave the drive's slow content room to fall before
+    /// the taper. Below its suspension a shaker needs a large drive for
+    /// little acceleration, so the drive for a compensated pulse carries slow
+    /// content at the band's low edge through the margins. The taper takes
+    /// what is left there to zero; on 5.5 ms margins that was a third of the
+    /// drive's peak cut in under 3 ms, which rang the shaker 2.6 g ahead of a
+    /// 5 g sawtooth on the bench.
+    #[test]
+    fn the_taper_cuts_little_of_the_drive_a_suspended_shaker_needs() {
+        let mut s = ClassicalPulseSpec::new(ClassicalShape::TerminalPeakSawtooth, 20.0, 11.0);
+        s.compensation = CompensationConfig {
+            shape: CompensationShape::HalfSine,
+            pre_frac: 2.0,
+            post_frac: 2.0,
+            symmetric: true,
+        };
+        let band = (10.0, 5000.0);
+        let g = PulseGrid::new(&s, 51_200.0, Polarity::Positive, band, 0);
+        let d = suspended_shaker_drive(&g, band);
+        let peak = d.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let head = g.lead / 2;
+        let tail = g.n.saturating_sub(g.lead + g.composite_len) / 2;
+        let cut = d[..head]
+            .iter()
+            .chain(&d[g.n - tail..])
+            .fold(0.0f64, |m, v| m.max(v.abs()));
+        assert!(
+            cut < 0.15 * peak,
+            "the taper cuts {:.0} % of the drive's peak ({} frames of margin)",
+            100.0 * cut / peak,
+            g.lead
+        );
+    }
+
+    /// The law is asked for what a played drive can reach: no line outside the
+    /// band, and nothing in the stretch the core tapers away.
+    #[test]
+    fn the_target_is_the_reference_in_band_and_at_rest_where_the_core_tapers() {
+        let band = (20.0, 2000.0);
+        let g = PulseGrid::new(&spec(), 5120.0, Polarity::Positive, band, 0);
+        let below = |x: &[f64]| {
+            rfft_half(x)
+                .unwrap()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| g.freq(*i) < 0.5 * band.0)
+                .map(|(_, &(r, i))| (r * r + i * i).sqrt())
+                .fold(0.0f64, f64::max)
+        };
+        let (target, reference) = (below(&g.target), below(&g.reference));
+        // The taper spreads every line into its neighbours, so a little comes
+        // back below the band; the reference's own content there is gone.
+        assert!(
+            target < 0.25 * reference,
+            "under half the band's low edge the target holds {target}, the reference {reference}"
+        );
+        let inside = g.target.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        assert_eq!(g.target[0], 0.0);
+        assert!(
+            g.target[g.n - 1].abs() < 1e-3 * inside,
+            "{}",
+            g.target[g.n - 1]
+        );
+    }
+
     #[test]
     fn the_taper_brings_both_ends_to_zero_and_leaves_the_pulse_alone() {
-        let g = PulseGrid::new(&spec(), 5120.0, Polarity::Positive);
+        let g = PulseGrid::new(
+            &spec(),
+            5120.0,
+            Polarity::Positive,
+            (
+                crate::law::DEFAULT_BAND_LO_HZ,
+                crate::law::DEFAULT_BAND_HI_HZ,
+            ),
+            0,
+        );
         let mut d = vec![1.0; g.n];
         g.taper(&mut d);
         assert_eq!(d[0], 0.0);
@@ -567,7 +798,16 @@ mod tests {
 
     #[test]
     fn divergence_counts_rises_in_a_row_at_one_level() {
-        let mut c = ClosedLoop::new(PulseGrid::new(&spec(), 5120.0, Polarity::Positive));
+        let mut c = ClosedLoop::new(PulseGrid::new(
+            &spec(),
+            5120.0,
+            Polarity::Positive,
+            (
+                crate::law::DEFAULT_BAND_LO_HZ,
+                crate::law::DEFAULT_BAND_HI_HZ,
+            ),
+            0,
+        ));
         assert_eq!(c.diverging(-12.0, 10.0, 1.0, 3), 0);
         assert_eq!(c.diverging(-12.0, 12.0, 1.0, 3), 0);
         assert_eq!(c.diverging(-12.0, 14.0, 1.0, 3), 0);
@@ -577,5 +817,87 @@ mod tests {
         assert_eq!(c.diverging(-12.0, 12.0, 1.0, 3), 0);
         assert_eq!(c.diverging(-9.0, 15.0, 1.0, 3), 0);
         assert_eq!(c.div_rises, 0);
+    }
+}
+
+#[cfg(test)]
+mod unexcited_bins {
+    use super::*;
+    use crate::spec::ClassicalShape;
+    use hertzforge_dsp::shock::{pulse_kinematics, CompensationConfig, CompensationShape};
+    use hertzforge_twr::sysid::SysIdResult;
+
+    /// The response predicted for a drive (the first-drive bound, the
+    /// pre-pulse kinematic check, the run's prediction) runs only through the
+    /// lines the identification vouched for. On a shaker bench (2026-12-02)
+    /// the identification covered 10 Hz to 2 kHz of a 5 kHz correction band;
+    /// above 2 kHz its gain was noise over nothing, up to 68,000 g/V, and the
+    /// small content the grid's taper puts there predicted 96 in/s for a pulse
+    /// of about 11 in/s and stopped the run before its first pulse.
+    #[test]
+    fn the_prediction_does_not_run_through_lines_the_identification_did_not_excite() {
+        let fs = 51_200.0;
+        let mut spec = ClassicalPulseSpec::new(ClassicalShape::TerminalPeakSawtooth, 5.0, 11.0);
+        spec.compensation = CompensationConfig {
+            shape: CompensationShape::HalfSine,
+            pre_frac: 2.0,
+            post_frac: 2.0,
+            symmetric: true,
+        };
+        let grid = PulseGrid::new(
+            &spec,
+            fs,
+            Polarity::Positive,
+            (
+                crate::law::DEFAULT_BAND_LO_HZ,
+                crate::law::DEFAULT_BAND_HI_HZ,
+            ),
+            0,
+        );
+        // A 1 g/V plant identified to 2 kHz; above it, noise over nothing.
+        let nfft = 16_384;
+        let df = fs / nfft as f64;
+        let (mut h, mut coherence) = (Vec::new(), Vec::new());
+        for k in 0..=nfft / 2 {
+            if k as f64 * df <= 2000.0 {
+                h.push((1.0, 0.0));
+                coherence.push(0.99);
+            } else {
+                h.push((50_000.0, 0.0));
+                coherence.push(0.001);
+            }
+        }
+        let sysid = SysIdResult {
+            h,
+            coherence,
+            nfft,
+            fs_hz: fs,
+            in_band_mean_coherence: 0.99,
+        };
+        let mut control = ClassicalControl::new(fs, 1.0, 1.5);
+        control.band_lo_hz = 10.0;
+        control.band_hi_hz = 5000.0;
+        let plant = GridPlant::new(&sysid, &control, &grid).unwrap();
+        // On a 1 g/V plant the drive is the reference, tapered as the core
+        // tapers every drive.
+        let mut drive = grid.reference.clone();
+        grid.taper(&mut drive);
+        let own = pulse_kinematics(&grid.reference, fs);
+        let predicted = pulse_kinematics(&plant.predict(&drive).unwrap(), fs);
+        assert!(
+            (predicted.peak_velocity_ips / own.peak_velocity_ips - 1.0).abs() < 0.05,
+            "predicted {:.2} in/s for a pulse of {:.2}",
+            predicted.peak_velocity_ips,
+            own.peak_velocity_ips
+        );
+        // The prediction stops where the identification stopped, 2 kHz: the
+        // sawtooth's sharp fall rings a little there (Gibbs), so the peak is
+        // within 15 %, not 5.
+        assert!(
+            (predicted.peak_accel_g / own.peak_accel_g - 1.0).abs() < 0.15,
+            "predicted {:.2} g for a pulse of {:.2}",
+            predicted.peak_accel_g,
+            own.peak_accel_g
+        );
     }
 }

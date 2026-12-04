@@ -807,6 +807,15 @@ pub struct SineProcessStep {
     /// detect a jump in the target (a stepped sine's step across a profile break,
     /// a sweep across a break) and re-open the settle window as a rung change does.
     last_profile_target_g: f64,
+    /// Ticks left in the hold after a target jump: the drive scaled on the jump
+    /// tick is kept (the law called with `Hold::Probe`, so its state keeps up and
+    /// its output is not used) until the response has had time to arrive and the
+    /// tracking filters to read it: the transport lag plus the filters' settling
+    /// time at the new frequency. Without it the servo acts on the filters' stale
+    /// reading of the old amplitude and pulls an already-right drive down (on a
+    /// shaker bench, 2026-12-02, the article ran 2.4 dB under the new target for
+    /// about half a second).
+    jump_hold_remaining: u32,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1144,6 +1153,7 @@ impl SineProcessStep {
             settle_remaining: b.settle_ticks,
             last_level_db: start_level_db,
             last_profile_target_g: f64::NAN,
+            jump_hold_remaining: 0,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -1594,7 +1604,7 @@ impl SineProcessStep {
         dt: f64,
         target: f64,
         measured: f64,
-        hold: Hold,
+        (hold, hold_code): (Hold, u8),
         settling: bool,
     ) -> f64 {
         let in_force = self.current_drive_scale;
@@ -1646,7 +1656,7 @@ impl SineProcessStep {
             measured,
             drive_in_force: in_force,
             prediction_db: prediction_db.unwrap_or(f64::NAN),
-            hold: LawRecord::hold_code(hold),
+            hold: hold_code,
             output: f64::NAN,
             miss: 0,
             capped: false,
@@ -1869,6 +1879,15 @@ impl SineProcessStep {
             // The law sees the scaled drive as the drive in force (and follows a
             // drive the core lowered); the drive guard below still bounds it.
             self.current_drive_scale *= ratio;
+            // Hold it until the response to it can have been read (see
+            // `jump_hold_remaining`).
+            let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
+            let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
+            self.jump_hold_remaining = ((lag_s + settling_s) / dt.max(1e-9)).ceil() as u32;
+        }
+        let jump_held = !rstd_probe && self.jump_hold_remaining > 0;
+        if jump_held {
+            self.jump_hold_remaining -= 1;
         }
 
         // 4. Composite the control channels' tracked amplitudes.
@@ -1885,14 +1904,22 @@ impl SineProcessStep {
 
         // 7-8. THE CONTROL LAW decides the drive (the servo, the blend and the
         //    drive decision were here; see `law_decision` for the guards).
-        let hold = if rstd_probe {
+        let hold = if rstd_probe || jump_held {
             Hold::Probe
         } else if notch_binding {
             Hold::Notch
         } else {
             Hold::Free
         };
-        let mut requested = self.law_decision(f, dt, target_g, measured, hold, settling);
+        // The law-call record says why the core held the drive; the hold after a
+        // target jump has its own code, and the law is told `Probe`.
+        let hold_code = if jump_held {
+            LawRecord::HOLD_JUMP
+        } else {
+            LawRecord::hold_code(hold)
+        };
+        let mut requested =
+            self.law_decision(f, dt, target_g, measured, (hold, hold_code), settling);
         if self.law_stopped && self.ramping_down {
             // The law's misses (or its divergence) took the controlled stop on
             // this tick: nothing below runs on a drive the law no longer owns.

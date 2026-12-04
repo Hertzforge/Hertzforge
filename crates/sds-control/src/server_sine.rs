@@ -477,7 +477,11 @@ impl Service {
         if v.state != State::Review {
             return Err(srun::wrong_state(&v, "Proceeding"));
         }
-        run.ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+        let by = {
+            let inner = self.inner.lock().await;
+            inner.session.client_name(conn.id, &conn.peer)
+        };
+        run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }

@@ -125,11 +125,14 @@ class HalfPower:
     spacing: float
     notes: tuple[str, ...] = ()
     min_lines: float = MIN_LINES
+    #: the fraction of the height the crossings are read at: 0.707 on a magnitude, 0.5 on the
+    #: quadrature part of an FRF, which falls to half its peak where the magnitude falls to 0.707
+    fraction: float = HALF_POWER
 
     @property
     def level(self) -> float:
-        """The half-power level: 0.707 of the height."""
-        return self.height * HALF_POWER
+        """The half-power level: `fraction` of the height, 0.707 on a magnitude."""
+        return self.height * self.fraction
 
     @property
     def width(self) -> float | None:
@@ -270,6 +273,7 @@ def _top(f: np.ndarray, m: np.ndarray, i: int) -> tuple[float, float]:
 def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
                     within: tuple[float, float] | None = None,
                     min_lines: float = MIN_LINES,
+                    fraction: float = HALF_POWER,
                     warn: bool = True, stacklevel: int = 1) -> HalfPower:
     """Read Q from the half-power width of the peak nearest `near`.
 
@@ -306,6 +310,10 @@ def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
     min_lines : float, default `MIN_LINES`
         The fewest lines across the half-power width read without a
         warning.
+    fraction : float, default `HALF_POWER`
+        The fraction of the height the crossings are read at: 0.707 on
+        a magnitude, 0.5 on the quadrature part of an FRF (its QMIF),
+        which falls to half its peak at the half-power frequencies.
     warn : bool, default True
         Warn the notes as `HalfPowerWarning` as well as keeping them.
     stacklevel : int, default 1
@@ -359,7 +367,7 @@ def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
     spacing = float((f[min(i + 1, len(f) - 1)] - f[max(i - 1, 0)])
                     / (min(i + 1, len(f) - 1) - max(i - 1, 0)))
     notes = []
-    narrow = height * HALF_POWER > m[i]
+    narrow = height * fraction > m[i]
     if narrow:
         # the top, placed between lines, stands more than 3 dB over the
         # tallest line: the half-power level is above every line, so no
@@ -371,7 +379,7 @@ def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
                      'its half-power level is above every line, and no '
                      'width or Q is read')
     else:
-        below, above = crossings(f, m, i, height * HALF_POWER)
+        below, above = crossings(f, m, i, height * fraction)
     for crossing, word, end in ((below, 'below', f[0]),
                                 (above, 'above', f[-1])):
         if crossing is None and not narrow:
@@ -379,7 +387,7 @@ def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
                          f'falling to half power {word} the peak at '
                          f'{_figures(peak, 4)} Hz; no width or Q is read')
     reading = HalfPower(peak, height, below, above, spacing,
-                        min_lines=min_lines)
+                        min_lines=min_lines, fraction=fraction)
     lines = reading.lines
     if lines is not None and lines < min_lines:
         assert reading.width is not None
@@ -394,4 +402,4 @@ def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
         for note in notes:
             warnings.warn(note, HalfPowerWarning, stacklevel=stacklevel + 1)
     return HalfPower(peak, height, below, above, spacing, tuple(notes),
-                     min_lines)
+                     min_lines, fraction)

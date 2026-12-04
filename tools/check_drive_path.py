@@ -91,12 +91,14 @@ class Section:
     """A section of the pull request template that a change to listed paths
     must fill in: its heading, the line a pull request that touches none of
     those paths keeps, the answers one that does gives, what the paths hold
-    in words, and the guide that explains it."""
+    in words, the guide that explains it, and the answers that may be the
+    untouched line's words on their own."""
     heading: str
     untouched: str
     answers: tuple[str, ...]
     what: str
     guide: str
+    may_say_untouched: tuple[str, ...] = ()
 
 
 DRIVE_SECTION = Section(
@@ -108,7 +110,7 @@ RUN_SECTION = Section(
     'Run data', 'No run data touched.',
     ('Adds to the setup', 'Adds to the table', 'Adds to the results', 'Adds to the timeline',
      'Recorded in', 'Seeds from', 'Flows to', 'Bridge test'),
-    'run data', 'docs/run-data.md')
+    'run data', 'docs/run-data.md', ('Bridge test',))
 SECTION = DRIVE_SECTION.heading
 UNTOUCHED = DRIVE_SECTION.untouched
 ANSWERS = DRIVE_SECTION.answers
@@ -830,11 +832,19 @@ def check_description(body: str, touched: Sequence[str],
                  f'.github/pull_request_template.md and answer its {count} questions '
                  f'({spec.guide}).')]
     findings = []
-    if spec.untouched.lower().rstrip('.') in ' '.join(section.lower().split()):
+    given = answers(section, spec.answers)
+    # The run data guide allows "no run data touched" as the Bridge test of a
+    # change on a listed path that adds nothing a run holds. There the words
+    # are the whole answer; anywhere else in the section they are the
+    # untouched line, kept beside answers that say the opposite.
+    phrase = spec.untouched.lower().rstrip('.')
+    said = ' '.join(section.lower().split()).count(phrase)
+    said -= sum(given.get(label, '').lower().strip(' .`"\'') == phrase
+                for label in spec.may_say_untouched)
+    if said > 0:
         findings.append(f'This pull request changes {spec.what} ({shown}), but its '
                         f'description says "{spec.untouched}" Replace that line with the '
                         f'{count} answers.')
-    given = answers(section, spec.answers)
     for label in spec.answers:
         value = given.get(label, '')
         if value.lower().strip(' .') in PLACEHOLDERS or value.startswith('<'):

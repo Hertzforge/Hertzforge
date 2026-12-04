@@ -66,7 +66,8 @@ pub struct LawRecord {
     pub drive_in_force: f64,
     /// The prediction at this frequency, dB; NaN where not trusted.
     pub prediction_db: f64,
-    /// Why the core held the drive (0 free, 1 notch, 2 probe).
+    /// Why the core held the drive (0 free, 1 notch, 2 probe, 3 after a jump in
+    /// the target: the law was told `Hold::Probe`).
     pub hold: u8,
     /// The law's drive; NaN when the call gave none.
     pub output: f64,
@@ -104,6 +105,10 @@ pub const LAW_TICK_FIELDS: &[(&str, &str)] = &[
 impl LawRecord {
     /// Bytes per record in `law_ticks.bin`.
     pub const BYTES: usize = 8 * 6 + 4 + 4 + 8 * 2 + 8 * MAX_LAW_VALUES;
+
+    /// The hold code of a call made while the core holds the drive after a jump in
+    /// the profile's target (the law is told `Hold::Probe`).
+    pub const HOLD_JUMP: u8 = 3;
 
     pub(crate) fn hold_code(h: Hold) -> u8 {
         match h {

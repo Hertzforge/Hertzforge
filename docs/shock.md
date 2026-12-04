@@ -100,6 +100,26 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
   from the moment the station starts one pulse to the moment it starts the next. It also sets the
   control law's time budget, a share of it.
 
+Each pulse's record holds the compensated pulse with a quiet margin on either side: the standard's
+quiet surround or half a period of the control band's low edge, whichever is longer (50 ms at a
+10 Hz edge). Below the shaker's suspension the drive needs slow content to make the compensation,
+and it runs into the margins; the controller brings the drive to rest over the outer half of each
+margin, and a margin shorter than that slow content cut it off in a few milliseconds and rang the
+shaker ahead of the pulse.
+
+The margins never make the record longer than twice the identification's block size, and never
+go under the quiet surround. A longer record has lines between DC and the identification's first
+line that no identification line vouches for; the law holds them, and whatever slow content of the
+pulse falls on them stays uncorrected. On a 51.2 kHz station identified in 2048-sample blocks, a
+6 ms haversine's velocity change stayed 10% short for that reason. To give a low band edge its
+full margin at a high rate, raise the identification's block size (`identification.nfft`).
+
+Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
+NI chassis); the measured record does not include them. Without that silence, the second pulse of
+a run on the NI chassis stopped on an output underflow before its record was through. The cause
+inside the driver is not known; the silence is what was shown on the bench to let every pulse of a
+train play in full.
+
 ## Identification
 
 The drive level in V rms (its peak is held under the drive ceiling), the length, the block length

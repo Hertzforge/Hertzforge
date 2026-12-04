@@ -1032,7 +1032,12 @@ impl ShockEngine for ServiceEngine {
             svc.arm().map_err(arm_refused)?;
         }
         let adopted = svc.fs_hz();
-        let reference = preview::reference(&plan.cfg.pulse(), plan.cfg.standard, adopted);
+        let reference = preview::reference(
+            &plan.cfg.pulse(),
+            plan.cfg.standard,
+            adopted,
+            Some((plan.cfg.band_hz.0, plan.cfg.sysid_nfft as usize)),
+        );
         let record_len = reference.record_len;
         self.reference = Some(reference);
         self.cfg = Some(plan.cfg.clone());
