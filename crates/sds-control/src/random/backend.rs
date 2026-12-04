@@ -44,8 +44,8 @@ impl Interruptible {
 
     fn refusal(&self) -> HalError {
         match self.signal.load(Ordering::SeqCst) {
-            ABORT => HalError::Io("aborted on the run's abort signal".into()),
-            _ => HalError::Io("stopped on the run's stop signal".into()),
+            ABORT => HalError::Io(hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL.into()),
+            _ => HalError::Io(hertzforge_hal::RUN_STOP_SIGNAL_REFUSAL.into()),
         }
     }
 

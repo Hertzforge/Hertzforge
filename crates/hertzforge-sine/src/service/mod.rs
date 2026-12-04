@@ -3499,6 +3499,19 @@ impl SineService {
             }
             StopReason::BackendError(m) => {
                 self.emergency_stop_guarded();
+                // The host's run signal refused the read: the run was ended on
+                // purpose and the station took the stop it was told to. Saying
+                // "backend error" here blamed the station for an operator abort.
+                if let Some(kind) = hertzforge_hal::HalError::is_run_signal(&m) {
+                    let words = if kind == "abort" {
+                        hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL
+                    } else {
+                        hertzforge_hal::RUN_STOP_SIGNAL_REFUSAL
+                    }
+                    .to_owned();
+                    self.finish(RunState::Aborted, words.clone());
+                    return Err(ServiceError::Plant(words));
+                }
                 self.finish(RunState::Aborted, format!("backend error: {m}"));
                 Err(ServiceError::Plant(format!("engine backend error: {m}")))
             }

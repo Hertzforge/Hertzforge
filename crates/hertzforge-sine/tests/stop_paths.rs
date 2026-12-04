@@ -59,6 +59,9 @@ struct Counters {
     /// Frames still queued in the simulated output buffer when `stop()` was
     /// called. The two-phase stop's whole claim is that this is ZERO.
     queued_at_stop: AtomicU32,
+    /// 1: refuse reads with the run-signal wrapper's abort words; 2: with a
+    /// real I/O failure; 0: deliver.
+    refuse: AtomicU32,
 }
 
 /// A backend that DELIVERS FRAMES (so the engine actually runs) and counts the
@@ -148,6 +151,11 @@ impl Backend for CountingBackend {
         Ok(())
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
+        match self.c.refuse.load(Ordering::SeqCst) {
+            1 => return Err(HalError::Io("aborted on the run's abort signal".into())),
+            2 => return Err(HalError::Io("the USB link reset".into())),
+            _ => {}
+        }
         let frames = (out.len() / self.n_in).min(BLOCK);
         if frames == 0 {
             return Ok(InputRead::NoDataYet);
@@ -413,6 +421,51 @@ fn an_operator_abort_is_still_recorded_as_one() {
         svc.end_reason(),
         Some("operator abort: aborted by the operator")
     );
+}
+
+// =============================================================================
+// A read refused on the run's own signal is not a backend error
+// =============================================================================
+
+/// Bench S4 (sine-0006, 2026-12-04): an operator abort at full level was logged
+/// "run ended: backend error: io error: aborted on the run's abort signal". The
+/// host's run-signal wrapper refuses the next read with those words once it has
+/// taken the station down; that is the abort arriving, not the station failing.
+#[test]
+fn a_read_refused_on_the_runs_abort_signal_is_not_a_backend_error() {
+    let (mut svc, c) = engaged(false, 10.0, 1.0);
+    for _ in 0..4 {
+        svc.run_batches(2).expect("batches");
+    }
+    c.refuse.store(1, Ordering::SeqCst);
+    let mut ended = false;
+    for _ in 0..10 {
+        if !matches!(svc.run_batches(2), Ok(true)) {
+            ended = true;
+            break;
+        }
+    }
+    assert!(ended);
+    assert_eq!(svc.state(), RunState::Aborted);
+    let reason = svc.end_reason().expect("an end reason").to_owned();
+    assert!(!reason.contains("backend error"), "{reason}");
+    assert_eq!(reason, "aborted on the run's abort signal");
+    assert!(c.estops.load(Ordering::Relaxed) > 0, "the drive still comes off at once");
+}
+
+/// A real backend failure keeps its name.
+#[test]
+fn a_real_read_failure_is_still_a_backend_error() {
+    let (mut svc, c) = engaged(false, 10.0, 1.0);
+    svc.run_batches(2).expect("batches");
+    c.refuse.store(2, Ordering::SeqCst);
+    for _ in 0..10 {
+        if !matches!(svc.run_batches(2), Ok(true)) {
+            break;
+        }
+    }
+    assert_eq!(svc.state(), RunState::Aborted);
+    assert!(svc.end_reason().unwrap().starts_with("backend error:"));
 }
 
 // =============================================================================

@@ -266,6 +266,33 @@ impl fmt::Display for HalError {
 
 impl std::error::Error for HalError {}
 
+/// The words a host's run-signal wrapper fails a backend call with once the run's
+/// ABORT signal has taken the station down with its own abort stop.
+///
+/// It reaches a controller as `HalError::Io`, which an engine reports as a backend
+/// error. It is not one: the station did what it was told. A controller that names
+/// its run's end recognises these words (see [`HalError::is_run_signal`]) and
+/// records the abort or stop instead (bench S4, 2026-12-04, logged "run ended:
+/// backend error: io error: aborted on the run's abort signal").
+pub const RUN_ABORT_SIGNAL_REFUSAL: &str = "aborted on the run's abort signal";
+/// As [`RUN_ABORT_SIGNAL_REFUSAL`], for the run's STOP signal and the station's
+/// controlled stop.
+pub const RUN_STOP_SIGNAL_REFUSAL: &str = "stopped on the run's stop signal";
+
+impl HalError {
+    /// The refusal a run-signal wrapper gives, as text an engine passed on (it
+    /// formats the error into its stop reason): `Some("abort")` or `Some("stop")`.
+    pub fn is_run_signal(text: &str) -> Option<&'static str> {
+        if text.contains(RUN_ABORT_SIGNAL_REFUSAL) {
+            Some("abort")
+        } else if text.contains(RUN_STOP_SIGNAL_REFUSAL) {
+            Some("stop")
+        } else {
+            None
+        }
+    }
+}
+
 /// Outcome of one [`Backend::read_input`] poll.
 ///
 /// This replaces the old `Ok(usize)` return whose `Ok(0)` was OVERLOADED: it meant
