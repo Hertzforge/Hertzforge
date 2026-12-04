@@ -1127,8 +1127,9 @@ impl SineService {
     }
 
     /// The identification's complex transfer function, drive to control response,
-    /// on the grid of [`SineService::frf`] (its `freqs`), as the estimator
-    /// (`hertzforge_dsp::frf::h_estimate_hv_with_coherence`) gave it, after the
+    /// on the grid of [`SineService::frf`] (its `freqs`), as the H1 estimator
+    /// (`hertzforge_dsp::frf::h_estimate_h1_with_coherence`, `H = Gxy/Gxx`) gave
+    /// it, whose magnitude is the `|H|` the feedforward is built from, after the
     /// alignment by [`SineService::sysid_lag_frames`]. `None` until identification
     /// has run. For a host's record; nothing in the run reads it.
     pub fn frf_complex(&self) -> Option<&[(f64, f64)]> {
@@ -2013,7 +2014,7 @@ impl SineService {
     // --- sysID + coherence gate --------------------------------------------------
 
     /// Run the pre-test system-ID: a low-level broadband noise burst driven
-    /// through the plant, then `h_estimate_hv_with_coherence` (drive -> control
+    /// through the plant, then `h_estimate_h1_with_coherence` (drive -> control
     /// channel) to build the feedforward table + trust mask + FRF display, and
     /// the band coherence. Transitions `SysId -> CoherenceGate`. `pretest_frames`
     /// is the burst length (>= a few nfft; the service picks a default if 0).
@@ -2126,8 +2127,13 @@ impl SineService {
         // by `park_after_sysid`: a refusal leaves nothing energized.
         self.check_tracking_lag(self.sysid_lag_frames, fs, "MEASURED by sysID")?;
 
+        // The estimate is H1, `Gxy/Gxx`: response noise averages out of the cross
+        // spectrum, where `sqrt(Gyy/Gxx)` reads high by 1/sqrt(coherence) and would
+        // seed the feedforward drive that much low on every trusted line where the
+        // response SNR is poor. The drive is the commanded signal, so there is no
+        // input noise to bias H1 low.
         let (h_full, coh_full) =
-            hertzforge_dsp::frf::h_estimate_hv_with_coherence(&drive, &response, fs, nfft);
+            hertzforge_dsp::frf::h_estimate_h1_with_coherence(&drive, &response, fs, nfft);
         let df = fs / nfft as f64;
         // DROP the DC bin (k = 0): its frequency is 0 Hz, and the feedforward
         // builder (`FeedforwardTable::from_sysid`) REQUIRES a strictly-positive
