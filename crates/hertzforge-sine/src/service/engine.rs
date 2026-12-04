@@ -74,6 +74,14 @@ use std::sync::{Arc, Mutex};
 /// the displacement moves it 6 dB.
 pub const TARGET_JUMP_DB: f64 = 1.0;
 
+/// How many of the tracking filter's settling times (at the new frequency) a step
+/// test's step to its next frequency holds the drive and keeps the band, servo-fault
+/// and kinematic aborts off, on top of the drive-to-response lag. Three settling times
+/// bring the filter within a few percent of the new reading. Narrower than the settle
+/// window a `goto` re-opens, by design (decided 2026-12-04): the window covers only the
+/// filter's re-acquisition, during which its reading is known not to be the response's.
+pub const STEP_SETTLE_TIME_CONSTANTS: f64 = 3.0;
+
 /// An operator command posted into the lock-free mailbox. `process()`
 /// drains the mailbox at every control tick, so a STOP is honored within one
 /// engine chunk.
@@ -803,6 +811,9 @@ pub struct SineProcessStep {
     /// The ladder level (dB) at the last tick, to detect a rung change and
     /// re-open the settle window.
     last_level_db: f64,
+    /// The frequency at the last control tick, to detect a step test's step to its next
+    /// frequency (NaN before the first tick).
+    last_tick_hz: f64,
     /// The profile's target (g pk, at full level) at the last tick's frequency, to
     /// detect a jump in the target (a stepped sine's step across a profile break,
     /// a sweep across a break) and re-open the settle window as a rung change does.
@@ -1151,6 +1162,7 @@ impl SineProcessStep {
             fault_streak: 0,
             scalar_abort_streak: 0,
             settle_remaining: b.settle_ticks,
+            last_tick_hz: f64::NAN,
             last_level_db: start_level_db,
             last_profile_target_g: f64::NAN,
             jump_hold_remaining: 0,
@@ -1826,6 +1838,27 @@ impl SineProcessStep {
             self.settle_remaining = self.settle_remaining.max(self.settle_ticks);
         }
         self.last_profile_target_g = profile_target;
+        // A step test's step to its next frequency. The tracking filters demodulate at
+        // the new frequency at once, but the response at the old one is still arriving
+        // for the drive-to-response lag (and for any part of the lag the tracker is not
+        // compensated for), so the reading beats and collapses before it settles on the
+        // new tone. On a shaker bench it fell 19 dB 0.18 s after a step while the article
+        // held its level, and the low-side band abort tripped. For the lag plus
+        // `STEP_SETTLE_TIME_CONSTANTS` of the filter's settling times the drive in force
+        // is held (the servo must not act on the collapse) and the band, servo-fault and
+        // kinematic aborts are off; the drive ceiling and the drive abort stay on.
+        let stepped = matches!(self.scheduler, SchedulerState::StepSine(_))
+            && self.last_tick_hz.is_finite()
+            && (f - self.last_tick_hz).abs() > 1e-9;
+        self.last_tick_hz = f;
+        if stepped {
+            let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
+            let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
+            let ticks =
+                ((lag_s + STEP_SETTLE_TIME_CONSTANTS * settling_s) / dt.max(1e-9)).ceil() as u32;
+            self.settle_remaining = self.settle_remaining.max(ticks);
+            self.jump_hold_remaining = self.jump_hold_remaining.max(ticks);
+        }
         let mut settling = self.settle_remaining > 0;
         if settling {
             self.settle_remaining -= 1;
@@ -1883,7 +1916,10 @@ impl SineProcessStep {
             // `jump_hold_remaining`).
             let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
             let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
-            self.jump_hold_remaining = ((lag_s + settling_s) / dt.max(1e-9)).ceil() as u32;
+            // `max`: a step test stepping across a break has already set a longer hold.
+            self.jump_hold_remaining = self
+                .jump_hold_remaining
+                .max(((lag_s + settling_s) / dt.max(1e-9)).ceil() as u32);
         }
         let jump_held = !rstd_probe && self.jump_hold_remaining > 0;
         if jump_held {

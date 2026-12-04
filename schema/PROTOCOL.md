@@ -4133,6 +4133,14 @@ warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisor
   compression's rate limit plus 0.3 s (0.97 s at `fast`, 2.3 s at `slow`), the band, servo-fault and kinematic
   aborts are off and only the drive ceiling and the drive abort bound the drive, while the
   response comes onto the band at the new frequency.
+- **A step test's step** to its next frequency holds the drive in force and keeps the band,
+  servo-fault and kinematic aborts off for the drive-to-response lag the identification
+  measured plus three of the tracking filter's settling times at the new frequency (0.68 s
+  at 48.6 Hz on a 10 % filter and an 82 ms lag): the filters read the old frequency's
+  response against the new reference until the response at the new one has arrived and they
+  have settled on it, and that reading is not the article's level. Only the drive ceiling
+  and the drive abort bound the drive meanwhile. This is narrower than the settle window a
+  level change, a jog or a go to re-opens, and a reading that stays low past it still aborts.
 - **`sine.adjust`** changes a live parameter of the run's law: a number parameter the law
   declares live, within its declared range. It applies from the next tick and is logged (`law`).
   Refused `adjust_refused`, with `detail.why` `unknown_key`, `not_live`, `out_of_range` or
