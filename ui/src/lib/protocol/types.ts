@@ -963,6 +963,11 @@ export interface FitMode {
 	/** A fraction of critical. */
 	damping: number;
 	description?: string;
+	/**
+	 * The modal phase collinearity of the complex shape the mode was fitted from: 1 for a real
+	 * normal mode, lower as its DOFs' phases spread. Null for a mode adopted from a set.
+	 */
+	mpc?: number | null;
 }
 
 /** `fit.*`: the mode fit under way on the project. */
@@ -980,6 +985,8 @@ export interface FitStateView {
 	coherence?: string | null;
 	/** Whether the view draws the residual's own CMIF. */
 	residual?: boolean;
+	/** Whether the fit's modes are complex (`fit.complex`); real normal modes when false. */
+	complex?: boolean;
 	/**
 	 * The indicator the view draws, Find Mode searches and Q is read on: the CMIF, or the QMIF of
 	 * the FRF matrix's quadrature part (`fit.indicator`).

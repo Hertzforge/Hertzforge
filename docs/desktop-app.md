@@ -46,6 +46,12 @@ which must have the package installed for development (`pip install -e .`); `HER
 names another. The script resolves a pyenv shim to the interpreter itself, since the app starts the
 service from another folder, where the shim would choose another Python.
 
+A build folder named in `CARGO_TARGET_DIR` must itself be named `target` (`~/builds/sds/target`,
+not `~/builds/sds`): on macOS and Linux Tauri takes the app for a development build only when it
+runs from `target/debug`, and from anywhere else it looks for an installed app's resources and
+stops at start with "The app's own folders could not be found". The script refuses any other name
+before it builds.
+
 On a Mac, `scripts/make_dev_launcher.sh` makes "Hertzforge Dev" in `~/Applications` (or in the
 folder it is given), a launcher for the Dock or Spotlight that runs `scripts/dev_app.sh` from this
 checkout in a Terminal window, which shows the build and the services' output; quitting the app ends
