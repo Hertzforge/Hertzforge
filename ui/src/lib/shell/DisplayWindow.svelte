@@ -5,6 +5,7 @@
 	 * Stop and Abort in reach (Cmd or Ctrl and period aborts from here too). Its page can be switched
 	 * and its plots changed like the main window's; the layout is shared between windows.
 	 */
+	import { isMac } from '$lib/platform';
 	import { onMount } from 'svelte';
 	import '$lib/acquire/acquire.css';
 	import RunBar from '$lib/acquire/RunBar.svelte';
@@ -67,7 +68,6 @@
 	const framedHost = $derived(mimoTwrRun ? mimoTwr : mimoMixedRun ? mimoMixed : mimoSineRun ? mimoSine : mimoShockRun ? mimoShock : shockRun ? shock : srsRun ? srs : twrRun ? twr : explorerRun ? explorer : recorderRun ? recorder : mixedRun ? mixed : sine);
 	const framedScreen = $derived(mimoTwrRun ? app.mimoTwrViews : mimoMixedRun ? app.mimoMixedViews : mimoSineRun ? app.mimoSineViews : mimoShockRun ? app.mimoShockViews : shockRun ? app.shockViews : srsRun ? app.srsViews : twrRun ? app.twrViews : explorerRun ? app.explorerViews : recorderRun ? app.recorderViews : mixedRun ? app.mixedViews : app.sineViews);
 	const pageName = $derived(mimoRun ? views.page.name : shockRun ? app.shockViews.page.name : srsRun ? app.srsViews.page.name : sineRun ? app.sineViews.page.name : mixedRun ? app.mixedViews.page.name : twrRun ? app.twrViews.page.name : explorerRun ? app.explorerViews.page.name : recorderRun ? app.recorderViews.page.name : mimoShockRun ? app.mimoShockViews.page.name : mimoSineRun ? app.mimoSineViews.page.name : mimoMixedRun ? app.mimoMixedViews.page.name : mimoTwrRun ? app.mimoTwrViews.page.name : display.page.name);
-	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const abortKeys = isMac ? 'Cmd .' : 'Ctrl .';
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
 
