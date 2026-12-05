@@ -439,6 +439,10 @@ pub struct SineService {
     /// Set by `park_after_sysid`: the AO/AI tasks are STOPPED and the engage path
     /// must bring them back up.
     device_parked: bool,
+    /// Frames of the tone the engage wrote to the device before its start (the
+    /// lead-in, the device's lookahead). The engine is told, so it writes no
+    /// zero prefill of its own and its queue continues the tone.
+    leadin_frames: usize,
     /// Read once per block inside the sysID burst; `true` cancels it. Shared so a
     /// Stop can be raised from another thread WITHOUT the service mutex.
     sysid_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -699,6 +703,7 @@ impl SineService {
             surfaced_rstd_search: false,
             surfaced_rstd_setpoint: false,
             device_parked: false,
+            leadin_frames: 0,
             sysid_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sysid_lag_frames: 0,
             ident_trusted_frac: 0.0,
@@ -2372,6 +2377,7 @@ impl SineService {
                 }
             }
         }
+        self.leadin_frames = written;
         self.log.push(EventKind::Note {
             text: format!(
                 "engage cold start: {written} frame(s) of REAL drive loaded before start \
@@ -3387,7 +3393,31 @@ impl SineService {
             .backend
             .as_ref()
             .ok_or_else(|| ServiceError::BadState("not armed".into()))?;
-        self.engine = Some(Engine::new(ecfg, &self.table, backend));
+        let lookahead = backend
+            .caps()
+            .output_buffer
+            .map_or(0, |o| o.min_lookahead_frames as usize);
+        let mut engine = Engine::new(ecfg, &self.table, backend);
+        // After a lead-in the tone is already playing. The engine then wrote
+        // its device prefill (a lookahead of zeros) behind the lead-in and
+        // delivered its zero-primed queue: 2 x lookahead frames of 0 V between
+        // the lead-in and the tone. On the bench (128 frames) a 20 Hz lead-in
+        // ended at its peak, the drive fell 5.64 mV to 0 V, and the armature
+        // rang to 1.28 g past the watchdog (S0, 2026-12-04). Both now carry the
+        // tone's next frames, in order; their places and lengths, and so the
+        // loop's delay, are unchanged.
+        if self.leadin_frames > 0 && lookahead > 0 {
+            if let Some(step) = self.step.as_mut() {
+                let out_ch = out_channels.max(1);
+                let mut prefill: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
+                step.synthesize_leadin(lookahead, &mut prefill);
+                let mut queue: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
+                step.synthesize_leadin(lookahead, &mut queue);
+                engine.prefill_with(prefill);
+                engine.adopt_output_queue(queue.chunks(out_ch).map(<[f32]>::to_vec).collect());
+            }
+        }
+        self.engine = Some(engine);
         Ok(())
     }
 

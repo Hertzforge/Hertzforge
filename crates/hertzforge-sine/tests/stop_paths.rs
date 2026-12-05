@@ -667,3 +667,55 @@ fn the_identification_burst_starts_and_ends_at_rest() {
          the output holds"
     );
 }
+
+/// The tone runs on from the engage lead-in with no gap. The service fills the
+/// device's lookahead with the tone (the lead-in) before the start; the engine
+/// did not know, wrote its own lookahead of zeros behind it and then delivered
+/// its zero-primed queue, so 2 x lookahead frames of 0 V sat between the lead-in
+/// and the tone. On the bench (a 128-frame lookahead) the 20 Hz lead-in ended
+/// at its peak, +5.64 mV, the drive fell to 0 V for 256 frames, and the
+/// armature rang to 1.28 g past the watchdog (S0, 2026-12-04).
+#[test]
+fn the_tone_runs_on_from_the_engage_lead_in_without_a_gap() {
+    let c = Arc::new(Counters::default());
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("arm");
+    svc.run_sysid(4096).expect("sysID");
+    let burst = c.written.lock().unwrap().len();
+    assert!(svc.coherence_gate().expect("gate"), "floor 0.0 passes");
+    for _ in 0..6 {
+        svc.run_batches(1).expect("batches");
+    }
+    let w = c.written.lock().unwrap().clone();
+    let run = &w[burst..];
+    let first = run
+        .iter()
+        .position(|v| *v != 0.0)
+        .expect("the engage drove");
+    let mut longest = 0usize;
+    let mut zeros = 0usize;
+    for v in &run[first..] {
+        zeros = if *v == 0.0 { zeros + 1 } else { 0 };
+        longest = longest.max(zeros);
+    }
+    assert!(
+        run.len() - first > 8 * BLOCK,
+        "only {} frames after the engage",
+        run.len() - first
+    );
+    assert!(
+        longest < 2,
+        "{longest} frames of 0 V after the engage's first drive frame: the tone stopped \
+         and restarted"
+    );
+}

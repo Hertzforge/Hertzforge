@@ -42,6 +42,14 @@
 //! same; on the sampled ticks the drive moved at most 0.05 % relative and the
 //! servo's level at most 0.0044 dB; the first engaged tick's reading moved up
 //! to 11 % (the burst's tail no longer rings into it).
+//!
+//! Re-recorded again the same day for the engage: the engine's device prefill
+//! and its primed queue carry the tone after the lead-in instead of 0 V, in
+//! the same places, so the loop's delay is unchanged. Every run's end, trip,
+//! tick and notch counts are the same; the first engaged tick now reads the
+//! tone (its reading moved up to 1.45 times), and the slow bar's servo level
+//! is at most 0.16 dB and its drive at most 1.9 % from before on the sampled
+//! ticks.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
