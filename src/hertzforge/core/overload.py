@@ -663,12 +663,16 @@ def overload_check(history: TimeHistory,
     ValueError
         If a channel named is not in the record, none is named, the
         ranges given are not one per channel, a range is zero or
-        negative, the step is not finite, or the margin is not a share.
+        negative, the step is not finite, the margin is not a share, or
+        the record is not evenly sampled.
     """
     count = history.num_records
     if records is not None and not len(records):
         raise ValueError('no channel asked for: name one or more, or pass '
                          'none for every channel')
+    # read here, so uneven sampling refuses the record rather than being
+    # caught below as an empty channel on every one
+    _ = history.sample_rate
     if not np.isfinite(float(step_db)):
         raise ValueError('the step to the next level is a number of dB')
     if not 0.0 <= float(margin) < 1.0:

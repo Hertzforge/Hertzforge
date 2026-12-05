@@ -385,9 +385,13 @@ def analysis_window(history: TimeHistory, want_frames: int = WANT_FRAMES,
     level like any other and is found the same way, so a PSD can be
     computed from it. The whole record comes back when the record has
     no level to compare (shorter than a hop, or every channel flat).
+    Raises `ValueError` for a history of fewer than two samples.
     """
-    samples = np.asarray(history.ordinate).reshape(
-        -1, len(history.abscissa)).shape[1]
+    samples = len(history.abscissa)
+    if samples < 2:
+        raise ValueError(f'the history holds {samples} sample'
+                         f'{"s" * (samples != 1)}; a stretch to average '
+                         'needs at least two')
     level, per_frame, hop, sigma = compress(history, overlap, frame_length)
     if len(level) == 0:
         return 0, samples

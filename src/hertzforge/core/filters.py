@@ -270,6 +270,21 @@ def carrying_marks(source: Any, result: Any) -> Any:
     return result
 
 
+def refuse_non_finite(data: TimeHistory, rows: np.ndarray,
+                      records: list[int], spread: str) -> None:
+    """Raise `ValueError` naming the first record of `records` (one per
+    row of `rows`) holding a sample that is not a finite number, and the
+    sample: `spread` says what the computation would make of it."""
+    bad = np.argwhere(~np.isfinite(rows))
+    if len(bad):
+        row, sample = (int(k) for k in bad[0])
+        i = records[row]
+        raise ValueError(
+            f'record {i + 1} ({data.record_label(i)}) has a sample that is not a '
+            f'number (sample {sample + 1}, at {float(data.abscissa[sample]):g} s), '
+            f'which {spread}')
+
+
 def filtered(data: TimeHistory, filtering: Filtering) -> TimeHistory:
     """The record through its filter, every channel, zero phase.
 
@@ -287,11 +302,8 @@ def filtered(data: TimeHistory, filtering: Filtering) -> TimeHistory:
     rate = data.sample_rate       # raises on uneven sampling, correctly
     sos = design(filtering, rate)
     rows = np.real(data.ordinate)
-    bad = np.flatnonzero(~np.isfinite(rows).all(axis=-1))
-    if len(bad):
-        raise ValueError(f'record {bad[0] + 1} ({data.record_label(int(bad[0]))}) has a sample '
-                         f'that is not a number, which the filter would spread over the '
-                         f'whole channel')
+    refuse_non_finite(data, rows, list(range(data.num_records)),
+                      'the filter would spread over the whole channel')
     result = TimeHistory(
         data.abscissa, threaded_sosfiltfilt(sos, rows), **data.record_fields())
     return carrying_marks(data, result)
@@ -340,7 +352,9 @@ def integrate(data: TimeHistory,
     Records of quantities the chain cannot take (forces, voltages,
     anything undefined) are left out of the result. A record with no
     acceleration or velocity channels is refused, as is a drift corner
-    that is not between zero and Nyquist.
+    that is not between zero and Nyquist, and a channel holding a sample
+    that is not a finite number, which the running sum would carry to
+    every later sample (and the mean removal to every sample).
     """
     from scipy.integrate import cumulative_trapezoid
     from scipy.signal import butter
@@ -356,6 +370,8 @@ def integrate(data: TimeHistory,
             f'the drift corner ({drift_corner:g} Hz) must sit between '
             f'zero and the Nyquist frequency ({rate / 2.0:g} Hz)')
     rows = np.real(data.ordinate[kept])
+    refuse_non_finite(data, rows, kept,
+                      'integrating would spread through the channel')
     if drift_corner is not None:
         rows = rows - rows.mean(axis=-1, keepdims=True)
     rows = cumulative_trapezoid(rows, dx=1.0 / rate, initial=0.0, axis=-1)

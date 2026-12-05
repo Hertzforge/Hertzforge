@@ -373,8 +373,12 @@ class DataIndex:
                 if mapping is None or name in mapping))
             moved = replace(entry, objects=objects)
             for at, mine in enumerate(self.entries):
-                if mine.sha256 == moved.sha256 and _same_file(mine.path,
-                                                              moved.path):
+                # a file sent from a browser has no path ('' for both), so
+                # its name tells it apart, as `add` tells it
+                same = ((mine.path, mine.name) == (moved.path, moved.name)
+                        if not (mine.path and moved.path)
+                        else _same_file(mine.path, moved.path))
+                if mine.sha256 == moved.sha256 and same:
                     self.entries[at] = replace(mine, objects=tuple(
                         dict.fromkeys((*mine.objects, *moved.objects))))
                     break

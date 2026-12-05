@@ -907,6 +907,7 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
     the range is cone of influence. The range is clamped to what the
     record carries."""
     from hertzforge.core import wavelet as cwt
+    from hertzforge.core.filters import refuse_non_finite
 
     name = params['history']
     history = project[name]
@@ -928,6 +929,10 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'no frequencies this record can carry in that range; it reaches '
                       f'{nyquist:g} Hz')
     values = np.real(np.asarray(history.ordinate)[row])
+    try:
+        refuse_non_finite(history, values[None, :], [row], cwt.SPREAD)
+    except ValueError as error:
+        raise refused(f'{name}: {error}') from None
     clock, magnitude = cwt.scalogram_peaks(values, rate, frequencies, omega0,
                                            columns=SCALOGRAM_COLUMNS)
     clock = clock + float(history.abscissa[0])

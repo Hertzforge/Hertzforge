@@ -217,7 +217,10 @@ def _sets(project: Any, params: dict[str, Any]
     `swap` says so."""
     tests = [params['first'], *_names(params.get('first_more', ''))]
     models = [params['second'], *_names(params.get('second_more', ''))]
-    if set(tests) & set(models):
+    # one history on both sides is the core's to refuse (`match_records`);
+    # a history in both groups is not, since the core sees the two
+    # groups' histories as one set of names
+    if len(tests) + len(models) > 2 and set(tests) & set(models):
         raise refused('pick two time histories, the test and the model')
     missing = [name for name in tests + models if name not in project]
     if missing:

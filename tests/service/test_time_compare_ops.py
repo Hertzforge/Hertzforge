@@ -101,8 +101,17 @@ def test_a_window_inside_the_clock_is_scored_and_one_outside_is_refused(project)
 
 
 def test_one_history_twice_and_an_unpaired_station_are_refused_in_words(project):
-    with pytest.raises(ProtocolError, match='pick two time histories'):
+    # the core's refusal, said by the service
+    with pytest.raises(ProtocolError, match='^pick two time histories: Test alone has no '
+                                            'other set'):
         run(project, 'project.compare_time_histories', first='Test', second='Test')
+    with pytest.raises(ProtocolError, match='^pick two time histories: Test alone'):
+        run(project, 'project.compare_time_histories', first='Test', second='Test',
+            pairing='order')
+    # a history in both groups, which the core cannot see once the names are one set
+    with pytest.raises(ProtocolError, match='^pick two time histories, the test and the model$'):
+        run(project, 'project.compare_time_histories', first='Test', second='Model',
+            second_more='Test')
     t = np.arange(1000) / 1000.0
     project.add('Short Model', TimeHistory(t, [np.sin(t)], response_dof=['101X+'],
                                            ordinate_dim=['acceleration']))

@@ -1599,8 +1599,13 @@ def _scalogram_figure(block, source, us, caption):
     # peak-held down to the columns a figure can carry, by the reading
     # the app's view draws from: the ridges are the story, and a stride
     # would land between the very samples a transient's energy lives in
-    times, magnitude = wavelet.scalogram_peaks(
-        values, rate, frequencies, columns=SCALOGRAM_COLUMNS)
+    try:
+        times, magnitude = wavelet.scalogram_peaks(
+            values, rate, frequencies, columns=SCALOGRAM_COLUMNS)
+    except ValueError:
+        # a channel the transform refuses (a sample that is not a
+        # number) has no figure, as one with no sample rate has none
+        return None
     note = ''
     if magnitude.shape[1] < len(values):
         note = (f'time thinned to {magnitude.shape[1]} columns of '

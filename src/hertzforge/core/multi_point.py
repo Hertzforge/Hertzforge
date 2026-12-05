@@ -313,7 +313,8 @@ def multi_point(specification: Specification, measured: Psd,
         'warning' or 'abort' for that pair of the specification's
         limits, or (below, above) in dB.
     spec_record : int, optional
-        The reference record, chosen as above when omitted.
+        The reference record, chosen as above when omitted; an
+        autospectrum, never a cross term.
     scale_db : float, optional
         The comparison's scale; resolved through
         `compliance.comparison_scale_db` when omitted.
@@ -333,7 +334,8 @@ def multi_point(specification: Specification, measured: Psd,
         a strategy or weights `composite` refuses, fewer than two
         channels, a channel named twice, not found, ambiguous or a
         cross term, channels of different quantities, channels whose
-        specification records differ, a band the specification does not
+        specification records differ, a reference record that is a cross
+        term, a band the specification does not
         carry or edges on the wrong side of the reference, or a pair
         `compliance.compare` refuses (bands of another fraction,
         another quantity, units declared on one side only).
@@ -544,16 +546,26 @@ def control_channels(specification: Specification, measured: Psd,
 
 def _reference(specification: Specification, measured: Psd,
                records: list[int], spec_record: int | None) -> int:
-    """The one specification record the composite is held to."""
-    from .compliance import matched_records
+    """The one specification record the composite is held to: an
+    autospectrum, since a cross term is no level (`compliance.compare`
+    refuses one the same way)."""
+    from .compliance import CROSS_TERM_REFUSAL, matched_records
+    from .data import autospectrum
+
+    def level(j: int) -> int:
+        if not autospectrum(specification, j):
+            response, reference = specification.record_pair(j)
+            raise ValueError(f'the specification record {response}/{reference} '
+                             f'is a cross term: {CROSS_TERM_REFUSAL}')
+        return j
 
     if spec_record is not None:
         if not 0 <= int(spec_record) < specification.num_records:
             raise ValueError(f'the specification has no record '
                              f'{spec_record}')
-        return int(spec_record)
+        return level(int(spec_record))
     if specification.num_records == 1:
-        return 0
+        return level(0)
     paired = [j for _label, j, i in matched_records(
         specification, measured, None, records) if i in records]
     if not paired:
@@ -569,7 +581,7 @@ def _reference(specification: Specification, measured: Psd,
                 f'for another level than {specification.response_dof[paired[0]]}; '
                 'a composite is held to one reference, so say which '
                 'record it is')
-    return paired[0]
+    return level(paired[0])
 
 
 def _db_text(below: float, above: float) -> str:
@@ -608,7 +620,7 @@ def _band(specification: Specification, j: int,
     abort limits, the band in words)."""
     from .data import Specification
 
-    target = np.real(np.asarray(specification.ordinate[j], dtype=float))
+    target = np.asarray(specification.ordinate[j]).real
     if isinstance(band, str):
         if band not in ('warning', 'abort'):
             raise ValueError(f'the {name} band is \'warning\' or \'abort\' '

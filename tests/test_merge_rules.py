@@ -115,3 +115,24 @@ def test_shape_sets_merge_with_their_units_all_defined_or_all_not():
     assert mergeable([modes(10.0, None), modes(20.0, None)]) is None
     assert mergeable([modes(10.0, 'kg'), modes(20.0, None)]) == (
         'some have units defined and some do not')
+
+
+def test_a_channel_shared_by_two_later_histories_is_named():
+    """The first history shares nothing, the second and third share 2X+:
+    the refusal finds the shared channel wherever it is."""
+    a = TimeHistory(T, np.ones((1, 8)), response_dof=['1X+'], ordinate_dim='acceleration')
+    b = TimeHistory(T, np.ones((1, 8)), response_dof=['2X+'], ordinate_dim='acceleration')
+    c = TimeHistory(T, np.ones((1, 8)), response_dof=['2X+'], ordinate_dim='acceleration')
+    said = mergeable([a, b, c])
+    assert said.startswith('the histories share 2X+ but not 1X+: ')
+
+
+def test_a_hinted_record_and_a_declared_one_are_two_channels():
+    """One DOF, one quantity, but one record's units are declared and the
+    other's only hinted: two channels by `channel_key`, so they merge as
+    a split acquisition and neither is relabeled as an average."""
+    a = TimeHistory(T, np.ones((1, 8)), response_dof=['1X+'], ordinate_dim='unknown',
+                    dimension_hint='acceleration', block=['run 3'])
+    b = TimeHistory(T, np.ones((1, 8)), response_dof=['1X+'], ordinate_dim='acceleration')
+    assert mergeable([a, b]) is None
+    assert merge([a, b]).block == ['run 3', 'avg 1']

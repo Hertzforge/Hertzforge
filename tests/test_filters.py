@@ -103,6 +103,20 @@ def test_a_sample_that_is_not_a_number_is_refused_with_its_channel_named(bad):
         filtered(_history(rows), Filtering(high=400.0))
 
 
+@pytest.mark.parametrize('corner', [DRIFT_CORNER, None])
+def test_integrating_a_sample_that_is_not_a_number_is_refused_naming_it(corner):
+    """The running sum would carry it to every later sample, and the mean
+    removal to all of them; the force left out of the chain is not the
+    one named, so the record number is the source's."""
+    rows = np.vstack([_sine(50.0), _sine(60.0), _sine(70.0)])
+    rows[2, 100] = np.nan
+    data = _history(rows, dims=['force', 'acceleration', 'acceleration'])
+    with pytest.raises(ValueError, match=r'^record 3 \(103Z\+\) has a sample that is not a '
+                                         r'number \(sample 101, at 0\.0244141 s\), which '
+                                         r'integrating would spread through the channel$'):
+        integrate(data, corner)
+
+
 def test_the_settings_validate_at_entry():
     with pytest.raises(ValueError, match='the high edge must be above zero'):
         Filtering(high=0.0)

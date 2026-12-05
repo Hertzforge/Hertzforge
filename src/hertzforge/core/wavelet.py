@@ -277,9 +277,9 @@ def scalogram(values: ArrayLike, sample_rate: float,
     Raises
     ------
     ValueError
-        When `values` is complex, not one-dimensional or shorter than
-        two samples, or when a frequency is at or below zero or at or
-        above Nyquist.
+        When `values` is complex, not one-dimensional, shorter than two
+        samples or holds a sample that is not a finite number, or when
+        a frequency is at or below zero or at or above Nyquist.
     """
     record, wanted, samples = _prepared(values, sample_rate, frequencies)
     out = np.empty((wanted.size, samples), dtype=complex)
@@ -348,6 +348,12 @@ def scalogram_peaks(values: ArrayLike, sample_rate: float,
     return times, held
 
 
+#: what one sample that is not a finite number does to a scalogram: the
+#: transform is one FFT of the whole record, so it reaches every
+#: coefficient of every row
+SPREAD = 'the transform would spread over the whole scalogram'
+
+
 def _prepared(values, sample_rate, frequencies):
     """The record and the frequencies, checked once for both readings."""
     record = np.asarray(values)
@@ -360,6 +366,9 @@ def _prepared(values, sample_rate, frequencies):
     samples = record.size
     if samples < 2:
         raise ValueError('a scalogram needs at least two samples')
+    bad = np.flatnonzero(~np.isfinite(record))
+    if bad.size:
+        raise ValueError(f'sample {bad[0] + 1} is not a number, which {SPREAD}')
     wanted = np.atleast_1d(np.asarray(frequencies, dtype=float))
     nyquist = float(sample_rate) / 2.0
     if wanted.size and (wanted.max() >= nyquist or wanted.min() <= 0.0):
@@ -530,10 +539,15 @@ def reading(history: Any, channel: int = 0, *, low: float | None = None,
     Raises
     ------
     ValueError
-        When fewer than two lines of the range lie under Nyquist.
+        When fewer than two lines of the range lie under Nyquist, or
+        when the channel holds a sample that is not a finite number,
+        named with its time.
     """
+    from .filters import refuse_non_finite
+
     rate = float(history.sample_rate)
     values = np.real(np.asarray(history.ordinate)[channel])
+    refuse_non_finite(history, values[None, :], [channel], SPREAD)
     duration = len(history.abscissa) / rate
     default_low, default_high = default_range(rate, duration)
     frequencies = log_frequencies(
