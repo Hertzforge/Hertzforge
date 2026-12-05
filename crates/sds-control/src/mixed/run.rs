@@ -255,6 +255,7 @@ pub enum Cmd {
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
@@ -516,8 +517,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -576,6 +577,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured => self.arm(None, ctx)?,
             State::Armed => {}
@@ -585,6 +587,11 @@ impl Actor {
         self.shared.stop_asked.store(false, Ordering::SeqCst);
         self.set(State::Running, "sysid");
         self.view.streaming = true;
+        self.shared.add_log_data(
+            "note",
+            format!("started: a start command from {by}"),
+            Some(json!({"action": "start", "by": by})),
+        );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
             let mut patch = Map::new();
@@ -1242,7 +1249,7 @@ impl Actor {
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         if self.view.state == State::Finished {
             return Err(self.finished_refusal());
         }
@@ -1251,6 +1258,12 @@ impl Actor {
                 .map_err(|e| refuse("wrong_state", e.to_string()))?;
         }
         self.view.mode = mode;
+        let name = crate::random::view::mode_name(mode);
+        self.shared.add_log_data(
+            "note",
+            format!("ladder mode {name}"),
+            Some(json!({"action": "mode", "mode": name, "by": by})),
+        );
         Ok(())
     }
 

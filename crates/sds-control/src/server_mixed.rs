@@ -561,7 +561,8 @@ impl Service {
                     Some("manual") => RunMode::Manual,
                     _ => RunMode::Auto,
                 };
-                run.ask(|reply| Cmd::Mode { mode, reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Mode { mode, by, reply }, w).await?;
                 Ok(json!({"mode": crate::random::view::mode_name(mode)}))
             }
             "mixed.hold" | "mixed.resume" => {

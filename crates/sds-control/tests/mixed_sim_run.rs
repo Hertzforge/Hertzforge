@@ -301,6 +301,7 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
         .ok("mixed.adjust", json!({"key": "blend_w", "value": 0.6}))
         .await;
     assert_eq!(r["value"], 0.6);
+    c.ok("mixed.mode", json!({"mode": "manual"})).await;
     c.ok("mixed.stop", json!({})).await;
     let end = wait_state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
@@ -322,11 +323,13 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
         &log,
         &[
             ("kind", "station"),
+            ("action", "start"),
             ("action", "level"),
             ("action", "hold"),
             ("action", "resume"),
             ("action", "part"),
             ("action", "adjust"),
+            ("action", "mode"),
         ],
         "Shell (controller)",
     );
