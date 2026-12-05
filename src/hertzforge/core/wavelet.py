@@ -139,15 +139,15 @@ PER_OCTAVE = 12
 #: desktop app died (Brandon, 2026-09-15). Cut into bands of rows that
 #: fit this budget, the peak is three of these plus the answer,
 #: whatever the record's length; the rows are independent, so the
-#: cut costs nothing but the loop. 256 MB is 3.4M samples a row on
-#: complex128: a minute at 16 kHz is still one band.
+#: cut costs nothing but the loop. 256 MiB holds 16.8M complex128
+#: values: a minute at 16 kHz runs 17 rows to a band.
 BAND_BYTES = 256 * 2**20
 
 #: columns a picture-sized reading holds time to. A screen is a few
 #: thousand pixels across and a surface of this width is half a million
 #: vertices at the default grid — the 3-D stage's own budget is ten
 #: million — so nothing a reader could see is lost, and a five-minute
-#: record arrives as 60 KB rather than 4 GB.
+#: record arrives as about 4 MB rather than 4 GB.
 COLUMNS = 4096
 
 
@@ -293,16 +293,16 @@ def scalogram_peaks(values: ArrayLike, sample_rate: float,
                     columns: int = COLUMNS) -> tuple[np.ndarray, np.ndarray]:
     """The scalogram's magnitude, reduced to at most `columns` time columns.
 
-    This is what a picture is drawn from. The view, the scripting plot
-    and the report all draw about a screen's width of columns, and a
-    million-sample record is far more than that. Time is cut into equal
-    slices and each column is the largest magnitude in its slice (a
-    peak hold, the same reduction `decimate.peak_decimate` applies to a
-    curve). The peaks are kept because the ridges are what a scalogram
-    is read for: taking every nth sample could skip the samples where a
-    transient's energy is, and a mean would lower its peak. When the
-    record has no more samples than `columns`, nothing is reduced and
-    the result is the magnitude itself.
+    This is what a picture is drawn from. The view and the report both
+    draw about a screen's width of columns, and a million-sample record
+    is far more than that. Time is cut into equal slices and each column
+    is the largest magnitude in its slice (a peak hold, the same
+    reduction `decimate.peak_decimate` applies to a curve). The peaks
+    are kept because the ridges are what a scalogram is read for: taking
+    every nth sample could skip the samples where a transient's energy
+    is, and a mean would lower its peak. When the record has no more
+    samples than `columns`, nothing is reduced and the result is the
+    magnitude itself.
 
     The transform is computed band by band and each band is reduced as
     it is computed, so the whole transform is never in memory at once.
@@ -472,8 +472,7 @@ def decade_values(low: float, high: float) -> list[float]:
     1, 2 and 5 times each power of ten, every one inside
     ``[low, high]``, in ascending order. The transform's rows are
     twelfths of an octave and nobody reads 158.7 Hz off an axis, so the
-    flat picture, the 3-D stage and the report figure all label these
-    values instead, and all three call this function.
+    report figure labels these values instead.
     """
     # One function rather than a loop in each caller, because the three
     # loops drifted apart once (2026-09-16: they were byte-for-byte the
@@ -493,14 +492,14 @@ def decade_values(low: float, high: float) -> list[float]:
 def default_range(sample_rate: float, duration: float) -> tuple[float, float]:
     """The default (low, high) frequency range for a record, in Hz.
 
-    The panel, the scripting plot and the report all use this one
-    range. The top is 0.98 of Nyquist: the top line has to be below
-    Nyquist, and the amplitude is accurate to a fraction of a percent
-    right up to it. The bottom is eight cycles over the record's
-    `duration` in seconds, kept between a thousandth of Nyquist and half
-    the top (with no duration it is a hundredth of the top). At that
-    frequency the longest wavelets still fit inside the record, so the
-    bottom octave is not all cone of influence.
+    The service's reading and the report both use this one range. The
+    top is 0.98 of Nyquist: the top line has to be below Nyquist, and
+    the amplitude is accurate to a fraction of a percent right up to it.
+    The bottom is eight cycles over the record's `duration` in seconds,
+    kept between a thousandth of Nyquist and half the top (with no
+    duration it is a hundredth of the top). At that frequency the
+    longest wavelets still fit inside the record, so the bottom octave
+    is not all cone of influence.
     """
     # One implementation, because the three callers drifted within a day
     # of each other: the view's default top moved from 0.4 of Nyquist to
@@ -527,9 +526,6 @@ def reading(history: Any, channel: int = 0, *, low: float | None = None,
     columns by a peak hold (`scalogram_peaks`), so a long record is
     computed in bounded memory and a transient's ridge is kept. The
     clock is in seconds and starts at the record's first time value.
-
-    The window, `plot.plot_scalogram` and
-    `viz.scalogram.plot_scalogram_stage` all call this function.
 
     Raises
     ------

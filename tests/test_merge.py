@@ -5,7 +5,7 @@ none of the refusals below — which is `mergeable`'s answer; `merge`
 builds the combination. The rules are Brandon's: geometries refuse
 colliding node numbers, FRFs refuse duplicate response/reference pairs,
 repeated time-history DOFs become averaging columns, channel tables
-never merge.
+merge when their rows agree.
 """
 
 from __future__ import annotations

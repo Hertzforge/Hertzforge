@@ -97,7 +97,8 @@ def test_a_stepped_run_lands_on_its_full_level_stretch():
 def test_most_of_a_wandering_full_level_stretch_is_found():
     """What the smoothing buys: a full-level stretch that wanders by as much
     as the step to the next level, read hop by hop, breaks into fragments.
-    Median-filtered over a few seconds it comes out nearly whole."""
+    Grown from its own median and re-centered (`_grow`), it comes out
+    nearly whole."""
     data = _stepped_run(wander=0.15)
     first, last = detect.analysis_window(data, keep=(0.0, 1.0))
     rate = data.sample_rate
