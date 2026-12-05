@@ -240,6 +240,18 @@ def test_a_project_round_trips_through_the_vibe_file(tmp_path):
     assert isinstance(io.load(str(tmp_path / 'p.hforge')), hertzforge.Project)
 
 
+def test_an_upper_case_suffix_opens_as_a_project(tmp_path):
+    """`format_of` names a file by its suffix in any case, so
+    `import_file` reads it the same way."""
+    project = hertzforge.Project('Shouted')
+    project.add('Geometry', _geometry())
+    project.save(tmp_path / 'p.hforge')
+    (tmp_path / 'p.hforge').rename(tmp_path / 'RUN.HFORGE')
+    back = hertzforge.import_file(tmp_path / 'RUN.HFORGE')
+    assert isinstance(back, hertzforge.Project)
+    assert back.name == 'Shouted'
+
+
 def test_a_project_prints_as_its_tree():
     """Typing a project's name at a prompt answers what the tree
     answers: what is in here, how it groups, how big each piece is."""
