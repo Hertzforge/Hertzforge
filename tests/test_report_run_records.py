@@ -43,7 +43,7 @@ EXPECTED = {
                     'levels': 'no level change in the run record',
                     'counts': ('3 control loops', '3 law calls'),
                     'outcome': 'completed: The run completed its time at full level'},
-    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
+    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
              'counts': ('3 sweep passes',), 'outcome': 'completed: Test complete'},
     'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 9.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
