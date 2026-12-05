@@ -548,11 +548,12 @@ class ResponseSpectra:
         notes = self.notes
         if self.source == 'time history':
             ers, ers_duration = self.ers, self.ers_duration
-            notes = notes + (
-                (f'the FDS is scaled from {_seconds(self.duration)} to '
-                f'{_seconds(seconds)}, which takes the record as a '
-                'stationary sample of the whole; the ERS stays the '
-                "record's own largest response"),)
+            # one note, from the record's own length to the duration now
+            # read, however many times the result has been rescaled
+            stale = _scaled_note(ers_duration, self.duration)
+            fresh = _scaled_note(ers_duration, seconds)
+            notes = tuple(note for note in notes if note != stale) + \
+                ((fresh,) if fresh else ())
         else:
             ers = self.rms * np.array([expected_largest_peak(rate, seconds)
                                        for rate in self.crossings])
@@ -565,6 +566,17 @@ class ResponseSpectra:
                 ((fresh,) if fresh else ())
         return replace(self, fds=fds, ers=ers, duration=seconds,
                        ers_duration=ers_duration, notes=notes)
+
+
+def _scaled_note(record: float, seconds: float) -> str | None:
+    """The note for a time history's FDS scaled from the record's length
+    `record` to `seconds`, or None when the two are the same."""
+    if seconds == record:
+        return None
+    return (f'the FDS is scaled from {_seconds(record)} to '
+            f'{_seconds(seconds)}, which takes the record as a '
+            'stationary sample of the whole; the ERS stays the '
+            "record's own largest response")
 
 
 def _quiet_note(ers: np.ndarray, seconds: float) -> str | None:

@@ -799,6 +799,19 @@ def test_a_new_duration_says_its_own_quiet_resonators():
                               'ERS is not read'),)
 
 
+def test_a_history_rescaled_twice_says_one_scaling_from_its_own_length():
+    history = _synth(4.0, 2000.0, 10.0, 80.0)
+    once = history_spectra(history, b=4.0, frequencies=[50.0], duration=20.0)
+    twice = once.at_duration(30.0)
+    scaled = [note for note in twice.notes if 'FDS is scaled' in note]
+    assert scaled == [('the FDS is scaled from 4 s to 30 s, which takes the record as a '
+                       "stationary sample of the whole; the ERS stays the record's own "
+                       'largest response')]
+    assert twice.fds[0] == pytest.approx(once.fds[0] * 1.5)
+    back = twice.at_duration(4.0)
+    assert not any('FDS is scaled' in note for note in back.notes)
+
+
 def test_a_band_above_a_twentieth_of_the_rate_is_refused_not_lowered():
     history = _synth(4.0, 2000.0, 10.0, 80.0)
     with pytest.raises(ValueError, match=r"the band's top of 150 Hz is above a "
