@@ -178,3 +178,108 @@ fn resolution_holds_across_a_full_stride_of_lags() {
         );
     }
 }
+
+/// The identification burst is band-limited (bench, 2026-12-04), so the lag search
+/// no longer sees a white drive. At the narrowest burst the service makes (a dwell,
+/// where the band is held to a tenth of the rate), the correlation still lands on
+/// the delay, on the bench's 169-frame lag at 2048 Hz and on the chassis's 553 at
+/// 8192 Hz, through a gain, an offset and noise at a tenth of the response.
+#[test]
+fn a_band_limited_burst_still_finds_the_pipeline_lag() {
+    for (fs, f_dwell, delay) in [
+        (2048.0, 40.0, 169usize),
+        (8192.0, 40.0, 553),
+        (2048.0, 900.0, 169),
+    ] {
+        let n = 131_072;
+        let drive =
+            hertzforge_sine::service::sysid_burst(n, 0x51E5_0001, (f_dwell, f_dwell), fs, 0.007);
+        let jitter = noise(n, 7);
+        let rms = (drive.iter().map(|x| x * x).sum::<f64>() / n as f64).sqrt();
+        let resp: Vec<f64> = (0..n)
+            .map(|i| {
+                let d = if i >= delay { drive[i - delay] } else { 0.0 };
+                40.0 * d + 0.09 + 0.1 * 40.0 * rms * jitter[i]
+            })
+            .collect();
+        let (lag, r, _, diag) = measured_lag(&drive, &resp, fs);
+        assert_eq!(lag, delay, "fs {fs}, dwell {f_dwell}: |r| {r:.3}, {diag}");
+        assert!(r > 0.5, "fs {fs}, dwell {f_dwell}: |r| {r:.3}");
+    }
+}
+
+/// A resonance plus a small feedthrough, through the bilinear transform: the
+/// Sim station's plant (250 Hz, Q 20, feedthrough 1e-3) and a shaker's shape.
+fn resonant_response(
+    drive: &[f64],
+    fs: f64,
+    f0: f64,
+    q: f64,
+    feedthrough: f64,
+    delay: usize,
+) -> Vec<f64> {
+    let w0 = 2.0 * std::f64::consts::PI * f0;
+    let k = 2.0 * fs;
+    let bw = w0 / q;
+    let d = k * k + bw * k + w0 * w0;
+    let (b0, b2) = (bw * k / d, -bw * k / d);
+    let (a1, a2) = (
+        (2.0 * w0 * w0 - 2.0 * k * k) / d,
+        (k * k - bw * k + w0 * w0) / d,
+    );
+    let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+    let y: Vec<f64> = drive
+        .iter()
+        .map(|&x| {
+            let v = b0 * x + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = x;
+            y2 = y1;
+            y1 = v;
+            v + feedthrough * x
+        })
+        .collect();
+    (0..drive.len())
+        .map(|i| if i >= delay { y[i - delay] } else { 0.0 })
+        .collect()
+}
+
+/// The band-limited burst through a RESONANT plant, not a pure delay.
+///
+/// Found by the Sine host's own Sim bring-up tests (2026-12-04): on the Sim
+/// station (65536 Hz, 250 Hz at Q 20) the band-limited burst measured a lag of
+/// 38554 frames, 588 ms, and the sweep-rate check refused the run. A time-domain
+/// correlation of a short window trusts |r| over 0.2 because a white drive makes
+/// its samples independent; through a narrow resonance they are not, and a
+/// peak anywhere clears the floor. The measurement must land on the delay (up
+/// to the plant's own group delay, a few frames) at the Sim's shape and the
+/// bench's (2048 Hz, a 100 Hz resonance at Q 6, the 169-frame lag).
+#[test]
+fn a_band_limited_burst_through_a_resonance_finds_the_delay() {
+    for (fs, band, f0, q, feedthrough, delay, n) in [
+        (
+            65_536.0,
+            (60.0, 500.0),
+            250.0,
+            20.0,
+            1e-3,
+            4usize,
+            1usize << 20,
+        ),
+        (2048.0, (40.0, 40.0), 100.0, 6.0, 0.05, 169, 131_072),
+        (2048.0, (20.0, 500.0), 100.0, 6.0, 0.05, 169, 262_144),
+    ] {
+        let drive = hertzforge_sine::service::sysid_burst(n, 0x51E5_0001, band, fs, 0.005);
+        let jitter = noise(n, 11);
+        let resp: Vec<f64> = resonant_response(&drive, fs, f0, q, feedthrough, delay)
+            .iter()
+            .zip(&jitter)
+            .map(|(r, j)| r + 1e-3 * 0.005 * j)
+            .collect();
+        let (lag, peak, _s, diag) = measured_lag(&drive, &resp, fs);
+        assert!(
+            diag.applied && lag >= delay && lag <= delay + 4,
+            "fs {fs}, band {band:?}: lag {lag} for a {delay}-frame delay, peak {peak:.3} ({diag})"
+        );
+    }
+}

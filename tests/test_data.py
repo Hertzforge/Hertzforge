@@ -401,3 +401,39 @@ def test_a_direction_that_is_not_a_direction_is_still_a_typo():
 def test_two_dofs_are_one_axis_whatever_their_signs(a, b, same):
     from hertzforge.core.data import same_axis
     assert same_axis(a, b) is same
+
+
+def _banded_simulated_psd():
+    f = np.array([31.5, 63.0, 125.0, 250.0])
+    psd = hertzforge.Psd(f, np.ones((2, 4)), response_dof=['1X+', '2X+'],
+                         ordinate_dim='acceleration**2/frequency',
+                         bandwidth=f * (2 ** 0.5 - 2 ** -0.5))
+    psd.source = 'SIM'
+    psd.statistical_dof = np.array([60.0, 60.0])
+    psd.line_correlation = np.array([1.0, 0.2])
+    psd.scale_db = -6
+    return psd
+
+
+@pytest.mark.parametrize('field, lost', [
+    ('source', None), ('bandwidth', None), ('interpolation', 'log_log'),
+    ('scale_db', None), ('statistical_dof', None),
+    ('line_correlation', None)])
+def test_equality_sees_what_a_round_trip_could_lose(field, lost):
+    """A simulated run's mark, a density's bands, how it is read and what
+    its average is worth all say what the values are; equality compared
+    none of them, so a round trip that lost one still read equal."""
+    psd = _banded_simulated_psd()
+    other = _banded_simulated_psd()
+    assert psd == other
+    setattr(other, field, lost)
+    assert psd != other
+
+
+def test_a_simulated_banded_density_round_trips_whole(tmp_path):
+    psd = _banded_simulated_psd()
+    path = str(tmp_path / 'psd.hforge')
+    psd.save(path)
+    back = hertzforge.load(path)
+    assert back.source == 'SIM'
+    assert back == psd

@@ -1251,6 +1251,159 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A station that writes its own shutdown taper inside its stop (the NI
+    /// backend's 250 ms controlled-stop and 25 ms abort tapers) has that taper in
+    /// the record's drive stream, after the drive the run wrote, on both stop
+    /// paths. Red before the recording wrapper took the station's stop drive: the
+    /// stream ended at the run's last frame (bench, 2026-12-04).
+    #[test]
+    fn the_stations_own_stop_taper_is_in_the_drive_record() {
+        use hertzforge_hal::{
+            Backend, BackendStatus, Caps, ClockDomain, ConfiguredActual, HalError, InputRead,
+            LoopOwner,
+        };
+        struct Tapering {
+            last: f32,
+            taper: Vec<f32>,
+        }
+        impl Tapering {
+            fn taper(&mut self) {
+                self.taper = (1..=3).map(|k| self.last * (3 - k) as f32 / 3.0).collect();
+            }
+        }
+        impl Backend for Tapering {
+            fn caps(&self) -> Caps {
+                Caps {
+                    loop_owner: LoopOwner::HostClosesLoop,
+                    native_modes: vec![],
+                    clock: ClockDomain::Unknown,
+                    max_input_channels: 1,
+                    max_output_channels: 1,
+                    abort_latency_bound: None,
+                    output_buffer: None,
+                    sample_rate_hz: 1000.0,
+                    delegated_response_observable: false,
+                    clock_groups: vec![],
+                }
+            }
+            fn open(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn close(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn configure(
+                &mut self,
+                _t: &hertzforge_channel_table::ChannelTable,
+                _a: &hertzforge_hal::AcquisitionConfig,
+            ) -> Result<ConfiguredActual, HalError> {
+                Err(HalError::NotConnected)
+            }
+            fn arm(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn start(&mut self) -> Result<(), HalError> {
+                Ok(())
+            }
+            fn stop(&mut self) -> Result<(), HalError> {
+                self.taper();
+                Ok(())
+            }
+            fn read_input(&mut self, _o: &mut [f32]) -> Result<InputRead, HalError> {
+                Ok(InputRead::NoDataYet)
+            }
+            fn write_drive(&mut self, d: &[f32]) -> Result<usize, HalError> {
+                if let Some(v) = d.last() {
+                    self.last = *v;
+                }
+                Ok(d.len())
+            }
+            fn poll_status(&mut self) -> BackendStatus {
+                BackendStatus::default()
+            }
+            fn emergency_stop(&mut self) -> Result<(), HalError> {
+                self.taper();
+                Ok(())
+            }
+            fn take_stop_drive(&mut self) -> Vec<f32> {
+                std::mem::take(&mut self.taper)
+            }
+        }
+
+        for abort in [false, true] {
+            let root = scratch("stop-taper");
+            let (drives, link) = tap::pair(1, 8, 64);
+            let mut d = Map::new();
+            d.insert("kind".into(), json!("drives"));
+            d.insert("fs_hz".into(), json!(1000));
+            d.insert("channels".into(), json!([{"index": 1, "unit": "V"}]));
+            let mut manifest = Map::new();
+            manifest.insert("test".into(), json!("sine"));
+            manifest.insert("source".into(), json!("SIM"));
+            let record = RunRecord::open(
+                Begin {
+                    root: root.clone(),
+                    name: "run".into(),
+                    manifest,
+                    table: json!({"rows": []}),
+                    setup: json!({"config": {}}),
+                    law: None,
+                    log: Vec::new(),
+                    streams: vec![StreamSpec {
+                        name: "drives".into(),
+                        description: d,
+                        link,
+                    }],
+                },
+                &RecordOptions::default(),
+                Box::new(|_, _| {}),
+            )
+            .unwrap();
+            let status = record.status();
+            let (inputs, _inputs_link) = tap::pair(1, 8, 4);
+            let mut b = tap::Recording::wrap(
+                Box::new(Tapering {
+                    last: 0.0,
+                    taper: Vec::new(),
+                }),
+                inputs,
+                drives,
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            );
+            assert_eq!(b.write_drive(&[0.3, -0.6, 0.9]).unwrap(), 3);
+            if abort {
+                b.emergency_stop().unwrap();
+            } else {
+                b.stop().unwrap();
+            }
+            assert!(
+                b.take_stop_drive().is_empty(),
+                "the record took the taper, so nothing above it records it again"
+            );
+            drop(b);
+            record.finish(Map::new());
+            wait_finished(&status);
+            let side = read(&status.folder.join("streams/drives/stream.json"));
+            assert_eq!(
+                side["frames"], 6,
+                "abort={abort}: the 3 frames the run wrote and the station's 3-frame taper: {side}"
+            );
+            let bytes = std::fs::read(status.folder.join("streams/drives/telemetry.f32")).unwrap();
+            let v: Vec<f32> = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect();
+            assert_eq!(v.len(), 6, "abort={abort}");
+            assert!(
+                (v[3] - 0.6).abs() < 1e-6 && v[5] == 0.0,
+                "abort={abort}: {v:?}"
+            );
+            let _ = std::fs::remove_dir_all(&root);
+        }
+    }
+
     /// A stream of shots says where each shot is in its file and what it was: the
     /// marks travel in order with the blocks, so a shot's first frame and length
     /// are the file's own, and a label sent before its shot began still lands on

@@ -36,7 +36,7 @@ pub const DEFAULT_TICK_MS: f64 = 10.0;
 pub const MAX_TICK_MS: f64 = 1000.0;
 /// Accepted schedule levels, dB.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
-/// Accepted identification levels, dB under full level.
+/// Accepted identification levels, dB under the drive ceiling.
 pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = (-60.0, 0.0);
 /// The largest drive ceiling, abort and COLA amplitude, V pk.
 pub const MAX_DRIVE_V: f64 = 10.0;
@@ -577,6 +577,9 @@ pub(crate) fn channel_index(o: &Obj<'_>, k: &str) -> Result<u32, MethodError> {
 }
 
 /// Parse `params.config`.
+/// A dwell or step test's default time at each level before the last, seconds.
+const DEFAULT_LEVEL_S: f64 = 10.0;
+
 pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let c = Obj::of(config, "config")?;
     let title = c.opt_str("title")?.unwrap_or("").to_owned();
@@ -596,6 +599,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let ladder = LadderConfig::default();
     let (mut mode, mut levels_db, mut start_db) = (RunMode::Auto, ladder.table_db.clone(), None);
     let (mut per_level, mut full_level) = (ladder.per_rung, ladder.full_for);
+    let (mut per_given, mut full_given) = (false, false);
     if let Some(s) = c.opt_obj("schedule")? {
         mode = s.choice("mode", &MODES, Some(RunMode::Auto))?;
         if let Some(list) = s.array("levels_db")? {
@@ -615,9 +619,11 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         start_db = s.opt_f64("start_db")?;
         if let Some(r) = parse_rung_for(&s, "per_level")? {
             per_level = r;
+            per_given = true;
         }
         if let Some(r) = parse_rung_for(&s, "full_level")? {
             full_level = r;
+            full_given = true;
         }
     }
 
@@ -786,7 +792,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         }
     };
 
-    Ok(WireSine {
+    let mut w = WireSine {
         title,
         profile,
         test,
@@ -826,7 +832,26 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         specification,
         record_streams,
         raw: config.clone(),
-    })
+    };
+    // A test that is not a sweep counts no sweeps: by default it holds each
+    // level before the last for 10 s and full level for the rest of the test,
+    // as Mixed's tones do. Before, both defaulted to one sweep, which every
+    // dwell and step test then refused (bench, 2026-12-04).
+    if !w.test.is_sweep() {
+        if !per_given {
+            w.per_level = RungFor::Seconds(DEFAULT_LEVEL_S);
+        }
+        if !full_given {
+            w.full_level = RungFor::Seconds(DEFAULT_LEVEL_S);
+            if let (Some(end), Some(before)) = (w.end_s(), w.ladder_s()) {
+                let rest = end - (before - DEFAULT_LEVEL_S);
+                if rest > 0.0 {
+                    w.full_level = RungFor::Seconds(rest);
+                }
+            }
+        }
+    }
+    Ok(w)
 }
 
 // ---------------------------------------------------------------------------------
@@ -1791,6 +1816,39 @@ impl WireSine {
                 a > 0.0 && a <= MAX_DRIVE_V,
                 &format!("it is above 0 and at most {} V.", num(MAX_DRIVE_V)),
             );
+        }
+        // The identification burst plays before the loop engages and the drive ceiling
+        // does not clamp it, so a burst whose peak is over the ceiling would drive past
+        // it (a -3 dB burst under a 0.03 V ceiling peaks at 0.035 V). Refused by name.
+        let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db, c);
+        // Over by more than rounding: 0.05 V at -20 dB is 0.005000000000000001 V,
+        // and a burst at a 0.005 V ceiling was refused as over it (bench S4c,
+        // 2026-12-04). With the level under the ceiling alone (Kevin, 2026-12-05)
+        // only a level over 0 dB is refused; the check stays as the backstop.
+        if ceiling_ok && burst > c * (1.0 + 1e-9) {
+            r.errors.push(Item::field(
+                "identification_over_ceiling",
+                "identification.level_db",
+                format!(
+                    "The identification burst at {} dB peaks at {} V, over the drive ceiling of \
+                     {} V; lower identification.level_db to 0 dB or less.",
+                    num(self.ident_level_db),
+                    num(round(burst, 5)),
+                    num(c),
+                ),
+            ));
+        }
+        // An abort at the ceiling aborts the run the first time the drive is held there.
+        if ceiling_ok && a == c {
+            r.warnings.push(Item::field(
+                "abort_at_ceiling",
+                "limits.drive_vpk_abort",
+                format!(
+                    "The drive abort equals the drive ceiling ({} V): a drive held at the ceiling \
+                     aborts the run, so the ceiling can never hold it.",
+                    num(c)
+                ),
+            ));
         }
         if Self::drive_channels(ctx.table).is_empty() {
             r.errors.push(Item::field(

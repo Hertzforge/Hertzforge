@@ -222,10 +222,17 @@ def stage_page(view: dict[str, Any], setup: Mapping[str, Any], theme: str) -> st
 def frame_times(info: Mapping[str, Any], recording: Recording) -> list[float]:
     """Where each frame is drawn: for measured motion a sample (from 0), for a mode a fraction
     of its cycle. Motion plays at `speed` of real time (once through, at real time, when
-    neither it nor `seconds` is given); a mode swings `cycles` cycles of the app's own length."""
+    neither it nor `seconds` is given); a mode swings `cycles` cycles of the app's own length.
+    `seconds` takes the place of `speed` or `cycles`, so `seconds` with `speed` is refused, as
+    is `speed` for a mode, which has no real time to play at."""
     fps = float(recording.fps)
     if not fps > 0:
         raise RecordError('the frame rate is above 0')
+    if recording.seconds is not None:
+        if not float(recording.seconds) > 0:
+            raise RecordError('the length in seconds is above 0')
+        if recording.speed is not None:
+            raise RecordError('give the speed or the length in seconds, not both')
     if info.get('motion'):
         samples, step = int(info['samples']), float(info['step'])
         if samples < 1 or not step > 0:
@@ -241,6 +248,10 @@ def frame_times(info: Mapping[str, Any], recording: Recording) -> list[float]:
         count = max(1, round(seconds * fps))
         rate = real / seconds / step  # samples of data per second of video
         return [min(samples - 1.0, k / fps * rate) for k in range(count)]
+    if recording.speed is not None:
+        raise RecordError('the speed is for measured motion; a mode swings for its cycles')
+    if recording.seconds is None and not float(recording.cycles) > 0:
+        raise RecordError('the cycles a mode swings are above 0')
     seconds = float(recording.seconds) if recording.seconds is not None else recording.cycles * CYCLE_S
     count = max(1, round(seconds * fps))
     return [(k / fps / CYCLE_S) % 1.0 for k in range(count)]

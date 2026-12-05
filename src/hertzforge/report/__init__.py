@@ -2246,10 +2246,10 @@ def _plot_block(block, source, objects, us):
     tag = (component if component != 'magnitude'
            and np.iscomplexobj(values) else None)
     if tag == 'real':
-        values, ylabel = np.asarray(values).real, f'{ylabel} (real)'
+        values, ylabel = np.asarray(values).real, _component_text(ylabel, 'real')
     elif tag == 'imag':
         values, ylabel = (np.asarray(values).imag,
-                          f'{ylabel} (imaginary)')
+                          _component_text(ylabel, 'imaginary'))
     elif tag == 'phase':
         values, ylabel = np.degrees(np.angle(values)), 'phase [deg]'
     if tag:
@@ -2430,15 +2430,21 @@ def _synthesized_cmif(frf, shapes, us):
 
 
 def _axis_text(source, us, record=0):
-    """The axis label for the record actually plotted — a filtered
-    block must not wear the first record's units."""
-    from ..units import UNKNOWN
+    """The axis label for the record actually plotted, as "name [unit]"
+    (`plot.axis_label`) — a filtered block must not wear the first
+    record's units."""
+    from ..drawing.plot import axis_label
 
-    dim = source.ordinate_dim[record]
-    if dim == UNKNOWN:
-        hint = source.dimension_hint[record]
-        return f'{hint} [units undefined]' if hint else 'units undefined'
-    return us.label_text(dim)
+    return axis_label(source.ordinate_dim[record], us,
+                      source.dimension_hint[record])
+
+
+def _component_text(label, component):
+    """`label` with the part of a complex value it shows named before its
+    unit, as 'acceleration (real) [g/lbf]', so the page still reads the
+    unit (`report.views.axis_of`)."""
+    name, bracket, unit = label.partition(' [')
+    return f'{name} ({component}){bracket}{unit}'
 
 
 def _scene_geometry(geometry, us):

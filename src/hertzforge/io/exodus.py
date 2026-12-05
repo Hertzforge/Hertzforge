@@ -161,9 +161,10 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
     records, keyed 'geometry', 'spectra' and 'global spectra'. A key is
     left out when there is nothing for it.
 
-    `nodes` limits the result records to those node ids, since a large
-    transient is a record for every node and direction, which for a
-    200,000-node mesh is far more channels than anyone wants.
+    `nodes` limits the result records, or the shapes' coordinates, to
+    those node ids, since a large transient is a record for every node
+    and direction, which for a 200,000-node mesh is far more channels
+    than anyone wants. The geometry keeps every node.
     `node_set_nodes` gives the ids of a node set.
 
     Raises ValueError for an unknown `steps`, an element type with no
@@ -246,7 +247,7 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
         result = {'geometry': geometry}
         result.update(_read_results(path, node_ids, steps, nodes))
         return result
-    shapes = _read_shapes(path, node_ids)
+    shapes = _read_shapes(path, node_ids, nodes)
     if shapes is None:
         return geometry
     return {'geometry': geometry, 'shapes': shapes}
@@ -405,8 +406,25 @@ def _write_assignments(ds, geometry, row_of_node):
                           (f'num_nod_ns{i + 1}',))[:] = np.asarray(rows, np.int32)
 
 
-def _read_shapes(path, node_ids):
+def _node_mask(path, node_ids, nodes):
+    """Which of the file's nodes `nodes` keeps, or None for all of them.
+
+    Refuses a node the file does not have.
+    """
+    if nodes is None:
+        return None
+    asked = {int(n) for n in np.asarray(nodes).ravel()}
+    missing = asked - {int(n) for n in node_ids}
+    if missing:
+        raise ValueError(
+            f'{path} has no node {sorted(missing)}: nothing to read there')
+    return np.asarray([int(n) in asked for n in node_ids])
+
+
+def _read_shapes(path, node_ids, nodes=None):
     """Mode shapes, if the file carries nodal results; else None.
+
+    `nodes` keeps only those node ids' coordinates.
 
     Exodus records results per time step. A modal run puts one mode in each
     step with its frequency as the step's time, which is what this reads;
@@ -418,6 +436,7 @@ def _read_shapes(path, node_ids):
 
     from ..core.shapes import ShapeSet
 
+    kept_nodes = _node_mask(path, node_ids, nodes)
     with netCDF4.Dataset(path) as ds:
         if 'name_nod_var' not in ds.variables:
             return None
@@ -455,11 +474,13 @@ def _read_shapes(path, node_ids):
                 modal_mass = values[:modes, labels.index(_MODE_GLOBALS[1])]
 
     order = [c for c in _MODE_COMPONENTS if c in columns]
-    coordinate = [f'{int(node)}{component}'
-                  for node in node_ids for component in order]
+    kept = (range(len(node_ids)) if kept_nodes is None
+            else np.flatnonzero(kept_nodes))
+    coordinate = [f'{int(node_ids[i])}{component}'
+                  for i in kept for component in order]
     shape_matrix = np.column_stack(
         [columns[component][:modes, i]
-         for i in range(len(node_ids)) for component in order])
+         for i in kept for component in order])
     return ShapeSet(
         frequency=frequency,
         damping=damping,
@@ -635,15 +656,7 @@ def _read_results(path, node_ids, steps, nodes=None):
                 f'as {steps} data')
         abscissa = np.asarray(v['time_whole'][:], dtype=np.float64)
 
-        wanted = None
-        if nodes is not None:
-            asked = {int(n) for n in np.asarray(nodes).ravel()}
-            wanted = np.asarray([int(n) in asked for n in node_ids])
-            missing = asked - {int(n) for n in node_ids}
-            if missing:
-                raise ValueError(
-                    f'{path} has no node {sorted(missing)}: nothing to '
-                    'read there')
+        wanted = _node_mask(path, node_ids, nodes)
         kept_ids = node_ids if wanted is None else node_ids[wanted]
 
         result = {}

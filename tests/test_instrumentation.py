@@ -490,7 +490,7 @@ def test_a_plan_needs_shapes_on_a_geometry_and_modes_to_measure():
         project.plan_instrumentation(name, 2)
     with pytest.raises(ValueError, match='no sensors to place'):
         project.plan_instrumentation(modes, 0, 0)
-    with pytest.raises(ValueError, match='no modes to measure'):
+    with pytest.raises(ValueError, match='no modes to measure: none was chosen'):
         project.plan_instrumentation(modes, 2, modes=[])
     loose = hertzforge.Project('loose')
     loose.add('Modes', copy_of(project[modes]))

@@ -1607,6 +1607,7 @@ plain words: it never names a protocol method.
 | `wrong_state` | `refused` | The verb does not apply in the run's present state | `state`, `phase` |
 | `manual_mode_required` | `refused` | `random.level`, `sine.level` or `mixed.level` while the ladder is automatic | `mode` |
 | `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` or `mimo_twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
+| `level_under_output_step` | `refused` | `sine.level` would move the level down to a drive under one step of the station's output, which the output cannot make; the run stays at its level | `level_db`, `to_db`, `needed_vpk`, `output_step_v` |
 | `feasibility_exceeded` | `refused` | The profile exceeds the shaker's ratings, or a TWR section its feasibility ceilings; the run is blocked until armed with an acknowledgement | `feasibility` |
 | `override_not_needed` | `refused` | `override_ack` sent while the run is not blocked | |
 | `arm_refused` | `refused` | The station refused to arm: the rate it programmed, the analysis grid at that rate, its sample clock, or the driver. The message is the controller's own | |
@@ -1669,7 +1670,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
 | Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `limit_unknown_channel`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
-| Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag`; `units_column_ignored` from the import |
+| Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `tracking_lag`; `units_column_ignored` from the import |
 | Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag` |
 | TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
@@ -1961,6 +1962,13 @@ checks of the table: a restored table not yet applied is refused `table_not_appl
 `refused`), naming its source and time, for example *The channel table (revision 4) was restored from
 the project table "Bracket table" at 2026-11-09 16:00:00 UTC and has not been applied; review it and
 apply it before arming.*, with `detail` `{"revision", "restored"}`. Configuring is not refused.
+
+**The IEPE settle at arm.** On an NI station with IEPE inputs, the backend's arm waits, with
+nothing driving, until those inputs have settled from their bias step (about 12 s on the NI 9234;
+an input that never settles refuses the arm). It runs once per test, while the input task stays
+reserved. Every arm, and every start that arms from `configured`, answers after it: where a start
+below "answers at once", that is from `armed`, and from `configured` it answers once the arm is
+done (12 to 15 s on the bench's NI 9234 for `sine.start`, 2026-12-04).
 
 **Applying.** `channels.apply` is the operator's own action: the shell shows the table (every row's
 channel, role, unit, sensitivity, range and polarity at least) and sends the revision it showed. It
@@ -3986,8 +3994,8 @@ binary frame.
 | `schedule.mode` | `auto` | `auto` or `manual`, as Random's |
 | `schedule.levels_db` | `[-12,-9,-6,-3,0]` | Levels relative to the profile, dB, ascending, each from -60 to 12; the last is full level |
 | `schedule.start_db` | the first level | The level the run engages at; a level of the schedule |
-| `schedule.per_level`, `full_level` | `{"sweeps":1}` each | In `auto`, how long each level but the last is held before the ladder moves on, and how long full level is held before the ladder counts as done: `{"sweeps"}` (one-way sweeps, at least 1; a sweep test only) or `{"seconds"}`. `per_level` is checked only when the run starts below the last level: with one level, or a start at the last, it is never used (a dwell may then leave it at its default). The run itself ends at the test's `end`; an `end` that would come before the ladder has held full level is refused (`end_before_full_level`) |
-| `identification.level_db` | -20 | The noise burst's level under the full-level profile, dB (-60 to 0) |
+| `schedule.per_level`, `full_level` | a sweep: `{"sweeps":1}` each; a dwell or step: `{"seconds":10}`, and full level for the rest of the test | In `auto`, how long each level but the last is held before the ladder moves on, and how long full level is held before the ladder counts as done: `{"sweeps"}` (one-way sweeps, at least 1; a sweep test only) or `{"seconds"}`. In a dwell or step test left at its defaults, full level is held from when the ladder reaches it to the test's end (10 s when the end is not known). `per_level` is checked only when the run starts below the last level: with one level, or a start at the last, it is never used. The run itself ends at the test's `end`; an `end` that would come before the ladder has held full level is refused (`end_before_full_level`) |
+| `identification.level_db` | -20 | The noise burst's peak, dB (-60 to 0) under the drive ceiling (`limits.drive_vpk_ceiling`): the burst never exceeds the ceiling times 10^(level/20), so never the ceiling. Until 2026-12-05 the reference was the ceiling or 0.05 V, whichever was lower. The burst is noise band-limited to the identification band (the run band, or an octave either side of a dwell) with an octave either side, at least a tenth of the rate wide |
 | `identification.gate_coherence` | 0.5 | The band coherence the identification must reach; under it the run is held (`held`), 0 to 1 |
 | `identification.trust_coherence`, `trust_h_floor_frac` | 0.5, 0.05 | Where the identification is trusted: a frequency whose coherence is under `trust_coherence`, or whose gain is under `trust_h_floor_frac` of the in-band peak, has no prediction there (the law is told it is absent) |
 | `identification.review` | true | Hold for the operator after the gate passes (`review`) |
@@ -4100,24 +4108,33 @@ Item reasons (Sine): errors `out_of_range`, `profile_too_short`, `frequency_not_
 more than one quantity), `profile_not_covering` (the profile does not cover the test's band),
 `band_above_grid` (a band edge at or above 0.45 times the requested rate), `levels_empty`,
 `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`,
-`abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`,
-`limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget` (the stop could not
+`abort_below_ceiling`, `identification_over_ceiling` (the identification burst's peak,
+`0.05 * 10^(level_db/20)` V, is over the drive ceiling, which does not clamp it, located at
+`identification.level_db`), `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`,
+`limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget` (the stop could not
 reach zero inside the service's own stop budget), `tracking_lag` (refused), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import;
-warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisory),
+warnings `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling` (the drive abort
+equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_lag` (advisory),
 `units_column_ignored` (from the import).
 
 ### Running a Sine Test
 
 - **`sine.arm`** checks feasibility (when given), opens the station, adopts its rate, converts
   the tick to the nearest whole frame at that rate, narrows the band to under 0.45 times it (logged) and
-  passes the arm gate. Nothing is driven. Refusals as `random.arm`'s, with `law_not_checked` on
-  a hardware station for an imported law without a passed check for its exact file.
-- **`sine.start`** from `configured` arms first. It runs identification (`phase` `sysid`): a
-  white-noise burst at `identification.level_db`, measuring the gain and coherence to each
+  passes the arm gate. Nothing is driven, and the output is not started until `sine.start`, so an
+  armed run may wait for its start. On an NI station with IEPE inputs the arm also waits,
+  with nothing driving, until those inputs have settled from their bias step (about 12 s on the
+  NI 9234; once per test, while the input task stays reserved), and it answers after that.
+  Refusals as `random.arm`'s, with `law_not_checked` on a hardware station for an imported law
+  without a passed check for its exact file.
+- **`sine.start`** from `configured` arms first, and answers once the arm is done (so after the
+  IEPE settle, above: 12 to 15 s on the bench's NI 9234, 2026-12-04); from `armed` it answers at
+  once. It runs identification (`phase` `sysid`): a
+  band-limited noise burst at `identification.level_db` under the drive ceiling, measuring the gain and coherence to each
   control row and the drive-to-response lag, then the coherence gate (`coherence_gate`). Under
   `gate_coherence` the run ends `held`; otherwise it holds for review (`review`) or, without
-  one, goes on as `sine.proceed` does. It answers at once.
+  one, goes on as `sine.proceed` does.
 - **`sine.proceed`** builds the law from the identification (a law that cannot be built ends the
   run `law_fault` before the tone starts) and engages at `schedule.start_db`. The first drive is
   at most the identification's prediction at the start frequency and level plus 6 dB, and never
@@ -4138,6 +4155,15 @@ warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisor
   change (a step past either end answers with the end it stopped at). Every level change
   re-opens the settle window (see `sine.goto`). A level change is a change of target: the law
   follows it within the service's caps.
+  On a station that reports the step of its drive output (the NI 9263: 305 uV), a change that
+  would move the level DOWN to a drive under one step is refused, `level_under_output_step`,
+  naming the drive it needs (the drive in force scaled by the change), the step and the level
+  the run stays at; the log says the same. A move up is never refused, and a station that
+  reports no step is not judged. A scheduled rung that would move the level down under one
+  step is refused the same way: the run stays on its rung, and the log names the rung, the
+  drive, the step and the level, once. At the identification the log also notes each
+  scheduled rung whose drive at the identified gain would be under one step somewhere in the
+  band (for a dwell, at the identified frequency nearest it). Decided by Kevin, 2026-12-05.
 - **`sine.hold`** freezes the test's progress: the sweep, dwell and level clocks stop and the
   tone stays at its frequency and level, still under control (`held` true). **`sine.resume`**
   starts them again. Neither is a run state, and neither releases a review or a held gate.
@@ -4152,6 +4178,14 @@ warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisor
   compression's rate limit plus 0.3 s (0.97 s at `fast`, 2.3 s at `slow`), the band, servo-fault and kinematic
   aborts are off and only the drive ceiling and the drive abort bound the drive, while the
   response comes onto the band at the new frequency.
+- **A step test's step** to its next frequency holds the drive in force and keeps the band,
+  servo-fault and kinematic aborts off for the drive-to-response lag the identification
+  measured plus three of the tracking filter's settling times at the new frequency (0.68 s
+  at 48.6 Hz on a 10 % filter and an 82 ms lag): the filters read the old frequency's
+  response against the new reference until the response at the new one has arrived and they
+  have settled on it, and that reading is not the article's level. Only the drive ceiling
+  and the drive abort bound the drive meanwhile. This is narrower than the settle window a
+  level change, a jog or a go to re-opens, and a reading that stays low past it still aborts.
 - **`sine.adjust`** changes a live parameter of the run's law: a number parameter the law
   declares live, within its declared range. It applies from the next tick and is logged (`law`).
   Refused `adjust_refused`, with `detail.why` `unknown_key`, `not_live`, `out_of_range` or
@@ -4236,7 +4270,12 @@ service's clock: it measures how long nobody has held control.
 | `fault` | The loop or the station failed; `message` is the controller's words |
 
 `trip` is null unless `outcome` is `aborted` or `law_fault`; it has `kind`, `at_hz`,
-`at_level_db`, `at_tick` and its kind's facts:
+`at_level_db`, `at_tick`, `drive_ceiling_vpk` when the drive guard was holding the drive at its
+ceiling on the trip's tick (the `message` then ends "The drive was held at its ... V ceiling."),
+`drive_vpk_under_step` and `output_step_v` when the drive in force was under one step of the
+station's output, which cannot make it (the `message` then ends "The drive, ... V pk, was under
+one step of the output (... V), so the output could not make it."; a station that does not report
+its step never sets them), and its kind's facts:
 
 | `kind` | Facts |
 |---|---|

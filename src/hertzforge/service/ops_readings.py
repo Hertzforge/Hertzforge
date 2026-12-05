@@ -34,8 +34,9 @@ def _band(value: float, band: tuple[float, float]) -> str:
 def rms_check(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.rms_check`: one record of an autospectrum against the time
     history it came from (`Project.rms_check`): the RMS from the area under
-    the spectrum beside the record's own, and the gap in dB judged against
-    the core's threshold."""
+    the spectrum beside the record's own, and the gap in dB with the core's
+    judgment of it (`RmsCheck.passed` and `RmsCheck.verdict`). A gap that
+    could not be read is a warning, never a failure: nothing was judged."""
     name = params['spectrum']
     record = _record(project[name], params['record'], name)
     try:
@@ -44,12 +45,15 @@ def rms_check(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(str(error)) from None
     unit = unit_text(project[name].ordinate_dim[record].partition('**')[0])
     gap = check.gap_db
+    status = 'pass' if check.passed else 'warn' if check.unjudged else 'fail'
     rows = [v.row('Spectrum RMS', float(check.spectrum_rms), unit, 'info'),
             v.row('Record RMS', float(check.time_rms), unit, 'info'),
-            v.row('Gap', float(gap) if np.isfinite(gap) else 'not read', 'dB',
-                  'pass' if np.isfinite(gap) and abs(gap) <= check.threshold_db else 'fail')]
+            v.row('Gap', float(gap) if np.isfinite(gap) else 'not read', 'dB', status),
+            v.row('Verdict', check.verdict[0].upper() + check.verdict[1:], None, status)]
     if check.framed_gap_db is not None:
-        rows.append(v.row('Gap to the frames averaged', float(check.framed_gap_db), 'dB', 'info'))
+        framed = float(check.framed_gap_db)
+        rows.append(v.row('Gap to the frames averaged',
+                          framed if np.isfinite(framed) else 'not read', 'dB', 'info'))
     rows.append(v.row('Lines summed', float(check.lines), '', 'info'))
     rows += [v.row('Note', note, None, 'info') for note in check.notes]
     if check.coverage:

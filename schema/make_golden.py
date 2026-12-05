@@ -2251,7 +2251,7 @@ def _sine_case(name, plant, requirement, *, ticks, judged, worst, worst_hz, away
             'capped_ticks': capped, 'worst_call_ms': ms, 'budget_ms': 2.5, 'max_drive_vpk': vpk}
 
 
-SINE_CHECK_REPORT = {'passed': True, 'recorded': False, 'tool_version': 'sine-check 2', 'cases': [
+SINE_CHECK_REPORT = {'passed': True, 'recorded': False, 'tool_version': 'sine-check 3', 'cases': [
     _sine_case('slow sweep', 'one mode, 250 Hz, Q 50', 'through', ticks=18000, judged=17400,
                worst=0.42, worst_hz=251.25, vpk=0.41),
     _sine_case('fast sweep', 'one mode, 250 Hz, Q 50', 'within_away', ticks=3000, judged=2900,
