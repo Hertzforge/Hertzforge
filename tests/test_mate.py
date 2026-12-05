@@ -246,6 +246,20 @@ def test_a_set_is_refused_when_it_would_hold_nothing():
     assert not geometry.mates
 
 
+def test_an_edit_naming_a_node_the_geometry_lacks_is_refused_as_an_add_is():
+    project, name, geometry = _two_blocks(size_top=0.25)
+    patch, = project.detect_mated_surfaces(name, ['post', 'base'])
+    missing = int(geometry.node_id.max()) + 1
+    with pytest.raises(ValueError, match=f'no node {missing}'):
+        project.add_mated_surfaces(name, patch['groups'], [missing], patch['nodes_b'])
+    mate_id = project.add_mated_surfaces(name, patch['groups'], patch['nodes_a'],
+                                         patch['nodes_b'])
+    for side in ('nodes_a', 'nodes_b'):
+        with pytest.raises(ValueError, match=f'no node {missing}'):
+            project.edit_mated_surfaces(name, mate_id, **{side: [missing]})
+    assert mates.find(geometry, mate_id).nodes_a == tuple(patch['nodes_a'])
+
+
 def test_a_spring_sets_stiffness_is_the_ties_and_edits_in_place():
     project, name, geometry = _two_blocks(size_top=0.25)
     patch, = project.detect_mated_surfaces(name, ['post', 'base'])
