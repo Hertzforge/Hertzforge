@@ -103,6 +103,11 @@ pub struct AdapterOptions {
     /// Called on the run thread once the station is built, before it is locked or
     /// armed. Tests stand in for a slow hardware build with it; `None` in service.
     pub station_built: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Called on the run thread once the run service has armed the station (its
+    /// tasks made and reserved), before the record opens or any block runs. On NI
+    /// hardware this arm is the slow part of a start. Tests stand in for a slow arm
+    /// with it; `None` in service.
+    pub station_armed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl AdapterOptions {
@@ -119,6 +124,7 @@ impl AdapterOptions {
             record: RecordOptions::default(),
             answer_wait: ANSWER_WAIT,
             station_built: None,
+            station_armed: None,
         }
     }
 }
@@ -2181,6 +2187,9 @@ impl Actor {
         let pending = self.pending_ident.clone();
         match self.call(|s| s.start()) {
             Ok(Some(Ok(()))) => {
+                if let Some(f) = &self.opts.station_armed {
+                    f();
+                }
                 // The run's record, before any sample is driven: refused here, the arm
                 // is refused and the station released.
                 let arm = ArmContext {

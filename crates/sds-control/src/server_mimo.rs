@@ -73,6 +73,7 @@ impl Service {
                     record: self.opts.record.clone(),
                     answer_wait: crate::mimo::adapter::ANSWER_WAIT,
                     station_built: None,
+                    station_armed: None,
                 })
                 .on_station(ctx),
             ),
