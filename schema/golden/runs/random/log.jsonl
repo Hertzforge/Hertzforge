@@ -1,6 +1,6 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden Random\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"note","text":"No shaker configured; feasibility NOT evaluated. Arming allowed without a shaker-limit block."}
-{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"feasibility","text":"feasibility: NotEvaluated"}
+{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"feasibility","text":"feasibility: NotEvaluated","data":{"verdict":"NotEvaluated"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
 {"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"station","text":"armed on sim at 1280 Hz, 20 Hz lines, 9 in the band, shared clock","data":{"action":"arm","class":"sim","fs_hz":1280.0,"df_hz":20.0,"lines":9}}
 {"seq":5,"at_unix":1794240005.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}

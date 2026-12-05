@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{logged, options, record_log, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -147,6 +147,42 @@ async fn auto_with_the_default_law_completes_inside_the_band() {
     for r in rows.iter().filter(|r| r["scheduled_db"] == 0) {
         assert!(within(r, 3.0), "{r}");
     }
+}
+
+/// An arm over a shaker's ratings, acknowledged, logs the acknowledgement before
+/// the run folder opens; the folder's log keeps who acknowledged and what.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["feasibility"] = json!({
+        "shaker": {"name": "Bench shaker", "manufacturer": "", "model": "", "notes": "",
+                   "force_random": null, "force_sine": null, "force_shock": {"value": 4000, "basis": "Peak"},
+                   "max_velocity_ips": {"value": 70, "basis": "Peak"},
+                   "max_displacement_in_pp": {"value": 1e-6, "basis": "Peak"},
+                   "max_accel_bare_g": {"value": 100, "basis": "Peak"},
+                   "armature_mass_lb": 45, "overturning_moment_limit_lbf_in": null, "custom": []},
+        "moving_mass_lb": {"armature": 45, "slip_table": 0, "drive_adapter": 0, "fixturing": 0,
+                           "test_article": 5}
+    });
+    let id = run_id(&mut c, cfg).await;
+    assert_eq!(
+        c.refused("srs.arm", json!({})).await["reason"],
+        "feasibility_exceeded"
+    );
+    c.ok(
+        "srs.arm",
+        json!({"override_ack": "displacement checked on the bench"}),
+    )
+    .await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
 /// A service built as the program builds it (a data root and no records root)

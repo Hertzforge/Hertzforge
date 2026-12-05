@@ -89,6 +89,9 @@ pub struct RunShared {
     pub notify: tokio::sync::mpsc::UnboundedSender<Notice>,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<crate::record::LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -110,6 +113,7 @@ impl RunShared {
             requested_level: Mutex::new(None),
             notify,
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -153,8 +157,13 @@ impl RunShared {
         };
         // Appended in the order the entries are made: the hand-off never waits.
         if let Ok(record) = self.record.lock() {
-            if let Some(r) = record.as_ref() {
-                r.append(self.record_entry(&entry, data));
+            match record.as_ref() {
+                Some(r) => r.append(self.record_entry(&entry, data)),
+                None => {
+                    if let (Some(d), Ok(mut early)) = (data, self.early_data.lock()) {
+                        early.push((seq, d));
+                    }
+                }
             }
         }
         log.push(entry);
@@ -181,8 +190,14 @@ impl RunShared {
             Ok(l) => l,
             Err(p) => p.into_inner(),
         };
+        let early = match self.early_data.lock() {
+            Ok(mut d) => std::mem::take(&mut *d),
+            Err(p) => std::mem::take(&mut *p.into_inner()),
+        };
+        let mut early = early.into_iter().peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         if let Ok(mut r) = self.record.lock() {
             *r = Some(handle);

@@ -207,6 +207,10 @@ async fn a_sine_protection_abort_is_credited_to_nobody() {
         ack["text"], "acknowledgement from Shell (controller): a displacement abort is the test",
         "{ack}"
     );
+    // The arm's acknowledgement is logged before the run folder opens; its data
+    // reaches the folder with it.
+    assert_eq!(ack["data"]["what"], "feasibility_exceeded", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
 /// The proceed from Sine's review hold names the seat holder that sent it: here an

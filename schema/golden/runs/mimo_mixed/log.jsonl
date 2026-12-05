@@ -1,5 +1,5 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden MIMO Mixed Mode\" on sim"}
-{"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"note","text":"0.00 s: Armed: 4 controls, 4 drives, 0 limits, 257 lines of 8 Hz at 4096 Hz."}
+{"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"note","text":"0.00 s: Armed: 4 controls, 4 drives, 0 limits, 257 lines of 8 Hz at 4096 Hz.","data":{"source":"controller"}}
 {"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, shared clock","data":{"class":"sim","fs_hz":4096.0,"event":"arm"}}
 {"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}

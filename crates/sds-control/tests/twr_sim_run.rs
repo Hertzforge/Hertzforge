@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 use support::schema::Schema;
-use support::{options, serve, Client};
+use support::{logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -128,6 +128,34 @@ async fn sim_1_an_auto_run_completes_with_every_level_gated() {
     let frames = last["start_frame"].as_u64().unwrap() + last["frames"].as_u64().unwrap();
     assert!((end["t_s"].as_f64().unwrap() - frames as f64 / 12_800.0).abs() < 1e-3);
     assert_eq!(end["last_play"], *last);
+}
+
+/// An arm over the shaker's limits, acknowledged, logs the acknowledgement before
+/// the run folder opens; the folder's log keeps who acknowledged and what.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
+    let addr = serve(Service::with_options(opts(0.0, Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let sha = import(&mut c).await;
+    let mut cfg = config(&sha, "auto");
+    cfg["feasibility"] = json!({"disp_pkpk_in": 1e-9});
+    c.ok("twr.configure", json!({ "config": cfg })).await;
+    assert_eq!(
+        c.refused("twr.arm", json!({})).await["reason"],
+        "feasibility_exceeded"
+    );
+    c.ok(
+        "twr.arm",
+        json!({"override_ack": "travel checked on the bench"}),
+    )
+    .await;
+    c.ok("twr.start", json!({})).await;
+    let end = wait_twr(&mut c, "finished", |d| d["state"] == "finished").await;
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

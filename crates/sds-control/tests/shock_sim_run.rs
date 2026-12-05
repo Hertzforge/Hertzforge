@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{logged, options, record_log, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -265,6 +265,12 @@ async fn a_displacement_limit_under_the_prediction_aborts_predicted() {
     assert_eq!(trip["axis"], "displacement");
     assert_eq!(trip["predicted"], true);
     assert_eq!(trip["at_level_db"], 0);
+    // The arm's acknowledgement is logged before the run folder opens; its data
+    // reaches the folder with it.
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
 /// The controlling socket closed holds firing and safe-stops at the grace;

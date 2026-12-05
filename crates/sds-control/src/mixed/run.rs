@@ -80,6 +80,9 @@ pub struct RunShared {
     pub live_started: AtomicBool,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -100,6 +103,7 @@ impl RunShared {
             notify,
             live_started: AtomicBool::new(false),
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -131,8 +135,13 @@ impl RunShared {
             text: text.into(),
         };
         // Appended in the order the entries are made: the hand-off never waits.
-        if let Some(r) = lock(&self.record).as_ref() {
-            r.append(self.record_entry(&entry, data));
+        match lock(&self.record).as_ref() {
+            Some(r) => r.append(self.record_entry(&entry, data)),
+            None => {
+                if let Some(d) = data {
+                    lock(&self.early_data).push((seq, d));
+                }
+            }
         }
         log.push(entry);
     }
@@ -155,8 +164,12 @@ impl RunShared {
     /// none is missed or written twice.
     pub fn attach_record(&self, handle: LogHandle) {
         let log = lock(&self.log);
+        let mut early = std::mem::take(&mut *lock(&self.early_data))
+            .into_iter()
+            .peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         *lock(&self.record) = Some(handle);
     }
