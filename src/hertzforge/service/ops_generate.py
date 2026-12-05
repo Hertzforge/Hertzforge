@@ -724,7 +724,6 @@ def drive_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
     with the lines missed shaded, and every quantity against its
     rating."""
     from hertzforge.core.drive_prediction import UNMET_DB, predict_drives
-    from hertzforge.core.matrix_checks import runs
     from hertzforge.core.shaker import ShakerRating
 
     frf_name, spec_name = params['frf'], params['specification']
@@ -763,11 +762,7 @@ def drive_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
         lines.append(_positive('target', 'reference', f,
                                np.real(prediction.target[:, k, k])))
         off = prediction.missed(k)
-        half = np.gradient(f) / 2.0 if f.size > 1 else np.zeros_like(f)
-        for first, last in runs(off):
-            regions.append(v.region(max(f[first] - half[first], f[first] * 0.999),
-                                    f[last] + half[last], 'cut',
-                                    f'Missed by more than {UNMET_DB:g} dB'))
+        regions = _span_regions(f, off, f'Missed by more than {UNMET_DB:g} dB')
         words = (f'{label}: the predicted response meets the target within {UNMET_DB:g} dB'
                  if not off.any() else
                  f'{label}: the predicted response misses the target by more than '

@@ -288,6 +288,27 @@ def test_drives_are_predicted_through_the_frf(validate):
         run(project, 'project.drive_prediction', frf='FRF', specification='Specification')
 
 
+
+def test_the_lines_a_prediction_misses_are_shaded_as_the_other_checks_shade_them(monkeypatch):
+    """The missed lines are shaded by the rule the conditioning and realizability views
+    use (`_span_regions`): each run widened by half a line, a line at 0 Hz, which a log
+    axis cannot draw, left out."""
+    from hertzforge.core.drive_prediction import DrivePrediction
+    from hertzforge.service.ops_generate import _span_regions
+
+    monkeypatch.setattr(DrivePrediction, 'missed',
+                        lambda self, control=None: np.ones(len(self.frequency), bool))
+    project = opened('random_spectra.nc4')
+    project.convert_to_specification('PSD')
+    _drives, middle, _reading = run(project, 'project.drive_prediction', frf='FRF',
+                                    specification='PSD', drive_limit=5.0)
+    f = np.asarray(project['FRF'].abscissa, dtype=float)
+    assert f[0] == 0.0
+    regions = middle['regions']
+    assert regions == _span_regions(f, np.ones(f.size, bool), regions[0]['label'])
+    assert len(regions) == 1 and regions[0]['x0'] > 0.0
+
+
 # ---- Notch Prediction -------------------------------------------------------------
 
 F = np.arange(0.0, 2001.0, 1.0)
