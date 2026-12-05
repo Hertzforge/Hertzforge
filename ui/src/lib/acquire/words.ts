@@ -93,7 +93,8 @@ export const OUTCOME_WORDS: Record<RandomOutcome, string> = {
 	fault: 'Stopped on a Fault',
 	law_fault: 'Stopped: No Usable Drive From the Control Law',
 	reset: 'Reset Before Start',
-	cleared: 'Cleared Before Start'
+	cleared: 'Cleared Before Start',
+	start_withdrawn: 'Start Withdrawn: Station Not Ready'
 };
 
 /** Every outcome but a completed schedule, the operator's own stop and a reset or clear before start is shown as an abort. */

@@ -269,7 +269,7 @@ impl Service {
                     "MIMO Random is not set up; send a setup first.",
                 )
             })?;
-            let state = run.with(|d| d.state());
+            let state = run.state();
             if state == State::Finished {
                 return Err(MethodError::named(
                     ErrorCode::Refused,
@@ -307,9 +307,34 @@ impl Service {
             };
             (run, ctx)
         };
-        run.with(|d| d.start(&ctx))?;
-        self.spawn_mimo_watch(run.clone());
-        Ok(run.status().1)
+        let wait = run.start(&ctx)?;
+        // The run thread builds and locks the station before it answers, which can
+        // take a minute on NI hardware. The answer is waited for on a blocking
+        // thread with nothing locked, so the socket's threads stay free and status,
+        // stop and abort reach the run meanwhile (it says `starting`).
+        let (s, starting) = run.status();
+        if s.phase == "starting" {
+            self.emit("mimo_random.status", starting);
+        }
+        let answer = tokio::task::spawn_blocking(wait)
+            .await
+            .map_err(|e| MethodError::internal(format!("the MIMO start failed: {e}")))?;
+        match answer {
+            Ok(()) => {
+                self.spawn_mimo_watch(run.clone());
+                Ok(run.status().1)
+            }
+            Err(e) => {
+                if e.reason == Some("start_withdrawn") {
+                    // The run ends on its own once the station is built: followed,
+                    // so its end and its report are sent.
+                    self.spawn_mimo_watch(run.clone());
+                } else if s.phase == "starting" {
+                    self.emit("mimo_random.status", run.status().1);
+                }
+                Err(e)
+            }
+        }
     }
 
     pub(super) async fn mimo_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
@@ -471,11 +496,13 @@ impl Service {
             };
             (run, inner.session.client_name(conn.id, &conn.peer))
         };
+        // Through the run's handle, not the lock on its driver: a stop or an abort
+        // reaches a run whose start is still waiting on the station.
         if run.is_live() {
             if abort {
-                run.with(|d| d.abort(&by));
+                run.abort(&by);
             } else {
-                run.with(|d| d.stop(StopOutcome::OperatorStop, &by));
+                run.stop(StopOutcome::OperatorStop, &by);
             }
         }
         Ok(run.status().1)

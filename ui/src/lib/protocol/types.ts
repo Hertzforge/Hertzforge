@@ -1131,7 +1131,9 @@ export type RefusalReason =
 	| 'law_not_checked'
 	| 'shutting_down'
 	// a Random run's record
-	| 'record_unwritable';
+	| 'record_unwritable'
+	// a MIMO Random start the station was not ready for in time
+	| 'start_withdrawn';
 
 export type ItemReason =
 	// channel table
@@ -1673,7 +1675,7 @@ export type Trip = { at_level_db: number; at_loop: number } & (
 /** What was wrong with the control law's last unusable output. */
 export type LawFaultReason = 'error' | 'panicked' | 'over_budget' | 'wrong_length' | 'non_finite' | 'negative' | 'non_finite_level' | 'over_memory' | 'bad_diagnostics';
 
-export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault' | 'reset' | 'cleared';
+export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault' | 'reset' | 'cleared' | 'start_withdrawn';
 
 export interface RunEnd {
 	outcome: RandomOutcome;

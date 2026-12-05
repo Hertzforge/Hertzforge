@@ -179,6 +179,7 @@ hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_stop_in_the_committed_part_before_streaming_still_ends_at_zero  abort-to-zero  a watch stop before streaming still ends every drive at zero
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_stop_bound_holds_with_the_effective_budget_on_a_small_cover  abort-to-zero  the watch stop bound holds on a small output cover
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_an_emergency_stop_that_fails_falls_back_to_the_stop_and_returns_its_error  abort-to-zero  a failed emergency stop after a watch stop falls back to the stop
+sds-control             tests/mimo_service.rs                  mimo_random_an_abort_while_the_station_is_built_ends_the_run_before_anything_drives  abort-to-zero  a MIMO Random abort reaches a run whose station is still being built, and nothing drives
 
 # ------------------------------------------------------- run-thread failure
 hertzforge-engine       tests/delivery.rs                      an_output_that_never_accepts_is_a_faulted_stop            run-thread-failure  an output that never accepts ends the run as a fault
@@ -456,6 +457,7 @@ sds-control             tests/srs_protocol.rs                  firing_holds_when
 sds-control             tests/twr_protocol.rs                  plays_hold_when_the_controller_goes_resume_on_a_reclaim_and_safe_stop_after  dropped-controller  waveform plays hold while the controller is gone
 sds-control             tests/recorder_sim_run.rs              recorder_sim_a_lost_controller_and_a_shutdown_end_safely  dropped-controller  a lost recorder controller ends safely
 hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_dropped_controller_takes_every_drive_to_zero  dropped-controller  a dropped MIMO TWR engine takes every drive to zero
+sds-control             tests/mimo_service.rs                  mimo_random_no_connection_is_dropped_while_the_station_is_built  dropped-controller  a slow MIMO Random station build does not drop the controller or another screen as gone
 
 # -------------------------------------------------------------------- late tick
 hertzforge-engine       src/health.rs                          period_jitter_flagged_when_starved                        late-tick      a starved loop's period jitter is flagged
@@ -561,6 +563,7 @@ hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_lag_th
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without_one  arm-gate  a watched fire on a station with no output cover is refused
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_with_no_output_cover_is_refused_by_the_firer_and_plays_nothing  arm-gate  the firer refuses a watched fire on a station that declares no output cover
 hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_fire_after_a_watch_stop_is_refused_until_the_firer_is_armed_again  arm-gate  a fire after a watch stop is refused until the firer is armed again
+sds-control             tests/mimo_service.rs                  mimo_random_a_start_not_answered_in_time_is_withdrawn_and_never_arms  arm-gate  a MIMO Random start whose answer timed out never arms later by itself
 
 # -------------------------------------------------------------- checked input
 hertzforge-channel-table src/lib.rs                            a_future_schema_is_refused_rather_than_truncated          checked-input  a channel table from a newer schema is refused
