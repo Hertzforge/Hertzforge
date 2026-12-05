@@ -249,3 +249,30 @@ def test_the_allowance_is_one_listed_name():
     # and the allowance holds no other.
     assert len(check_tree.CREDITED) == 1
     assert check_tree.CREDITED <= check_tree.NAMES
+
+
+def test_the_agents_rule_names_every_exemption_the_names_check_has():
+    # The rule a contributor reads and the check that enforces it say the same:
+    # each list the check exempts by is named in hard rule 4.
+    text = (check_tree.ROOT / 'AGENTS.md').read_text(encoding='utf-8')
+    rule = next(line for line in text.splitlines() if line.startswith('4. '))
+    for name in ('REFERENCES', 'CREDITED', 'CREDIT_FILES'):
+        assert hasattr(check_tree, name), name
+        assert f'`{name}`' in rule, name
+
+
+def test_the_readme_states_the_license_rule_the_checks_enforce():
+    import tomllib
+
+    text = (check_tree.ROOT / 'README.md').read_text(encoding='utf-8')
+    rule = next(item for item in text.split('\n- ') if 'oneMKL' in item)
+    deny = tomllib.loads((check_tree.ROOT / 'deny.toml').read_text(encoding='utf-8'))
+    allowed_rust = deny['licenses']['allow']
+    # Python and Rust take LGPL and MPL-2.0, and the README says so.
+    assert {'LGPL', 'MPL-2.0'} <= check_tree.check_licenses.ALLOWED_PYTHON
+    assert 'MPL-2.0' in allowed_rust and any(name.startswith('LGPL') for name in allowed_rust)
+    assert 'LGPL' in rule and 'MPL-2.0' in rule and 'case by case' not in rule
+    # The shell's npm packages take neither, and fonts may be OFL-1.1.
+    assert not any(name.startswith(('LGPL', 'MPL')) for name in check_tree.ALLOWED_LICENSES)
+    assert 'OFL-1.1' in check_tree.ALLOWED_LICENSES
+    assert 'npm packages' in rule and 'permissive only' in rule and 'OFL-1.1' in rule

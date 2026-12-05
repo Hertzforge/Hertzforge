@@ -77,9 +77,10 @@ time, so building and testing need no NI software installed.
   `tools/run_data_paths.txt`.
 - A simulated run is always marked `source: "SIM"` and is never presented as a hardware result.
 - No employer, client, laboratory or partner names anywhere in the tree.
-- Dependencies are permissively licensed (MIT, BSD, Apache-2.0, ISC, Zlib; OFL-1.1 for bundled fonts;
-  MPL-2.0 reviewed case by case). No copyleft packages. The one exception is Intel's oneMKL, which
-  the sparse modal solve factors with on x86-64 Windows and Linux (`THIRD_PARTY_NOTICES.md`).
+- Python and Rust dependencies are permissive (MIT, BSD, Apache-2.0, ISC, Zlib and the like), LGPL
+  or MPL-2.0. The shell bundles its npm packages into one build, so those are permissive only, with
+  OFL-1.1 for bundled fonts. No GPL, AGPL or SSPL anywhere. The one exception is Intel's oneMKL,
+  which the sparse modal solve factors with on x86-64 Windows and Linux (`THIRD_PARTY_NOTICES.md`).
 - The app makes no network requests beyond its own services: fonts and assets are bundled, because
   test labs run on closed networks.
 
