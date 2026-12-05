@@ -89,14 +89,18 @@ def match_records(histories: Mapping[str, TimeHistory],
     TypeError
         If a source is not a time history.
     ValueError
-        If a DOF has no partner, more than two records, or both its
-        records in one set; if a pair
-        names a record that does not exist, uses a record twice, joins
-        two quantities, or holds a record whose units are not declared.
+        If fewer than two sets are given; if a DOF has no partner, more
+        than two records, or both its records in one set; if a pair
+        joins two records of one set, names a record that does not
+        exist, uses a record twice, joins two quantities, or holds a
+        record whose units are not declared.
     """
     names = list(histories)
     if not names:
         raise ValueError('pick the time histories to compare')
+    if len(names) < 2:
+        raise ValueError(f'pick two time histories: {names[0]} alone has no other set '
+                         'to pair its records with')
     for name in names:
         if not isinstance(histories[name], TimeHistory):
             raise TypeError(f'{name} is not a time history')
@@ -154,6 +158,9 @@ def match_records(histories: Mapping[str, TimeHistory],
             if (name, k) in used:
                 raise ValueError(f'{name} record {k + 1} is in two pairs')
             used.add((name, k))
+        if first == second:
+            raise ValueError(f'a pair joins {first} records {i + 1} and {j + 1}: a pair is a '
+                             'record of one set against a record of another')
         a, b = histories[first], histories[second]
         for name, data, k in ((first, a, i), (second, b, j)):
             if data.ordinate_dim[k] == UNKNOWN:

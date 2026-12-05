@@ -101,6 +101,8 @@ def test_nothing_to_pair_says_so():
         match_records(sets, records={'Test': [2, 3], 'Model': []})
     with pytest.raises(ValueError, match='pick the time histories'):
         match_records({})
+    with pytest.raises(ValueError, match='^pick two time histories: Test alone has no other set'):
+        match_records({'Test': sets['Test']}, pairs=[['Test', 0, 'Test', 1]])
 
 
 def test_hand_pairs_may_join_two_dofs_but_not_two_quantities():
@@ -115,6 +117,8 @@ def test_hand_pairs_may_join_two_dofs_but_not_two_quantities():
     ([['Test', 0, 'Model', 0], ['Test', 1, 'Model', 0]], 'Model record 1 is in two pairs'),
     ([['Test', 0, 'Model', 5]], 'Model has no record 6'),
     ([['Test', 0, 'Other', 0]], 'a pair names Other, which is not among the sets'),
+    ([['Test', 0, 'Test', 1]], r'^a pair joins Test records 1 and 2: a pair is a record of '
+                               r'one set against a record of another$'),
 ])
 def test_a_hand_pair_that_cannot_be_read_one_way_is_refused(pairs, message):
     with pytest.raises(ValueError, match=message):
@@ -382,6 +386,15 @@ def test_a_renamed_source_is_followed():
     project['FE Prediction'] = project['FE Prediction'].rescale(2.0)
     project.refresh(name)
     assert project[name].pairs[0][2] == 'FE Prediction'
+
+
+def test_editing_a_pair_onto_one_set_is_refused_and_the_pairs_kept():
+    project = _project()
+    name = project.compare_time_histories('Test', 'Model')
+    before = project[name].pairs
+    with pytest.raises(ValueError, match='^a pair joins Test records 1 and 2'):
+        project.set_time_comparison_pairs(name, [['Test', 0, 'Test', 1]])
+    assert project[name].pairs == before
 
 
 def test_hand_pairs_and_picked_records_come_through_the_project():
