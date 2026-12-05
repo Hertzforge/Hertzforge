@@ -425,11 +425,8 @@ def test_a_file_is_attached_checked_and_removed(project, tmp_path, validate):
         run(project, 'project.unindex_file', file='settings.txt')
 
 
-def test_a_file_that_is_not_there_fails_inside_the_service(project, tmp_path):
-    """Only a ValueError is the core's refusal (`protocol.core_refusals`): a
-    missing file passes on, and the server answers it as failed inside the
-    service, with the core's words after the exception's name."""
-    with pytest.raises(FileNotFoundError, match='nothing.txt'):
+def test_a_file_that_is_not_there_is_refused(project, tmp_path):
+    with pytest.raises(ProtocolError, match='No such file|not a file|nothing.txt'):
         run(project, 'project.index_file', path=str(tmp_path / 'nothing.txt'), holds='x')
 
 
@@ -447,8 +444,7 @@ def test_a_report_saved_as_a_template_generates_again(project, tmp_path, validat
     made = rows(reading)['Report']['value']
     assert project[made].features == ['skeleton_sections']
     assert rows(reading)['Blocks']['value'] == project['Report'].num_blocks
-    # not a refusal: an OSError is answered as failed inside the service
-    with pytest.raises(FileNotFoundError, match='No such file'):
+    with pytest.raises(ProtocolError, match='No such file'):
         run(project, 'project.export_report_template', report='Report',
             path=str(tmp_path / 'missing' / 'random'))
     with pytest.raises(ProtocolError, match='unknown template'):
@@ -501,8 +497,7 @@ def test_a_log_gone_from_its_path_is_not_refreshed(project, tmp_path):
     write_log(log)
     name = project.attach_run_log(log)
     log.unlink()
-    # not a refusal: an OSError is answered as failed inside the service
-    with pytest.raises(FileNotFoundError, match='no run log at'):
+    with pytest.raises(ProtocolError, match='no run log at'):
         run(project, 'project.refresh_run_log', run_log=name)
 
 

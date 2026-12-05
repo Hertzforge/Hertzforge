@@ -55,18 +55,23 @@ def refused(message: str) -> ProtocolError:
 
 @contextmanager
 def core_refusals() -> Iterator[None]:
-    """Refuse, in its own words, a ValueError the block raises.
+    """Refuse, in its own words, a ValueError or an OSError the block raises.
 
     A ValueError is how the core says a request cannot be carried out, its
-    message naming the cause, so the user reads that message. Any other
-    exception passes on: the server logs it and answers that the request
-    failed inside the service. Every operation refuses through this one
-    rule, so which errors a user reads in the core's words does not depend
-    on the module that ran them."""
+    message naming the cause, so the user reads that message. An OSError is
+    a file or folder that is not there or cannot be read or written: the
+    user's own input, refused in the operating system's words with the path
+    after them. Any other exception passes on: the server logs it and
+    answers that the request failed inside the service. Every operation
+    refuses through this one rule, so which errors a user reads as a refusal
+    does not depend on the module that ran them."""
     try:
         yield
     except ValueError as error:
         raise refused(str(error)) from None
+    except OSError as error:
+        where = f': {error.filename}' if error.filename else ''
+        raise refused(f'{error.strerror or error}{where}') from None
 
 
 def refusing(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:

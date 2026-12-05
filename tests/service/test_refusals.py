@@ -1,6 +1,7 @@
-"""One rule decides which errors a user reads in the core's words: a ValueError
-is refused with its own message, anything else passes on and the server
-answers it as failed inside the service (`protocol.core_refusals`)."""
+"""One rule decides which errors a user reads as a refusal: a ValueError is
+refused with its own message and an OSError in the operating system's words
+with its path; anything else passes on and the server answers it as failed
+inside the service (`protocol.core_refusals`)."""
 
 from __future__ import annotations
 
@@ -24,12 +25,11 @@ from hertzforge.service.protocol import ProtocolError, core_refusals, refusing
 SERVICE = Path(protocol.__file__).parent
 
 #: the handlers that turn an error into a refusal some other way, by module and
-#: function: the file requests map a missing file to `not_found` and keep the
-#: operating system's words for a path that cannot be read or written; `show`
+#: function: the file requests map a missing file to `not_found` or a bad table
+#: to `bad_request`; the Run Log's write says the log could not be written; `show`
 #: re-codes a ProtocolError; the projection overlay keeps the cause chained
 OWN_WAY = {('drive_files.py', 'request'), ('table_files.py', 'request'),
-           ('run_logs.py', 'new'), ('run_logs.py', 'open'), ('run_logs.py', 'reload'),
-           ('run_logs.py', 'export'), ('run_logs.py', 'write'), ('show.py', 'show'),
+           ('run_logs.py', 'write'), ('show.py', 'show'),
            ('ops_modal_plan.py', 'projection_overlay'), ('projects.py', 'seed'),
            ('protocol.py', 'core_refusals')}
 
@@ -40,8 +40,19 @@ def test_a_value_error_is_refused_in_its_own_words():
     assert (caught.value.code, caught.value.message) == ('refused', 'the span holds no line')
 
 
+@pytest.mark.parametrize('error, words', [
+    (FileNotFoundError(2, 'No such file or directory', '/x/report.md'),
+     'No such file or directory: /x/report.md'),
+    (PermissionError(13, 'Permission denied', '/x'), 'Permission denied: /x'),
+    (FileNotFoundError('no run log at /x/a.hflog'), 'no run log at /x/a.hflog')])
+def test_a_file_that_cannot_be_read_or_written_is_refused_in_the_systems_words(error, words):
+    with pytest.raises(ProtocolError) as caught, core_refusals():
+        raise error
+    assert (caught.value.code, caught.value.message) == ('refused', words)
+
+
 @pytest.mark.parametrize('error', [TypeError('bad'), KeyError('no solid 4'),
-                                   FileNotFoundError('no file at x'), RuntimeError('broke')])
+                                   RuntimeError('broke')])
 def test_any_other_error_passes_on_to_the_server(error):
     with pytest.raises(type(error)), core_refusals():
         raise error
@@ -65,11 +76,12 @@ def test_the_modules_that_had_their_own_wrapper_call_the_one_rule(module):
         assert not hasattr(module, gone), f'{module.__name__}.{gone} is back'
 
 
-@pytest.mark.parametrize('kind, refused', [(ValueError, True), (TypeError, False),
-                                           (KeyError, False), (OSError, False)])
-def test_an_operation_refuses_only_a_value_error(monkeypatch, kind, refused):
-    """ops_solids' wrapper also refused a KeyError, ops_generate's and ops_report's
-    a TypeError, ops_report's an OSError: each now reads the one way."""
+@pytest.mark.parametrize('kind, refused', [(ValueError, True), (OSError, True),
+                                           (TypeError, False), (KeyError, False)])
+def test_an_operation_refuses_a_value_error_and_an_os_error_alone(monkeypatch, kind, refused):
+    """ops_solids' wrapper also refused a plain KeyError, ops_generate's and
+    ops_report's a TypeError, and only ops_report's an OSError: each now reads
+    the one way."""
     def new_geometry(self, name, unit='m'):
         raise kind('the core said so')
 

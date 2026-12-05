@@ -1160,10 +1160,8 @@ class Keeper:
         """Start a log at `path` and hold it open for writing."""
         self.close()
         path = os.path.expanduser(path)
-        try:
+        with core_refusals():
             self.log = RunLog.create(path, title=title, mirror=mirror or None)
-        except (RunLogError, OSError) as error:
-            raise refused(str(error)) from None
         return self.state()
 
     def open(self, path: str, mirror: str | None = None) -> dict[str, Any]:
@@ -1172,23 +1170,19 @@ class Keeper:
         read-only, saying why."""
         self.close()
         path = os.path.expanduser(path)
-        try:
+        with core_refusals():
             try:
                 self.log = RunLog.open(path, mirror=mirror or None)
             except RunLogError as why:
                 self.log, self.read_only = RunLog.read(path), str(why)
-        except (RunLogError, OSError) as error:
-            raise refused(str(error)) from None
         return self.state()
 
     def reload(self) -> dict[str, Any]:
         """Read the log again: one read-only shows what its writer has
         added since."""
         if self.log is not None and not self.log.writable:
-            try:
+            with core_refusals():
                 self.log = RunLog.read(self.log.path)
-            except (RunLogError, OSError) as error:
-                raise refused(str(error)) from None
         return self.state()
 
     def export(self, path: str, view: str, test: Any) -> dict[str, Any]:
@@ -1197,7 +1191,6 @@ class Keeper:
         corrections included) or 'machine' (the trips and machine events for
         the lab's own log), the whole log ('all') or one test the log holds
         by number; `{'path'}` written."""
-        from hertzforge.core.run_log import RunLogError
         from hertzforge.core.run_log_export import VIEWS, export
 
         if self.log is None:
@@ -1217,10 +1210,8 @@ class Keeper:
             holds = (f'test{"s" * (len(held) != 1)} {", ".join(map(str, held))}'
                      if held else 'no test')
             raise refused(f'the log has no test {which}; it holds {holds}')
-        try:
+        with core_refusals():
             written = export(self.log, os.path.expanduser(path.strip()), view, test=which)
-        except (RunLogError, OSError) as error:
-            raise refused(str(error)) from None
         return {'path': written}
 
     def form(self, name: str, axis: str | None, target: Any) -> dict[str, Any]:
