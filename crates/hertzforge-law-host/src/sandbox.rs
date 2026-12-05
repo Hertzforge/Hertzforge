@@ -404,6 +404,11 @@ impl Sandbox {
 
     /// Measure every later call's budget on `clock`.
     pub(crate) fn set_clock(&mut self, clock: DeadlineClock) {
+        if let DeadlineClock::ThreadCpu { .. } = clock {
+            // Any one-time set-up the thread clock needs (on Windows, measuring
+            // its rate) happens here, not inside a call an outer clock times.
+            thread_cpu_s();
+        }
         self.clock = clock;
     }
 
@@ -512,23 +517,54 @@ pub(crate) fn thread_cpu_s() -> f64 {
     ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
 }
 
+/// On Windows the thread's cycle count, which counts exactly while the thread
+/// runs, at the rate [`cycles_per_s`] measured. `GetThreadTimes` is not used:
+/// it moves only at the scheduler's tick (about 15.6 ms), so it would stop a law
+/// before its budget or a tick after it.
+/// The Sine core's per-call guard keeps the same clock (`hertzforge-sine`,
+/// `law::ThreadCpuClock`).
 #[cfg(windows)]
 pub(crate) fn thread_cpu_s() -> f64 {
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
-    let zero = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let (mut c, mut e, mut k, mut u) = (zero, zero, zero, zero);
-    // SAFETY: the pseudo-handle is always valid for the calling thread, and the
-    // four FILETIMEs are valid and writable.
-    let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) };
-    if ok == 0 {
+    // The rate first: measuring it (once) spins, and that must come before
+    // the count this reading returns, not after it.
+    let Some(rate) = cycles_per_s() else {
         return fallback_s();
-    }
-    let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64;
-    (t(k) + t(u)) * 100e-9
+    };
+    thread_cycles().map_or_else(fallback_s, |c| c as f64 / rate)
+}
+
+#[cfg(windows)]
+fn thread_cycles() -> Option<u64> {
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+    let mut cycles = 0u64;
+    // SAFETY: the pseudo-handle is always valid for the calling thread, and
+    // `cycles` is valid and writable.
+    let ok = unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+    (ok != 0).then_some(cycles)
+}
+
+/// The thread cycle counter's rate, cycles per second, measured once against
+/// real time while the measuring thread spins. A thread gains cycles only while
+/// it runs, so a spin the scheduler interrupts reads a lower rate, never a
+/// higher one: the highest of five 2 ms spins is the rate. If anything reads
+/// low, a law is charged a little more than its time, never less.
+#[cfg(windows)]
+fn cycles_per_s() -> Option<f64> {
+    use std::sync::OnceLock;
+    static RATE: OnceLock<Option<f64>> = OnceLock::new();
+    *RATE.get_or_init(|| {
+        let mut best = 0.0_f64;
+        for _ in 0..5 {
+            let (c0, t0) = (thread_cycles()?, Instant::now());
+            while t0.elapsed() < Duration::from_millis(2) {
+                std::hint::spin_loop();
+            }
+            let (c1, dt) = (thread_cycles()?, t0.elapsed().as_secs_f64());
+            best = best.max(c1.saturating_sub(c0) as f64 / dt);
+        }
+        (best > 0.0).then_some(best)
+    })
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -546,6 +582,34 @@ fn fallback_s() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The thread's CPU clock resolves a millisecond: a thread that spins for
+    /// 1 ms of real time is charged about 1 ms, not nothing and not a whole
+    /// scheduler tick. A clock that moves only at the scheduler's tick (as
+    /// `GetThreadTimes` on Windows does, about 15.6 ms) would stop a law before
+    /// its budget or a tick after it. A spin the scheduler interrupts reads
+    /// less, so most of 20 spins, not all, must read near their time.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn the_thread_cpu_clock_resolves_a_millisecond() {
+        // Any one-time set-up the clock needs happens off the measurement.
+        thread_cpu_s();
+        let mut near = 0;
+        for _ in 0..20 {
+            let (c0, t0) = (thread_cpu_s(), Instant::now());
+            while t0.elapsed() < Duration::from_millis(1) {
+                std::hint::spin_loop();
+            }
+            let (cpu, wall) = (thread_cpu_s() - c0, t0.elapsed().as_secs_f64());
+            if cpu > 0.5 * wall && cpu < 1.5 * wall {
+                near += 1;
+            }
+        }
+        assert!(
+            near >= 15,
+            "{near} of 20 spins were charged near their time"
+        );
+    }
 
     #[test]
     fn the_capture_keeps_the_tail_and_counts_what_it_dropped() {
