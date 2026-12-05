@@ -39,9 +39,13 @@ NOT_READ_BY_RUST = ('src/hertzforge/', 'tests/', 'ui/', 'docs/', 'site/')
 NOT_READ_BY_RUST_FILES = ('pyproject.toml',)
 
 # Paths under those folders that Rust does read: tests/data holds a modal
-# test's windows the modal test crate is checked against, and the controller
-# scan in hertzforge-hal-sim walks ui/src-tauri.
-READ_BY_RUST = ('tests/data/', 'ui/src-tauri/')
+# test's windows the modal test crate is checked against.
+READ_BY_RUST = ('tests/data/',)
+
+# Kinds of file under ui/ that Rust reads: the sim-leak lint in hertzforge-hal-sim
+# (tests/no_sim_leak.rs) walks ui/ for Cargo.toml manifests and ui/src-tauri/src
+# for Rust sources. The shell has neither today, and one added would be read.
+UI_READ_BY_RUST = ('.rs', '/Cargo.toml')
 
 RUST_SOURCES = ('crates', 'modules', 'abi', 'laws')
 
@@ -53,6 +57,8 @@ def reaches_rust(path: str) -> bool:
     """Whether a change to `path` (relative to the tree, with forward
     slashes) can change what the Rust build or its tests do."""
     if path.startswith(READ_BY_RUST):
+        return True
+    if path.startswith('ui/') and path.endswith(UI_READ_BY_RUST):
         return True
     if path.startswith(NOT_READ_BY_RUST) or path in NOT_READ_BY_RUST_FILES:
         return False
