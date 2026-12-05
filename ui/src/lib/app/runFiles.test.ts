@@ -154,6 +154,20 @@ describe('Delete Run', () => {
 			expect(await new RunFiles(h).deleteRun(FOLDER)).toBe(true);
 		});
 
+		it('is refused when it is the record of a live MIMO Mixed Mode or Playback run', async () => {
+			for (const [method, state, words] of [
+				['mimo_mixed.state', 'running', 'is the record of a MIMO Mixed Mode test that is live now'],
+				['playback.state', 'starting', 'is the record of a Playback run that is live now']
+			] as const) {
+				const { h, calls, asked } = unclean({ ...IDLE, [method]: { state, record: { folder: FOLDER } } });
+				const files = new RunFiles(h);
+				expect(await files.deleteRun(FOLDER)).toBe(false);
+				expect(asked).toEqual([]);
+				expect(calls.filter((c) => c.params.dry_run !== true)).toEqual([]);
+				expect(files.refusal).toContain(words);
+			}
+		});
+
 		it('is asked about again just before the delete, and refused when its run went live meanwhile', async () => {
 			const { h, calls, asked } = unclean(IDLE, { ...IDLE, 'random.state': { state: 'armed', record: { folder: FOLDER } } });
 			const files = new RunFiles(h);
