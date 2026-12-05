@@ -399,7 +399,11 @@ class IterativeSolver:
         wanted = max(int(count) - rigid, 1)
         # read through the module, so a test that sets the machine's
         # memory sets it for both solves
-        room = MEMORY_SHARE * sparse_solve.physical_memory()
+        try:
+            room = MEMORY_SHARE * sparse_solve.physical_memory()
+        except OSError as error:
+            raise sparse_solve.memory_unread(
+                error, "the solve's size cannot be checked against it") from None
         for batch in dict.fromkeys(min(width, wanted) for width in (wanted, *BATCHES)):
             needed = iterative_memory(self.held, self.shifted, count, rigid, self.full_dof,
                                       batch)
