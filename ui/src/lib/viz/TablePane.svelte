@@ -26,7 +26,7 @@
 	import Self from './TablePane.svelte';
 	import { mark, marked, markedRow } from './marks.svelte';
 	import { markedBy } from './pick';
-	import { blockText, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, spanned, tableHtml, tableText, toggled, type Block } from './table';
+	import { blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, spanned, tableHtml, tableText, toggled, type Block } from './table';
 
 	interface Props {
 		view: TableView;
@@ -166,6 +166,20 @@
 		if (id === undefined || id === rowPicked) return;
 		rowPicked = id;
 		onrowpick(id);
+	});
+	// the row the views beside the table are drawn for (`select.current`), picked somewhere else (a
+	// station clicked on the geometry): selected here without running the pick again
+	$effect(() => {
+		const current = view.select?.current;
+		if (current === undefined || !onrowpick) return;
+		untrack(() => {
+			const row = currentRow(view, known, block);
+			if (row === null) return;
+			rowPicked = current;
+			anchor = { row, col: 0 };
+			focus = { row, col: 0 };
+			reveal(row, true);
+		});
 	});
 	// a table whose rows are marked with other views (`view.marks`): the rows selected mark their
 	// nodes in the 3-D view, and nodes marked there or in the tree are these rows, highlighted

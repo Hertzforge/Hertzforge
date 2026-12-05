@@ -103,8 +103,14 @@ titled with the average: each station a point at its node, colored by its TRAC f
 app's color scale. A station with no score is gray, the picked station is drawn larger, and the
 note gives the mean over the stations scored and how many stations are not on the geometry. sTRAC
 is colored about its ideal of 1, out to the station farthest from 1 and never narrower than 0.95
-to 1.05, so a set of gains close to 1 still shows which stations are off. Click a station to draw
-its traces; a node that holds more than one station steps to the next on each click.
+to 1.05, so a set of gains close to 1 still shows which stations are off. A color bar under the
+view gives the scale. Click a station to draw its traces and select its row in the score table; a
+node that holds more than one station steps to the next on each click.
+
+With the geometry drawn, the reading puts it across the top, the traces and the stage under it, and
+the score table and summary in a column beside them. Each pane has a Hide button that folds it to
+its title so the others in its column take the room: hide the traces or the stage to give the
+geometry the height, and it stays hidden as other stations are picked.
 
 A finite element model of the same structure, in the same frame, picked as FEM overlay, is drawn
 gray and see-through under the points. A contour colors the model instead: each of its nodes takes

@@ -79,6 +79,8 @@ FEM = Param('fem', 'FEM overlay', 'enum', options_from='objects:geometry', defau
 
 #: the stations a saved comparison overlays at once when several are picked
 DRAWN = 6
+#: the name each pane of a comparison's reading is folded by, in the order drawn
+PANES = ('comparison.traces', 'comparison.stage', 'comparison.scores', 'comparison.summary')
 #: points a trace is drawn with, its peaks kept
 TRACE_POINTS = 4000
 #: points the stage draws in all, its traces sharing them
@@ -200,6 +202,8 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
                      'Note'], cells)
     if select is not None:
         table['select'] = {**select, 'param': 'station', 'column': 0}
+        if len(stations) == 1:
+            table['select']['current'] = str(stations[0] + 1)
     scored = [row for row in rows if row['trac'] is not None]
     summary = [v.row('Window', f'{data.start:g} s to {data.stop:g} s', None, 'info'),
                v.row('Samples in the window', float(rows[0]['samples']), '', 'info'),
@@ -214,8 +218,13 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
     else:
         summary.append(v.row('Mean TRAC', 'not read: no station could be scored', None, 'warn'))
     summary.append(v.row('Note', NOTHING_FITTED, None, 'info'))
-    return [plot, comparison_stage(data, rows, labels, stations), table,
-            v.reading(f'{title}: {first} against {second}', summary)]
+    views = [plot, comparison_stage(data, rows, labels, stations), table,
+             v.reading(f'{title}: {first} against {second}', summary)]
+    # the plot's title follows the station and the table's the window, so each pane is
+    # folded by a name of its own, or a pick would open the one the user hid
+    for view, pane in zip(views, PANES):
+        view['pane'] = pane
+    return views
 
 
 def _names(text: str) -> list[str]:
@@ -362,6 +371,9 @@ def scores_reading(project: Any, name: str, params: dict[str, Any], op: str,
     shown = score_map(project, name, geometry, score,
                       {'points': 'points', 'contour': 'nearest', 'smooth': 'smooth'}[draw], fem,
                       current=current, pick=(op, held))
+    shown['pane'] = 'comparison.geometry'
+    # drawn across the top of the traces and the stage, the table and summary beside them
+    shown['place'] = 'top'
     return [shown, *views]
 
 
@@ -539,6 +551,7 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
     station `current` is drawn larger, and with `pick` (an operation and
     its params) a click on a station runs it with the station's `node`."""
     from hertzforge.core.time_compare import scores, spread_scores, station_positions
+    from hertzforge.drawing.theme import VIRIDIS
 
     from .mesh import drawn_mesh
     from .ops_geometry import _drawn
@@ -608,6 +621,8 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
     if missing:
         said += f'; {missing} station{"s" * (missing != 1)} not on {geometry_name}'
     view['note'] = said + '.'
+    view['legend'] = {'title': label, 'low': float(low), 'high': float(high),
+                      'colors': [f'#{r:02x}{g:02x}{b:02x}' for r, g, b in VIRIDIS]}
     if pick is not None:
         # one row a node, since a click picks a node and the service steps through its stations
         nodes: list[int] = []

@@ -67,6 +67,12 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 Every result and every live event carries `views`, a list the shell renders with its shared viz
 kit. Services never send pixels and the shell never computes the numbers.
 
+When a selection shows several views, or a reading holds a 3-D view with a `place`, each view is a
+pane with a Hide button that folds it to its title so the others take the frame. The shell
+remembers a fold by the view's `pane` (optional, a string), or else by its title up to " of ". A
+view whose title follows what is picked sends a `pane`, so a pick does not open a pane that was
+hidden: a time comparison's traces are titled with the station drawn.
+
 **`spectrum`** (also used for any x-y line data)
 
 ```
@@ -260,6 +266,12 @@ pick's `to_si` (`[scale, offset]`, absent where the view's unit is already meter
 
 A `shape3d` with `opacity` (below 1) opens with its surface that see-through, so places marked on
 surfaces inside the model show; the view's own slider changes it after.
+
+A `shape3d` colored by a value carries `legend` (`{"title","low","high","colors"}`): the shell draws
+a color bar titled `title`, running through `colors` (`#rrggbb`, evenly spaced) from `low` to
+`high`, the scale the service colored the view with. A time comparison's scores on its geometry
+send one. With `"place":"top"` the 3-D view is drawn across the top of the plots that come with
+it, the tables and readings in a column beside them, in place of the 3-D view down the left.
 
 A `point` click sends `x`, `y` and `z` in the view's unit: where it lands on the model's surface,
 on the model's plane when the model is flat, or else at the depth of the node nearest it. A
@@ -582,7 +594,10 @@ that are not tables take the places of the ones beside the table. The coordinate
 it: `project.view_entities` with `cs`, which puts the arrows and rings (`gizmo`) on the system of
 the row picked. A time comparison's score table has it too, with no `edit`: its rows are picked
 though nothing in them is typed, and `station` draws that station's two traces over each other
-(`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one). Typing in the row's origin or rotation cells and dragging the arrows and rings do
+(`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one).
+`current` (optional) is the cell in `column` of the row the views answered are drawn for: the shell
+selects that row without running `op` again, so a station clicked on the geometry is the row
+highlighted. Typing in the row's origin or rotation cells and dragging the arrows and rings do
 the same thing, and each answers with the table and the gizmo where the system now is. A click in
 the view places a node or a coordinate system only in the views of `project.add_node` and
 `project.add_coordinate_system`, which preview; the table's views carry no `pick` for them. A
