@@ -283,6 +283,8 @@ async fn sim_2_hold_resume_reverse_jog_goto_level_adjust_and_stop() {
         .filter(|e| e["kind"] == "level" && e["data"]["level_db"] == -7.0)
         .collect();
     assert_eq!(steps.len(), 1, "{steps:?}");
+    // The command's entry says the level it moved from.
+    assert_eq!(steps[0]["data"]["from_db"], -6.0, "{steps:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -64,6 +64,48 @@ pub const PUBLISH_PERIOD: Duration = Duration::from_millis(200);
 /// The identification's random seed.
 const SYSID_SEED: u64 = 0x5EED_0001;
 
+/// Two levels the same to the controller's arithmetic.
+const LEVEL_EPS: f64 = 1e-9;
+
+/// How many chunks (a quarter second of station time each) a level command's
+/// change may take to land before a change to its level is no longer its own.
+const LEVEL_ASK_CHUNKS: u32 = 8;
+
+/// A level command not yet seen to land: the level it moves to, and the chunks
+/// left before it is given up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LevelAsk {
+    to_db: f64,
+    chunks_left: u32,
+}
+
+impl LevelAsk {
+    fn new(to_db: f64) -> LevelAsk {
+        LevelAsk {
+            to_db,
+            chunks_left: LEVEL_ASK_CHUNKS,
+        }
+    }
+
+    /// The controller changed the level to `to_db`: whether that is the asked
+    /// change, which then has landed.
+    fn take(ask: &mut Option<LevelAsk>, to_db: f64) -> bool {
+        let landed = ask.is_some_and(|a| (a.to_db - to_db).abs() <= LEVEL_EPS);
+        if landed {
+            *ask = None;
+        }
+        landed
+    }
+
+    /// One chunk has run: an ask left waiting `LEVEL_ASK_CHUNKS` chunks is given up.
+    fn age(ask: &mut Option<LevelAsk>) {
+        match ask {
+            Some(a) if a.chunks_left > 0 => a.chunks_left -= 1,
+            _ => *ask = None,
+        }
+    }
+}
+
 /// A publish, as the service hears it: the run id and the view published.
 pub type Notice = (String, Arc<SineView>);
 
@@ -389,9 +431,9 @@ struct Actor {
     /// How the run log names the sender of the last level command: the level
     /// change the controller reports for it is theirs.
     level_by: Option<String>,
-    /// A level command is being settled: the level change the controller reports
-    /// meanwhile is the command's, logged where the command is taken.
-    level_asked: bool,
+    /// A level command not yet seen to land: the controller's change to its level
+    /// is the command's, logged where the command is taken.
+    level_asked: Option<LevelAsk>,
     /// How a requested stop ends the run, and who asked; `None`: no stop asked.
     stop: Option<(&'static str, String)>,
     /// Station time when the controlled stop was asked.
@@ -473,7 +515,7 @@ pub fn spawn(
             table: ChannelTable::new(),
             forwarded: 0,
             level_by: None,
-            level_asked: false,
+            level_asked: None,
             stop: None,
             stop_at_t: None,
             t_before: None,
@@ -1322,6 +1364,7 @@ impl Actor {
         // status, services its capture and advances its own state (full level, the
         // schedule's end) between chunks only.
         let r = svc.run_chunk();
+        LevelAsk::age(&mut self.level_asked);
         let mut last_block: Option<(Vec<f32>, usize)> = None;
         svc.service_analysis_tapped(|blk, stride| last_block = Some((blk.to_vec(), stride)));
         if let Some((blk, stride)) = last_block {
@@ -1652,6 +1695,7 @@ impl Actor {
                 return;
             }
             let alive = svc.run_chunk();
+            LevelAsk::age(&mut self.level_asked);
             svc.service_analysis_tapped(|_, _| {});
             self.forward_log_now();
             match alive {
@@ -1729,14 +1773,27 @@ impl Actor {
             }
             e => refuse("wrong_state", e.to_string()),
         })?;
-        self.level_asked = true;
+        let from = self.view.level_db;
+        let to = match target {
+            LevelTarget::To(to) => Some(to),
+            LevelTarget::Delta(d) => {
+                let lo = levels.iter().copied().fold(f64::INFINITY, f64::min);
+                let hi = levels.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                from.filter(|_| lo <= hi).map(|f| (f + d).clamp(lo, hi))
+            }
+        };
+        // Until the controller is seen to take it: on its next tick as a rule, but
+        // a change that lands after the chunk below is the command's all the same.
+        self.level_asked = to
+            .filter(|t| from.is_none_or(|f| (f - t).abs() > LEVEL_EPS))
+            .map(LevelAsk::new);
         self.settle_command();
-        self.level_asked = false;
         let level = self.view.level_db.unwrap_or(0.0);
+        let logged = to.unwrap_or(level);
         self.shared.add_log_data(
             "level",
-            format!("level {}, from {by}", db(level)),
-            Some(json!({"level_db": level, "by": by, "action": "level"})),
+            format!("level {}, from {by}", db(logged)),
+            Some(json!({"level_db": logged, "from_db": from, "by": by, "action": "level"})),
         );
         Ok(level)
     }
@@ -2365,7 +2422,11 @@ impl Actor {
                     ),
                 )),
                 // The commanded change is logged once, by the level command.
-                EventKind::LevelChange { .. } if std::mem::take(&mut self.level_asked) => None,
+                EventKind::LevelChange { to_db, .. }
+                    if LevelAsk::take(&mut self.level_asked, *to_db) =>
+                {
+                    None
+                }
                 EventKind::LevelChange {
                     from_db,
                     to_db,
@@ -2936,6 +2997,31 @@ mod tests {
             waited(true, 1.0) >= 0.030,
             "hardware did not charge the wait"
         );
+    }
+
+    #[test]
+    fn a_level_command_keeps_its_change_until_it_lands_and_for_a_bound_only() {
+        // The change lands three chunks after the command: still the command's.
+        let mut ask = Some(LevelAsk::new(-7.0));
+        for _ in 0..3 {
+            LevelAsk::age(&mut ask);
+        }
+        assert!(
+            !LevelAsk::take(&mut ask, -6.0),
+            "another level is not the command's"
+        );
+        assert!(ask.is_some());
+        assert!(LevelAsk::take(&mut ask, -7.0));
+        assert_eq!(ask, None, "a landed change is taken once");
+        assert!(!LevelAsk::take(&mut ask, -7.0));
+        // A change that never comes is given up after the bound.
+        let mut ask = Some(LevelAsk::new(-7.0));
+        for _ in 0..LEVEL_ASK_CHUNKS {
+            LevelAsk::age(&mut ask);
+        }
+        assert!(ask.is_some(), "kept for {LEVEL_ASK_CHUNKS} chunks");
+        LevelAsk::age(&mut ask);
+        assert_eq!(ask, None);
     }
 
     #[test]
