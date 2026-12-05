@@ -22,7 +22,6 @@ from hertzforge.core.shapes import (
     alignment_factor,
     alignment_phases,
     cross_mac,
-    pair_caption,
     scale_ratios,
     synthesize_overlay,
 )
@@ -118,10 +117,6 @@ def test_damping_is_printed_as_a_percentage():
     shapes = _modes()
     assert shapes.mode_label(0) == 'Mode 1 — 10 Hz, 2% damping'
     assert shapes.mode_label(2) == 'Mode 3 — 40.5 Hz', 'undamped says nothing'
-    caption = pair_caption('Test', shapes, 'FEM', shapes, 1, 0)
-    assert caption.splitlines()[:2] == [
-        'Test  mode 2  second  25.0000 Hz  3.000 %',
-        'FEM  mode 1  first  10.0000 Hz  2.000 %']
 
 
 def test_a_matrix_that_does_not_fit_its_coordinates_is_refused_with_both_counts():

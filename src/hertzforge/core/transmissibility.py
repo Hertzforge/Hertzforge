@@ -79,7 +79,8 @@ takes. With no overlap the two counts are equal.
 and returns a `TransmissibilityReading`; `TimeHistory.read_transmissibility`
 computes the spectra from a record, from the same frames its PSDs and
 FRFs use, and `Project.read_transmissibility` reads the one behind an
-FRF in a project. `plot_transmissibility` draws a reading.
+FRF in a project. The service's `project.transmissibility` operation
+sends a reading for the shell to draw.
 
 References
 ----------

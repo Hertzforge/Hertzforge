@@ -695,7 +695,7 @@ class ModalFitSession:
     def synthesis_records(self, include_preview: bool = True) -> np.ndarray:
         """The synthesis of the confirmed modes, and of the previewed mode
         when `include_preview` is set, in the source FRF's record layout,
-        (records, lines). The dashed CMIF is drawn from this."""
+        (records, lines)."""
         modes = list(self.modes)
         if include_preview and self.preview is not None:
             modes.append(self.preview)
