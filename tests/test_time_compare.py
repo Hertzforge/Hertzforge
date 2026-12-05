@@ -117,8 +117,8 @@ def test_hand_pairs_may_join_two_dofs_but_not_two_quantities():
     ([['Test', 0, 'Model', 0], ['Test', 1, 'Model', 0]], 'Model record 1 is in two pairs'),
     ([['Test', 0, 'Model', 5]], 'Model has no record 6'),
     ([['Test', 0, 'Other', 0]], 'a pair names Other, which is not among the sets'),
-    ([['Test', 0, 'Test', 1]], r'^a pair joins Test records 1 and 2: a pair is a record of '
-                               r'one set against a record of another$'),
+    ([['Test', 0, 'Test', 1]], (r'^a pair joins Test records 1 and 2: a pair is a record of '
+                                r'one set against a record of another$')),
 ])
 def test_a_hand_pair_that_cannot_be_read_one_way_is_refused(pairs, message):
     with pytest.raises(ValueError, match=message):
