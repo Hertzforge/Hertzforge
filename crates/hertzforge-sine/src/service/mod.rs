@@ -43,7 +43,7 @@ use engine::{
     ColaState, Command, ControlSnapshot, LimitChannelSpec, SchedulerBuild, SineProcessStep,
     StepBuild, StepHandles,
 };
-pub use engine::{RunMode, RAMP_DB_PER_S};
+pub use engine::{LevelUnderStep, RunMode, RAMP_DB_PER_S};
 
 /// The reference the identification level is under, V pk: the run's drive
 /// ceiling. The burst at `level_db` never exceeds `ceiling * 10^(level_db/20)`, so
@@ -316,6 +316,9 @@ pub enum ServiceError {
     Plant(String),
     /// A capture/snapshot IO error.
     Io(String),
+    /// A level move refused because the drive it needs is under one step of
+    /// the output; the run stays at its level (decided by Kevin, 2026-12-05).
+    LevelUnderStep(LevelUnderStep),
 }
 
 impl std::fmt::Display for ServiceError {
@@ -325,6 +328,7 @@ impl std::fmt::Display for ServiceError {
             ServiceError::BadState(s) => write!(f, "bad state: {s}"),
             ServiceError::Plant(s) => write!(f, "plant error: {s}"),
             ServiceError::Io(s) => write!(f, "io error: {s}"),
+            ServiceError::LevelUnderStep(r) => write!(f, "{}", level_under_step_words(r)),
         }
     }
 }
@@ -2702,6 +2706,7 @@ impl SineService {
             self.transition(RunState::CoherenceHold);
             return Ok(false);
         }
+        self.note_rungs_under_step();
         if self.cfg.review_hold {
             self.log.push(EventKind::Note {
                 text: format!(
@@ -2716,6 +2721,80 @@ impl SineService {
         }
         self.engage()?;
         Ok(true)
+    }
+
+    /// Warn, at the identification, of each scheduled rung whose drive at the
+    /// identified gain would be under one step of the output somewhere in the
+    /// band: the output cannot make it there, and a rung that moves the level
+    /// down to it will be refused (decided by Kevin, 2026-12-05). The lowest
+    /// drive the rung needs is the profile's target over the identified `|H|`
+    /// at a trusted bin in the band. A station that reports no step is not
+    /// judged.
+    fn note_rungs_under_step(&mut self) {
+        let Some(step) = self
+            .backend
+            .as_ref()
+            .and_then(|b| b.output_step_v())
+            .filter(|s| s.is_finite() && *s > 0.0)
+        else {
+            return;
+        };
+        let Some(frf) = self.frf.as_ref() else {
+            return;
+        };
+        let (lo, hi) = self.band;
+        // The trusted bins the run plays: those in its band, or, for a band
+        // narrower than the grid (a dwell), the trusted bin nearest it.
+        let bins: Vec<usize> = (0..frf.freqs.len())
+            .filter(|&k| frf.trusted[k] && frf.h_mag[k].is_finite() && frf.h_mag[k] > 0.0)
+            .collect();
+        let mut played: Vec<usize> = bins
+            .iter()
+            .copied()
+            .filter(|&k| frf.freqs[k] >= lo && frf.freqs[k] <= hi)
+            .collect();
+        if played.is_empty() {
+            let mid = 0.5 * (lo + hi);
+            played.extend(bins.iter().copied().min_by(|&a, &b| {
+                (frf.freqs[a] - mid)
+                    .abs()
+                    .total_cmp(&(frf.freqs[b] - mid).abs())
+            }));
+        }
+        // The lowest drive the profile needs at 0 dB, and where.
+        let lowest = played
+            .iter()
+            .filter_map(|&k| {
+                let f = frf.freqs[k];
+                let t = self.cfg.profile.target_accel_g_pk(f)?;
+                (t.is_finite() && t > 0.0).then_some((t / frf.h_mag[k], f))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((drive_0db, at_hz)) = lowest else {
+            return;
+        };
+        let mut rungs = self.cfg.ladder.table_db.clone();
+        rungs.dedup();
+        let notes: Vec<String> = rungs
+            .iter()
+            .filter_map(|&l| {
+                let d = drive_0db * 10f64.powf(l / 20.0);
+                (d < step).then(|| {
+                    format!(
+                        "the schedule's rung at {} dB needs about {} pk at {:.2} Hz at the \
+                         identified gain, under one step of the output ({}): the output \
+                         cannot make it there, and a move down to it will be refused",
+                        l,
+                        volts3(d),
+                        at_hz,
+                        volts3(step)
+                    )
+                })
+            })
+            .collect();
+        for text in notes {
+            self.log.push(EventKind::Note { text });
+        }
     }
 
     /// Release the [`RunState::AwaitingReview`] park: build the step and engage.
@@ -3802,6 +3881,18 @@ impl SineService {
                 },
             });
         }
+        // Level moves the controller refused because their drive would be under
+        // one output step (decided by Kevin, 2026-12-05).
+        let refused = self
+            .step
+            .as_mut()
+            .map(|s| s.take_level_refusals())
+            .unwrap_or_default();
+        for r in refused {
+            self.log.push(EventKind::Note {
+                text: level_under_step_words(&r),
+            });
+        }
         // A drive under one step of the output: the station cannot make it, and a
         // run asking for it reads nothing and aborts low with no other reason in
         // the record (bench S6a, 2026-12-04). Logged when it starts and ends.
@@ -4155,12 +4246,32 @@ impl SineService {
         Ok(applied)
     }
     /// Manual: step the ladder level by `delta_db`.
+    ///
+    /// Refused, with the level left where it is, when the move is down and the
+    /// drive it needs is under one step of the output
+    /// ([`ServiceError::LevelUnderStep`]); the controller refuses it again on
+    /// the tick if the drive has moved since.
     pub fn step_level(&self, delta_db: f64) -> Result<(), ServiceError> {
+        if let Some(to) = self.step.as_ref().map(|s| s.level_after_step(delta_db)) {
+            self.refuse_level_under_step(to)?;
+        }
         self.post(Command::StepLevel(delta_db))
     }
-    /// Manual: jump to ladder rung `i`.
+    /// Manual: jump to ladder rung `i`. Refused as [`SineService::step_level`]
+    /// is.
     pub fn jump_to_level(&self, i: usize) -> Result<(), ServiceError> {
+        if let Some(&to) = self.cfg.ladder.table_db.get(i) {
+            self.refuse_level_under_step(to)?;
+        }
         self.post(Command::JumpLevel(i))
+    }
+    /// A level move to `to_db` refused because its drive would be under one
+    /// output step.
+    fn refuse_level_under_step(&self, to_db: f64) -> Result<(), ServiceError> {
+        match self.step.as_ref().and_then(|s| s.level_under_step(to_db)) {
+            Some(r) => Err(ServiceError::LevelUnderStep(r)),
+            None => Ok(()),
+        }
     }
     /// Command a level in dB, resolved to the NEAREST ladder rung. Returns the
     /// rung level actually applied (the echo), never the request.
@@ -4180,6 +4291,7 @@ impl SineService {
                     )))
                 },
             )?;
+        self.refuse_level_under_step(applied)?;
         self.post(Command::SetLevelDb(db))?;
         Ok(applied)
     }
@@ -5112,6 +5224,23 @@ pub use report::{
 
 /// A drive voltage to three figures for the words of a log note: in uV under a
 /// millivolt, where a DAC step lives, and in V otherwise.
+/// A refused level move in the log's and the refusal's words.
+fn level_under_step_words(r: &LevelUnderStep) -> String {
+    format!(
+        "{} {} dB is refused: the drive it needs, {} pk, is under one step of the \
+         output ({}), so the output could not make it; the run stays at {} dB",
+        if r.scheduled {
+            "the schedule's rung at"
+        } else {
+            "the level change to"
+        },
+        r.to_db,
+        volts3(r.needed_vpk),
+        volts3(r.step_v),
+        r.from_db
+    )
+}
+
 fn volts3(v: f64) -> String {
     let (x, unit) = if v.abs() < 1e-3 {
         (v * 1e6, "uV")

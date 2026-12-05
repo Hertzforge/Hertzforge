@@ -1653,7 +1653,29 @@ impl Actor {
                 }
             }
         }
-        .map_err(|e| refuse("wrong_state", e.to_string()))?;
+        .map_err(|e| match e {
+            // A level whose drive would be under one output step (decided by
+            // Kevin, 2026-12-05): the run stays where it is, and the log says so.
+            ServiceError::LevelUnderStep(r) => {
+                let mut text = e.to_string();
+                if let Some(c) = text.get(..1) {
+                    text = format!("{}{}.", c.to_uppercase(), &text[1..]);
+                }
+                let detail = json!({
+                    "level_db": num(r.from_db),
+                    "to_db": num(r.to_db),
+                    "needed_vpk": num(super::profile::sig(r.needed_vpk, 4)),
+                    "output_step_v": num(super::profile::sig(r.step_v, 4)),
+                });
+                self.shared.add_log_data(
+                    "note",
+                    text.clone(),
+                    Some(json!({"action": "level_refused", "by": "operator", "detail": detail})),
+                );
+                refuse("level_under_output_step", text).with_detail(detail)
+            }
+            e => refuse("wrong_state", e.to_string()),
+        })?;
         let before = self.view.level_db;
         self.settle_command();
         let level = self.view.level_db.unwrap_or(0.0);

@@ -94,7 +94,7 @@ pub use service::report::{
 };
 #[cfg(feature = "service")]
 pub use service::{
-    RunMode, ServiceError, SineDisplayChannel, SineDisplaySnapshot, SineService,
+    LevelUnderStep, RunMode, ServiceError, SineDisplayChannel, SineDisplaySnapshot, SineService,
     SineSnapshotPayload,
 };
 pub use sweep_raster::{resample_at, SweepRaster, TracePoint, SWEEP_RASTER_POINTS};

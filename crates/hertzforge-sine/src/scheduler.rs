@@ -1209,6 +1209,14 @@ pub struct LadderPlan {
     /// MANUAL: rung rules are evaluated and reported but never acted on. See the
     /// type doc; the operator owns every level move while this is set.
     manual: bool,
+    /// The lowest level the output can make at the drive in force, dB: a rung
+    /// that would move the level down under it is refused and the ladder stays
+    /// (see [`LadderPlan::set_floor_db`]). `None`: no floor known.
+    floor_db: Option<f64>,
+    /// A rung refused for the floor and not yet taken by the caller.
+    refused: Option<(usize, f64)>,
+    /// The last rung refused, so a rung whose rule stays met is reported once.
+    refused_idx: Option<usize>,
 }
 
 impl LadderPlan {
@@ -1253,7 +1261,54 @@ impl LadderPlan {
             held: false,
             done: false,
             manual: false,
+            floor_db: None,
+            refused: None,
+            refused_idx: None,
         })
+    }
+
+    /// The lowest level the output can make, dB, at the drive in force: one
+    /// output step's worth (decided by Kevin, 2026-12-05). A rung that would
+    /// move the level DOWN under it is refused: the ladder stays on its rung and
+    /// the caller is told once ([`LadderPlan::take_refused_rung`]). `None`
+    /// clears it: a station that reports no step behaves as before.
+    pub fn set_floor_db(&mut self, floor: Option<f64>) {
+        self.floor_db = floor.filter(|f| f.is_finite());
+    }
+
+    /// The rung refused for the floor since the last call, and its level.
+    pub fn take_refused_rung(&mut self) -> Option<(usize, f64)> {
+        self.refused.take()
+    }
+
+    /// The level table, dB.
+    pub fn table_db(&self) -> &[f64] {
+        &self.cfg.table_db
+    }
+
+    /// The level [`LadderPlan::step_db`] would move to, without moving.
+    pub fn level_after_step(&self, delta_db: f64) -> f64 {
+        if delta_db.is_nan() {
+            return self.level_db;
+        }
+        let (lo, hi) = self.table_range();
+        (self.level_db + delta_db).clamp(lo, hi)
+    }
+
+    fn table_range(&self) -> (f64, f64) {
+        let lo = self
+            .cfg
+            .table_db
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let hi = self
+            .cfg
+            .table_db
+            .iter()
+            .copied()
+            .fold(f64::NEG_INFINITY, f64::max);
+        (lo, hi)
     }
 
     /// Set AUTO (`false`) / MANUAL (`true`). See the type doc.
@@ -1330,6 +1385,14 @@ impl LadderPlan {
         if self.rung_idx + 1 >= self.cfg.table_db.len() {
             self.done = true;
         } else {
+            let next = self.cfg.table_db[self.rung_idx + 1];
+            if next < self.level_db && self.floor_db.is_some_and(|f| next < f) {
+                if self.refused_idx != Some(self.rung_idx + 1) {
+                    self.refused_idx = Some(self.rung_idx + 1);
+                    self.refused = Some((self.rung_idx + 1, next));
+                }
+                return;
+            }
             self.rung_idx += 1;
             self.level_db = self.cfg.table_db[self.rung_idx];
             self.rung_elapsed_s = 0.0;
@@ -1367,19 +1430,7 @@ impl LadderPlan {
         if delta_db.is_nan() {
             return self.level_db;
         }
-        let lo = self
-            .cfg
-            .table_db
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        let hi = self
-            .cfg
-            .table_db
-            .iter()
-            .copied()
-            .fold(f64::NEG_INFINITY, f64::max);
-        self.level_db = (self.level_db + delta_db).clamp(lo, hi);
+        self.level_db = self.level_after_step(delta_db);
         self.anchor_rung();
         self.level_db
     }

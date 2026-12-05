@@ -422,6 +422,24 @@ impl StatusCell {
     }
 }
 
+/// A level move refused because the drive it needs is under one step of the
+/// station's output: the output cannot make it, and a run asking for it reads
+/// nothing and aborts low (bench S6a, 2026-12-04). The run stays at `from_db`.
+/// Decided by Kevin, 2026-12-05.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LevelUnderStep {
+    /// The level the run is at, and stays at, dB.
+    pub from_db: f64,
+    /// The level refused, dB.
+    pub to_db: f64,
+    /// The drive the refused level needs, volts peak.
+    pub needed_vpk: f64,
+    /// One step of the output, volts.
+    pub step_v: f64,
+    /// A scheduled rung (`true`) or an operator's move.
+    pub scheduled: bool,
+}
+
 /// The stop / abort drive ramp, in dB PER SECOND.
 ///
 /// This used to be `scale *= 0.999` per FRAME, which is a rate-dependent law
@@ -849,6 +867,9 @@ pub struct SineProcessStep {
     output_step_v: f64,
     under_step_ticks: u32,
     under_step_after_ticks: u32,
+    /// Level moves refused because their drive would be under one output step,
+    /// not yet taken by the service (see [`LevelUnderStep`]).
+    level_refusals: Vec<LevelUnderStep>,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1203,6 +1224,7 @@ impl SineProcessStep {
             drive_clamped: false,
             output_step_v: 0.0,
             under_step_ticks: 0,
+            level_refusals: Vec::new(),
             // A quarter second, so the engage lead-in and a level ramp passing
             // through small drives are not named.
             under_step_after_ticks: ((0.25 * b.fs_hz) / b.control_tick_frames.max(1) as f64)
@@ -1325,6 +1347,79 @@ impl SineProcessStep {
     pub fn drive_under_step(&self) -> Option<(f64, f64)> {
         (self.under_step_ticks >= self.under_step_after_ticks)
             .then_some((self.current_drive_scale, self.output_step_v))
+    }
+
+    /// Whether a move of the level DOWN to `to_db` would ask for a drive under
+    /// one output step, and if so the drive it needs (the drive in force scaled
+    /// by the move, as a level change scales it) and the step. `None` when it
+    /// would not, when the move is not down, and when nothing is known to judge
+    /// by: no step reported, no drive in force, or the drive ramping down. A move
+    /// up is never refused: it can only bring the drive nearer the step.
+    pub fn level_under_step(&self, to_db: f64) -> Option<LevelUnderStep> {
+        let from_db = self.ladder.level_db();
+        let drive = self.current_drive_scale;
+        if !(self.output_step_v > 0.0
+            && !self.ramping_down
+            && drive.is_finite()
+            && drive > 0.0
+            && to_db.is_finite()
+            && to_db < from_db - 1e-9)
+        {
+            return None;
+        }
+        let needed = drive * 10f64.powf((to_db - from_db) / 20.0);
+        (needed < self.output_step_v).then_some(LevelUnderStep {
+            from_db,
+            to_db,
+            needed_vpk: needed,
+            step_v: self.output_step_v,
+            scheduled: false,
+        })
+    }
+
+    /// The level under which the output cannot make the drive, dB: the level
+    /// in force lowered by the drive's margin over one output step. `None` when
+    /// [`Self::level_under_step`] has nothing to judge by.
+    fn drive_floor_db(&self) -> Option<f64> {
+        let drive = self.current_drive_scale;
+        (self.output_step_v > 0.0 && !self.ramping_down && drive.is_finite() && drive > 0.0)
+            .then(|| self.ladder.level_db() + 20.0 * (self.output_step_v / drive).log10())
+    }
+
+    /// The level a manual step of `delta_db` would move to, without moving.
+    pub fn level_after_step(&self, delta_db: f64) -> f64 {
+        self.ladder.level_after_step(delta_db)
+    }
+
+    /// The level moves refused since the last call (operator moves and
+    /// scheduled rungs), oldest first.
+    pub fn take_level_refusals(&mut self) -> Vec<LevelUnderStep> {
+        std::mem::take(&mut self.level_refusals)
+    }
+
+    /// The level a level command would move to, without moving.
+    fn level_for(&self, cmd: &Command) -> Option<f64> {
+        match *cmd {
+            Command::StepLevel(ddb) => Some(self.ladder.level_after_step(ddb)),
+            Command::JumpLevel(i) => self.ladder.table_db().get(i).copied(),
+            Command::SetLevelDb(db) => {
+                LadderPlan::nearest_rung(self.ladder.table_db(), db).map(|(_, l)| l)
+            }
+            _ => None,
+        }
+    }
+
+    /// Refuse a level command whose drive would be under one output step: the
+    /// level stays and the refusal is kept for the service to log. `true` when
+    /// refused.
+    fn refuse_level_under_step(&mut self, cmd: &Command) -> bool {
+        match self.level_for(cmd).and_then(|to| self.level_under_step(to)) {
+            Some(r) => {
+                self.level_refusals.push(r);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Count the ticks the drive in force has been under one output step.
@@ -2531,6 +2626,20 @@ impl SineProcessStep {
     /// Advance the active scheduler (and, for sweep, feed completed sweeps into
     /// the ladder). All hold/level state lives in the scheduler + ladder.
     fn advance_scheduler(&mut self, dt: f64) {
+        // A rung that would move the level down under one output step is
+        // refused (decided by Kevin, 2026-12-05): the ladder is told the floor.
+        let floor = self.drive_floor_db();
+        self.ladder.set_floor_db(floor);
+        self.advance_scheduler_inner(dt);
+        if let Some((_, to_db)) = self.ladder.take_refused_rung() {
+            if let Some(mut r) = self.level_under_step(to_db) {
+                r.scheduled = true;
+                self.level_refusals.push(r);
+            }
+        }
+    }
+
+    fn advance_scheduler_inner(&mut self, dt: f64) {
         // Read the RSTD-tracked channel's amp/phase up front so we do not borrow
         // `self` immutably while `&mut self.scheduler` is held (RSTD only).
         let (rstd_amp, rstd_phase) = self.control_channel_amp_phase();
@@ -2669,6 +2778,8 @@ impl SineProcessStep {
                     self.settle_remaining = self.settle_ticks;
                 }
             }
+            Command::StepLevel(_) | Command::JumpLevel(_) | Command::SetLevelDb(_)
+                if self.refuse_level_under_step(&cmd) => {}
             Command::StepLevel(ddb) => {
                 let before = self.ladder.level_db();
                 self.ladder.step_db(ddb);

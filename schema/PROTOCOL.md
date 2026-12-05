@@ -1607,6 +1607,7 @@ plain words: it never names a protocol method.
 | `wrong_state` | `refused` | The verb does not apply in the run's present state | `state`, `phase` |
 | `manual_mode_required` | `refused` | `random.level`, `sine.level` or `mixed.level` while the ladder is automatic | `mode` |
 | `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` or `mimo_twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
+| `level_under_output_step` | `refused` | `sine.level` would move the level down to a drive under one step of the station's output, which the output cannot make; the run stays at its level | `level_db`, `to_db`, `needed_vpk`, `output_step_v` |
 | `feasibility_exceeded` | `refused` | The profile exceeds the shaker's ratings, or a TWR section its feasibility ceilings; the run is blocked until armed with an acknowledgement | `feasibility` |
 | `override_not_needed` | `refused` | `override_ack` sent while the run is not blocked | |
 | `arm_refused` | `refused` | The station refused to arm: the rate it programmed, the analysis grid at that rate, its sample clock, or the driver. The message is the controller's own | |
@@ -4143,6 +4144,15 @@ equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_la
   change (a step past either end answers with the end it stopped at). Every level change
   re-opens the settle window (see `sine.goto`). A level change is a change of target: the law
   follows it within the service's caps.
+  On a station that reports the step of its drive output (the NI 9263: 305 uV), a change that
+  would move the level DOWN to a drive under one step is refused, `level_under_output_step`,
+  naming the drive it needs (the drive in force scaled by the change), the step and the level
+  the run stays at; the log says the same. A move up is never refused, and a station that
+  reports no step is not judged. A scheduled rung that would move the level down under one
+  step is refused the same way: the run stays on its rung, and the log names the rung, the
+  drive, the step and the level, once. At the identification the log also notes each
+  scheduled rung whose drive at the identified gain would be under one step somewhere in the
+  band (for a dwell, at the identified frequency nearest it). Decided by Kevin, 2026-12-05.
 - **`sine.hold`** freezes the test's progress: the sweep, dwell and level clocks stop and the
   tone stays at its frequency and level, still under control (`held` true). **`sine.resume`**
   starts them again. Neither is a run state, and neither releases a review or a held gate.
