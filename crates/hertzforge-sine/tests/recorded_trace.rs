@@ -35,6 +35,13 @@
 //! always has. Two runs moved, the fast sweep and the slow bar, by at most
 //! 5.7e-15 relative on any sampled value; every run's end, trip and tick and
 //! notch counts are the same, and the other four runs byte for byte.
+//!
+//! Re-recorded for an intended change to the run (2026-12-04): the
+//! identification burst rises from rest and falls back to it over a quarter
+//! second at each end. Every run's end, trip, tick and notch counts are the
+//! same; on the sampled ticks the drive moved at most 0.05 % relative and the
+//! servo's level at most 0.0044 dB; the first engaged tick's reading moved up
+//! to 11 % (the burst's tail no longer rings into it).
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;

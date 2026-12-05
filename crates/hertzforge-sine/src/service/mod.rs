@@ -49,6 +49,30 @@ pub use engine::{RunMode, RAMP_DB_PER_S};
 /// uniform white noise whose samples never exceed `SYSID_BURST_FULL_VPK * 10^(level_db/20)`.
 pub const SYSID_BURST_FULL_VPK: f64 = 0.05;
 
+/// How long the identification burst takes to rise from rest and to fall back
+/// to it, s. The same quarter second as a hardware station's controlled stop.
+const SYSID_BURST_TAPER_S: f64 = 0.25;
+
+/// Bring the burst's first and last `n` frames to rest with a raised cosine, so
+/// it starts from zero and ends at zero. A burst that ended on a noise sample
+/// left the NI 9263 holding it (it cannot be set to go to 0 V when idle, and
+/// the output had run out before the park's taper could be written): +4.81 mV
+/// through review, then a step to 0 V at the engage that rang the armature to
+/// 1.33 g past the watchdog (bench S0, 2026-12-04). The taper is at most an
+/// eighth of the burst, so the identification's averages see the noise.
+fn taper_burst_ends(drive: &mut [f64], n: usize) {
+    let n = n.min(drive.len() / 8);
+    if n < 2 {
+        return;
+    }
+    let len = drive.len();
+    for k in 0..n {
+        let w = 0.5 * (1.0 - (std::f64::consts::PI * k as f64 / (n - 1) as f64).cos());
+        drive[k] *= w;
+        drive[len - 1 - k] *= w;
+    }
+}
+
 /// The largest drive the identification burst at `level_db` can play, V pk. The burst is
 /// built from this (`run_sysid`), and the configuration checks it against the drive
 /// ceiling, so the two cannot drift apart.
@@ -2077,6 +2101,7 @@ impl SineService {
             let u = (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
             drive.push(u * 2.0 * sysid_scale);
         }
+        taper_burst_ends(&mut drive, (SYSID_BURST_TAPER_S * fs).round() as usize);
 
         // Drive the plant burst through the backend and record the control
         // channel's response, one frame per write (frames_per_tick = 1 shape).

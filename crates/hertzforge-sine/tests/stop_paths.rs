@@ -62,6 +62,8 @@ struct Counters {
     /// 1: refuse reads with the run-signal wrapper's abort words; 2: with a
     /// real I/O failure; 0: deliver.
     refuse: AtomicU32,
+    /// Every drive frame the device accepted, in order (first output only).
+    written: std::sync::Mutex<Vec<f32>>,
 }
 
 /// A backend that DELIVERS FRAMES (so the engine actually runs) and counts the
@@ -171,6 +173,9 @@ impl Backend for CountingBackend {
         let room = self.capacity.saturating_sub(self.queued);
         let taken = offered.min(room);
         self.queued += taken;
+        if let Ok(mut w) = self.c.written.lock() {
+            w.extend(drive.iter().step_by(self.n_out).take(taken));
+        }
         Ok(taken)
     }
     /// The buffer drains on the DEVICE's own clock, not only when the host reads
@@ -618,4 +623,47 @@ fn capture_refuses_before_arm() {
         .to_string();
     assert!(text.contains("before arm"), "{text}");
     assert!(text.contains("sample rate"), "{text}");
+}
+
+// =============================================================================
+// The identification burst starts and ends at rest
+// =============================================================================
+
+/// The identification burst is tapered to zero at both ends. On the NI 9263,
+/// which cannot be set to go to 0 V when idle, the burst ended on its last
+/// noise sample (+4.81 mV on the bench) when the output ran out, the park's
+/// taper could not be written to the stopped task, and the output held that
+/// sample through review; the engage then stepped it to 0 V and the armature
+/// rang to 1.33 g 169 frames later, past the watchdog (bench S0, 2026-12-04).
+/// The burst also opened with a step to its first sample.
+#[test]
+fn the_identification_burst_starts_and_ends_at_rest() {
+    let c = Arc::new(Counters::default());
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("arm");
+    svc.run_sysid(4096).expect("sysID");
+    let w = c.written.lock().unwrap().clone();
+    let peak = w.iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(peak > 0.0, "no burst was written");
+    // The burst is the written frames that are not the backend's silence; its
+    // first and last are at rest, and it rises and falls over many frames.
+    let first = w.iter().position(|v| *v != 0.0).expect("a burst");
+    let last = w.iter().rposition(|v| *v != 0.0).expect("a burst");
+    let head: f32 = w[first..first + 8].iter().fold(0f32, |m, v| m.max(v.abs()));
+    let tail: f32 = w[last - 7..=last].iter().fold(0f32, |m, v| m.max(v.abs()));
+    assert!(
+        head < 0.01 * peak && tail < 0.01 * peak,
+        "the burst opens at {head} and ends at {tail} against its peak {peak}: a step \
+         the output holds"
+    );
 }
