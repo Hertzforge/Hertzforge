@@ -218,3 +218,17 @@ def test_a_refused_abscissa_quotes_the_samples_that_broke_it():
                          np.zeros((1, 5)), response_dof=['1X+'])
     with pytest.raises(ValueError, match=r'the step varies by 0\.05 s'):
         _ = uneven.sample_rate
+
+
+def test_a_limit_keeps_its_specifications_bands_and_hints():
+    """A banded specification's limit is drawn on the target's band
+    edges; without the bands it read its edges off the centers, and
+    without the hint it forgot what quantity it bounds."""
+    f = np.array([31.5, 63.0, 125.0, 250.0])
+    widths = f * (2 ** 0.5 - 2 ** -0.5)
+    spec = Specification(f, np.ones((1, 4)), response_dof=['1X+'],
+                         dimension_hint='acceleration**2/frequency',
+                         bandwidth=widths, abort_upper=np.full((1, 4), 2.0))
+    limit = spec.limit('abort_upper')
+    assert limit.dimension_hint == ['acceleration**2/frequency']
+    assert np.allclose(limit.bin_edges(), spec.bin_edges())

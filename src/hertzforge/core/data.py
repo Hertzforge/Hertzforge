@@ -370,6 +370,18 @@ def autospectrum(data: Any, record: int) -> bool:
     return response == reference and first == second
 
 
+def _same_value(a: Any, b: Any) -> bool:
+    """Whether two attribute values of data objects are the same: both
+    None, arrays of one shape with the same numbers (NaN matching NaN),
+    or equal."""
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        a, b = np.asarray(a), np.asarray(b)
+        return a.shape == b.shape and bool(np.allclose(a, b, equal_nan=True))
+    return bool(a == b)
+
+
 def ordinary_coherence(gpp: ArrayLike, gqq: ArrayLike,
                        gpq: ArrayLike) -> np.ndarray:
     """The ordinary coherence of one pair of channels at every line,
@@ -1469,7 +1481,23 @@ class DataArray:
                 and self.ordinate_unit == other.ordinate_unit
                 and self.reference_unit == other.reference_unit
                 and self.dimension_hint == other.dimension_hint
-                and self.comment == other.comment)
+                and self.comment == other.comment
+                and all(_same_value(getattr(self, name, None),
+                                    getattr(other, name, None))
+                        for name in self._compared_names()))
+
+    #: what besides the records says what the values are, and so what
+    #: `__eq__` compares; a class with more lists its own here, and
+    #: equality reads the lists of every class it is built from
+    _compared: tuple[str, ...] = ('source',)
+
+    @classmethod
+    def _compared_names(cls) -> list[str]:
+        # a round trip that lost a simulated run's mark, a density's
+        # bands or how it is read would otherwise compare equal
+        return list(dict.fromkeys(
+            name for klass in reversed(cls.__mro__)
+            for name in vars(klass).get('_compared', ())))
 
     def __repr__(self) -> str:
         dims = sorted(set(self.ordinate_dim))
@@ -2513,6 +2541,28 @@ class TimeHistory(DataArray):
         """
         return Srs
 
+    @staticmethod
+    def _equal_captures(groups, averaging, what):
+        """Refuse channels holding different numbers of captures.
+
+        A cross spectrum pairs two channels frame by frame, so the n-th
+        frame of one must have played with the n-th frame of the other.
+        Channels with unequal captures (a history put together from
+        unequal runs) have no such pairing: numpy broadcast one capture
+        against three into a cross spectrum that never happened, or
+        failed with a shape error that named no channel.
+        """
+        counts = {key: len(frames) // averaging.frames
+                  for key, frames in groups.items()}
+        if len(set(counts.values())) > 1:
+            fewest = min(counts, key=counts.get)
+            most = max(counts, key=counts.get)
+            raise ValueError(
+                f'{what} needs every channel to hold the same captures, '
+                'since a cross spectrum pairs two channels frame by frame; '
+                f'{fewest[0]} ({fewest[1]}) holds {counts[fewest]} and '
+                f'{most[0]} ({most[1]}) holds {counts[most]}')
+
     def compute_cpsds(self, averaging: Averaging | None = None) -> Psd:
         """The full cross-spectral density matrix, averaged across the
         frames: every channel against every channel.
@@ -2544,11 +2594,13 @@ class TimeHistory(DataArray):
         Raises
         ------
         ValueError
-            If the samples are not evenly spaced, or the frames do not
-            fit in the record.
+            If the samples are not evenly spaced, the frames do not fit
+            in the record, or the channels hold different numbers of
+            captures.
         """
         frequencies, scale, groups = self._spectral_frame(averaging)
         used = self._resolved_averaging(averaging)
+        self._equal_captures(groups, used, 'a CPSD')
         keys = list(groups)
         frames = {key: scipy_fft.rfft(workers=-1, x=windowed, axis=1)
                   for key, windowed in groups.items()}
@@ -2775,6 +2827,8 @@ class TimeHistory(DataArray):
         bare DOF.
         """
         frequencies, scale, groups = self._spectral_frame(averaging)
+        self._equal_captures(groups, self._resolved_averaging(averaging),
+                             what)
         keys = list(groups)
         def indices(identities):
             # a channel key is (DOF, quantity, unit hint); the identity
@@ -2921,7 +2975,9 @@ class TimeHistory(DataArray):
             If `method` is unknown, there are no reference or no response
             channels, there are no more averages than references, a channel
             holds a sample that is not a finite number in the frames read,
-            or H2 is asked of a multi-reference set that is not square.
+            a reference recorded nothing (zero power at every line), the
+            channels hold different numbers of captures, or H2 is asked of
+            a multi-reference set that is not square.
 
         References
         ----------
@@ -2952,6 +3008,16 @@ class TimeHistory(DataArray):
                 + ', '.join(self.FRF_METHODS))
         frequencies, keys, drives, responses, cross, averages = \
             self._cross_spectral_frame('FRFs', references, averaging)
+        for i in drives:
+            # read on, a reference that recorded nothing gave H1 zero, H2
+            # infinite and Hv minus infinity at every line, three numbers
+            # that each look like a measurement
+            if not np.any(np.real(cross(i, i)) > 0.0):
+                raise ValueError(
+                    f'the reference channel {keys[i][0]} ({keys[i][1]}) '
+                    'recorded nothing in the frames read: its power is '
+                    'zero at every line, so no FRF can be estimated '
+                    'against it')
         # Multi-reference H2 exists only where the system is square —
         # as many responses as references — and there it is the
         # classical coupled form, Gxx * Gfx^-1 (Rocklin, Crowley and
@@ -3121,8 +3187,9 @@ class TimeHistory(DataArray):
         Raises
         ------
         ValueError
-            If there are no reference or no response channels, or no more
-            averages than references.
+            If there are no reference or no response channels, no more
+            averages than references, or the channels hold different
+            numbers of captures.
 
         References
         ----------
@@ -3590,6 +3657,7 @@ class _Bands:
     """
 
     bandwidth: np.ndarray | None = None
+    _compared = ('bandwidth',)
 
     def _take_bandwidth(self, bandwidth: ArrayLike | None) -> None:
         if bandwidth is None:
@@ -3697,10 +3765,11 @@ def paired_channels(signal: Any, floor: Any) -> list[tuple[int, int, str, str]]:
     """The channels two densities share, as (signal row, floor row, DOF,
     quantity).
 
-    Channels are matched by (DOF, quantity), never by index or by DOF
-    alone, since a drive point has an accelerometer and a load cell at
-    one DOF. Channels only one side has are left out. Both densities must
-    be on the same frequency lines; neither a ratio nor an overlay means
+    Channels are matched as `TimeHistory.channel_key` matches them
+    (DOF, quantity and hint), never by index or by DOF alone, since a
+    drive point has an accelerometer and a load cell at one DOF.
+    Channels only one side has are left out. Both densities must be on
+    the same frequency lines; neither a ratio nor an overlay means
     anything across different bins, so that is refused instead of
     interpolated. The signal-to-noise ratio and the overlay of the two
     densities both pair channels here.
@@ -3734,9 +3803,12 @@ def paired_channels(signal: Any, floor: Any) -> list[tuple[int, int, str, str]]:
             'compute both with the same framing and the ratio exists')
 
     def keys(density):
-        dims = np.atleast_1d(density.ordinate_dim)
-        return [(str(dof), str(dims[min(i, len(dims) - 1)]))
-                for i, dof in enumerate(density.response_dof)]
+        # what `TimeHistory.channel_key` is for a record, hint and all:
+        # two channels of undefined units at one DOF are told apart by
+        # their hints alone
+        return [(str(dof), str(dim), hint) for dof, dim, hint in zip(
+            density.response_dof, density.ordinate_dim,
+            density.dimension_hint, strict=True)]
 
     quiet = {key: j for j, key in enumerate(keys(floor))}
     shared = [(i, quiet[key], key[0], key[1])
@@ -3838,6 +3910,9 @@ class Psd(_Bands, DataArray):
     #: `statistical_dof`. A sum of adjacent lines is worth less than
     #: their counts added by as much as these say (`core.chance`).
     line_correlation: np.ndarray | None = None
+
+    _compared = ('interpolation', 'scale_db', 'statistical_dof',
+                 'line_correlation')
 
     def confidence_band(self, level: float = 0.90,
                         dof: float | ArrayLike | None = None
@@ -4580,6 +4655,12 @@ class Psd(_Bands, DataArray):
         their power. Values are limited to 0 to 1. A cross term without
         both of its autospectra is left out.
 
+        Each side's autospectrum is the one of the same DOF and quantity
+        (`autospectrum`, `channel_quantities`), so a drive point's force
+        against its acceleration is a cross term with a coherence of its
+        own, and a response against the acceleration there is divided by
+        the acceleration's autospectrum, not the force's.
+
         Returns
         -------
         Coherence
@@ -4595,23 +4676,37 @@ class Psd(_Bands, DataArray):
         if self.reference_dof is None:
             raise ValueError('coherence needs a CPSD: records with a '
                              'reference as well as a response')
+        # a channel is its DOF and its quantity: a drive point's force and
+        # acceleration share a DOF, and their cross term is not an
+        # autospectrum of either
         autos = {}
-        for i, (p, q) in enumerate(zip(self.response_dof, self.reference_dof,
-                                       strict=True)):
-            if p == q:
-                autos.setdefault(str(p), i)
+        for i in range(self.num_records):
+            if autospectrum(self, i):
+                quantity = channel_quantities(self.known_dim(i))[0]
+                autos.setdefault((str(self.response_dof[i]), quantity), i)
+
+        def auto(dof, quantity):
+            if quantity != UNKNOWN:
+                return autos.get((str(dof), quantity))
+            # a cross term with an undefined channel names neither
+            # quantity, so only a DOF holding one channel says which
+            at = [i for (d, _), i in autos.items() if d == str(dof)]
+            return at[0] if len(at) == 1 else None
+
         rows, responses, references = [], [], []
         ordinate = np.asarray(self.ordinate)
         for i, (p, q) in enumerate(zip(self.response_dof, self.reference_dof,
                                        strict=True)):
-            if p == q:
+            if autospectrum(self, i):
                 continue
-            if str(p) not in autos or str(q) not in autos:
+            first, second = channel_quantities(self.known_dim(i))
+            gpp, gqq = auto(p, first), auto(q, second)
+            if gpp is None or gqq is None:
                 continue
             # an undefined line reads zero in a Coherence record, as it
             # always has here
-            value = ordinary_coherence(ordinate[autos[str(p)]],
-                                       ordinate[autos[str(q)]], ordinate[i])
+            value = ordinary_coherence(ordinate[gpp], ordinate[gqq],
+                                       ordinate[i])
             rows.append(np.nan_to_num(value, nan=0.0))
             responses.append(p)
             references.append(q)
@@ -4746,6 +4841,11 @@ class Psd(_Bands, DataArray):
             tolerance=REALIZABLE_TOLERANCE if tolerance is None
             else tolerance, progress=progress)
         return repaired
+
+    def _plain_kwargs(self):
+        # a banded density's bins are its bands; a copy without them
+        # would read its edges off the centers
+        return {'bandwidth': self.bandwidth}
 
     @classmethod
     def units_for(cls, dimension: str,
@@ -4981,8 +5081,9 @@ class Bounded:
         """One limit as an object of the underlying kind (`PLAIN`), or None
         if that limit is not stored.
 
-        The object has the specification's records and units, and its
-        `interpolation` where it has one.
+        The object has the specification's records, units, dimension
+        hints and bands, and its `interpolation` where it has one, so a
+        banded specification's limit steps on the target's band edges.
 
         Parameters
         ----------
@@ -5003,6 +5104,7 @@ class Bounded:
             ordinate_dim=self.ordinate_dim,
             ordinate_unit=self.ordinate_unit,
             reference_unit=self.reference_unit,
+            dimension_hint=self.dimension_hint,
             comment=[f'{c} {name}'.strip() for c in self.comment],
             **self._plain_kwargs())
         # a limit is written the way its specification is, so it is read
