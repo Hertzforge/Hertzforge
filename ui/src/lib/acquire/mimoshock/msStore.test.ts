@@ -187,6 +187,9 @@ describe('the MIMO Shock store', () => {
 		expect(ms.status?.review?.acknowledged).toBe('Controls 1, 3 and 5 are known to be short here.');
 		expect(ms.status?.state).toBe('running');
 		await ms.abort();
+		// the end's reason is the service's: a command, not the outcome repeated
+		await until(() => ms.status?.state === 'finished');
+		expect([ms.status?.end?.outcome, ms.status?.end?.reason]).toEqual(['operator_abort', 'operator']);
 	});
 
 	it("a new run's pulse rows and ladder are its own, not the run before's", async () => {
@@ -291,7 +294,7 @@ describe('the MIMO Shock store', () => {
 		await until(() => ms.pulses.length === 1);
 		await ms.stop();
 		await until(() => ms.status?.state === 'finished');
-		expect(ms.status?.end?.outcome).toBe('operator_stop');
+		expect([ms.status?.end?.outcome, ms.status?.end?.reason]).toEqual(['operator_stop', 'operator']);
 	}, 30000);
 
 	it('locks the setup while a run is live, and keeps other runs out', async () => {

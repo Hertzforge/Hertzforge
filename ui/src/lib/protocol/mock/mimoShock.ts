@@ -725,7 +725,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			return end(r, 'safe_stop', 'max_pulses', 'The run reached its cap on pulses.');
 		}
 		finishPulse(r, row);
-		if (r.stopAfterPulse) return end(r, 'operator_stop', 'operator_stop', `Stopped by ${stopBy}.`);
+		if (r.stopAfterPulse) return end(r, 'operator_stop', 'operator', `Stopped by ${stopBy}.`);
 		r.phase = 'waiting';
 		r.phaseT = 0;
 		r.nextAt = r.config.schedule.mode === 'manual' ? null : r.t + r.derived.spacing_s;
@@ -1035,7 +1035,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Stop');
 			stopBy = host.clientName(conn);
-			if (r.state === 'armed' || r.state === 'review' || r.phase === 'sysid' || (r.phase === 'waiting' && r.state === 'running')) end(r, 'operator_stop', 'operator_stop', `Stopped by ${stopBy}.`);
+			if (r.state === 'armed' || r.state === 'review' || r.phase === 'sysid' || (r.phase === 'waiting' && r.state === 'running')) end(r, 'operator_stop', 'operator', `Stopped by ${stopBy}.`);
 			else {
 				r.state = 'stopping';
 				r.stopAfterPulse = true;
@@ -1046,7 +1046,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 		'mimo_shock.abort': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Abort');
-			end(r, 'operator_abort', 'operator_abort', `Aborted by ${host.clientName(conn)}.`);
+			end(r, 'operator_abort', 'operator', `Aborted by ${host.clientName(conn)}.`);
 			return stateOf(r);
 		},
 		'mimo_shock.reset': (_p, conn) => {
