@@ -3697,10 +3697,11 @@ def paired_channels(signal: Any, floor: Any) -> list[tuple[int, int, str, str]]:
     """The channels two densities share, as (signal row, floor row, DOF,
     quantity).
 
-    Channels are matched by (DOF, quantity), never by index or by DOF
-    alone, since a drive point has an accelerometer and a load cell at
-    one DOF. Channels only one side has are left out. Both densities must
-    be on the same frequency lines; neither a ratio nor an overlay means
+    Channels are matched as `TimeHistory.channel_key` matches them
+    (DOF, quantity and hint), never by index or by DOF alone, since a
+    drive point has an accelerometer and a load cell at one DOF.
+    Channels only one side has are left out. Both densities must be on
+    the same frequency lines; neither a ratio nor an overlay means
     anything across different bins, so that is refused instead of
     interpolated. The signal-to-noise ratio and the overlay of the two
     densities both pair channels here.
@@ -3734,9 +3735,12 @@ def paired_channels(signal: Any, floor: Any) -> list[tuple[int, int, str, str]]:
             'compute both with the same framing and the ratio exists')
 
     def keys(density):
-        dims = np.atleast_1d(density.ordinate_dim)
-        return [(str(dof), str(dims[min(i, len(dims) - 1)]))
-                for i, dof in enumerate(density.response_dof)]
+        # what `TimeHistory.channel_key` is for a record, hint and all:
+        # two channels of undefined units at one DOF are told apart by
+        # their hints alone
+        return [(str(dof), str(dim), hint) for dof, dim, hint in zip(
+            density.response_dof, density.ordinate_dim,
+            density.dimension_hint, strict=True)]
 
     quiet = {key: j for j, key in enumerate(keys(floor))}
     shared = [(i, quiet[key], key[0], key[1])
@@ -4580,6 +4584,12 @@ class Psd(_Bands, DataArray):
         their power. Values are limited to 0 to 1. A cross term without
         both of its autospectra is left out.
 
+        Each side's autospectrum is the one of the same DOF and quantity
+        (`autospectrum`, `channel_quantities`), so a drive point's force
+        against its acceleration is a cross term with a coherence of its
+        own, and a response against the acceleration there is divided by
+        the acceleration's autospectrum, not the force's.
+
         Returns
         -------
         Coherence
@@ -4595,23 +4605,37 @@ class Psd(_Bands, DataArray):
         if self.reference_dof is None:
             raise ValueError('coherence needs a CPSD: records with a '
                              'reference as well as a response')
+        # a channel is its DOF and its quantity: a drive point's force and
+        # acceleration share a DOF, and their cross term is not an
+        # autospectrum of either
         autos = {}
-        for i, (p, q) in enumerate(zip(self.response_dof, self.reference_dof,
-                                       strict=True)):
-            if p == q:
-                autos.setdefault(str(p), i)
+        for i in range(self.num_records):
+            if autospectrum(self, i):
+                quantity = channel_quantities(self.known_dim(i))[0]
+                autos.setdefault((str(self.response_dof[i]), quantity), i)
+
+        def auto(dof, quantity):
+            if quantity != UNKNOWN:
+                return autos.get((str(dof), quantity))
+            # a cross term with an undefined channel names neither
+            # quantity, so only a DOF holding one channel says which
+            at = [i for (d, _), i in autos.items() if d == str(dof)]
+            return at[0] if len(at) == 1 else None
+
         rows, responses, references = [], [], []
         ordinate = np.asarray(self.ordinate)
         for i, (p, q) in enumerate(zip(self.response_dof, self.reference_dof,
                                        strict=True)):
-            if p == q:
+            if autospectrum(self, i):
                 continue
-            if str(p) not in autos or str(q) not in autos:
+            first, second = channel_quantities(self.known_dim(i))
+            gpp, gqq = auto(p, first), auto(q, second)
+            if gpp is None or gqq is None:
                 continue
             # an undefined line reads zero in a Coherence record, as it
             # always has here
-            value = ordinary_coherence(ordinate[autos[str(p)]],
-                                       ordinate[autos[str(q)]], ordinate[i])
+            value = ordinary_coherence(ordinate[gpp], ordinate[gqq],
+                                       ordinate[i])
             rows.append(np.nan_to_num(value, nan=0.0))
             responses.append(p)
             references.append(q)
