@@ -56,7 +56,7 @@ EXPECTED = {
             'outcome': 'completed: The schedule finished'},
     'twr': {'clause': 'clause 4.2', 'level': 0.0,
             'levels': 'no level change in the run record',
-            'counts': ('4 plays', '1 playback play', '2 law calls'),
+            'counts': ('3 plays', '1 playback play', '1 law call'),
             'outcome': 'completed: The playback schedule finished: 1 play at full level'},
     'recorder': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',

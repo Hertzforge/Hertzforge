@@ -36,6 +36,12 @@
 //! 5.7e-15 relative on any sampled value; every run's end, trip and tick and
 //! notch counts are the same, and the other four runs byte for byte.
 //!
+//! Re-recorded for the identification's estimator: the plant gain the
+//! feedforward starts from is the H1 estimate `|Gxy|/Gxx`, not `sqrt(Gyy/Gxx)`,
+//! which response noise reads high. Every run's hash moved; on the sampled ticks
+//! the drive and the measured value moved by at most 0.054 dB (the slow bar), and
+//! every run's end, trip and tick and notch counts are the same.
+//!
 //! Re-recorded for an intended change to the run (2026-12-04): the
 //! identification burst rises from rest and falls back to it over a quarter
 //! second at each end. Every run's end, trip, tick and notch counts are the
@@ -71,6 +77,14 @@
 //! drive any fixture asks is 2.01 V) with identification at -60 dB under it: the
 //! same 5 mV burst as before. The drive differs by float rounding only (at most
 //! 3e-13 %); every run's end, trip, tick and notch counts are the same.
+//!
+//! Re-recorded on merging `main`'s H1 identification (above) with this
+//! branch's changes, both in the run. Every run's end, trip, tick and notch
+//! counts are the same as on either side; on the sampled ticks, from this
+//! branch's recording the drive moved at most 0.66 %, the reading at most
+//! 0.68 % and the servo's level at most 0.097 dB, and from `main`'s the drive
+//! at most 1.9 %, the reading at most 2.3 % and the servo's level at most
+//! 0.16 dB.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
