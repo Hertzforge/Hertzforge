@@ -240,6 +240,35 @@ impl Client {
         }
     }
 
+    /// Send a request without waiting for its response; its id ([`Client::answer`]
+    /// reads the response).
+    pub async fn send(&mut self, method: &str, params: Value) -> i64 {
+        let id = self.next_id;
+        self.last_id = id;
+        self.next_id += 1;
+        let req = json!({"type": "request", "id": id, "method": method, "params": params});
+        self.ws.send(Message::Text(req.to_string())).await.unwrap();
+        id
+    }
+
+    /// Read until the response to request `id`. `None` when it has not come within
+    /// `wait`, or the service closed the connection.
+    pub async fn answer(&mut self, id: i64, wait: Duration) -> Option<Value> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            match self.read(left).await {
+                Some(m) if m["type"] == "response" && m["id"] == id => return Some(m),
+                Some(_) => {}
+                None if Instant::now() < deadline => return None, // closed
+                None => {}
+            }
+        }
+    }
+
     /// The result, or a panic naming the error.
     pub async fn ok(&mut self, method: &str, params: Value) -> Value {
         let r = self.call(method, params).await;

@@ -348,11 +348,38 @@ fn not_offered(what: &str) -> MethodError {
     )
 }
 
+/// A start handed to the run, not yet answered: calling it waits for the answer.
+/// The service waits on a blocking thread, without its lock on the driver, since a
+/// station can take a minute to build.
+pub type StartWait = Box<dyn FnOnce() -> Result<(), MethodError> + Send>;
+
+/// What reaches a run without the service's lock on its driver: the run's published
+/// state, and its stop and abort. The service reads the status and ends the run
+/// through this, so neither waits behind a driver call that is waiting on the run
+/// (a start while the station is built).
+pub trait MimoRunHandle: Send + Sync {
+    /// As [`MimoRunDriver::status`].
+    fn status(&self) -> MimoStatus;
+    /// As [`MimoRunDriver::state`].
+    fn state(&self) -> State;
+    /// As [`MimoRunDriver::stop`].
+    fn stop(&self, outcome: StopOutcome, by: &str);
+    /// As [`MimoRunDriver::abort`].
+    fn abort(&self, by: &str);
+    /// As [`MimoRunDriver::controller_lost`].
+    fn controller_lost(&self, name: &str);
+    /// As [`MimoRunDriver::controller_back`].
+    fn controller_back(&self, name: &str);
+}
+
 /// What the service needs from a MIMO Random run.
 ///
 /// Calls are made under the service's lock on the driver, one at a time, from a
-/// blocking-capable thread; each returns promptly. Refusals are [`MethodError`]s
-/// with a `reason` from the protocol's list and a message that says what to do.
+/// blocking-capable thread; each returns promptly. A start is handed over with
+/// [`Self::begin_start`] and waited for after the lock is let go, and a driver whose
+/// run works on its own thread gives a [`MimoRunHandle`] for what must reach the run
+/// meanwhile. Refusals are [`MethodError`]s with a `reason` from the protocol's list
+/// and a message that says what to do.
 pub trait MimoRunDriver: Send {
     /// Take the setup and check what only a run can: ranks and conditioning of the
     /// transformations, the reference's positive semi-definiteness, feasibility per
@@ -367,6 +394,18 @@ pub trait MimoRunDriver: Send {
     ) -> super::check::Validation;
     /// Arm and start: identification, its gates, then the review hold or the loop.
     fn start(&mut self, ctx: &StartContext) -> Result<(), MethodError>;
+    /// Hand the start to the run and return what waits for its answer, so the
+    /// caller can let go of its lock on the driver first. By default the start is
+    /// made here and the wait has nothing left to do.
+    fn begin_start(&mut self, ctx: &StartContext) -> Result<StartWait, MethodError> {
+        self.start(ctx)?;
+        Ok(Box::new(|| Ok(())))
+    }
+    /// The run's [`MimoRunHandle`], for a driver whose run works on its own thread
+    /// (`None`: the service calls the driver under its lock).
+    fn handle(&self) -> Option<Arc<dyn MimoRunHandle>> {
+        None
+    }
     /// Release the review hold after identification passed its gates.
     fn proceed(&mut self) -> Result<(), MethodError>;
     /// Engage past what holds the run (a failed gate, or a prediction over a
