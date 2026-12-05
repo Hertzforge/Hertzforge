@@ -59,7 +59,8 @@ use crate::trigger::{TriggerEngine, TriggerEvent, DEFAULT_PRETRIGGER_S};
 pub use config::{MetaField, RecState, RecorderConfig};
 pub use report::{
     ChannelMeter, ChannelRow, ChannelStat, EndCause, EventLog, FrfSnapshot, Mark, RecEvent,
-    RecStatus, RecordingInfoLite, RecordingNow, ReportData, RunFacts, RunFault, SessionRecording,
+    RecStatus, RecordingBegun, RecordingInfoLite, RecordingNow, ReportData, RunFacts, RunFault,
+    SessionRecording,
 };
 
 /// The process step of a capture-only run: it reads and produces nothing.
@@ -280,6 +281,8 @@ pub struct RecorderService<B: Backend = Box<dyn Backend>> {
     log: EventLog,
     /// Recordings produced this session (for the report).
     session_recordings: Vec<SessionRecording>,
+    /// Every recording begun this session, in the order they began.
+    begun: Vec<RecordingBegun>,
     /// Auto-rearm recordings still owed after the current one.
     rearms_remaining: u32,
     /// A monotonically incrementing run counter for run-directory naming.
@@ -431,6 +434,7 @@ impl<B: Backend> RecorderService<B> {
             session_frames: 0,
             log: EventLog::default(),
             session_recordings: Vec::new(),
+            begun: Vec::new(),
             rearms_remaining: 0,
             run_counter: 0,
             active_run_name: None,
@@ -462,6 +466,12 @@ impl<B: Backend> RecorderService<B> {
     /// The run's marks, in the order they were made.
     pub fn marks(&self) -> &[Mark] {
         &self.marks
+    }
+
+    /// Every recording begun this session, in the order they began, saved ones
+    /// included.
+    pub fn begun(&self) -> &[RecordingBegun] {
+        &self.begun
     }
 
     /// The input group delay every recording states, frames.
@@ -1137,6 +1147,11 @@ impl<B: Backend> RecorderService<B> {
         self.record_gap_free = true;
         self.record_pretrigger_frames = pre_frames;
         self.active_run_name = Some(real_name.clone());
+        self.begun.push(RecordingBegun {
+            name: real_name.clone(),
+            trigger_station_frame: self.record_trigger_frame,
+            pre_frames,
+        });
         // Exactly the length after the trigger, plus the pre-window.
         self.record_target_frames = self.timed_record_frames().map(|t| t + pre_frames);
         let session_s = self.session_seconds();
