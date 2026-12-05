@@ -895,11 +895,9 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
         rate = float(history.sample_rate)
     duration = len(history.abscissa) / rate
     omega0, per_octave = params['omega0'], params['per_octave']
-    try:
+    with core_refusals():
         low, high, frequencies = cwt.lines_for(rate, duration, params['low'], params['high'],
                                                per_octave)
-    except ValueError as error:
-        raise refused(str(error)) from None
     values = np.real(np.asarray(history.ordinate)[row])
     try:
         refuse_non_finite(history, values[None, :], [row], cwt.SPREAD)

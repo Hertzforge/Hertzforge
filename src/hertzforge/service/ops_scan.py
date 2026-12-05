@@ -51,12 +51,17 @@ ON_SURFACE, AT_LIMIT, FAR = (63, 185, 80), (210, 153, 34), (248, 81, 73)
 
 def _colors(distance: np.ndarray, limit: float) -> np.ndarray:
     """A color per point from how far it lies from its surface: green on
-    it, amber at `limit`, red at twice `limit` and beyond."""
+    it, amber at `limit`, red at twice `limit` and beyond. A point whose distance
+    is not a number keeps the unfitted color."""
     stops = np.asarray((ON_SURFACE, AT_LIMIT, FAR), dtype=float)
-    at = np.clip(np.abs(distance) / (2 * limit), 0.0, 1.0) * (len(stops) - 1)
+    read = np.isfinite(distance)
+    # a NaN cast to an int is 0 on arm64 and the lowest int on x86-64, so it is kept out
+    at = np.clip(np.abs(np.where(read, distance, 0.0)) / (2 * limit), 0.0, 1.0) * (len(stops) - 1)
     lower = np.minimum(at.astype(int), len(stops) - 2)
     part = (at - lower)[:, None]
-    return np.rint(stops[lower] * (1 - part) + stops[lower + 1] * part).astype(np.uint8)
+    colors = np.rint(stops[lower] * (1 - part) + stops[lower + 1] * part).astype(np.uint8)
+    colors[~read] = UNFITTED
+    return colors
 
 
 def _fit_row(fit: Any, scale: float) -> list[str]:

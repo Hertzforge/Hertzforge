@@ -250,9 +250,14 @@ def test_a_sets_rms_is_the_cores_with_a_point_not_read_left_out(monkeypatch):
 
     monkeypatch.setattr(ops_scan, 'residuals', residuals)
     project, _centers = _project()
-    _view, sensors, _stray, _fits, _reading = run(project)
+    view, sensors, _stray, _fits, _reading = run(project)
     shown = {row[4] for under in sensors['nested'] for row in under['rows']}
     assert shown == {f'{time_rms(residuals(None, None, range(6))) * 1e3:.4f}'} == {'2.0000'}
+    # the point not read keeps the unfitted color, on every platform
+    first = [rows[0] for rows in ops_scan.measured_features(project['Probed']).values()]
+    colors = view['points'][0]['colors']
+    assert {tuple(colors[row]) for row in first} == {ops_scan.UNFITTED}
+    assert tuple(colors[first[0] + 1]) == ops_scan.FAR
 
 def test_a_scan_set_is_given_to_another_sensor_or_surface():
     project, _centers = _project()
