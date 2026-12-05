@@ -7,6 +7,7 @@
 	 * and one that cannot run now is not shown. A combination's verb adds the object it needs, asking in the
 	 * tree when there is more than one. The form opens in this column, so the plot stays in view.
 	 */
+	import { isMac } from '$lib/platform';
 	import type { AppState } from '$lib/app/state.svelte';
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import ParamForm from '$lib/forms/ParamForm.svelte';
@@ -57,7 +58,6 @@
 	const more = $derived(table ? moreIn(table, only) : []);
 	const picked = $derived(p.selection.objects);
 	const one = $derived(picked.length === 1 ? picked[0] : null);
-	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 	const part = $derived(p.selection.part);
 	/** The form applies as it goes (a solid's Edit): no Run. */

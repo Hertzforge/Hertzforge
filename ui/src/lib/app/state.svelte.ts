@@ -63,6 +63,7 @@ import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView,
 	ImportQuestion,
 	ReportEditor,
 	ReportPageData,
+	ReportTemplates,
 	RunState,
 	SimProfile,
 	SimStateResult,
@@ -1604,6 +1605,15 @@ export class ReportState {
 	scroll = 0;
 
 	constructor(private readonly app: AppState) {}
+
+	/** The starter templates, and the one to start from after `module` and, from Acquire & Control, `test`. */
+	async templates(module: Workspace | null, test: string | null): Promise<ReportTemplates | null> {
+		let got: ReportTemplates | null = null;
+		await this.act('Reading the templates', async () => {
+			got = await this.app.analysis.request<ReportTemplates>('report.templates', { module, test: module === 'acquire' ? test : null });
+		});
+		return got;
+	}
 
 	async generate(template: string): Promise<void> {
 		await this.act('Generating the report', async () => {

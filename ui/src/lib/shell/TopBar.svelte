@@ -1,5 +1,6 @@
 <script lang="ts">
 	/** Top bar: where you are, the palette trigger, service state and theme. */
+	import { isMac } from '$lib/platform';
 	import FileBar from '$lib/project/FileBar.svelte';
 	import { hasFileMenu } from '$lib/project/files';
 	import type { AppState } from '$lib/app/state.svelte';
@@ -14,7 +15,6 @@
 	}
 	let { app }: Props = $props();
 
-	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 	const themeLabel = $derived(theme.pref === 'system' ? 'System' : theme.pref === 'dark' ? 'Dark' : 'Light');
 	/** A live Random run stays in reach from wherever it is not on screen: another workspace, or the test-type chooser. */
 	const away = $derived(app.acquire.isLive && !app.runOnScreen ? app.acquire : null);

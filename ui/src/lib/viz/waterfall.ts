@@ -5,6 +5,7 @@
  * it) on the GPU, so changing an axis between linear and log moves no data.
  */
 
+import { niceTicks } from './axes';
 import { logTicks } from './logTicks';
 
 /** Where a level tick stands on the stage, at a fraction `f` of the level axis: the back left
@@ -145,23 +146,9 @@ export function fraction(v: number, range: [number, number], log: boolean): numb
 	return (v - range[0]) / (range[1] - range[0]);
 }
 
-/** Round linear ticks: about `target` of them, on 1, 2, 2.5 or 5 times a power of ten. */
-export function linearTicks(lo: number, hi: number, target = 5): number[] {
-	const span = hi - lo;
-	if (!(span > 0) || !Number.isFinite(span)) return [lo];
-	const raw = span / target;
-	const mag = 10 ** Math.floor(Math.log10(raw));
-	const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => raw <= s) ?? 10 * mag;
-	const out: number[] = [];
-	for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9 && out.length < 50; v += step) {
-		out.push(Number(v.toPrecision(12)));
-	}
-	return out;
-}
-
-/** Ticks for an axis span, decades on a log axis. */
+/** Ticks for an axis span: about five on a linear axis (`niceTicks`), decades on a log axis. */
 export function axisTicks(range: [number, number], log: boolean): number[] {
-	if (!log) return linearTicks(range[0], range[1]);
+	if (!log) return niceTicks(range[0], range[1], 5).values;
 	const ticks = logTicks(range[0], range[1], [1]);
 	return ticks.length >= 2 ? ticks : logTicks(range[0], range[1]);
 }

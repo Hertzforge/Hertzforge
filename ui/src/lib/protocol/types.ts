@@ -1854,6 +1854,12 @@ export interface ReportPageBlock {
 	empty?: boolean;
 }
 
+/** The starter templates as `[template, label]`, and the one Generate Report starts from (`report.templates`). */
+export interface ReportTemplates {
+	templates: [string, string][];
+	default: string;
+}
+
 /** A report as the shell's own page draws it (`report.views`). */
 export interface ReportPageData {
 	name: string;

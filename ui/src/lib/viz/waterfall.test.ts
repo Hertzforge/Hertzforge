@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { niceTicks } from './axes';
 import {
 	STAGE,
 	axisTicks,
 	exceedTriangles,
 	fraction,
 	levelRange,
-	linearTicks,
 	namedRecords,
 	onStage,
 	pickedPoint,
@@ -89,9 +89,12 @@ describe('fraction', () => {
 });
 
 describe('ticks', () => {
-	it('lands linear ticks on round values inside the span', () => {
-		expect(linearTicks(0, 2048)).toEqual([0, 500, 1000, 1500, 2000]);
-		expect(linearTicks(0, 0.5)).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5]);
+	it('lands linear ticks on round values inside the span, at the 1-2-5 steps of every linear axis', () => {
+		expect(axisTicks([0, 2048], false)).toEqual([0, 500, 1000, 1500, 2000]);
+		expect(axisTicks([0, 0.5], false)).toEqual([0, 0.1, 0.2, 0.3, 0.4, 0.5]);
+		// a span a step of 2.5 would divide into five takes the nearer step of 2
+		expect(axisTicks([0, 1.2], false)).toEqual([0, 0.2, 0.4, 0.6, 0.8, 1, 1.2]);
+		expect(axisTicks([0, 1.2], false)).toEqual(niceTicks(0, 1.2, 5).values);
 	});
 
 	it('uses decades on a log axis', () => {

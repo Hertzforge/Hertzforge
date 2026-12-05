@@ -116,6 +116,61 @@ def test_a_report_over_the_socket(validate, tmp_path):
     assert unnamed['error']['code'] == 'bad_request'
 
 
+def test_the_template_a_report_starts_from_over_the_socket(validate):
+    responses = asyncio.run(_exchange([
+        ('report.templates', {'module': 'acquire', 'test': 'mimo_mixed'}),
+        ('report.templates', {'module': 'geometry'}),
+        ('report.templates', {}),
+        ('report.templates', {'module': 'acquire', 'test': 'shock'}),
+        ('report.templates', {'module': 'rail'}),
+    ]))
+    mixed, model, nothing, screen, rail = (got[-1] for got in responses)
+    validate({'module': 'acquire', 'test': 'mimo_mixed'}, 'reportTemplatesParams')
+    validate(mixed['result'], 'reportTemplatesResult')
+    assert mixed['result']['default'] == 'mixed_mode'
+    assert mixed['result']['templates'] == [list(pair) for pair in reports.TEMPLATE_LABELS]
+    assert model['result']['default'] == 'model'
+    assert nothing['result']['default'] == 'modal'
+    # the test is named as a run's manifest names it, not by the shell's screen
+    assert screen['error']['code'] == 'bad_request' and 'classical_shock' in screen['error']['message']
+    assert rail['error']['code'] == 'bad_request' and 'geometry' in rail['error']['message']
+
+
+def test_every_test_and_module_starts_from_one_rule():
+    """Every test a run can be of starts from the template its run record's
+    `run` reports it in, every template offered is one the service builds,
+    and a project holding a run record starts from `run` except from a
+    module whose report is not a test's."""
+    from typing import get_args
+
+    from hertzforge import Project
+    from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
+    from hertzforge.core.run_record import RunRecord
+    from hertzforge.core.test_setup import MODULES
+    from hertzforge.service.descriptors import Workspace
+
+    empty = Project()
+    assert set(reports.TEMPLATES) == set(TEMPLATE_BUILDERS) | {'run', 'empty'}
+    assert set(TEST_TEMPLATES) == set(MODULES), 'a test with no template of its own'
+    expected = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine', 'mixed': 'mixed_mode',
+                'classical_shock': 'shock', 'srs': 'shock', 'twr': 'transient',
+                'mimo_shock': 'mimo_shock', 'mimo_sine': 'sine', 'mimo_twr': 'transient',
+                'mimo_mixed': 'mixed_mode', 'explorer': 'explorer', 'recorder': 'recorder',
+                'playback': 'signals', 'modal_test': 'modal'}
+    assert {test: reports.default_template(empty, 'acquire', test) for test in MODULES} == expected
+    assert reports.default_template(empty, 'acquire') == 'modal'
+    modules = {m: reports.default_template(empty, m) for m in get_args(Workspace)}
+    assert modules == {'acquire': 'modal', 'simulate': 'random', 'signals': 'signals',
+                       'sysid': 'sysid', 'random': 'random', 'shock': 'shock',
+                       'transient': 'transient', 'sine': 'sine', 'modal': 'modal',
+                       'geometry': 'model', 'specify': 'specify', 'report': 'modal'}
+    recorded = Project()
+    recorded.add('Run Record', RunRecord({'test': 'random', 'run_uid': 'u'}, {}, {}))
+    kept = {m: reports.default_template(recorded, m, 'random') for m in get_args(Workspace)}
+    assert {m for m, t in kept.items() if t != 'run'} == {'geometry', 'specify', 'signals'}
+    assert reports.default_template(recorded, None) == 'run'
+
+
 @pytest.fixture
 def edited(project):
     name = reports.generate(project, {'template': 'modal', 'name': 'R'})

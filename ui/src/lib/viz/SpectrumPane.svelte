@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { snappedRange } from './axes';
 	import { copyCanvas, plotBackground } from './copyImage';
 	import { chooseScale, scaleChoice, scaleKey } from './plotScales.svelte';
 	/**
@@ -276,19 +277,6 @@
 		return lo <= hi ? [lo, hi] : null;
 	}
 
-	function linearRange(lo: number, hi: number): [number, number] {
-		if (lo === hi) {
-			const pad = Math.abs(lo) * 0.1 || 1;
-			return [lo - pad, hi + pad];
-		}
-		const span = hi - lo;
-		const mag = 10 ** Math.floor(Math.log10(span));
-		const step = span / mag > 5 ? mag : span / mag > 2 ? mag / 2 : mag / 5;
-		const a = lo >= 0 && lo - span * 0.04 < 0 ? 0 : Math.floor((lo - span * 0.04) / step) * step;
-		const b = Math.ceil((hi + span * 0.04) / step) * step;
-		return [a, b];
-	}
-
 	/** y range for data, snapped; with `live`, only moves when the data leaves it or shrinks far inside. */
 	function nextYRange(cols: ArrayLike<number | null>[], xs?: ArrayLike<number>): [number, number] {
 		if (yFixed) return yFixed;
@@ -297,7 +285,7 @@
 		const home = view.x_home;
 		const within = home && xs ? shownCols(cols).map((col) => Array.from(col, (value, i) => (xs[i] >= home[0] && xs[i] <= home[1] ? value : null))) : shownCols(cols);
 		const ext = finiteExtent(within, logY) ?? (logY ? [1e-4, 1] : [0, 1]);
-		let target = logY ? logRange(ext[0], ext[1]) : linearRange(ext[0], ext[1]);
+		let target = logY ? logRange(ext[0], ext[1]) : snappedRange(ext[0], ext[1]);
 		// the windows of averaging frames stand on a rail along the top: the curves keep clear of it
 		const rail = logY ? 0 : railShare(shownRegions);
 		if (rail) target = [target[0], target[0] + (target[1] - target[0]) / (1 - rail)];

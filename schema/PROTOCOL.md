@@ -1394,6 +1394,7 @@ what the window says after (an abort's owed first minute, an unplanned notch's h
 
 | Method | Params | Result |
 |---|---|---|
+| `report.templates` | `{"module"?,"test"?}` | `{"templates","default"}` |
 | `report.generate` | `{"template"?,"name"?}` | `{"name","project"}` |
 | `report.render` | `{"name","theme"?}` | `{"name","html"}` |
 | `report.views` | `{"name"}` | `{"name","title","marking","css","blocks"}` |
@@ -1403,14 +1404,23 @@ what the window says after (an abort's owed first minute, an unplanned notch's h
 | `report.print` | `{"name","anyway"?,"browser"?}` | `{"html","opened"?,"owed","index"}` |
 | `report.issue` | `{"name","step","path"?,"anyway"?,"browser"?}` | `{"html","opened"?,"status"}`, `{"index"}`, `{"entry"}` or `{}`, and `"project"` |
 
+`report.templates` gives the starter templates the Report module lists, `templates`, each a
+`[template, label]` pair in the order listed, and `default`, the one it starts from after
+`module` (the workspace the person came from) and, from Acquire & Control, `test` (its test, by
+the name a run's manifest gives it, `classical_shock` for Classical Shock). Each analysis module
+starts from its own: Geometry's is `model`, Specify's `specify`, Signals' `signals`, Simulate's
+`random`. A test starts from the template its runs are reported in (`core.report.TEST_TEMPLATES`):
+MIMO Sine from `sine`, MIMO TWR from `transient`, MIMO Mixed from `mixed_mode`, SRS from `shock`,
+Playback from `signals`, Modal Test from `modal`. A project holding a run record starts from `run`,
+except from Geometry, Specify and Signals; anything else starts from `modal`. A `module` that is
+not a workspace, or a `test` that is not a test, is refused.
+
 `report.generate` builds a report from a starter template bound by type to the project's objects
 (`Project.generate_report`): `template` is `modal` (the default), `random`, `shock`,
 `transient`, `sine`, `sysid`, `mimo`, `model`, `specify`, `signals`, `mixed_mode`, `explorer`,
-`recorder`, `mimo_shock`, `empty` or `run` (the template of the test the project's run record is a
-run of; refused when the project holds none, or runs of different tests), and `name`
-defaults to "Report". The Report module starts from the template of the module the person came
-from: Model's is `model`, Specify's `specify`, Signals' `signals`, and each test module's its own;
-a project holding a run record starts from `run`, except from Model, Specify and Signals. `report.render`
+`recorder`, `mimo_shock`, `run` (the template of the test the project's run record is a
+run of; refused when the project holds none, or runs of different tests) or `empty`, and `name`
+defaults to "Report". `report.render`
 gives the report `name` as one HTML document, with its stylesheet, data and viewers inline and
 nothing loaded from a network, in the `light` or `dark` theme (the reader's own when left out); the
 shell shows it in a sandboxed frame. `report.views` gives the same report for the shell's own

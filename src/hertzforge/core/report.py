@@ -3774,11 +3774,17 @@ def signals_template(objects: Mapping[str, Any],
 # from whichever run the project holds and say plainly what the record
 # does not hold.
 
-#: the test each template is the report of; a test not here has none
-#: of its own
+#: the template each test is reported in, by the name a run's manifest
+#: gives its test (`RunRecord.test`); a test not here has none of its own.
+#: A multiple-input sine, transient or mixed run is reported as its
+#: single-input counterpart is (its controls against their references),
+#: since no template reads those runs' matrices yet. A Playback run is its
+#: time histories, as Signals reports them; a Modal Test's FRFs are
+#: reported as the modal fit reports them.
 TEST_TEMPLATES = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine',
                   'mixed': 'mixed_mode', 'classical_shock': 'shock', 'srs': 'shock',
                   'twr': 'transient', 'mimo_shock': 'mimo_shock',
+                  'mimo_sine': 'sine', 'mimo_twr': 'transient', 'mimo_mixed': 'mixed_mode',
                   'explorer': 'explorer', 'recorder': 'recorder', 'playback': 'signals',
                   'modal_test': 'modal'}
 
