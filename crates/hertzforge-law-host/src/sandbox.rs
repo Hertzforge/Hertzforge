@@ -274,8 +274,14 @@ pub(crate) struct HostState {
     wasi: WasiCtx,
     table: ResourceTable,
     limiter: Limiter,
-    /// When the call in flight must be stopped.
+    /// When the call in flight must be stopped, real time. On the thread CPU
+    /// clock this is the wall-clock backstop.
     deadline: Instant,
+    /// On the thread CPU clock: the calling thread's CPU time, seconds, at
+    /// which the call in flight must be stopped.
+    cpu_deadline_s: Option<f64>,
+    /// The call in flight was stopped on the real-time deadline.
+    wall_tripped: bool,
     stdout: Capture,
     stderr: Capture,
     /// `stderr`'s mark when the call in flight began.
@@ -312,6 +318,28 @@ pub(crate) fn linker(engine: &Engine) -> wasmtime::Result<Linker<HostState>> {
 pub(crate) struct Sandbox {
     pub(crate) store: Store<HostState>,
     budget: Duration,
+    clock: DeadlineClock,
+}
+
+/// What a call's budget is measured on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeadlineClock {
+    /// Real time: the call is stopped once its budget of wall-clock time has
+    /// passed, whatever the thread was doing. Every run uses this: on hardware,
+    /// and on a simulator paced to station time, a late call misses a real
+    /// deadline whatever made it late.
+    Wall,
+    /// The calling thread's CPU time: the call is stopped once the law has
+    /// worked for its budget, and time the thread spent off the CPU (the host
+    /// busy elsewhere) is not charged. Real time still stops a call at
+    /// `wall_backstop` (or the budget, if longer), so a law that is held
+    /// without working cannot hang its caller. Only for a law timed where
+    /// nothing waits on it in real time: the law check, run as fast as the
+    /// host goes (decided by Kevin, 2026-12-05).
+    ThreadCpu {
+        /// The real-time limit on one call.
+        wall_backstop: Duration,
+    },
 }
 
 impl Sandbox {
@@ -342,6 +370,8 @@ impl Sandbox {
                 refused: None,
             },
             deadline: Instant::now(),
+            cpu_deadline_s: None,
+            wall_tripped: false,
             stdout,
             stderr,
             stderr_mark: 0,
@@ -349,30 +379,62 @@ impl Sandbox {
         let mut store = Store::new(engine, state);
         store.limiter(|s| &mut s.limiter);
         // Checked once per epoch tick while a call runs: stop the law when the
-        // call's real-time deadline has passed, otherwise look again next
-        // tick. Comparing real time (rather than counting ticks) keeps the
-        // deadline honest when the ticker thread is late.
-        store.epoch_deadline_callback(|ctx| {
-            if Instant::now() >= ctx.data().deadline {
-                Ok(UpdateDeadline::Interrupt)
-            } else {
-                Ok(UpdateDeadline::Continue(1))
+        // call's real-time deadline has passed, or, on the thread CPU clock,
+        // when the law has worked for its budget; otherwise look again next
+        // tick. Comparing clocks (rather than counting ticks) keeps the
+        // deadline honest when the ticker thread is late. The callback runs on
+        // the thread running the law, so the CPU time read is the law's.
+        store.epoch_deadline_callback(|mut ctx| {
+            let st = ctx.data_mut();
+            if Instant::now() >= st.deadline {
+                st.wall_tripped = true;
+                return Ok(UpdateDeadline::Interrupt);
             }
+            if st.cpu_deadline_s.is_some_and(|d| thread_cpu_s() >= d) {
+                return Ok(UpdateDeadline::Interrupt);
+            }
+            Ok(UpdateDeadline::Continue(1))
         });
         Sandbox {
             store,
             budget: Duration::ZERO,
+            clock: DeadlineClock::Wall,
         }
     }
 
-    /// Prepare for one call with `budget` of wall-clock time.
+    /// Measure every later call's budget on `clock`.
+    pub(crate) fn set_clock(&mut self, clock: DeadlineClock) {
+        self.clock = clock;
+    }
+
+    /// The clock calls' budgets are measured on.
+    pub(crate) fn clock(&self) -> DeadlineClock {
+        self.clock
+    }
+
+    /// The real-time limit on a call with `budget`.
+    fn wall_limit(&self, budget: Duration) -> Duration {
+        match self.clock {
+            DeadlineClock::Wall => budget,
+            DeadlineClock::ThreadCpu { wall_backstop } => budget.max(wall_backstop),
+        }
+    }
+
+    /// Prepare for one call with `budget`, measured on the sandbox's clock.
     pub(crate) fn arm(&mut self, budget: Duration) {
         self.budget = budget;
+        let wall = self.wall_limit(budget);
+        let cpu = match self.clock {
+            DeadlineClock::Wall => None,
+            DeadlineClock::ThreadCpu { .. } => Some(thread_cpu_s() + budget.as_secs_f64()),
+        };
         let now = Instant::now();
         let st = self.store.data_mut();
         st.deadline = now
-            .checked_add(budget)
+            .checked_add(wall)
             .unwrap_or_else(|| now + Duration::from_secs(365 * 24 * 3600));
+        st.cpu_deadline_s = cpu;
+        st.wall_tripped = false;
         st.limiter.refused = None;
         st.stderr_mark = st.stderr.mark();
         self.store.set_epoch_deadline(1);
@@ -388,9 +450,14 @@ impl Sandbox {
             };
         }
         if matches!(e.downcast_ref::<Trap>(), Some(Trap::Interrupt)) {
-            return LawError::Deadline {
-                budget: self.budget,
+            // On the thread CPU clock a call stopped by the real-time backstop
+            // names the backstop, the limit it actually ran past.
+            let budget = if st.wall_tripped {
+                self.wall_limit(self.budget)
+            } else {
+                self.budget
             };
+            return LawError::Deadline { budget };
         }
         let mut msg = match e.downcast_ref::<Trap>() {
             Some(t) => t.to_string(),
@@ -426,6 +493,54 @@ impl Sandbox {
     pub(crate) fn memory_bytes(&self) -> usize {
         self.store.data().limiter.total
     }
+}
+
+/// The CPU time the calling thread has used, seconds. Where the platform
+/// offers no thread clock, real time from a fixed origin (the backstop then
+/// does all the work it can).
+#[cfg(unix)]
+pub(crate) fn thread_cpu_s() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec for the call.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    if rc != 0 {
+        return fallback_s();
+    }
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+#[cfg(windows)]
+pub(crate) fn thread_cpu_s() -> f64 {
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadTimes};
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut c, mut e, mut k, mut u) = (zero, zero, zero, zero);
+    // SAFETY: the pseudo-handle is always valid for the calling thread, and the
+    // four FILETIMEs are valid and writable.
+    let ok = unsafe { GetThreadTimes(GetCurrentThread(), &mut c, &mut e, &mut k, &mut u) };
+    if ok == 0 {
+        return fallback_s();
+    }
+    let t = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64;
+    (t(k) + t(u)) * 100e-9
+}
+
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn thread_cpu_s() -> f64 {
+    fallback_s()
+}
+
+#[allow(dead_code)]
+fn fallback_s() -> f64 {
+    use std::sync::OnceLock;
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
 #[cfg(test)]

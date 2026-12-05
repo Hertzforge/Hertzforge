@@ -17,7 +17,9 @@
 //! - **A deadline on every call.** Each call takes a wall-clock budget. A
 //!   background ticker advances the engine's epoch while a call runs, and the
 //!   law is stopped within about one tick (1 ms by default) of its budget:
-//!   [`LawError::Deadline`].
+//!   [`LawError::Deadline`]. A Sine law instance may instead be timed on its
+//!   thread's CPU time, with a real-time backstop ([`DeadlineClock`]); only
+//!   the law check does that.
 //! - **A memory cap.** The law's total linear memory is capped (256 MiB by
 //!   default). A law that fails past the cap gets [`LawError::Memory`].
 //! - **No system access.** The law gets a WASI 0.2 context with no preopened
@@ -97,6 +99,7 @@ pub use host::{law_file_sha256, AnyLaw, HostConfig, LawHost, LawInstance, Loaded
 pub use mimo::{
     DiagnosticKind, DiagnosticLayout, LoadedMimoLaw, MimoLawInstance, MimoManifest, WasmMimoLaw,
 };
+pub use sandbox::DeadlineClock;
 pub use shock_classical::{
     ClassicalInputs, ClassicalLawInstance, ClassicalOutputs, ClassicalPlant, ClassicalSetup,
     ClassicalVerdict, LoadedClassicalLaw, MAX_CLASSICAL_VALUES,

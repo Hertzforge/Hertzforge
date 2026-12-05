@@ -1035,13 +1035,16 @@ impl Service {
                     law_id.clone(),
                     crate::mimo::adapter::params_of(&facts.params, &given),
                 );
-                let factory = hertzforge_sine_laws::resolve_sine(cat, &choice).map_err(|e| {
-                    MethodError::named(
-                        ErrorCode::Refused,
-                        "law_check_unsupported",
-                        format!("The Sine check cannot run \"{law_id}\": {e}."),
-                    )
-                })?;
+                // The check times a law file's calls on their thread's CPU time
+                // (decided by Kevin, 2026-12-05); a run never does.
+                let factory =
+                    hertzforge_sine_laws::resolve_sine_for_check(cat, &choice).map_err(|e| {
+                        MethodError::named(
+                            ErrorCode::Refused,
+                            "law_check_unsupported",
+                            format!("The Sine check cannot run \"{law_id}\": {e}."),
+                        )
+                    })?;
                 Ok((facts, factory))
             })
             .await?;

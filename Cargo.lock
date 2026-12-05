@@ -1073,11 +1073,13 @@ dependencies = [
  "async-trait",
  "bytes",
  "hertzforge-sdm",
+ "libc",
  "rand 0.10.3",
  "sha2",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",
+ "windows-sys",
 ]
 
 [[package]]
