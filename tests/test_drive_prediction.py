@@ -615,6 +615,22 @@ def test_more_drives_than_channels_takes_the_least_power_and_says_so():
                for note in prediction.notes)
 
 
+def test_the_drive_coherence_is_the_cores_ordinary_coherence():
+    """The coherence between two drives is `data.ordinary_coherence`:
+    held at one where the arithmetic goes a part in 1e12 over, and not a
+    number where a drive is zero, not infinite."""
+    from dataclasses import replace
+
+    prediction = predict_drives(matrix_frf([[2.0, 2.0]]), flat_spec())
+    csd = np.zeros_like(prediction.drive_csd)
+    csd[:, 0, 0] = csd[:, 1, 1] = 1.0
+    csd[:, 0, 1] = csd[:, 1, 0] = 1.0 + 1e-12
+    csd[0, 0, 0] = 0.0
+    coherence = replace(prediction, drive_csd=csd).drive_coherence(0, 1)
+    assert np.isnan(coherence[0])
+    assert np.all(coherence[1:] == 1.0)
+
+
 def test_fewer_drives_than_channels_meets_the_target_in_least_squares():
     """One drive reaching two channels alike, and a target asking them to
     move independently at 0.01 g^2/Hz each: the inverse is [1/2, 1/2],
