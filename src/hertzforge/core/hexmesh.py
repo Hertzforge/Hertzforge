@@ -297,7 +297,7 @@ def likely_to_fold(geometry: Any, ids: Sequence[int], size: float) -> dict:
             'suggested': suggested_size(geometry, ids)}
 
 
-def grid_cells(geometry: Any, ids: Sequence[int], size: float, piece: bool = False) -> int:
+def grid_cells(geometry: Any, ids: Sequence[int], size: float) -> int:
     """How many cells the grid `overlay_mesh` lays over these parts at
     `size` holds, voids included: the count before anything is asked
     of the shape, so a pane can decide whether to preview.
@@ -544,12 +544,11 @@ class _Mesh:
         self.pairs: np.ndarray = np.unique(np.sort(pairs, axis=1), axis=0)
         skin = np.concatenate([faces[:, [a, b]] for a, b in ((0, 1), (1, 2), (2, 3), (3, 0))])
         self.skin_pairs: np.ndarray = np.unique(np.sort(skin, axis=1), axis=0)
-        self.hexes_of: list[np.ndarray] = [np.zeros(0, dtype=int)] * len(xyz)
         lists: list[list[int]] = [[] for _ in range(len(xyz))]
         for c, hx in enumerate(hexes):
             for n in hx:
                 lists[n].append(c)
-        self.hexes_of = [np.array(v, dtype=int) for v in lists]
+        self.hexes_of: list[np.ndarray] = [np.array(v, dtype=int) for v in lists]
         # a coloring: nodes of one brick take different colors, so a
         # color's nodes can move together and each be scored alone
         neighbors: list[set] = [set() for _ in range(len(xyz))]

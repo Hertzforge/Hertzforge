@@ -715,7 +715,7 @@ def _fold_check(geometry: Any, ids: list[int], size: float,
             # the size it is likely to hold at, counted as the limit counts:
             # bricks by volume and pillow, and the grid
             bricks = solids.fitted_brick_count(geometry, shown, read['suggested'])
-            cells = hexmesh.grid_cells(geometry, shown, read['suggested'], piece=True)
+            cells = hexmesh.grid_cells(geometry, shown, read['suggested'])
         why = []
         if np.isfinite(read['across']) and read['across'] < hexmesh.ACROSS - 0.5:
             why.append(f'the smallest round feature is {read["across"]:.1f} bricks across '
