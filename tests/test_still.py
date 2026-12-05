@@ -217,6 +217,27 @@ def test_the_command_writes_or_says_why_not(plate, tmp_path, capsys):
     assert not out.exists()
 
 
+def test_the_command_refuses_a_setting_its_mode_does_not_use(plate, tmp_path, capsys):
+    """Arrows alone take no frame settings, and a frame of an animation takes no arrow
+    settings; either one given in the other mode is refused, not dropped."""
+    path = tmp_path / 'plate.hforge'
+    plate.save(path)
+    out = tmp_path / 'still.png'
+    base = ['still', str(path), '-o', str(out), '--geometry', 'Geometry']
+    assert main([*base, '--dofs', 'Kick', '--at', '0.1', '--scale', '2']) == 1
+    said = capsys.readouterr().out
+    assert 'hertzforge still: --at, --scale set up a frame of --data' in said
+    for extra in (['--mode', '2'], ['--color', 'tresca'], ['--units', 'mm-kg-N-s'],
+                  ['--color-groups', 'A']):
+        assert main([*base, '--dofs', 'Kick', *extra]) == 1
+        assert f'{extra[0]} set up a frame' in capsys.readouterr().out
+    assert main([*base, '--data', 'Kick', '--distance', '0.01']) == 1
+    assert 'leave out --dofs, --on, --distance and --labels' in capsys.readouterr().out
+    assert main([*base, '--data', 'Kick', '--no-labels']) == 1
+    assert 'draws no DOF arrows' in capsys.readouterr().out
+    assert not out.exists()
+
+
 def _png_size(path: Path) -> tuple[int, int]:
     data = path.read_bytes()
     assert data[:8] == b'\x89PNG\r\n\x1a\n'
