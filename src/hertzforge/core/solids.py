@@ -1703,11 +1703,20 @@ def _leaves(geometry: Any, solid_id: int) -> list[Solid]:
             for offset in _offsets(item) for leaf in leaves]
 
 
+def _refuse_flat(geometry: Any, item: Solid) -> None:
+    """A plate or a disk has no thickness, so no inside: what lies in it
+    and how far a point is under its surface are refused by name."""
+    if item.kind in FLAT:
+        raise ValueError(f'{piece_name(geometry, item.id)} is flat: a plate or a disk '
+                         'has no inside to lie in or measure a distance under')
+
+
 def contains(geometry: Any, solid_id: int, points: ArrayLike,
              ignore: Collection[int] = ()) -> np.ndarray:
     """Which of `points` lie inside the solid, worked out from its recipe
     without the kernel: a block's box and a cylinder's radius and length,
     combined as its booleans say. A point on a face counts as inside.
+    A plate or a disk, which has no inside, is refused with ValueError.
 
     Parameters
     ----------
@@ -1730,6 +1739,7 @@ def contains(geometry: Any, solid_id: int, points: ArrayLike,
     item = solid(geometry, solid_id)
     if item.id in ignore:
         return np.zeros(len(points), dtype=bool)
+    _refuse_flat(geometry, item)
     if item.kind in BASIC:
         return _basic_contains(item, points)
     if item.kind in SHAPED:
@@ -1765,7 +1775,8 @@ def distance(geometry: Any, solid_id: int, points: ArrayLike,
     and the negatives of the rest's. Exact for a block and a cylinder;
     for a boolean, exact outside and at the surface, and a bound
     inside, which is what a mesher needs: where the surface is and
-    which way is out.
+    which way is out. A plate or a disk is refused as `contains`
+    refuses it.
 
     Parameters
     ----------
@@ -1787,6 +1798,7 @@ def distance(geometry: Any, solid_id: int, points: ArrayLike,
     item = solid(geometry, solid_id)
     if item.id in ignore:
         return np.full(len(points), np.inf)
+    _refuse_flat(geometry, item)
     if item.kind in BASIC:
         return _basic_distance(item, points)
     if item.kind in SHAPED:
@@ -1818,7 +1830,7 @@ def distance_gradient(geometry: Any, solid_id: int, points: ArrayLike,
     the gradient of the operand that decided its distance, a cut
     operand's turned inward. Four distance evaluations a point by
     finite differences were most of a fit's projection cost (hexmesh,
-    2026-10-19).
+    2026-10-19). A plate or a disk is refused as `contains` refuses it.
 
     Parameters
     ----------
@@ -1840,6 +1852,7 @@ def distance_gradient(geometry: Any, solid_id: int, points: ArrayLike,
     item = solid(geometry, solid_id)
     if item.id in ignore:
         return np.full(len(points), np.inf), np.zeros_like(points)
+    _refuse_flat(geometry, item)
     if item.kind in BASIC:
         return _basic_gradient(item, points)
     if item.kind in SHAPED:
