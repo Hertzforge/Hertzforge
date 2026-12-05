@@ -276,9 +276,9 @@ def test_a_burst_without_taper_and_the_refusals():
     for kwargs, words in (({'burst': 0.0}, 'above 0'),
                           ({'taper': 0.5}, 'under one half'),
                           ({'bursts': 0}, 'at least one burst'),
-                          ({'burst': 1e-4}, r'^a burst on for 0.0001 of a 1024-sample frame '
-                                            r'is under one sample, so every frame would be '
-                                            r'quiet$')):
+                          ({'burst': 1e-4}, (r'^a burst on for 0.0001 of a 1024-sample frame '
+                                             r'is under one sample, so every frame would be '
+                                             r'quiet$'))):
         args = {'bursts': 2, 'sample_rate': FS, 'frame_length': 1024} | kwargs
         with pytest.raises(ValueError, match=words):
             signals.burst_random_history(_flat(), **args)

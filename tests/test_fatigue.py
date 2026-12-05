@@ -794,9 +794,9 @@ def test_a_new_duration_says_its_own_quiet_resonators():
     assert any('lies outside the spectrum' in note for note in longer.notes)
     shorter = psd_spectra(psd, b=4.0, duration=60.0,
                           frequencies=[100.0]).at_duration(0.001)
-    assert shorter.notes == ('1 resonator(s) cross zero once or less in 0.001 s, '
-                             'where the expected largest peak says nothing; their '
-                             'ERS is not read',)
+    assert shorter.notes == (('1 resonator(s) cross zero once or less in 0.001 s, '
+                              'where the expected largest peak says nothing; their '
+                              'ERS is not read'),)
 
 
 def test_a_band_above_a_twentieth_of_the_rate_is_refused_not_lowered():
