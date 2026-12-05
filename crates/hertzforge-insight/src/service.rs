@@ -356,33 +356,23 @@ impl Service {
                 .get(tid.0)
                 .ok_or_else(|| format!("tolerance {} vanished", tid.0))?;
             let r = compare::align_pair(primary, t)?;
-            if role.contains("lo") {
+            // Match the role's suffix: a name such as "global-hi" contains
+            // "lo" but is a high limit.
+            if role == "lo" || role.ends_with("-lo") {
                 lo = Some(r);
             } else {
                 hi = Some(r);
             }
         }
-        let verdict = match (&hi, &lo) {
-            (Some(h), l) => {
-                let (outcome, margin, at) = compare::verdict_against(h, l.as_ref());
-                Some(Verdict {
-                    outcome,
-                    margin_db: margin,
-                    worst_at: at,
-                })
-            }
-            (None, Some(l)) => {
-                let (outcome, margin, at) = compare::verdict_against(l, None);
-                // lo-only: margin sign flips are handled inside verdict_against
-                // only for the lo argument; a lone lo trace checks as hi with
-                // inverted sense - disclose instead of silently mislabeling.
-                Some(Verdict {
-                    outcome,
-                    margin_db: margin.map(|m| -m),
-                    worst_at: at,
-                })
-            }
-            (None, None) => None,
+        let verdict = if hi.is_none() && lo.is_none() {
+            None
+        } else {
+            let (outcome, margin, at) = compare::verdict_against(hi.as_ref(), lo.as_ref());
+            Some(Verdict {
+                outcome,
+                margin_db: margin,
+                worst_at: at,
+            })
         };
         Ok(CompareRun {
             primary: primary_id.0,
@@ -839,6 +829,46 @@ mod tests {
         assert_eq!(svc2.session.layout.panes[0].traces.len(), 1);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A set with only a low limit is judged against it as a low limit, and a
+    /// role whose name merely contains "lo" stays a high limit.
+    #[test]
+    fn low_limit_alone_is_judged_as_a_low_limit() {
+        let mut svc = Service::new(std::env::temp_dir().join("hertzforge_insight_lo_only"));
+        let meas = crate::tests::mk(
+            FunctionKind::Psd,
+            hertzforge_data::Abscissa::Even {
+                start: 20.0,
+                step: 5.0,
+                n: 100,
+            },
+            vec![0.04; 100],
+            "meas",
+        );
+        let id = svc.session.adopt(vec![meas])[0];
+        let mut judge = |role: &str, offset_db: f64| {
+            let tol = svc.promote_tolerance(id, role, offset_db).unwrap();
+            svc.session.compare_sets.insert(
+                "s".into(),
+                CompareSet {
+                    name: "s".into(),
+                    members: vec![FnId(id)],
+                    reference: Some(FnId(id)),
+                    tolerances: vec![(FnId(tol), role.into())],
+                },
+            );
+            svc.run_compare("s").unwrap().verdict.unwrap()
+        };
+        let under = judge("limit-lo", -6.0);
+        assert_eq!(under.outcome, compare::CompareOutcome::Pass);
+        assert!((under.margin_db.unwrap() - 6.0).abs() < 0.01, "{under:?}");
+        let over = judge("limit-lo", 6.0);
+        assert_eq!(over.outcome, compare::CompareOutcome::Fail);
+        assert!((over.margin_db.unwrap() + 6.0).abs() < 0.01, "{over:?}");
+        let hi = judge("global-hi", 6.0);
+        assert_eq!(hi.outcome, compare::CompareOutcome::Pass);
+        assert!((hi.margin_db.unwrap() - 6.0).abs() < 0.01, "{hi:?}");
     }
 
     #[test]
