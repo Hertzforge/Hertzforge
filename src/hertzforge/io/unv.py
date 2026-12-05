@@ -1,5 +1,5 @@
-"""Read and write Universal Files (.unv, .uff, .uf), following the SDRL
-dataset specifications (https://www.ceas3.uc.edu/sdrluff/).
+"""Read and write Universal Files (.unv, .uff, .uf), following the
+Universal File Format dataset specifications.
 
 Datasets read:
 
@@ -326,7 +326,7 @@ def _parse_2420(records, systems):
     and row 3 is its origin, which is exactly how hertzforge holds one.
 
     NOTE: the published spec for this dataset could not be reached when
-    this was written (the SDRL pages 404). The layout below — a part header, then
+    this was written. The layout below — a part header, then
     per system an integer record, a name record and four matrix records —
     round trips through hertzforge, but has not been checked against the
     standard or against another tool's file.
