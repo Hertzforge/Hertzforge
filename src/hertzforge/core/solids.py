@@ -2098,8 +2098,9 @@ def _box(geometry: Any, solid_id: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 class NotAnExtrusion(ValueError):
-    """The parts cannot be meshed into bricks: a solid is turned off
-    the geometry's axes. Tetrahedra can mesh them (`tetmesh`)."""
+    """These parts are not one extrusion along X, Y or Z, so
+    `extrusion_mesh` cannot lay its grid over them; `brick_mesh` then
+    meshes them in pieces, swept, or fitted."""
 
 
 def extrusion_axis(geometry: Any, ids: Sequence[int]) -> int:
@@ -2768,7 +2769,7 @@ def _plan(geometry: Any, parts, size: float, sizes: dict, found, made) -> list[d
                 method = 'extrusion'
                 bricks = extrusion_bricks(unturned, [item.id], held, piece=True)
             except NotAnExtrusion:
-                cells = fitted_cells(geometry, part, held, piece=True)
+                cells = fitted_cells(geometry, part, held)
                 method = 'overlay'
                 bricks = fitted_brick_count(geometry, part, held)
         plan.append({'id': piece_of.get(part[0], part[0]) if len(part) == 1 else None,
@@ -3448,13 +3449,8 @@ def _plane(lines, order, size, owner, circles, held):
     # circles about one center are one ring; circles that overlap one
     # another are one lobed outline (a peanut, a slot, a keyhole:
     # Brandon, 2026-10-18), ringed as one hole by `_lobed_ring`
-    lobed = []
-    singles = []
-    for center, members in centered:
-        if len(members) == 1 and members[0][4]:
-            singles.append((center, members[0]))
-        else:
-            lobed.append(None)
+    singles = [(center, members[0]) for center, members in centered
+               if len(members) == 1]
     groups = _overlapping(singles, tol)
     lobed = [group for group in groups if len(group) > 1]
     grouped = {id(circle) for group in lobed for _c, circle in group}
@@ -3464,8 +3460,8 @@ def _plane(lines, order, size, owner, circles, held):
                            tol, count, held)
         if made is None:
             left.extend(circles_here)
-        elif lay(made):
-            pass
+        else:
+            lay(made)
     for center, members in centered:
         if any(id(m) in grouped for m in members):
             continue

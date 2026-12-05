@@ -816,6 +816,8 @@ export interface ActionRow {
 	omit?: string[];
 	/** Runs at once with what it is filled with (a shape added, then edited). */
 	instant?: true;
+	/** Picks these records in the tree, by object, and runs nothing (Drive Points). */
+	picks?: Record<string, number[]>;
 	/** Its form applies each change as it is made: a field when it is left, a gimbal when it is let go. */
 	live?: true;
 	/** A live form that only reads: it runs as it opens, and again after each change and each new pick, with no Apply (Wavelet). */
@@ -1131,7 +1133,9 @@ export type RefusalReason =
 	| 'law_not_checked'
 	| 'shutting_down'
 	// a Random run's record
-	| 'record_unwritable';
+	| 'record_unwritable'
+	// a MIMO Random start the station was not ready for in time
+	| 'start_withdrawn';
 
 export type ItemReason =
 	// channel table
@@ -1673,7 +1677,7 @@ export type Trip = { at_level_db: number; at_loop: number } & (
 /** What was wrong with the control law's last unusable output. */
 export type LawFaultReason = 'error' | 'panicked' | 'over_budget' | 'wrong_length' | 'non_finite' | 'negative' | 'non_finite_level' | 'over_memory' | 'bad_diagnostics';
 
-export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault' | 'reset' | 'cleared';
+export type RandomOutcome = 'completed' | 'operator_stop' | 'operator_abort' | 'safe_stop' | 'aborted' | 'held' | 'sysid_level_unreachable' | 'fault' | 'law_fault' | 'reset' | 'cleared' | 'start_withdrawn';
 
 export interface RunEnd {
 	outcome: RandomOutcome;

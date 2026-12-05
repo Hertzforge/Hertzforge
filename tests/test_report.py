@@ -593,7 +593,7 @@ def _stage_figures_of(objects, name, **extra):
 def test_the_stage_payload_is_the_apps_own_stage(project):
     """The report's 3-D figure and the app's 3-D view are one
     normalization (`viz.waterfall.stage_curves`) and one opening view
-    (`stage_basis`, derived from `place_camera`) — a figure that
+    (`stage_basis`) — a figure that
     staged its data differently would be a second picture of one
     measurement (Brandon, 2026-08-23)."""
     import numpy as np

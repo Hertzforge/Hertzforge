@@ -97,12 +97,6 @@ def slope_exponent(db_per_octave: ArrayLike) -> np.ndarray:
     return np.asarray(db_per_octave, dtype=float) / OCTAVE_DB
 
 
-def slope_db(exponent: ArrayLike) -> np.ndarray:
-    """The slope in decibels per octave of a power-law exponent,
-    `exponent * OCTAVE_DB`: the inverse of `slope_exponent`."""
-    return np.asarray(exponent, dtype=float) * OCTAVE_DB
-
-
 def level_at_slope(frequency: float, level: float, next_frequency: float,
                    db_per_octave: float) -> float:
     """The level a slope reaches: from `level` at `frequency`, at

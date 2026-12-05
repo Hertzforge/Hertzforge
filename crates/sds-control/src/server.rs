@@ -703,7 +703,7 @@ impl Inner {
             }
         }
         if let Some(m) = &self.mimo {
-            let state = m.with(|d| d.state());
+            let state = m.state();
             if state.is_live() {
                 return Err(MethodError::named(
                     ErrorCode::Refused,
@@ -1589,12 +1589,10 @@ impl Service {
         if e.safe_stop {
             if let Some(m) = inner.mimo.clone() {
                 if m.is_live() {
-                    m.with(|d| {
-                        d.stop(
-                            crate::mimo::driver::StopOutcome::SafeStop,
-                            "the service (nobody held control)",
-                        )
-                    });
+                    m.stop(
+                        crate::mimo::driver::StopOutcome::SafeStop,
+                        "the service (nobody held control)",
+                    );
                 }
             }
             let shock = inner.shock.clone().filter(|s| s.view().state.is_live());
@@ -2257,7 +2255,7 @@ impl Service {
                 } else {
                     "went without a goodbye"
                 };
-                m.with(|d| d.controller_lost(&format!("{name} {how}")));
+                m.controller_lost(&format!("{name} {how}"));
             }
             // The continuous modules keep driving with nobody in control until the
             // orphan clock stops them. Their logs said nothing until that stop, 30 s
@@ -2771,7 +2769,7 @@ impl Service {
         if c.resumed {
             if let Some(m) = &inner.mimo {
                 let who = inner.session.client_name(conn.id, &conn.peer);
-                m.with(|d| d.controller_back(&who));
+                m.controller_back(&who);
             }
             let who = inner.session.client_name(conn.id, &conn.peer);
             let data = json!({"action": "controller_back", "by": who});

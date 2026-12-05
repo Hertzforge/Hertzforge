@@ -527,9 +527,8 @@ class Project(dict):
     A Project is a dict from name to object, so `project['FRF']`,
     `list(project)` and `project.items()` give what the tree shows.
 
-    The desktop app holds one of these: the window's `objects`,
-    `project_type` and `active_geometry` are properties over it, and its
-    buttons call the verbs below. A project built in the app and one
+    The analysis service holds one of these for each open project, and
+    the interface's actions call the verbs below. A project built in the app and one
     built in a script are the same object, and each opens in the other.
 
     Objects are usually reached by type rather than by name, as in
@@ -9974,15 +9973,6 @@ class Project(dict):
         return render_html(self._report(name), self, unit_system,
                            object_groups=self.object_groups, theme='light')
 
-    def _export_page(self, name: str, unit_system: Any = None) -> str:
-        """`_report_page`, refused when the report was issued and has
-        changed since (`report.identity.guard`)."""
-        from .report.identity import guard
-
-        page = self._report_page(name, unit_system)
-        guard(self._report(name), page)
-        return page
-
     def _viewer_export(self, name: str, unit_system: Any = None) -> str:
         """The report as it is exported, printed and issued: the shell's
         own page (`report.viewer.viewer_html`), light as paper is, for the
@@ -11660,8 +11650,8 @@ def _differentiable(project, obj):
 
 
 #: verb → does it apply to this object — the one applicability table,
-#: read by `Project.verbs` and by the window's bar, so the
-#: API and the interface cannot disagree about what an object offers.
+#: read by `Project.verbs`, which the service asks for the interface
+#: (`service.projects.verbs_of`), so the API and the interface cannot disagree about what an object offers.
 #: Each predicate mirrors the verb's own cheap refusals (a time history
 #: with no acceleration cannot integrate; FRFs need drive channels),
 #: never its deep ones — a predicate that re-ran the verb to answer

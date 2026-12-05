@@ -34,7 +34,7 @@ Ids = Sequence[int] | NDArray[np.integer]
 #: A DOF string: a node id and a direction, concatenated — `'101RX+'`.
 #: Deliberately a string and not a class. A geometry has two hundred
 #: thousand nodes and a matrix of FRFs has thousands of DOFs; one object
-#: per node would be a hundred thousand Python objects where an int64
+#: per node would be two hundred thousand Python objects where an int64
 #: array is what VTK, the FFT and HDF5 all want. It is also the
 #: interchange vocabulary — UFF writes `101RX+`, and so does everything
 #: that reads a UFF — so a class would have to be unwrapped at every

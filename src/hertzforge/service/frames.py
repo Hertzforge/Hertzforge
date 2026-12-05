@@ -12,7 +12,7 @@ message each array is the reference {"$array": id}. Encoding is
 byte-for-byte what `schema/make_golden.py` writes, so the golden frames
 are this codec's test.
 
-Two entry points each way:
+The entry points:
 
 - `encode(message, arrays)` frames a message already holding references,
   with the arrays given by id in payload order (the golden generator's

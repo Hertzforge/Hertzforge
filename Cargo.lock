@@ -194,27 +194,27 @@ dependencies = [
 
 [[package]]
 name = "cranelift-assembler-x64"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "222b23ccf36fe36ee1b99adff2510bd3762cb47e7332542dd4e1cb9c3c84cbbb"
+checksum = "1e3f0670397b48cb1ac491069afd5229a7bac64eb6102c285f1185d56a2d1982"
 dependencies = [
  "cranelift-assembler-x64-meta",
 ]
 
 [[package]]
 name = "cranelift-assembler-x64-meta"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "952c71136beac218e5080b31797dcf74a0aa36a12d32eba4583606ed4825dfe5"
+checksum = "fb3c47010315916ed3cb3ad200a2f6762e653c9efb295e756732890ee5c3a772"
 dependencies = [
  "cranelift-srcgen",
 ]
 
 [[package]]
 name = "cranelift-bforest"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86ad6c0ef2b5f29d768c64107114579e53cbff031f73e7980460dd7b76be6cb3"
+checksum = "31966de669d154078a789193b7be55db68e767f302119aa6d5f6c9eb307351ea"
 dependencies = [
  "cranelift-entity",
  "wasmtime-internal-core",
@@ -222,9 +222,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-bitset"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f087c2d93f5f0a084213d61c1b3ba66530cbfc25a44dc9e9c058d6b542b110f"
+checksum = "f7fb2cb0d1e8551fa2cc98dd1b4c34c33f0a9c62170fcf2321a81d4b3ce1122f"
 dependencies = [
  "serde",
  "serde_derive",
@@ -233,9 +233,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c21e04ef21284a7e1ee65bc8440e78bc63a1b500964978902ab3b0b05969ae3"
+checksum = "380a92c92c3532dccdc76d6aaede0d1e44bfd7e564b57ba7c594769138d4a7cd"
 dependencies = [
  "bumpalo",
  "cranelift-assembler-x64",
@@ -264,9 +264,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-meta"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "73b3d4b111ce054571a6985bbff37c55aab40a04b968da00b3807675cec8c095"
+checksum = "2f516745d087302bc038d41ee3e6a440270ec499b99aff997de08c980077c3be"
 dependencies = [
  "cranelift-assembler-x64-meta",
  "cranelift-codegen-shared",
@@ -277,24 +277,24 @@ dependencies = [
 
 [[package]]
 name = "cranelift-codegen-shared"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e1aaed1dcf216d6eb0916982edd34403d21d5df9f360528e7a2b85203d760a7"
+checksum = "3cc33acbe213c870f12a8533f063e00bce075155492506f342ac0105603acbee"
 
 [[package]]
 name = "cranelift-control"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff1d071a686ae206a65ecc9a498d16d6926ecb6120f434c618de8cdccd255ae7"
+checksum = "c1c425eefbef5e5c94464f827cbe44db138f372b25d8613df829002226a1f540"
 dependencies = [
  "arbitrary",
 ]
 
 [[package]]
 name = "cranelift-entity"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a51ab5d8ff3bbc6b7df0a3d3c6740e9af488fb5d38654ce1595f598d3da21456"
+checksum = "3329ddee61c0af3e8c040b68e336a85d1c48eafb05461318359823366a231a9c"
 dependencies = [
  "cranelift-bitset",
  "serde",
@@ -304,9 +304,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-frontend"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "39e025bb120162a1b60d010bbc3237ac1b99b466702b5ae42a974e91afcb9725"
+checksum = "2b5c35b9f2ca742b49837ff9eaaccbd0889ce98bdfdc94655e09308040bd2378"
 dependencies = [
  "cranelift-codegen",
  "hashbrown 0.17.1",
@@ -317,15 +317,15 @@ dependencies = [
 
 [[package]]
 name = "cranelift-isle"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bbcbc8f5ef440b5583ed19889b071cbac376b2b8f311d30fc95880876909df3"
+checksum = "def117e190cbbfcdc21b6f6bf16a9e72e1c4161d3e24bf0325162e005342e6ef"
 
 [[package]]
 name = "cranelift-native"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "535c9b6e5695d2afc1e14c69003d67890b743f695ef23c14124d21b8b67603a7"
+checksum = "3f141d6357c868a4baa8764a7965a614f044818d6a36d5aeea2b9df572bce4d9"
 dependencies = [
  "cranelift-codegen",
  "libc",
@@ -335,9 +335,9 @@ dependencies = [
 
 [[package]]
 name = "cranelift-srcgen"
-version = "0.138.0"
+version = "0.138.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d1f395483422e6a1961f5e07cc8e200391f3766a5b33b240303c65b301df857c"
+checksum = "edc821d1689091a9277e0638a6463d8a013cb1f5cae5d5e68b8582feef7b2e3a"
 
 [[package]]
 name = "crc32fast"
@@ -861,7 +861,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hertzforge-automation"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-hal",
@@ -869,7 +869,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-backendd"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "futures-util",
  "hertzforge-breakpoints",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-breakpoints"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "serde",
  "serde_json",
@@ -909,7 +909,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-buildinfo"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "serde",
  "serde_json",
@@ -917,7 +917,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-capture"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "nix 0.29.0",
@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-channel-table"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "serde",
  "serde_json",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-data"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "serde",
  "serde_json",
@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-demo"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -955,11 +955,11 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-dsp"
-version = "0.1.40"
+version = "0.1.41"
 
 [[package]]
 name = "hertzforge-engine"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -970,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-explorer-host"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-formats"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -995,7 +995,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-hal"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "serde",
@@ -1004,7 +1004,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-hal-ni"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1016,7 +1016,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-hal-sim"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-host"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-engine",
@@ -1037,7 +1037,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-insight"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-data",
@@ -1049,18 +1049,18 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-ipc"
-version = "0.1.40"
+version = "0.1.41"
 
 [[package]]
 name = "hertzforge-law-band-average-math"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-sdm",
 ]
 
 [[package]]
 name = "hertzforge-law-hinv"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-random",
@@ -1068,7 +1068,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-host"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "async-trait",
  "bytes",
@@ -1084,7 +1084,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-band-average"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1092,7 +1092,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-broyden-congruence"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-buzz"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1108,7 +1108,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-independent"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1116,7 +1116,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-min-drive"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-nearly-independent"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-open-loop"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-pinv"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-shape"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1156,7 +1156,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-shock-followed"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1166,7 +1166,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-shock-followed-hold"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-shock-inverse"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-shock-paired"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1196,7 +1196,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-shock-shape"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1206,49 +1206,49 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-mimo-sine-followed-poles"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-mimo-sine-matrix"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-mimo-sine-paired"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-mimo-sine-ratio"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-mimo-sine-secant"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-mimo-sine-steepest-descent"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-mimo-zero"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-mimo-laws",
@@ -1256,7 +1256,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-ratio"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-ratio-math",
  "hertzforge-law-sdk",
@@ -1264,11 +1264,11 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-ratio-math"
-version = "0.1.40"
+version = "0.1.41"
 
 [[package]]
 name = "hertzforge-law-sdk"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-mimo-shock-law-math",
  "hertzforge-mimo-sine-law-math",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-shock-fdc"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-shock-srs-ratio"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
@@ -1297,7 +1297,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-sine-servo"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-sine",
@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-twr-correct"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
@@ -1313,42 +1313,42 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-law-twr-mimo-followed"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-twr-mimo-gradient"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-twr-mimo-matrix"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-twr-mimo-paired"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-law-twr-mimo-tempered"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "hertzforge-mimo-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-band-average-math",
  "hertzforge-law-host",
@@ -1358,7 +1358,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-mixed"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-channel-table",
@@ -1383,7 +1383,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-mixed-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-hal",
@@ -1404,7 +1404,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-random"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-capture",
@@ -1426,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-shock"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1445,7 +1445,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-shock-law-math"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-dsp",
  "hertzforge-mimo-shock-law-math",
@@ -1454,7 +1454,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-shock-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1469,7 +1469,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-sine"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1487,7 +1487,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-sine-law-math"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "faer",
  "hertzforge-mimo-sine-law-math",
@@ -1497,7 +1497,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-sine-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-engine",
@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-twr"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-twr-law-math"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-dsp",
  "hertzforge-sdm",
@@ -1546,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mimo-twr-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-host",
  "hertzforge-law-sdk",
@@ -1560,7 +1560,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mixed"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-capture",
@@ -1579,7 +1579,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-mixed-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-channel-table",
@@ -1597,7 +1597,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-modal-test"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1612,7 +1612,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-module-abi"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-playback"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1635,7 +1635,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-protocol"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "serde",
  "serde_json",
@@ -1643,7 +1643,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-random"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-capture",
@@ -1660,7 +1660,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-random-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-capture",
@@ -1681,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-recorder"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -1696,7 +1696,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-reference"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "flate2",
  "hertzforge-breakpoints",
@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-sdm"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "faer",
  "num-complex",
@@ -1719,7 +1719,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-shaker-db"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "serde",
@@ -1728,7 +1728,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-shock-common"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -1740,7 +1740,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-shock-host"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -1759,7 +1759,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-shock-law-math"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-dsp",
  "hertzforge-twr",
@@ -1767,7 +1767,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-shock-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-sine"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-sine-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-hal",
@@ -1818,7 +1818,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-srs"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-station"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-breakpoints",
  "hertzforge-buildinfo",
@@ -1861,7 +1861,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-twr"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-capture",
  "hertzforge-channel-table",
@@ -1878,7 +1878,7 @@ dependencies = [
 
 [[package]]
 name = "hertzforge-twr-laws"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-hal",
@@ -2075,42 +2075,42 @@ dependencies = [
 
 [[package]]
 name = "law-fixture-bad-manifest"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-mimo-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-shock-mimo-minimal"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "wit-bindgen",
 ]
 
 [[package]]
 name = "law-fixture-shock-mimo-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-shock-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
@@ -2118,42 +2118,42 @@ dependencies = [
 
 [[package]]
 name = "law-fixture-shock-template"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-sine-mimo-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-sine-mimo-template"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-sine-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-sine-template"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-srs-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
@@ -2161,28 +2161,28 @@ dependencies = [
 
 [[package]]
 name = "law-fixture-srs-template"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-twr-mimo-minimal"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "wit-bindgen",
 ]
 
 [[package]]
 name = "law-fixture-twr-mimo-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
 
 [[package]]
 name = "law-fixture-twr-misbehave"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
  "hertzforge-shock-law-math",
@@ -2190,7 +2190,7 @@ dependencies = [
 
 [[package]]
 name = "law-fixture-twr-template"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-law-sdk",
 ]
@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "mimo_compile_probe"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-module-abi",
 ]
@@ -2544,9 +2544,9 @@ dependencies = [
 
 [[package]]
 name = "pulley-interpreter"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88041152fc3b051ca485e63b8d6af0b011a245db84b2825a37535eff8522ca71"
+checksum = "8345a00a393704a3195710f11800eb86a35ddee962cc2051eb20a0bb40da594d"
 dependencies = [
  "cranelift-bitset",
  "log",
@@ -2556,9 +2556,9 @@ dependencies = [
 
 [[package]]
 name = "pulley-macros"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "604be86dfb7018c1c487e683e495f07bc7a4eeb3e1d35bba27d294a4c74464b7"
+checksum = "7856bc0bfba6621c0419f482e87be915201b8d14cedd5d5ec8c793c266c43251"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2664,7 +2664,7 @@ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
 
 [[package]]
 name = "random_sim_slice"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-dsp",
  "hertzforge-module-abi",
@@ -2775,7 +2775,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "sds-control"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "futures-util",
  "hertzforge-breakpoints",
@@ -2970,7 +2970,7 @@ dependencies = [
 
 [[package]]
 name = "smart"
-version = "0.1.40"
+version = "0.1.41"
 dependencies = [
  "hertzforge-channel-table",
  "hertzforge-dsp",
@@ -3482,9 +3482,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d821735a5b127d45a1777bd8eeb8a97d5f66ea1e2c93b8d71f9037f6fd910ef2"
+checksum = "4fe4d7f7bae504c067d5eaf3c990f706f416d9aba0c86fbd17f69aa1625514c9"
 dependencies = [
  "addr2line",
  "async-trait",
@@ -3524,9 +3524,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-environ"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6c1bfdccfa80c735f83559a2dcad18b8510b2b49322151af5830f3ebcd3365e7"
+checksum = "e121151e0fd47b956f9b6bc7959a0a48e10e4947ef133515073a7c3a952845f8"
 dependencies = [
  "anyhow",
  "cpp_demangle",
@@ -3554,9 +3554,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-component-macro"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46991631dcc41f74783fc8cf3fa1d6f5684a676fdc67ab5710731e48d4a4e183"
+checksum = "ef79e1caafa01f06dc80d2c2125b80ee0a80ce4e429c2a5060d9c7efa0929c59"
 dependencies = [
  "anyhow",
  "proc-macro2",
@@ -3569,15 +3569,15 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-component-util"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df5c080e39583056af5ed1a31d3909f35abc4d9b39b99dd90d944aae5e881844"
+checksum = "56db007f81976ef523c554928318e1ec5cb1e65247f9c964a9f223cab063d99e"
 
 [[package]]
 name = "wasmtime-internal-core"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd7abb27d389eee2f4e477c25d40a47bb837a08571bf0262c07aebe634e28774"
+checksum = "07cb09d8608a4343c2f039f4ed8ef734c08733887e5e50a19711668c324a1efd"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -3586,9 +3586,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-cranelift"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "54a3749d4a805123e309490126076aaa569cb4d1a14b8c5427c12581872b5dd9"
+checksum = "158d190d15edb4baec25ea293c79b905b389c2354fccc6a59ae31974a30f024c"
 dependencies = [
  "cranelift-codegen",
  "cranelift-control",
@@ -3612,9 +3612,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-fiber"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a8568765ad037ed2f932f973d07bcf2f8a9dfa4d3e8551f1b3316b89e2e234a"
+checksum = "a9ac783ac0c8a20cf1bf1a33599345ed62dc8e7bddfa2929cedb68aa0722ec2f"
 dependencies = [
  "cc",
  "libc",
@@ -3626,9 +3626,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-debug"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57b1160c1cf0a385348edc2aebaf68c12eedde551b3733d66c1d6ff92c4364e2"
+checksum = "2153e59eefff0626431d2c8eea389db01b3e10fcaeaf17a1c034772213902d73"
 dependencies = [
  "cc",
  "wasmtime-internal-versioned-export-macros",
@@ -3636,9 +3636,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-jit-icache-coherence"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99bd6ba74430c9557a7ef8639f9b974cbdd52f8c1d07f2a61dc1b882e2d3b5be"
+checksum = "25b5537454e038b22b38404f9efacb376fa65957064e5b39dff6b044ed46e007"
 dependencies = [
  "libc",
  "wasmtime-internal-core",
@@ -3647,9 +3647,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-unwinder"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0896123c430d063ba957dbe4c937740d3368c4877ecb208990d8f214cf1c4a9"
+checksum = "2f4f72e4d5be23320ee4dd70c8020e6ce861a0fb2851e91be91cbc842debddf8"
 dependencies = [
  "cranelift-codegen",
  "log",
@@ -3659,9 +3659,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-versioned-export-macros"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "983bf354b2639caef97cce4cacd445298b3c5c1e1021c8dbc1a162d9085c04de"
+checksum = "1af2217d501904ce9f9e1771bde6633ddb3c717d5dbef57c994f96acadb7a030"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3670,9 +3670,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-internal-wit-bindgen"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c48fd824219316d39b0fa67a21329ad8f8940bf851fd726641a0a7bf1fbb9b35"
+checksum = "b9d9a611c2a63d553eee62a0555114ab221c54ae30d08d50b92f2ac2e449baa7"
 dependencies = [
  "anyhow",
  "bitflags",
@@ -3684,9 +3684,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-wasi"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "978237681ef304c8c0b2de96dee2c3afe7cfdf44a84add8a6e8a890588bb0a39"
+checksum = "a5099e3b95d50c5c7998da4ca0c9c25402dd865e45386690a9a40add3f575011"
 dependencies = [
  "async-trait",
  "bitflags",
@@ -3707,9 +3707,9 @@ dependencies = [
 
 [[package]]
 name = "wasmtime-wasi-io"
-version = "51.0.0"
+version = "51.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10112231bebe4ed75c2f9c6a999b49f1622b62f0e491c3531852172d0f797472"
+checksum = "ad8ac873113e37bf22bbd58523ea82d45591eeb4f71e06809534d3950345718c"
 dependencies = [
  "async-trait",
  "bytes",

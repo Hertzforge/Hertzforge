@@ -1,8 +1,9 @@
 """Which units the interface offers, grouped by the quantity they measure.
 
 Objects are imported without units when their source does not declare
-them. The user sets the units in the imported-units pane (see
-`MainWindow.show_units_panel`), and these lists are what it offers.
+them. These lists are what a channel table offers for a channel's unit
+(`ChannelTable.units_for`) and what the unit cells of an exported
+channel-table workbook offer as a drop-down.
 
 The lists are grouped by dimension, so a channel the file calls an
 acceleration is offered the four acceleration units instead of every
@@ -12,12 +13,9 @@ accepts any unit hertzforge can read, typed or pasted.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 
-from ..units import is_compound_unit, plain_unit, pretty_unit
-
-# In core rather than beside the widgets that offer these lists: which
+# In core rather than beside the code that offers these lists: which
 # units an acceleration could be in is a fact about accelerations, and
 # `ChannelTable` needs it to narrow a channel's unit column.
 
@@ -66,7 +64,7 @@ ORDINATE_UNITS = {
     'modal_length': ['in*slinch**0.5', 'm*kg**0.5'],
     'modal_force': ['lbf/slinch**0.5', 'N/kg**0.5'],
     # spelled out, because '' means 'not declared' in every unit cell
-    'dimensionless': ['dimensionless'],         # strain, ratio
+    'dimensionless': ['dimensionless'],         # a ratio
 }
 
 ALL_ORDINATE_UNITS = [unit for units in ORDINATE_UNITS.values()
@@ -174,54 +172,3 @@ def units_for(dimension: str | None,
     if fallback is None:
         fallback = ALL_ORDINATE_UNITS
     return ORDINATE_UNITS.get(base_dimension(dimension or ''), fallback)
-
-
-
-
-# A PSD stores the square-per-Hz of an engineering unit, so a cell reading
-# 'g' is telling only a third of the truth. Offer the whole label instead.
-_SQUARED_PER_HZ = re.compile(r'\s*(?:\*\*\s*2|\^\s*2|²)\s*/\s*Hz\s*$', re.IGNORECASE)
-
-
-def squared_per_hz(unit: str | None) -> str:
-    """The full unit of a PSD declared in `unit`: 'g' -> 'g²/Hz'.
-
-    A compound unit is bracketed, '(m/s²)²/Hz', so the square cannot be
-    read as applying to the seconds only.
-
-    Parameters
-    ----------
-    unit : str or None
-        The engineering unit the PSD was declared in.
-
-    Returns
-    -------
-    str
-        The label, or an empty string if `unit` is empty or None.
-    """
-    if not unit:
-        return ''
-    shown = pretty_unit(unit)
-    return f'({shown})²/Hz' if is_compound_unit(unit) else f'{shown}²/Hz'
-
-
-def engineering_unit(text: str) -> str:
-    """The unit inside a PSD label; the inverse of `squared_per_hz`.
-
-    'g' and 'g²/Hz' both give 'g'. The interface adds the suffix for
-    clarity, and the user does not have to type it.
-
-    Parameters
-    ----------
-    text : str
-        The label as shown or typed.
-
-    Returns
-    -------
-    str
-        The engineering unit in pint's spelling.
-    """
-    text = _SQUARED_PER_HZ.sub('', text.strip())
-    if text.startswith('(') and text.endswith(')'):
-        text = text[1:-1]
-    return plain_unit(text).strip()

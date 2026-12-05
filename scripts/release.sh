@@ -16,8 +16,8 @@
 # from origin/main, pushes it to $PUSH_REMOTE (default `fork`), opens the pull
 # request "Version X.Y.Z" against origin's main and asks GitHub to merge it by
 # itself once its required checks have passed and it is approved. It refuses
-# uncommitted work in this checkout and a version that is not after the current
-# one. Run again, it finds the pull request it opened.
+# uncommitted work in this checkout and a version before the one on origin/main;
+# given the version main already has, it says so and stops. Run again, it finds the pull request it opened.
 #
 # --follow starts the desktop workflow on the tag if no run of it exists and the
 # release is not out, watches that run, rerunning its failed jobs twice at most

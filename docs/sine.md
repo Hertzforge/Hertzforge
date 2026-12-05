@@ -66,7 +66,7 @@ bound as limit channels.
 - **Title:** the run's name. **Profile name** is optional.
 - **Rows:** each a frequency and a value in its own unit: acceleration in g peak, velocity in in/s
   peak, or displacement in in peak to peak. A row holds from its frequency to the next row's.
-  Neighbours of one unit are joined on log-log axes; where the unit changes, the left row's value
+  Neighbors of one unit are joined on log-log axes; where the unit changes, the left row's value
   holds up to the next row, and a jump of more than 0.5 dB there is a warning. The rows must cover
   the test's band.
 - **Bands:** how far below and above the profile the control point may read, in dB: past the alarm

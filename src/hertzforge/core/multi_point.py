@@ -434,9 +434,9 @@ def control_channels(specification: Specification, measured: Psd,
     DOF; by default the autospectra at the channels a channel `table`
     flags as the specification's loop's control channels
     (`ChannelTable.controls_for`), where it flags any; and otherwise the autospectra that pair with the
-    specification's records (`compliance.matched_records`). The window
-    asks this before it offers the reading, so the reading is offered
-    exactly where it can be made.
+    specification's records (`compliance.matched_records`). The service's
+    `project.spec_composite` and a requirement's control records
+    (`core.requirement`) take their channels by this rule.
 
     Parameters
     ----------

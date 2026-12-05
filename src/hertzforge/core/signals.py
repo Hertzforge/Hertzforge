@@ -48,9 +48,8 @@ of wavelets a shaker can play, checked against the shaker's shock
 ratings (`core.shock_synthesis`).
 
 A specification is read between its breakpoints as it is everywhere in
-the package (`author.read_at_lines`: the magnitude log-log, the phase
-linearly), or per bin when it holds a controller's lines, and is zero
-outside the band it is written on.
+the package (`compliance.record_on_lines`), or per bin when it holds a
+controller's lines, and is zero outside the band it is written on.
 
 References
 ----------

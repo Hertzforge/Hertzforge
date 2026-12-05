@@ -32,7 +32,6 @@ from hertzforge.core.breakpoints import (
     running_rms,
     segment_areas,
     segment_slopes,
-    slope_db,
     slope_exponent,
 )
 from hertzforge.core.compliance import specification_rms
@@ -66,7 +65,6 @@ def test_a_slope_is_an_exponent_and_the_documents_three_is_not_quite_one():
     assert float(slope_exponent(3.0)) == pytest.approx(0.99658, abs=1e-5)
     assert float(slope_exponent(-6.0)) == pytest.approx(-1.99316, abs=1e-5)
     assert float(slope_exponent(OCTAVE_DB)) == 1.0
-    assert float(slope_db(slope_exponent(4.5))) == pytest.approx(4.5)
     # the unprinted levels: two octaves at the documents' 3 dB reach
     # 0.0398 and 0.01005, the table's 0.04 and 0.01 to half a percent
     assert level_at_slope(20, 0.01, 80, 3) == pytest.approx(0.039811, abs=1e-6)

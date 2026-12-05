@@ -801,7 +801,7 @@ def _mode_node_order(shapes):
     return order, components, present
 
 
-def _to_global(shapes, geometry, order, components, present, values=None):
+def _to_global(shapes, geometry, order, components, values=None):
     """Shape values rotated out of each node's displacement system.
 
     Exodus defines coordinate frames but nothing refers to them — a
@@ -985,7 +985,7 @@ def _save_geometry(geometry, path, title='hertzforge geometry',
             from .exporters import shape_values
 
             order, components, present = _mode_node_order(shapes)
-            values = _to_global(shapes, geometry, order, components, present,
+            values = _to_global(shapes, geometry, order, components,
                                 shape_values(shapes, unit_system))
             # the imaginary part rides beside the real as <name>_IM, the
             # pairing the spectrum export uses; DispX stays the real part

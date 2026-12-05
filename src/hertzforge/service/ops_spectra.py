@@ -664,7 +664,7 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     response and reference are one node and axis, either sign, its
     drive points, or the autospectra of a cross-spectral matrix, drawn."""
     import hertzforge as hz
-    from hertzforge.core.data import Psd, autospectrum, same_axis
+    from hertzforge.core.data import Psd, drive_point_records
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
 
     from .waterfalls import axes
@@ -672,16 +672,11 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['data']
     data = project[name]
     what = 'autospectra' if isinstance(data, Psd) else 'drive points'
-    if data.reference_dof is None:
-        raise refused(f'{name} has no references: every record is an autospectrum')
-    # a drive point of an FRF is a ratio of two quantities at one node and
-    # axis, the accelerometer often mounted opposite the force (206X- over
-    # 206X+); in a density, the same two are a cross term
     # among the records picked, every record when none is
     picked = picked_records(project, name, params.get('records', ''))
-    records = [i for i in (range(data.num_records) if picked is None else picked)
-               if (autospectrum(data, i) if isinstance(data, Psd)
-                   else same_axis(data.response_dof[i], data.reference_dof[i]))]
+    if data.reference_dof is None:
+        raise refused(f'{name} has no references: every record is an autospectrum')
+    records = drive_point_records(data, picked)
     if not records:
         raise refused(f'{name} has no {what}: no record has its response and reference '
                       'at one node and axis')
@@ -755,7 +750,7 @@ OPERATIONS = (
         outputs=('spectrum', 'reading'),
         run=sine_profile),
     Operation(
-        id='project.cmif', title='CMIF', workspace='modal',
+        id='project.cmif', title='Mode Indicators', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
                 'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
                 'where modes are nearly real. Records "1-8"; blank for every record.',
@@ -763,6 +758,7 @@ OPERATIONS = (
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '
-                'axis, either sign, or the autospectra of a cross-spectral matrix.',
+                'axis, either sign, or the autospectra of a cross-spectral matrix. In the '
+                'project tree it picks them.',
         params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum',), run=drive_points),
 )

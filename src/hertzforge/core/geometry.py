@@ -1997,7 +1997,7 @@ class Geometry:
         held = {element_family(int(code)) for code, group
                 in zip(self.elem_type, self.elem_group, strict=True)
                 if int(group) == group_id}
-        made_for = getattr(self, 'group_family', {}).get(group_id)
+        made_for = self.group_family.get(group_id)
         holds = held or ({made_for} if made_for else set())
         if moving and holds and holds != moving:
             raise ValueError(f'element group {group_id} holds {holds.pop()}; these elements '
@@ -2833,8 +2833,7 @@ class Geometry:
         return {'coordinate_systems': removed, 'nodes_reassigned': reassigned}
 
     def _rows_for(self, ids, id_array):
-        """Which rows the given ids sit in, highest first so a list can be
-        deleted from without the later positions shifting. Ids that are
+        """Which rows the given ids sit in, highest first. Ids that are
         not there are skipped, the way deleting a missing node is."""
         wanted = {int(i) for i in ids}
         return sorted((row for row, value in enumerate(id_array)

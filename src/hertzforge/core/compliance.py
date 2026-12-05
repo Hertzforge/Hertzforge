@@ -164,8 +164,9 @@ def record_at(data: Any, record: int, lines: ArrayLike) -> np.ndarray:
     number, zero included, and is read between breakpoints by
     `cross_term_at`; whether its coherence is defined is for its two
     autospectra to say. On lines or bands ('bin') a record takes the
-    value of the bin the line falls in. The matrix comparison and the
-    drive prediction both read a specification here.
+    value of the bin the line falls in. `record_on_lines` reads a
+    specification on lines or bands through it, and a drawing or a fine
+    integration grid reads a curve at a point here.
 
     Parameters
     ----------
@@ -479,7 +480,7 @@ def comparable(specification: Specification, measured: DataArray) -> str | None:
     its width, and a requirement on bands says nothing about the lines
     under them. A narrowband response compares with a curve at
     breakpoints or with a specification on lines. The reason is a phrase
-    the table and the status bar can show.
+    the table can show.
 
     Parameters
     ----------
@@ -1039,7 +1040,8 @@ def read_scale_db(specification: Specification, measured: DataArray,
     Otherwise the result is None, and the comparison is shown as
     measured (`detect_scale_db`). Scaling on doubtful evidence is worse than showing the
     mismatch, because a wrong scale can turn a failed test into a passed
-    one. The Scaling field is where the true level is typed.
+    one. The Scale action (`comparison_scale`) is where the true level
+    is set.
 
     The mode is used because a controller scales every channel together,
     so the level is one number for the whole test. The control channels

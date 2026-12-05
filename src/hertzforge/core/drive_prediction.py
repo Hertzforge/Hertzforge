@@ -880,7 +880,7 @@ def predict_drives(frf: Frf, specification: Psd, *,
     progress : callable, optional
         Told ``(done, total)`` as the stages finish (the plant read, its
         inverse, the drives and responses, the demands); what it raises
-        stops the prediction. The app's progress bar uses it.
+        stops the prediction.
 
     Returns
     -------

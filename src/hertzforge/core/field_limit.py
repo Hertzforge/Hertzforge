@@ -81,11 +81,12 @@ the limit on average, in decibels over log frequency, which is a
 linear program. The fit starts with one line across the band. While
 the lines stand more than `max_overshoot_db` above the limit at some
 line, a breakpoint is added in the span with the most area between its
-line and the limit, at the line that span stands highest above, and
-the levels are fitted again. It stops there, or at `max_breakpoints`,
-in which case the allowance is not met and the result says by how much
-and where. Once the allowance is met, any breakpoint whose removal
-still meets it is removed. The area the envelope adds over the limit
+line and the limit, at the line of that span farthest from the straight
+line joining the limit at the span's ends, and the levels are fitted
+again. It stops there, or at `max_breakpoints`, in which case the
+allowance is not met and the result says by how much and where. Once
+the allowance is met, any breakpoint whose removal still meets it is
+removed. The area the envelope adds over the limit
 (a PSD's mean square, read log-log between lines for both) is reported
 in decibels; two straight runs that agree at neighboring lines agree
 between them, so a cover at every line is a cover everywhere. A
@@ -798,11 +799,12 @@ def cover(x: ArrayLike, y: ArrayLike, max_overshoot: float,
     average over `x` (`_least_cover`). It starts with one line from the
     first point to the last. While some point is more than the
     allowance under the lines, a breakpoint is added in the span with
-    the most area between its line and the curve, at the point that
-    span stands highest above, and the levels are fitted again; it
-    stops at `max_points`, the allowance then not met. When the
-    allowance is met, any breakpoint whose removal still meets it is
-    removed, in passes from the low end until a pass removes none.
+    the most area between its line and the curve, at the point of that
+    span farthest from the chord through the curve at the span's ends,
+    and the levels are fitted again; it stops at `max_points`, the
+    allowance then not met. When the allowance is met, any breakpoint
+    whose removal still meets it is removed, in passes from the low end
+    until a pass removes none.
 
     Parameters
     ----------

@@ -126,20 +126,6 @@ export function cellAt(px: number, py: number, l: HeatLayout): { row: number; co
 	};
 }
 
-/**
- * Where frequency `f` sits across the columns (0 at the first column's center, `cols - 1` at the
- * last), for columns spaced evenly on a log axis as the service picks them; null outside.
- */
-export function columnOf(f: number, x: ArrayLike<number>): number | null {
-	const n = x.length;
-	if (n < 2 || !(f > 0) || !(x[0] > 0)) return n === 1 ? 0 : null;
-	const lo = Math.log(x[0]);
-	const hi = Math.log(x[n - 1]);
-	if (!(hi > lo)) return null;
-	const c = ((Math.log(f) - lo) / (hi - lo)) * (n - 1);
-	return c < -0.5 || c > n - 0.5 ? null : c;
-}
-
 /** How many rows apart the labels go so that they never overlap at `rowPx` per row. */
 export function labelStride(rowPx: number, textPx = 12): number {
 	return rowPx >= textPx ? 1 : Math.ceil(textPx / Math.max(0.5, rowPx));

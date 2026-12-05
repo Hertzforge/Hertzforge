@@ -325,3 +325,22 @@ def test_a_drive_point_measured_opposite_its_force_is_a_drive_point():
     (view,) = run(project, 'project.drive_points', data='FRFs')
     assert [s['name'] for s in view['series']] == ['206X-/206X+', '207Y+/207Y-']
     assert view['title'].endswith('2 of 4 records')
+
+
+def test_drive_point_records_pairs_either_sign_and_reads_a_density_by_its_autospectra():
+    from hertzforge.core.data import Frf, Psd, drive_point_records
+    f = np.arange(0.0, 100.0, 5.0)
+    one = np.ones(len(f), complex)
+    frf = Frf(f, np.array([one, 2 * one, 3 * one, 4 * one]),
+              response_dof=['206X-', '207X+', '207Y+', '206RX+'],
+              reference_dof=['206X+', '206X+', '207Y-', '206X+'],
+              ordinate_dim='acceleration/force')
+    assert drive_point_records(frf) == [0, 2]
+    assert drive_point_records(frf, [1, 2, 3]) == [2], 'only among those given'
+    assert drive_point_records(frf, []) == []
+    cpsd = Psd(f, np.array([one, one, one]), response_dof=['1X+', '2X+', '2X+'],
+               reference_dof=['1X+', '1X+', '2X+'], ordinate_dim='acceleration**2/frequency')
+    assert drive_point_records(cpsd) == [0, 2]
+    with pytest.raises(ValueError, match='no references'):
+        drive_point_records(Psd(f, np.array([one.real]), response_dof=['1X+'],
+                                ordinate_dim='acceleration**2/frequency'))

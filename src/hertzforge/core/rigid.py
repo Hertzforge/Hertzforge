@@ -187,8 +187,6 @@ class MassProperties:
         `defined=False` means the geometry's coordinates have no units,
         so the point is labeled 'units undefined' instead of meters.
         """
-        import numpy as np
-
         point = np.asarray(self.point)
         length, mass_unit = 'm', 'kg'
         mass = self.mass
