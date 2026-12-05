@@ -225,8 +225,8 @@ def design(filtering: Filtering, sample_rate: float) -> Any:
     `scipy.signal.butter`.
 
     This is the one place a `Filtering` becomes a scipy design:
-    filtering a record, the response plot and the GUI previews all take
-    their sections from here, so they agree on what the settings mean.
+    filtering a record, the response plot and the service's previews all
+    take their sections from here, so they agree on what the settings mean.
     An edge at or above the Nyquist frequency raises ValueError here,
     so every caller refuses it the same way.
     """

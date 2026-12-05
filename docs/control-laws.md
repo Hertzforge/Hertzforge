@@ -2,19 +2,20 @@
 
 A control law is the math the controller runs once per loop to decide the next drive. Hertzforge
 loads control laws from files, so a law can be written, built and shared without rebuilding
-Hertzforge. This page is a guide for someone writing one, for the test types with a law
-interface: single-output Random, and multiple-output (MIMO) Random, classical shock, SRS shock,
-Sine, time waveform replication, MIMO Shock and MIMO Sine, which each have their own chapter
-below. The requirements a law must meet, what it is given and what it must return are in the
-specification, [`control-law-spec.md`](control-law-spec.md); where this guide and the
+Hertzforge. This page is a guide for someone writing one, for the test types with a law interface:
+single-output Random, and multiple-output (MIMO) Random, classical shock, SRS shock, Sine, time
+waveform replication, MIMO Shock, MIMO Sine and MIMO time waveform replication, which each have
+their own chapter below. The requirements a law must meet, what it is given and what it must return
+are in the specification, [`control-law-spec.md`](control-law-spec.md); where this guide and the
 specification differ, the specification governs.
 
 ## What a law is
 
 A law file is a WebAssembly component that implements one world of the interface package
 `hertzforge:control-law@0.1.0`, written in WIT, WebAssembly's interface language, in
-[`wit/control-law/`](../wit/control-law/): `random-single` for single-output Random, or
-`random-mimo` for multiple-output Random. One law file runs on every platform Hertzforge runs on.
+[`wit/control-law/`](../wit/control-law/): `random-single` for single-output Random,
+`random-mimo` for multiple-output Random, and one world for each other test type, named in its
+chapter below. One law file runs on every platform Hertzforge runs on.
 The rest of this section, and the sections up to the MIMO chapter, describe single-output laws.
 
 A law has four parts:
@@ -249,7 +250,7 @@ with a drive the checks accept, and that no protection trips. Then:
   drives a reference is not exactly reachable in general, and the documented methods aim at
   different compromises (least squares, the plant's leading directions, the structure's own
   coherence), so the check asks for a steady drive near the reference rather than one compromise.
-- **Survive:** as settle, or the run ended by the controller's own judgement that the loop was
+- **Survive:** as settle, or the run ended by the controller's own judgment that the loop was
   diverging or asking for more change than it allows, which the case reports. What the
   ill-conditioned plant tests is that a nearly singular plant estimate never makes the law miss a
   call: a NaN, an exception, or an answer too late.
@@ -286,10 +287,11 @@ the same source (`laws/mimo-pinv`, `laws/mimo-open-loop`, `laws/mimo-shape`, `la
 `laws/mimo-min-drive`, `laws/mimo-band-average`, `laws/mimo-independent`,
 `laws/mimo-nearly-independent`, `laws/mimo-broyden-congruence`, all on the crate
 `crates/hertzforge-mimo-laws`). All but the sixth and the ninth are from the published
-literature; the sixth is Brandon Zwink's, the seventh and eighth carry N. Hunter's unpublished
-refinements by default, each of which a parameter turns off, and the eighth has an open form that
-is his law as his note runs it; the ninth is N. Hunter's own law, from his unpublished note. There are tests
-that hold every law file to its native law within `1e-12`, relative:
+literature; the sixth is Brandon Zwink's, the seventh carries one of N. Hunter's unpublished
+refinements by default (the non-negative solve) and the eighth both, each of which a parameter
+turns off, and the eighth has an open form that is his law as his note runs it; the ninth is N.
+Hunter's own law, from his unpublished note. There are tests that hold every law file
+to its native law within `1e-12`, relative:
 
 | Id | Law | What it does |
 |---|---|---|
@@ -402,7 +404,7 @@ and three at full level, advancing on a passing pulse, MIL-STD-810 Method 516, a
 | transport delay | One mode behind 2 ms | As one mode |
 | identification error | A wire; the identified gain scaled +3 dB before inversion | A pass within eight pulses at the first rung. A law that does not correct sits 29% low and cannot pass |
 | measurement noise | One mode, noise 30 dB under the first rung's pulse | A pass by pulse 4; every full-level pulse passes |
-| anti-resonance | A 30 dB notch at 300 Hz under the coherence floor | Survive: complete, or be ended by the controller's own judgement (not converged, divergence); never over the drive ceiling, never an overshoot |
+| anti-resonance | A 30 dB notch at 300 Hz under the coherence floor | Survive: complete, or be ended by the controller's own judgment (not converged, divergence); never over the drive ceiling, never an overshoot |
 
 Every case also asks that every call is answered in time with no miss and no refused output. The
 built-in law passes every case; a law that holds its first drive fails the identification-error
@@ -430,7 +432,7 @@ What differs from a classical law:
 - **A law returns gains, not a record.** One multiplicative gain per component, in table order,
   each finite and above zero. The controller synthesizes the drive, so every pulse ends at rest
   whatever the gains.
-- **Two grids.** Every spectrum is a shock response spectrum on the band centres (`band_hz`); the
+- **Two grids.** Every spectrum is a shock response spectrum on the band centers (`band_hz`); the
   components are on their own grid (`component_hz`). `srs::nearest_band` in the SDK maps a
   component to the band nearest it.
 - **The target follows the pulse.** The target a law sees on each call is at the scale the last
@@ -687,7 +689,7 @@ full level with a 10% gate and at most eight correction plays a rung, then one p
 | deep queue | A wire behind 41 samples, the station keeping its output 512 frames ahead in 256-frame blocks | As flat, and the run aligned on the lag the identification measured |
 | identification error | A wire; the identified gain scaled +3 dB before inversion | The first rung gated by play 4, every later rung on its first. A law that does not correct sits 29% low and cannot pass |
 | measurement noise | One mode, noise 30 dB under the first rung's response | Full level within 10% |
-| anti-resonance | A 30 dB notch at 300 Hz under the coherence floor | Survive: complete, or be ended by the controller's own judgement (not converged, divergence, the coverage floor); never over the drive ceiling, never an envelope abort |
+| anti-resonance | A 30 dB notch at 300 Hz under the coherence floor | Survive: complete, or be ended by the controller's own judgment (not converged, divergence, the coverage floor); never over the drive ceiling, never an envelope abort |
 
 Every case also asks that every call is answered in time with no miss and no refused output. The
 built-in law and the template pass every case; a law that holds its first drive fails the
@@ -1076,7 +1078,7 @@ profile, an alarm band of 1.5 dB and an abort band of 6 dB, every drive's ceilin
 20 dB under the reference, the guards at their defaults, and noise of 0.01 g rms on every input
 unless the case says otherwise. A law that accepts an amplitude-only reference runs one; any other
 law gets every control in phase. A law runs only the cases of the test types it accepts: `matrix`
-all seventeen, `followed_poles` eleven, `paired` and `ratio` seven, `steepest_descent` and `secant`
+all eighteen, `followed_poles` eleven, `paired` and `ratio` seven, `steepest_descent` and `secant`
 six. The bands and dwells are short so the check of one law takes seconds of simulated test.
 
 A law that takes the station's delay as a parameter (`station_delay_s`, as `followed_poles` does) is
@@ -1145,8 +1147,9 @@ that: a hardware station refuses it (`law_not_checked`). On the
 limit channel `matrix` holds the article 0.37 dB over its bound, the notch goes in once, and no
 control is over its reference in the second after the release (the worst is 1.1 dB under). On the
 level ladder the worst rung is 0.3 to 0.4 dB for every law. Through the steep reference `matrix`
-reads at most 0.19 dB over its reference (it is the only built-in law that accepts a sweep). `matrix`'s hardening sweep, reported
-and not scored, is 2.3 dB: the resonance has moved past where its stated limit begins.
+reads at most 0.19 dB over its reference (the other built-in law that accepts a sweep,
+`followed_poles`, is 2.59 dB over it, as above). `matrix`'s hardening sweep, reported and not
+scored, is 2.3 dB: the resonance has moved past where its stated limit begins.
 
 `matrix` as a law file fits its model when it is built, which on the check's widest band (the limit
 case) takes about 20 s; the check times the build apart from the run.
@@ -1425,8 +1428,8 @@ tall case against the reachable reference as the engine now gives it, split the 
 in two, printed the full-band one-frame delay for the record, and failed a case the prediction
 holds on `ran`; a record of an earlier version is old), and a law file may arm on hardware only
 with a passed record at that version. A built-in law's result is reported and not recorded:
-`matrix` arms on hardware as a built-in, as the other modules' built-ins do, and `gradient` and
-`paired` run on the simulator only.
+`matrix` arms on hardware as a built-in, as the other modules' built-ins do, and `gradient`,
+`paired`, `followed` and `tempered` run on the simulator only.
 
 Each case is a whole run through the MIMO TWR engine on the simulator's waveform replication
 structures at 8192 Hz, with each structure's own measurement noise: a record of 4 s (32 768 frames,
@@ -1801,10 +1804,10 @@ structures.
 
 A law file is imported from a path. Hertzforge loads it (which finds the world it implements and
 checks its manifest) and copies it into the `laws` folder of the local data root, named by the
-SHA-256 of its bytes: `laws/<sha256>.wasm`. Single-output Random, multiple-output Random,
-classical shock, SRS shock and Sine laws are listed apart, each on its own test type's screens, and a law chosen for
-another test type is refused. The data
-root is the folder Hertzforge keeps its runs in, on the local disk.
+SHA-256 of its bytes: `laws/<sha256>.wasm`. The laws of each world (single-output Random,
+multiple-output Random, classical shock, SRS shock, Sine, TWR, MIMO Shock, MIMO Sine and MIMO TWR)
+are listed apart, each on its own test type's screens, and a law chosen for another test type is
+refused. The data root is the folder Hertzforge keeps its runs in, on the local disk.
 
 The simulator runs any law. Hardware runs a built-in law (except one on its module's
 simulator-only list), or an imported law only when a check record for its exact file says it passed: `laws/<sha256>.check.json`, beside the law file. The
@@ -1822,9 +1825,10 @@ Laws are separate files loaded at run time, so their authors can license them as
 
 ## The interface version
 
-The interface is `hertzforge:control-law@0.1.0`, with seven worlds: `random-single`,
-`random-mimo`, `shock-classical`, `shock-srs`, `sine-single`, `twr-single` and `shock-mimo`. While it is at 0.x it may change between releases, and a law must be built against
-the version the host loads.
+The interface is `hertzforge:control-law@0.1.0`, with nine worlds: `random-single`, `random-mimo`,
+`shock-classical`, `shock-srs`, `sine-single`, `twr-single`, `shock-mimo`, `sine-mimo` and
+`twr-mimo`. While it is at 0.x it may change between releases, and a law must be built against the
+version the host loads.
 
 ## Building and testing in this repository
 

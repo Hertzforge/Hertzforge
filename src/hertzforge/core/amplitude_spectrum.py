@@ -98,7 +98,7 @@ def coherent_gain(window: Any = 'hann', length: int | None = None,
     The share of a sine's amplitude a line on the sine keeps through the
     window: 1 for a rectangle (scipy's 'boxcar'), 0.5 for Hann, 0.2156
     for scipy's flat top. Its reciprocal is the amplitude correction
-    (`amplitude_correction`).
+    (`AmplitudeSpectrum.correction`).
 
     Parameters
     ----------
@@ -125,17 +125,6 @@ def coherent_gain(window: Any = 'hann', length: int | None = None,
     n = GAIN_LENGTH if length is None else int(length)
     shape = np.asarray(window_shape(window, n, parameter), dtype=np.float64)
     return float(np.mean(shape))
-
-
-def amplitude_correction(window: Any = 'hann', length: int | None = None,
-                         parameter: float | None = None) -> float:
-    """The factor a windowed transform's lines are multiplied by so a
-    sine reads its amplitude: N/Σw, one over the coherent gain.
-
-    2.000 for Hann, 4.639 for scipy's flat top, 1 for a rectangle. The
-    arguments are as for `coherent_gain`.
-    """
-    return 1.0 / coherent_gain(window, length, parameter)
 
 
 def scalloping(window: Any = 'hann', length: int | None = None,

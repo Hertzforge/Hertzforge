@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abortRuns, cellAt, columnOf, labelStride, rasterize, rowOrder, rowSummary, summaries, type HeatData } from './heatmap';
+import { abortRuns, cellAt, labelStride, rasterize, rowOrder, rowSummary, summaries, type HeatData } from './heatmap';
 import { lightness, type RowBand } from './scales';
 
 const band: RowBand = { alarm_db: [3, 3], abort_db: [6, 6] };
@@ -53,15 +53,12 @@ describe('the heatmap raster', () => {
 		expect([...rowOrder(4, 'setup')]).toEqual([0, 1, 2, 3]);
 	});
 
-	it('finds the cell under the cursor and the column of a frequency', () => {
+	it('finds the cell under the cursor', () => {
 		const l = { x: 100, y: 20, w: 720, h: 360, rows: 72, cols: 720 };
 		expect(cellAt(100, 20, l)).toEqual({ row: 0, col: 0 });
 		expect(cellAt(819.9, 379.9, l)).toEqual({ row: 71, col: 719 });
 		expect(cellAt(99, 30, l)).toBeNull();
 		expect(cellAt(500, 381, l)).toBeNull();
-		const x = Float64Array.from({ length: 101 }, (_, i) => 10 * 10 ** (i / 50));
-		expect(columnOf(100, x)).toBeCloseTo(50, 9);
-		expect(columnOf(5, x)).toBeNull();
 	});
 
 	it('spaces row labels so they never overlap', () => {

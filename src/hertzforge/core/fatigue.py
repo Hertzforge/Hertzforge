@@ -689,7 +689,7 @@ def psd_spectra(psd: Psd, record: int = 0, *, b: float | None = None,
     frequencies : array-like, optional
         The natural frequencies, Hz. When omitted, `per_octave` to an
         octave from `low` to `high`, which default to the spectrum's
-        extent (a twentieth of its top where it starts at 0 Hz).
+        extent (its first line above 0 Hz where it starts at 0 Hz).
     low, high : float, optional
         The band of natural frequencies, Hz.
     per_octave : int, default `srs.PER_OCTAVE`

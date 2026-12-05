@@ -10,8 +10,6 @@ from hertzforge.core.unit_choices import (
     ALL_ORDINATE_UNITS,
     ORDINATE_UNITS,
     base_dimension,
-    engineering_unit,
-    squared_per_hz,
     units_for,
 )
 
@@ -89,12 +87,3 @@ def test_the_quantity_a_unit_is_picked_for_is_the_leading_term():
     assert units_for('acceleration/force') == ORDINATE_UNITS['acceleration']
     assert units_for(None) == ALL_ORDINATE_UNITS
     assert units_for('unheard of', ['x']) == ['x']
-
-
-@pytest.mark.parametrize('unit, label', [
-    ('g', 'g²/Hz'), ('m/s**2', '(m/s²)²/Hz'), ('', ''), (None, '')])
-def test_a_psd_unit_reads_as_its_square_per_hertz_and_back(unit, label):
-    assert squared_per_hz(unit) == label
-    if unit:
-        assert engineering_unit(label) == unit
-        assert engineering_unit(unit) == unit, 'the suffix is optional'

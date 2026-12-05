@@ -86,8 +86,6 @@
 	// dragged or clicked to a new place
 	const readsAtLine = $derived(a.shown?.views.some((v) => v.view === 'shape3d' && v.cursor === 'frequency') ?? false);
 
-	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 			e.preventDefault();

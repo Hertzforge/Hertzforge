@@ -537,6 +537,11 @@ class AnalyzeState {
 	/** A row of the action table, clicked. */
 	async perform(row: ActionRow, column: ActionColumn): Promise<void> {
 		if (!row.ready) return;
+		if (row.picks) {
+			// an act that only picks (Drive Points): what it picks is shown, and stays picked
+			this.app.project.pickRecords(row.picks);
+			return;
+		}
 		if (row.instant && row.part) {
 			await this.addThenEdit(row);
 			return;
@@ -1949,6 +1954,20 @@ export class ProjectState {
 		// a change that leaves what is shown as it was (an averaging stored) does not read it again
 		if (show) void this.app.analyze.showSelection();
 		void this.app.console.sync();
+	}
+
+	/** Records picked by an act (Drive Points), by object: each object is selected with them and its row opens on them. */
+	pickRecords(picks: Record<string, number[]>): void {
+		const names = Object.keys(picks);
+		const open = new Set(this.expanded);
+		for (const name of names) {
+			if (open.has(name)) continue;
+			open.add(name);
+			void this.loadChildren(name);
+		}
+		this.expanded = open;
+		const objects = [...this.selection.objects, ...names.filter((n) => !this.selection.objects.includes(n))];
+		this.selected({ ...this.selection, objects, records: { ...this.selection.records, ...picks }, part: null });
 	}
 
 	/** Open or close an object's row; opening asks what it holds. */

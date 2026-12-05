@@ -37,12 +37,6 @@ export function roleColorVar(role: Role, nthOfRole: number): string {
 	return ROLE_STYLES[role].colorVar;
 }
 
-/** SVG `stroke-dasharray` for a legend swatch. */
-export function dashArray(role: Role): string {
-	const d = ROLE_STYLES[role].dash;
-	return d.length ? d.join(' ') : 'none';
-}
-
 /** How one series of a view is drawn. */
 export interface SeriesLook {
 	style: RoleStyle;

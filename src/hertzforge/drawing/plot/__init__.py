@@ -204,8 +204,8 @@ def drawing_shape(data: Any, tagged: bool = False) -> str:
     a banded cross term, is one number for its band and not a sample at
     its center. Data that is not on a frequency axis is always a line.
 
-    There is one implementation, used by `build_plots` and by
-    `viz.waterfall`, because a curve that disagrees with `Psd.area()`
+    There is one implementation, used by the service's plots, by
+    `viz.waterfall` and by the report, because a curve that disagrees with `Psd.area()`
     shows a number nobody computed. `tagged` says a signed component
     (real, imag or phase) is being drawn, which is never a density,
     though for a banded array it is still a band's value.
@@ -229,9 +229,8 @@ def step_outline(centers: ArrayLike, values: ArrayLike,
                  ) -> tuple[np.ndarray, np.ndarray]:
     """The flat-across-each-bin trace as explicit points.
 
-    This is what `stepMode='center'` has pyqtgraph draw in the 2-D plot,
-    written out for a renderer that only takes polylines, the 3-D
-    waterfall. There are two points per bin, on the bin's edges (from
+    The trace written out for a renderer that only takes polylines: the
+    3-D waterfall and the service's stages (`service.ops_stages`). There are two points per bin, on the bin's edges (from
     `bin_edges`), with the value repeated, so the area under the trace
     is exactly `sum(value * width)` and the RMS is the area drawn.
     `values` may be (records, lines), in which case each row is
@@ -309,8 +308,7 @@ def as_power_law(frequencies: ArrayLike, values: ArrayLike,
     Only the band the specification is written for is returned. A
     controller writes zero outside it, and zero cannot be drawn on a log
     axis (it maps to -inf), while interpolating across it gives NaN.
-    Either way the curve would have gaps, and pyqtgraph cannot safely
-    build a path from an array with gaps (see `gapless`). With fewer
+    Either way the curve would have gaps. With fewer
     than two points that can be drawn, the input is returned unchanged.
     """
     from ...core.compliance import log_interpolate
@@ -379,8 +377,7 @@ def zone_key(zones: set, exceeded: set, found: Mapping[str, Any]
     'warning band (±3 dB)'. `found` is the decibel values gathered by
     `_zone_decibels`.
 
-    The app's plots (`build_plots`) and the report's both use this, so
-    their legends match.
+    The report's legends are named by this.
 
     Returns
     -------

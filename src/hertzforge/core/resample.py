@@ -654,8 +654,8 @@ def read_resample(data: TimeHistory, rate: float, record: int = 0, *,
     new_rate = source_rate / factor
     # the low-pass after the decimation runs forward and backward on
     # the decimated record, which needs more samples than the filter's
-    # padding (three per pole and one more per section, as
-    # `scipy.signal.sosfiltfilt` pads)
+    # padding (three per pole and three more, as
+    # `scipy.signal.sosfiltfilt` pads, and one sample past that)
     samples = len(one.abscissa[::factor])
     needed = max(SHORTEST, 3 * (2 * ((int(order) + 1) // 2) + 1) + 1)
     if samples < needed:

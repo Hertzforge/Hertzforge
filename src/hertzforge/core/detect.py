@@ -225,7 +225,8 @@ def _grow(level, first, last, sigma, tolerance=TOLERANCE):
     level changes, so the run it finds is a fragment of a plateau rather
     than the plateau. Grown from that fragment's own median it reaches
     both ends of the level and stops at the step to the next one —
-    which is three dB away, and the tolerance is one.
+    which is three dB away, and the tolerance about two (`TOLERANCE`
+    times a scatter of about a dB).
 
     Bounded above as well as below, so a plateau does not grow into an
     overload sitting next to it.

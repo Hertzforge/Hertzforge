@@ -789,7 +789,7 @@ def test_the_octave_marks_are_the_lines_the_table_counts():
     """The page judged a banded comparison with `outside`'s defaults
     where the table read it bin against bin (Brandon, 2026-09-19: the
     last octave band marked blue under a response in the middle of
-    its zone). One reading — `compliance.how_read` — for both: a
+    its zone). One reading for both: a
     response on its target is unmarked, and the real pair's marks
     are the table's counts, channel by channel."""
     from conftest import banded_pair_on_target

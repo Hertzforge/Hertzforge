@@ -9,7 +9,7 @@ abort are the controller's. Drives are in volts peak throughout, each held under
 abort that you give.
 
 This guide is for a test engineer who has run single-shaker sine. It covers what a MIMO sine test
-holds, how to set one up, the five built-in control laws, their limits and how to choose one, limit
+holds, how to set one up, the six built-in control laws, their limits and how to choose one, limit
 channels and the backstop notch, the guards every law is held to, what the readings on the run
 screen mean, how to write your own law, and what has been shown on the simulator only. It shares
 its channel table, run bar and control-law panel with the other test types, and its
@@ -41,7 +41,7 @@ The first version runs up to 24 control points, 12 drives and 8 limit channels.
    Warning"). Nothing drives until you proceed; your words, if you give them, go in the log.
 4. **Engage.** The law is built from the identification and the tone starts at the first level. The
    first drive is bounded by the identification's own prediction; a settle window keeps the band
-   judgements off while the responses come onto their references.
+   judgments off while the responses come onto their references.
 5. **Every update**, in this order: read the inputs; track every control and limit channel at the
    tone; judge every control against its bands; step the frequency and the level; call the law
    with the drive in force; check its answer; cap each drive's change; scale the whole drive vector
@@ -298,7 +298,7 @@ In a sweep or a stepped sine the plots are against frequency; in a dwell, agains
 of test time. The progress counts the one-way sweeps or steps completed: a sweep counts once it
 reaches the band's edge, so a finished one-sweep run reads 1 of 1, and one stopped part way 0. The
 run card holds the verbs: Start, Proceed, Hold and Resume, and in a sweep Jog and
-Go To, the level steps in the manual mode, Stop and Abort. A sweep turns only at the band's edges:
+Go to, the level steps in the manual mode, Stop and Abort. A sweep turns only at the band's edges:
 to sweep the other way from where the tone is, go to a frequency, or stop and start a sweep in the
 other direction. Stop ramps every drive down together; Abort ends the run
 within one batch.
@@ -318,7 +318,7 @@ frequency, the level, each control's reference and error, the notch and the two 
 every call of the law with what the guards did with it. The run's log holds every state, level,
 hold, notch, alarm, unusable call, request and trip, and the end holds how the run ended and its
 report. Every input as read and every drive as played are kept as time histories unless the
-setup switches them off. The run is labelled SIM or HARDWARE from the station it ran on.
+setup switches them off. The run is labeled SIM or HARDWARE from the station it ran on.
 
 **Open in Analysis** turns the folder into a project:
 
@@ -345,7 +345,7 @@ imported law runs on the simulator at once, and drives hardware only once its ch
 
 ## Shown on the Simulator Only
 
-- **Coupling between shakers and behaviour that changes with level** are shown on the simulator's
+- **Coupling between shakers and behavior that changes with level** are shown on the simulator's
   structures only. On hardware the module is checked on a wire loopback: the tone's coherence and
   phase between channels, the timing of the sweep, the dwell and the step, the drive ceilings, the
   guards, stop and abort, and a law file arming. A loopback does not show a structure.

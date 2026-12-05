@@ -8,9 +8,7 @@ from hertzforge.deform import (
     OdsDeflection,
     ShapeDeflection,
     TimeDeflection,
-    auto_scale,
     dof_directions,
-    model_size,
     node_displacements,
 )
 
@@ -74,16 +72,6 @@ def test_displacement_coordinate_system_is_applied():
     displacement = node_displacements(geometry, ['1X+', '2X+'], [1.0, 1.0])
     assert np.allclose(displacement[0], [0, 1, 0]), 'rotated node'
     assert np.allclose(displacement[1], [1, 0, 0]), 'unrotated node'
-
-
-def test_auto_scale_puts_peak_at_a_fraction_of_the_model():
-    geometry = simple_geometry()
-    scale = auto_scale(geometry, peak=0.5, fraction=0.1)
-    assert scale * 0.5 == pytest.approx(0.1 * model_size(geometry))
-
-
-def test_auto_scale_survives_a_zero_shape():
-    assert auto_scale(simple_geometry(), peak=0.0) == 1.0
 
 
 class TestShapeDeflection:
