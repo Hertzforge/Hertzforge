@@ -34,7 +34,7 @@ use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
-use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name};
@@ -416,6 +416,8 @@ struct Keeping {
     last_dir: f64,
     pass: f64,
     identified: bool,
+    /// For the outcome: the level points at full level, as they are kept.
+    tally: srec::OutcomeTally,
 }
 
 /// The run thread's state.
@@ -1026,10 +1028,11 @@ impl Actor {
             streams: streams_off.is_none(),
             problem: None,
         });
-        let inputs = rrec::input_rows(&table)
+        let inputs: Vec<(u32, String)> = rrec::input_rows(&table)
             .into_iter()
             .map(|c| (c.index, unit_name(&c.units).to_string()))
             .collect();
+        let tally = srec::OutcomeTally::new(&self.plan.config, &inputs);
         let drive_unit = rrec::drive_rows(&table)
             .first()
             .map_or_else(|| "V".to_owned(), |c| unit_name(&c.units).to_string());
@@ -1051,6 +1054,7 @@ impl Actor {
             last_dir: 0.0,
             pass: 0.0,
             identified: false,
+            tally,
         });
         self.view.clock = Some("shared");
         self.view.station = StationRef {
@@ -2318,6 +2322,7 @@ impl Actor {
                 tracked: by_input(&|c| c.tracked.get(i).map_or(f64::NAN, |x| f64::from(*x))),
                 phase_deg: by_input(&|c| c.phase_deg.get(i).map_or(f64::NAN, |x| f64::from(*x))),
             };
+            k.tally.push(&self.plan.config, &point);
             if let Some(block) = k.levels.push(point) {
                 Self::put_levels(k, &block);
             }
@@ -2378,6 +2383,14 @@ impl Actor {
             json!({"elapsed_s": self.view.elapsed_s, "t_s": self.view.t_s,
                    "level_records": k.levels.kept, "trace_records": k.trace.kept}),
         );
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || {
+            srec::outcome(&state["end"], Some(&by), &self.plan.config, &mut k.tally)
+        });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }

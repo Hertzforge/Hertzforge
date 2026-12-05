@@ -190,6 +190,8 @@ struct Actor {
     control: (u32, String, Option<u32>),
     /// The next record of each repeating result.
     records: Records,
+    /// For the outcome: the pulses fired at full level, as judged.
+    tally: srec::OutcomeTally,
     /// The table the run armed with, for the record's channels.
     record_table: Option<ChannelTable>,
 }
@@ -232,6 +234,7 @@ pub fn spawn(
             named: Vec::new(),
             control: (0, "g".into(), None),
             records: Records::default(),
+            tally: srec::OutcomeTally::default(),
             record_table: None,
         };
         a.run(rx);
@@ -1129,6 +1132,7 @@ impl Actor {
         let first = self.shots_begun().saturating_sub(fired.rows.len());
         for (k, (row, fig)) in fired.rows.iter().zip(&fired.figures).enumerate() {
             self.name_shot(first + k, Shot::Pulse(row));
+            self.tally.push(row, fig, self.records.srs);
             let results = srec::pulse_results(
                 row,
                 fig,
@@ -1175,6 +1179,21 @@ impl Actor {
             json!({"pulses_fired": self.view.pulses.fired, "pulses_passed": self.view.pulses.passed,
                    "elapsed_s": self.ended_at, "level_db": self.view.level_db}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            srec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.tally,
+                Some(self.control.0),
+                self.view.pulses.fired,
+            )
+        });
         r.finish(end);
     }
 }

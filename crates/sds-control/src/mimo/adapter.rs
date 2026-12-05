@@ -1799,6 +1799,10 @@ struct Keeping {
     since_snapshot_s: f64,
     first_full_written: bool,
     last_full: Option<(u64, HermitianStack, HermitianStack)>,
+    /// For the outcome: the reference and tolerances in force, and the time held
+    /// at full level.
+    judge_ref: Option<(HermitianStack, hertzforge_sdm::law::Tolerances)>,
+    full_level_s: Option<f64>,
 }
 
 /// A service call that panicked: the run ends with the drive at zero.
@@ -2508,6 +2512,11 @@ impl Actor {
             since_snapshot_s: 0.0,
             first_full_written: false,
             last_full: None,
+            judge_ref: Some((
+                svc.reference().clone(),
+                svc.config().reference.tolerances.clone(),
+            )),
+            full_level_s: None,
         });
         Ok(())
     }
@@ -2562,6 +2571,9 @@ impl Actor {
                 continue;
             };
             k.since_snapshot_s += l.segment_s;
+            if l.at_full_level {
+                k.full_level_s = Some(k.full_level_s.unwrap_or(0.0) + l.segment_s);
+            }
             let idx = l.summary.loop_index;
             let why = if l.at_full_level && !k.first_full_written {
                 k.first_full_written = true;
@@ -2588,9 +2600,13 @@ impl Actor {
 
     /// The reference as the run holds it after controls were taken out of control.
     fn record_reduced_reference(&mut self) {
-        let (Some(k), Some(svc)) = (self.keep.as_ref(), self.svc.as_ref()) else {
+        let (Some(k), Some(svc)) = (self.keep.as_mut(), self.svc.as_ref()) else {
             return;
         };
+        k.judge_ref = Some((
+            svc.reference().clone(),
+            svc.config().reference.tolerances.clone(),
+        ));
         let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
         let (_, mut d, arrays) = mrec::reference_result(
             svc.reference(),
@@ -2618,15 +2634,16 @@ impl Actor {
             return;
         };
         *lock(&self.shared.record_log) = None;
-        if let Some((idx, resp, drive)) = k.last_full.take() {
+        let last_full = k.last_full.take();
+        if let Some((idx, resp, drive)) = last_full.as_ref().map(|(i, r, d)| (*i, r, d)) {
             if !k.snapshots.contains(&idx) {
                 let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
                 k.snapshots.push(idx);
                 for ((name, d, arrays), line) in mrec::snapshot_results(
                     idx,
                     "last loop at full level",
-                    &resp,
-                    &drive,
+                    resp,
+                    drive,
                     k.band,
                     k.df,
                     &names,
@@ -2637,6 +2654,7 @@ impl Actor {
         }
         let mut m = Map::new();
         m.insert("run_uid".into(), Value::from(k.run_uid.as_str()));
+        let end_value = end.clone();
         m.insert("end".into(), end);
         m.insert("at_unix".into(), json!(now_unix()));
         m.insert(
@@ -2647,6 +2665,22 @@ impl Actor {
         if let Some(r) = report {
             m.insert("report".into(), report_record(r));
         }
+        crate::record::outcome::insert(&mut m, || {
+            let by = lock(&self.shared.end_request)
+                .as_ref()
+                .map(|r| r.by.clone());
+            let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+            mrec::outcome(
+                &end_value,
+                by.as_deref(),
+                last_full.as_ref().map(|(i, r, _)| (r, *i)),
+                k.judge_ref.as_ref(),
+                k.band,
+                k.df,
+                &names,
+                k.full_level_s,
+            )
+        });
         if let Some((r, _)) = lock(&self.shared.record).as_mut() {
             r.problem = k.status.problem();
         }

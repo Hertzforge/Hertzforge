@@ -10,6 +10,7 @@
 use super::config::{Derived, Grid, WireConfig};
 use super::view::{LimitLines, Lines};
 use crate::protocol::num;
+use crate::record::outcome::{judge_band, judge_limit, Judged, Outcome};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{self, class_name, source_of, StationPlan};
 use crate::table::{row_json, unit_name};
@@ -794,6 +795,90 @@ pub fn spectra_results(s: &Spectra, table: &ChannelTable) -> Vec<Described> {
         ));
     }
     out
+}
+
+/// The spectra a run's outcome judges: the loop's, the record it was kept as
+/// (`None` when it was not kept on its own) and why it was kept (its `why`), and
+/// what it was in words.
+pub type JudgedSpectra<'a> = (&'a Spectra, Option<(u64, &'static str)>, &'static str);
+
+/// The run's outcome (`end.json` `outcome`): the control estimate (the composite
+/// of the control channels averaged over loops, which the envelope judges) line
+/// by line against the alarm band (the tolerance) at full level, and each limit
+/// channel against its ceiling; on the spectra kept at full level before the
+/// controlled stop, or the last loop when the run ended at full level without
+/// one, or the spectra a trip at full level was judged on.
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    lines: Option<&Lines>,
+    limits: &[LimitLines],
+    judged: Option<JudgedSpectra<'_>>,
+    full_level_s: Option<f64>,
+) -> Outcome {
+    let mut o = Outcome::new("random", end)
+        .by(by)
+        .full_level_s(full_level_s);
+    let (Some(lines), Some((s, record, words))) = (lines, judged) else {
+        return o;
+    };
+    o = o.judged_on(match record {
+        Some((r, _)) => format!("{words}, loop {}, record {r} of control_psd", s.loop_index),
+        None => format!("{words}, loop {}", s.loop_index),
+    });
+    if let Some((r, why)) = record {
+        o = o.spectra(
+            json!({"results": ["control_psd", "response_psd", "drive_psd"],
+                             "record": r, "why": why}),
+        );
+    }
+    let band = |values: &[f64]| {
+        lines
+            .freqs
+            .iter()
+            .enumerate()
+            .map(|(k, f)| {
+                (
+                    *f,
+                    values.get(k).copied().unwrap_or(f64::NAN),
+                    lines.reference[k],
+                    lines.alarm_lo[k],
+                    lines.alarm_hi[k],
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    o = o.judge(judge_band(
+        Judged::new(None, "control", "lines").label("control estimate"),
+        true,
+        band(&s.composite),
+    ));
+    for l in limits {
+        let Some(Some(psd)) = s
+            .inputs
+            .iter()
+            .find(|(i, _)| *i == l.channel)
+            .map(|(_, p)| p)
+        else {
+            continue;
+        };
+        let at = |f: f64| ((f - s.first_hz) / s.df_hz).round();
+        let items = l.freqs.iter().zip(&l.ceiling).map(|(f, c)| {
+            let k = at(*f);
+            let m = if k >= 0.0 {
+                psd.get(k as usize).copied()
+            } else {
+                None
+            };
+            (*f, m.unwrap_or(f64::NAN), *c)
+        });
+        o = o.judge(judge_limit(
+            Judged::new(Some(l.channel), "limit", "lines"),
+            true,
+            items,
+        ));
+    }
+    o
 }
 
 #[cfg(test)]

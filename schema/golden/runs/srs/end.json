@@ -16,6 +16,88 @@
     "elapsed_s": 30.0,
     "level_db": 0.0
   },
+  "outcome": {
+    "module": "srs",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "The schedule finished.",
+    "duration_s": 30.0,
+    "full_level_s": null,
+    "all_within": true,
+    "judged_on": "every pulse fired at full level (results pulses); the bands of the last, pulse 1, record 1 of pulse_srs",
+    "judged": [
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "pulses",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance": "the SRS within its tolerance band, as the controller judged each pulse",
+        "worst": [
+          {
+            "pulse": 1,
+            "passed": true,
+            "worst_band_hz": 634.96,
+            "worst_error_db": 2.31,
+            "alarm_bands": 0,
+            "abort_bands": 0
+          }
+        ]
+      },
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "bands",
+        "judged": 7,
+        "within": 7,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 634.96,
+            "error_db": 2.31,
+            "within": true
+          },
+          {
+            "hz": 503.968,
+            "error_db": 1.7,
+            "within": true
+          },
+          {
+            "hz": 317.48,
+            "error_db": -0.42,
+            "within": true
+          },
+          {
+            "hz": 251.984,
+            "error_db": -0.38,
+            "within": true
+          },
+          {
+            "hz": 200,
+            "error_db": 0.33,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": {
+      "results": [
+        "pulse_srs"
+      ],
+      "record": 1,
+      "why": "last pulse at full level"
+    },
+    "detail": {
+      "pulses_fired": 2
+    }
+  },
   "streams": {
     "inputs": {
       "frames": 1497,

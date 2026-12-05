@@ -12,6 +12,7 @@
 use super::config::{DwellEnd, WireAmplitude, WireBody, WireMixed, WireSchedule, WireWidth};
 use crate::protocol::num;
 use crate::random::record as rrec;
+use crate::record::outcome::{judge_band, FullLevelClock, Judged, Outcome, Points};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{source_of, StationPlan};
 use crate::table::unit_name;
@@ -859,4 +860,101 @@ pub fn trace_result(
         f64s("flags", vec![n], "", col(&|r| f64::from(r.flags))),
     ];
     ("control_trace".into(), d, arrays)
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// What a Mixed run's outcome counts as it goes: each tone's and band's points
+/// at full level, judged by the controller's own alarm (its error against the
+/// bands it is judged on, widened where the run widened them), and the time held
+/// at full level.
+#[derive(Debug, Clone, Default)]
+pub struct OutcomeTally {
+    parts: Vec<(String, Points)>,
+    clock: FullLevelClock,
+}
+
+impl OutcomeTally {
+    /// One chunk's rows, at station time `t_s`, at full level or not.
+    pub fn push(&mut self, t_s: f64, at_full: bool, rows: &[PartRow]) {
+        self.clock.tick(t_s, at_full);
+        if !at_full {
+            return;
+        }
+        for row in rows {
+            let role = match row.kind {
+                PartKind::Floor => continue,
+                PartKind::Tone => "tone",
+                PartKind::Narrowband => "band",
+            };
+            let (Some(e), Some(hz), true, true) = (row.error_db, row.freq_hz, row.on, row.settled)
+            else {
+                continue;
+            };
+            let k = match self.parts.iter().position(|(id, _)| *id == row.id) {
+                Some(k) => k,
+                None => {
+                    let j = Judged::new(None, role, "points").label(row.id.clone());
+                    self.parts.push((row.id.clone(), Points::new(j)));
+                    self.parts.len() - 1
+                }
+            };
+            self.parts[k].1.push_judged(hz, e, !row.alarm);
+        }
+    }
+
+    pub fn full_level_s(&self) -> Option<f64> {
+        self.clock.held_s()
+    }
+}
+
+/// The background's spectra the outcome judges: the display, its record (when
+/// kept on its own) and what it was in words.
+pub type JudgedDisplay<'a> = (&'a MixedDisplay, Option<u64>, &'static str);
+
+/// The run's outcome (`end.json` `outcome`): the floor's residual composite line
+/// by line against its alarm band on the lines the floor averages, on the
+/// spectra kept at full level; each tone and band by its own alarm at every
+/// chunk at full level.
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    tally: &OutcomeTally,
+    floor: Option<JudgedDisplay<'_>>,
+) -> Outcome {
+    let mut o = Outcome::new("mixed", end)
+        .by(by)
+        .full_level_s(tally.full_level_s());
+    if let Some((d, record, words)) = floor {
+        o = o.judged_on(match record {
+            Some(r) => format!("the floor on {words}, record {r} of control_psd; the tones and bands at every chunk at full level"),
+            None => format!("the floor on {words}; the tones and bands at every chunk at full level"),
+        });
+        if let Some(r) = record {
+            o = o.spectra(
+                json!({"results": ["control_psd", "residual_psd", "drive_psd"], "record": r,
+                                 "why": "full_level"}),
+            );
+        }
+        let at = |v: &[f32], k: usize| v.get(k).map_or(f64::NAN, |x| f64::from(*x));
+        let items = (0..d.grid.lines)
+            .filter(|k| !d.excluded.get(*k).copied().unwrap_or(false))
+            .map(|k| {
+                (
+                    d.grid.f0_hz + k as f64 * d.grid.df_hz,
+                    at(&d.residual, k),
+                    at(&d.reference, k),
+                    at(&d.alarm_lo, k),
+                    at(&d.alarm_hi, k),
+                )
+            });
+        o = o.judge(judge_band(
+            Judged::new(None, "control", "lines").label("floor"),
+            true,
+            items,
+        ));
+    } else {
+        o = o.judged_on("the tones and bands at every chunk at full level");
+    }
+    o.judge_all(tally.parts.iter().map(|(_, p)| p.clone().judged()))
 }

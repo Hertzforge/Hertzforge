@@ -25,7 +25,7 @@ use super::view::{
 };
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::record::tap::{self, Recording};
-use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::record::{outcome, ProblemFn, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name, Report};
@@ -335,6 +335,13 @@ struct Actor {
     /// The last control loop's spectra, kept at a level change and at the end.
     last_spectra: Option<Spectra>,
     spectra_kept: u64,
+    /// For the outcome: whether the last loop ran at full level, the spectra kept
+    /// at full level and their record, and the time held at full level.
+    last_at_full: bool,
+    full_kept: Option<(Spectra, u64)>,
+    /// The spectra a trip was judged on and their record, for the outcome.
+    trip_kept: Option<(Spectra, u64)>,
+    full_level_s: Option<f64>,
     /// Lines the trust gate has released so far, as the coherence view last showed.
     released_shown: usize,
 }
@@ -418,6 +425,10 @@ pub fn spawn(
             utc_offset_s: None,
             last_spectra: None,
             spectra_kept: 0,
+            last_at_full: false,
+            full_kept: None,
+            trip_kept: None,
+            full_level_s: None,
             released_shown: 0,
         };
         a.run(rx);
@@ -483,6 +494,7 @@ impl Actor {
                 // The last loop at full level, kept before the controlled stop ramps
                 // the drive down. The end record comes after the ramp, so without
                 // this a completed run held no spectrum taken at full level.
+                self.full_kept = self.last_spectra.clone().map(|s| (s, self.spectra_kept));
                 self.keep_spectra("full_level");
             }
             if self.view.phase != phase {
@@ -1219,6 +1231,9 @@ impl Actor {
         self.view.level_db = Some(svc.commanded_level_db());
         self.view.mode = st.run_mode;
         self.view.at_level_s = driving.then_some(st.elapsed_at_level_s);
+        if st.state == RunState::FullLevel {
+            self.full_level_s = Some(st.elapsed_at_level_s);
+        }
         self.view.remaining_at_level_s = if driving {
             st.remaining_at_level_s
         } else {
@@ -1343,6 +1358,7 @@ impl Actor {
         }
         // The loop's spectra, kept for the record at a level change and at the end.
         let drive_row = rec::drive_rows(&self.table).first().map(|c| c.index);
+        self.last_at_full = self.view.phase == "full_level";
         self.last_spectra = rep.final_composite_psd.as_ref().map(|c| Spectra {
             level_db: self.view.drive_level_db.unwrap_or(st.current_level_db),
             loop_index: self.view.loops,
@@ -1735,6 +1751,9 @@ impl Actor {
                 .map(|k| judged.get(k).copied().unwrap_or(0.0).max(0.0))
                 .collect();
         }
+        if self.record.is_some() {
+            self.trip_kept = Some((s.clone(), self.spectra_kept));
+        }
         let kept = self.last_spectra.replace(s);
         self.keep_spectra("trip");
         self.last_spectra = kept;
@@ -1768,6 +1787,36 @@ impl Actor {
             json!({"loops": self.view.loops, "spectra_kept": self.spectra_kept,
                    "elapsed_s": self.ended_at}),
         );
+        outcome::insert(&mut end, || {
+            let tripped_at_full = self
+                .trip_kept
+                .as_ref()
+                .filter(|(s, _)| s.level_db.abs() < 0.05);
+            let judged = match (&self.full_kept, &self.last_spectra, tripped_at_full) {
+                (Some((s, k)), _, _) => Some((
+                    s,
+                    Some((*k, "full_level")),
+                    "the spectra kept at full level",
+                )),
+                (None, _, Some((s, k))) => Some((
+                    s,
+                    Some((*k, "trip")),
+                    "the spectra the run tripped on at full level",
+                )),
+                (None, Some(s), None) if self.last_at_full => {
+                    Some((s, None, "the last loop at full level"))
+                }
+                _ => None,
+            };
+            rec::outcome(
+                &state["end"],
+                Some(self.stopped_by.as_str()),
+                self.view.lines.as_deref(),
+                &self.view.limits,
+                judged,
+                self.full_level_s,
+            )
+        });
         r.finish(end);
     }
 

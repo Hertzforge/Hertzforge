@@ -25,7 +25,7 @@ from hertzforge import Project
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
 from hertzforge.core.run_record import RunRecord
-from hertzforge.io import run_convert
+from hertzforge.io import run_convert, run_folder
 from hertzforge.report import block_caption, render_html
 from hertzforge.report import run_records as rec
 from hertzforge.report import runs as rr
@@ -518,3 +518,49 @@ def test_a_run_with_no_full_level_spectrum_compares_as_before(projects):
     bars = _comparison(blocks, 'RMS error by control channel')
     first = compare(spec, psd, 0, 0, scale_db=0)['difference_db']
     assert bars['values'] == [pytest.approx(first, abs=1e-3)]
+
+
+# ---- the outcome summary -------------------------------------------------------
+
+#: what each golden run's outcome summary must say in its report
+OUTCOME = {
+    'random': 'control estimate: 9 of 9 lines within -3/+3 dB, worst +0.82 dB at 120 Hz',
+    'sine': 'limit channel 2: 19 of 19 points within its ceiling',
+    'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.88 dB at 336 Hz',
+    'classical_shock': 'control channel 1: 1 of 1 pulses within its tolerance, worst '
+                       'pulse 1 with 0.4% error',
+    'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',
+    'twr': 'control channel 1: 2 of 2 plays within the 5.5% rms gate',
+    'recorder': 'nothing was judged against a tolerance',
+}
+
+
+@pytest.mark.parametrize('name', sorted(OUTCOME))
+def test_the_outcome_summary_is_read_and_reported(projects, name):
+    with open(os.path.join(GOLDEN, name, 'end.json'), encoding='utf-8') as f:
+        kept = json.load(f)['outcome']
+    assert run_folder.read(os.path.join(GOLDEN, name)).outcome_summary == kept
+    project = projects[name]
+    summary = project['Run Record'].outcome_summary
+    assert summary == kept
+    assert summary['reason'] in ('completed', 'stop')
+    # Who ended it is kept for a stop, an abort or a safe stop; the
+    # Recorder keeps only its end's reason and duration.
+    assert (summary['by'] is not None) == (summary['reason'] == 'stop' and name != 'recorder')
+    _html, _blocks, text = _page(project, _report(project))
+    met = text.split('Against its tolerances: ')[1]
+    assert OUTCOME[name] in met.split(' What the record lacked')[0]
+
+
+def test_a_changed_outcome_summary_changes_what_the_report_says(projects):
+    def missed(record):
+        record.end['outcome']['judged'][0]['within'] = 7
+    text = rec.outcome_summary_text(_changed(projects['random'], missed)['Run Record'])
+    assert 'control estimate: 7 of 9 lines within' in text
+
+    def gone(record):
+        del record.end['outcome']
+    project = _changed(projects['random'], gone)
+    assert project['Run Record'].outcome_summary is None
+    _html, _blocks, text = _page(project, _report(project))
+    assert 'Against its tolerances: the outcome summary is not in the run record' in text

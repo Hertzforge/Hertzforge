@@ -19,6 +19,7 @@
 use super::setup::{ControlSpace, MimoSetup, Reference};
 use crate::protocol::num;
 use crate::random::record::{self as rrec, Described};
+use crate::record::outcome::{judge_band, Judged, Outcome};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::source_of;
 use crate::table::unit_name;
@@ -1098,4 +1099,60 @@ pub fn input_width(table: &ChannelTable) -> usize {
 /// The drive rows the station plays.
 pub fn drive_width(table: &ChannelTable) -> usize {
     rrec::drive_rows(table).len()
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// The run's outcome (`end.json` `outcome`): each controlled quantity's spectral
+/// density (the response matrix's diagonal, referred to full level) line by line
+/// against its alarm lines (the tolerance), on the last loop at full level.
+/// `judged` is that loop's response matrix and index; `reference` the reference
+/// and tolerances in force (after any control was taken out at the gate).
+#[allow(clippy::too_many_arguments)]
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    judged: Option<(&HermitianStack, u64)>,
+    reference: Option<&(HermitianStack, hertzforge_sdm::law::Tolerances)>,
+    band: (usize, usize),
+    df: f64,
+    names: &Names,
+    full_level_s: Option<f64>,
+) -> Outcome {
+    let mut o = Outcome::new("mimo_random", end)
+        .by(by)
+        .full_level_s(full_level_s);
+    let (Some((resp, idx)), Some((reference, tol))) = (judged, reference) else {
+        return o;
+    };
+    let n = reference.n();
+    if resp.n() != n {
+        return o;
+    }
+    o = o
+        .judged_on(format!(
+            "the last loop at full level, loop {idx} of control_sdm"
+        ))
+        .spectra(
+            json!({"results": ["control_sdm", "drive_sdm"], "loop_index": idx,
+                        "why": "last loop at full level"}),
+        );
+    let at = |v: &[f64], line: usize, k: usize| v.get(line * n + k).copied().unwrap_or(f64::NAN);
+    for k in 0..n {
+        let mut j = Judged::new(names.controls.get(k).copied(), "control", "lines");
+        if let Some(l) = names.labels.get(k) {
+            j = j.label(l.clone());
+        }
+        let items = (band.0..band.1).map(|line| {
+            (
+                line as f64 * df,
+                resp.get(line, k, k).re,
+                reference.get(line, k, k).re,
+                at(&tol.alarm_lower, line, k),
+                at(&tol.alarm_upper, line, k),
+            )
+        });
+        o = o.judge(judge_band(j, true, items));
+    }
+    o
 }

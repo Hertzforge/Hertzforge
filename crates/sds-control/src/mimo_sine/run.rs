@@ -33,6 +33,7 @@ use crate::random::backend::{Interruptible, ABORT, NONE, STOP};
 use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::{RecordRef, State};
+use crate::record::outcome;
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
@@ -320,6 +321,8 @@ struct Keeping {
     /// Every control, limit channel and drive with its unit, in that order.
     channels: Vec<(usize, String)>,
     tick_s: f64,
+    /// What the run met at full level, for the outcome.
+    tally: mrec::OutcomeTally,
 }
 
 /// The report's running figures.
@@ -922,6 +925,7 @@ impl Actor {
             records: 0,
             channels,
             tick_s: self.tick_s,
+            tally: mrec::OutcomeTally::new(s),
         });
         self.view.clock = Some("shared");
         self.view.station = StationRef {
@@ -1735,6 +1739,8 @@ impl Actor {
         // The record.
         let pass = self.pass as f64;
         if let Some(k) = self.keep.as_mut() {
+            let stopping = self.stop_at_s.is_some_and(|t| r.time_s >= t);
+            k.tally.push(&self.plan.config.setup, r, stopping);
             k.kept.ticks.push(*r);
             k.kept.pass.push(pass);
             if k.kept.ticks.len() >= TICK_BLOCK {
@@ -2352,6 +2358,13 @@ impl Actor {
             "report".into(),
             self.view.report.clone().unwrap_or(Value::Null),
         );
+        let ended = end.get("end").cloned().unwrap_or(Value::Null);
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || mrec::outcome(&ended, Some(&by), &k.tally));
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }

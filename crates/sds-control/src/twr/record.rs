@@ -18,6 +18,7 @@ use super::reference::Stored;
 use super::view::{PlayRow, Trip};
 use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
+use crate::record::outcome::{round, Judged, Outcome, Verdicts};
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::shock::record::StationFacts;
 use crate::table::unit_name;
@@ -627,4 +628,58 @@ pub fn law_call_result(
         "frame": frame,
     });
     (("law_calls".to_owned(), d, arrays), line)
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// The plays a TWR run's outcome judges: those at full level, each by the
+/// controller's own gate (its rms error at or under the gate), and the frames
+/// they drove.
+#[derive(Debug, Clone)]
+pub struct OutcomeTally {
+    plays: Verdicts,
+    frames: u64,
+}
+
+/// The tally for a run gated at `gate_pct`.
+pub fn outcome_plays(gate_pct: f64) -> OutcomeTally {
+    OutcomeTally {
+        plays: Verdicts::new(Judged::new(None, "control", "plays"))
+            .tolerance(json!({"gate_rms_error_pct": num(gate_pct)})),
+        frames: 0,
+    }
+}
+
+/// Count one play, when it was at full level.
+pub fn outcome_push(t: &mut OutcomeTally, row: &PlayRow) {
+    if row.level_db.abs() > 1e-9 {
+        return;
+    }
+    t.frames += row.frames;
+    t.plays.push(row.gated, row.rms_error_pct, || {
+        json!({"play": row.index, "kind": super::view::kind_name(row.playback),
+               "gated": row.gated, "rms_error_pct": num(round(row.rms_error_pct, 2)),
+               "peak_error_pct": num(round(row.peak_error_pct, 2)),
+               "spectral_error_db": num(round(row.spectral_error_db, 2))})
+    });
+}
+
+/// The run's outcome (`end.json` `outcome`): the plays at full level and how
+/// many met the gate, and the worst; the time at full level is the frames
+/// those plays drove (`fs_hz`: the station's rate).
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    t: &OutcomeTally,
+    playback_plays: u32,
+    fs_hz: f64,
+) -> Outcome {
+    let judged = t.plays.judged();
+    let held = (fs_hz > 0.0 && judged.judged > 0).then(|| round(t.frames as f64 / fs_hz, 3));
+    Outcome::new("twr", end)
+        .by(by)
+        .full_level_s(held)
+        .judged_on("every play at full level, correction and playback (results plays)")
+        .judge(judged)
+        .detail("playback_plays", Value::from(playback_plays))
 }

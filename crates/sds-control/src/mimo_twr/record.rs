@@ -8,6 +8,7 @@
 use super::config::WireMt;
 use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
+use crate::record::outcome::{round, Judged, Outcome, Verdicts};
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::shock::record::StationFacts;
 use hertzforge_channel_table::{Channel, ChannelTable};
@@ -597,4 +598,86 @@ pub fn shot_label(
     }
     m.insert("pre_frames".into(), Value::from(quiet_frames));
     m
+}
+
+/// What the run met at full level, play by play, from the core's own verdict
+/// on each control against its gate.
+#[derive(Debug, Clone)]
+pub struct OutcomeTally {
+    controls: Vec<Verdicts>,
+    plays: u32,
+    frames: u64,
+}
+
+impl OutcomeTally {
+    pub fn new(w: &WireMt) -> OutcomeTally {
+        let c = &w.config;
+        let controls = c
+            .channels
+            .iter()
+            .filter(|u| u.role == hertzforge_mimo_twr::ChannelRole::Control)
+            .map(|u| {
+                let mut j = Judged::new(u.channel.parse().ok(), "control", "plays");
+                if j.index.is_none() {
+                    j = j.label(u.channel.clone());
+                }
+                let gate = u.gate_pct.unwrap_or(c.tolerances.gate_pct);
+                Verdicts::new(j).tolerance(json!({"gate_rms_error_pct": num(gate)}))
+            })
+            .collect();
+        OutcomeTally {
+            controls,
+            plays: 0,
+            frames: 0,
+        }
+    }
+
+    /// One play's report, counted when it was at full level.
+    pub fn push(&mut self, p: &PlayReport, record_len: usize) {
+        if p.rung_db.abs() > 1e-9 || p.kind == hertzforge_mimo_twr::PlayKind::Seed {
+            return;
+        }
+        self.plays += 1;
+        let played = p
+            .trip
+            .as_ref()
+            .and_then(|t| t.at_frame)
+            .unwrap_or(record_len)
+            .min(record_len);
+        self.frames += played as u64;
+        let tripped = p.trip.is_some();
+        for (v, cv) in self.controls.iter_mut().zip(&p.verdict.controls) {
+            v.push(cv.passed && !tripped, cv.rms_error_pct, || {
+                json!({"play": p.play_index, "kind": p.kind.as_str(),
+                       "passed": cv.passed, "tripped": tripped,
+                       "rms_error_pct": num(round(cv.rms_error_pct, 2)),
+                       "peak_error_pct": num(round(cv.peak_error_pct, 2)),
+                       "spectral_error_db": num(round(cv.spectral_error_db, 2))})
+            });
+        }
+    }
+}
+
+/// The run's outcome (`end.json` `outcome`): each control's plays at full
+/// level, how many met its gate, and the worst; the time at full level is the
+/// frames those plays drove (`fs_hz`: the run's rate).
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    tally: Option<&OutcomeTally>,
+    fs_hz: Option<f64>,
+) -> Outcome {
+    let o = Outcome::new("mimo_twr", end).by(by);
+    let Some(t) = tally else {
+        return o;
+    };
+    let held = fs_hz
+        .filter(|f| *f > 0.0 && t.plays > 0)
+        .map(|f| round(t.frames as f64 / f, 3));
+    o.full_level_s(held)
+        .judged_on(
+            "every play at full level, by the core's verdict on each control (results plays)",
+        )
+        .judge_all(t.controls.iter().map(Verdicts::judged))
+        .detail("full_level_plays", Value::from(t.plays))
 }

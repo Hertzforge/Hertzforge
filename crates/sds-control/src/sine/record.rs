@@ -11,6 +11,7 @@
 use super::config::{direction_name, mode_name, WireSine, WireTest};
 use crate::protocol::num;
 use crate::random::record as rrec;
+use crate::record::outcome::{FullLevelClock, Judged, Outcome, Points};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{source_of, StationPlan};
 use crate::table::unit_name;
@@ -809,4 +810,157 @@ pub fn trace_result(
         arrays.push(f64s("values", vec![k, n], "", values));
     }
     ("control_trace".into(), d, arrays)
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// How long a level point waits before the outcome counts it, seconds of station
+/// time: longer than any controlled stop's ramp, so a point the ramp took down is
+/// left out once the end says when the ramp began.
+pub const OUTCOME_HOLD_S: f64 = 60.0;
+
+/// One level point at full level, waiting to be counted.
+#[derive(Debug, Clone)]
+struct Held {
+    t_s: f64,
+    freq_hz: f64,
+    measured: f64,
+    target: f64,
+    /// Each limit channel's tracked amplitude, in the order of `limits`.
+    limits: Vec<f64>,
+}
+
+/// What a Sine run's outcome counts as it goes: every level point at full level
+/// (the schedule's level 0 dB, the settling after a step to it included), the
+/// control composite against the profile's alarm band (the tolerance) and each
+/// limit channel's tracked amplitude against its ceiling, and the time held at
+/// full level. A point is counted once it is [`OUTCOME_HOLD_S`] old, or at the
+/// end when it came before the controlled stop's ramp began.
+#[derive(Debug, Clone)]
+pub struct OutcomeTally {
+    control: Points,
+    /// Each limit channel, its place among the inputs, and its points.
+    limits: Vec<(usize, usize, Points)>,
+    clock: FullLevelClock,
+    held: std::collections::VecDeque<Held>,
+}
+
+impl OutcomeTally {
+    /// For `cfg`'s run, with the enabled inputs in table order (`inputs`).
+    pub fn new(cfg: &WireSine, inputs: &[(u32, String)]) -> OutcomeTally {
+        let limits = cfg
+            .limit_channels
+            .iter()
+            .enumerate()
+            .filter_map(|(k, l)| {
+                let slot = inputs.iter().position(|(i, _)| *i == l.channel)?;
+                Some((
+                    k,
+                    slot,
+                    Points::new(Judged::new(Some(l.channel), "limit", "points")),
+                ))
+            })
+            .collect();
+        OutcomeTally {
+            control: Points::new(Judged::new(None, "control", "points").label("control composite")),
+            limits,
+            clock: FullLevelClock::default(),
+            held: std::collections::VecDeque::new(),
+        }
+    }
+
+    /// One level point as it is kept.
+    pub fn push(&mut self, cfg: &WireSine, p: &LevelPoint) {
+        if !p.t_s.is_finite() {
+            return;
+        }
+        if p.level_db.abs() < 1e-9 {
+            let limits = self
+                .limits
+                .iter()
+                .map(|(_, slot, _)| p.tracked.get(*slot).copied().unwrap_or(f64::NAN))
+                .collect();
+            self.held.push_back(Held {
+                t_s: p.t_s,
+                freq_hz: p.freq_hz,
+                measured: p.measured,
+                target: p.target,
+                limits,
+            });
+        } else {
+            self.clock.tick(p.t_s, false);
+        }
+        while self
+            .held
+            .front()
+            .is_some_and(|h| h.t_s < p.t_s - OUTCOME_HOLD_S)
+        {
+            if let Some(h) = self.held.pop_front() {
+                self.count(cfg, &h);
+            }
+        }
+    }
+
+    fn count(&mut self, cfg: &WireSine, h: &Held) {
+        self.clock.tick(h.t_s, true);
+        let f = h.freq_hz;
+        if let (Some(r), Some((lo, hi))) = (
+            cfg.profile.target_accel_g_pk(f),
+            cfg.profile.alarm_bounds(f),
+        ) {
+            // The band about the profile, carried onto the target the point had.
+            if r > 0.0 {
+                let scale = h.target / r;
+                self.control
+                    .push(f, h.measured, h.target, lo * scale, hi * scale);
+            }
+        }
+        for ((k, _, points), m) in self.limits.iter_mut().zip(&h.limits) {
+            let Some(l) = cfg.limit_channels.get(*k) else {
+                continue;
+            };
+            if let Some(ceiling) = l.profile.target_accel_g_pk(f) {
+                points.push(f, *m, ceiling, f64::NAN, ceiling);
+            }
+        }
+    }
+
+    /// Count the points still waiting that came before `ramp_from_s` (the
+    /// controlled stop's ramp began then; `None`: there was none).
+    pub fn close(&mut self, cfg: &WireSine, ramp_from_s: Option<f64>) {
+        while let Some(h) = self.held.pop_front() {
+            if ramp_from_s.is_some_and(|t| h.t_s > t) {
+                break;
+            }
+            self.count(cfg, &h);
+        }
+        self.held.clear();
+    }
+
+    pub fn full_level_s(&self) -> Option<f64> {
+        self.clock.held_s()
+    }
+}
+
+/// When the controlled stop's ramp began, from the run's end (`at_s` less
+/// `ramp_s`), on the station clock the level points carry.
+pub fn ramp_from_s(end: &Value) -> Option<f64> {
+    let at = end.get("at_s").and_then(Value::as_f64)?;
+    let ramp = end.get("ramp_s").and_then(Value::as_f64)?;
+    Some(at - ramp)
+}
+
+/// The run's outcome (`end.json` `outcome`): the control composite and each
+/// limit channel at every level point at full level.
+pub fn outcome(end: &Value, by: Option<&str>, cfg: &WireSine, tally: &mut OutcomeTally) -> Outcome {
+    tally.close(cfg, ramp_from_s(end));
+    Outcome::new("sine", end)
+        .by(by)
+        .full_level_s(tally.full_level_s())
+        .judged_on(
+            "every level point at full level before the controlled stop (results \
+             channel_levels)",
+        )
+        .judge(tally.control.clone().judged())
+        .judge_all(tally.limits.iter().map(|(_, _, p)| p.clone().judged()))
 }

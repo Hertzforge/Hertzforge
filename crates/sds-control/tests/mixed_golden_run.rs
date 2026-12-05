@@ -28,8 +28,10 @@ use std::time::{Duration, Instant};
 use support::golden_runs::{compare, files, lines_at, pretty, read_json, set, write_golden};
 use support::{options, serve, Client};
 
-/// The most the golden folder may hold, bytes.
-const MOST_BYTES: usize = 64 * 1024;
+/// The most the golden folder may hold, bytes. 72 KiB: the spectra kept as the
+/// run left full level and the outcome summary in `end.json` took the folder
+/// from about 62 KiB to about 67 KiB.
+const MOST_BYTES: usize = 72 * 1024;
 /// The frames of each stream the golden folder keeps.
 const CUT_FRAMES: u64 = 256;
 

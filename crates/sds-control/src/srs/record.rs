@@ -15,6 +15,7 @@ use super::preview::{Edges, Synthesis};
 use super::view::{mode_name, PulseFigures, Row};
 use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
+use crate::record::outcome::{judge_band, round, Judged, Outcome, Verdicts};
 use crate::record::tap::StreamTap;
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::shock::record::StationFacts;
@@ -1022,5 +1023,92 @@ mod tests {
         assert_eq!(i["shots"][1]["played"], false, "{i}");
         assert!(i["shots"][0].get("played").is_none(), "{i}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// What an SRS run's outcome keeps as it goes: the pulses fired at full level,
+/// each by the controller's verdict, and the last of them judged band by band
+/// with its `pulse_srs` record.
+#[derive(Debug, Clone)]
+pub struct OutcomeTally {
+    pulses: Verdicts,
+    last: Option<(Judged, u64, usize)>,
+}
+
+impl Default for OutcomeTally {
+    fn default() -> Self {
+        OutcomeTally {
+            pulses: Verdicts::new(Judged::new(None, "control", "pulses")).tolerance(Value::from(
+                "the SRS within its tolerance band, as the controller judged each pulse",
+            )),
+            last: None,
+        }
+    }
+}
+
+impl OutcomeTally {
+    /// Count one fired pulse, when it was fired at full level and judged;
+    /// `srs_record` is the `pulse_srs` record its SRS is about to be.
+    pub fn push(&mut self, row: &Row, fig: &PulseFigures, srs_record: usize) {
+        let Some(passed) = row.passed.filter(|_| row.scheduled_db.abs() < 1e-9) else {
+            return;
+        };
+        let worst = row.worst_err_db.map_or(0.0, f64::abs);
+        self.pulses.push(passed, worst, || {
+            json!({"pulse": row.index, "passed": passed,
+                   "worst_band_hz": row.worst_band_hz.map(|f| num(round(f, 2))),
+                   "worst_error_db": row.worst_err_db.map(|e| num(round(e, 2))),
+                   "alarm_bands": row.alarm_bands, "abort_bands": row.abort_bands})
+        });
+        let Some(srs) = &fig.srs else { return };
+        let Some(measured) = &srs.measured else {
+            return;
+        };
+        let e = &srs.edges;
+        let at = |v: &[f64], k: usize| v.get(k).copied().unwrap_or(f64::NAN);
+        let items = srs.bands_hz.iter().enumerate().map(|(k, f)| {
+            (
+                *f,
+                at(measured, k),
+                at(&srs.target, k),
+                at(&e.alarm_lo, k),
+                at(&e.alarm_hi, k),
+            )
+        });
+        let j = judge_band(Judged::new(None, "control", "bands"), false, items);
+        self.last = Some((j, row.index, srs_record));
+    }
+}
+
+/// The run's outcome (`end.json` `outcome`): the pulses fired at full level and
+/// how many passed, and the last full-level pulse's SRS band by band against
+/// its tolerance band.
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    tally: &OutcomeTally,
+    control: Option<u32>,
+    fired: u64,
+) -> Outcome {
+    let mut pulses = tally.pulses.judged();
+    pulses.index = control;
+    let o = Outcome::new("srs", end)
+        .by(by)
+        .judge(pulses)
+        .detail("pulses_fired", Value::from(fired));
+    match &tally.last {
+        Some((bands, pulse, record)) => {
+            let mut bands = bands.clone();
+            bands.index = control;
+            o.judged_on(format!(
+                "every pulse fired at full level (results pulses); the bands of the last, \
+                 pulse {pulse}, record {record} of pulse_srs"
+            ))
+            .judge(bands)
+            .spectra(json!({"results": ["pulse_srs"], "record": record, "why": "last pulse at full level"}))
+        }
+        None => o.judged_on("every pulse fired at full level (results pulses)"),
     }
 }

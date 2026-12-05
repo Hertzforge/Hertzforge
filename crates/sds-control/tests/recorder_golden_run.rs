@@ -211,6 +211,11 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                     &["end", "at_s"],
                     json!(STATION_FRAMES as f64 / 1000.0),
                 );
+                set(
+                    &mut v,
+                    &["outcome", "duration_s"],
+                    json!(STATION_FRAMES as f64 / 1000.0),
+                );
                 set(&mut v, &["station_frames"], json!(STATION_FRAMES));
                 if let Some(rows) = v["rows"].as_array_mut() {
                     for r in rows {

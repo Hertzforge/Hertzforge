@@ -15,6 +15,7 @@ use super::preview::Reference;
 use super::view::{mode_name, Row, SrsFigures};
 use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
+use crate::record::outcome::{round, Judged, Outcome, Verdicts};
 use crate::record::tap::{StreamTap, TapLink};
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::table::unit_name;
@@ -827,4 +828,49 @@ pub fn pulse_results(
                "at_s": num(row.at_s)}),
     ));
     out
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// The pulses a Classical Shock run's outcome judges: those fired at the
+/// schedule's full level, each by the controller's own verdict.
+pub fn outcome_pulses() -> Verdicts {
+    Verdicts::new(Judged::new(None, "control", "pulses")).tolerance(Value::from(
+        "the pulse's tolerance band, velocity change and substitution, as the controller \
+         judged each pulse",
+    ))
+}
+
+/// Count one fired pulse, when it was fired at full level and judged.
+pub fn outcome_push(v: &mut Verdicts, row: &Row) {
+    let Some(passed) = row.passed.filter(|_| row.scheduled_db.abs() < 1e-9) else {
+        return;
+    };
+    v.push(passed, row.error_pct.unwrap_or(0.0), || {
+        json!({"pulse": row.index, "passed": passed,
+        "error_pct": row.error_pct.map(|e| num(round(e, 2))),
+        "peak_ratio": row.peak_ratio.map(|e| num(round(e, 4))),
+        "velocity_change_ratio": row.velocity_change_ratio.map(|e| num(round(e, 4))),
+        "verdicts": row.verdicts.map_or(Value::Null, |(e, vc, s)| {
+            json!({"envelope": e, "velocity": vc, "substitution": s})
+        })})
+    });
+}
+
+/// The run's outcome (`end.json` `outcome`): the pulses fired at full level,
+/// how many passed, and the worst.
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    pulses: &Verdicts,
+    control: Option<u32>,
+    fired: u64,
+) -> Outcome {
+    let mut j = pulses.judged();
+    j.index = control;
+    Outcome::new("classical_shock", end)
+        .by(by)
+        .judged_on("every pulse fired at full level (results pulses)")
+        .judge(j)
+        .detail("pulses_fired", Value::from(fired))
 }

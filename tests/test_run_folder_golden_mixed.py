@@ -135,7 +135,7 @@ def test_the_mixed_identification_and_spectra_are_there(converted):
         assert isinstance(project[name], Psd), name
         assert project[name].source == 'SIM'
     lines = run_folder.read(GOLDEN).results['control_psd'].records
-    assert [line['why'] for line in lines] == ['level', 'end']
+    assert [line['why'] for line in lines] == ['level', 'full_level', 'end']
 
 
 def test_the_mixed_run_record_holds_the_setup_the_log_the_levels_and_the_outcome(converted):

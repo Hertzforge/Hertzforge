@@ -17,6 +17,101 @@
     "level_records": 1,
     "trace_records": 1
   },
+  "outcome": {
+    "module": "sine",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.",
+    "duration_s": 4.905,
+    "full_level_s": 1.802,
+    "all_within": false,
+    "judged_on": "every level point at full level before the controlled stop (results channel_levels)",
+    "judged": [
+      {
+        "index": null,
+        "label": "control composite",
+        "role": "control",
+        "basis": "points",
+        "judged": 19,
+        "within": 10,
+        "fraction": 0.5263,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 319.331,
+            "error_db": -6.24,
+            "within": false
+          },
+          {
+            "hz": 319.56,
+            "error_db": -6.07,
+            "within": false
+          },
+          {
+            "hz": 318.454,
+            "error_db": -4.96,
+            "within": false
+          },
+          {
+            "hz": 317.351,
+            "error_db": -3.92,
+            "within": false
+          },
+          {
+            "hz": 316.252,
+            "error_db": -3.37,
+            "within": false
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "role": "limit",
+        "basis": "points",
+        "judged": 19,
+        "within": 19,
+        "fraction": 1,
+        "tolerance_db": [
+          null,
+          0
+        ],
+        "worst": [
+          {
+            "hz": 319.331,
+            "error_db": -21.86,
+            "within": true
+          },
+          {
+            "hz": 319.56,
+            "error_db": -21.68,
+            "within": true
+          },
+          {
+            "hz": 318.454,
+            "error_db": -20.63,
+            "within": true
+          },
+          {
+            "hz": 317.351,
+            "error_db": -19.65,
+            "within": true
+          },
+          {
+            "hz": 316.252,
+            "error_db": -19.16,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": null
+  },
   "streams": {
     "inputs": {
       "frames": 1024,

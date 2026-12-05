@@ -16,7 +16,7 @@ use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
-use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
@@ -328,6 +328,11 @@ struct Keeping {
     /// The station time of the last level point kept.
     last_t: f64,
     identified: bool,
+    /// For the outcome: the parts' points at full level, and the spectra kept at
+    /// full level with their record.
+    tally: mrec::OutcomeTally,
+    full_kept: Option<(MixedDisplay, u64)>,
+    spectra_at_full: bool,
 }
 
 struct Actor {
@@ -480,6 +485,9 @@ impl Actor {
     }
 
     fn set(&mut self, state: State, phase: &'static str) {
+        if self.view.phase == "full_level" && phase == "ramping_down" {
+            self.keep_full_level();
+        }
         if self.view.phase != phase {
             self.shared.add_log_data(
                 "state",
@@ -876,6 +884,9 @@ impl Actor {
             spectra_kept: 0,
             last_t: f64::NEG_INFINITY,
             identified: false,
+            tally: mrec::OutcomeTally::default(),
+            full_kept: None,
+            spectra_at_full: false,
         });
 
         self.svc = Some(svc);
@@ -1147,6 +1158,9 @@ impl Actor {
         if stopping {
             self.view.state = State::Stopping;
             self.view.phase = "ramping_down";
+        }
+        if was == "full_level" && self.view.phase == "ramping_down" {
+            self.keep_full_level();
         }
         if self.view.phase != was {
             self.shared.add_log_data(
@@ -1697,6 +1711,8 @@ impl Actor {
             return;
         }
         k.last_t = st.t_s;
+        k.tally
+            .push(st.t_s, self.view.phase == "full_level", &st.parts);
         let point = PartPoint {
             t_s: st.t_s,
             level_db: st.level_db,
@@ -1718,7 +1734,21 @@ impl Actor {
         let d = view::on_band(svc.display(), band);
         if !d.control.is_empty() {
             k.spectra = Some((d, st.level_db, if frame == NO_FRAME { 0 } else { frame }));
+            k.spectra_at_full = self.view.phase == "full_level";
         }
+    }
+
+    /// The last chunk's spectra at full level, kept before the controlled stop
+    /// ramps the drive down; the end record comes after the ramp, so without this
+    /// a completed run held no spectrum taken at full level.
+    fn keep_full_level(&mut self) {
+        let Some(k) = self.keep.as_mut() else { return };
+        let snapshot = k.spectra.clone();
+        k.full_kept = snapshot
+            .as_ref()
+            .map(|(d, _, _)| (d.clone(), k.spectra_kept));
+        Self::put_spectra(k, "full_level");
+        k.spectra = snapshot;
     }
 
     fn put_spectra(k: &mut Keeping, why: &str) {
@@ -1774,6 +1804,11 @@ impl Actor {
         if let Some(block) = k.trace.rest() {
             Self::put_trace(&mut k, &block);
         }
+        let last_full = k
+            .spectra
+            .as_ref()
+            .filter(|_| k.spectra_at_full)
+            .map(|(d, _, _)| d.clone());
         Self::put_spectra(&mut k, "end");
         self.shared.detach_record();
         let state = view::state_json(Some(&self.view));
@@ -1792,6 +1827,19 @@ impl Actor {
                    "level_records": k.levels.kept, "trace_records": k.trace.kept,
                    "spectra_records": k.spectra_kept}),
         );
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || {
+            let floor = match (&k.full_kept, &last_full) {
+                (Some((d, r)), _) => Some((d, Some(*r), "the spectra kept at full level")),
+                (None, Some(d)) => Some((d, None, "the last chunk at full level")),
+                _ => None,
+            };
+            mrec::outcome(&state["end"], Some(&by), &k.tally, floor)
+        });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }

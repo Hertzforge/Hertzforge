@@ -17,6 +17,7 @@ use crate::random::record::{
     build_value, drive_rows, input_rows, sim_value, start_json, station_member,
     stream_channel_value, table_json,
 };
+use crate::record::outcome::{Outcome, Reason};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{source_of, StationPlan};
 use hertzforge_channel_table::ChannelTable;
@@ -438,6 +439,18 @@ pub fn outcome_result(v: &ModalView, s: &Session) -> Described {
 }
 
 /// `end.json`: the end as the run's state reports it, the frames, the totals, the state.
+/// The run's outcome (`end.json` `outcome`): how it ended and who ended it. A
+/// modal test measures and keeps no tolerance, so nothing is judged; the
+/// detail carries the session's totals.
+pub fn outcome(end: &Value, by: Option<&str>, s: &Session) -> Outcome {
+    let word = end.get("outcome").and_then(Value::as_str).unwrap_or("");
+    Outcome::new("modal_test", end)
+        .reason(Reason::of_host(word), end)
+        .by(by)
+        .judged_on("nothing: a modal test measures with no tolerance to judge")
+        .detail("totals", s.totals_json())
+}
+
 pub fn end_map(
     run_uid: &str,
     v: &ModalView,

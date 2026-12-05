@@ -13,6 +13,7 @@
 use super::config::{per_control, Derived, WireMimoMixed};
 use crate::protocol::num;
 use crate::random::record::{self as rrec, Described};
+use crate::record::outcome::{judge_band, FullLevelClock, Judged, Outcome, Points};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{source_of, StationPlan};
 use crate::table::unit_name;
@@ -1073,4 +1074,130 @@ pub fn trace_result(calls: &[LawRecord], names: &Names) -> Described {
 /// The drive rows the run plays, in the table's order.
 pub fn played_drives(table: &ChannelTable) -> Vec<&Channel> {
     rrec::drive_rows(table)
+}
+
+/// What the run met at full level, chunk by chunk, from the controller's own
+/// status: each tone and band on each control by its own alarm, and each limit
+/// channel against its ceiling.
+#[derive(Debug, Clone, Default)]
+pub struct OutcomeTally {
+    /// Each part on each control: its id, the control and its points.
+    parts: Vec<(String, usize, Points)>,
+    limits: Vec<(u32, Points)>,
+    clock: FullLevelClock,
+}
+
+impl OutcomeTally {
+    fn part(&mut self, id: &str, k: usize, role: &'static str, names: &Names) -> &mut Points {
+        let at = match self.parts.iter().position(|(i, c, _)| i == id && *c == k) {
+            Some(at) => at,
+            None => {
+                let j = Judged::new(names.controls.get(k).copied(), role, "points").label(id);
+                self.parts.push((id.to_owned(), k, Points::new(j)));
+                self.parts.len() - 1
+            }
+        };
+        &mut self.parts[at].2
+    }
+
+    /// One chunk's status, at full level or not.
+    pub fn push(&mut self, st: &MimoMixedStatus, at_full: bool, names: &Names) {
+        self.clock.tick(st.t_s, at_full);
+        if !at_full {
+            return;
+        }
+        for t in &st.tones {
+            if t.part_level < 1.0 || !t.usable {
+                continue;
+            }
+            for (k, (e, alarm)) in t.error_db.iter().zip(&t.alarm).enumerate() {
+                if e.is_finite() {
+                    self.part(&t.id, k, "tone", names)
+                        .push_judged(t.frequency_hz, *e, !alarm);
+                }
+            }
+        }
+        for b in &st.bands {
+            if b.folded || b.part_level < 1.0 {
+                continue;
+            }
+            for (k, (e, alarm)) in b.error_db.iter().zip(&b.alarm).enumerate() {
+                if e.is_finite() {
+                    self.part(&b.id, k, "band", names)
+                        .push_judged(b.center_hz, *e, !alarm);
+                }
+            }
+        }
+        for l in &st.limits {
+            if !l.over_db.is_finite() {
+                continue;
+            }
+            let at = match self.limits.iter().position(|(c, _)| *c == l.channel_index) {
+                Some(at) => at,
+                None => {
+                    let j = Judged::new(Some(l.channel_index), "limit", "points");
+                    self.limits.push((l.channel_index, Points::new(j)));
+                    self.limits.len() - 1
+                }
+            };
+            self.limits[at]
+                .1
+                .push_judged(l.at_hz, l.over_db, l.over_db <= 0.0);
+        }
+    }
+}
+
+/// The floor's spectra the outcome judges: the snapshot, the clean lines (the
+/// floor's own mask over every line), its record and why it was kept.
+pub type JudgedSpectra<'a> = (&'a super::view::Spectra, &'a [bool], u64, &'static str);
+
+/// The run's outcome (`end.json` `outcome`): each control's floor line by line
+/// against its alarm band on its clean lines, on the spectra kept at full
+/// level; each tone and band on each control by its own alarm at every chunk at
+/// full level; each limit channel against its ceiling.
+pub fn outcome(
+    end: &Value,
+    by: Option<&str>,
+    tally: &OutcomeTally,
+    floor: Option<JudgedSpectra<'_>>,
+    names: &Names,
+) -> Outcome {
+    let mut o = Outcome::new("mimo_mixed", end)
+        .by(by)
+        .full_level_s(tally.clock.held_s());
+    let parts = "the tones and bands at every chunk at full level";
+    if let Some((sp, clean, record, why)) = floor {
+        o = o
+            .judged_on(format!(
+                "the floor on record {record} of control_spectra ({why}); {parts}"
+            ))
+            .spectra(
+                json!({"results": ["control_spectra", "drive_spectra"], "record": record,
+                            "why": why}),
+            );
+        let (band, df) = (names.band, names.df_hz);
+        for (k, resid) in sp.residual.iter().enumerate() {
+            let (Some(r), Some((lo, hi))) = (sp.reference.get(k), sp.alarm.get(k)) else {
+                continue;
+            };
+            let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
+            let items = (0..resid.len())
+                .filter(|i| clean.get(band.0 + i).copied().unwrap_or(false))
+                .map(|i| {
+                    (
+                        (band.0 + i) as f64 * df,
+                        resid[i],
+                        at(r, i),
+                        at(lo, i),
+                        at(hi, i),
+                    )
+                });
+            let j = Judged::new(names.controls.get(k).copied(), "control", "lines").label("floor");
+            o = o.judge(judge_band(j, true, items));
+        }
+    } else {
+        o = o.judged_on(parts);
+    }
+    o.judge_all(tally.parts.iter().map(|(_, _, p)| p.clone().judged()))
+        .judge_all(tally.limits.iter().map(|(_, p)| p.clone().judged()))
 }

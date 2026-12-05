@@ -296,6 +296,9 @@ async fn a_mixed_run_leaves_a_complete_self_describing_folder() {
     let whys: Vec<&str> = spectra.iter().map(|l| l["why"].as_str().unwrap()).collect();
     assert_eq!(whys.last(), Some(&"end"), "{spectra:?}");
     assert!(whys.contains(&"level"), "{spectra:?}");
+    // The spectra as the run left full level are kept on their own.
+    let full = whys.iter().position(|w| *w == "full_level");
+    assert!(full.is_some(), "no full-level record: {whys:?}");
     let tones = read_json(&folder.join("results/tone_levels.json"));
     assert_eq!(tones["parts"], json!(["t1"]));
     let kept = read_lines(&folder.join("results/tone_levels.jsonl"));
@@ -314,6 +317,19 @@ async fn a_mixed_run_leaves_a_complete_self_describing_folder() {
     assert_eq!(ended["end"], end["end"]);
     assert_eq!(ended["run_uid"], run["run_uid"]);
     assert_eq!(ended["streams"]["inputs"]["drops"], 0);
+    // The outcome judges the floor on the full-level record and the parts at
+    // full level.
+    let o = &ended["outcome"];
+    assert_eq!(o["module"], "mixed", "{o}");
+    assert_eq!(o["reason"], "completed", "{o}");
+    assert_eq!(
+        o["spectra"]["record"].as_u64(),
+        full.map(|f| f as u64),
+        "{o}"
+    );
+    assert_eq!(o["judged"][0]["label"], "floor", "{o}");
+    assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+    assert!(o["full_level_s"].as_f64().is_some_and(|s| s > 0.0), "{o}");
 }
 
 /// The arm gate: a record that cannot be written refuses the arm, naming the path
