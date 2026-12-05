@@ -387,8 +387,14 @@ class Selection:
         time_histories: list[TimeHistory]
         transient_specification: TransientSpecification
         transient_specifications: list[TransientSpecification]
+        time_comparison: TimeComparison
+        time_comparisons: list[TimeComparison]
         shock_specification: ShockSpecification
         shock_specifications: list[ShockSpecification]
+        sine_sweep_specification: SineSweepSpecification
+        sine_sweep_specifications: list[SineSweepSpecification]
+        sine_levels: SineLevelSet
+        sine_level_sets: list[SineLevelSet]
         srs: Srs
         srs_sets: list[Srs]
         spectrum: Spectrum
@@ -564,8 +570,14 @@ class Project(dict):
         time_histories: list[TimeHistory]
         transient_specification: TransientSpecification
         transient_specifications: list[TransientSpecification]
+        time_comparison: TimeComparison
+        time_comparisons: list[TimeComparison]
         shock_specification: ShockSpecification
         shock_specifications: list[ShockSpecification]
+        sine_sweep_specification: SineSweepSpecification
+        sine_sweep_specifications: list[SineSweepSpecification]
+        sine_levels: SineLevelSet
+        sine_level_sets: list[SineLevelSet]
         srs: Srs
         srs_sets: list[Srs]
         spectrum: Spectrum
