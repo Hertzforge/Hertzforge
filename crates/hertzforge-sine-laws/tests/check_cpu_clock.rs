@@ -5,6 +5,14 @@
 //! stands in for a busy host with a law whose every call waits 4 ms without
 //! working, over the 2.5 ms budget on the wall clock; a law that works for its
 //! time is still charged (`hertzforge-sine` `law` unit tests).
+//!
+//! The verdict is on the share of calls charged over budget, not on the
+//! slowest call. Charged on the wall clock, every call here is over (each
+//! waits 4 ms against 2.5 ms), so the run ends on a law fault and every call is
+//! a miss. On a virtual machine, such as the hosted macOS runners, a thread's
+//! CPU time can also count time the host took the CPU away, so one call in a
+//! run may be charged a few ms though it worked for about 0.03 ms (7.665 ms and
+//! 2.986 ms seen there); a test on the slowest call failed a correct clock.
 
 mod common;
 
@@ -69,11 +77,16 @@ fn the_check_does_not_charge_a_law_for_time_its_thread_spent_off_the_cpu() {
         "the case ended on a law fault: {:?}",
         m.end
     );
-    let worst = m.worst_call_ms.expect("calls were timed");
+    assert!(m.calls > 0, "the law was never called");
+    // At most one call in ten over budget. Charged on the wall clock it is
+    // every call.
     assert!(
-        worst < m.budget_ms,
-        "a call that waited 4 ms was charged {worst:.3} ms against its {:.2} ms budget",
-        m.budget_ms
+        m.misses * 10 <= m.calls,
+        "{} of {} calls that waited 4 ms were charged over their {:.2} ms budget \
+         (slowest {:?} ms)",
+        m.misses,
+        m.calls,
+        m.budget_ms,
+        m.worst_call_ms
     );
-    assert_eq!(m.misses, 0, "misses charged for waiting");
 }
