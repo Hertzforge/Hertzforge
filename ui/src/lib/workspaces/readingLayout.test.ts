@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { View } from '$lib/protocol/types';
-import { lonePlot, shownForms, twoForms } from './readingLayout';
+import { clickDraws, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 
 const SOURCE = readFileSync(fileURLToPath(new URL('./Analyze.svelte', import.meta.url)), 'utf-8');
 const STYLE = SOURCE.slice(SOURCE.indexOf('<style>'), SOURCE.indexOf('</style>'));
@@ -86,3 +86,47 @@ describe('a surface drawn two ways', () => {
 		expect(shownForms([surface, ridge], true)).toEqual([surface, ridge]);
 	});
 });
+
+// A time comparison's scores on its geometry come across the top of its traces and stage, the
+// score table and summary beside them, as the earlier program laid its TRAC pane out.
+describe('a 3-D view placed across the top', () => {
+	const shape = (place?: 'top') => ({ view: 'shape3d', title: 'Average TRAC: 0.872', ...(place ? { place } : {}) }) as unknown as View;
+	const plot = { view: 'spectrum', title: 'traces' } as unknown as View;
+	const stage = { view: 'waterfall', title: 'stage' } as unknown as View;
+	const table = { view: 'table', title: 'scores' } as unknown as View;
+	const reading = { view: 'reading', title: 'summary' } as unknown as View;
+
+	it('puts the plots under it and the tables and readings beside them', () => {
+		expect(topColumns([shape('top'), plot, stage, table, reading])).toEqual({ main: [0, 1, 2], side: [3, 4] });
+	});
+
+	it('leaves a reading whose 3-D view is not placed to the usual layout', () => {
+		expect(topColumns([shape(), plot, table])).toBeNull();
+		expect(topColumns([plot, stage, table, reading])).toBeNull();
+	});
+
+	// the narrow frame stacks the two columns; auto rows in its fixed height were squeezed to fit
+	// it and the column of tables ran over the 3-D view
+	it('stacks each column at its own height on a narrow frame', () => {
+		expect(topLevel('.svviews.top')['grid-auto-rows']).toBe('max-content');
+	});
+});
+
+describe('a click in a 3-D view the selection shows', () => {
+	const select = { op: 'project.time_comparison', params: {}, param: 'station', column: 0 };
+	const scored = { view: 'shape3d', title: 'map', pick: { op: 'project.time_comparison', params: {}, target: 'nodes' } } as unknown as View;
+	const scores = { view: 'table', title: 'scores', columns: [], rows: [], select } as unknown as View;
+
+	it('draws when the table beside it picks rows with the same operation', () => {
+		expect(clickDraws(scored, [scored, scores])).toBe(true);
+	});
+
+	// a part's view carries the click that adds an entity, which showing a selection never runs
+	it('does nothing when no table beside it draws with that operation', () => {
+		const adds = { ...scored, pick: { op: 'project.add_element', params: {}, target: 'nodes' } } as unknown as View;
+		expect(clickDraws(adds, [adds, scores])).toBe(false);
+		expect(clickDraws(scored, [scored])).toBe(false);
+		expect(clickDraws({ view: 'shape3d', title: 'plain' } as unknown as View, [scores])).toBe(false);
+	});
+});
+

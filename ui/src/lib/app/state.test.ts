@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppState } from '$lib/app/state.svelte';
+import { AppState, paneKey } from '$lib/app/state.svelte';
 import { readConfig } from '$lib/app/config';
 import { RequestError } from '$lib/protocol/client.svelte';
-import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary } from '$lib/protocol/types';
+import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary, View } from '$lib/protocol/types';
 
 // The real state class with the service stubbed. `followPreview()` is called by hand where the
 // `$effect` in Analyze.svelte would run it again: what it does given the state is proved here,
@@ -1268,6 +1268,31 @@ describe('a row picked in a table the selection shows', () => {
 		const views = (made.a.shown as unknown as { views: { title: string; rows?: unknown }[] }).views;
 		expect(views.map((v) => v.title)).toEqual(['station 2', 'scores', 'summary 2']);
 		expect(views[1].rows).toEqual([['1'], ['2']]);
+	});
+});
+
+// A station clicked on a time comparison's geometry in what the selection shows drew nothing: the
+// shell ran a 3-D view's click only on a form's reading.
+describe('a click in the 3-D view the selection shows', () => {
+	it("runs the view's pick with what was clicked and draws every view answered", async () => {
+		const made = make();
+		const sent: unknown[] = [];
+		(made.app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: unknown) => {
+			sent.push([method, params]);
+			return { views: [{ view: 'shape3d', title: 'map 2' }, { view: 'table', title: 'scores 2', columns: [], rows: [] }] };
+		});
+		made.a.shown = { title: 'C', note: '', views: [{ view: 'shape3d', title: 'map 1' }, { view: 'table', title: 'scores 1', columns: [], rows: [] }] } as never;
+		await made.a.pickInShown({ op: 'project.time_comparison', params: { comparison: 'C', node: '' } }, { node: '7' });
+		expect(sent).toEqual([['op.run', { op: 'project.time_comparison', params: { comparison: 'C', node: '7' } }]]);
+		const views = (made.a.shown as unknown as { views: { title: string }[] }).views;
+		expect(views.map((v) => v.title)).toEqual(['map 2', 'scores 2']);
+	});
+});
+
+describe('the key a pane is folded by', () => {
+	it("is the service's name for the pane, or else what its title lists", () => {
+		expect(paneKey({ view: 'spectrum', title: '2641Z-: TRAC 0.878', pane: 'comparison.traces' } as unknown as View)).toBe('comparison.traces');
+		expect(paneKey({ view: 'table', title: 'Nodes of Plate' } as unknown as View)).toBe('Nodes');
 	});
 });
 

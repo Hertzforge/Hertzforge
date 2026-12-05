@@ -119,6 +119,8 @@ export type SeriesShape = 'line' | 'steps' | 'law';
 export interface SpectrumView {
 	view: 'spectrum';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	x: Axis;
 	y: Axis;
 	series: Series[];
@@ -205,6 +207,8 @@ export interface ReadingRow {
 export interface ReadingView {
 	view: 'reading';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	rows: ReadingRow[];
 }
 
@@ -274,6 +278,12 @@ export interface ElementValues {
 export interface Shape3DView {
 	view: 'shape3d';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
+	/** 'top': drawn across the top of the plots that come with it, the tables and readings in a column beside them. */
+	place?: 'top';
+	/** A color bar: `title`, and `colors` evenly spaced from `low` to `high`, the scale the view was colored on. */
+	legend?: { title: string; low: number; high: number; colors: string[] };
 	unit: string;
 	/** f32 [N, 3]. */
 	nodes: Float32Array;
@@ -443,6 +453,8 @@ export interface WaterfallView {
 	/** The view it opens in; a coherence opens on the map, seen from above. */
 	facing?: 'perspective' | 'top' | 'front';
 	view: 'waterfall';
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	title: string;
 	x: Axis;
 	z: Axis;
@@ -567,6 +579,8 @@ export interface SdmView {
 export interface TableView {
 	view: 'table';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	columns: string[];
 	/** One cell per column, as text. */
 	rows: string[][];
@@ -585,7 +599,14 @@ export interface TableView {
 	 * and the views it answers with that are not tables take the others' places (a coordinate
 	 * system's row puts the arrows and rings on it).
 	 */
-	select?: { op: string; params: Record<string, unknown>; param: string; column: number };
+	select?: {
+		op: string;
+		params: Record<string, unknown>;
+		param: string;
+		column: number;
+		/** The cell in `column` of the row the views answered are drawn for: selected without running `op` again. */
+		current?: string;
+	};
 	/** The rows selected are marked, each by its cell in `column`, with every view of the same `link` (a 3-D view's nodes). */
 	marks?: { link: string; column: number };
 }

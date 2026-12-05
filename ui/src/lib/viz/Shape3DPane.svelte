@@ -2172,6 +2172,15 @@
 	<div class="bottom">
 		{#if colors && legend}
 			<div class="legend" aria-label="Color legend">{@render legend()}</div>
+		{:else if view.legend}
+			<!-- the scale the service colored the view on (a comparison's scores), through the colors it used -->
+			<div class="legend" aria-label="Color legend">
+				<div class="ltitle" data-testid="shape3d-legend-title">{view.legend.title}</div>
+				<div class="bar" data-testid="shape3d-legend-bar" style:background="linear-gradient(to right, {view.legend.colors.join(', ')})"></div>
+				<div class="ticks num" data-testid="shape3d-legend-ticks">
+					{#each [view.legend.low, (view.legend.low + view.legend.high) / 2, view.legend.high] as t, i (i)}<span>{formatNumber(t, 3)}</span>{/each}
+				</div>
+			</div>
 		{:else if (moves || stressShown) && colored}
 		<div class="legend" aria-label="Color legend">
 			<div class="ltitle" data-testid="shape3d-legend-title">{legendTitle}</div>

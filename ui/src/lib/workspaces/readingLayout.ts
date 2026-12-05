@@ -22,3 +22,28 @@ export function shownForms(views: View[], flat: boolean): View[] {
 	const hidden = flat ? 'waterfall' : 'matrix';
 	return views.filter((v) => v.view !== hidden);
 }
+
+/**
+ * The views drawn with a 3-D view across their top (`place: 'top'`), by their places in `views`:
+ * the 3-D view and the plots down the main column, the tables and readings in the column beside
+ * them. Null when no 3-D view is placed so.
+ */
+export function topColumns(views: View[]): { main: number[]; side: number[] } | null {
+	if (!views.some((v) => v.view === 'shape3d' && v.place === 'top')) return null;
+	const main: number[] = [];
+	const side: number[] = [];
+	views.forEach((v, i) => (v.view === 'table' || v.view === 'reading' ? side : main).push(i));
+	return { main, side };
+}
+
+/**
+ * Whether a click in a 3-D view the selection shows runs its `pick`: only when a table beside it
+ * picks its rows with the same operation, so the click draws as picking a row does (a station on
+ * a time comparison's geometry). A view of a geometry's part carries the click that adds an
+ * entity, which what the selection shows never runs.
+ */
+export function clickDraws(view: View, views: View[]): boolean {
+	if (view.view !== 'shape3d' || !view.pick) return false;
+	const op = view.pick.op;
+	return views.some((v) => v.view === 'table' && v.select?.op === op);
+}

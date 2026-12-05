@@ -155,7 +155,7 @@ def test_apply_saves_the_comparison_and_draws_its_reading(project, validate):
     assert table['select'] == {'op': 'project.time_comparison',
                                'params': {'comparison': 'Time Response Comparison',
                                           'correlation': 'trac_points', 'fem': '', 'node': ''},
-                               'param': 'station', 'column': 0}
+                               'param': 'station', 'column': 0, 'current': '1'}
 
 
 def test_a_saved_comparison_picked_in_the_tree_draws_the_stations_picked_under_it(project,
@@ -437,6 +437,11 @@ def test_the_map_draws_each_station_colored_by_its_score_titled_with_the_mean(ma
     assert view['note'] == (f'Mean TRAC {np.mean(traces):.3f} over 2 stations; colored from 0 '
                             f'(purple) to 1 (yellow), unscored gray.')
     assert 'element_colors' not in view and 'pick' not in view
+    # the color bar runs through the colors the stations were drawn with, on the same scale
+    assert view['legend']['title'] == 'TRAC'
+    assert (view['legend']['low'], view['legend']['high']) == (0.0, 1.0)
+    assert view['legend']['colors'][0] == '#440154'
+    assert view['legend']['colors'][-1] == '#fde725'
 
 
 def test_strac_is_centered_on_one_out_to_the_largest_gain_error(mapped):
@@ -447,6 +452,8 @@ def test_strac_is_centered_on_one_out_to_the_largest_gain_error(mapped):
     # sTRAC 1 at the first station and 0.5 at the second: 1 is the middle of 0.5 to 1.5
     assert view['title'] == 'Average sTRAC: 0.750'
     assert 'colored from 0.5 (purple) to 1.5 (yellow)' in view['note']
+    assert view['legend']['title'] == 'sTRAC'
+    assert (view['legend']['low'], view['legend']['high']) == pytest.approx((0.5, 1.5))
     assert view['points'][-1]['colors'].tolist() == [[33, 145, 140], [68, 1, 84]]
     assert score_scale('strac', np.array([0.9, 1.24, np.nan])) == pytest.approx((0.76, 1.24))
     # near-perfect gains are not stretched across the whole scale by their scatter
@@ -556,6 +563,34 @@ def test_scores_draw_the_linked_geometry_first_its_stations_pickable(mapped, val
     np.testing.assert_array_equal(shown['points'][-1]['xyz'], [[0, 0, 0]])
     second, _notes = show._alone(mapped, NAME, [2, 3])
     np.testing.assert_array_equal(second[0]['points'][-1]['xyz'], [[1, 0, 0]])
+
+
+def test_scores_name_their_panes_and_put_the_geometry_across_the_top(mapped):
+    mapped.link('Rig', NAME)
+    views = scores(mapped)
+    assert [view.get('pane') for view in views] == [
+        'comparison.geometry', 'comparison.traces', 'comparison.stage', 'comparison.scores',
+        'comparison.summary']
+    assert views[0]['place'] == 'top'
+    # the panes keep their names when the station and the window change their titles
+    other = scores(mapped, station=2, start=0.1)
+    assert other[1]['title'] != views[1]['title'] and other[3]['title'] != views[3]['title']
+    assert [view.get('pane') for view in other] == [view.get('pane') for view in views]
+    # a comparison with no geometry has no 3-D view to place, and its panes keep their names
+    off = scores(mapped, correlation='off')
+    assert [view.get('pane') for view in off] == ['comparison.traces', 'comparison.stage',
+                                                  'comparison.scores', 'comparison.summary']
+
+
+def test_the_table_says_which_row_the_views_are_drawn_for(twice):
+    views = run(twice, 'project.time_comparison', comparison=NAME, node='2')
+    assert views[3]['select']['current'] == '3'
+    first = run(twice, 'project.time_comparison', comparison=NAME, station=2)
+    assert first[3]['select']['current'] == '2'
+    # several stations drawn: no one row is the current one
+    several, _notes = show._alone(twice, NAME, [0, 2])
+    assert several[1]['title'].startswith('2 of 2 picked stations')
+    assert 'current' not in several[3]['select']
 
 
 def test_each_geometry_correlation_draws_what_it_names(mapped):
