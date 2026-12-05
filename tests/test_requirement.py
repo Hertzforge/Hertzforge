@@ -682,6 +682,45 @@ def test_a_drive_points_force_against_its_acceleration_is_no_control():
     assert results.rows[0].state == 'met'
 
 
+def _with_cross_term(data, cls):
+    """`data` with a complex cross term 2Z+/1Z+ appended, so its ordinate
+    is complex while every autospectrum stays real."""
+    values = np.vstack([data.ordinate, (0.1 + 0.2j) * np.asarray(data.ordinate[0])])
+    return cls(data.abscissa, values, response_dof=[*data.response_dof, '2Z+'],
+               reference_dof=[*data.response_dof, '1Z+'],
+               ordinate_dim=[*data.ordinate_dim, data.ordinate_dim[0]])
+
+
+@pytest.mark.parametrize('make', [lambda: limited('2Z+'),
+                                  lambda: limited('2Z+', rule='combined', combine=4),
+                                  lambda: crossed()])
+def test_complex_spectra_are_read_by_their_autospectra_without_a_cast_warning(make):
+    """A PSD holding a cross term is complex: each autospectrum is read as
+    its real part, with no complex-to-real cast, and the rows are the
+    ones the same spectra give without the cross term."""
+    import warnings
+
+    real_run, real_spec = notched(), reference(('1Z+', '2Z+'))
+    measured = _with_cross_term(real_run, Psd)
+    measured.scale_db = 0
+    specification = _with_cross_term(real_spec, Specification)
+    assert np.iscomplexobj(measured.ordinate) and np.iscomplexobj(specification.ordinate)
+    requirement = make()
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', np.exceptions.ComplexWarning)
+        held = rq.evaluate(requirement, specification, measured)
+    plain = rq.evaluate(requirement, real_spec, real_run)
+    assert [(row.key, row.state, row.measured) for row in held.rows] == \
+        [(row.key, row.state, row.measured) for row in plain.rows]
+
+
+def test_a_cross_term_is_no_reference_record():
+    specification = _with_cross_term(reference(('1Z+', '2Z+')), Specification)
+    with pytest.raises(ValueError, match=r'the specification record 2Z\+/1Z\+ is a cross '
+                                         r'term: a cross term is judged by its coherence'):
+        rq.evaluate(single(), specification, run(1.0), spec_record=2)
+
+
 class _Table:
     """The two answers a channel table gives the reading."""
 
