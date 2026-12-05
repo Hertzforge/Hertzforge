@@ -282,10 +282,7 @@ mod tests {
         // At 500 Hz (well in-band, far over the floor): G = 1/2 exactly.
         let k = (500.0 / grid.df()).round() as usize;
         let g = inv.g[k];
-        assert!(
-            (g.0 - 0.5).abs() < 1e-12 && g.1.abs() < 1e-12,
-            "{g:?}"
-        );
+        assert!((g.0 - 0.5).abs() < 1e-12 && g.1.abs() < 1e-12, "{g:?}");
         // Coherence mapped nearest-bin.
         assert!(inv.coherence[k] > 0.9);
     }
