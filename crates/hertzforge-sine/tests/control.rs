@@ -69,8 +69,17 @@ fn composite_max_of_two_equal_controls_is_the_louder_control_not_half_of_it() {
     assert_close(max, 0.501, 1e-12, "max of two equal-weight controls");
     assert_close(min, 0.498, 1e-12, "min of two equal-weight controls");
     // An unweighted single control is itself in every mode.
-    for m in [CompositeMode::WeightedAvg, CompositeMode::Min, CompositeMode::Max] {
-        assert_close(composite_amplitude(&[0.25], &[3.0], m).unwrap(), 0.25, 1e-12, "single");
+    for m in [
+        CompositeMode::WeightedAvg,
+        CompositeMode::Min,
+        CompositeMode::Max,
+    ] {
+        assert_close(
+            composite_amplitude(&[0.25], &[3.0], m).unwrap(),
+            0.25,
+            1e-12,
+            "single",
+        );
     }
 }
 

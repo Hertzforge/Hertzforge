@@ -536,10 +536,17 @@ async fn an_operator_level_change_is_logged_once_as_the_operators() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|e| e["kind"] == "level" && e["text"].as_str().unwrap_or("").starts_with("level -12 dB"))
+        .filter(|e| {
+            e["kind"] == "level" && e["text"].as_str().unwrap_or("").starts_with("level -12 dB")
+        })
         .cloned()
         .collect();
-    assert_eq!(levels.len(), 1, "one entry for one change: {levels:?} in {}", log["entries"]);
+    assert_eq!(
+        levels.len(),
+        1,
+        "one entry for one change: {levels:?} in {}",
+        log["entries"]
+    );
     // A run starting below full level never shows full level before it gets there
     // (the status read before the first tick said 0 dB, the last level).
     let full: Vec<&Value> = log["entries"]
@@ -574,11 +581,21 @@ async fn a_lost_controller_is_logged_when_it_is_lost() {
     let entries = log["entries"].as_array().unwrap().clone();
     let lost = entries
         .iter()
-        .position(|e| e["text"].as_str().unwrap_or("").starts_with("controller lost:"))
+        .position(|e| {
+            e["text"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("controller lost:")
+        })
         .unwrap_or_else(|| panic!("no controller-lost entry: {entries:?}"));
     let stop = entries
         .iter()
-        .position(|e| e["text"].as_str().unwrap_or("").starts_with("nobody held control"))
+        .position(|e| {
+            e["text"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("nobody held control")
+        })
         .expect("the safe stop's entry");
     assert!(lost < stop, "lost before the stop: {entries:?}");
 }
@@ -604,16 +621,20 @@ async fn a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort() {
     let end = finished(&mut c).await;
     assert_eq!(end["end"]["outcome"], "aborted", "{}", end["end"]);
     assert_eq!(end["end"]["trip"]["side"], "low", "{}", end["end"]);
-    assert_eq!(end["end"]["trip"]["drive_ceiling_vpk"].as_f64(), Some(0.01), "{}", end["end"]);
+    assert_eq!(
+        end["end"]["trip"]["drive_ceiling_vpk"].as_f64(),
+        Some(0.01),
+        "{}",
+        end["end"]
+    );
     let m = end["end"]["message"].as_str().unwrap();
     assert!(m.contains("held at its 0.01 V ceiling"), "{m}");
     let log = c.ok("sine.log", json!({})).await;
     assert!(
-        log["entries"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|e| e["text"].as_str().unwrap_or("").starts_with("the drive reached its 0.01 V ceiling")),
+        log["entries"].as_array().unwrap().iter().any(|e| e["text"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("the drive reached its 0.01 V ceiling")),
         "{}",
         log["entries"]
     );

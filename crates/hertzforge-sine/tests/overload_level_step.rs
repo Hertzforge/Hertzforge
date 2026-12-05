@@ -30,8 +30,16 @@ const SETTLE_TICKS: u32 = 230;
 
 fn step() -> (SineProcessStep, StepHandles) {
     let mut profile = SineProfile::new("flat");
-    profile.push(ProfileRow::accel(20.0, TARGET_G).with_alarm_db(3.0, 3.0).with_abort_db(6.0, 6.0));
-    profile.push(ProfileRow::accel(100.0, TARGET_G).with_alarm_db(3.0, 3.0).with_abort_db(6.0, 6.0));
+    profile.push(
+        ProfileRow::accel(20.0, TARGET_G)
+            .with_alarm_db(3.0, 3.0)
+            .with_abort_db(6.0, 6.0),
+    );
+    profile.push(
+        ProfileRow::accel(100.0, TARGET_G)
+            .with_alarm_db(3.0, 3.0)
+            .with_abort_db(6.0, 6.0),
+    );
     let dwell = DwellRun::new(DwellPlan {
         freq_hz: 40.0,
         for_: DwellFor::Seconds(600.0),
@@ -122,7 +130,10 @@ fn run(ticks: usize, down_at: usize, hot_from: Option<(usize, f32)>) -> Option<u
 #[test]
 fn a_six_db_step_down_does_not_latch_the_overload_mark() {
     let latched = run(900, 400, None);
-    assert_eq!(latched, None, "the mark latched on the step down at tick {latched:?}");
+    assert_eq!(
+        latched, None,
+        "the mark latched on the step down at tick {latched:?}"
+    );
 }
 
 #[test]
@@ -130,5 +141,8 @@ fn a_response_over_the_old_edge_after_a_step_down_still_latches_the_mark() {
     // The plant's gain jumps 2.5x (+8 dB) on the step: the response passes the old,
     // higher edge as well as the new one, inside the window.
     let latched = run(900, 400, Some((400, 2.5)));
-    assert!(latched.is_some_and(|t| t >= 400), "a real overload must latch: {latched:?}");
+    assert!(
+        latched.is_some_and(|t| t >= 400),
+        "a real overload must latch: {latched:?}"
+    );
 }

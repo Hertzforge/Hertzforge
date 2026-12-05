@@ -739,7 +739,9 @@ fn an_identification_burst_over_the_drive_ceiling_is_refused_by_name() {
     );
     // -4.4 dB peaks at 0.0301 V, still over; -4.5 dB at 0.0297 V is under.
     set(&mut c, "identification.level_db", json!(-4.4));
-    assert!(refusals(&c, 1).iter().any(|(r, _)| r == "identification_over_ceiling"));
+    assert!(refusals(&c, 1)
+        .iter()
+        .any(|(r, _)| r == "identification_over_ceiling"));
     set(&mut c, "identification.level_db", json!(-4.5));
     assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
 }
@@ -760,10 +762,15 @@ fn an_abort_at_the_ceiling_is_warned_at_configure() {
         station_outputs: 1,
     };
     let (r, _) = w.check(&ctx);
-    assert!(r.errors.is_empty(), "{:?}", r.errors.iter().map(|i| i.reason).collect::<Vec<_>>());
+    assert!(
+        r.errors.is_empty(),
+        "{:?}",
+        r.errors.iter().map(|i| i.reason).collect::<Vec<_>>()
+    );
     let warned = |r: &sds_control::table::Report| {
         r.warnings.iter().any(|i| {
-            i.reason == "abort_at_ceiling" && matches!(&i.at, table::At::Field(f) if f == "limits.drive_vpk_abort")
+            i.reason == "abort_at_ceiling"
+                && matches!(&i.at, table::At::Field(f) if f == "limits.drive_vpk_abort")
         })
     };
     assert!(warned(&r));

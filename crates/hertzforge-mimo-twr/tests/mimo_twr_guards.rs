@@ -1018,7 +1018,9 @@ fn mimo_twr_a_late_watch_in_the_identification_names_itself_in_the_error() {
         how: Misbehave::Late,
     };
     e.arm_with(Box::new(path), &table(s)).unwrap();
-    let err = e.identify().expect_err("a late watch ends the identification");
+    let err = e
+        .identify()
+        .expect_err("a late watch ends the identification");
     let text = err.to_string();
     assert_eq!(err.reason(), "station", "{text}");
     assert!(text.contains("Late"), "the error names the cause: {text}");

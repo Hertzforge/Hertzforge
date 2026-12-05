@@ -3565,8 +3565,8 @@ impl SineService {
                 // change was labelled the schedule's, and the host logged an
                 // operator's level twice: "(schedule)" then "(operator)" (bench
                 // S3c, 2026-12-04).
-                let auto = !(op_moves != self.operator_level_seen
-                    && (op_db - level_db).abs() <= 1e-9);
+                let auto =
+                    !(op_moves != self.operator_level_seen && (op_db - level_db).abs() <= 1e-9);
                 self.operator_level_seen = op_moves;
                 self.level_history.push(LevelHistoryEntry {
                     level_db,
@@ -3595,7 +3595,10 @@ impl SineService {
                         self.cfg.drive_vpk_ceiling, f, level_db
                     )
                 } else {
-                    format!("the drive came off its ceiling at {:.2} Hz, {} dB", f, level_db)
+                    format!(
+                        "the drive came off its ceiling at {:.2} Hz, {} dB",
+                        f, level_db
+                    )
                 },
             });
         }

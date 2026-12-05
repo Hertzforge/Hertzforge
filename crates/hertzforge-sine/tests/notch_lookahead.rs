@@ -18,9 +18,9 @@ use hertzforge_sine::service::engine::{
     ColaState, LimitChannelSpec, SchedulerBuild, SineProcessStep, StepBuild, StepHandles,
 };
 use hertzforge_sine::{
-    BidirSweepConfig, BlendConfig, BlendLaw, ColaWaveform, CompositeMode, DriveGuard,
-    LadderConfig, LadderPlan, NotchGovernor, NotchGovernorConfig, ProfileRow, RunMode, RungFor,
-    SineProfile, SweepDirection, SweepTarget, TripKind,
+    BidirSweepConfig, BlendConfig, BlendLaw, ColaWaveform, CompositeMode, DriveGuard, LadderConfig,
+    LadderPlan, NotchGovernor, NotchGovernorConfig, ProfileRow, RunMode, RungFor, SineProfile,
+    SweepDirection, SweepTarget, TripKind,
 };
 use std::collections::VecDeque;
 
@@ -33,8 +33,16 @@ const LIMIT_GAIN: f32 = 4.0;
 
 fn step() -> (SineProcessStep, StepHandles) {
     let mut ctrl = SineProfile::new("flat");
-    ctrl.push(ProfileRow::accel(40.0, TARGET_G).with_alarm_db(3.0, 3.0).with_abort_db(6.0, 6.0));
-    ctrl.push(ProfileRow::accel(200.0, TARGET_G).with_alarm_db(3.0, 3.0).with_abort_db(6.0, 6.0));
+    ctrl.push(
+        ProfileRow::accel(40.0, TARGET_G)
+            .with_alarm_db(3.0, 3.0)
+            .with_abort_db(6.0, 6.0),
+    );
+    ctrl.push(
+        ProfileRow::accel(200.0, TARGET_G)
+            .with_alarm_db(3.0, 3.0)
+            .with_abort_db(6.0, 6.0),
+    );
     // S5's limit: 0.12 g below 80 Hz, 5 g from 80 Hz; a 3 dB abort band.
     let mut limit = SineProfile::new("step");
     limit.push(ProfileRow::accel(40.0, 0.12).with_abort_db(3.0, 3.0));
@@ -164,7 +172,10 @@ fn the_lowest_bound_between_two_frequencies_finds_a_step_between_rows() {
     let across = p.min_accel_g_pk_between(80.5, 79.9).unwrap();
     assert!((across - 0.12).abs() < 1e-9, "{across}");
     // Never above the bound at either end, and the same as it for one frequency.
-    assert_eq!(p.min_accel_g_pk_between(90.0, 90.0), p.target_accel_g_pk(90.0));
+    assert_eq!(
+        p.min_accel_g_pk_between(90.0, 90.0),
+        p.target_accel_g_pk(90.0)
+    );
     // Out of band at both ends: none.
     assert_eq!(p.min_accel_g_pk_between(1.0, 2.0), None);
 }

@@ -40,8 +40,16 @@ const DWELL_S: f64 = 3.0;
 
 fn step() -> (SineProcessStep, StepHandles) {
     let mut profile = SineProfile::new("flat");
-    profile.push(ProfileRow::accel(40.0, TARGET_G).with_alarm_db(3.0, 3.0).with_abort_db(6.0, 6.0));
-    profile.push(ProfileRow::accel(100.0, TARGET_G).with_alarm_db(3.0, 3.0).with_abort_db(6.0, 6.0));
+    profile.push(
+        ProfileRow::accel(40.0, TARGET_G)
+            .with_alarm_db(3.0, 3.0)
+            .with_abort_db(6.0, 6.0),
+    );
+    profile.push(
+        ProfileRow::accel(100.0, TARGET_G)
+            .with_alarm_db(3.0, 3.0)
+            .with_abort_db(6.0, 6.0),
+    );
     let steps = StepSine::new(StepSineConfig {
         band: (40.0, 100.0),
         steps_per_octave: 7.0 / (100f64 / 40.0).log2(),
@@ -149,7 +157,10 @@ fn a_step_test_rides_its_frequency_steps_on_a_healthy_loop() {
     // tick-peak of a 40 to 66 Hz tone in 20 samples reads a little under the amplitude.
     let lo_db = 20.0 * (lo / TARGET_G).log10();
     let hi_db = 20.0 * (hi / TARGET_G).log10();
-    assert!(lo_db > -1.5 && hi_db < 1.0, "the drive left the target: {lo_db:+.2} to {hi_db:+.2} dB");
+    assert!(
+        lo_db > -1.5 && hi_db < 1.0,
+        "the drive left the target: {lo_db:+.2} to {hi_db:+.2} dB"
+    );
 }
 
 #[test]
@@ -170,4 +181,3 @@ fn a_loop_dead_after_a_step_still_trips_the_low_side_abort() {
         other => panic!("a dead loop after a step must trip ScalarAbort low; got {other:?}"),
     }
 }
-

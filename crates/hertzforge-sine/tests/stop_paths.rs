@@ -400,7 +400,8 @@ fn a_fault_takes_the_abort_path_and_is_recorded_as_a_fault() {
     for _ in 0..4 {
         svc.run_batches(2).expect("batches");
     }
-    svc.fault("identification failed: plant error").expect("fault");
+    svc.fault("identification failed: plant error")
+        .expect("fault");
     assert_eq!(svc.state(), RunState::Aborted);
     assert!(
         c.estops.load(Ordering::Relaxed) > 0,
@@ -450,7 +451,10 @@ fn a_read_refused_on_the_runs_abort_signal_is_not_a_backend_error() {
     let reason = svc.end_reason().expect("an end reason").to_owned();
     assert!(!reason.contains("backend error"), "{reason}");
     assert_eq!(reason, "aborted on the run's abort signal");
-    assert!(c.estops.load(Ordering::Relaxed) > 0, "the drive still comes off at once");
+    assert!(
+        c.estops.load(Ordering::Relaxed) > 0,
+        "the drive still comes off at once"
+    );
 }
 
 /// A real backend failure keeps its name.
