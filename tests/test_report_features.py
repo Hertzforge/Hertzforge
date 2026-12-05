@@ -465,6 +465,30 @@ def test_an_srs_comparison_stays_on_its_log_axes():
     assert plot_conventions.figure_kind(block, objects) == 'srs'
 
 
+def test_an_srs_comparison_names_its_y_axis_with_its_unit():
+    """The block's y label is "name [unit]" in plain text, as the report's
+    views read it, not the unit alone or HTML markup."""
+    from hertzforge.report.views import axis_of
+    from hertzforge.units import SYSTEMS
+
+    frequencies = np.geomspace(20.0, 2000.0, 13)
+    required = 10.0 * (frequencies / 20.0) ** 0.5
+    spec = ShockSpecification(
+        abscissa=frequencies, ordinate=np.atleast_2d(required),
+        response_dof=['101Z+'], ordinate_dim=['acceleration'])
+    measured = hertzforge.Srs(
+        abscissa=frequencies, ordinate=np.atleast_2d(required * 1.2),
+        response_dof=['101Z+'], ordinate_dim=['acceleration'])
+    objects = {'Spec': spec, 'SRS': measured}
+    block = {'kind': 'plot', 'source': 'SRS', 'specification': 'Spec'}
+    built = _payload(render_html(Report('R', [block]), objects))['blocks'][0]
+    assert built['ylabel'] == 'acceleration [g]'
+    assert axis_of(built['ylabel'], True)['unit'] == 'g'
+    si = _payload(render_html(Report('R', [block]), objects,
+                              unit_system=SYSTEMS['m-kg-N-s']))['blocks'][0]
+    assert si['ylabel'] == 'acceleration [m/s²]'
+
+
 def test_the_kinds_the_conventions_know():
     objects = _narrowband()
     kind = plot_conventions.figure_kind
