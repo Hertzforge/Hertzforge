@@ -699,14 +699,12 @@ def refresh(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     every stale object, sources first (`Project.refresh_stale`)."""
     state = _open(state, 'project.refresh')
     names = _names(params, 'project.refresh', empty=True)
-    try:
+    with core_refusals():
         if names:
             for name in names:
                 state.project.refresh(name)
         else:
             state.project.refresh_stale()
-    except (KeyError, ValueError) as error:
-        raise refused(str(error).strip("'")) from None
     state.modified = True
 
 

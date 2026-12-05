@@ -236,10 +236,8 @@ def _set_cell(project: Any, name: str, number: int, key: str, text: str) -> list
         noted.append(v.row('Role', f'{dof} ({quantity}) is a {role} on '
                            f'{", ".join(changed)}', None, 'info'))
     else:
-        try:
+        with core_refusals():
             table.set_cell(key, row, text)
-        except (ValueError, KeyError) as error:
-            raise refused(str(error).strip('"')) from None
         project.record_call(name, 'set_cell', key, row, text)
     channel = table.frame.loc[row, 'channel']
     stored = _cell(table, row, key)

@@ -50,6 +50,7 @@ import numpy as np
 
 from .data import NAMED_CLASSES, Bounded, Spectrum, _even_steps
 from .progress import Ticker
+from .validate import NotFound
 
 # The sweep law above was pinned
 # against the Phase A fixture's records rather than assumed from
@@ -589,7 +590,7 @@ class SineSweepSpecification:
         for tone in self.tones:
             if tone.name == name:
                 return tone
-        raise KeyError(f'no tone named {name!r}; '
+        raise NotFound(f'no tone named {name!r}; '
                        f'this specification holds {[t.name for t in self.tones]}')
 
     def span(self) -> tuple[float, float]:
@@ -846,7 +847,7 @@ class SineLevelSet:
         for level in self.levels:
             if level.tone == name:
                 return level
-        raise KeyError(f'no level for tone {name!r}; this set holds '
+        raise NotFound(f'no level for tone {name!r}; this set holds '
                        f'{self.tone_names}')
 
     def __iter__(self):

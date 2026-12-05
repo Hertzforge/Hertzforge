@@ -46,6 +46,7 @@ import numpy as np
 
 from .geometry import ELEMENT_TYPES, Geometry
 from .shapes import ShapeSet
+from .validate import NotFound
 
 #: the six components of a strain or stress, in the order the
 #: elasticity matrix takes them; xy, yz and xz strains are engineering
@@ -152,7 +153,7 @@ class ElementShapeSet:
         """
         rows = np.flatnonzero(self.element == int(element))
         if not len(rows):
-            raise KeyError(f'element {int(element)} is not in this set')
+            raise NotFound(f'element {int(element)} is not in this set')
         return rows
 
     def values(self, quantity: str, component: str, mode: int,

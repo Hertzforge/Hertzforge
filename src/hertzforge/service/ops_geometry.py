@@ -34,7 +34,7 @@ from .ops_project import DATA_KINDS
 from .ops_project import MORE as MORE_HISTORIES
 from .ops_project import MORE_RECORDS as MORE_PICKS
 from .parsing import each_picked, parse_id_runs, parse_optional_picks
-from .protocol import core_refusals, refused
+from .protocol import core_refusals, refused, refusing
 
 ANY = 'objects:' + '|'.join(SAVED_KINDS)
 
@@ -1666,14 +1666,6 @@ def groups_table(project: Any, said: str = '') -> dict:
     return v.table('Object groups' + (f': {said}' if said else ''),
                    ['Group', 'Name', 'Role', 'Members', 'Basis'], rows)
 
-
-def _grouped(call: Any, *args: Any, **kwargs: Any) -> Any:
-    try:
-        return call(*args, **kwargs)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip("'")) from None
-
-
 def link(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.link`: objects linked into one group, merging the groups
     they are in (`Project.link`), which refuses a second geometry and a
@@ -1682,7 +1674,7 @@ def link(project: Any, params: dict[str, Any]) -> list[dict]:
              *(n.strip() for n in params['more'].split(',') if n.strip())]
     if len(set(names)) < 2:
         raise refused('linking takes two or more different objects')
-    members = _grouped(project.link, *dict.fromkeys(names), name=params['name'].strip() or None)
+    members = refusing(project.link, *dict.fromkeys(names), name=params['name'].strip() or None)
     return [groups_table(project, 'linked ' + ', '.join(members))]
 
 
@@ -1701,7 +1693,7 @@ def set_basis(project: Any, params: dict[str, Any]) -> list[dict]:
     comparisons are made against (`Project.set_basis`); the Basis is
     unique, so any other group loses it."""
     name = params['object']
-    _grouped(project.set_basis, name)
+    refusing(project.set_basis, name)
     return [groups_table(project, f'the group of {name} is the Basis')]
 
 
@@ -1711,7 +1703,7 @@ def set_role(project: Any, params: dict[str, Any]) -> list[dict]:
     checked or not."""
     name = params['object']
     role = None if params['role'] == 'none' else params['role']
-    _grouped(project.set_role, name, role)
+    refusing(project.set_role, name, role)
     return [groups_table(project, f'the group of {name} has role {role or "none"}')]
 
 
@@ -1721,7 +1713,7 @@ def place(project: Any, params: dict[str, Any]) -> list[dict]:
     drop on a gray slot of the tree does."""
     name = params['object']
     role = None if params['side'] == 'other' else params['side']
-    _grouped(project.place, name, role)
+    refusing(project.place, name, role)
     return [groups_table(project, f'placed {name} in '
                          + ('the Basis' if role else 'the other group'))]
 
@@ -1731,7 +1723,7 @@ def name_object_group(project: Any, params: dict[str, Any]) -> list[dict]:
     its name removed when blank (`Project.name_object_group`); a named
     group exports as an activity of that name."""
     name, given = params['object'], params['name'].strip()
-    _grouped(project.name_object_group, name, given or None)
+    refusing(project.name_object_group, name, given or None)
     return [groups_table(project, f'group named {given!r}' if given else 'group name removed')]
 
 

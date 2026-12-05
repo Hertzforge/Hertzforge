@@ -351,10 +351,8 @@ def tie_elements(project: Any, params: dict[str, Any]) -> list[dict]:
         else:
             raise refused(f'the geometry has no element group {to!r}; a second patch of '
                           'elements has its own field')
-    try:
+    with core_refusals():
         project.tie_elements(name, patch, target)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip("'")) from None
     return view_geometry(project, params)
 
 

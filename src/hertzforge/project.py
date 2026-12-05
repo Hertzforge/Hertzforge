@@ -57,6 +57,7 @@ from .core.run_record import RunRecord
 from .core.shapes import ShapeSet
 from .core.sine import SineLevelSet, SineSweepSpecification
 from .core.test_setup import TestSetup
+from .core.validate import NotFound
 from .names import display_name
 from .report.features import FeatureSelection
 
@@ -1088,7 +1089,7 @@ class Project(dict):
             The new name.
         """
         if old not in self:
-            raise KeyError(f'no object named {old!r}')
+            raise NotFound(f'no object named {old!r}')
         if new in self or new in self.unresolved:
             raise ValueError(f'name {new!r} is already in use')
         if not str(new).strip():
@@ -1147,7 +1148,7 @@ class Project(dict):
         from .io.native import fingerprint
 
         if name not in self:
-            raise KeyError(f'no object named {name!r}')
+            raise NotFound(f'no object named {name!r}')
         self.references[name] = reference
         self._reference_prints[name] = fingerprint(self[name])
 
@@ -1309,7 +1310,7 @@ class Project(dict):
             raise ValueError('linking takes two or more objects')
         missing = [name for name in names if name not in self]
         if missing:
-            raise KeyError(f'no object named {missing[0]!r}')
+            raise NotFound(f'no object named {missing[0]!r}')
         # Existing members keep their places; only genuinely new names
         # append. The first version seeded `merged` with `names` and
         # prepended what each touched group already held — which moved
@@ -1417,7 +1418,7 @@ class Project(dict):
                 else:
                     group.pop('name', None)
                 return list(group['members'])
-        raise KeyError(f'{member!r} is in no object group')
+        raise NotFound(f'{member!r} is in no object group')
 
     def object_group_of(self, name: Any) -> list[str] | None:
         """The members linked with `name`, or None.

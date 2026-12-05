@@ -20,7 +20,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..units import from_si, si_transform
 from .entities import EntityView
-from .validate import IdArray, Ids
+from .validate import IdArray, Ids, NotFound
 from .validate import ids as _ids
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -978,7 +978,7 @@ class Geometry:
             self.node_id[rows] != ids if order.size else np.ones(ids.shape, bool))]
         if missing.size:
             shown = ', '.join(str(i) for i in missing[:5].tolist())
-            raise KeyError(f'the geometry has no node {shown}')
+            raise NotFound(f'the geometry has no node {shown}')
         return rows
 
     @property
@@ -1352,7 +1352,7 @@ class Geometry:
 
         rows = np.flatnonzero(self.cs_id == int(cs_id))
         if not len(rows):
-            raise KeyError(f'no coordinate system {int(cs_id)}')
+            raise NotFound(f'no coordinate system {int(cs_id)}')
         if angles is not None and rotation is not None:
             raise ValueError('give the turn as angles or as a rotation, '
                              'not both')
@@ -1406,7 +1406,7 @@ class Geometry:
                              f'{sorted(CS_TYPES)}, not {cs_type}')
         rows = np.flatnonzero(self.cs_id == int(cs_id))
         if not len(rows):
-            raise KeyError(f'no coordinate system {int(cs_id)}')
+            raise NotFound(f'no coordinate system {int(cs_id)}')
         local = self.node_local_xyz()
         self.cs_type[int(rows[0])] = int(cs_type)
         placed_here = self.node_def_cs == int(cs_id)

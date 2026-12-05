@@ -58,6 +58,17 @@ def test_any_other_error_passes_on_to_the_server(error):
         raise error
 
 
+def test_a_name_the_core_does_not_hold_is_refused_in_its_words():
+    """`NotFound` is a KeyError to a script and a refusal to the service, its
+    message without the quotes a KeyError adds."""
+    project = Project()
+    with pytest.raises(KeyError, match='no object named'):
+        project.rename('Gone', 'Here')
+    with pytest.raises(ProtocolError) as caught, core_refusals():
+        project.rename('Gone', 'Here')
+    assert caught.value.message == "no object named 'Gone'"
+
+
 def test_refusing_calls_under_the_same_rule():
     def core(text, *, kind):
         raise kind(text)

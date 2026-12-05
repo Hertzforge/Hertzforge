@@ -332,12 +332,10 @@ def distortion(project: Any, params: dict[str, Any]) -> list[dict]:
     tone = _nth(list(levels.tone_names), params['tone'], 'tone', 'the levels')
     dof = _nth([str(d) for d in levels.response_dof], params['record'], 'control channel',
                'the levels')
-    try:
+    with core_refusals():
         check = check_distortion(project[name], project[spec_name], levels, tone=tone,
                                  excess=params['excess'] / 100.0)
         row = check.row(dof)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     limit = check.limit
     rows = [v.row('Distortion limit', f'{100.0 * limit:.1f} % '
                   f'({float(decibels(limit)):.1f} dB)', None, 'info')]
@@ -379,12 +377,10 @@ def frequency_check(project: Any, params: dict[str, Any]) -> list[dict]:
     tone = _nth(list(levels.tone_names), params['tone'], 'tone', 'the levels')
     dof = _nth([str(d) for d in levels.response_dof], params['record'], 'control channel',
                'the levels')
-    try:
+    with core_refusals():
         check = check_frequency(project[name], project[spec_name], levels, tone=tone,
                                 tolerance=params['tolerance'] / 100.0, floor=params['floor'])
         row = check.row(dof)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     rows = [v.row('Band', check.band_words(), None, 'info')]
     worst = check.worst(dof)
     if worst is not None:
@@ -807,7 +803,7 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     history = project[name]
     row = _chosen(history, params['record'], name)
     cutoffs = _cutoffs(params['cutoffs'])
-    try:
+    with core_refusals():
         from hertzforge.core.shaker import acceleration_channel
 
         channel = acceleration_channel(history, row)
@@ -820,8 +816,6 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
             case = fit.case(params['cutoff'])
         else:
             case = fit.lowest_fitting or fit.cases[0]
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     rows = [v.row('Largest peak', f'{fit.peak_acceleration:.4g} m/s² at {fit.peak_time:.4g} s',
                   None, 'info'),
             v.row('Force needed', f'{fit.force:.4g} N, {100.0 * fit.force_share:.0f} %', None,
