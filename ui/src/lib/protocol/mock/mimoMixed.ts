@@ -1308,7 +1308,7 @@ export function createMimoMixedMock(host: MimoMixedMockHost): MimoMixedMock {
 			if (r.phase === 'gate_failed') refuse('refused', 'gate_failed', 'The identification did not pass its coherence gate, so the run holds; override with your reason, or stop.');
 			if (r.phase === 'prediction_exceeded') refuse('refused', 'prediction_exceeded', 'The prediction puts a drive over its ceiling, so the run holds; change the setup, or override with your reason (the ceilings and aborts still hold the drive).');
 			engage(r);
-			addLog('note', 'the operator reviewed the identification and proceeded');
+			addLog('note', `${host.clientName(conn)} reviewed the identification and proceeded`);
 			stateChanged(true);
 			return stateOf(r);
 		},
