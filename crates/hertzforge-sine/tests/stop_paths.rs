@@ -786,3 +786,82 @@ fn a_drive_under_one_output_step_is_named_in_the_log_and_the_trip() {
         "{t:?}"
     );
 }
+
+// =============================================================================
+// The identification burst is on the test band, under the drive ceiling
+// =============================================================================
+
+/// The burst was white to Nyquist at a level under a fixed 0.05 V, logged as
+/// "under full level": 7 % of it fell in a dwell's band and the armature saw 8.9 g
+/// pk for a 0.25 g test (bench S1b, 2026-12-04). It is now noise band-limited to
+/// the identification band (an octave either side of a dwell, then an octave of
+/// margin, at least a tenth of the rate wide), and its peak is the identification
+/// level under the drive ceiling, or under 0.05 V when the ceiling is higher. Red
+/// before: the 200 Hz dwell's white burst put about a fifth of its energy on its
+/// band.
+#[test]
+fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling() {
+    let c = Arc::new(Counters::default());
+    // cfg(_, 10.0): the ceiling is 9 V; the identification is at -20 dB.
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("arm");
+    svc.run_sysid(4096).expect("sysID");
+    let w: Vec<f64> = c
+        .written
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|v| f64::from(*v))
+        .collect();
+    let peak = w.iter().fold(0f64, |m, v| m.max(v.abs()));
+    // Under a 9 V ceiling the reference is the 0.05 V cap.
+    let level = 0.05 * 10f64.powf(-20.0 / 20.0);
+    assert!(
+        peak <= level * (1.0 + 1e-6) && peak > 0.99 * level,
+        "the burst peaks at {peak} V; its level under the 0.05 V cap is {level} V"
+    );
+    // Under a ceiling lower than the cap, the ceiling is the reference.
+    assert_eq!(
+        hertzforge_sine::service::sysid_burst_peak_vpk(-20.0, 0.02),
+        0.002
+    );
+    assert_eq!(
+        hertzforge_sine::service::sysid_burst_peak_vpk(0.0, 10.0),
+        0.05
+    );
+    let (lo, hi) = hertzforge_sine::service::sysid_burst_band((DWELL_HZ, DWELL_HZ), FS_HZ);
+    let (f, p) = hertzforge_dsp::spectrum::psd_welch(&w, FS_HZ, 4096, 0.5);
+    let total: f64 = p.iter().sum();
+    let inside: f64 = f
+        .iter()
+        .zip(&p)
+        .filter(|(f, _)| **f >= lo && **f <= hi)
+        .map(|(_, p)| p)
+        .sum();
+    assert!(
+        inside / total > 0.9,
+        "{:.1} % of the burst is on its {lo:.0} to {hi:.0} Hz band",
+        100.0 * inside / total
+    );
+    let gate: f64 = f
+        .iter()
+        .zip(&p)
+        .filter(|(f, _)| **f >= DWELL_HZ / 2.0 && **f <= DWELL_HZ * 2.0)
+        .map(|(_, p)| p)
+        .sum();
+    assert!(
+        gate / total > 0.25,
+        "{:.1} % of the burst is on the dwell's identification band",
+        100.0 * gate / total
+    );
+}

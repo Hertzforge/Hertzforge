@@ -36,7 +36,7 @@ pub const DEFAULT_TICK_MS: f64 = 10.0;
 pub const MAX_TICK_MS: f64 = 1000.0;
 /// Accepted schedule levels, dB.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
-/// Accepted identification levels, dB under full level.
+/// Accepted identification levels, dB under the drive ceiling or 0.05 V, the lower.
 pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = (-60.0, 0.0);
 /// The largest drive ceiling, abort and COLA amplitude, V pk.
 pub const MAX_DRIVE_V: f64 = 10.0;
@@ -1820,17 +1820,17 @@ impl WireSine {
         // The identification burst plays before the loop engages and the drive ceiling
         // does not clamp it, so a burst whose peak is over the ceiling would drive past
         // it (a -3 dB burst under a 0.03 V ceiling peaks at 0.035 V). Refused by name.
-        let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db);
+        let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db, c);
         if ceiling_ok && burst > c {
             r.errors.push(Item::field(
                 "identification_over_ceiling",
                 "identification.level_db",
                 format!(
-                    "The identification burst at {} dB peaks at {} V, over the drive ceiling of                      {} V; lower identification.level_db to {} dB or less, or raise the ceiling.",
+                    "The identification burst at {} dB peaks at {} V, over the drive ceiling of \
+                     {} V; lower identification.level_db to 0 dB or less.",
                     num(self.ident_level_db),
                     num(round(burst, 5)),
                     num(c),
-                    num((20.0 * (c / hertzforge_sine::service::SYSID_BURST_FULL_VPK).log10() * 10.0).floor() / 10.0)
                 ),
             ));
         }
@@ -1840,7 +1840,8 @@ impl WireSine {
                 "abort_at_ceiling",
                 "limits.drive_vpk_abort",
                 format!(
-                    "The drive abort equals the drive ceiling ({} V): a drive held at the ceiling                      aborts the run, so the ceiling can never hold it.",
+                    "The drive abort equals the drive ceiling ({} V): a drive held at the ceiling \
+                     aborts the run, so the ceiling can never hold it.",
                     num(c)
                 ),
             ));

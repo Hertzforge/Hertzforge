@@ -178,3 +178,32 @@ fn resolution_holds_across_a_full_stride_of_lags() {
         );
     }
 }
+
+/// The identification burst is band-limited (bench, 2026-12-04), so the lag search
+/// no longer sees a white drive. At the narrowest burst the service makes (a dwell,
+/// where the band is held to a tenth of the rate), the correlation still lands on
+/// the delay, on the bench's 169-frame lag at 2048 Hz and on the chassis's 553 at
+/// 8192 Hz, through a gain, an offset and noise at a tenth of the response.
+#[test]
+fn a_band_limited_burst_still_finds_the_pipeline_lag() {
+    for (fs, f_dwell, delay) in [
+        (2048.0, 40.0, 169usize),
+        (8192.0, 40.0, 553),
+        (2048.0, 900.0, 169),
+    ] {
+        let n = 131_072;
+        let drive =
+            hertzforge_sine::service::sysid_burst(n, 0x51E5_0001, (f_dwell, f_dwell), fs, 0.007);
+        let jitter = noise(n, 7);
+        let rms = (drive.iter().map(|x| x * x).sum::<f64>() / n as f64).sqrt();
+        let resp: Vec<f64> = (0..n)
+            .map(|i| {
+                let d = if i >= delay { drive[i - delay] } else { 0.0 };
+                40.0 * d + 0.09 + 0.1 * 40.0 * rms * jitter[i]
+            })
+            .collect();
+        let (lag, r, _, diag) = measured_lag(&drive, &resp, fs);
+        assert_eq!(lag, delay, "fs {fs}, dwell {f_dwell}: |r| {r:.3}, {diag}");
+        assert!(r > 0.5, "fs {fs}, dwell {f_dwell}: |r| {r:.3}");
+    }
+}

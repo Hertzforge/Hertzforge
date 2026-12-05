@@ -45,9 +45,99 @@ use engine::{
 };
 pub use engine::{RunMode, RAMP_DB_PER_S};
 
-/// The identification burst's peak drive, V pk, at 0 dB: the burst at `level_db` is
-/// uniform white noise whose samples never exceed `SYSID_BURST_FULL_VPK * 10^(level_db/20)`.
+/// The identification burst's level is in dB under its reference: the run's drive
+/// ceiling, or [`SYSID_BURST_FULL_VPK`] when the ceiling is higher. The burst at
+/// `level_db` never exceeds `reference * 10^(level_db/20)`, so it is never over the
+/// ceiling and never louder than it was before 2026-12-04, when the reference was
+/// always 0.05 V and the log called the level "under full level", which it was not.
+/// Tying the level to the ceiling alone made the burst follow however generous the
+/// ceiling was (a 10 V ceiling identified at 1 V at -20 dB), so the cap stays until
+/// Kevin decides otherwise.
 pub const SYSID_BURST_FULL_VPK: f64 = 0.05;
+
+/// The reference the identification level is under, V pk: the drive ceiling, or
+/// [`SYSID_BURST_FULL_VPK`] when the ceiling is higher.
+pub fn sysid_burst_reference_vpk(drive_vpk_ceiling: f64) -> f64 {
+    if drive_vpk_ceiling.is_finite() && drive_vpk_ceiling > 0.0 {
+        drive_vpk_ceiling.min(SYSID_BURST_FULL_VPK)
+    } else {
+        SYSID_BURST_FULL_VPK
+    }
+}
+
+/// How far, in octaves, the burst's band reaches past the identification band on
+/// each side: the filter's skirts are then outside the band the gate and the
+/// feedforward read.
+const SYSID_BURST_MARGIN_OCT: f64 = 1.0;
+
+/// The narrowest burst band, as a fraction of the rate. The pipeline lag is found
+/// by correlating the burst with its response, and a band-limited burst's
+/// correlation lobe is about `fs / width` frames wide: a tenth of the rate keeps
+/// it near ten frames, which the single-frame search resolves.
+const SYSID_BURST_MIN_WIDTH: f64 = 0.1;
+
+/// The band the gate and the feedforward judge the identification over: the run
+/// band, or for a dwell (a one-point band) an octave either side of its frequency.
+fn identification_band(band: (f64, f64), df: f64) -> (f64, f64) {
+    if (band.1 - band.0).abs() < 1e-6 {
+        let f = band.0.max(df);
+        (f * 0.5, f * 2.0)
+    } else {
+        band
+    }
+}
+
+/// The burst's band, Hz: the identification band with
+/// [`SYSID_BURST_MARGIN_OCT`] either side, at least [`SYSID_BURST_MIN_WIDTH`] of
+/// the rate wide, and inside (fs/1000, 0.45 fs).
+pub fn sysid_burst_band(band: (f64, f64), fs: f64) -> (f64, f64) {
+    let (lo, hi) = identification_band(band, 1.0);
+    let m = 2f64.powf(SYSID_BURST_MARGIN_OCT);
+    let floor = fs / 1000.0;
+    let top = 0.45 * fs;
+    let lo = (lo / m).max(floor);
+    let mut hi = (hi * m).min(top);
+    if hi - lo < SYSID_BURST_MIN_WIDTH * fs {
+        hi = (lo + SYSID_BURST_MIN_WIDTH * fs).min(top);
+    }
+    (lo.min(hi * 0.5), hi)
+}
+
+/// The burst: uniform white noise through a 4th-order Butterworth band-pass on
+/// [`sysid_burst_band`], its ends brought to rest ([`taper_burst_ends`]), then
+/// scaled so its largest sample is `peak_vpk`. White
+/// to Nyquist, 7 % of it fell in a dwell's band and the armature saw 8.9 g pk for
+/// a 0.25 g test (bench S1b, 2026-12-04).
+pub fn sysid_burst(n: usize, seed: u64, band: (f64, f64), fs: f64, peak_vpk: f64) -> Vec<f64> {
+    let mut rng: u64 = seed ^ 0x5EED_1234;
+    let mut white: Vec<f64> = Vec::with_capacity(n);
+    for _ in 0..n {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        white.push((rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5);
+    }
+    let (lo, hi) = sysid_burst_band(band, fs);
+    let mut drive = match hertzforge_dsp::filter::design_butterworth(
+        hertzforge_dsp::filter::FilterKind::Bandpass,
+        4,
+        lo,
+        Some(hi),
+        fs,
+    ) {
+        Ok(sections) => hertzforge_dsp::filter::filter(&sections, &white),
+        Err(_) => white,
+    };
+    // Tapered first, then scaled, so the burst's largest sample is the level
+    // exactly (the filter's settling at the head falls inside the taper).
+    taper_burst_ends(&mut drive, (SYSID_BURST_TAPER_S * fs).round() as usize);
+    let top = drive.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    let k = if top > 0.0 { peak_vpk / top } else { 0.0 };
+    for x in drive.iter_mut() {
+        *x *= k;
+    }
+    drive
+}
 
 /// How long the identification burst takes to rise from rest and to fall back
 /// to it, s. The same quarter second as a hardware station's controlled stop.
@@ -73,11 +163,12 @@ fn taper_burst_ends(drive: &mut [f64], n: usize) {
     }
 }
 
-/// The largest drive the identification burst at `level_db` can play, V pk. The burst is
-/// built from this (`run_sysid`), and the configuration checks it against the drive
-/// ceiling, so the two cannot drift apart.
-pub fn sysid_burst_peak_vpk(level_db: f64) -> f64 {
-    10f64.powf(level_db / 20.0) * SYSID_BURST_FULL_VPK
+/// The largest drive the identification burst at `level_db` can play, V pk: that
+/// many dB under [`sysid_burst_reference_vpk`]. The burst is built from this
+/// (`run_sysid`), and the configuration checks it against the drive ceiling, so the
+/// two cannot drift apart.
+pub fn sysid_burst_peak_vpk(level_db: f64, drive_vpk_ceiling: f64) -> f64 {
+    10f64.powf(level_db / 20.0) * sysid_burst_reference_vpk(drive_vpk_ceiling)
 }
 use hertzforge_capture::{
     default_data_root, save_snapshot, CaptureConfig, CaptureSink, Mark, Snapshot,
@@ -2096,20 +2187,25 @@ impl SineService {
         // segments to keep the coherence + |H| estimate low-variance at the fine
         // resolution (n >= nfft * 8).
         let n = pretest_frames.max(nfft * 8);
-        // Build a low-level WHITE noise burst (bare xorshift, no shaping - the xcorr must treat it as white) as the sysID drive (in
-        // NCO-command units: the drive is recorded in drive-scale units,
-        // not volts). Reuse the sim PRNG shape via a simple LCG for determinism.
-        let sysid_scale = sysid_burst_peak_vpk(self.cfg.sysid_level_db);
-        let mut rng: u64 = self.sysid_seed ^ 0x5EED_1234;
-        let mut drive: Vec<f64> = Vec::with_capacity(n);
-        for _ in 0..n {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            let u = (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
-            drive.push(u * 2.0 * sysid_scale);
-        }
-        taper_burst_ends(&mut drive, (SYSID_BURST_TAPER_S * fs).round() as usize);
+        // The burst: band-limited noise on the identification band, its level in dB
+        // under the drive ceiling (`sysid_burst`).
+        let peak = sysid_burst_peak_vpk(self.cfg.sysid_level_db, self.cfg.drive_vpk_ceiling);
+        let (burst_lo, burst_hi) = sysid_burst_band(self.band, fs);
+        let drive = sysid_burst(n, self.sysid_seed, self.band, fs, peak);
+        self.log.push(EventKind::Note {
+            text: format!(
+                "identification burst: noise band-limited to {burst_lo:.1} to {burst_hi:.1} Hz, \
+                 {} s, peak {} pk ({} dB under {})",
+                (n as f64 / fs * 10.0).round() / 10.0,
+                volts3(peak),
+                self.cfg.sysid_level_db,
+                if self.cfg.drive_vpk_ceiling < SYSID_BURST_FULL_VPK {
+                    format!("the {} V drive ceiling", self.cfg.drive_vpk_ceiling)
+                } else {
+                    format!("{SYSID_BURST_FULL_VPK} V, the cap under a higher drive ceiling")
+                }
+            ),
+        });
 
         // Drive the plant burst through the backend and record the control
         // channel's response, one frame per write (frames_per_tick = 1 shape).
@@ -2200,12 +2296,7 @@ impl SineService {
         // is degenerate `(f, f)`, so widen it to a +-1 octave window around the
         // dwell frequency so the gate assesses the plant near where the test
         // actually excites (a zero-width band gives an empty, meaningless mean).
-        let (b_lo, b_hi) = if (self.band.1 - self.band.0).abs() < 1e-6 {
-            let f = self.band.0.max(df);
-            (f * 0.5, f * 2.0)
-        } else {
-            self.band
-        };
+        let (b_lo, b_hi) = identification_band(self.band, df);
         // The DC bin was dropped, so `coh[i]` is FFT bin `i + 1` (frequency
         // `(i + 1) * df`). Convert the absolute band bins to array indices by
         // subtracting the 1-bin DC offset.
@@ -2220,11 +2311,27 @@ impl SineService {
 
         // Build the feedforward table (target = full profile in g pk). The |H| is
         // response-g per unit NCO drive command.
+        //
+        // Only the bins the burst excited are offered as evidence. Off its band the
+        // drive is nothing, |H| there is noise over nothing, and the trust floor
+        // (a fraction of the largest |H|) would be set by that noise: on a Q 50
+        // sweep it left the in-band bins untrusted and the feedforward 3.8 dB off.
+        let excited = |f: f64| f >= burst_lo && f <= burst_hi;
+        let h_ff: Vec<f64> = freqs
+            .iter()
+            .zip(&h_mag)
+            .map(|(f, h)| if excited(*f) { *h } else { f64::NAN })
+            .collect();
+        let coh_ff: Vec<f64> = freqs
+            .iter()
+            .zip(&coh)
+            .map(|(f, c)| if excited(*f) { *c } else { 0.0 })
+            .collect();
         let profile = self.cfg.profile.clone();
         let ff = FeedforwardTable::from_sysid(
             &freqs,
-            &h_mag,
-            &coh,
+            &h_ff,
+            &coh_ff,
             |f| profile.target_accel_g_pk(f),
             self.cfg.feedforward,
         )
@@ -4846,7 +4953,10 @@ fn measured_pipeline_lag(drive: &[f64], resp: &[f64], fs_hz: f64) -> (usize, f64
     // correlation window is what buys estimate quality and must not be traded for
     // range (Random tried the swap and made it worse).
     let phys_cap = fs_hz.max(1.0) as usize;
-    // SINGLE-FRAME stride, BY CONSTRUCTION. Sine's burst is WHITE to Nyquist
+    // SINGLE-FRAME stride, BY CONSTRUCTION. Sine's burst WAS white to Nyquist
+    // until 2026-12-04; it is now band-limited (`sysid_burst`), never narrower than
+    // a tenth of the rate, so its lobe is ~10 frames and a single-frame grid still
+    // lands on the peak. The history below is why the stride stays at one.
     // (run_sysid's bare xorshift; the chassis proved it - r_rms/d_rms 0.883 is
     // exactly the full-band ZOH loss, 2026-08-08), so the xcorr lobe through
     // the loopback is 2-3 frames and ANY coarser grid steps over the peak:

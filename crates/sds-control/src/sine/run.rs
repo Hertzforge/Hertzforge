@@ -669,8 +669,14 @@ impl Actor {
         self.shared.add_log_data(
             "note",
             format!(
-                "started; identification at {} under full level",
-                db(self.plan.config.ident_level_db)
+                "started; identification at {} under {} V",
+                db(self.plan.config.ident_level_db),
+                super::profile::sig(
+                    hertzforge_sine::service::sysid_burst_reference_vpk(
+                        self.plan.config.drive_vpk_ceiling
+                    ),
+                    4
+                )
             ),
             Some(json!({"action": "start", "level_db": self.plan.config.ident_level_db})),
         );

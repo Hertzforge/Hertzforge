@@ -723,27 +723,40 @@ fn the_built_in_named_without_its_compression_takes_its_declared_default() {
 
 /// The identification burst plays before the loop engages, unclamped by the drive
 /// ceiling. The bench case: a -3 dB burst (0.0354 V pk) under a 0.03 V ceiling was
-/// accepted by configure and by arm. It is refused at `identification.level_db`, and a
-/// burst at the ceiling's own level passes.
+/// accepted by configure and by arm. The burst's level is now under the ceiling (or
+/// 0.05 V, the lower), so at every accepted level it peaks at or under the ceiling:
+/// the bench case peaks at 0.0212 V and configures, and no accepted level or
+/// ceiling can reach the `identification_over_ceiling` refusal, which stays as a
+/// backstop. Red if the burst's reference were ever above the ceiling.
 #[test]
-fn an_identification_burst_over_the_drive_ceiling_is_refused_by_name() {
+fn an_identification_burst_is_never_over_the_drive_ceiling() {
     let mut c = golden();
     set(&mut c, "limits.drive_vpk_ceiling", json!(0.03));
     set(&mut c, "limits.drive_vpk_abort", json!(0.06));
     set(&mut c, "identification.level_db", json!(-3));
-    let got = refusals(&c, 1);
-    assert!(
-        got.iter()
-            .any(|(r, f)| r == "identification_over_ceiling" && f == "identification.level_db"),
-        "{got:?}"
-    );
-    // -4.4 dB peaks at 0.0301 V, still over; -4.5 dB at 0.0297 V is under.
-    set(&mut c, "identification.level_db", json!(-4.4));
-    assert!(refusals(&c, 1)
-        .iter()
-        .any(|(r, _)| r == "identification_over_ceiling"));
-    set(&mut c, "identification.level_db", json!(-4.5));
     assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+    let bench = hertzforge_sine::service::sysid_burst_peak_vpk(-3.0, 0.03);
+    assert!((bench - 0.0212).abs() < 0.0001, "{bench}");
+    for ceiling in [1e-4, 0.001, 0.03, 0.05, 0.0707, 1.0, 10.0] {
+        for tenth in -600..=0 {
+            let level = tenth as f64 / 10.0;
+            let peak = hertzforge_sine::service::sysid_burst_peak_vpk(level, ceiling);
+            assert!(
+                peak <= ceiling * (1.0 + 1e-12) && peak <= 0.05 * (1.0 + 1e-12),
+                "{level} dB under a {ceiling} V ceiling peaks at {peak} V"
+            );
+        }
+        set(&mut c, "limits.drive_vpk_ceiling", json!(ceiling));
+        set(&mut c, "limits.drive_vpk_abort", json!(ceiling * 2.0));
+        set(&mut c, "identification.level_db", json!(0));
+        assert!(
+            !refusals(&c, 1)
+                .iter()
+                .any(|(r, _)| r == "identification_over_ceiling"),
+            "{ceiling}: {:?}",
+            refusals(&c, 1)
+        );
+    }
 }
 
 /// An abort equal to the ceiling is allowed but aborts the run the first time the drive

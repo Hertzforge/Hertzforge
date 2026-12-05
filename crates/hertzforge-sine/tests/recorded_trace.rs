@@ -50,6 +50,14 @@
 //! tone (its reading moved up to 1.45 times), and the slow bar's servo level
 //! is at most 0.16 dB and its drive at most 1.9 % from before on the sampled
 //! ticks.
+//!
+//! Re-recorded a third time that day for the identification burst: noise
+//! band-limited to the identification band (an octave of margin, at least a
+//! tenth of the rate wide) at its level under the drive ceiling or 0.05 V, the
+//! lower, and the feedforward offered only the bins the burst excited. Every
+//! run's end, trip, tick and notch counts are the same; on the sampled ticks the
+//! drive moved at most 0.24 %, the reading at most 0.39 % and the servo's level
+//! at most 0.021 dB.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
