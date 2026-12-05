@@ -68,14 +68,21 @@ fn end_entry(log: &[Value], outcome: &str) -> Value {
         .clone()
 }
 
-/// No entry credits a person or a stop command with an end nobody sent.
+/// No entry credits a person or a stop command with an end nobody sent. The seat
+/// holder is named only by what it sent: an arm's acknowledgement.
 fn credits_nobody(log: &[Value]) {
     for e in log {
         let t = e["text"].as_str().unwrap_or_default();
         assert!(
-            !t.contains("operator stop") && !t.contains("the operator") && !t.contains("Shell"),
+            !t.contains("operator stop") && !t.contains("the operator"),
             "an entry credits a stop nobody sent: {t}"
         );
+        if e["kind"] != "override" {
+            assert!(
+                !t.contains("Shell"),
+                "an entry credits a stop nobody sent: {t}"
+            );
+        }
     }
 }
 
@@ -191,6 +198,15 @@ async fn a_sine_protection_abort_is_credited_to_nobody() {
     let last = end_entry(&log, "aborted");
     assert_eq!(last["data"]["by"], Value::Null, "{last}");
     credits_nobody(&log);
+    // The acknowledgement names the seat holder whose words it carries.
+    let ack = log
+        .iter()
+        .find(|e| e["kind"] == "override")
+        .unwrap_or_else(|| panic!("no acknowledgement in the log: {log:?}"));
+    assert_eq!(
+        ack["text"], "acknowledgement from Shell (controller): a displacement abort is the test",
+        "{ack}"
+    );
 }
 
 /// The proceed from Sine's review hold names the seat holder that sent it: here an
