@@ -342,7 +342,8 @@ impl Service {
 
     pub(super) async fn mimo_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_mimo(conn).await?;
-        run.with(|d| d.proceed())?;
+        let by = self.sender(conn).await;
+        run.with(|d| d.proceed(&by))?;
         Ok(run.status().1)
     }
 
@@ -486,7 +487,8 @@ impl Service {
                 ))
             }
         };
-        let p = run.with(|d| d.iterate_prediction(law))?;
+        let by = self.sender(conn).await;
+        let p = run.with(|d| d.iterate_prediction(law, &by))?;
         Ok(json!({"prediction": mview::prediction_json(&p)}))
     }
 

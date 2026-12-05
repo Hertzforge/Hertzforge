@@ -285,7 +285,14 @@ async fn a_real_run_goes_from_setup_to_full_level_and_a_ramped_stop() {
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
     assert_eq!(done["phase"], "stopped");
     // No text words the sender of the stop or the abort as the operator.
-    support::names_no_operator(&support::texts_of(&record_log(&done).await, &done));
+    let log = record_log(&done).await;
+    support::names_no_operator(&support::texts_of(&log, &done));
+    // The new predictions and the proceed name the seat holder that asked.
+    support::assert_sent_by(
+        &log,
+        &[("action", "iterate_prediction"), ("action", "proceed")],
+        "Shell (controller)",
+    );
     let i = obs
         .wait_for("the report", LONG, |e| e.topic() == "mimo_random.report")
         .await;

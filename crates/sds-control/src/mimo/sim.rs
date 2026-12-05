@@ -501,10 +501,11 @@ impl MimoRunDriver for SimulatedMimoDriver {
         Ok(())
     }
 
-    fn proceed(&mut self) -> Result<(), MethodError> {
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError> {
         self.advance();
         match self.step {
             Step::Review { failed: false, .. } => {
+                self.log.push(format!("proceed asked by {by}"));
                 self.step = Step::Engaged {
                     t: self.clock.now(),
                 };
@@ -559,6 +560,7 @@ impl MimoRunDriver for SimulatedMimoDriver {
     fn iterate_prediction(
         &mut self,
         law: Option<(LawRef, Map<String, Value>)>,
+        by: &str,
     ) -> Result<Prediction, MethodError> {
         self.advance();
         self.require(
@@ -575,6 +577,8 @@ impl MimoRunDriver for SimulatedMimoDriver {
             None => (self.law.clone(), self.setup().law.params.clone()),
         };
         let p = self.predict(iteration, law, &params);
+        self.log
+            .push(format!("a new prediction asked by {by} (law {})", p.law.id));
         self.prediction = Some(p.clone());
         Ok(p)
     }

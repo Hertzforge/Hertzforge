@@ -832,6 +832,7 @@ enum Cmd {
         reply: Reply<()>,
     },
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Override {
@@ -842,6 +843,7 @@ enum Cmd {
     },
     Iterate {
         law: Option<(LawRef, Map<String, Value>)>,
+        by: String,
         reply: Reply<Prediction>,
     },
     Exclude {
@@ -1245,8 +1247,9 @@ impl MimoRunDriver for ServiceDriver {
         Some(self.handle.clone())
     }
 
-    fn proceed(&mut self) -> Result<(), MethodError> {
-        self.ask(|reply| Cmd::Proceed { reply }, "Proceeding")
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError> {
+        let by = by.to_owned();
+        self.ask(|reply| Cmd::Proceed { by, reply }, "Proceeding")
     }
 
     fn override_gate(
@@ -1288,8 +1291,10 @@ impl MimoRunDriver for ServiceDriver {
     fn iterate_prediction(
         &mut self,
         law: Option<(LawRef, Map<String, Value>)>,
+        by: &str,
     ) -> Result<Prediction, MethodError> {
-        let p = self.ask(|reply| Cmd::Iterate { law, reply }, "A new prediction")?;
+        let by = by.to_owned();
+        let p = self.ask(|reply| Cmd::Iterate { law, by, reply }, "A new prediction")?;
         self.law = p.law.clone();
         Ok(p)
     }
@@ -1976,8 +1981,15 @@ impl Actor {
                 }
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
+            Cmd::Proceed { by, reply } => {
                 let r = self.proceed_cmd();
+                if r.is_ok() {
+                    self.shared.log_line_data(
+                        "operator",
+                        format!("proceed asked by {by}"),
+                        Some(json!({"action": "proceed", "by": by})),
+                    );
+                }
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -2001,8 +2013,16 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Iterate { law, reply } => {
+            Cmd::Iterate { law, by, reply } => {
                 let r = self.iterate_cmd(law);
+                if let Ok(p) = &r {
+                    self.shared.log_line_data(
+                        "operator",
+                        format!("a new prediction asked by {by} (law {})", p.law.id),
+                        Some(json!({"action": "iterate_prediction", "law": p.law.id,
+                                    "iteration": p.iteration, "by": by})),
+                    );
+                }
                 self.publish();
                 let _ = reply.send(r);
             }
