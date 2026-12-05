@@ -12,7 +12,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use support::{options, serve, sim_config, Client};
+use support::{assert_sent_by, options, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(300);
 
@@ -301,6 +301,7 @@ async fn a_random_proceed_and_stop_name_the_agent_that_sent_them() {
     c.ok("random.start", json!({})).await;
     c.wait_state("review", LONG).await;
     c.ok("random.proceed", json!({})).await;
+    c.ok("random.mode", json!({"mode": "auto"})).await;
     c.ok("random.stop", json!({})).await;
     let end = c.wait_state("finished", LONG).await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
@@ -317,4 +318,10 @@ async fn a_random_proceed_and_stop_name_the_agent_that_sent_them() {
     assert_eq!(proceed["data"]["by"], AGENT_SEAT, "{proceed}");
     let last = end_entry(&log, "operator_stop");
     assert_eq!(last["data"]["by"], AGENT_SEAT, "{last}");
+    // The start (its arm) and the mode change name it too.
+    assert_sent_by(
+        &log,
+        &[("action", "arm"), ("action", "start"), ("action", "mode")],
+        AGENT_SEAT,
+    );
 }

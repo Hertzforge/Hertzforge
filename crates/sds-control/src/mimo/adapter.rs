@@ -936,8 +936,11 @@ impl MimoRunHandle for Handle {
 
     fn stop(&self, outcome: StopOutcome, by: &str) {
         self.request_end(outcome.name(), by);
-        self.shared
-            .log_line("operator", format!("{} by {by}", outcome.name()));
+        self.shared.log_line_data(
+            "operator",
+            format!("{} by {by}", outcome.name()),
+            Some(json!({"action": "stop", "outcome": outcome.name(), "by": by})),
+        );
         let phase = lock(&self.shared.published).status.phase;
         let ramp = lock(&self.shared.ramp).clone();
         let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
@@ -954,8 +957,11 @@ impl MimoRunHandle for Handle {
 
     fn abort(&self, by: &str) {
         self.request_end("operator_abort", by);
-        self.shared
-            .log_line("operator", format!("operator_abort by {by}"));
+        self.shared.log_line_data(
+            "operator",
+            format!("operator_abort by {by}"),
+            Some(json!({"action": "abort", "by": by})),
+        );
         if let Some(tx) = self.sender() {
             let _ = self.shared.signal.fetch_max(ABORT, Ordering::SeqCst);
             let _ = tx.send(Cmd::Abort { by: by.to_owned() });
@@ -1329,6 +1335,7 @@ impl MimoRunDriver for ServiceDriver {
         &mut self,
         path: &Path,
         table: &ChannelTable,
+        by: &str,
     ) -> Result<IdentificationInfo, MethodError> {
         let Some(setup) = self.setup.clone() else {
             return Err(refused(
@@ -1382,9 +1389,10 @@ impl MimoRunDriver for ServiceDriver {
             .with_detail(json!({"setup_hash": want, "identification_hash": set.setup_hash})));
         }
         self.pending_ident = Some(path.to_path_buf());
-        self.shared.log_line(
+        self.shared.log_line_data(
             "operator",
             format!("identification to load from {}", path.display()),
+            Some(json!({"action": "load_identification", "by": by})),
         );
         Ok(info_of(path, &set))
     }
@@ -2243,8 +2251,11 @@ impl Actor {
                     *lock(&self.shared.ramp) = None;
                     return Err(e);
                 }
-                self.shared
-                    .log_line("operator", format!("started: {}", reference.source));
+                self.shared.log_line_data(
+                    "operator",
+                    format!("started: {}", reference.source),
+                    Some(json!({"action": "start", "by": ctx.by})),
+                );
                 if let Some(dir) = pending {
                     let loaded = self.load_cmd(&dir).and_then(|()| {
                         // Straight on to the prediction when the loaded set passes
@@ -2722,9 +2733,10 @@ impl Actor {
             text: ack.to_owned(),
             reason: holds,
         });
-        self.shared.log_line(
+        self.shared.log_line_data(
             "override",
             format!("override ({}) by {by}: {ack}", holds.name()),
+            Some(json!({"what": holds.name(), "acknowledgement": ack, "by": by})),
         );
         match r {
             Ok(Some(Ok(()))) => Ok(()),
@@ -2821,9 +2833,13 @@ impl Actor {
                     .unwrap_or_else(|| format!("control {i}"))
             })
             .collect();
-        self.shared.log_line(
+        self.shared.log_line_data(
             "override",
             format!("excluded at the gate by {by}: {} ({ack})", names.join(", ")),
+            Some(
+                json!({"what": "exclude", "controls": names, "acknowledgement": ack,
+                        "by": by}),
+            ),
         );
         self.record_tick();
         self.record_reduced_reference();

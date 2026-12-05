@@ -324,7 +324,7 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn sine_arm_context(&self, run: &SineRun) -> Result<ArmContext, MethodError> {
+    async fn sine_arm_context(&self, run: &SineRun, by: String) -> Result<ArmContext, MethodError> {
         let (revision, devices) = {
             let inner = self.inner.lock().await;
             (inner.table.revision, inner.stations.devices().to_vec())
@@ -397,6 +397,7 @@ impl Service {
             law,
             revision,
             devices,
+            by,
         })
     }
 
@@ -461,7 +462,7 @@ impl Service {
             }
             run
         };
-        let ctx = self.sine_arm_context(&run).await?;
+        let ctx = self.sine_arm_context(&run, self.sender(conn).await).await?;
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
         } else {
@@ -533,14 +534,16 @@ impl Service {
             }
         };
         let run = self.controlled_sine(conn).await?;
-        run.ask(|reply| Cmd::Mode { mode, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"mode": config::mode_name(mode)}))
     }
 
     pub(super) async fn sine_hold(&self, conn: &Conn, on: bool) -> Result<Value, MethodError> {
         let run = self.controlled_sine(conn).await?;
-        run.ask(|reply| Cmd::Hold { on, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Hold { on, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -557,7 +560,8 @@ impl Service {
     pub(super) async fn sine_reverse(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_sine(conn).await?;
         Self::sine_sweep_only(&run, "Reversing the sweep")?;
-        run.ask(|reply| Cmd::Reverse { reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Reverse { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -572,8 +576,16 @@ impl Service {
         })?;
         let run = self.controlled_sine(conn).await?;
         Self::sine_sweep_only(&run, "A jog")?;
+        let by = self.sender(conn).await;
         let f = run
-            .ask(|reply| Cmd::Jog { delta_hz, reply }, wait_for(&run))
+            .ask(
+                |reply| Cmd::Jog {
+                    delta_hz,
+                    by,
+                    reply,
+                },
+                wait_for(&run),
+            )
             .await?;
         Ok(json!({"frequency_hz": num(config::round(f, 3))}))
     }
@@ -602,8 +614,9 @@ impl Service {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
+        let by = self.sender(conn).await;
         let f = run
-            .ask(|reply| Cmd::GoTo { hz, reply }, wait_for(&run))
+            .ask(|reply| Cmd::GoTo { hz, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"frequency_hz": num(config::round(f, 3))}))
     }

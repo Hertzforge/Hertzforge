@@ -237,6 +237,8 @@ pub struct ArmContext {
     pub law_budget: Option<std::time::Duration>,
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -267,15 +269,18 @@ pub enum Cmd {
     },
     Mode {
         mode: LevelMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     GoTo {
         hz: f64,
         relative: bool,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -356,6 +361,10 @@ struct Actor {
     level_since_s: f64,
     in_alarm: Vec<bool>,
     operator_hold: bool,
+    /// The sender of the hold or resume the controller has not yet reported.
+    hold_by: Option<String>,
+    /// The sender of the go to the controller has not yet reported.
+    goto_by: Option<String>,
     acc: Acc,
     last_request: Option<(&'static str, bool)>,
     tick_s: f64,
@@ -432,6 +441,8 @@ pub fn spawn(
             level_since_s: 0.0,
             in_alarm: Vec::new(),
             operator_hold: false,
+            hold_by: None,
+            goto_by: None,
             acc: Acc::default(),
             last_request: None,
             tick_s: 0.0,
@@ -577,22 +588,23 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, by);
                 self.publish();
                 let _ = reply.send(r);
             }
             Cmd::GoTo {
                 hz,
                 relative,
+                by,
                 reply,
             } => {
-                let r = self.goto_cmd(hz, relative);
+                let r = self.goto_cmd(hz, relative, by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -651,6 +663,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -663,7 +676,7 @@ impl Actor {
         self.shared.add_log_data(
             "note",
             format!("started; identification at {} under full level", db(level)),
-            Some(json!({"action": "start", "level_db": level})),
+            Some(json!({"action": "start", "level_db": level, "by": by})),
         );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -683,6 +696,7 @@ impl Actor {
 
     /// Feasibility, the station, the arm gate and the record. Nothing is driven.
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let w = self.plan.config.clone();
         // Feasibility first: a blocked run opens nothing.
@@ -962,7 +976,7 @@ impl Actor {
         self.lock = lock;
         self.hardware = hardware;
         self.set(State::Armed, "armed");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "station",
             format!(
                 "armed on {} at {} Hz, a {} frame tick, shared clock{}",
@@ -974,6 +988,7 @@ impl Actor {
                     None => String::new(),
                 }
             ),
+            Some(json!({"action": "arm", "by": by})),
         );
         Ok(())
     }
@@ -1366,30 +1381,39 @@ impl Actor {
                     Some(with(json!({"event": "level"}))),
                 )
             }
-            EventKind::Held { by_law } => self.shared.add_log_data(
-                "hold",
-                if by_law {
-                    format!("the schedule held at the law's request at {hz} Hz")
-                } else {
-                    format!("the schedule held at {hz} Hz")
-                },
-                Some(with(json!({"event": "held", "by_law": by_law}))),
-            ),
-            EventKind::Resumed => self.shared.add_log_data(
-                "hold",
-                format!("the schedule resumed at {hz} Hz"),
-                Some(with(json!({"event": "resumed"}))),
-            ),
-            EventKind::ManualFrequency { to_hz } => self.shared.add_log_data(
-                "note",
-                format!(
-                    "a go-to command sent the tone to {} Hz from {hz} Hz",
-                    num(round(to_hz, 2))
-                ),
-                Some(with(
-                    json!({"event": "manual_frequency", "to_hz": num(round(to_hz, 4))}),
-                )),
-            ),
+            EventKind::Held { by_law } => {
+                // A hold the law asked for has no sender; a hold command's has.
+                let by = if by_law { None } else { self.hold_by.take() };
+                self.shared.add_log_data(
+                    "hold",
+                    if by_law {
+                        format!("the schedule held at the law's request at {hz} Hz")
+                    } else {
+                        format!("the schedule held at {hz} Hz")
+                    },
+                    Some(with(json!({"event": "held", "by_law": by_law, "by": by}))),
+                )
+            }
+            EventKind::Resumed => {
+                let by = self.hold_by.take();
+                self.shared.add_log_data(
+                    "hold",
+                    format!("the schedule resumed at {hz} Hz"),
+                    Some(with(json!({"event": "resumed", "by": by}))),
+                )
+            }
+            EventKind::ManualFrequency { to_hz } => {
+                let by = self.goto_by.take();
+                self.shared.add_log_data(
+                    "note",
+                    format!(
+                        "a go-to command sent the tone to {} Hz from {hz} Hz",
+                        num(round(to_hz, 2))
+                    ),
+                    Some(with(json!({"event": "manual_frequency",
+                                     "to_hz": num(round(to_hz, 4)), "by": by}))),
+                )
+            }
             EventKind::NotchIn { depth } => self.shared.add_log_data(
                 "notch",
                 format!(
@@ -1835,7 +1859,7 @@ impl Actor {
         Ok(to)
     }
 
-    fn mode_cmd(&mut self, mode: LevelMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: LevelMode, by: &str) -> Result<(), MethodError> {
         if self.view.state.is_live() {
             return Err(refuse(
                 "mode_fixed",
@@ -1854,13 +1878,16 @@ impl Actor {
             self.shared.add_log_data(
                 "note",
                 format!("ladder mode {}", super::config::mode_name(mode)),
-                Some(json!({"action": "mode", "mode": super::config::mode_name(mode)})),
+                Some(
+                    json!({"action": "mode", "mode": super::config::mode_name(mode),
+                            "by": by}),
+                ),
             );
         }
         Ok(())
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: String) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1868,12 +1895,13 @@ impl Actor {
             ));
         }
         self.send(if on { Command::Hold } else { Command::Resume })?;
+        self.hold_by = Some(by);
         self.operator_hold = on;
         self.view.held = on;
         Ok(())
     }
 
-    fn goto_cmd(&mut self, hz: f64, relative: bool) -> Result<f64, MethodError> {
+    fn goto_cmd(&mut self, hz: f64, relative: bool, by: String) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "Moving the frequency"));
         }
@@ -1884,6 +1912,7 @@ impl Actor {
             hz
         };
         self.send(Command::GoTo(to))?;
+        self.goto_by = Some(by);
         Ok(to)
     }
 

@@ -1,8 +1,8 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden MIMO Sine\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 16384 Hz, a 819 frame tick, shared clock, structure sine-linear-4x4"}
+{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 16384 Hz, a 819 frame tick, shared clock, structure sine-linear-4x4","data":{"action":"arm","by":"Shell (controller)"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification at -20 dB under full level","data":{"action":"start","level_db":-20.0}}
+{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification at -20 dB under full level","data":{"action":"start","level_db":-20.0,"by":"Shell (controller)"}}
 {"seq":5,"at_unix":1794240005.25,"frame":45056,"kind":"station","text":"the station started for the identification with 8 frames ahead of the first drive frame (4 from the engine's first update, 4 in the engine's queue)","data":{"event":"station_start","phase":"identification","frames_ahead":8,"lead_in_frames":0,"prefill_frames":4,"queue_frames":4}}
 {"seq":6,"at_unix":1794240006.25,"frame":45056,"kind":"state","text":"sysid to coherence gate","data":{"from":"sysid","to":"coherence_gate","state":"running"}}
 {"seq":7,"at_unix":1794240007.25,"frame":45056,"kind":"gate","text":"identification: band coherence 1 at worst against a gate of 0.5; passed","data":{"coherence_mean":[1.0,1.0,1.0,1.0],"gate_coherence":0.5,"passed":true,"lag_frames":266}}

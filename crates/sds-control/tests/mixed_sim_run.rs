@@ -11,7 +11,7 @@ use sds_control::server::Service;
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::time::Duration;
-use support::{logged, options, record_log, serve, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(240);
 
@@ -315,6 +315,20 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
     assert!(
         parts.iter().any(|t| t.contains("t2") && t.contains("off")),
         "{parts:?}"
+    );
+    // Every command logged names the seat holder that sent it.
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "level"),
+            ("action", "hold"),
+            ("action", "resume"),
+            ("action", "part"),
+            ("action", "adjust"),
+        ],
+        "Shell (controller)",
     );
 }
 

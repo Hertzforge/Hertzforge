@@ -77,6 +77,8 @@ pub struct ArmContext {
     /// The station class the law gate read; the class found at arm must be
     /// the same.
     pub gate_class: StationClass,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
@@ -1011,6 +1013,7 @@ impl Actor {
     }
 
     fn arm_cmd(&mut self, ctx: ArmContext, start: bool) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             MtState::Configured => self.arm(ctx)?,
             MtState::Armed if start => {}
@@ -1031,7 +1034,7 @@ impl Actor {
                     p.map_or(0, |p| p.grid_points),
                     num(p.map_or(0.0, |p| (p.seconds * 10.0).round() / 10.0))
                 ),
-                Some(json!({"action": "start", "plan": p})),
+                Some(json!({"action": "start", "plan": p, "by": by})),
             );
             if let Some(r) = self.record.as_ref() {
                 let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -1051,6 +1054,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let chosen = ctx.law?;
         let cfg = self.plan.cfg.clone();
         let root = ctx.records_root.clone();
@@ -1264,7 +1268,7 @@ impl Actor {
             Some(
                 json!({"class": self.view.station.class, "fs_hz": self.view.fs_hz,
                         "record_len": self.view.record_len, "controls": self.view.controls,
-                        "drives": self.view.drives, "source": self.view.source}),
+                        "drives": self.view.drives, "source": self.view.source, "by": by}),
             ),
         );
         if let Some(t) = law_timing {

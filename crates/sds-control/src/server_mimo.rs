@@ -136,6 +136,7 @@ impl Service {
             run_id: String::new(),
             revision: 0,
             devices: Vec::new(),
+            by: String::new(),
         };
         let parsed = Arc::new(parsed);
         let mut driver = self.new_driver(&ctx);
@@ -305,6 +306,7 @@ impl Service {
                 run_id: run.id.clone(),
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -563,7 +565,7 @@ impl Service {
                 )
             })?
             .to_owned();
-        let (run, table) = {
+        let (run, table, by) = {
             let inner = self.inner.lock().await;
             inner.session.require_controller(conn.id)?;
             let run = inner.mimo.clone().ok_or_else(|| {
@@ -573,12 +575,13 @@ impl Service {
                     "MIMO Random is not set up; send a setup first.",
                 )
             })?;
-            (run, inner.table.table.clone())
+            let by = inner.session.client_name(conn.id, &conn.peer);
+            (run, inner.table.table.clone(), by)
         };
         let info = tokio::task::spawn_blocking(move || {
             let p = std::path::PathBuf::from(&path);
             if load {
-                run.with(|d| d.load_identification(&p, &table))
+                run.with(|d| d.load_identification(&p, &table, &by))
             } else {
                 run.with(|d| d.save_identification(&p))
             }

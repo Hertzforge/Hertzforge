@@ -377,7 +377,11 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn mimo_twr_arm_context(&self, run: &MtRun) -> Result<ArmContext, MethodError> {
+    async fn mimo_twr_arm_context(
+        &self,
+        run: &MtRun,
+        by: String,
+    ) -> Result<ArmContext, MethodError> {
         let w = run.wire.clone();
         let (tbl, station_plan, hardware, gate_class, revision, devices) = {
             let inner = self.inner.lock().await;
@@ -454,6 +458,7 @@ impl Service {
             revision,
             devices,
             gate_class,
+            by,
         })
     }
 
@@ -504,7 +509,10 @@ impl Service {
             }
             run
         };
-        let ctx = Box::new(self.mimo_twr_arm_context(&run).await?);
+        let ctx = Box::new(
+            self.mimo_twr_arm_context(&run, self.sender(conn).await)
+                .await?,
+        );
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)

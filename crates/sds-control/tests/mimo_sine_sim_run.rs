@@ -10,7 +10,7 @@ use sds_control::server::Service;
 use serde_json::{json, Value};
 use std::time::Duration;
 use support::msine::{self, config, controller, dwell, opts, stepped, sweep};
-use support::{logged, record_log, serve, Client};
+use support::{assert_sent_by, logged, record_log, serve, Client};
 
 async fn client() -> Client {
     let svc = Service::with_options(opts(Duration::from_secs(600)));
@@ -276,6 +276,19 @@ async fn mimo_sine_hold_resume_and_a_manual_frequency_act_on_a_sweep() {
         .filter_map(|e| e["kind"].as_str())
         .collect();
     assert!(kinds.contains(&"hold"), "{kinds:?}");
+    // Every command logged names the seat holder that sent it: the go to and
+    // the jog are the controller's manual frequency events.
+    assert_sent_by(
+        &record_log(&end).await,
+        &[
+            ("action", "arm"),
+            ("action", "start"),
+            ("event", "held"),
+            ("event", "resumed"),
+            ("event", "manual_frequency"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 /// The proceed past the review hold and the stop name the seat holder that sent
@@ -287,6 +300,8 @@ async fn mimo_sine_the_proceed_and_the_stop_name_the_seat_holder() {
     let mut cfg = config("sine-linear-4x4", 4, 0, 4, dwell(80.0, 600.0), "matrix");
     cfg["identification"]["review"] = json!(true);
     c.ok("mimo_sine.configure", json!({"config": cfg})).await;
+    c.ok("mimo_sine.mode", json!({"mode": "manual"})).await;
+    c.ok("mimo_sine.mode", json!({"mode": "auto"})).await;
     c.ok("mimo_sine.start", json!({})).await;
     msine::state(&mut c, "review").await;
     c.ok("mimo_sine.proceed", json!({})).await;
@@ -304,6 +319,9 @@ async fn mimo_sine_the_proceed_and_the_stop_name_the_seat_holder() {
     assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
     let last = logged(&log, "outcome", "operator_stop");
     assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
+    // The mode changes before the arm are logged before the run folder opens,
+    // and keep their sender in it.
+    assert_sent_by(&log, &[("action", "mode")], "Shell (controller)");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

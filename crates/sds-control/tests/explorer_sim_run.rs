@@ -15,7 +15,7 @@ use sds_control::station::{FixedScanner, SIM_RESONANCES};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use support::{options, serve, Client};
+use support::{assert_sent_by, options, serve, Client};
 
 const LONG: Duration = Duration::from_secs(30);
 const FS: f64 = 12_800.0;
@@ -194,16 +194,25 @@ async fn explorer_sim_1_dwells_meet_the_stations_response_and_the_peak_is_a_mode
         assert!(Instant::now() < deadline);
         listen(&mut r.c, Duration::from_millis(50)).await;
     }
-    let recorded: Vec<u64> =
+    let entries: Vec<Value> =
         std::fs::read_to_string(std::path::Path::new(&folder).join("log.jsonl"))
             .unwrap()
             .lines()
             .map(|l| serde_json::from_str::<Value>(l).unwrap())
-            .filter(|l| l["kind"] == "intent" && l["data"]["verb"] == "steer")
-            .map(|l| l["data"]["frame"].as_u64().unwrap())
-            .take(frames.len())
             .collect();
+    let recorded: Vec<u64> = entries
+        .iter()
+        .filter(|l| l["kind"] == "intent" && l["data"]["verb"] == "steer")
+        .map(|l| l["data"]["frame"].as_u64().unwrap())
+        .take(frames.len())
+        .collect();
     assert_eq!(recorded, frames);
+    // Every intent names the seat holder that sent it.
+    assert_sent_by(
+        &entries,
+        &[("verb", "steer"), ("verb", "sweep"), ("verb", "stop")],
+        "Shell (controller)",
+    );
     drop(r.svc);
 }
 

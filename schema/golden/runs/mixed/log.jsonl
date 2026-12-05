@@ -1,6 +1,6 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden Mixed Mode\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, a 410 frame tick, shared clock","data":{"class":"sim","fs_hz":4096.0,"tick_frames":410}}
+{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, a 410 frame tick, shared clock","data":{"class":"sim","fs_hz":4096.0,"tick_frames":410,"by":"Shell (controller)"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
 {"seq":4,"at_unix":1794240004.25,"frame":9728,"kind":"note","text":"identification at 0.0447 V rms: band coherence 0.988, lag 72 frames"}
 {"seq":5,"at_unix":1794240005.25,"frame":9728,"kind":"state","text":"sysid to coherence gate","data":{"from":"sysid","to":"coherence_gate","state":"running"}}

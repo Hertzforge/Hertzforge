@@ -79,6 +79,9 @@ struct Data {
     /// The input frame after the last control sample kept.
     time_end: u64,
     intents: Vec<IntentRecord>,
+    /// The senders of the steers, sweeps and holds asked of the host whose
+    /// intents are not logged yet, oldest first.
+    intent_by: VecDeque<String>,
     notes: Vec<(&'static str, String)>,
     /// The input frames acquired when the stop began.
     stop_input_frame: Option<u64>,
@@ -119,6 +122,21 @@ impl RunData {
 
     fn take_intents(&self) -> Vec<IntentRecord> {
         std::mem::take(&mut lock(&self.data).intents)
+    }
+
+    /// `by` asks the host for a steer, a sweep or a hold: its intent's log entry
+    /// names them.
+    pub fn intent_asked(&self, by: String) {
+        lock(&self.data).intent_by.push_back(by);
+    }
+
+    /// The host refused the last ask: no intent names its sender.
+    pub fn intent_refused(&self) {
+        lock(&self.data).intent_by.pop_back();
+    }
+
+    fn intent_sender(&self) -> Option<String> {
+        lock(&self.data).intent_by.pop_front()
     }
 
     fn take_notes(&self) -> Vec<(&'static str, String)> {
@@ -611,11 +629,21 @@ impl ExplorerRun {
             }
             let fs = v.grid.fs_hz.max(1.0);
             for i in self.data.take_intents() {
-                self.shared.add_log_data(
-                    "intent",
-                    records::intent_words(&i),
-                    Some(records::intent_json(&i, fs)),
-                );
+                // A steer, a sweep or a hold names its sender; a stop names the
+                // stop's sender, or nobody when a limit or the service stopped.
+                let by = match i.kind {
+                    IntentKind::Stop {
+                        cause: StopCause::Operator,
+                    } => self.shared.ended_by(),
+                    IntentKind::Stop { .. } => None,
+                    _ => self.data.intent_sender(),
+                };
+                let mut data = records::intent_json(&i, fs);
+                if let Value::Object(m) = &mut data {
+                    m.insert("by".into(), json!(by));
+                }
+                self.shared
+                    .add_log_data("intent", records::intent_words(&i), Some(data));
             }
             for (kind, text) in self.data.take_notes() {
                 self.shared.add_log(kind, text);

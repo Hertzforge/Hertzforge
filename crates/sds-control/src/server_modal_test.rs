@@ -334,7 +334,8 @@ impl Service {
                 format!("modal_test.{method} needs a started test."),
             ));
         }
-        let r = tokio::task::spawn_blocking(move || run.call(cmd))
+        let by = self.sender(conn).await;
+        let r = tokio::task::spawn_blocking(move || run.call(cmd, by))
             .await
             .map_err(|e| MethodError::internal(format!("the call failed: {e}")))?;
         let run = self.inner.lock().await.modal_test.clone();

@@ -379,7 +379,7 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn srs_arm_context(&self, run: &SrsRun) -> Result<ArmContext, MethodError> {
+    async fn srs_arm_context(&self, run: &SrsRun, by: String) -> Result<ArmContext, MethodError> {
         let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
             inner.table.arm_gate()?;
@@ -472,6 +472,7 @@ impl Service {
             law_values,
             revision,
             devices,
+            by,
         })
     }
 
@@ -536,7 +537,7 @@ impl Service {
             }
             run
         };
-        let ctx = self.srs_arm_context(&run).await?;
+        let ctx = self.srs_arm_context(&run, self.sender(conn).await).await?;
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
@@ -624,9 +625,10 @@ impl Service {
         if run.wire.mode == ShockRunMode::Auto {
             return Err(srun::wrong_mode("A level change"));
         }
+        let by = self.sender(conn).await;
         let level = run
             .jobs
-            .ask(|reply| Cmd::Level { to, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": num(config::round(level, 2))}))
     }

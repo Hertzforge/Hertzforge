@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 use support::schema::Schema;
-use support::{logged, options, record_log, serve, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -213,6 +213,18 @@ async fn sim_2_manual_verbs_then_a_stop_inside_a_play() {
     assert!(end["end"]["frames_done"].as_u64().unwrap() > 2000);
     let rows = c.ok("twr.plays", json!({})).await["next"].as_u64().unwrap();
     assert_eq!(end["end"]["play"], rows, "the cancelled play has no row");
+    // Every command logged names the seat holder that sent it.
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("action", "level"),
+            ("action", "play"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

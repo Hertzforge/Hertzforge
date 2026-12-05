@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{logged, options, record_log, serve, sim_config, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -233,6 +233,40 @@ async fn an_srs_run_records_under_the_data_root_at_the_station_rate() {
     assert_eq!(bytes, frames * width * 4);
     assert!(folder.join("law/law.json").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every command the seat holder sends a manual run is logged with its sender:
+/// the arm, the start, a fire and a level step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_logged_command_names_its_sender() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let id = run_id(&mut c, config("manual")).await;
+    c.ok("srs.arm", json!({})).await;
+    c.ok("srs.start", json!({})).await;
+    c.wait_for("waiting", LONG, |e| {
+        e.topic() == "srs.state"
+            && e.data()["phase"] == "waiting"
+            && e.data()["prediction"].is_object()
+    })
+    .await;
+    c.ok_when_ready("srs.fire", json!({}), LONG).await;
+    c.ok_when_ready("srs.level", json!({"delta_db": 1}), LONG)
+        .await;
+    c.ok("srs.stop", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("action", "fire"),
+            ("kind", "level"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

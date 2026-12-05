@@ -225,6 +225,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -248,6 +250,7 @@ pub enum Cmd {
     },
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
@@ -256,6 +259,7 @@ pub enum Cmd {
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Part {
@@ -267,6 +271,7 @@ pub enum Cmd {
     Adjust {
         key: String,
         value: f64,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -506,8 +511,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -516,8 +521,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -526,8 +531,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Adjust { key, value, reply } => {
-                let r = self.adjust_cmd(&key, value);
+            Cmd::Adjust {
+                key,
+                value,
+                by,
+                reply,
+            } => {
+                let r = self.adjust_cmd(&key, value, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -592,6 +602,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let mut laws = ctx.laws?;
         laws.floor_hinv.damping = self.plan.wire.random.control.damping;
         // The feasibility of the configuration as the core predicts it, against the
@@ -871,7 +882,10 @@ impl Actor {
                 num(super::config::round(fs, 3)),
                 tick_frames
             ),
-            Some(json!({"class": class_name(class), "fs_hz": fs, "tick_frames": tick_frames})),
+            Some(
+                json!({"class": class_name(class), "fs_hz": fs, "tick_frames": tick_frames,
+                        "by": by}),
+            ),
         );
         Ok(())
     }
@@ -1189,7 +1203,7 @@ impl Actor {
 
     // ---- verbs --------------------------------------------------------------------
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: &str) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "A level change"));
         }
@@ -1223,7 +1237,7 @@ impl Actor {
         self.shared.add_log_data(
             "level",
             format!("level to {} dB", num(super::config::round(level, 2))),
-            Some(json!({"action": "level", "level_db": level})),
+            Some(json!({"action": "level", "level_db": level, "by": by})),
         );
         Ok(level)
     }
@@ -1240,7 +1254,7 @@ impl Actor {
         Ok(())
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1261,7 +1275,7 @@ impl Actor {
             } else {
                 "progress resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on, "by": by})),
         );
         Ok(())
     }
@@ -1333,7 +1347,7 @@ impl Actor {
         Ok(on)
     }
 
-    fn adjust_cmd(&mut self, key: &str, value: f64) -> Result<f64, MethodError> {
+    fn adjust_cmd(&mut self, key: &str, value: f64, by: &str) -> Result<f64, MethodError> {
         let Some(svc) = self.svc.as_mut() else {
             return Err(wrong_state(&self.view, "An adjustment"));
         };
@@ -1348,7 +1362,10 @@ impl Actor {
                 self.shared.add_log_data(
                     "law",
                     format!("tone law {key} to {}", num(v)),
-                    Some(json!({"action": "adjust", "role": "tones", "key": key, "value": v})),
+                    Some(
+                        json!({"action": "adjust", "role": "tones", "key": key, "value": v,
+                                "by": by}),
+                    ),
                 );
                 Ok(v)
             }

@@ -64,6 +64,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
@@ -90,14 +92,17 @@ pub enum Cmd {
     },
     Level {
         to: LevelMove,
+        by: String,
         reply: Reply<f64>,
     },
     Train {
         count: u32,
         spacing_s: f64,
+        by: String,
         reply: Reply<()>,
     },
     Burst {
+        by: String,
         reply: Reply<()>,
     },
     Stop {
@@ -381,14 +386,15 @@ impl Actor {
                     self.fire(|e| e.fire());
                 }
             },
-            Cmd::Level { to, reply } => {
-                let r = self.level_cmd(to);
+            Cmd::Level { to, by, reply } => {
+                let r = self.level_cmd(to, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
             Cmd::Train {
                 count,
                 spacing_s,
+                by,
                 reply,
             } => match self.may_fire("A train") {
                 Err(e) => {
@@ -399,12 +405,15 @@ impl Actor {
                     self.shared.add_log_data(
                         "note",
                         format!("train of {count} pulses {} s apart", num(spacing_s)),
-                        Some(json!({"action": "train", "count": count, "spacing_s": spacing_s})),
+                        Some(
+                            json!({"action": "train", "count": count, "spacing_s": spacing_s,
+                                    "by": by}),
+                        ),
                     );
                     self.fire(move |e| e.train(count, spacing_s));
                 }
             },
-            Cmd::Burst { reply } => match self.may_fire("A burst") {
+            Cmd::Burst { by, reply } => match self.may_fire("A burst") {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
@@ -413,7 +422,7 @@ impl Actor {
                     self.shared.add_log_data(
                         "note",
                         "gunfire burst",
-                        Some(json!({"action": "burst"})),
+                        Some(json!({"action": "burst", "by": by})),
                     );
                     self.fire(|e| e.burst());
                 }
@@ -456,6 +465,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -473,7 +483,7 @@ impl Actor {
             ),
             Some(
                 json!({"action": "start", "drive_vrms": self.plan.cfg.sysid_drive_vrms,
-                        "duration_s": self.plan.cfg.sysid_duration_s}),
+                        "duration_s": self.plan.cfg.sysid_duration_s, "by": by}),
             ),
         );
         if let Some(r) = self.record.as_ref() {
@@ -513,6 +523,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let cfg = self.plan.cfg.clone();
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
@@ -596,7 +607,7 @@ impl Actor {
                         a.record_len
                     ),
                     Some(json!({"class": self.view.station.class, "fs_hz": a.fs_hz,
-                                "record_len": a.record_len})),
+                                "record_len": a.record_len, "by": by})),
                 );
                 Ok(())
             }
@@ -811,7 +822,7 @@ impl Actor {
         self.publish();
     }
 
-    fn level_cmd(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, to: LevelMove, by: &str) -> Result<f64, MethodError> {
         if self.plan.cfg.mode == ShockRunMode::Auto {
             return Err(wrong_mode("A level change"));
         }
@@ -887,7 +898,7 @@ impl Actor {
             Some(json!({"level_db": level, "action": match to {
                 LevelMove::Step(d) => json!({"step_db": d}),
                 LevelMove::Rung(i) => json!({"rung": i}),
-            }})),
+            }, "by": by})),
         );
         Ok(level)
     }

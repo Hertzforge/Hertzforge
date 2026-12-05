@@ -67,6 +67,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
@@ -87,6 +89,7 @@ pub enum Cmd {
         reply: Reply<()>,
     },
     Fire {
+        by: String,
         reply: Reply<()>,
     },
     Stop {
@@ -397,12 +400,17 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Fire { reply } => match self.may_fire("A fire") {
+            Cmd::Fire { by, reply } => match self.may_fire("A fire") {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
                 Ok(()) => {
                     let _ = reply.send(Ok(()));
+                    self.shared.add_log_data(
+                        "note",
+                        format!("{by} fired a pulse"),
+                        Some(json!({"action": "fire", "by": by})),
+                    );
                     self.fire();
                 }
             },
@@ -458,6 +466,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured => self.arm(ctx)?,
             State::Armed => {}
@@ -472,7 +481,7 @@ impl Actor {
                 "started; identification at up to {} V rms on every drive",
                 num(self.plan.cfg.drive_vrms)
             ),
-            Some(json!({"action": "start", "drive_vrms": self.plan.cfg.drive_vrms})),
+            Some(json!({"action": "start", "drive_vrms": self.plan.cfg.drive_vrms, "by": by})),
         );
         if let Some(r) = self.record.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -491,6 +500,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let cfg = self.plan.cfg.clone();
         let root = ctx.records_root.clone();
@@ -644,7 +654,8 @@ impl Actor {
             Some(
                 json!({"class": self.view.station.class, "fs_hz": self.view.fs_hz,
                         "requested_fs_hz": cfg.fs_hz, "record_len": self.plan.record_len,
-                        "drives": cfg.drives.len(), "controls": cfg.controls.len()}),
+                        "drives": cfg.drives.len(), "controls": cfg.controls.len(),
+                        "by": by}),
             ),
         );
         Ok(())

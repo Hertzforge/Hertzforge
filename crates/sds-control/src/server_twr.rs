@@ -344,7 +344,7 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn twr_arm_context(&self, run: &TwrRun) -> Result<ArmContext, MethodError> {
+    async fn twr_arm_context(&self, run: &TwrRun, by: String) -> Result<ArmContext, MethodError> {
         let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
             inner.table.arm_gate()?;
@@ -453,6 +453,7 @@ impl Service {
             law,
             revision,
             devices,
+            by,
         })
     }
 
@@ -517,7 +518,7 @@ impl Service {
             }
             run
         };
-        let ctx = self.twr_arm_context(&run).await?;
+        let ctx = self.twr_arm_context(&run, self.sender(conn).await).await?;
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
@@ -573,8 +574,9 @@ impl Service {
     pub(super) async fn twr_play(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "Playback", false)?;
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Play { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Play { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -604,9 +606,10 @@ impl Service {
         };
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "A level change", true)?;
+        let by = self.sender(conn).await;
         let level = run
             .jobs
-            .ask(|reply| Cmd::Level { to, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": num(crate::shock::config::round(level, 2))}))
     }
@@ -623,7 +626,8 @@ impl Service {
         if !matches!(v.state, State::Running | State::Review) {
             return Err(trun::wrong_state(&v, "Freezing the law"));
         }
-        run.jobs.send(Cmd::Freeze { frozen })?;
+        let by = self.sender(conn).await;
+        run.jobs.send(Cmd::Freeze { frozen, by })?;
         Ok(json!({"frozen": frozen}))
     }
 

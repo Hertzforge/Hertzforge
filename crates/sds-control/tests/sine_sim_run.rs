@@ -11,7 +11,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
-use support::{log_texts, options, serve, Client};
+use support::{assert_sent_by, log_texts, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -208,6 +208,7 @@ async fn sim_2_hold_resume_reverse_jog_goto_level_adjust_and_stop() {
         c.ok("sine.state", json!({})).await["law"]["live"]["blend_w"],
         0.2
     );
+    c.ok("sine.mode", json!({"mode": "manual"})).await;
     let log = c.ok("sine.log", json!({})).await;
     assert!(log["entries"]
         .as_array()
@@ -259,6 +260,23 @@ async fn sim_2_hold_resume_reverse_jog_goto_level_adjust_and_stop() {
             assert!(slope <= 132.0, "{slope} dB/s");
         }
     }
+    // Every command logged names the seat holder that sent it.
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("action", "arm"),
+            ("action", "start"),
+            ("action", "hold"),
+            ("action", "resume"),
+            ("action", "A go to"),
+            ("action", "Reversing the sweep"),
+            ("action", "A jog"),
+            ("action", "mode"),
+            ("action", "level"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

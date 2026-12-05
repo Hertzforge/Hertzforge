@@ -2,9 +2,9 @@
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"note","text":"No shaker configured; feasibility NOT evaluated. Arming allowed without a shaker-limit block."}
 {"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"feasibility","text":"feasibility: NotEvaluated","data":{"verdict":"NotEvaluated"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"station","text":"armed on sim at 1280 Hz, 20 Hz lines, 9 in the band, shared clock","data":{"action":"arm","class":"sim","fs_hz":1280.0,"df_hz":20.0,"lines":9}}
+{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"station","text":"armed on sim at 1280 Hz, 20 Hz lines, 9 in the band, shared clock","data":{"action":"arm","class":"sim","fs_hz":1280.0,"df_hz":20.0,"lines":9,"by":"Shell (controller)"}}
 {"seq":5,"at_unix":1794240005.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":6,"at_unix":1794240006.25,"frame":null,"kind":"note","text":"started; system identification at -20.0 dB against the reference","data":{"action":"start","level_db":-20.0}}
+{"seq":6,"at_unix":1794240006.25,"frame":null,"kind":"note","text":"started; system identification at -20.0 dB against the reference","data":{"action":"start","level_db":-20.0,"by":"Shell (controller)"}}
 {"seq":7,"at_unix":1794240007.25,"frame":13312,"kind":"note","text":"identification level step 1: drive 100 uV rms, control 0.000185 rms (0.000150 rms correlated with the drive) against 0.178 rms (-61.5 dB)"}
 {"seq":8,"at_unix":1794240008.25,"frame":13312,"kind":"note","text":"identification level step 2: drive 1.00 mV rms, control 0.00158 rms (0.00152 rms correlated with the drive) against 0.178 rms (-41.4 dB)"}
 {"seq":9,"at_unix":1794240009.25,"frame":13312,"kind":"note","text":"identification level step 3: drive 10.0 mV rms, control 0.0136 rms (0.0131 rms correlated with the drive) against 0.178 rms (-22.7 dB)"}

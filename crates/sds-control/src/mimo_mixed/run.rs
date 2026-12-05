@@ -215,6 +215,8 @@ pub struct ArmContext {
     pub laws: Result<MimoMixedLaws, MethodError>,
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -237,10 +239,12 @@ pub enum Cmd {
     },
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Override {
@@ -251,6 +255,7 @@ pub enum Cmd {
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Part {
@@ -521,13 +526,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -541,8 +546,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -612,6 +617,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let laws = ctx.laws?;
         let table = ctx.table.clone();
         let station = station::build(&ctx.station, &*ctx.scanner)?;
@@ -818,7 +824,7 @@ impl Actor {
                 class_name(class),
                 num(round(fs, 3)),
             ),
-            Some(json!({"class": class_name(class), "fs_hz": fs, "event": "arm"})),
+            Some(json!({"class": class_name(class), "fs_hz": fs, "event": "arm", "by": by})),
         );
         Ok(())
     }
@@ -1522,7 +1528,7 @@ impl Actor {
 
     // ---- verbs --------------------------------------------------------------------
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: &str) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "A level change"));
         }
@@ -1555,14 +1561,14 @@ impl Actor {
         self.shared.add_log_data(
             "level",
             format!("level to {} dB asked", num(round(level, 2))),
-            Some(json!({"action": "level", "level_db": level})),
+            Some(json!({"action": "level", "level_db": level, "by": by})),
         );
         Ok(level)
     }
 
     /// `mimo_mixed.mode`: automatic or manual, in any state before the end
     /// (Mixed Mode's verb). Before the arm it is kept for the arm.
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         if self.view.state == State::Finished {
             return Err(self.finished_refusal());
         }
@@ -1574,14 +1580,17 @@ impl Actor {
             self.shared.add_log_data(
                 "level",
                 format!("mode {}", crate::random::view::mode_name(mode)),
-                Some(json!({"action": "mode", "mode": crate::random::view::mode_name(mode)})),
+                Some(
+                    json!({"action": "mode", "mode": crate::random::view::mode_name(mode),
+                            "by": by}),
+                ),
             );
         }
         self.view.mode = mode;
         Ok(())
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1602,7 +1611,7 @@ impl Actor {
             } else {
                 "progress resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on, "by": by})),
         );
         Ok(())
     }

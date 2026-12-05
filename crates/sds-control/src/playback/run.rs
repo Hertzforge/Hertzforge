@@ -336,6 +336,8 @@ pub struct StartContext {
     pub record: RecordOptions,
     /// Station seconds per wall second on the simulator.
     pub sim_speed: f64,
+    /// The sender of the start, for its log entry.
+    pub by: String,
 }
 
 /// The service's handle on one configured run.
@@ -670,7 +672,10 @@ impl PlaybackRun {
                 num(self.wire.level_db),
                 num(self.wire.ceiling_v)
             ),
-            Some(json!({"event": "armed", "fs_hz": num(fs), "level_db": num(self.wire.level_db)})),
+            Some(
+                json!({"event": "armed", "fs_hz": num(fs), "level_db": num(self.wire.level_db),
+                        "by": ctx.by}),
+            ),
         );
         let run = self.clone();
         let facts = Facts {

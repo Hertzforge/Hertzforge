@@ -1,8 +1,8 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden MIMO TWR\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 8192 Hz, records of 4096 frames, 4 controls, 4 drives","data":{"class":"sim","fs_hz":8192.0,"record_len":4096,"controls":4,"drives":4,"source":"SIM"}}
+{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 8192 Hz, records of 4096 frames, 4 controls, 4 drives","data":{"class":"sim","fs_hz":8192.0,"record_len":4096,"controls":4,"drives":4,"source":"SIM","by":"Shell (controller)"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification on 128 lines, about 31.7 s","data":{"action":"start","plan":{"grid_points":128,"probe_frames":32768,"frames":4096,"blocks":32,"quiet_frames":4224,"max_steps":5,"seconds":31.71875}}}
+{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification on 128 lines, about 31.7 s","data":{"action":"start","plan":{"grid_points":128,"probe_frames":32768,"frames":4096,"blocks":32,"quiet_frames":4224,"max_steps":5,"seconds":31.71875},"by":"Shell (controller)"}}
 {"seq":5,"at_unix":1794240005.25,"frame":136192,"kind":"state","text":"sysid to awaiting review","data":{"from":"sysid","to":"awaiting_review","state":"review"}}
 {"seq":6,"at_unix":1794240006.25,"frame":136192,"kind":"note","text":"identification passed; the prediction is shown for review","data":{"action":"identified"}}
 {"seq":7,"at_unix":1794240007.25,"frame":136192,"kind":"operator","text":"Shell (controller) proceeded: the first rung plays","data":{"action":"proceed","by":"Shell (controller)"}}

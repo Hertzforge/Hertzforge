@@ -262,6 +262,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -291,21 +293,26 @@ pub enum Cmd {
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Reverse {
+        by: String,
         reply: Reply<()>,
     },
     Jog {
         delta_hz: f64,
+        by: String,
         reply: Reply<f64>,
     },
     GoTo {
         hz: f64,
+        by: String,
         reply: Reply<f64>,
     },
     /// Set a law parameter live; `by` is how the run log names the seat holder who
@@ -598,28 +605,32 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Reverse { reply } => {
-                let r = self.sweep_cmd("Reversing the sweep", |s| s.reverse().map(|_| 0.0));
+            Cmd::Reverse { by, reply } => {
+                let r = self.sweep_cmd("Reversing the sweep", &by, |s| s.reverse().map(|_| 0.0));
                 self.publish();
                 let _ = reply.send(r.map(|_| ()));
             }
-            Cmd::Jog { delta_hz, reply } => {
-                let r = self.sweep_cmd("A jog", |s| s.jog(delta_hz));
+            Cmd::Jog {
+                delta_hz,
+                by,
+                reply,
+            } => {
+                let r = self.sweep_cmd("A jog", &by, |s| s.jog(delta_hz));
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::GoTo { hz, reply } => {
-                let r = self.goto_cmd(hz);
+            Cmd::GoTo { hz, by, reply } => {
+                let r = self.goto_cmd(hz, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -688,6 +699,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -708,7 +720,10 @@ impl Actor {
                     4
                 )
             ),
-            Some(json!({"action": "start", "level_db": self.plan.config.ident_level_db})),
+            Some(
+                json!({"action": "start", "level_db": self.plan.config.ident_level_db,
+                        "by": by}),
+            ),
         );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -733,6 +748,7 @@ impl Actor {
 
     /// Feasibility, the station and the arm gate. Nothing is driven.
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let cfg = self.controller_config(&ctx.table);
         let table = ctx.table.clone();
@@ -1012,7 +1028,7 @@ impl Actor {
         self.svc = Some(svc);
         self.lock = lock;
         self.set(State::Armed, "armed");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "station",
             format!(
                 "armed on {} at {} Hz, a {} frame tick, shared clock",
@@ -1020,6 +1036,7 @@ impl Actor {
                 num(super::config::round(fs, 3)),
                 frames
             ),
+            Some(json!({"action": "arm", "by": by})),
         );
         Ok(())
     }
@@ -1718,7 +1735,7 @@ impl Actor {
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         match self.view.state {
             State::Finished => Err(wrong_state(&self.view, "Changing the ladder mode")),
             State::Configured | State::Blocked => {
@@ -1736,14 +1753,17 @@ impl Actor {
                 self.shared.add_log_data(
                     "note",
                     format!("ladder mode {}", super::config::mode_name(mode)),
-                    Some(json!({"action": "mode", "mode": super::config::mode_name(mode)})),
+                    Some(
+                        json!({"action": "mode", "mode": super::config::mode_name(mode),
+                                "by": by}),
+                    ),
                 );
                 Ok(())
             }
         }
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1763,7 +1783,7 @@ impl Actor {
             } else {
                 "resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "by": by})),
         );
         self.settle_command();
         Ok(())
@@ -1772,6 +1792,7 @@ impl Actor {
     fn sweep_cmd(
         &mut self,
         verb: &str,
+        by: &str,
         act: impl FnOnce(&SineService) -> Result<f64, ServiceError>,
     ) -> Result<f64, MethodError> {
         if !self.plan.config.test.is_sweep() {
@@ -1792,13 +1813,16 @@ impl Actor {
             } else {
                 verb.to_owned()
             },
-            Some(json!({"action": verb, "to_hz": (applied > 0.0).then_some(applied)})),
+            Some(
+                json!({"action": verb, "to_hz": (applied > 0.0).then_some(applied),
+                        "by": by}),
+            ),
         );
         self.settle_command();
         Ok(applied)
     }
 
-    fn goto_cmd(&mut self, hz: f64) -> Result<f64, MethodError> {
+    fn goto_cmd(&mut self, hz: f64, by: &str) -> Result<f64, MethodError> {
         let band = self.plan.config.test.band();
         if self.plan.config.test.is_sweep() && !(hz >= band.0 && hz <= band.1) {
             return Err(refuse(
@@ -1812,7 +1836,7 @@ impl Actor {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
-        self.sweep_cmd("A go to", |s| s.go_to(hz))
+        self.sweep_cmd("A go to", by, |s| s.go_to(hz))
     }
 
     fn adjust_cmd(&mut self, key: &str, value: f64, by: &str) -> Result<f64, MethodError> {
@@ -2853,6 +2877,7 @@ mod tests {
             )),
             revision: 1,
             devices: Vec::new(),
+            by: "the test".into(),
         }
     }
 
@@ -3020,9 +3045,19 @@ mod tests {
         })
         .unwrap();
         wait_until(&r, 30, |v| v.phase == "engaged");
-        ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: true,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!(r.shared.view().held);
-        let f = ask(&r, |reply| Cmd::GoTo { hz: 300.0, reply }).unwrap();
+        let f = ask(&r, |reply| Cmd::GoTo {
+            hz: 300.0,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!((f - 300.0).abs() < 1e-9);
         let at = r.shared.view().frequency_hz.unwrap();
         assert!(
@@ -3030,12 +3065,27 @@ mod tests {
             "a go to lands within 0.5 Hz: {at}"
         );
         // Held, the frequency stays where it is over a chunk of station time.
-        ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: true,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         let after = r.shared.view().frequency_hz.unwrap();
         assert!((after - at).abs() < 0.01, "{at} then {after}");
-        let e = ask(&r, |reply| Cmd::GoTo { hz: 900.0, reply }).unwrap_err();
+        let e = ask(&r, |reply| Cmd::GoTo {
+            hz: 900.0,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap_err();
         assert_eq!(e.reason, Some("out_of_band"));
-        ask(&r, |reply| Cmd::Hold { on: false, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: false,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!(!r.shared.view().held);
         let level = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(0.0),
@@ -3136,13 +3186,23 @@ mod tests {
         ask(&r, |reply| Cmd::Start { ctx: ctx(), reply }).unwrap();
         wait_until(&r, 60, |v| v.phase == "engaged");
         for e in [
-            ask(&r, |reply| Cmd::Reverse { reply }).unwrap_err(),
-            ask(&r, |reply| Cmd::Jog {
-                delta_hz: 5.0,
+            ask(&r, |reply| Cmd::Reverse {
+                by: "the test".into(),
                 reply,
             })
             .unwrap_err(),
-            ask(&r, |reply| Cmd::GoTo { hz: 300.0, reply }).unwrap_err(),
+            ask(&r, |reply| Cmd::Jog {
+                delta_hz: 5.0,
+                by: "the test".into(),
+                reply,
+            })
+            .unwrap_err(),
+            ask(&r, |reply| Cmd::GoTo {
+                hz: 300.0,
+                by: "the test".into(),
+                reply,
+            })
+            .unwrap_err(),
         ] {
             assert_eq!(e.reason, Some("not_a_sweep"));
             assert_eq!(e.detail.as_ref().unwrap()["test"], "dwell");

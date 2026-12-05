@@ -3218,7 +3218,12 @@ impl Service {
     }
 
     /// What a run arms on now: the current table and the selected station.
-    fn arm_context(&self, inner: &Inner, run: &RandomRun) -> Result<ArmContext, MethodError> {
+    fn arm_context(
+        &self,
+        inner: &Inner,
+        run: &RandomRun,
+        conn: &Conn,
+    ) -> Result<ArmContext, MethodError> {
         inner.table.arm_gate()?;
         let report = table::validate(&inner.table.table, &inner.ctx());
         if !report.errors.is_empty() {
@@ -3248,6 +3253,7 @@ impl Service {
             bind: self.opts.bind.clone(),
             revision: inner.table.revision,
             devices: inner.stations.devices().to_vec(),
+            by: inner.session.client_name(conn.id, &conn.peer),
         })
     }
 
@@ -3316,7 +3322,7 @@ impl Service {
                 )
                 .with_detail(json!({ "run_id": id })));
             }
-            let ctx = self.arm_context(&inner, &run)?;
+            let ctx = self.arm_context(&inner, &run, conn)?;
             (run, ctx)
         };
         if start {
@@ -3479,7 +3485,8 @@ impl Service {
             return Err(wrong_state(&v, "Changing the ladder mode"));
         }
         if v.mode != mode {
-            run.ask(|reply| Cmd::Mode { mode, reply }, wait_for(&run))
+            let by = self.sender(conn).await;
+            run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
                 .await?;
         }
         Ok(json!({"mode": view::mode_name(mode)}))

@@ -533,6 +533,16 @@ async fn modal_test_shaker_pause_keeps_the_frames_and_reject_undo_take_the_lates
     .await;
     let folder = PathBuf::from(fin["record"]["folder"].as_str().unwrap());
     record_done(&mut c, &folder).await;
+    // Every command logged names the seat holder that sent it.
+    support::assert_sent_by(
+        &lines(&folder.join("log.jsonl")),
+        &[
+            ("event", "drive_start"),
+            ("event", "drive_stop"),
+            ("action", "clear_point"),
+        ],
+        "Shell (controller)",
+    );
     let _ = std::fs::remove_dir_all(folder.parent().unwrap());
 }
 

@@ -1,4 +1,4 @@
-{"seq":0,"at_unix":1794240000.25,"frame":0,"kind":"operator","text":"started: inline, 8 points from 160 to 166 Hz, on 4 grid lines"}
+{"seq":0,"at_unix":1794240000.25,"frame":0,"kind":"operator","text":"started: inline, 8 points from 160 to 166 Hz, on 4 grid lines","data":{"action":"start","by":"Shell (controller)"}}
 {"seq":1,"at_unix":1794240001.25,"frame":0,"kind":"note","text":"Armed: 4 drives, 4 controls (4 in the control space), 0 limit channels, 1025 lines of 2.000 Hz, band lines 80 to 83, seed 0x4d494d4f52414e44."}
 {"seq":2,"at_unix":1794240002.25,"frame":0,"kind":"state","text":"idle to noise floor","data":{"from":"idle","to":"noise_floor"}}
 {"seq":3,"at_unix":1794240003.25,"frame":24576,"kind":"note","text":"Noise floor measured over 20 frames."}

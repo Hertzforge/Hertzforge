@@ -1,7 +1,7 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden MIMO Mixed Mode\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"note","text":"0.00 s: Armed: 4 controls, 4 drives, 0 limits, 257 lines of 8 Hz at 4096 Hz.","data":{"source":"controller"}}
 {"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, shared clock","data":{"class":"sim","fs_hz":4096.0,"event":"arm"}}
+{"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, shared clock","data":{"class":"sim","fs_hz":4096.0,"event":"arm","by":"Shell (controller)"}}
 {"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
 {"seq":5,"at_unix":1794240005.25,"frame":null,"kind":"identification","text":"identification started","data":{"event":"identification_start"}}
 {"seq":6,"at_unix":1794240006.25,"frame":35328,"kind":"note","text":"7.62 s: Identified at -20.1 dB against the reference after 2 steps; lag 74 frames; 8 frames ahead of the first drive frame.","data":{"source":"controller"}}

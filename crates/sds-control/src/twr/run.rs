@@ -75,6 +75,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
@@ -98,14 +100,17 @@ pub enum Cmd {
         reply: Reply<()>,
     },
     Play {
+        by: String,
         reply: Reply<()>,
     },
     Level {
         to: LevelMove,
+        by: String,
         reply: Reply<f64>,
     },
     Freeze {
         frozen: bool,
+        by: String,
     },
     Stop {
         outcome: &'static str,
@@ -442,17 +447,17 @@ impl Actor {
                 // verb sent on it is refused rather than queued behind it.
                 Ok(()) => self.play_once(Some(reply)),
             },
-            Cmd::Play { reply } => {
-                let r = self.play_cmd();
+            Cmd::Play { by, reply } => {
+                let r = self.play_cmd(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { to, reply } => {
-                let r = self.level_cmd(to);
+            Cmd::Level { to, by, reply } => {
+                let r = self.level_cmd(to, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Freeze { frozen } => {
+            Cmd::Freeze { frozen, by } => {
                 if matches!(self.view.state, State::Running | State::Review) {
                     let _ = self.call("freezing", |e| e.freeze(frozen));
                     self.view.frozen = frozen;
@@ -463,7 +468,8 @@ impl Actor {
                         } else {
                             "the law's corrections resume"
                         },
-                        Some(json!({"action": if frozen { "freeze" } else { "resume" }})),
+                        Some(json!({"action": if frozen { "freeze" } else { "resume" },
+                                    "by": by})),
                     );
                     self.publish();
                 }
@@ -506,6 +512,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -522,7 +529,7 @@ impl Actor {
             ),
             Some(
                 json!({"action": "start", "drive_vrms": num(self.plan.cfg.sysid_drive_vrms),
-                        "duration_s": num(self.plan.cfg.sysid_duration_s)}),
+                        "duration_s": num(self.plan.cfg.sysid_duration_s), "by": by}),
             ),
         );
         if let Some(r) = self.record.as_ref() {
@@ -562,6 +569,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
         // already under its free-space floor.
@@ -656,7 +664,7 @@ impl Actor {
                     Some(json!({"class": self.view.station.class,
                                 "fs_hz": num(crate::shock::view::sig(a.fs_hz, 9)),
                                 "record_len": a.record_len, "section_start": a.section_start,
-                                "section_len": a.section_len})),
+                                "section_len": a.section_len, "by": by})),
                 );
                 Ok(())
             }
@@ -845,7 +853,7 @@ impl Actor {
         Ok(())
     }
 
-    fn play_cmd(&mut self) -> Result<(), MethodError> {
+    fn play_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.plan.cfg.mode == TwrRunMode::Auto {
             return Err(wrong_mode("Playback"));
         }
@@ -874,7 +882,8 @@ impl Actor {
             "note",
             format!("playback begins at {}", level_words(pos.level_db)),
             Some(json!({"action": "play",
-                        "level_db": num(crate::shock::config::round(pos.level_db, 2))})),
+                        "level_db": num(crate::shock::config::round(pos.level_db, 2)),
+                        "by": by})),
         );
         Ok(())
     }
@@ -1240,7 +1249,7 @@ impl Actor {
         r.finish(end);
     }
 
-    fn level_cmd(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, to: LevelMove, by: &str) -> Result<f64, MethodError> {
         // In `auto` a level moves only from the hold a failed gate leaves under the
         // `hold` policy.
         if self.plan.cfg.mode == TwrRunMode::Auto && self.view.phase != "holding" {
@@ -1323,7 +1332,7 @@ impl Actor {
             "level",
             format!("level {}", level_words(level)),
             Some(json!({"action": "level",
-                        "level_db": num(crate::shock::config::round(level, 2))})),
+                        "level_db": num(crate::shock::config::round(level, 2)), "by": by})),
         );
         Ok(level)
     }

@@ -425,6 +425,7 @@ impl Service {
             laws,
             revision,
             devices,
+            by: self.sender(conn).await,
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -551,7 +552,8 @@ impl Service {
                     (_, Some(t)) => LevelTarget::To(t),
                     _ => unreachable!("checked above"),
                 };
-                let level = run.ask(|reply| Cmd::Level { target, reply }, w).await?;
+                let by = self.sender(conn).await;
+                let level = run.ask(|reply| Cmd::Level { target, by, reply }, w).await?;
                 Ok(json!({"level_db": num(config::round(level, 2))}))
             }
             "mixed.mode" => {
@@ -564,7 +566,8 @@ impl Service {
             }
             "mixed.hold" | "mixed.resume" => {
                 let on = method == "mixed.hold";
-                run.ask(|reply| Cmd::Hold { on, reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Hold { on, by, reply }, w).await?;
                 Ok(state())
             }
             "mixed.part" => {
@@ -601,11 +604,13 @@ impl Service {
                 let value = protocol::named_f64(params, "value")?.unwrap_or(0.0);
                 Self::mixed_adjust_check(&run.law.tones, &key, value)?;
                 let k = key.clone();
+                let by = self.sender(conn).await;
                 let got = run
                     .ask(
                         |reply| Cmd::Adjust {
                             key: k,
                             value,
+                            by,
                             reply,
                         },
                         w,

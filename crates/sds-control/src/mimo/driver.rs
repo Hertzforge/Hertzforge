@@ -312,6 +312,9 @@ pub struct StartContext {
     /// and serial numbers), for the run's record.
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the start, for its log entry (empty where a driver is only
+    /// checking a setup).
+    pub by: String,
 }
 
 /// An identification set on disk, as the protocol describes it.
@@ -454,6 +457,7 @@ pub trait MimoRunDriver: Send {
         &mut self,
         _path: &std::path::Path,
         _table: &hertzforge_channel_table::ChannelTable,
+        _by: &str,
     ) -> Result<IdentificationInfo, MethodError> {
         Err(not_offered("Loading an identification set"))
     }
