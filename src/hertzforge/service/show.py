@@ -28,7 +28,7 @@ import numpy as np
 
 from . import views as v
 from .mesh import drawn_mesh, shown_mesh
-from .protocol import ProtocolError, refused
+from .protocol import ProtocolError, core_refusals, refused
 
 #: how the shell numbers records when it asks an operation for some
 FIRST_RECORD = 1
@@ -918,16 +918,15 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
     else:
         from hertzforge.core.shapes import cross_mac
 
-        try:
-            # the two sets as they are compared: one projected onto the other's DOFs when
-            # they are on two geometries, for the MAC and for each pair's alignment
-            ours, theirs, said, report = ((rows, columns, '', None) if first == second
-                                          else project.compared_sets(first, second))
-            values = rows.auto_mac() if first == second else cross_mac(ours, theirs)
-        except NoNodeMatched as error:
-            return _none_matched(first, second, homes, error)
-        except ValueError as error:
-            raise refused(str(error)) from None
+        with core_refusals():
+            try:
+                # the two sets as they are compared: one projected onto the other's DOFs
+                # when they are on two geometries, for the MAC and for each pair's alignment
+                ours, theirs, said, report = ((rows, columns, '', None) if first == second
+                                              else project.compared_sets(first, second))
+                values = rows.auto_mac() if first == second else cross_mac(ours, theirs)
+            except NoNodeMatched as error:
+                return _none_matched(first, second, homes, error)
         # the whole matrix is computed and the picked rows and columns read from it: a
         # pair's MAC does not depend on which other modes are compared
         values = np.asarray(values)[np.ix_(row_modes, column_modes)]
@@ -1603,10 +1602,8 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     # an object picked whole stands for all of it, as on every other plot
     picks = records.get(frf_name, []) or list(range(int(frf.num_records)))
     modes = records.get(set_name) or None
-    try:
+    with core_refusals():
         synth = synthesize_overlay(shapes, frf, records=picks, modes=modes)
-    except ValueError as why:
-        raise refused(str(why)) from None
     if synth is None:
         raise refused(f'no picked record of {frf_name} is at a DOF {set_name} has')
     component = prefs['component']

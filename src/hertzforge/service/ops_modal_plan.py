@@ -29,7 +29,7 @@ from .ops_model import _family, _groups
 from .ops_project import MATCH as TOLERANCE
 from .ops_project import _shape_view
 from .parsing import parse_id_runs, parse_optional_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 
@@ -227,12 +227,10 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
     directions = _useful_directions(blocks)
     if opened:
         triaxial = -(-len(modes) // directions) + 1
-    try:
+    with core_refusals():
         placement = effective_independence(blocks, triaxial, uniaxial, axes=axes,
                                            allowed=measured, sources=places.source,
                                            lowest=lowest_first(shapes, modes))
-    except ValueError as error:
-        raise refused(str(error)) from None
     plan = assemble(shapes, modes, places, blocks, placement)
     mac = plan.shapes.auto_mac()
     worst = float((mac - np.diag(np.diag(mac))).max()) if len(modes) > 1 else 0.0
@@ -262,14 +260,12 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['keep']:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', FewerDirectionsWarning)
-            try:
+            with core_refusals():
                 added = project.plan_instrumentation(
                     source, triaxial, uniaxial, modes=modes,
                     groups=None if every_group else groups, surfaces=kept, edge_angle=angle,
                     axes=list(axes), name=base, edge_distance=distance, unit='m',
                     progress=hook())
-            except ValueError as error:
-                raise refused(str(error)) from None
         rows.append(v.row('Kept', f'{added["geometry"]}, {added["channels"]} and '
                           f'{added["shapes"]}', None, 'pass'))
     else:
@@ -365,15 +361,13 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{params["path"]!r} is not a full path; name where to write the .npz')
     if path and not path.lower().endswith('.npz'):
         path += '.npz'
-    try:
+    with core_refusals():
         model = state_space_model(shapes, table, maximum_frequency=maximum,
                                   rigid_frequency=rigid)
         if path:
             model = project.export_state_space(set_name, table_name, path,
                                                maximum_frequency=maximum,
                                                rigid_frequency=rigid, modes=modes)
-    except (ValueError, TypeError, OSError) as error:
-        raise refused(str(error)) from None
     rows = [v.row('Modes', f'{len(model.mode_frequency)} of {whole.num_shapes}', None, 'info'),
             v.row('Moved up', float(model.lifted), '', 'info'),
             v.row('Left out', float(model.dropped), '', 'info'),
@@ -456,11 +450,9 @@ def project_onto_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     count = len(project[table].dof_strings())
     rows = parse_optional_picks(params['rows'], count, 'row')
     modes = parse_optional_picks(params.get('modes', ''), project[source].num_shapes, 'mode')
-    try:
+    with core_refusals():
         added = project.project_onto_basis(source, onto=table, channels=rows, modes=modes,
                                            distance=params['distance'] or None)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     found = project.geometry_for(added)
     shapes = project[added]
     reading = v.reading(f'{added}: projection', _report_rows(

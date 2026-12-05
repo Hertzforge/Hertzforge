@@ -14,7 +14,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_sine_shock import _record
 from .parsing import parse_numbers
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
@@ -69,10 +69,8 @@ def amplitude_spectrum(project: Any, params: dict[str, Any]) -> list[dict]:
     this window, and the tallest line of one channel read off it."""
     name = params['history']
     history = project[name]
-    try:
+    with core_refusals():
         spectrum = history.amplitude_spectrum(window=params['window'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     count = len(spectrum.response_dof)
     if params['record'] > count:
         raise refused(f'{name} has {count} channels; there is no channel {params["record"]}')
@@ -121,15 +119,11 @@ def resample_reading(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     record = _record(history, params['record'], name)
-    try:
+    with core_refusals():
         rate = float(history.sample_rate) / params['factor']
-    except ValueError as error:
-        raise refused(str(error)) from None
     frequencies = parse_numbers(params['frequencies'], 'a list of frequencies in Hz') or None
-    try:
+    with core_refusals():
         reading = read_resample(history, rate, record, frequencies=frequencies)
-    except ValueError as error:
-        raise refused(str(error)) from None
     looks = (('source', 'As recorded', 'reference'), ('bare', 'Decimated bare', 'abort'),
              ('after', 'Low-passed after', 'tolerance'), ('filtered', 'Filtered first',
                                                           'measured'))

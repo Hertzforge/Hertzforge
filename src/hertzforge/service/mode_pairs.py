@@ -125,12 +125,10 @@ def picked_modes(shapes: Any, picks: Any) -> list[int]:
     order and once each; every mode when none is picked."""
     from hertzforge.core.shapes import picked_modes as chosen
 
-    from .protocol import refused
+    from .protocol import core_refusals
 
-    try:
+    with core_refusals():
         return chosen(shapes, list(picks) if picks else None)
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def mode_axis(label: str, shapes: Any, modes: list[int]) -> dict:

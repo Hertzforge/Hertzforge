@@ -21,7 +21,7 @@ import numpy as np
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import MORE, derived_set, more_histories
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import axes, unit_text
 
 HISTORY = Param('source', 'Time history', 'enum', options_from='objects:time_history')
@@ -137,10 +137,8 @@ def _text(held: Any) -> str:
 
 
 def _rate(history: Any) -> float:
-    try:
+    with core_refusals():
         return float(history.sample_rate)
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def _shown(history: Any, name: str, params: dict[str, Any]) -> int:
@@ -281,12 +279,10 @@ def set_averaging(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['source']
     _own_averaging(project, name)
     history = project[name]
-    try:
+    with core_refusals():
         averaging = Averaging(params['frame_length'], params['overlap'],
                               params['window'], params['frames'], params['start'],
                               params['detrend'], start_set=True)
-    except ValueError as error:
-        raise refused(str(error)) from None
     if not averaging.fits(len(history.abscissa), _rate(history)):
         most = averaging.most_frames(len(history.abscissa), _rate(history))
         raise refused(f'{name} holds {most} such frames from {averaging.start:g} s, '
@@ -337,11 +333,9 @@ def drag_averaging(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['source']
     _own_averaging(project, name)
     history = project[name]
-    try:
+    with core_refusals():
         drawn = Averaging(params['frame_length'], params['overlap'], params['window'], 1,
                           0.0, params['detrend'], start_set=True)
-    except ValueError as error:
-        raise refused(str(error)) from None
     rate = _rate(history)
     moved = spanned(drawn, rate, float(history.abscissa[0]),
                     len(history.abscissa), params['start'], params['stop'],
@@ -360,10 +354,8 @@ def detect_averaging(project: Any, params: dict[str, Any]) -> list[dict]:
     _own_averaging(project, name)
     history = project[name]
     record = _shown(history, name, params)
-    try:
+    with core_refusals():
         found = history.suggest_averaging()
-    except ValueError as error:
-        raise refused(str(error)) from None
     _store_averaging(project, name, found)
     return [_trace(history, name, record, averaging_regions(name, history)),
             _averaging_reading(name, history)]
@@ -387,10 +379,8 @@ def _filtering(history: Any, params: dict[str, Any]) -> Any:
         if not hz < nyquist:
             raise refused(f'the {edge} edge ({hz:g} Hz) must be below half the '
                           f'sample rate ({nyquist:g} Hz)')
-    try:
+    with core_refusals():
         return Filtering(order=params['order'], **edges)
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def band_regions(name: str, filtering: Any, record: int, bottom: float, top: float,
@@ -448,10 +438,8 @@ def filter_spectrum(name: str, history: Any, record: int, filtering: Any,
     from hertzforge.core.filters import response
 
     one, through = _through(history, name, record, filtering)
-    try:
+    with core_refusals():
         recorded, passed = one.amplitude_spectrum(), through.amplitude_spectrum()
-    except ValueError as error:
-        raise refused(str(error)) from None
     f = np.asarray(recorded.frequencies, dtype=float)
     lines = f > 0
     f = f[lines]
@@ -667,10 +655,8 @@ def set_truncation(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} runs from {first:g} s to {last:g} s; the span '
                       f'{start:g} to {stop:g} s is not inside it')
     record = _shown(history, name, params)
-    try:
+    with core_refusals():
         truncation = Truncation(start, stop)
-    except ValueError as error:
-        raise refused(str(error)) from None
     if params.get('keep') and start <= first and stop >= last:
         raise refused(f'the span is the whole of {name}, so nothing would be cut: drag an '
                       'edge of the span on the plot, or type a start or a stop')

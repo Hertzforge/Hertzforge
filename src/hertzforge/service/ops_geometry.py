@@ -33,7 +33,7 @@ from .ops_project import DATA_KINDS
 from .ops_project import MORE as MORE_HISTORIES
 from .ops_project import MORE_RECORDS as MORE_PICKS
 from .parsing import each_picked, parse_id_runs, parse_optional_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 ANY = 'objects:' + '|'.join(SAVED_KINDS)
 
@@ -573,12 +573,10 @@ def add_node(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     placed = _system(geometry, params['placement_cs'])
     moved = _system(geometry, params['displacement_cs'])
-    try:
+    with core_refusals():
         node = geometry.add_node((params['x'], params['y'], params['z']),
                                  node_id=_optional_id(params['id']), def_cs=placed,
                                  disp_cs=moved)
-    except ValueError as error:
-        raise refused(str(error)) from None
     project.record_call(name, 'add_node', (params['x'], params['y'], params['z']),
                         node_id=int(node), def_cs=placed, disp_cs=moved)
     return _shown(name, geometry, 'nodes', f'added node {node}')
@@ -605,12 +603,10 @@ def add_coordinate_system(project: Any, params: dict[str, Any]) -> list[dict]:
     geometry = project[name]
     code = next(c for c, word in CS_TYPES.items() if word == params['type'])
     frame = frame_from_angles((params['rx'], params['ry'], params['rz']))
-    try:
+    with core_refusals():
         cs = geometry.add_coordinate_system(
             origin=(params['x'], params['y'], params['z']), rotation=frame[:3],
             cs_id=_optional_id(params['id']), name=params['name'], cs_type=code)
-    except ValueError as error:
-        raise refused(str(error)) from None
     project.record_call(name, 'add_coordinate_system',
                         origin=(params['x'], params['y'], params['z']),
                         rotation=np.asarray(frame[:3]).tolist(), cs_id=int(cs),
@@ -669,7 +665,7 @@ def add_element(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'name the nodes the element joins, in order: {least} at least')
     code = _element_code(family, params['type'], len(nodes))
     group = params['group'] or None
-    try:
+    with core_refusals():
         if ELEMENT_TYPES[code or FAMILY_ADD_TYPES[family][0]][2] == 'line':
             held = geometry.add_beams(nodes, group=group,
                                       elem_type=code or FAMILY_ADD_TYPES[family][0])
@@ -682,8 +678,6 @@ def add_element(project: Any, params: dict[str, Any]) -> list[dict]:
             project.record_call(name, 'add_element', nodes, elem_type=code, group=group)
             said = (f'added {ELEMENT_TYPES[int(geometry.elem_type[row])][0]} element '
                     f'{int(geometry.elem_id[row])}')
-    except ValueError as error:
-        raise refused(str(error)) from None
     if params['groups'].strip():
         # added from element groups' Edit: those groups again
         return _group_views(name, geometry, parse_id_runs(params['groups']), said)
@@ -703,10 +697,8 @@ def add_element_group(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['geometry']
     geometry = project[name]
     family = params['family'].strip()
-    try:
+    with core_refusals():
         group = geometry.add_group(params['name'], _optional_id(params['id']), family=family)
-    except ValueError as error:
-        raise refused(str(error)) from None
     project.record_call(name, 'add_group', params['name'], int(group), family=family)
     return _shown(name, geometry, 'groups', f'added element group {group}'
                   + (f' for the {family}' if family else ''))
@@ -721,10 +713,8 @@ def move_elements(project: Any, params: dict[str, Any]) -> list[dict]:
     ids = parse_id_runs(params['elements'])
     if not ids:
         raise refused('name the elements to move, such as 1-3, 7')
-    try:
+    with core_refusals():
         moved = geometry.move_elements(ids, params['group'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     project.record_call(name, 'move_elements', ids, int(params['group']))
     views = view_entities(project, {'geometry': name, 'kind': 'elements', 'family': '',
                                     'groups': str(params['group']), 'cs': 0})
@@ -997,7 +987,7 @@ def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
     unknown = sorted(set(ids) - known)
     if unknown:
         raise refused(f'{name} has no {LABELS[kind]} {id_runs_text(unknown)}')
-    try:
+    with core_refusals():
         if kind == 'nodes':
             measured = sorted(set(ids) & project._data_nodes())
             if measured:
@@ -1011,8 +1001,6 @@ def delete_entities(project: Any, params: dict[str, Any]) -> list[dict]:
             report = project.delete_elements(name, ids)
         else:
             report = project.delete_element_groups(name, ids)
-    except ValueError as error:
-        raise refused(str(error)) from None
     singular = {'nodes': 'node', 'elements': 'element', 'groups': 'element group',
                 'coordinate_systems': 'coordinate system'}
     removed = ', '.join(f'{count} {singular[key]}{"s" * (count != 1)}'
@@ -1160,10 +1148,8 @@ def _marked_dofs(project: Any, name: str, params: dict[str, Any]
         dofs = [f'{int(node)}{axis}' for node in obj.node_id for axis in ('X+', 'Y+', 'Z+')]
         return dofs, [False] * len(dofs), 'every node\'s X, Y and Z'
     if isinstance(obj, ChannelTable):
-        try:
+        with core_refusals():
             rows = obj.chosen(params['role'])
-        except ValueError as error:
-            raise refused(str(error)) from None
         dofs, types = obj.dof_strings(), obj.types()
         return ([dofs[i] for i in rows], [types[i] in EXCITATION_QUANTITIES for i in rows],
                 {o.value: o.label for o in ROLE.options}[params['role']].lower())
@@ -1235,10 +1221,8 @@ def sensors(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.drawing.viz.sensors import rows_of, sensor_bodies
 
     name = params['table']
-    try:
+    with core_refusals():
         placed, notes = project.sensors(name)
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     if not placed:
         raise refused(f'{name} names no sensor model at a node of its geometry'
                       + (f': {notes[0]}' if notes else ''))
@@ -1372,10 +1356,8 @@ def _work_up(test: str) -> Any:
         if not project.names:
             raise refused('Nothing is loaded to compute from')
         moved = _place_basis(project, test)
-        try:
+        with core_refusals():
             added = project.work_up(test)
-        except ValueError as error:
-            raise refused(str(error)) from None
         rows = [v.row('Recomputed', name, None, 'pass')
                 for name in project.last_work_up_refreshed]
         rows += ([v.row('Added', name, None, 'pass') for name in added]
@@ -1588,13 +1570,11 @@ def rename_dofs(project: Any, params: dict[str, Any]) -> list[dict]:
         plans.append((name, [(dof, new, quantity or None)
                              for (dof, quantity), new in zip(channels, labels, strict=True)]))
     # every object is checked before any is changed
-    try:
+    with core_refusals():
         for name, changes in plans:
             project.rename_dofs(name, changes, check=True)
         changed = [other for name, changes in plans
                    for other in project.rename_dofs(name, changes)]
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     said = (f'{len(labels)} DOF label{"s" * (len(labels) != 1)} pasted onto '
             f'{", ".join(name for name, _c in plans)}')
     return [channels_table(project, first, said),
@@ -1643,10 +1623,8 @@ def channel_table_view(project: Any, params: dict[str, Any]) -> list[dict]:
         return [v.table(title, headers, rows)]
     if environment is None:
         raise refused(f'{name} has no control loops, so no transformation')
-    try:
+    with core_refusals():
         headers, rows = transformation_table(table, environment, form)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return [v.table(f'{name}, {environment}, {form} transformation', headers, rows)]
 
 
@@ -1663,15 +1641,13 @@ def set_control(project: Any, params: dict[str, Any]) -> list[dict]:
                       f'{params["record"]}')
     environment = _environment(table, params['environment'])
     row = params['record'] - 1
-    try:
+    with core_refusals():
         if environment is None:
             table.set_cell('control', row, params['control'])
             project.record_call(name, 'set_cell', 'control', row, params['control'])
         else:
             table.set_control(environment, row, params['control'])
             project.record_call(name, 'set_control', environment, row, params['control'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     return channel_table_view(project, {**params, 'form': 'channels'})
 
 

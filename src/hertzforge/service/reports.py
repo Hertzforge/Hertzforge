@@ -14,7 +14,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
-from .protocol import bad_request, not_found, refused
+from .protocol import bad_request, core_refusals, not_found, refused
 
 REPORT_METHODS = ('report.templates', 'report.generate', 'report.render', 'report.views', 'report.export',
                   'report.editor', 'report.operate', 'report.print', 'report.issue')
@@ -120,10 +120,8 @@ def generate(project: Any, params: Mapping[str, Any]) -> str:
         raise bad_request('report.generate "name" is a name')
     if template == 'run':
         template = run_template(project)
-    try:
+    with core_refusals():
         return project.generate_report(template, name=name.strip())
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def run_template(project: Any) -> str:
@@ -244,10 +242,8 @@ def export(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[s
     checks = export_checks(project, name)
     if (checks['owed'] or checks['index']) and not _anyway(params, 'report.export'):
         return {'path': None, **checks}
-    try:
+    with core_refusals():
         html = project._viewer_export(name, units)
-    except ValueError as error:
-        raise refused(str(error)) from None
     partial = f'{path}.partial'
     try:
         with open(partial, 'w', encoding='utf-8') as handle:
@@ -364,10 +360,8 @@ def print_page(project: Any, params: Mapping[str, Any], units: Any = None) -> di
     checks = export_checks(project, name)
     if (checks['owed'] or checks['index']) and not _anyway(params, 'report.print'):
         return {'html': None, **checks}
-    try:
+    with core_refusals():
         page = project._viewer_export(name, units)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return {**_delivered(page, name, params), 'owed': [], 'index': []}
 
 
@@ -389,10 +383,8 @@ def issue(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[st
         raise bad_request(f'report.issue "step" is one of {", ".join(ISSUE_STEPS)}')
     if step == 'begin':
         _PENDING.pop(id(report), None)
-        try:
+        with core_refusals():
             status = issue_ready(report, project, project.object_groups)
-        except ValueError as error:
-            raise refused(str(error)) from None
         # the files hashed again, and an issue of a report whose files do
         # not all match is asked about
         checks = export_checks(project, name)

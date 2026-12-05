@@ -31,7 +31,7 @@ from .ops_specify import (
     K,
     limit_settings,
 )
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 PSD = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
@@ -115,11 +115,9 @@ def tone_readout(project: Any, params: dict[str, Any]) -> list[dict]:
         finite = np.isfinite(values)
         frequency = (float(f[1 + int(np.argmax(np.where(finite, values, -np.inf)))])
                      if finite.any() else float(f[len(f) // 2]))
-    try:
+    with core_refusals():
         reading = psd.read_tone(frequency, record, window=window, parameter=parameter,
                                 warn=False)
-    except ValueError as error:
-        raise refused(str(error)) from None
     channel = str(psd.response_dof[record])
     quantity = _amplitude_quantity(str(psd.ordinate_dim[record]))
     unit = None if quantity is None else unit_text(quantity)
@@ -164,10 +162,8 @@ def transmissibility(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['frf']
     frf = project[name]
     record = _record(frf, params['record'], name)
-    try:
+    with core_refusals():
         reading = project.read_transmissibility(name, record)
-    except ValueError as error:
-        raise refused(str(error)) from None
     estimator = str(project.provenance.get(name, {}).get('params', {}).get('method', ''))
     f = np.asarray(reading.frequency, dtype=float)
     # blank, or 0 as the shell sends a number left empty: where the cursor starts
@@ -251,11 +247,9 @@ def confidence_band(project: Any, params: dict[str, Any]) -> list[dict]:
     if typed is None and psd.statistical_dof is None:
         raise refused(f'{name} does not say what it was averaged over; give the degrees '
                       'of freedom it was averaged to, from the system that computed it')
-    try:
+    with core_refusals():
         lower, upper = psd.confidence_band(level, typed)
         band = psd.confidence_reading(level, typed)[record]
-    except ValueError as error:
-        raise refused(str(error)) from None
     values = np.real(np.asarray(psd.ordinate[record]))
     if not np.any(np.isfinite(values) & (values > 0.0)):
         raise refused(f'no line of {psd.record_label(record)} is finite and above zero, so '
@@ -311,10 +305,8 @@ def partial_coherence(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['coherence']
     coherence = project[name]
     record = _record(coherence, params['record'], name)
-    try:
+    with core_refusals():
         reading = project.read_partial_coherence(name, progress=hook())
-    except ValueError as error:
-        raise refused(str(error)) from None
     k = _coherence_channel(project, name, record, reading)
     x = np.asarray(reading.frequency, dtype=float)
     references = reading.references
@@ -398,10 +390,8 @@ def rigid_body_residual(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.transformation import MAX_CONDITION
 
     name = params['density']
-    try:
+    with core_refusals():
         reading = project.read_transformation(name, progress=hook())
-    except ValueError as error:
-        raise refused(str(error)) from None
     t = reading.transformation
     condition = float(t.condition)
     singular = t.singular_values
@@ -473,10 +463,8 @@ def field_limit(project: Any, params: dict[str, Any]) -> list[dict]:
     records, _left = waterfall_group(data, named)
     if not records:
         raise refused(f'{name} has no records to take a limit over')
-    try:
+    with core_refusals():
         fit = project.field_limit(name, records, **limit_settings(params), progress=hook())
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     limit = fit.limit
     fieldset = limit.fieldset
     margin = params['margin_db']
@@ -535,10 +523,8 @@ def octave_bands(project: Any, params: dict[str, Any]) -> list[dict]:
     psd = project[name]
     record = _record(psd, params['record'], name)
     per_octave = int(params['per_octave'])
-    try:
+    with core_refusals():
         banded = psd.to_octave(per_octave)
-    except ValueError as error:
-        raise refused(str(error)) from None
     values = np.abs(np.asarray(banded.ordinate[record], dtype=complex)).real
     spacing = 'full octave' if per_octave == 1 else f'1/{per_octave} octave'
     rows = [v.row('Spacing', spacing, None, 'info'),
@@ -578,12 +564,10 @@ def sine_profile(project: Any, params: dict[str, Any]) -> list[dict]:
             raise refused('a profile is read at one control channel: pick one under '
                           f'{name}')
         control = next(dof for dof in sine_dofs(spec) if dof in dofs)
-    try:
+    with core_refusals():
         profile = read_profile(spec, tone, control,
                                slope_tolerance=params['slope_tolerance'])
         level = interpolated(spec, tone, control) if params['interpolated'] else None
-    except ValueError as error:
-        raise refused(str(error)) from None
     tone_name = tone or spec.tones[0].name
     low, high = profile.band
     f = np.unique(np.concatenate([np.geomspace(low, high, 400), profile.bounds]))
@@ -644,10 +628,8 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
                if params['records'].strip() else None)
     indicator = params.get('indicator', 'cmif')
     label = indicator.upper()
-    try:
+    with core_refusals():
         singular, x = cmif_curves(frf, records, hz.SI, indicator)
-    except ValueError as error:
-        raise refused(str(error)) from None
     if not np.isfinite(singular).any():
         raise refused(f'no line of {name} is a finite matrix to decompose')
     floor = np.nanmax(singular) * 1e-10

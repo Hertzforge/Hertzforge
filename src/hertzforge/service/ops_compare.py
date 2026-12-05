@@ -23,7 +23,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import narrowed, picks_param
 from .parsing import parse_numbers
-from .protocol import refused
+from .protocol import refused, refusing
 from .spec_lines import FREQUENCY, NAMES, ROLES, positive, quantity_of, sig, spec_line
 from .waterfalls import unit_text
 
@@ -41,16 +41,6 @@ LEVEL = Param('level', 'Test level (blank detects it)', 'string', default='', un
 TIME = v.axis('Time', 's', 'linear')
 #: the points a time trace is drawn with, every extreme kept
 TRACE_POINTS = 8000
-
-
-def _refusing(call: Any, *args: Any, **kwargs: Any) -> Any:
-    """`call(*args, **kwargs)`, a ValueError from the core refused in its
-    own words."""
-    try:
-        return call(*args, **kwargs)
-    except ValueError as error:
-        raise refused(str(error)) from None
-
 
 def _two(params: dict[str, Any], first: str, second: str) -> None:
     if params[first] == params[second]:
@@ -111,7 +101,7 @@ def _compared(project: Any, params: dict[str, Any]) -> tuple[Any, Any, list, int
     # the records picked under each, every record of one picked whole
     spec, psd = narrowed(project, params, 'specification'), narrowed(project, params, 'spectrum')
     scale, source = _scale(project, spec_name, name)
-    rows = _refusing(compare_all, spec, psd, scale_db=scale)
+    rows = refusing(compare_all, spec, psd, scale_db=scale)
     if not rows:
         raise refused(f'{name} and {spec_name} have no channel in common to compare')
     return spec, psd, rows, scale, source
@@ -295,7 +285,7 @@ def spec_chance(project: Any, params: dict[str, Any]) -> list[dict]:
     label, r, m = _matched(spec, psd, params['record'], spec_name, name)
     scale, source = _scale(project, spec_name, name)
     dof = params['dof'] or None
-    result = _refusing(compare_chance, spec, psd, r, m, dof=dof, combine=params['combine'],
+    result = refusing(compare_chance, spec, psd, r, m, dof=dof, combine=params['combine'],
                        scale_db=scale)
     if 'refused' in result:
         raise refused(result['refused'])
@@ -387,12 +377,12 @@ def spec_composite(project: Any, params: dict[str, Any]) -> list[dict]:
     spec_name, name = params['specification'], params['spectrum']
     spec, psd = narrowed(project, params, 'specification'), narrowed(project, params, 'spectrum')
     found = project.channel_table_for(name)
-    channels = _refusing(control_channels, spec, psd, None,
+    channels = refusing(control_channels, spec, psd, None,
                          found[1] if found is not None else None)
     weights = (_numbers(params['weights'], 'a list of weights, one per channel')
                if params['strategy'] == 'weighted' else None)
     scale, source = _scale(project, spec_name, name)
-    reading = _refusing(multi_point, spec, psd, channels, strategy=params['strategy'],
+    reading = refusing(multi_point, spec, psd, channels, strategy=params['strategy'],
                         weights=weights, composite_band=_band(params, 'composite'),
                         individual_band=_band(params, 'individual'), scale_db=scale)
     factor = 10.0 ** (reading.scale_db / 10.0)
@@ -466,7 +456,7 @@ def comparison_scale(project: Any, params: dict[str, Any]) -> list[dict]:
     except ValueError:
         raise refused('The test level is whole decibels against full — "-6", "-3", 0, or '
                       'blank to detect it from the data') from None
-    family = _refusing(project.set_comparison_scale, name, value)
+    family = refusing(project.set_comparison_scale, name, value)
     scale = project.comparison_scale(spec_name, name)
     rows = [v.row('Test level', float(-scale + 0), 'dB', 'info'),
             v.row('Comparison scale', float(scale), 'dB', 'info'),
@@ -530,7 +520,7 @@ def psd_overlay(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.data import paired_channels
 
     (loud_name, loud), (quiet_name, quiet) = _loud_quiet(project, params)
-    pairs = _refusing(paired_channels, loud, quiet)
+    pairs = refusing(paired_channels, loud, quiet)
     if not pairs:
         raise refused(f'{loud_name} and {quiet_name} share no channel')
     x = np.asarray(loud.abscissa, dtype=float)
@@ -556,7 +546,7 @@ def signal_to_noise(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.snr import signal_to_noise as ratio
 
     (loud_name, loud), (quiet_name, quiet) = _loud_quiet(project, params)
-    x, rows, dofs, _dims = _refusing(ratio, loud, quiet)
+    x, rows, dofs, _dims = refusing(ratio, loud, quiet)
     if not dofs:
         raise refused(f'{loud_name} and {quiet_name} share no channel')
     with np.errstate(divide='ignore', invalid='ignore'):
@@ -593,7 +583,7 @@ def rms_signal_to_noise(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.snr import rms_signal_to_noise as rms
 
     (loud_name, loud), (quiet_name, quiet) = _loud_quiet(project, params)
-    found, silent = _refusing(rms, loud, quiet)
+    found, silent = refusing(rms, loud, quiet)
     if not found and not silent:
         raise refused(f'{loud_name} and {quiet_name} share no channel')
     low = params['floor']
@@ -671,7 +661,7 @@ def signature(project: Any, params: dict[str, Any]) -> list[dict]:
         modes = find_modes(before, record, params['find'])
         if not modes:
             raise refused(f'{before_name} has no peak to compare')
-    comparison = _refusing(compare_signatures, before, after, modes, record=record,
+    comparison = refusing(compare_signatures, before, after, modes, record=record,
                            frequency_limit=params['frequency_limit'],
                            amplitude_limit=params['amplitude_limit'])
     other = matching_record(before, record, after)
@@ -737,7 +727,7 @@ def matrix_comparison(project: Any, params: dict[str, Any]) -> list[dict]:
     spec_name, name = params['specification'], params['cpsd']
     spec, measured = narrowed(project, params, 'specification'), narrowed(project, params, 'cpsd')
     scale, source = _scale(project, spec_name, name)
-    comparison = _refusing(compare_matrix, spec, measured,
+    comparison = refusing(compare_matrix, spec, measured,
                            coherence_tolerance=params['coherence_tolerance'],
                            phase_tolerance=params['phase_tolerance'],
                            coherence_floor=params['coherence_floor'], scale_db=scale)
@@ -916,7 +906,7 @@ def srs_points(project: Any, params: dict[str, Any]) -> list[dict]:
     inner_limits, outer_limits = (band is not None for band in srs_limit_bands(spec, j))
     use = params['limits']
     from_inner, from_outer = use and inner_limits, use and outer_limits
-    result = _refusing(
+    result = refusing(
         srs_tolerance, spec, measured, j, i,
         inner=None if from_inner else (params['inner_low'], params['inner_high']),
         outer=((params['outer_low'], params['outer_high'])
@@ -1007,7 +997,7 @@ def replication_waveforms(project: Any, params: dict[str, Any]) -> list[dict]:
     run, reference = project[run_name], project[ref_name]
     dof = _reference_dof(project, params)
     playing = params['playing'] - 1
-    time, target, control, dof, lag = _refusing(aligned_traces, run, reference, dof,
+    time, target, control, dof, lag = refusing(aligned_traces, run, reference, dof,
                                                 playing=playing)
     found = rep.playings(run, reference)
     unit = unit_text(str(reference.ordinate_dim[params['record'] - 1]))
@@ -1133,7 +1123,7 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
     if not marks:
         raise refused(f'no segment is marked on {ref_name}; type them, as '
                       '"6 30 stationary; 31.9 32.7 shock pothole"')
-    marks = _refusing(as_segments, marks)
+    marks = refusing(as_segments, marks)
     low, high = params['band_low'], params['band_high']
     if high and not low < high:
         raise refused(f'the test band runs from its low edge up; {low:g} to {high:g} Hz does not')
@@ -1146,7 +1136,7 @@ def replication_segments(project: Any, params: dict[str, Any]) -> list[dict]:
                 'srs_db': (params['srs_low'], params['srs_high']),
                 'peak_percent': params['peak_percent']}
     playing = params['playing'] - 1
-    result = _refusing(judge, run, reference, marks, channel=dof, playing=playing, **settings)
+    result = refusing(judge, run, reference, marks, channel=dof, playing=playing, **settings)
     time, target, control, _dof, _lag = aligned_traces(run, reference, dof, result.lag, playing)
     unit = unit_text(str(reference.ordinate_dim[params['record'] - 1]))
     plot = v.spectrum(f'{dof}: {result.describe()}', TIME, v.axis('Amplitude', unit, 'linear'),

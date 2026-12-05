@@ -64,7 +64,7 @@ from hertzforge.core.run_log_model import (
     project,
 )
 
-from .protocol import bad_request, refused
+from .protocol import bad_request, core_refusals, refused
 
 RUN_LOG_METHODS = ('runlog.new', 'runlog.open', 'runlog.close', 'runlog.reload',
                    'runlog.state', 'runlog.form', 'runlog.preview', 'runlog.write',
@@ -1224,10 +1224,8 @@ class Keeper:
         seen = snapshot(self.log, self.read_only) if self.log is not None else None
         if name != 'new log' and seen is None:
             raise refused('No log is open: start one with New Log, or open one.')
-        try:
+        with core_refusals():
             spec = form_spec(name, seen, self.log, axis, target)
-        except RunLogError as error:
-            raise refused(str(error)) from None
         now = _now()
         return {**spec, 'taken': now.isoformat(), 'time': _clock(now),
                 'preview': preview(name, spec, {f['field']: f.get('value', '')
@@ -1238,10 +1236,8 @@ class Keeper:
                 target: Any) -> dict[str, Any]:
         """What form `name` computes from `texts` as typed."""
         seen = self._seen()
-        try:
+        with core_refusals():
             spec = form_spec(name, seen, self.log, axis, target)
-        except RunLogError as error:
-            raise refused(str(error)) from None
         return {'text': preview(name, spec, texts, seen, axis, self.predictions, self.system)}
 
     def write(self, name: str, texts: Mapping[str, Any], text: str, when: str, taken: str,
@@ -1250,10 +1246,8 @@ class Keeper:
         stands with what the window says after (`said_after`)."""
         if name == 'new log':
             spec = form_spec('new log', None)
-            try:
+            with core_refusals():
                 values = Reader(spec, texts).values()
-            except RunLogError as error:
-                raise refused(str(error)) from None
             return self.new(values['path'], values.get('title', ''), values.get('mirror'))
         seen = self._seen()
         log = self.log
@@ -1353,12 +1347,10 @@ def accept_event(keeper: Keeper, project: Any, params: Mapping[str, Any]) -> dic
         at = datetime.fromisoformat(when) if when else None
     except ValueError:
         raise bad_request(f'{method} "time" is not a time: {when!r}') from None
-    try:
+    with core_refusals():
         entry = run_log_events.accept(keeper.log, offered[index], author=author,
                                       axis=_text(params, 'axis', method).strip() or None,
                                       event_time=at, **place)
-    except (run_log_events.RunEventsError, RunLogError) as error:
-        raise refused(str(error)) from None
     return {'log': shown(snapshot(keeper.log, keeper.read_only)), 'entry': entry.id}
 
 

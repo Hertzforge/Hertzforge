@@ -16,7 +16,7 @@ from .descriptors import Operation, Option, Param
 from .mesh import element_colors, places_view, shown_mesh
 from .ops_geometry import entity_table
 from .parsing import parse_id_runs
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
 GROUPS = Param('groups', 'Element groups', 'string', default='')
@@ -195,11 +195,9 @@ def merge_coincident_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
     out = _left_out(params, places)
     exclude = [node for spot in every if spot[0] in out for node in spot]
     if params['keep']:
-        try:
+        with core_refusals():
             project.merge_coincident_nodes(name, tolerance=tolerance, groups=groups,
                                            exclude=exclude or None)
-        except ValueError as error:
-            raise refused(str(error)) from None
         return view_geometry(project, params)
     rows = [v.row('Places', float(len(places)), '', 'info'),
             v.row('Left out', _id_text(out) or 'none', None, 'info')]
@@ -234,10 +232,8 @@ def merge_element_groups(project: Any, params: dict[str, Any]) -> list[dict]:
     chosen = _groups(project[name], params['groups'])
     if len(chosen) < 2:
         raise refused('name two or more element groups to merge, such as 1, 3')
-    try:
+    with core_refusals():
         project.merge_groups(name, chosen)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return element_groups(project, params)
 
 
@@ -252,10 +248,8 @@ def delete_element_groups(project: Any, params: dict[str, Any]) -> list[dict]:
     if not params['groups'].strip():
         raise refused('name the element groups to delete, such as 2, 4')
     chosen = _groups(geometry, params['groups'])
-    try:
+    with core_refusals():
         project.delete_element_groups(name, chosen)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return element_groups(project, params)
 
 
@@ -386,10 +380,8 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
     out = _left_out(params, places)
     exclude = sorted(out) or None
     if params['keep']:
-        try:
+        with core_refusals():
             project.align_meshes(name, reach, groups, exclude)
-        except ValueError as error:
-            raise refused(str(error)) from None
         return view_geometry(project, params)
     moves = [move for move in every if int(move[0]) not in out]
     rows = [v.row('Moves', float(len(every)), '', 'info'),
