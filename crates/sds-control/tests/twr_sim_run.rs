@@ -222,6 +222,9 @@ async fn sim_2_manual_verbs_then_a_stop_inside_a_play() {
             ("action", "start"),
             ("action", "level"),
             ("action", "play"),
+            ("action", "iterate"),
+            // Sent during the play, taken when it ended, before the stop.
+            ("action", "freeze"),
         ],
         "Shell (controller)",
     );

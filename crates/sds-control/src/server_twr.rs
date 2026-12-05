@@ -565,8 +565,9 @@ impl Service {
     pub(super) async fn twr_iterate(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_twr(conn).await?;
         Self::pre_verb(&run, "An iteration", false)?;
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Iterate { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Iterate { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }

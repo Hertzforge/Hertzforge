@@ -44,6 +44,7 @@ use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_twr::schedule::TwrRunMode;
 use hertzforge_twr::TwrLawFactory;
 use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
@@ -97,6 +98,7 @@ pub enum Cmd {
         reply: Reply<()>,
     },
     Iterate {
+        by: String,
         reply: Reply<()>,
     },
     Play {
@@ -229,6 +231,11 @@ struct Actor {
     law_calls: usize,
     /// The response alarm has been put in the log.
     alarm_logged: bool,
+    /// The requests from the service.
+    rx: Receiver<Cmd>,
+    /// Requests taken off `rx` early (while a play's freezes were looked for),
+    /// handled first, in the order they came.
+    deferred: VecDeque<Cmd>,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is `configured`.
@@ -271,23 +278,25 @@ pub fn spawn(
             shots_named: 0,
             law_calls: 0,
             alarm_logged: false,
+            rx,
+            deferred: VecDeque::new(),
         };
-        a.run(rx);
+        a.run();
     })
 }
 
 impl Actor {
-    fn run(&mut self, rx: Receiver<Cmd>) {
+    fn run(&mut self) {
         loop {
             match (self.view.state, self.view.phase) {
                 (State::Running, "sysid") => self.identify(),
                 (State::Running, _) => {
-                    if !self.between_plays(&rx) {
+                    if !self.between_plays() {
                         self.abandon();
                         return;
                     }
                 }
-                _ => match rx.recv() {
+                _ => match self.next_cmd(None) {
                     Ok(cmd) => self.handle(cmd),
                     Err(_) => {
                         self.abandon();
@@ -439,13 +448,20 @@ impl Actor {
                     let _ = reply.send(Err(wrong_state(&self.view, "Proceeding")));
                 }
             },
-            Cmd::Iterate { reply } => match self.may_iterate() {
+            Cmd::Iterate { by, reply } => match self.may_iterate() {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
                 // The answer goes once the play shows as in flight, so a second
                 // verb sent on it is refused rather than queued behind it.
-                Ok(()) => self.play_once(Some(reply)),
+                Ok(()) => {
+                    self.shared.add_log_data(
+                        "note",
+                        format!("{by} asked for an iteration"),
+                        Some(json!({"action": "iterate", "by": by})),
+                    );
+                    self.play_once(Some(reply));
+                }
             },
             Cmd::Play { by, reply } => {
                 let r = self.play_cmd(&by);
@@ -457,23 +473,7 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Freeze { frozen, by } => {
-                if matches!(self.view.state, State::Running | State::Review) {
-                    let _ = self.call("freezing", |e| e.freeze(frozen));
-                    self.view.frozen = frozen;
-                    self.shared.add_log_data(
-                        "note",
-                        if frozen {
-                            "the law's corrections are frozen; the drive in force replays"
-                        } else {
-                            "the law's corrections resume"
-                        },
-                        Some(json!({"action": if frozen { "freeze" } else { "resume" },
-                                    "by": by})),
-                    );
-                    self.publish();
-                }
-            }
+            Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
             Cmd::Stop { outcome, by, reply } => {
                 if self.view.state.is_live() {
                     self.stop_outcome = outcome;
@@ -780,15 +780,66 @@ impl Actor {
 
     // ---- between plays and playing -----------------------------------------------
 
+    /// The next request, a deferred one first: waiting for one, for at most `wait`
+    /// when given.
+    fn next_cmd(&mut self, wait: Option<std::time::Duration>) -> Result<Cmd, RecvTimeoutError> {
+        if let Some(cmd) = self.deferred.pop_front() {
+            return Ok(cmd);
+        }
+        match wait {
+            Some(d) => self.rx.recv_timeout(d),
+            None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// The next request, a deferred one first, without waiting.
+    fn try_next_cmd(&mut self) -> Result<Cmd, TryRecvError> {
+        match self.deferred.pop_front() {
+            Some(cmd) => Ok(cmd),
+            None => self.rx.try_recv(),
+        }
+    }
+
+    /// A freeze sent while a play ran waited behind it: take it now, before an
+    /// end the play brought (a stop, an abort, the run's last play) closes the
+    /// record, so that its entry names its sender. Every other request keeps its
+    /// turn.
+    fn take_freezes(&mut self) {
+        while let Ok(cmd) = self.rx.try_recv() {
+            match cmd {
+                Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
+                other => self.deferred.push_back(other),
+            }
+        }
+    }
+
+    fn freeze(&mut self, frozen: bool, by: &str) {
+        if matches!(self.view.state, State::Running | State::Review) {
+            let _ = self.call("freezing", |e| e.freeze(frozen));
+            self.view.frozen = frozen;
+            self.shared.add_log_data(
+                "note",
+                if frozen {
+                    "the law's corrections are frozen; the drive in force replays"
+                } else {
+                    "the law's corrections resume"
+                },
+                Some(json!({"action": if frozen { "freeze" } else { "resume" },
+                            "by": by})),
+            );
+            self.publish();
+        }
+    }
+
     /// Wait between plays: take requests, and when a play is due (in `auto`, or
     /// through a playback `twr.play` began) play it. False when the service has
     /// dropped the run.
-    fn between_plays(&mut self, rx: &Receiver<Cmd>) -> bool {
+    fn between_plays(&mut self) -> bool {
         let pos = self.engine.position();
         let due =
             self.seeded && !pos.holding && (self.plan.cfg.mode == TwrRunMode::Auto || pos.playing);
         if !due {
-            match rx.recv_timeout(rails::POLL) {
+            match self.next_cmd(Some(rails::POLL)) {
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return false,
@@ -801,7 +852,7 @@ impl Actor {
         let signals = self.shared.signals.clone();
         let mut gone = false;
         let waited = rails::wait_until(Instant::now(), &signals, || loop {
-            match rx.try_recv() {
+            match self.try_next_cmd() {
                 Ok(cmd) => {
                     self.handle(cmd);
                     if self.view.state != State::Running {
@@ -907,6 +958,7 @@ impl Actor {
         }
         let r = self.call("a play", |e| e.play());
         self.data.end_play(self.engine.frames_clocked());
+        self.take_freezes();
         let Some(r) = r else {
             return;
         };
