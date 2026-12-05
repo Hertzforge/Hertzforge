@@ -253,7 +253,8 @@ structure is expected to move away from its identification and the error must co
 `tempered` where a run on a strongly nonlinear structure walks away from its best play.
 `gradient`, `paired`, `followed` and `tempered` run on the simulator only: a hardware station
 refuses them, and the law picker says why beside each. `matrix` arms on
-hardware as a built-in; the check case it fails is stated with the law. A law file arms on
+hardware as a built-in; a check case a built-in law fails at its defaults is stated with the law,
+and `matrix` states none. A law file arms on
 hardware only once its check has passed. The law reference is in
 [control-laws.md](control-laws.md), "MIMO TWR laws".
 
@@ -491,7 +492,7 @@ switch), the channel table as it was used, and the law. Then:
 The run's log holds the arm, the identification and any coherence hold, the prediction and its
 hold with your answers, each play with its rung, each law call, miss and fault, level changes and
 your actions, overloads, alarms and trips naming a channel, the repeats, stop or abort, and how the
-run ended and why. The run is labelled SIM or HARDWARE from the station it ran on. **Open in
+run ended and why. The run is labeled SIM or HARDWARE from the station it ran on. **Open in
 Analysis** turns the folder into a project, with each reference as a transient reference and the
 identification as an FRF and a coherence; the time response comparison and the fatigue tools then
 work on the finished run.

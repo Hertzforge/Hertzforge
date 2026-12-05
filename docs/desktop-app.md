@@ -169,7 +169,7 @@ Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
   settings file (`settings.json` in its configuration folder, `~/Library/Application
   Support/org.hertzforge.app/` on macOS) and takes effect at the next start; until then the panel
   says which folder the next start uses. It is refused while a run is live (the app asks the
-  control service, as the quit does, about every module) and when the folder cannot be written,
+  control service about every module's run) and when the folder cannot be written,
   with the reason. Existing runs are never moved or deleted; Use Default goes back. The control
   service still refuses an arm whose record cannot be written, naming the path and the reason. In
   a browser the folder is read from the analysis service (`runs.data_folder`) and shown only.

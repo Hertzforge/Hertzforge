@@ -29,7 +29,7 @@ position along the edge they share is taken from the middle of the points. One f
 which does not orient the accelerometer, so that sensor is left out.
 
 A uni-axial accelerometer needs its round side and one flat face. The direction comes from the flat
-face and the position from the side. A flat face labelled `3` beside a cylinder is read as the top.
+face and the position from the side. A flat face labeled `3` beside a cylinder is read as the top.
 
 A uni-axial accelerometer that is a flat block, such as the 7270A, has no round side. Probe its flat
 faces as a tri-axial accelerometer's: `3` is the face it senses through, away from the mounting
@@ -186,7 +186,7 @@ Sets whose names say no sensor are listed in a table of their own, and take a se
   in a coordinate system of its own, named `Sensor 11`, whose axes are the accelerometer's X+, Y+
   and Z+;
 - a channel table with acceleration channels in g. A tri-axial accelerometer gives X+, Y+ and Z+,
-  whatever faces were probed. A uni-axial one gives the one axis its flat face was labelled with,
+  whatever faces were probed. A uni-axial one gives the one axis its flat face was labeled with,
   always positive. A uni-axial block probed by its faces gives Z+.
 
 Selecting the two together draws the accelerometers' bodies and their channels' arrows. A sensor
