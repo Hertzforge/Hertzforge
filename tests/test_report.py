@@ -338,6 +338,28 @@ def test_the_insert_menu_offers_the_time_quantities_that_exist(project):
     assert 'inserts' not in payload
 
 
+def test_a_plot_names_its_y_axis_with_the_quantity_and_its_unit():
+    """The page reads a label as "name [unit]" (`report.views.axis_of`); a label of the
+    unit alone was read as an axis named "G" with no unit. A complex part is named
+    before the unit, so the unit still reads."""
+    from hertzforge.core.data import Frf, TimeHistory
+    from hertzforge.report.views import axis_of
+
+    time = TimeHistory(np.linspace(0, 1, 50), np.ones((1, 50)), response_dof=['1X+'])
+    time.define_units({0: 'g'})
+    frf = Frf(np.linspace(1.0, 50.0, 50), np.full((1, 50), 1 + 1j),
+              response_dof=['1X+'], reference_dof=['2X+'],
+              ordinate_dim=['acceleration/force'])
+    blocks = _payload(render_html(Report('R', [
+        {'kind': 'plot', 'source': 'Time', 'mode': 'curves', 'caption': ''},
+        {'kind': 'plot', 'source': 'FRF', 'mode': 'curves', 'component': 'real',
+         'caption': ''}]), {'Time': time, 'FRF': frf}))['blocks']
+    assert blocks[0]['ylabel'] == 'acceleration [g]'
+    assert axis_of(blocks[0]['ylabel'], False)['unit'] == 'g'
+    assert blocks[1]['ylabel'].startswith('acceleration (real) [')
+    assert axis_of(blocks[1]['ylabel'], False)['unit'] is not None
+
+
 def test_frf_component_blocks_read_the_complex_data_four_ways(project):
     from hertzforge.core.report import insert_options
     from hertzforge.units import DEFAULT_SYSTEM
