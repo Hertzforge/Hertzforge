@@ -59,7 +59,6 @@ from __future__ import annotations
 import math
 import os
 import queue
-import re
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -70,7 +69,8 @@ from typing import Any, NamedTuple
 from . import data_index
 from .data_index import IndexEntry
 from .progress import Cancelled
-from .run_log import SUFFIX, VDLOG_SUFFIX, Entry, FileRef, RunLog
+from .run_log import SUFFIX, VDLOG_SUFFIX, Entry, FileRef, RunLog, RunLogError
+from .run_log_model import parse_counter
 
 # One module for watching, describing and accepting, all on
 # plain values: the front end's worker only runs
@@ -811,18 +811,10 @@ def place_at(log: RunLog, when: datetime) -> Place:
     return Place(best.test, best.axis, best.run)
 
 
-_CLOCK = re.compile(r'^(?:(\d+):)?(\d+):(\d+(?:\.\d*)?)$')
-_AMOUNT = re.compile(r'^(\d+(?:\.\d*)?|\.\d+)\s*([a-z]*)$', re.IGNORECASE)
-_UNITS = {'': 1.0, 's': 1.0, 'sec': 1.0, 'secs': 1.0, 'second': 1.0,
-          'seconds': 1.0, 'min': 60.0, 'mins': 60.0, 'minute': 60.0,
-          'minutes': 60.0, 'h': 3600.0, 'hr': 3600.0, 'hrs': 3600.0,
-          'hour': 3600.0, 'hours': 3600.0}
-
-
 def counter_seconds(text: str) -> float:
-    """A counter as the log keeper typed it, in seconds: '1:02:03' (hours,
-    minutes, seconds), '12:30' (minutes, seconds), '750', '750 s',
-    '12.5 min' or '1 h'.
+    """A counter as the log keeper typed it, in seconds, read by the run
+    log's own rule (`run_log_model.parse_counter`): '1:02:03' (hours,
+    minutes, seconds), '12:30' (minutes, seconds), '750' or '750 s'.
 
     Parameters
     ----------
@@ -840,21 +832,10 @@ def counter_seconds(text: str) -> float:
         When the text is none of those forms, or a clock's minutes or
         seconds are 60 or more; the message names the text.
     """
-    said = str(text).strip()
-    clock = _CLOCK.fullmatch(said)
-    if clock:
-        hours, minutes, seconds = clock.groups()
-        if (hours is not None and int(minutes) >= 60) or float(seconds) >= 60:
-            raise ControllerFilesError(f'counter {text!r}: minutes and '
-                                       'seconds on a clock run to 59')
-        return (int(hours or 0) * 3600.0 + int(minutes) * 60.0
-                + float(seconds))
-    amount = _AMOUNT.fullmatch(said)
-    if amount and amount.group(2).lower() in _UNITS:
-        return float(amount.group(1)) * _UNITS[amount.group(2).lower()]
-    raise ControllerFilesError(
-        f'counter {text!r} is not a time: write it as 1:02:03, 12:30, '
-        '750 s or 12.5 min')
+    try:
+        return parse_counter(text)
+    except RunLogError as error:
+        raise ControllerFilesError(str(error)) from None
 
 
 def counted_seconds(log: RunLog, test: int, run: int
