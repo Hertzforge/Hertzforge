@@ -1890,6 +1890,18 @@ impl Backend for NiBackend {
             self.ramp_drive_to_zero(CONTROLLED_STOP_RAMP_MS);
             if let Ok(d) = self.drv() {
                 if let Some(ao) = self.ao {
+                    // After a taper that reached the pin, this stop answers with
+                    // DAQmx's output-underflow family (-200018 "DAC conversion
+                    // attempted before data to be converted was available", or
+                    // -200621 onboard memory underflow): the AO is non-regenerating
+                    // and the taper's wait above lets the device generate every
+                    // frame written, so its buffer is empty at the next sample
+                    // clock and DAQmx latches the underflow, which the stop
+                    // reports. It is expected and harmless: the device holds its
+                    // last generated sample, the taper's zero. A taper cut short is
+                    // warned and zeroed below, and an underflow while the run
+                    // drives fails the next write. Seen on every controlled stop on
+                    // the NI bench, 2026-12-04 and 12-05.
                     let stopped = d.stop_task(ao);
                     if ni_diag_enabled() {
                         eprintln!("[ni-diag] stop(): AO stop_task -> {stopped:?}");
