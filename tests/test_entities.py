@@ -1,8 +1,8 @@
 """A geometry's four groups, reached the way the tree lists them.
 
-The tree has always shown a geometry as Nodes, Coordinate Systems,
-Tracelines and Elements. These tests hold the scripted side to the same
-four names, and to the thing that makes them worth having: a view is a
+The tree shows a geometry as Nodes, Coordinate Systems, Elements and
+Element Groups. These tests hold the scripted side to the same four
+names, and to the thing that makes them worth having: a view is a
 window onto the geometry, not a copy of it.
 """
 

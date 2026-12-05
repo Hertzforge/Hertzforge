@@ -316,7 +316,7 @@ def candidates(geometry: Any, groups: Any = None, surfaces: Any = None, *,
     # averaged by area; the largest first, so a node's own id goes to it
     nodes, sums, kinds, owners = [], [], [], []
     for surface in found:
-        if surface.group not in picked or (wanted is not None and surface.id not in wanted):
+        if surface.group not in picked or surface.id not in wanted:
             continue
         corner_nodes = np.array([n for f in surface.faces for n in f], dtype=np.int64)
         per_face = np.array([len(f) for f in surface.faces])

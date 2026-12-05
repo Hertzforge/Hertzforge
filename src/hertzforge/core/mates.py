@@ -6,8 +6,9 @@ element groups, the nodes on each side of the patch where they meet,
 and how the sides are joined, rigidly or by springs with a stiffness
 normal and shear to the surface. The links are made when a model is
 built from the geometry (`fem.Model.from_geometry`), each node of the
-first side joined to the nearest node of the second, so a set can be
-edited or deleted at any time and leaves nothing behind.
+first side tied to the point of the second side's faces it lies on
+(`links`), so a set can be edited or deleted at any time and leaves
+nothing behind.
 
 `detect` finds the patches: the nodes of one group's outer faces that
 lie on another's outer faces, within a tolerance, split into the
@@ -40,10 +41,10 @@ MODES = ('rigid', 'stiffness', 'free')
 class MatedSet:
     """Two element groups joined where their surfaces mate.
 
-    Each node of the first side is tied to the nearest node of the
-    second, in a frame of its own: along the normal of the second side's
-    surface where the node lies on it, and across it, in the surface's
-    plane (shear). Each of the two is held rigidly, by a spring, or not
+    Each node of the first side is tied to the point of the second
+    side's surface it lies on, in a frame of its own: along the normal
+    of the second side's surface where the node lies on it, and across
+    it, in the surface's plane (shear). Each of the two is held rigidly, by a spring, or not
     at all.
 
     Attributes

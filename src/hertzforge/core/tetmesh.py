@@ -177,13 +177,12 @@ def tet_mesh(geometry: Any, ids: Sequence[int], size: float, quadratic: bool = T
         return _distance(geometry, ids, points)
 
     low, high = _extent(geometry, ids)
-    extent = float(np.linalg.norm(high - low))
     fixed = sharp_edges(geometry, ids, size)
     ticker.tick()
     points, nfixed = _seed(fd, fixed, low, high, size)
     ticker.tick()
-    points, steps = _relax(fd, points, nfixed, size, extent, ticker)
-    points, corners, quality, slivers = _tetrahedra(fd, points, nfixed, size, extent,
+    points, steps = _relax(fd, points, nfixed, size, ticker)
+    points, corners, quality, slivers = _tetrahedra(fd, points, nfixed, size,
                                                     keep_slivers)
     if not len(corners):
         raise ValueError('the parts hold nothing to mesh')
@@ -592,7 +591,7 @@ def _edges(tets, count):
     return np.stack([unique // count, unique % count], axis=1), inverse
 
 
-def _relax(fd, points, nfixed, size, extent, ticker):
+def _relax(fd, points, nfixed, size, ticker):
     """Points pushed apart along short edges until they settle."""
     p = points.copy()
     last = np.full_like(p, np.inf)
@@ -666,7 +665,7 @@ def _quality(points, tets):
     return np.where(size > 0.0, 3.0 * inner / np.maximum(outer, 1e-300), 0.0), volume
 
 
-def _tetrahedra(fd, points, nfixed, size, extent, keep_slivers=False):
+def _tetrahedra(fd, points, nfixed, size, keep_slivers=False):
     """The final tetrahedra, numbered the right way out, the slivers
     dealt with: (points, corners, quality, slivers removed).
 
