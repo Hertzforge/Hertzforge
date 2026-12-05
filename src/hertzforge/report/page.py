@@ -335,8 +335,7 @@ function sized(canvas, height) {
   return [g, width, height];
 }
 /* the one color scale, handed over rather than carried: DATA.viridis
-   is `theme.VIRIDIS`, the very stops the app paints a moving model by
-   and draws its MAC grids on */
+   is `theme.VIRIDIS`, the very stops the shell paints with */
 const viridis = t => {
   const stops = DATA.viridis;
   t = Math.max(0, Math.min(1, t)) * (stops.length - 1);

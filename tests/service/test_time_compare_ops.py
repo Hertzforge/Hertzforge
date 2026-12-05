@@ -428,7 +428,7 @@ def test_strac_reads_on_zero_to_two_with_one_in_the_middle(mapped):
     assert view['note'].startswith('Mean sTRAC')
     assert 'colored from 0 (purple) to 2 (yellow)' in view['note']
     # sTRAC 1 at the first station: the middle stop of the scale
-    assert view['points'][-1]['colors'][0].tolist() == [33, 144, 141]
+    assert view['points'][-1]['colors'][0].tolist() == [33, 145, 140]
 
 
 def test_a_contour_colors_the_fe_model_see_through_under_the_stations(mapped, validate):
