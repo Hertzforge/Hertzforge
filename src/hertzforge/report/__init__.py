@@ -132,12 +132,11 @@ def render_html(report: Report, objects: Mapping[str, Any],
     shows them as cards to bind again, tags every block with its index,
     frames the block at `selected`, and sends one message to the app
     through the channel `channel_js` provides: which block was clicked.
-    `channel_js` is the script put inline in the edit page (the service
-    passes `service.report_editor.CHANNEL_JS`, which stands in for Qt's
-    web channel); without it the page asks for Qt's qwebchannel.js at
-    qrc:. All editing is done from the app's bar and
-    pane, and the page has no insert bars, block toolbars or editors.
-    Only the app loads the edit page; an exported file has none of it.
+    `channel_js` is the script put inline in the edit page that provides
+    that channel; without it the page asks for Qt's qwebchannel.js at
+    qrc:. The page has no insert bars, block toolbars or editors, and an
+    exported file has none of it. The service does not send the edit
+    page: the shell draws a report from `report.views.page_blocks`.
 
     `labels`, when given, is filled with (label, caption) for every
     numbered figure and table, in order: what the editor's Reference
@@ -513,9 +512,9 @@ def _page_html(payload, edit=False, channel_js=None, features=(),
     scripts = script + (_EDIT_JS if edit else '')
     shell = _PAGE
     if edit:
-        # the service hands over a stand-in for Qt's web channel
-        # (`report_editor.CHANNEL_JS`) to inline; the qrc tag remains
-        # for anything rendering edit HTML without one
+        # a caller hands over the script that provides the web channel
+        # to inline; the qrc tag remains for rendering edit HTML
+        # without one
         channel = (f'<script>{channel_js}</script>' if channel_js else
                    '<script src="qrc:///qtwebchannel/qwebchannel.js">'
                    '</script>')

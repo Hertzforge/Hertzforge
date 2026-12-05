@@ -1870,11 +1870,12 @@ export interface ReportPageData {
 	/** The stylesheet the report adds, such as the printed page's margins; empty for none. */
 	css?: string;
 	blocks: ReportPageBlock[];
+	/** `[label, caption]` of each numbered figure and table, for `{{figure:<caption>}}`. */
+	references: [string, string][];
 }
 
+/** The report editor's pane for the selection (`report.editor`). */
 export interface ReportEditor {
-	/** The edit page; left out when only the pane was asked for. */
-	html?: string;
 	selected: number | null;
 	title: string;
 	marking: string;
@@ -1882,8 +1883,6 @@ export interface ReportEditor {
 	blocks: number;
 	/** The Insert menu, `[kind, label]`. */
 	insert: [string, string][];
-	/** `[label, caption]` of each numbered figure and table, for `{{figure:<caption>}}`; left out with `html`. */
-	references?: [string, string][];
 	block: {
 		index: number;
 		kind: string;

@@ -177,11 +177,20 @@ def edited(project):
     return project, name
 
 
-def test_the_editor_gives_the_edit_page_and_the_reports_pane(edited, validate):
+def test_the_editor_gives_the_reports_pane_and_renders_no_page(edited, validate, monkeypatch):
+    """The shell draws the page from `report.views`; the editor sends the pane alone, and
+    rendering a page for it is work no one reads."""
+    import hertzforge.report as report_module
+
     project, name = edited
+
+    def rendered(*_args, **_kwargs):
+        raise AssertionError('the editor rendered a page')
+
+    monkeypatch.setattr(report_module, 'render_html', rendered)
     out = reports.edit_page(project, {'name': name})
     validate(out, 'reportEditorResult')
-    assert 'hforgeReport' in out['html'] and 'qt.webChannelTransport' in out['html']
+    assert 'html' not in out and 'references' not in out
     assert out['block'] is None and out['title'] == project[name].title
     assert out['insert'][0] == ['markdown', 'Markdown']
     assert out['blocks'] == project[name].num_blocks
@@ -244,11 +253,25 @@ def test_the_title_and_marking_are_the_reports(edited):
         reports.operate(project, {'name': name, 'op': 'remove', 'at': 998})
 
 
-def test_a_selection_from_the_page_comes_back_without_the_page(edited, validate):
+def test_a_selection_from_the_page_comes_back_as_its_pane(edited, validate):
     project, name = edited
-    out = reports.edit_page(project, {'name': name, 'selected': 0, 'page': False})
+    out = reports.edit_page(project, {'name': name, 'selected': 0})
     validate(out, 'reportEditorResult')
     assert 'html' not in out and out['block']['index'] == 0
+
+
+def test_the_page_carries_the_labels_a_text_block_references(edited, validate):
+    """`report.views` gives the Reference menu its `[label, caption]` pairs, numbered as the
+    page numbers its figures and tables."""
+    project, name = edited
+    at = reports.operate(project, {'name': name, 'op': 'insert', 'kind': 'cmif', 'at': 0})['selected']
+    reports.operate(project, {'name': name, 'op': 'field', 'at': at, 'field': 'caption',
+                              'value': 'The CMIF'})
+    page = reports.page_views(project, {'name': name})
+    validate(frames.to_wire(page)[0], 'reportViewsResult')
+    assert page['references'][0] == ['Figure 1', 'The CMIF']
+    labeled = [[b['label'], b['caption']] for b in page['blocks'] if b['label']]
+    assert [pair for pair in page['references'] if pair in labeled] == page['references']
 
 
 FIELDS = {'number': 'HF-001', 'revision': 'A', 'laboratory': 'The lab', 'address': '1 Road',

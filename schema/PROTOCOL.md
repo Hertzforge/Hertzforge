@@ -1400,10 +1400,10 @@ what the window says after (an abort's owed first minute, an unplanned notch's h
 | `report.templates` | `{"module"?,"test"?}` | `{"templates","default"}` |
 | `report.generate` | `{"template"?,"name"?}` | `{"name","project"}` |
 | `report.render` | `{"name","theme"?}` | `{"name","html"}` |
-| `report.views` | `{"name"}` | `{"name","title","marking","css","blocks"}` |
+| `report.views` | `{"name"}` | `{"name","title","marking","css","blocks","references"}` |
 | `report.export` | `{"name","path","anyway"?}` | `{"path","owed","index","note"?}` |
-| `report.editor` | `{"name","selected"?,"theme"?,"page"?}` | the editor (below) |
-| `report.operate` | `{"name","op",...,"selected"?,"theme"?}` | the editor, and `"project"` |
+| `report.editor` | `{"name","selected"?}` | the editor (below) |
+| `report.operate` | `{"name","op",...,"selected"?}` | the editor, and `"project"` |
 | `report.print` | `{"name","anyway"?,"browser"?}` | `{"html","opened"?,"owed","index"}` |
 | `report.issue` | `{"name","step","path"?,"anyway"?,"browser"?}` | `{"html","opened"?,"status"}`, `{"index"}`, `{"entry"}` or `{}`, and `"project"` |
 
@@ -1432,6 +1432,8 @@ margins when the report identity is on; empty otherwise): each drawn block is `{
 `{"kind":"figure","views"}` (the protocol's views, arrays as binary frames) or
 `{"kind":"unbound","was"}`, with `block` (the index of the report block it came from, shared by a
 block's several figures), `label` (its figure or table number), `caption` and an optional `note`.
+`references` is the `[label, caption]` of each numbered figure and table, in the page's numbering,
+for a text block's `{{figure:<caption>}}` token (the editor's Reference menu).
 A figure laid out as a table of plots carries `grid`: `columns`, the column headings (a direction,
 "Global Z"), and `rows`, each a `label` (a node) and `cells`, one a column, each cell the figures
 in it by their place in `views` (`view`), with a `caption` (the channel), an optional `note` (how
@@ -1454,19 +1456,14 @@ found ('' when neither applies). An issued report that has changed since is refu
 amendment. What is compared leaves out the page's line on the last check of the files and its line
 on the program and the project file, so checking again or saving the project is not a change.
 
-`report.editor` gives the report editor: `html`, the core's edit page (every block
-tagged with its index, the block at `selected` framed, and unbound blocks shown as cards to bind),
-and the pane for the selection. A click on a block posts `{"hforgeReport":{"op":"select","at":n}}`
-(`at` null outside every block) to the page's parent, which the shell answers with
-`report.editor` at that block and `"page":false`: the page has framed the block itself, so the
-answer leaves `html` and `references` out and nothing is rendered again. `title`, `marking` and `marking_color` (`ink` or `red`) are the
-report's; `blocks` how many it has; `insert` the Insert menu as `[kind, label]` pairs (Markdown,
-then `core.report.insert_options`); `references` the `[label, caption]` of each numbered figure
-and table, for a text block's `{{figure:<caption>}}` token. `block` is null with nothing selected,
-or the selected block's `index`, `kind` and `mode`, and either its `text` (a text block; `special`
-names a skeleton section, check or requirement block, which has a pane of its own) or its
-`fields` (`{field,label,value,options:[[value,label]...]}`, the objects it may name, symbolic
-bindings such as `@basis:ShapeSet` first) and `caption`.
+`report.editor` gives the report editor's pane for the block at `selected`; the shell draws the
+page itself from `report.views`, and a click on a block there asks `report.editor` at that block.
+`title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `blocks` how many it has;
+`insert` the Insert menu as `[kind, label]` pairs (Markdown, then `core.report.insert_options`).
+`block` is null with nothing selected, or the selected block's `index`, `kind` and `mode`, and
+either its `text` (a text block; `special` names a skeleton section, check or requirement block,
+which has a pane of its own) or its `fields` (`{field,label,value,options:[[value,label]...]}`,
+the objects it may name, symbolic bindings such as `@basis:ShapeSet` first) and `caption`.
 
 `report.print` gives the reader's page as it is printed: light, its figures drawn at print
 resolution (`#print`), and asking for the print dialog once they are drawn, where the reader saves a

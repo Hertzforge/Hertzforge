@@ -161,17 +161,21 @@ def render(project: Any, params: Mapping[str, Any], method: str = 'report.render
 
 def page_views(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[str, Any]:
     """The report `name` as the shell's own page draws it
-    (`report.views.page_blocks`): its title and marking, and each drawn
+    (`report.views.page_blocks`): its title and marking, each drawn
     block as text, an unbound slot, or a figure's protocol views, in the
-    unit system `units`."""
+    unit system `units`, and the `[label, caption]` of every numbered
+    figure and table, which a text block may reference
+    (`{{figure:...}}`)."""
     from hertzforge.report.views import page_blocks, page_style
 
     name = _report(project, params, 'report.views')
     report = project[name]
+    labels: list[tuple[str, str]] = []
+    blocks = page_blocks(report, project, units, object_groups=project.object_groups,
+                         labels=labels)
     return {'name': name, 'title': report.title, 'marking': report.marking,
-            'css': page_style(report, project),
-            'blocks': page_blocks(report, project, units,
-                                  object_groups=project.object_groups)}
+            'css': page_style(report, project), 'blocks': blocks,
+            'references': [[label, caption] for label, caption in labels]}
 
 
 def _anyway(params: Mapping[str, Any], method: str) -> bool:
@@ -267,33 +271,24 @@ def _selected(params: Mapping[str, Any], method: str) -> int | None:
     return selected
 
 
-def edit_page(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[str, Any]:
-    """`report.editor`: the report's edit page and its pane
+def edit_page(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`report.editor`: the report editor's pane for the selection
     (`report_editor.editor`)."""
     from . import report_editor
 
     name = _report(project, params, 'report.editor')
-    theme = params.get('theme')
-    if theme is not None and theme not in THEMES:
-        raise bad_request('report.editor "theme" is light or dark')
-    page = params.get('page', True)
-    if not isinstance(page, bool):
-        raise bad_request('report.editor "page" is true or false')
-    return report_editor.editor(project, name, _selected(params, 'report.editor'), theme, page,
-                                units)
+    return report_editor.editor(project, name, _selected(params, 'report.editor'))
 
 
-def operate(project: Any, params: Mapping[str, Any], units: Any = None) -> dict[str, Any]:
-    """`report.operate`: one of the editor's operations, then the edit
-    page and pane again with the block it leaves selected."""
+def operate(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`report.operate`: one of the editor's operations, then the pane
+    again with the block it leaves selected."""
     from . import report_editor
 
     name = _report(project, params, 'report.operate')
     _selected(params, 'report.operate')
     selected = report_editor.operate(project, name, params)
-    theme = params.get('theme')
-    return report_editor.editor(project, name, selected,
-                                theme if theme in THEMES else None, units=units)
+    return report_editor.editor(project, name, selected)
 
 
 def _printable(page: str) -> str:
