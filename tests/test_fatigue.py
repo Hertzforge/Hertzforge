@@ -781,6 +781,32 @@ def test_the_ranges_own_ends_are_accepted():
         assert result.q == q and result.b == b
 
 
+def test_a_new_duration_says_its_own_quiet_resonators():
+    """The quiet-resonator note follows the duration the ERS is read at:
+    it goes when the new duration is long enough, and names the new
+    duration when it comes; the band note stays."""
+    psd = _flat(20.0, 200.0)
+    quiet = psd_spectra(psd, b=4.0, duration=0.001, frequencies=[100.0, 400.0])
+    assert any('in 0.001 s' in note for note in quiet.notes)
+    longer = quiet.at_duration(60.0)
+    assert np.isfinite(longer.ers).all()
+    assert not any('cross zero' in note for note in longer.notes)
+    assert any('lies outside the spectrum' in note for note in longer.notes)
+    shorter = psd_spectra(psd, b=4.0, duration=60.0,
+                          frequencies=[100.0]).at_duration(0.001)
+    assert shorter.notes == ('1 resonator(s) cross zero once or less in 0.001 s, '
+                             'where the expected largest peak says nothing; their '
+                             'ERS is not read',)
+
+
+def test_a_band_above_a_twentieth_of_the_rate_is_refused_not_lowered():
+    history = _synth(4.0, 2000.0, 10.0, 80.0)
+    with pytest.raises(ValueError, match=r"the band's top of 150 Hz is above a "
+                                         r'twentieth of the sample rate \(100 Hz\)'):
+        history_spectra(history, b=4.0, high=150.0)
+    assert history_spectra(history, b=4.0, high=100.0).frequency[-1] <= 100.0
+
+
 def test_the_notes_say_where_and_how_much():
     psd = _flat(20.0, 200.0)
     inside = psd_spectra(psd, b=4.0, duration=60.0,

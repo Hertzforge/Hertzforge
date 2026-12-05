@@ -557,8 +557,25 @@ class ResponseSpectra:
             ers = self.rms * np.array([expected_largest_peak(rate, seconds)
                                        for rate in self.crossings])
             ers_duration = seconds
+            # which resonators cross zero too seldom depends on the
+            # duration, so that note is said again at the new one
+            stale = _quiet_note(self.ers, self.ers_duration)
+            fresh = _quiet_note(ers, seconds)
+            notes = tuple(note for note in notes if note != stale) + \
+                ((fresh,) if fresh else ())
         return replace(self, fds=fds, ers=ers, duration=seconds,
                        ers_duration=ers_duration, notes=notes)
+
+
+def _quiet_note(ers: np.ndarray, seconds: float) -> str | None:
+    """The note for resonators whose expected largest peak over `seconds`
+    is not read, or None when every one is."""
+    quiet = int((~np.isfinite(ers)).sum())
+    if not quiet:
+        return None
+    return (f'{quiet} resonator(s) cross zero once or less in '
+            f'{_seconds(seconds)}, where the expected largest peak says '
+            'nothing; their ERS is not read')
 
 
 def _seconds(value: float) -> str:
@@ -570,13 +587,11 @@ def _seconds(value: float) -> str:
     return f'{value:.4g} s'
 
 
-def _band(low: float | None, high: float | None, top: float | None,
+def _band(low: float | None, high: float | None,
           default: tuple[float, float]) -> tuple[float, float]:
     """The natural-frequency band from what was given, or the default."""
     low = default[0] if low is None else float(low)
     high = default[1] if high is None else float(high)
-    if top is not None:
-        high = min(high, top)
     # an edge that is not finite has no octaves to count; the order of
     # the two is `srs.octave_frequencies`'s to refuse
     if not (math.isfinite(low) and math.isfinite(high)):
@@ -721,7 +736,7 @@ def psd_spectra(psd: Psd, record: int = 0, *, b: float | None = None,
         if start <= 0.0:
             above = np.asarray(psd.abscissa, dtype=float)
             start = float(above[above > 0.0].min())
-        fn = _octaves(*_band(low, high, None, (start, extent[1])),
+        fn = _octaves(*_band(low, high, (start, extent[1])),
                       per_octave)
     else:
         fn = _natural(frequencies)
@@ -736,13 +751,8 @@ def psd_spectra(psd: Psd, record: int = 0, *, b: float | None = None,
     crossings = np.sqrt(m2 / m0)
     ers = rms * np.array([expected_largest_peak(rate, seconds)
                           for rate in crossings])
-    notes: list[str] = []
-    quiet = ~np.isfinite(ers)
-    if quiet.any():
-        notes.append(
-            f'{int(quiet.sum())} resonator(s) cross zero once or less in '
-            f'{_seconds(seconds)}, where the expected largest peak says '
-            'nothing; their ERS is not read')
+    quiet = _quiet_note(ers, seconds)
+    notes: list[str] = [quiet] if quiet else []
     outside = (fn < extent[0]) | (fn > extent[1])
     if outside.any():
         notes.append(
@@ -944,7 +954,8 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
         `high`, which default to ten cycles in the record and a twentieth of
         the sample rate.
     low, high : float, optional
-        The band of natural frequencies, Hz.
+        The band of natural frequencies, Hz; `high` no more than a
+        twentieth of the rate.
     per_octave : int, default `srs.PER_OCTAVE`
         Natural frequencies to an octave.
     progress : callable, optional
@@ -958,7 +969,8 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
     ------
     ValueError
         When the record cannot be read (`history_refusal`), or Q, b,
-        the duration or the natural frequencies are out of sense.
+        the duration, the band or the natural frequencies are out of
+        sense.
     """
     from scipy.signal import lfilter
 
@@ -971,8 +983,13 @@ def history_spectra(history: TimeHistory, record: int = 0, *,
     length = values.size / rate
     top = rate / SAMPLES_PER_CYCLE
     if frequencies is None:
-        fn = _octaves(*_band(low, high, top, (10.0 / length, top)),
-                      per_octave)
+        # refused like a natural frequency above it, never lowered to it
+        if high is not None and float(high) > top * (1.0 + 1e-9):
+            raise ValueError(
+                f'the band\'s top of {float(high):g} Hz is above a twentieth of '
+                f'the sample rate ({top:g} Hz), where the response\'s peaks '
+                'fall between samples')
+        fn = _octaves(*_band(low, high, (10.0 / length, top)), per_octave)
     else:
         fn = _natural(frequencies)
     if fn[-1] > top * (1.0 + 1e-9):
