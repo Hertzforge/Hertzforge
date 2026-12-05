@@ -78,7 +78,7 @@ fn cfg(mode: SineMode, table_db: Vec<f64>, rung_s: f64) -> SineTestConfig {
         feedforward: FeedforwardConfig::default(),
         notch: NotchGovernorConfig::default(),
         ladder: LadderConfig {
-            sysid_level_db: -20.0,
+            sysid_level_db: -60.0,
             start_db,
             table_db,
             // Seconds rungs so the ladder advances on the TICK CLOCK: a Sweeps
@@ -90,10 +90,10 @@ fn cfg(mode: SineMode, table_db: Vec<f64>, rung_s: f64) -> SineTestConfig {
             per_rung: RungFor::Seconds(rung_s),
             full_for: RungFor::Seconds(rung_s),
         },
-        sysid_level_db: -20.0,
+        sysid_level_db: -60.0,
         coherence_floor: 0.0,
-        drive_vpk_ceiling: 1e4,
-        drive_vpk_abort: 1e5,
+        drive_vpk_ceiling: 5.0, // a realistic ceiling: the identification burst is under it (Kevin, 2026-12-05)
+        drive_vpk_abort: 10.0,
         fault_debounce_ticks: 0,
         kinematic_monitor: false,
         capture: CaptureConfig::default(),

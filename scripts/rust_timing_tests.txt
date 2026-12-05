@@ -120,9 +120,14 @@ hertzforge-sine  test:stop_paths  a_control_tick_trip_reaches_the_backend
 hertzforge-sine  test:stop_paths  a_batch_budget_exit_continues_the_run
 hertzforge-sine  test:stop_paths  the_raw_ring_carries_acquired_blocks_to_the_tap
 hertzforge-sine  test:stop_paths  periodic_save_honors_its_interval
+hertzforge-sine  test:stop_paths  a_fault_takes_the_abort_path_and_is_recorded_as_a_fault
+hertzforge-sine  test:stop_paths  an_operator_abort_is_still_recorded_as_one
+hertzforge-sine  test:stop_paths  a_read_refused_on_the_runs_abort_signal_is_not_a_backend_error
+hertzforge-sine  test:stop_paths  a_real_read_failure_is_still_a_backend_error
 hertzforge-sine  test:stop_ramp_protections  a_commanded_ramp_down_on_a_unity_plant_lands_stopped_with_no_trip
 hertzforge-sine  test:stop_ramp_protections  the_ramp_walks_the_drive_down_rather_than_cliffing_it
 hertzforge-sine  test:stop_ramp_protections  a_genuine_hazard_during_the_ramp_still_aborts
+hertzforge-sine  test:law_run  every_call_is_recorded_in_the_capture_folder
 
 # The control service: a run paced to real time, and the server streaming it
 sds-control  test:sim_run  a_paced_run_tracks_wall_time_and_stops_on_request_with_a_reason
@@ -335,6 +340,10 @@ sds-control  test:sine_sim_run  sim_5_a_lost_controller_and_a_shutdown_each_safe
 sds-control  test:sine_sim_run  sim_6_a_law_that_runs_late_three_times_ends_law_fault_with_the_drive_held_then_ramped
 sds-control  test:sine_sim_run  sim_7_the_template_law_passes_sim_1_and_the_built_in_matches_its_law_file
 sds-control  test:sine_sim_run  sim_8_a_live_sine_run_excludes_the_others_and_the_shutdown_refuses_its_verbs
+sds-control  test:sine_sim_run  a_stop_from_review_reads_before_the_loop_engaged
+sds-control  test:sine_sim_run  an_operator_level_change_is_logged_once_as_the_operators
+sds-control  test:sine_sim_run  a_lost_controller_is_logged_when_it_is_lost
+sds-control  test:sine_sim_run  a_drive_held_at_its_ceiling_is_named_in_the_log_and_the_abort
 # The Random and MIMO law check: each built-in and a passing law file must pass, and every seed and
 # call is judged against its budget on the wall clock; on a macOS runner in the parallel pass the
 # minimum-drive law's seed took 9.4 s and 14.0 s against 8.5 s
@@ -614,6 +623,7 @@ hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_limit_channels_running_rms
 hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control
 hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band
 hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_late_or_failed_watch_mid_play_ends_the_run_on_a_station_fault
+hertzforge-mimo-twr  test:mimo_twr_guards  mimo_twr_a_late_watch_in_the_identification_names_itself_in_the_error
 hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_rise
 hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_a_drive_over_its_ceiling_is_refused_and_never_played
 hertzforge-mimo-twr  test:mimo_twr_drive_guards  mimo_twr_no_line_of_a_played_drive_rises_over_the_line_cap_and_its_ends_stay_at_rest
@@ -652,6 +662,7 @@ hertzforge-mimo-twr  test:mimo_twr_unseen_drive  mimo_twr_a_choice_the_unseen_dr
 
 # The MIMO TWR law check through the service: every case a whole engine run on the
 # simulator with its law calls held to the engine's real-clock budget
+sds-control  lib  mimo_twr::law_check::tests::mimo_twr_no_built_in_law_raises_the_unseen_drive_alarm_on_any_row
 sds-control  test:mimo_twr_law_check  mimo_twr_check_every_builtin_through_the_service
 sds-control  test:mimo_twr_law_check  mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law_file_s_record
 sds-control  test:mimo_twr_law_check  mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file
