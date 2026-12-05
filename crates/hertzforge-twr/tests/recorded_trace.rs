@@ -28,7 +28,10 @@
 //! system math library is the OS's, and macOS 26 and 27 round the drive's last
 //! bits apart.
 //!
-//! `HERTZFORGE_RECORD_TRACE=1` rewrites the file. Only do that when the run
+//! Windows has a trace of its own, `tests/data/twr_trace_windows.txt`, recorded
+//! there and held byte for byte (see `windows_golden_path`).
+//!
+//! `HERTZFORGE_RECORD_TRACE=1` rewrites this platform's file. Only do that when the run
 //! without the seam is meant to change, and say so in the commit.
 //!
 //! Re-recorded once, when the rms and peak errors came to be taken about the
@@ -43,6 +46,15 @@
 //! a last bit apart on macOS, and only one of them matched this file. Every
 //! drive hash moved and `drive_rms` by at most 3.1e-16 relative; every other
 //! number, gate, clamp, clip, state, level and end held.
+//!
+//! Re-recorded when the identification came to estimate the plant gain with
+//! H1 (`|Gxy|/Gxx`) instead of `sqrt(Gyy/Gxx)`. At the fixtures' coherence
+//! (band mean 0.998) the identified gain falls slightly, so every first drive
+//! rose: `drive_rms` by 0.26% (0.42% at most, in the sign flip), the plays'
+//! `rms_pct` by at most 0.20 points outside the two aborting fixtures (2.57
+//! points in the sign flip's last diverging play), and the clip fixture's
+//! clipped counts by one to three samples. Every gate, state, level, iteration
+//! and end held, and both trips are of the same kind at the same play.
 
 mod common;
 
@@ -265,10 +277,33 @@ fn os_release() -> String {
 }
 
 fn golden_path() -> PathBuf {
+    data_dir().join("twr_trace.txt")
+}
+
+/// The Windows recording. Windows' math library rounds the drive's last bits
+/// apart from macOS', and in the clip fixture eight plays at full level grow
+/// that to a relative 1.4e-8 in a play's spectral error, past the 1e-9 the
+/// comparison across platforms allows, with every gate, clip count, state and
+/// end the same. So Windows is held byte for byte to a trace of its own,
+/// recorded there, and every other platform to the macOS trace.
+fn windows_golden_path() -> PathBuf {
+    data_dir().join("twr_trace_windows.txt")
+}
+
+fn data_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("data")
-        .join("twr_trace.txt")
+}
+
+/// The trace this platform is held to: its own recording where it has one,
+/// otherwise the macOS trace.
+fn golden_for_here() -> PathBuf {
+    if cfg!(target_os = "windows") {
+        windows_golden_path()
+    } else {
+        golden_path()
+    }
 }
 
 /// Two lines agree when every token does: words exactly, numbers to a
@@ -311,7 +346,7 @@ fn same_within_rounding(want: &str, got: &str) -> Result<(), String> {
 #[test]
 fn the_run_without_the_seam_is_unchanged() {
     let got = format!("{}\n{}", platform(), record_all());
-    let path = golden_path();
+    let path = golden_for_here();
     if std::env::var_os("HERTZFORGE_RECORD_TRACE").is_some() {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, &got).unwrap();

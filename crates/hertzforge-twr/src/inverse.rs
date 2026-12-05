@@ -1,22 +1,27 @@
-//! The regularized inverse on the RECORD grid: Tikhonov inversion of the sysid
-//! FRF, interpolated from the sysid grid onto the (much finer) record grid, plus
+//! The inverse on the RECORD grid: the exact inverse of the sysid FRF down to
+//! a gain floor, `|H|^2` held at the floor below it, interpolated from the sysid grid onto the (much finer) record grid, plus
 //! the per-bin trust data the law's mask is built from.
 //!
 //! # Grid interpolation
 //!
 //! H is estimated at `nfft_sysid` (df = fs/nfft, e.g. 4 Hz); the record grid is
 //! `n_record` points (df often < 1 Hz). The inverse `G` is interpolated LINEARLY
-//! on (re, im) independently: `G` is bounded by construction (the Tikhonov floor
-//! caps `|G| <= 1/(2*sqrt(eps))`), so there is no pole to interpolate across, and
+//! on (re, im) independently: `G` is bounded by construction (the gain floor
+//! caps `|G| <= 1/sqrt(eps)`), so there is no pole to interpolate across, and
 //! residual interpolation error is exactly what the iteration absorbs (that is
 //! the point of iterating). Coherence interpolates nearest-bin (it is a trust
 //! CLASS, not a smooth quantity).
 //!
-//! # Epsilon policy
+//! # Gain floor
 //!
 //! `eps = (tikhonov_beta_floor * Hmax_inband)^2` with `Hmax` taken over the
 //! IN-BAND sysid bins only - out-of-band junk (where the excitation put no
-//! energy and |H| is noise) must not set the regularization scale.
+//! energy and |H| is noise) must not set the floor. Each line's inverse is
+//! `conj(H) / max(|H|^2, eps)`: exact at or above the floor, so the first drive
+//! is not short of `R/H` where the plant gain rolls off, and as if the gain were
+//! the floor's below it. The Tikhonov form `conj(H) / (|H|^2 + eps)` it replaces
+//! was short by `1/(1 + eps/|H|^2)`, 1.94 dB at a tenth of the peak gain. A line
+//! with no measured gain gets no drive.
 
 use hertzforge_dsp::fft::Cplx;
 use hertzforge_dsp::frf;
@@ -29,9 +34,10 @@ use crate::TwrError;
 /// Inversion + trust configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InverseConfig {
-    /// Tikhonov floor as a fraction of the in-band peak |H| (`beta` in the
-    /// hertzforge-dsp `suggest_epsilon` sense): plant gain below `beta_floor * Hmax`
-    /// is treated as un-driveable. Default 0.05 (26 dB below the peak).
+    /// Gain floor as a fraction of the in-band peak |H|: a line whose gain is
+    /// at or above `beta_floor * Hmax` is inverted exactly, one below it as if
+    /// its gain were the floor's. Default 0.05 (26 dB below the peak). The name
+    /// is kept from the Tikhonov inverse it set before, for saved setups.
     pub tikhonov_beta_floor: f64,
     /// Per-bin coherence floor for the trust mask: bins identified with
     /// coherence below this get NO correction updates (held, never amplified).
@@ -69,7 +75,8 @@ pub struct GridInverse {
     pub g: Vec<Cplx>,
     /// Nearest-bin coherence on the record grid (trust input for the mask).
     pub coherence: Vec<f64>,
-    /// The Tikhonov epsilon actually used (units |H|^2).
+    /// The gain floor actually used, `(tikhonov_beta_floor * hmax_inband)^2`
+    /// (units |H|^2): `|H|^2` is held here on the lines below it.
     pub eps: f64,
     /// In-band peak |H| the epsilon was derived from.
     pub hmax_inband: f64,
@@ -113,7 +120,7 @@ impl GridInverse {
         let eps = frf::suggest_epsilon(&vouched, cfg.tikhonov_beta_floor);
 
         // CONVENTION BRIDGE (load-bearing - the TWR analog of hertzforge-dsp's pinned
-        // FRF phase sign; do not "simplify"). `h_estimate_hv` returns H in the
+        // FRF phase sign; do not "simplify"). The H1 estimate returns H in the
         // STANDARD z-domain convention (a lagging plant has negative phase),
         // pinned by hertzforge-dsp's delay-plant test. But this crate SYNTHESIZES
         // drive spectra with `hertzforge_dsp::fft`, whose forward transform is the
@@ -122,14 +129,24 @@ impl GridInverse {
         // `d` samples is `e^{+j w d}`, i.e. the CONJUGATE of the standard
         // z-domain H. So the transfer multiplier applicable to spectra built
         // with this crate's fft is `M = conj(H_std)`, and the drive inverse must
-        // be built from M, not H_std. Feeding conj(H) into the Tikhonov inverse
-        // does exactly that: G = conj(M)/(|M|^2 + eps) with M = conj(H_std).
+        // be built from M, not H_std. Feeding conj(H) into the inverse does
+        // exactly that: G = conj(M)/max(|M|^2, eps) with M = conj(H_std).
         // Verified end-to-end by `tests/phase_alignment.rs` (a pure gain+delay
         // plant: the initial drive must land the response ON the target, not
         // 2*delay late). Getting this sign wrong reproduces as an immediate
         // envelope abort with the response ~2*delay late.
         let m: Vec<Cplx> = sysid.h.iter().map(|&(re, im)| (re, -im)).collect();
-        let g_sysid = frf::h_inverse_regularized(&m, eps);
+        let g_sysid: Vec<Cplx> = m
+            .iter()
+            .map(|&(re, im)| {
+                let den = (re * re + im * im).max(eps);
+                if den > 0.0 {
+                    (re / den, -im / den)
+                } else {
+                    (0.0, 0.0)
+                }
+            })
+            .collect();
 
         // Interpolate onto the record grid.
         let nb = grid.n_bins();
@@ -157,7 +174,7 @@ impl GridInverse {
 }
 
 /// The sysid FRF restricted to the band's bins at or over the coherence floor
-/// (zeros elsewhere) - so `suggest_epsilon` keys off the peak the
+/// (zeros elsewhere) - so the gain floor keys off the peak the
 /// identification can vouch for.
 fn h_band_only(sysid: &SysIdResult, f_lo_hz: f64, f_hi_hz: f64, coherence_floor: f64) -> Vec<Cplx> {
     let df = sysid.df();
@@ -262,15 +279,55 @@ mod tests {
         let inv = GridInverse::from_sysid(&sysid, &InverseConfig::default(), &grid, 20.0, 2000.0)
             .unwrap();
         assert_eq!(inv.g.len(), grid.n_bins());
-        // At 500 Hz (well in-band): G ~ 1/2 (eps = 0.01 vs |H|^2 = 4 -> 2/4.01).
+        // At 500 Hz (well in-band, far over the floor): G = 1/2 exactly.
         let k = (500.0 / grid.df()).round() as usize;
         let g = inv.g[k];
-        assert!(
-            (g.0 - 2.0 / 4.01).abs() < 1e-3 && g.1.abs() < 1e-12,
-            "{g:?}"
-        );
+        assert!((g.0 - 0.5).abs() < 1e-12 && g.1.abs() < 1e-12, "{g:?}");
         // Coherence mapped nearest-bin.
         assert!(inv.coherence[k] > 0.9);
+    }
+
+    /// A line whose gain is a tenth of the in-band peak, inside the band and
+    /// over the 0.05 gain floor: the first drive is the reference through this
+    /// inverse, so the inverse must be exactly 1/H there. The Tikhonov inverse
+    /// conj(H)/(|H|^2 + eps) was short by 1/(1 + eps/|H|^2), 1.94 dB at a tenth
+    /// of the peak, so the first play started that much low where the plant
+    /// gain rolls off. A line under the floor is inverted as if its gain were
+    /// the floor's, so the inverse stays bounded by 1/(floor * Hmax).
+    #[test]
+    fn inverse_is_exact_above_the_gain_floor_and_floored_below() {
+        let fs = 8192.0;
+        let mut sysid = flat_sysid(fs, 2048);
+        let df = fs / 2048.0;
+        for (k, h) in sysid.h.iter_mut().enumerate() {
+            let f = k as f64 * df;
+            if (900.0..=1100.0).contains(&f) {
+                *h = (0.0, 0.2); // 0.1 of the 2.0 peak, over the 0.05 floor
+            } else if (1300.0..=1500.0).contains(&f) {
+                *h = (0.04, 0.0); // 0.02 of the peak, under the floor
+            }
+        }
+        let grid = RecordGrid::new(fs, 6000, 512, 512);
+        let inv = GridInverse::from_sysid(&sysid, &InverseConfig::default(), &grid, 20.0, 2000.0)
+            .unwrap();
+        // The convention bridge conjugates H, so G = 1/conj(H): for H = 0.2j
+        // (conj -0.2j) the exact inverse is +5j.
+        let k = (1000.0 / grid.df()).round() as usize;
+        let g = inv.g[k];
+        assert!(
+            g.0.abs() < 1e-9 && (g.1 - 5.0).abs() < 1e-9,
+            "a line at 0.1 of the peak gain must invert exactly to 5j: {g:?} \
+             (|G| {:.3}, {:+.2} dB from exact)",
+            (g.0 * g.0 + g.1 * g.1).sqrt(),
+            20.0 * ((g.0 * g.0 + g.1 * g.1).sqrt() / 5.0).log10()
+        );
+        // Under the floor: |H|^2 held at (0.05 * 2)^2 = 0.01, G = 0.04 / 0.01 = 4.
+        let k = (1400.0 / grid.df()).round() as usize;
+        let g = inv.g[k];
+        assert!((g.0 - 4.0).abs() < 1e-9 && g.1.abs() < 1e-12, "{g:?}");
+        // The flat in-band lines are exact too.
+        let k = (500.0 / grid.df()).round() as usize;
+        assert!((inv.g[k].0 - 0.5).abs() < 1e-12, "{:?}", inv.g[k]);
     }
 
     #[test]
