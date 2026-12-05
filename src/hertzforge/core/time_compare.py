@@ -89,7 +89,8 @@ def match_records(histories: Mapping[str, TimeHistory],
     TypeError
         If a source is not a time history.
     ValueError
-        If a DOF has no partner or more than two records; if a pair
+        If a DOF has no partner, more than two records, or both its
+        records in one set; if a pair
         names a record that does not exist, uses a record twice, joins
         two quantities, or holds a record whose units are not declared.
     """
@@ -132,6 +133,11 @@ def match_records(histories: Mapping[str, TimeHistory],
                     f'{_label(key)}: {len(members)} record{"s" * (len(members) != 1)} '
                     f'({where}), and a comparison needs two; pick both sets, or pair '
                     f'the records in record order and edit the pairs')
+            if members[0][0] == members[1][0]:
+                raise ValueError(
+                    f'{_label(key)}: both records are in {members[0][0]} '
+                    f'(records {members[0][1] + 1} and {members[1][1] + 1}), and a '
+                    f'comparison pairs a record of one set with one of another')
             pairs.append([*members[0], *members[1]])
     if not pairs:
         raise ValueError('no pairs to compare')

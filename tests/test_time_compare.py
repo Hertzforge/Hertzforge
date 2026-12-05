@@ -59,6 +59,20 @@ def test_a_dof_with_three_records_is_refused_by_name():
         match_records(sets)
 
 
+def test_two_records_of_one_set_are_not_paired_with_each_other():
+    """101X+ twice in the test and not at all in the model: two records,
+    but both of one set, so no comparison of a set with another."""
+    sets = _sets()
+    t = sets['Model'].abscissa
+    test = sets['Test']
+    sets['Test'] = _history(test.abscissa, [test.ordinate[0], test.ordinate[0], test.ordinate[1]],
+                            ['101X+', '101X+', '102Z-'], ['acceleration'] * 3)
+    sets['Model'] = _history(t, [np.cos(t)], ['102Z-'], ['acceleration'])
+    with pytest.raises(ValueError, match=r'101X\+ acceleration: both records are in Test '
+                                         r'\(records 1 and 2\)'):
+        match_records(sets)
+
+
 def test_the_same_dof_in_another_quantity_is_another_station():
     """An acceleration and a velocity at 101X+ are two channels, so each
     is refused for want of a partner, never paired with the other."""
