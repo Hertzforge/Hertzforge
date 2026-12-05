@@ -1,9 +1,8 @@
 """The exporter registry.
 
-Most formats Hertzforge can read, it can also write (the
-exceptions are listed in docs/export.md), so that data read here can be
-passed on to the next tool in the same format. Exporters are registered
-the same way importers are, and each says which objects it can write.
+Most formats Hertzforge can read, it can also write, so that data read
+here can be passed on to the next tool in the same format. Exporters are
+registered the same way importers are, and each says which objects it can write.
 
 Values are written in the unit system asked for, which the app takes
 from the display selector, so a file holds the numbers shown on screen.
