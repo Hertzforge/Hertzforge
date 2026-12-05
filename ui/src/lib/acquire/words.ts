@@ -299,7 +299,8 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	law_check_not_recorded: 'The Check Was Not Recorded',
 	law_not_checked: 'The Law Has Not Passed Its Check',
 	shutting_down: 'The Control Service Is Shutting Down',
-	record_unwritable: "The Run's Record Cannot Be Written"
+	record_unwritable: "The Run's Record Cannot Be Written",
+	start_withdrawn: 'The Station Was Not Ready in Time'
 };
 
 /** Refusals of one test type's own methods (classical shock's, Sine's, TWR's, Explorer's), beside the shared ones. */
