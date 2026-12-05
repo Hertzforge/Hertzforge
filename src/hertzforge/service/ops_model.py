@@ -166,14 +166,6 @@ def _left_out(params: dict[str, Any], places: list[int]) -> set[int]:
         named ^= set(_ids(toggle, 'a node id'))
     return named & set(places)
 
-
-def _core_tolerance(geometry: Any) -> float:
-    """What `Project.merge_coincident_nodes` takes with none given: a millionth of the
-    diagonal of the extent, so what is marked is what merges."""
-    low, high = geometry.extent
-    return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
-
-
 def _id_text(ids: set[int] | list[int]) -> str:
     """Ids as `_ids` reads them: a list in the order named, a set in order."""
     return ', '.join(str(i) for i in (sorted(ids) if isinstance(ids, set) else ids))
@@ -189,7 +181,7 @@ def merge_coincident_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
     if not geometry.num_nodes:
         raise refused(f'{name} has no nodes to merge: mesh it first')
     groups = _groups(geometry, params['groups']) if params['groups'].strip() else None
-    tolerance = params['tolerance'] or _core_tolerance(geometry)
+    tolerance = params['tolerance'] or geometry.merge_tolerance()
     every = geometry.coincident_spots(tolerance, groups)
     places = [spot[0] for spot in every]
     out = _left_out(params, places)

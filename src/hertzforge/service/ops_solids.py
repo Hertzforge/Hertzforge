@@ -1016,10 +1016,7 @@ def mate_surfaces(project: Any, params: dict[str, Any]) -> list[dict]:
         chosen = _group_ids(geometry, params['groups'])
         tolerance = params['tolerance']
         if not tolerance:
-            spacing = geometry.node_spacing(chosen)
-            low, high = geometry.extent
-            tolerance = (0.25 * spacing if spacing
-                         else 1e-6 * float(np.linalg.norm(high - low) or 1.0))
+            tolerance = core_mates.mate_tolerance(geometry, chosen)
         found = refusing(lambda: project.detect_mated_surfaces(name, chosen, tolerance))
         if not found:
             raise refused(f'no surface of these element groups lies on another within '

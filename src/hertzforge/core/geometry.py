@@ -2270,15 +2270,24 @@ class Geometry:
         base = self.node_id.tolist() if nodes is None else nodes
         return [int(n) for n in base if int(n) not in left_out]
 
+    def merge_tolerance(self) -> float:
+        """How close two nodes are to be one when no tolerance is given: a
+        millionth of the diagonal of the nodes' extent (of 1 when they are
+        all at one place), in the stored length unit. Merge Coincident
+        Nodes takes it, and its preview marks the places by it, so what is
+        marked is what merges."""
+        low, high = self.extent
+        return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+
     def node_spacing(self, groups: Ids | None = None) -> float | None:
         """The mesh's finest spacing: the shortest nonzero distance between
         two nodes of one element, such as a brick's shortest edge or half
         an edge of a quad8.
 
-        Merge Coincident Nodes sets its default tolerance to a quarter of
-        this value. Nodes of parts meshed separately are usually much
-        closer than that where the parts meet, and no two nodes of one
-        element are.
+        Mate Surfaces sets its default tolerance to a quarter of this
+        value (`core.mates.mate_tolerance`). Nodes of parts meshed
+        separately are usually much closer than that where the parts
+        meet, and no two nodes of one element are.
 
         Parameters
         ----------

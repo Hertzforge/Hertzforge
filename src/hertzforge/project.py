@@ -5772,8 +5772,9 @@ class Project(dict):
             The geometry, by name or as the object itself.
         tolerance : float, optional
             How close two nodes must be to be merged, in meters (the
-            geometry holds its coordinates in meters). Defaults to a
-            millionth of the diagonal of the geometry's extent.
+            geometry holds its coordinates in meters). Defaults to
+            `Geometry.merge_tolerance`, a millionth of the diagonal of
+            the geometry's extent.
         groups : sequence of int, optional
             The element groups whose nodes are merged, by id. Every node
             of the geometry when omitted.
@@ -5797,8 +5798,7 @@ class Project(dict):
         if not isinstance(geometry, Geometry):
             raise TypeError(f'{name!r} is not a geometry')
         if tolerance is None:
-            low, high = geometry.extent
-            tolerance = 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+            tolerance = geometry.merge_tolerance()
         going = {node for spot in geometry.coincident_spots(
             tolerance, groups, exclude) for node in spot[1:]}
         self._refuse_linked(name, going, 'the merge would remove — merge')
@@ -6850,8 +6850,8 @@ class Project(dict):
             The element groups, by id or name; every group of plates or
             solids when omitted.
         tolerance : float, optional
-            How far a node may be from the other's faces, in `unit`; a
-            millionth of the geometry's size when omitted.
+            How far a node may be from the other's faces, in `unit`;
+            `core.mates.mate_tolerance` when omitted.
         unit : str, default 'm'
             The unit the tolerance is in.
 
