@@ -668,7 +668,9 @@ impl SineProfile {
 
     /// The shared import path. `delim = None` auto-detects the delimiter from
     /// the first data line. Recognized columns (case-insensitive header
-    /// aliasing; unit suffixes in parentheses are dropped):
+    /// aliasing; a unit in a header's parentheses, in a cell after its number,
+    /// or in a `units` column must be the column's own unit or the import is
+    /// refused, because nothing is converted):
     ///
     /// - frequency: `freq`, `frequency`, `hz`, `f` (also `freq_hz`)
     /// - acceleration (`g` pk): `accel`, `acceleration`, `g`, `gpk`, `a`
@@ -682,7 +684,8 @@ impl SineProfile {
     ///   `alarm_pct` (symmetric percent, converted ASYMMETRICALLY per
     ///   [`pct_to_db`])
     /// - abort: likewise
-    /// - `units`: accepted and IGNORED ([`import_with_report`] warns)
+    /// - `units`: accepted and IGNORED when it names the row's own unit
+    ///   ([`import_with_report`] warns); another unit is refused
     ///
     /// PRECEDENCE RULE: exactly ONE of the three quantity columns may be
     /// non-empty per row; more than one populated is a row error listing the
@@ -924,6 +927,20 @@ fn parse_delimited(s: &str, delim: Option<char>) -> Result<(SineProfile, bool), 
         (vec![Some(Column::Freq), Some(Column::Accel)], 0usize)
     };
 
+    if has_header {
+        for (cell, col) in first_cells.iter().zip(&col_map) {
+            let (Some(col), Some(unit)) = (col, header_unit(cell)) else {
+                continue;
+            };
+            if *col != Column::Units && !col.takes_unit(unit) {
+                return Err(ProfileError::Parse(format!(
+                    "column {cell:?} is in {unit:?}, not the column's unit ({}); the import \
+                     does not convert units: convert the values, or name the column's unit",
+                    col.units().1
+                )));
+            }
+        }
+    }
     if !col_map.iter().any(|c| matches!(c, Some(Column::Freq))) {
         return Err(ProfileError::Parse(
             "no frequency column found (freq / frequency / hz / f)".into(),
@@ -957,6 +974,7 @@ fn parse_delimited(s: &str, delim: Option<char>) -> Result<(SineProfile, bool), 
         let mut abort_m: Option<f64> = None;
         let mut abort_p: Option<f64> = None;
         let mut abort_pct: Option<f64> = None;
+        let mut units_cell: Option<String> = None;
         for (i, col) in col_map.iter().enumerate() {
             let Some(col) = col else { continue };
             let raw = cells.get(i).map(|s| s.trim()).unwrap_or("");
@@ -974,21 +992,23 @@ fn parse_delimited(s: &str, delim: Option<char>) -> Result<(SineProfile, bool), 
                 Column::Disp => {
                     quantities.push(("displacement", Quantity::DisplacementInPp, raw.to_string()));
                 }
-                Column::Alarm => alarm_sym = parse_num(raw),
-                Column::AlarmMinus => alarm_m = parse_num(raw),
-                Column::AlarmPlus => alarm_p = parse_num(raw),
-                Column::AlarmPct => alarm_pct = parse_num(raw),
-                Column::Abort => abort_sym = parse_num(raw),
-                Column::AbortMinus => abort_m = parse_num(raw),
-                Column::AbortPlus => abort_p = parse_num(raw),
-                Column::AbortPct => abort_pct = parse_num(raw),
-                Column::Units => {} // accepted and ignored
+                Column::Alarm => alarm_sym = read_cell(raw, *col, "alarm", row_i)?,
+                Column::AlarmMinus => alarm_m = read_cell(raw, *col, "alarm-", row_i)?,
+                Column::AlarmPlus => alarm_p = read_cell(raw, *col, "alarm+", row_i)?,
+                Column::AlarmPct => alarm_pct = read_cell(raw, *col, "alarm %", row_i)?,
+                Column::Abort => abort_sym = read_cell(raw, *col, "abort", row_i)?,
+                Column::AbortMinus => abort_m = read_cell(raw, *col, "abort-", row_i)?,
+                Column::AbortPlus => abort_p = read_cell(raw, *col, "abort+", row_i)?,
+                Column::AbortPct => abort_pct = read_cell(raw, *col, "abort %", row_i)?,
+                // Accepted and ignored, when it names the row's own unit
+                // (checked below, once the row's quantity is known).
+                Column::Units => units_cell = Some(raw.to_string()),
             }
         }
         let freq_raw = freq_raw.ok_or_else(|| {
             ProfileError::Parse(format!("row {row_i}: missing a frequency: {line:?}"))
         })?;
-        let freq = parse_num(&freq_raw).ok_or_else(|| {
+        let freq = read_cell(&freq_raw, Column::Freq, "frequency", row_i)?.ok_or_else(|| {
             ProfileError::Parse(format!("row {row_i}: cannot parse frequency {freq_raw:?}"))
         })?;
         // Precedence rule: exactly one quantity column per row.
@@ -1007,9 +1027,23 @@ fn parse_delimited(s: &str, delim: Option<char>) -> Result<(SineProfile, bool), 
                  displacement must be set): {line:?}"
             )));
         };
-        let value = parse_num(&raw).ok_or_else(|| {
+        let col = match quantity {
+            Quantity::AccelGPk => Column::Accel,
+            Quantity::VelocityIpsPk => Column::Vel,
+            Quantity::DisplacementInPp => Column::Disp,
+        };
+        let value = read_cell(&raw, col, name, row_i)?.ok_or_else(|| {
             ProfileError::Parse(format!("row {row_i}: cannot parse {name} value {raw:?}"))
         })?;
+        if let Some(u) = units_cell.as_deref() {
+            if !col.takes_unit(u) {
+                return Err(ProfileError::Parse(format!(
+                    "row {row_i}: the units column says {u:?}, not the {name} column's unit \
+                     ({}); the import does not convert units",
+                    col.units().1
+                )));
+            }
+        }
         profile.rows.push(ProfileRow {
             freq_hz: freq,
             quantity,
@@ -1101,10 +1135,9 @@ fn parse_csv_line(line: &str) -> Vec<String> {
     out
 }
 
-/// Parse a numeric cell, tolerating a leading `+`, surrounding whitespace,
-/// `1e3` / `1E3` exponent notation, and a trailing unit token separated by a
-/// space (e.g. `12 g`). Returns `None` if the leading token is not a finite
-/// number.
+/// Whether a header cell reads as a number (its first token), for telling a
+/// header row from a data row. Values are read by [`read_cell`], which also
+/// checks a cell's unit.
 fn parse_num(s: &str) -> Option<f64> {
     let t = s.trim();
     if t.is_empty() {
@@ -1128,6 +1161,104 @@ fn normalize(raw: &str) -> String {
         .filter(|c| !matches!(c, ' ' | '_' | '-' | '/' | '^' | '.' | '#'))
         .flat_map(|c| c.to_lowercase())
         .collect()
+}
+
+/// A unit as written, folded for comparison: lowercase, without spaces,
+/// commas, parentheses, `-`, `_` or `.` (`in pk-pk` -> `inpkpk`, `g, pk` -> `gpk`).
+fn fold_unit(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| !matches!(c, ' ' | ',' | '(' | ')' | '-' | '_' | '.'))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+impl Column {
+    /// The units a value in this column may carry, folded ([`fold_unit`]), and
+    /// how the column's unit is named in a refusal. The import never converts:
+    /// a unit other than these is refused, because a dropped unit is read as
+    /// the column's own (`9.81` under `m/s^2` read as 9.81 g, 19.8 dB over).
+    fn units(self) -> (&'static [&'static str], &'static str) {
+        match self {
+            Column::Freq => (&["hz"], "Hz"),
+            Column::Accel => (&["g", "gpk", "gpeak", "gs"], "g pk"),
+            Column::Vel => (
+                &[
+                    "in/s", "in/spk", "ips", "ipspk", "in/sec", "in/secpk", "inps",
+                ],
+                "in/s pk",
+            ),
+            Column::Disp => (
+                &[
+                    "in",
+                    "inpp",
+                    "inpkpk",
+                    "inpeaktopeak",
+                    "inch",
+                    "inches",
+                    "inchpp",
+                    "inchespp",
+                    "inchpkpk",
+                    "inchespkpk",
+                ],
+                "in pk-pk",
+            ),
+            Column::Alarm
+            | Column::AlarmMinus
+            | Column::AlarmPlus
+            | Column::Abort
+            | Column::AbortMinus
+            | Column::AbortPlus => (&["db"], "dB"),
+            Column::AlarmPct | Column::AbortPct => (&["%", "pct", "percent"], "%"),
+            Column::Units => (&[], ""),
+        }
+    }
+
+    /// Whether `raw` (as written) is one of this column's units.
+    fn takes_unit(self, raw: &str) -> bool {
+        let u = fold_unit(raw);
+        u.is_empty() || self.units().0.contains(&u.as_str())
+    }
+}
+
+/// The unit written in a header cell's parentheses, if any (`Accel (g pk)` ->
+/// `g pk`).
+fn header_unit(raw: &str) -> Option<&str> {
+    let open = raw.find('(')?;
+    let rest = &raw[open + 1..];
+    let unit = rest.split(')').next().unwrap_or(rest).trim();
+    (!unit.is_empty()).then_some(unit)
+}
+
+/// Read a value cell of column `col`: a number, optionally followed by the
+/// column's own unit (`12 g`, `3dB`, `20 Hz`). An empty cell is `Ok(None)`; a
+/// cell that is not a number, or carries another unit, is refused by name.
+fn read_cell(raw: &str, col: Column, name: &str, row: usize) -> Result<Option<f64>, ProfileError> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    let end = t
+        .char_indices()
+        .find(|(_, c)| !matches!(c, '0'..='9' | '+' | '-' | '.' | 'e' | 'E'))
+        .map_or(t.len(), |(i, _)| i);
+    let (num, unit) = t.split_at(end);
+    let value = match num.trim_start_matches('+').parse::<f64>() {
+        Ok(v) if v.is_finite() => v,
+        _ => {
+            return Err(ProfileError::Parse(format!(
+                "row {row}: cannot parse {name} value {raw:?}"
+            )))
+        }
+    };
+    let unit = unit.trim();
+    if !col.takes_unit(unit) {
+        return Err(ProfileError::Parse(format!(
+            "row {row}: the {name} value {raw:?} is in {unit:?}, not the column's unit ({}); \
+             the import does not convert units",
+            col.units().1
+        )));
+    }
+    Ok(Some(value))
 }
 
 /// Shortest-round-trip float formatting (Rust's `Display` for `f64`), used by
