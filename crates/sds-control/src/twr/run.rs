@@ -1203,8 +1203,6 @@ impl Actor {
         Some(ordinal)
     }
 
-    /// The identification's transfer function and coherence, and the lag every
-    /// play is aligned at, once it is done.
     /// The pre-run checks, once the identification is done: none applies to a
     /// replication yet (its drive is predicted only once the law is seeded), and
     /// the state and the log say so.
@@ -1218,6 +1216,8 @@ impl Actor {
         self.view.checks = Some(std::sync::Arc::new(checks));
     }
 
+    /// The identification's transfer function and coherence, and the lag every
+    /// play is aligned at, once it is done.
     fn record_identification(&self) {
         let (Some(r), Some(table)) = (self.record.as_ref(), self.record_table.as_ref()) else {
             return;

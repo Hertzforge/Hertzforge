@@ -27,8 +27,9 @@ A run goes through these steps in order:
    supplied). A mean coherence under the hold stops the run before any pulse.
 4. **Review.** With the review hold on, the run waits with the identified gain on screen. Nothing
    fires until the operator proceeds. The pre-run check is listed there too: the SRS bands whose centre lies
-   outside the identification's lines or where its coherence is under the hold value, so that the
-   first pulse's drive there starts from a gain nobody measured. A warning does not hold the run on its
+   outside the identification's lines or where its coherence is under the value the
+   identification's mean coherence must reach for the run to go on, so that the first pulse's
+   drive there starts from a gain nobody measured. A warning does not hold the run on its
    own; it is in the log and the record either way.
 5. **Seed.** The control law gives the first gains from the identified gain. With limit channels,
    the controller then plans a notch at full level where a limit channel's prediction would pass

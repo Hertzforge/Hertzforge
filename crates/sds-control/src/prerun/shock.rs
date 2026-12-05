@@ -5,9 +5,9 @@ use super::{ranges_json, ranges_words, rnd, runs, words, Check, Severity};
 use serde_json::{json, Value};
 
 /// The share of a classical pulse's energy outside the lines the controller
-/// trusts at which the check warns, even when the run is not held for it: that
-/// energy is never corrected, so the pulse keeps the shape the first drive gives
-/// it there.
+/// trusts at which the check warns, even when the run is not held for it: the
+/// classical law's drive is zero on those lines (its seed and every correction
+/// touch only the trusted ones), so the pulse is missing that energy.
 pub const UNCOVERED_WARN: f64 = 0.05;
 
 /// The uncovered lines the finding names, at most.
@@ -34,11 +34,13 @@ impl IdentLines<'_> {
 
 /// `pulse_coverage`: the full-level reference's energy on the pulse grid's lines,
 /// against the lines the controller trusts (the identification's coherence and the
-/// reference's own floor). The energy on the other lines is never corrected. A
+/// reference's own floor). The other lines are not driven at all. A
 /// warning when the trusted lines cover less than the setup's `min_band_energy`
 /// (the run holds before any pulse) or when the uncovered share is
 /// [`UNCOVERED_WARN`] or more; the finding names the lines that hold the most of
-/// it, with their coherence, and how much lies outside the identification's band.
+/// it, with their coherence (or, when it is spread too thinly for any line to
+/// stand out, the span it lies over), and how much lies outside the
+/// identification's band.
 pub fn pulse_coverage(
     reference: &[f64],
     fs_hz: f64,
@@ -100,6 +102,26 @@ pub fn pulse_coverage(
         })
         .collect::<Vec<_>>()
         .join(", ");
+    // Where the uncovered energy is: its largest lines, or the span of the lines
+    // that carry any of it when none stands out; nothing when there is none.
+    let carrying: Vec<f64> = (0..energy.len())
+        .filter(|&k| !trusted.get(k).copied().unwrap_or(false) && share(k) > 0.0)
+        .map(|k| k as f64 * df)
+        .collect();
+    let (most, spread) = if !named.is_empty() {
+        (
+            format!(" The most uncovered energy is at {lines}."),
+            format!(", most at {lines}"),
+        )
+    } else if let (Some(a), Some(b)) = (carrying.first(), carrying.last()) {
+        let span = format!("spread thinly over {} to {} Hz", words(*a, 1), words(*b, 1));
+        (
+            format!(" The uncovered energy is {span}."),
+            format!(", {span}"),
+        )
+    } else {
+        (String::new(), String::new())
+    };
     let outside = if below >= 0.01 || above >= 0.01 {
         let mut parts = Vec::new();
         if below >= 0.01 {
@@ -121,8 +143,8 @@ pub fn pulse_coverage(
             Severity::Warning,
             format!(
                 "The lines the identification can be trusted on cover {} % of the pulse's energy, \
-                 under the {} % the setup asks for, so the run holds before any pulse. The most \
-                 uncovered energy is at {lines}.{outside}",
+                 under the {} % the setup asks for, so the run holds before any pulse.{most}\
+                 {outside}",
                 pct(coverage),
                 pct(min_band_energy)
             ),
@@ -135,8 +157,8 @@ pub fn pulse_coverage(
             Severity::Warning,
             format!(
                 "The lines the identification can be trusted on cover {} % of the pulse's energy: \
-                 the other {} % is never corrected and keeps the shape the first pulse gives it, \
-                 most at {lines}.{outside}",
+                 the other {} % lies on lines the controller does not drive at all, so the pulse \
+                 is missing it for the whole run{spread}.{outside}",
                 pct(coverage),
                 pct(1.0 - coverage)
             ),
@@ -185,9 +207,12 @@ impl SrsIdent<'_> {
 
 /// `band_coverage`: the SRS's band centres against the identification. A band
 /// whose centre lies outside the identification's lines, or where its coherence
-/// is under `min_coherence` (the identification's own hold), starts from a gain
+/// is under `min_coherence`, starts from a gain
 /// the identification did not measure: the first pulse's drive there is a guess,
 /// and that band can start far off its target. A warning when any band is so.
+/// The service has no trust value of its own line by line, so `min_coherence` is
+/// the value the identification's mean coherence must reach for the run to go on,
+/// read here band by band.
 pub fn band_coverage(centres: &[f64], ident: &SrsIdent<'_>, min_coherence: f64) -> Check {
     let mut rows: Vec<Value> = Vec::new();
     let mut idx: Vec<usize> = Vec::new();
@@ -215,14 +240,15 @@ pub fn band_coverage(centres: &[f64], ident: &SrsIdent<'_>, min_coherence: f64) 
         "uncovered_bands": idx.len(),
         "bands_hz": ranges_json(&ranges),
         "uncovered": rows,
-        "coherence_floor": rnd(min_coherence, 3),
+        "mean_coherence_hold": rnd(min_coherence, 3),
     });
     if idx.is_empty() {
         return Check::new(
             "band_coverage",
             Severity::Info,
             format!(
-                "The identification covers all {} SRS bands with coherence at or over {}.",
+                "The identification covers all {} SRS bands with coherence at or over {}, the \
+                 value its mean coherence must reach for the run to go on.",
                 centres.len(),
                 words(min_coherence, 2)
             ),
@@ -231,12 +257,14 @@ pub fn band_coverage(centres: &[f64], ident: &SrsIdent<'_>, min_coherence: f64) 
     }
     let why = match (outside, idx.len() - outside) {
         (0, _) => format!(
-            "where the identification's coherence is under {}",
+            "where the identification's coherence is under {}, the value its mean coherence \
+             must reach for the run to go on",
             words(min_coherence, 2)
         ),
         (_, 0) => "outside the identification's lines".to_owned(),
         _ => format!(
-            "outside the identification's lines or where its coherence is under {}",
+            "outside the identification's lines or where its coherence is under {}, the value \
+             its mean coherence must reach for the run to go on",
             words(min_coherence, 2)
         ),
     };
@@ -316,6 +344,40 @@ mod tests {
         assert!((coverage - core).abs() < 6e-4, "{coverage} {core}");
     }
 
+    /// An impulse spreads its energy evenly over every line, so no uncovered line
+    /// holds enough to name: the finding gives the span instead, and still reads
+    /// as a sentence.
+    #[test]
+    fn energy_spread_too_thinly_to_name_a_line_is_given_as_a_span() {
+        let mut r = vec![0.0; N];
+        r[N / 2] = 1.0;
+        let df = FS / N as f64;
+        let bins = N / 2 + 1;
+        let trusted: Vec<bool> = (0..bins).map(|k| k as f64 * df < 10_000.0).collect();
+        let coherence = vec![0.99; bins];
+        let ident = IdentLines {
+            df_hz: df,
+            coherence: &coherence,
+            band_hz: (0.0, 25_600.0),
+        };
+        let c = pulse_coverage(&r, FS, &trusted, &ident, 0.9);
+        assert_eq!(c.severity, Severity::Warning, "{}", c.message);
+        assert_eq!(c.values["uncovered"].as_array().unwrap().len(), 0);
+        assert!(
+            c.message
+                .contains("The uncovered energy is spread thinly over 10000.0 to 25600.0 Hz."),
+            "{}",
+            c.message
+        );
+        assert!(!c.message.contains("at ."), "{}", c.message);
+        let r2 = pulse_coverage(&r, FS, &trusted, &ident, 0.3);
+        assert!(
+            r2.message.contains("for the whole run, spread thinly over"),
+            "{}",
+            r2.message
+        );
+    }
+
     #[test]
     fn a_covered_pulse_is_information() {
         let r = sawtooth_reference();
@@ -352,7 +414,7 @@ mod tests {
         assert!(share >= UNCOVERED_WARN, "{share}");
         let c = pulse_coverage(&r, FS, &trusted, &ident, 1.0 - share - 0.01);
         assert_eq!(c.severity, Severity::Warning, "{}", c.message);
-        assert!(c.message.contains("never corrected"), "{}", c.message);
+        assert!(c.message.contains("does not drive at all"), "{}", c.message);
     }
 
     /// SRS bands at 12 an octave from 20 Hz on an identification of 6.25 Hz lines
@@ -380,9 +442,22 @@ mod tests {
         let hi = c.values["bands_hz"][0][1].as_f64().unwrap();
         assert!(hi < 31.25 && hi > 28.0, "{hi}");
         assert!(c.message.contains("20.0 to"), "{}", c.message);
+        // The value is the identification's mean-coherence hold, and says so.
+        assert_eq!(c.values["mean_coherence_hold"], 0.8);
+        assert!(
+            c.message
+                .contains("under 0.80, the value its mean coherence must reach"),
+            "{}",
+            c.message
+        );
         // Every band covered: information.
         let ok = band_coverage(&centres[12..], &ident, 0.8);
         assert_eq!(ok.severity, Severity::Info, "{}", ok.message);
+        assert!(
+            ok.message.contains("mean coherence must reach"),
+            "{}",
+            ok.message
+        );
     }
 
     #[test]

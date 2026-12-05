@@ -624,9 +624,9 @@ impl Actor {
     /// The pre-run checks, once the identification is done: into the state beside
     /// the arm's verdict, and into the log (so the record) whole.
     fn prerun_checks(&mut self) {
-        let checks = self.engine.prerun_checks();
+        let mut checks = self.engine.prerun_checks();
         if checks.is_empty() {
-            return;
+            checks.push(crate::prerun::none_apply("this run"));
         }
         self.shared.add_log_data(
             "feasibility",

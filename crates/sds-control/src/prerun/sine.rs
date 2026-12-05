@@ -49,9 +49,15 @@ impl Identified<'_> {
 /// The moves between frequencies a test makes from one control tick to the next
 /// that change the profile's target by more than the controller's jump threshold,
 /// in the order it first makes them: a step test's steps, or a sweep's ticks
-/// (`tick_s` apart, from its start the way it first sweeps, then back across the
-/// band when it sweeps more than once). A dwell and a resonance search make none
-/// the check reads (a search holds its drive).
+/// (`tick_s` apart, the run's realized tick, from its start the way it first
+/// sweeps, then back across the band when it sweeps more than once). A dwell and a
+/// resonance search make none the check reads (a search holds its drive).
+///
+/// A sweep is not walked tick by tick. Between two of the profile's rows the
+/// target is a power of frequency, so a tick changes it most at the segment's
+/// lower end, and a sharp change happens only where the sweep crosses a row; the
+/// ticks either side of each row, each band edge and the start are every move
+/// that can change it by more than the threshold, however long the sweep.
 pub fn transitions(
     profile: &SineProfile,
     test: &crate::sine::config::WireTest,
@@ -96,9 +102,11 @@ pub fn transitions(
         } => {
             let up = matches!(direction, hertzforge_sine::SweepDirection::Up);
             let from = start_hz.unwrap_or(if up { band.0 } else { band.1 });
+            let mut points: Vec<f64> = profile.rows.iter().map(|r| r.freq_hz).collect();
+            points.extend([band.0, band.1, from]);
             let mut out = Vec::new();
             let mut pass = |from: f64, up: bool| {
-                for m in sweep_ticks(*band, *rate, from, up, tick_s) {
+                for m in sweep_moves(*band, *rate, from, up, tick_s, &points) {
                     if jumps(m.0, m.1) && !out.contains(&m) {
                         out.push(m);
                     }
@@ -115,51 +123,90 @@ pub fn transitions(
     }
 }
 
-/// The most ticks one pass of a sweep is walked over; a longer pass is not read.
-const MAX_TICKS: usize = 4_000_000;
+/// One pass of a sweep's ticks in closed form: tick `k` at `from * exp(k step)`
+/// (a logarithmic sweep, `step` in nepers a tick) or `from + k step` (a linear
+/// one, Hz a tick), `step` signed by the direction.
+struct Ticks {
+    from: f64,
+    step: f64,
+    log: bool,
+}
 
-/// One pass of a sweep from `from` to the band's end the way it moves, as the
-/// pairs of frequencies at neighbouring ticks.
-fn sweep_ticks(
+impl Ticks {
+    /// Tick `k`'s frequency, Hz.
+    fn freq(&self, k: f64) -> f64 {
+        if self.log {
+            self.from * (k * self.step).exp()
+        } else {
+            self.from + k * self.step
+        }
+    }
+
+    /// The (fractional) tick at which the pass reaches `f`.
+    fn to(&self, f: f64) -> f64 {
+        if self.log {
+            (f / self.from).ln() / self.step
+        } else {
+            (f - self.from) / self.step
+        }
+    }
+}
+
+/// The tick-to-tick moves of one pass of a sweep, from `from` to the band's end
+/// the way it moves, that start at the tick before, at or after the tick that
+/// passes each of `points`; in the order the pass makes them. The ticks are the
+/// sweep's own law in closed form (`f0 * 2^(r t / 60)` or `f0 + r t` at
+/// `t = k tick_s`), so nothing is stored per tick; the pass's last move lands on
+/// the band's edge, as the scheduler's does.
+fn sweep_moves(
     band: (f64, f64),
     rate: hertzforge_sine::SweepRate,
     from: f64,
     up: bool,
     tick_s: f64,
+    points: &[f64],
 ) -> Vec<(f64, f64)> {
     use hertzforge_sine::SweepRate;
-    let step = |f: f64| -> f64 {
-        match rate {
-            SweepRate::LogOctPerMin(r) => {
-                let k = 2f64.powf(r.abs() / 60.0 * tick_s);
-                if up {
-                    f * k
-                } else {
-                    f / k
-                }
-            }
-            SweepRate::LinearHzPerSec(r) => {
-                let d = r.abs() * tick_s;
-                if up {
-                    f + d
-                } else {
-                    f - d
-                }
-            }
-        }
+    let from = from.clamp(band.0, band.1);
+    let end = if up { band.1 } else { band.0 };
+    let sign = if up { 1.0 } else { -1.0 };
+    let ticks = match rate {
+        SweepRate::LogOctPerMin(r) => Ticks {
+            from,
+            step: sign * r.abs() / 60.0 * tick_s * std::f64::consts::LN_2,
+            log: true,
+        },
+        SweepRate::LinearHzPerSec(r) => Ticks {
+            from,
+            step: sign * r.abs() * tick_s,
+            log: false,
+        },
     };
-    let inside = |f: f64| f >= band.0 && f <= band.1;
-    let mut out = Vec::new();
-    let mut f = from.clamp(band.0, band.1);
-    for _ in 0..MAX_TICKS {
-        let g = step(f);
-        if !(g.is_finite() && inside(g)) || g == f {
-            break;
-        }
-        out.push((f, g));
-        f = g;
+    let last = ticks.to(end);
+    if !(last.is_finite() && last > 0.0 && from > 0.0) {
+        return Vec::new();
     }
-    out
+    // The last tick inside the band; the move after it lands on the edge.
+    let last = last.ceil() - 1.0;
+    let at = |k: f64| if k > last { end } else { ticks.freq(k) };
+    let mut ks: Vec<f64> = Vec::new();
+    for &p in points {
+        let t = ticks.to(p);
+        if !(t.is_finite() && (0.0..=last + 1.0).contains(&t)) {
+            continue;
+        }
+        let k = t.floor();
+        for j in [k - 1.0, k, k + 1.0] {
+            if (0.0..=last).contains(&j) && !ks.contains(&j) {
+                ks.push(j);
+            }
+        }
+    }
+    ks.sort_by(f64::total_cmp);
+    ks.into_iter()
+        .map(|k| (at(k), at(k + 1.0)))
+        .filter(|(a, b)| a != b)
+        .collect()
 }
 
 /// `target_jump`: every move between two frequencies where the profile's target
@@ -327,11 +374,13 @@ pub fn drive_headroom(
 }
 
 /// The checks of a Sine run whose identification is done: the moves its test
-/// makes across the profile, and the drive at full level, read on the service's
+/// makes across the profile at the run's realized tick (`tick_s`), and the drive at
+/// full level, read on the service's
 /// identification.
 pub fn for_run(
     svc: &hertzforge_sine::SineService,
     cfg: &crate::sine::config::WireSine,
+    tick_s: f64,
 ) -> Vec<Check> {
     let empty = hertzforge_sine::service::report::FrfDisplay {
         freqs: Vec::new(),
@@ -345,7 +394,7 @@ pub fn for_run(
         gain: &frf.h_mag,
         trusted: &frf.trusted,
     };
-    let moves = transitions(&cfg.profile, &cfg.test, cfg.tick_ms / 1000.0);
+    let moves = transitions(&cfg.profile, &cfg.test, tick_s);
     vec![
         target_jumps(&cfg.profile, &moves, &id),
         drive_headroom(&cfg.profile, cfg.test.band(), &id, cfg.drive_vpk_ceiling),
@@ -598,6 +647,48 @@ mod tests {
         assert!(once.iter().all(|&(a, b)| b > a), "{once:?}");
         assert!(twice.len() > once.len(), "{twice:?}");
         assert!(twice.iter().any(|&(a, b)| b < a), "{twice:?}");
+    }
+
+    /// A slow linear sweep over a wide band makes about ten million ticks a pass:
+    /// 0.1 Hz/s from 5 to 2000 Hz on a 2 ms tick. The break at 1000 Hz, where the
+    /// target doubles, is still found, both ways, and quickly.
+    #[test]
+    fn a_long_slow_sweep_is_read_to_its_end() {
+        let mut p = SineProfile::new("long");
+        p.push(ProfileRow::velocity(
+            5.0,
+            hertzforge_sine::profile::velocity_ips_pk_from_accel(1.0, 1000.0),
+        ));
+        p.push(ProfileRow::accel(1000.0, 2.0));
+        p.push(ProfileRow::accel(2000.0, 2.0));
+        let sweep = WireTest::Sweep {
+            band: (5.0, 2000.0),
+            rate: hertzforge_sine::SweepRate::LinearHzPerSec(0.1),
+            start_hz: None,
+            direction: hertzforge_sine::SweepDirection::Up,
+            sweeps: Some(2),
+            duration_s: None,
+        };
+        let t0 = std::time::Instant::now();
+        let moves = transitions(&p, &sweep, 0.002);
+        let took = t0.elapsed();
+        assert_eq!(moves.len(), 2, "{moves:?}");
+        let (a, b) = moves[0];
+        assert!(a < 1000.0 && b >= 1000.0 && b - a < 0.001, "{moves:?}");
+        let (a, b) = moves[1];
+        assert!(a >= 1000.0 && b < 1000.0, "{moves:?}");
+        let (f, g, t) = identified(|_| 10.0);
+        let id = Identified {
+            freqs: &f,
+            gain: &g,
+            trusted: &t,
+        };
+        let c = target_jumps(&p, &moves, &id);
+        assert_eq!(c.values["jumps"][0]["target_change_db"], 6.0, "{c:?}");
+        assert!(
+            took < std::time::Duration::from_millis(50),
+            "the sweep took {took:?} to read"
+        );
     }
 
     #[test]

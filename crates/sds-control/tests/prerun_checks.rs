@@ -200,15 +200,19 @@ async fn a_sine_review_hold_names_the_profile_break_its_sweep_crosses() {
         ["target_jump", "drive_headroom"],
         "{review}"
     );
-    // At 6 octaves a minute a 20 ms tick moves 0.49 Hz at 350 Hz: one tick crosses
-    // the 0.1 Hz break, up on the first sweep and down on the second.
+    // At 6 octaves a minute the realized tick, 82 frames at 4096 Hz (20.02 ms, not
+    // the 20 ms asked for), moves 0.49 Hz at 350 Hz. Read from 300 Hz on that
+    // tick, the first sweep puts a tick at 349.96 Hz, inside the 0.1 Hz break, so
+    // it crosses the break in two moves; the second crosses it down in one. On a
+    // 20 ms tick the first sweep would cross in one.
     let jumps = checks[0]["values"]["jumps"].as_array().unwrap();
-    assert_eq!(jumps.len(), 2, "{jumps:?}");
+    assert_eq!(jumps.len(), 3, "{jumps:?}");
     let change = |j: &Value| j["target_change_db"].as_f64().unwrap();
-    assert!(
-        change(&jumps[0]) > 3.0 && change(&jumps[1]) < -3.0,
-        "{jumps:?}"
-    );
+    assert_eq!(jumps[0]["to_hz"], 349.96, "{jumps:?}");
+    let up: f64 = jumps.iter().map(change).filter(|&x| x > 0.0).sum();
+    let down: f64 = jumps.iter().map(change).filter(|&x| x < 0.0).sum();
+    assert!((up - 6.0).abs() < 0.15, "{jumps:?}");
+    assert!((down + 6.0).abs() < 0.15, "{jumps:?}");
     for j in jumps {
         let (a, b) = (j["from_hz"].as_f64().unwrap(), j["to_hz"].as_f64().unwrap());
         assert!(a.min(b) < 350.0 && a.max(b) >= 349.9, "{j}");
@@ -217,8 +221,10 @@ async fn a_sine_review_hold_names_the_profile_break_its_sweep_crosses() {
     stop_and_read_the_record(&mut c, "sine", &checks).await;
 }
 
-/// A Mixed Mode run with two fixed tones over the floor: their sum and difference
-/// land on the floor's lines, and the check names both.
+/// A Mixed Mode run with two fixed tones over the floor: their harmonics, sum,
+/// difference and third-order products land on the floor's lines; at the assumed
+/// distortion level the harmonics, sum and difference are past the floor's alarm
+/// band and the third-order products are not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_mixed_review_hold_names_the_tone_products_on_the_floor() {
     let schema = Schema::load();
@@ -252,13 +258,29 @@ async fn a_mixed_review_hold_names_the_tone_products_on_the_floor() {
     let checks = review["feasibility"]["checks"].clone();
     assert_eq!(codes(&checks), ["tone_products"], "{review}");
     assert_eq!(checks[0]["severity"], "warning", "{checks}");
-    let hz: Vec<f64> = checks[0]["values"]["products"]
-        .as_array()
-        .unwrap()
+    let products = checks[0]["values"]["products"].as_array().unwrap();
+    let found: Vec<(f64, &str, bool)> = products
         .iter()
-        .map(|p| p["hz"].as_f64().unwrap())
+        .map(|p| {
+            (
+                p["hz"].as_f64().unwrap(),
+                p["kind"].as_str().unwrap(),
+                p["past_alarm"].as_bool().unwrap(),
+            )
+        })
         .collect();
-    assert_eq!(hz, [60.0, 260.0], "{checks}");
+    assert_eq!(
+        found,
+        [
+            (40.0, "third_order", false),
+            (60.0, "difference", true),
+            (200.0, "harmonic", true),
+            (220.0, "third_order", false),
+            (260.0, "sum", true),
+            (320.0, "harmonic", true)
+        ],
+        "{checks}"
+    );
     stop_and_read_the_record(&mut c, "mixed", &checks).await;
 }
 

@@ -116,10 +116,13 @@ pub fn uncorrected_lines(i: &GainInputs<'_>) -> Check {
     });
     let later = if coherence_held > 0 {
         format!(
-            " {coherence_held} more line{} start under the trust gate's coherence floor of {} \
-             and are corrected once the loop measures them coherent at test level.",
-            if coherence_held == 1 { "" } else { "s" },
-            words(i.trust_coherence, 2)
+            " Of the {total} control lines, {coherence_held} start{} under the trust gate's \
+             coherence floor of {}; the loop corrects {} once it measures {} coherent at test \
+             level.",
+            if coherence_held == 1 { "s" } else { "" },
+            words(i.trust_coherence, 2),
+            if coherence_held == 1 { "it" } else { "them" },
+            if coherence_held == 1 { "it" } else { "them" }
         )
     } else {
         String::new()
@@ -189,7 +192,9 @@ pub fn drive_headroom(i: &GainInputs<'_>, drive_ceiling_vrms: f64) -> Check {
     headroom_check(predicted, drive_ceiling_vrms, "V rms")
 }
 
-/// The drive-headroom finding for a predicted drive and its ceiling, in `unit`.
+/// The drive-headroom finding for a predicted drive and its ceiling, in `unit`. A
+/// prediction of nothing means the identification is trusted on none of the
+/// band's lines: a warning, since the first drive at full level is then a guess.
 pub(crate) fn headroom_check(predicted: f64, ceiling: f64, unit: &str) -> Check {
     let headroom_db = 20.0 * (ceiling / predicted).log10();
     let values = json!({
@@ -201,8 +206,12 @@ pub(crate) fn headroom_check(predicted: f64, ceiling: f64, unit: &str) -> Check 
     if !(predicted.is_finite() && predicted > 0.0) {
         return Check::new(
             "drive_headroom",
-            Severity::Info,
-            "The identification gives no drive to predict at full level.".into(),
+            Severity::Warning,
+            format!(
+                "The identification is not trusted anywhere in the test's band, so the drive at \
+                 full level cannot be predicted against the drive ceiling of {} {unit}.",
+                sig(ceiling)
+            ),
             values,
         );
     }
@@ -375,7 +384,14 @@ mod tests {
         let check = uncorrected_lines(&inputs(&f, &r, &g, &c, 0.0));
         assert_eq!(check.severity, Severity::Info);
         assert_eq!(check.values["coherence_held_lines"], 10);
-        assert!(check.message.contains("10 more lines"), "{}", check.message);
+        assert!(
+            check
+                .message
+                .contains("Of the 1981 control lines, 10 start under"),
+            "{}",
+            check.message
+        );
+        assert!(!check.message.contains("more line"), "{}", check.message);
     }
 
     #[test]
@@ -429,5 +445,24 @@ mod tests {
             "{}",
             over.message
         );
+    }
+
+    /// With no control line measured, nothing can be predicted: a warning that
+    /// says the identification is trusted nowhere, not a quiet note.
+    #[test]
+    fn no_trusted_line_is_a_headroom_warning() {
+        let (f, r, _, c) = stiffness_shaker();
+        let g = vec![0.0; f.len()];
+        let check = drive_headroom(&inputs(&f, &r, &g, &c, 0.05), 2.0);
+        assert_eq!(check.severity, Severity::Warning, "{}", check.message);
+        assert!(
+            check
+                .message
+                .contains("not trusted anywhere in the test's band"),
+            "{}",
+            check.message
+        );
+        assert_eq!(check.values["predicted"], 0);
+        assert!(check.values["headroom_db"].is_null(), "{:?}", check.values);
     }
 }

@@ -1,19 +1,41 @@
 /**
  * The mock services' pre-run checks: what each module's run state carries in
- * `feasibility.checks` once its identification is done, shaped as the controller's, and the run
- * log's line for them. The numbers are believable, not computed.
+ * `feasibility.checks` once its identification is done, shaped and worded as the controller's
+ * (the messages are the controller's own sentences for these values), and the run log's line for
+ * them. The numbers are believable, not computed.
  */
 import type { FeasibilityVerdict, PreRunCheck } from '../types';
 
 /** The module a mock run belongs to. */
 export type PreRunModule = 'random' | 'sine' | 'shock' | 'srs' | 'mixed' | 'twr';
 
-const headroom = (predicted: number, ceiling: number, unit: string): PreRunCheck => ({
-	code: 'drive_headroom',
-	severity: predicted > ceiling ? 'warning' : 'info',
-	message: `The identification predicts a full-level drive of ${predicted} ${unit} against the ceiling of ${ceiling} ${unit}: ${(20 * Math.log10(ceiling / predicted)).toFixed(1)} dB of headroom.`,
-	values: { predicted, ceiling, unit, headroom_db: Number((20 * Math.log10(ceiling / predicted)).toFixed(1)) }
-});
+/** Three significant digits, as the controller writes a drive in a sentence. */
+function sig(x: number): string {
+	if (!Number.isFinite(x) || x === 0) return String(x);
+	return x.toFixed(Math.max(0, 2 - Math.floor(Math.log10(Math.abs(x)))));
+}
+
+/** The controller's `drive_headroom` finding for a predicted drive, word for word. */
+function headroom(predicted: number, ceiling: number, unit: string, atHz?: number): PreRunCheck {
+	const headroomDb = 20 * Math.log10(ceiling / predicted);
+	const at = atHz === undefined ? '' : ` (at ${atHz.toFixed(1)} Hz)`;
+	const message =
+		predicted > ceiling
+			? `The identification predicts a full-level drive of ${sig(predicted)} ${unit}${at}, over the drive ceiling of ${sig(ceiling)} ${unit}: the drive will be held at the ceiling, and the response will fall about ${(-headroomDb).toFixed(1)} dB short of the reference at full level.`
+			: `The identification predicts a full-level drive of ${sig(predicted)} ${unit}${at}, ${headroomDb.toFixed(1)} dB under the drive ceiling of ${sig(ceiling)} ${unit}.`;
+	return {
+		code: 'drive_headroom',
+		severity: predicted > ceiling ? 'warning' : 'info',
+		message,
+		values: {
+			predicted,
+			ceiling,
+			unit,
+			headroom_db: Number(headroomDb.toFixed(1)),
+			...(atHz === undefined ? {} : { at_hz: atHz })
+		}
+	};
+}
 
 /** A module's checks on a smooth simulated plant: what a mock run shows at its review hold. */
 export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
@@ -24,7 +46,16 @@ export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
 					code: 'uncorrected_lines',
 					severity: 'info',
 					message: 'The control loop can correct all 397 control lines: the trust gate has no gain floor, and every control line has a measured gain.',
-					values: { control_lines: 397, lines: 0, bands_hz: [], shortfall_db: null, no_gain_lines: 0, gain_floor_frac: 0, coherence_held_lines: 0, trust_coherence: 0.5 }
+					values: {
+						control_lines: 397,
+						lines: 0,
+						bands_hz: [],
+						shortfall_db: null,
+						no_gain_lines: 0,
+						gain_floor_frac: 0,
+						coherence_held_lines: 0,
+						trust_coherence: 0.5
+					}
 				},
 				headroom(1.82, ceiling, 'V rms')
 			];
@@ -36,15 +67,24 @@ export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
 					message: 'The target changes by no more than 1.0 dB between any two frequencies the test moves between.',
 					values: { jump_threshold_db: 1, jumps: [] }
 				},
-				{ ...headroom(0.44, ceiling, 'V pk'), values: { ...headroom(0.44, ceiling, 'V pk').values, at_hz: 353.5 } }
+				headroom(0.4378, ceiling, 'V pk', 353.5)
 			];
 		case 'shock':
 			return [
 				{
 					code: 'pulse_coverage',
 					severity: 'info',
-					message: "100.0 % of the pulse's energy lies on lines the identification trusts (the run holds under 90.0 %).",
-					values: { coverage: 1, min_band_energy: 0.9, uncovered: [], below_band_share: 0, above_band_share: 0, identification_band_hz: [5, 5000], line_spacing_hz: 5, identification_spacing_hz: 10 }
+					message: "The lines the identification can be trusted on cover 100.0 % of the pulse's energy.",
+					values: {
+						coverage: 1,
+						min_band_energy: 0.9,
+						uncovered: [],
+						below_band_share: 0,
+						above_band_share: 0,
+						identification_band_hz: [5, 5000],
+						line_spacing_hz: 5,
+						identification_spacing_hz: 10
+					}
 				}
 			];
 		case 'srs':
@@ -52,29 +92,58 @@ export function mockChecks(module: PreRunModule, ceiling = 5): PreRunCheck[] {
 				{
 					code: 'band_coverage',
 					severity: 'info',
-					message: 'Every one of the 14 SRS bands lies on lines the identification measured coherently.',
-					values: { bands: 14, uncovered_bands: 0, bands_hz: [], uncovered: [], coherence_floor: 0.8 }
+					message: 'The identification covers all 14 SRS bands with coherence at or over 0.80, the value its mean coherence must reach for the run to go on.',
+					values: {
+						bands: 14,
+						uncovered_bands: 0,
+						bands_hz: [],
+						uncovered: [],
+						mean_coherence_hold: 0.8
+					}
 				}
 			];
-		case 'mixed':
+		case 'mixed': {
+			const product = (hz: number, of_hz: number[], kind: string, over: number) => ({
+				hz,
+				line_hz: hz,
+				of_hz,
+				kind,
+				tone_over_floor_db: 27,
+				product_over_floor_db: over,
+				past_alarm: over > 3
+			});
 			return [
 				{
 					code: 'tone_products',
 					severity: 'warning',
 					message:
-						"2 sums or differences of the tones land on the floor's controlled lines, where the floor law cannot take out what distortion puts there: 60.00 Hz (160.00 - 100.00 Hz), 260.00 Hz (100.00 + 160.00 Hz). At 260.00 Hz a distortion product 27.0 dB under the weaker tone would already equal the floor's reference.",
+						"4 products of the tones, at 20 dB under the tone they come from (30 dB for a third-order product), would put their lines past the floor's alarm band of +3.0 dB, and the floor law cannot take out what distortion puts there: 60.00 Hz (160.00 - 100.00 Hz), 7.0 dB over the reference; 200.00 Hz (2 x 100.00 Hz), 7.0 dB over the reference; 260.00 Hz (100.00 + 160.00 Hz), 7.0 dB over the reference; 320.00 Hz (2 x 160.00 Hz), 7.0 dB over the reference. 2 more products land on the floor's lines within the alarm band.",
 					values: {
 						products: [
-							{ hz: 60, of_hz: [160, 100], kind: 'difference', tone_over_floor_db: 27 },
-							{ hz: 260, of_hz: [100, 160], kind: 'sum', tone_over_floor_db: 27 }
+							product(40, [100, 160], 'third_order', -3),
+							product(60, [160, 100], 'difference', 7),
+							product(200, [100], 'harmonic', 7),
+							product(220, [160, 100], 'third_order', -3),
+							product(260, [100, 160], 'sum', 7),
+							product(320, [160], 'harmonic', 7)
 						],
+						assumed_db: { second_order: 20, third_order: 30 },
+						alarm_db: 3,
 						moving_pairs: 0,
 						line_spacing_hz: 0.5
 					}
 				}
 			];
+		}
 		case 'twr':
-			return [{ code: 'none_apply', severity: 'info', message: 'No pre-run check applies to time waveform replication.', values: {} }];
+			return [
+				{
+					code: 'none_apply',
+					severity: 'info',
+					message: 'No pre-run check applies to time waveform replication.',
+					values: {}
+				}
+			];
 	}
 }
 

@@ -1306,12 +1306,19 @@ impl ShockEngine for ServiceEngine {
     }
 
     fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        // A run with no closed loop (no identification, or no reference on the
+        // pulse's grid) has nothing to check, and says so.
+        let none = || {
+            vec![crate::prerun::none_apply(
+                "this run: it has no identification to check the pulse against",
+            )]
+        };
         let (Some(svc), Some(cfg)) = (self.svc.as_ref(), self.cfg.as_deref()) else {
-            return Vec::new();
+            return none();
         };
         let (Some(v), Some((reference, _, _))) = (svc.identification_view(), svc.grid_reference())
         else {
-            return Vec::new();
+            return none();
         };
         let ident = crate::prerun::shock::IdentLines {
             df_hz: v.df_hz,
@@ -1406,5 +1413,29 @@ impl ShockEngine for ServiceEngine {
 
     fn take_bring_ups(&mut self) -> Vec<(u64, hertzforge_shock_common::BringUp)> {
         std::mem::take(&mut self.bring_ups)
+    }
+}
+
+#[cfg(test)]
+mod prerun_tests {
+    use super::*;
+
+    /// With no identification to read (no closed loop), the service engine's
+    /// checks say none applies rather than coming back empty.
+    #[test]
+    fn an_engine_with_no_identification_says_no_check_applies() {
+        let e = ServiceEngine::new(EngineContext {
+            signals: Signals::default(),
+            progress: Arc::new(Progress::default()),
+            sim_speed: 0.0,
+        });
+        let checks = e.prerun_checks();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].code, "none_apply");
+        assert!(
+            checks[0].message.contains("no identification"),
+            "{}",
+            checks[0].message
+        );
     }
 }

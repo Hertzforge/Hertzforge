@@ -1178,7 +1178,7 @@ impl Actor {
     /// the arm's verdict, and into the log (so the record) whole.
     fn prerun_checks(&mut self) {
         let Some(svc) = self.svc.as_ref() else { return };
-        let checks = crate::prerun::sine::for_run(svc, &self.plan.config);
+        let checks = crate::prerun::sine::for_run(svc, &self.plan.config, self.view.grid.tick_s());
         self.shared.add_log_data(
             "feasibility",
             crate::prerun::log_text(&checks),

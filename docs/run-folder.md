@@ -134,11 +134,13 @@ TWR's answer to a hold and its play. A level the schedule changed has `by`
 `schedule`: the schedule's step, not a client's command.
 
 When identification is done, every Random, Sine, Classical Shock, SRS, Mixed and
-TWR run's log gets one entry of kind `feasibility` with the pre-run checks: its
-`text` is `pre-run checks: no warnings` or counts the warnings and gives each
-one's message, and its `data.checks` is the list the run state carries in
-`feasibility.checks` (each with its `code`, `severity`, `message` and
-`values`). The checks are the same whether or not the review hold is on, and a
+TWR run's log gets one entry of kind `feasibility` with the pre-run checks. A
+Random or Sine run also logs the verdict taken at arm under the same kind, so its
+log has two `feasibility` entries; only the pre-run checks' entry carries
+`data.checks`. In the checks' entry, `text` is `pre-run checks: no warnings` or
+counts the warnings and gives each one's message, and `data.checks` is the list
+the run state carries in `feasibility.checks` (each with its `code`,
+`severity`, `message` and `values`). The checks are the same whether or not the review hold is on, and a
 run that ends before it proceeds still has them. In a Random run they are the
 control lines the trust gate never corrects (lines whose identified gain is
 under its gain floor, which run under the reference for the whole run; the lines

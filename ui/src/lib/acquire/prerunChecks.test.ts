@@ -39,6 +39,6 @@ describe('the mock services pre-run checks', () => {
 
 	it('word the log line as the controller does', () => {
 		expect(checksLogText(mockChecks('random'))).toBe('pre-run checks: no warnings');
-		expect(checksLogText(mockChecks('mixed'))).toMatch(/^pre-run checks: 1 warning\. 2 sums or differences/);
+		expect(checksLogText(mockChecks('mixed'))).toMatch(/^pre-run checks: 1 warning\. 4 products of the tones/);
 	});
 });

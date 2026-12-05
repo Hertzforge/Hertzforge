@@ -1219,11 +1219,17 @@ impl SrsEngine for ServiceEngine {
         // Every line the identification measured, not only those inside the
         // band its figures are drawn over: a band centre just past the band's
         // edge is still on a measured line.
+        // A run with no identification to read has nothing to check, and says so.
+        let none = || {
+            vec![crate::prerun::none_apply(
+                "this run: it has no identification to check the bands against",
+            )]
+        };
         let (Some(svc), Some(f)) = (self.svc.as_ref(), self.identification()) else {
-            return Vec::new();
+            return none();
         };
         let Some(v) = svc.identification_view() else {
-            return Vec::new();
+            return none();
         };
         let ident = crate::prerun::shock::SrsIdent {
             freqs: &v.freqs_hz,
@@ -1269,5 +1275,29 @@ impl SrsEngine for ServiceEngine {
 
     fn take_bring_ups(&mut self) -> Vec<(u64, hertzforge_shock_common::BringUp)> {
         std::mem::take(&mut self.bring_ups)
+    }
+}
+
+#[cfg(test)]
+mod prerun_tests {
+    use super::*;
+
+    /// With no identification to read, the service engine's checks say none
+    /// applies rather than coming back empty.
+    #[test]
+    fn an_engine_with_no_identification_says_no_check_applies() {
+        let e = ServiceEngine::new(EngineContext {
+            signals: crate::pulse::rails::Signals::default(),
+            progress: Arc::new(crate::pulse::rails::Progress::default()),
+            sim_speed: 0.0,
+        });
+        let checks = e.prerun_checks();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].code, "none_apply");
+        assert!(
+            checks[0].message.contains("no identification"),
+            "{}",
+            checks[0].message
+        );
     }
 }
