@@ -277,6 +277,12 @@ async fn sim_2_hold_resume_reverse_jog_goto_level_adjust_and_stop() {
         ],
         "Shell (controller)",
     );
+    // The manual level step is logged once, and not as the schedule's.
+    let steps: Vec<&Value> = log
+        .iter()
+        .filter(|e| e["kind"] == "level" && e["data"]["level_db"] == -7.0)
+        .collect();
+    assert_eq!(steps.len(), 1, "{steps:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

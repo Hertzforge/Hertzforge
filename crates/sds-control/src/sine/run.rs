@@ -389,6 +389,9 @@ struct Actor {
     /// How the run log names the sender of the last level command: the level
     /// change the controller reports for it is theirs.
     level_by: Option<String>,
+    /// A level command is being settled: the level change the controller reports
+    /// meanwhile is the command's, logged where the command is taken.
+    level_asked: bool,
     /// How a requested stop ends the run, and who asked; `None`: no stop asked.
     stop: Option<(&'static str, String)>,
     /// Station time when the controlled stop was asked.
@@ -470,6 +473,7 @@ pub fn spawn(
             table: ChannelTable::new(),
             forwarded: 0,
             level_by: None,
+            level_asked: false,
             stop: None,
             stop_at_t: None,
             t_before: None,
@@ -1725,7 +1729,9 @@ impl Actor {
             }
             e => refuse("wrong_state", e.to_string()),
         })?;
+        self.level_asked = true;
         self.settle_command();
+        self.level_asked = false;
         let level = self.view.level_db.unwrap_or(0.0);
         self.shared.add_log_data(
             "level",
@@ -2358,6 +2364,8 @@ impl Actor {
                         if *passed { "passed" } else { "held" }
                     ),
                 )),
+                // The commanded change is logged once, by the level command.
+                EventKind::LevelChange { .. } if std::mem::take(&mut self.level_asked) => None,
                 EventKind::LevelChange {
                     from_db,
                     to_db,
