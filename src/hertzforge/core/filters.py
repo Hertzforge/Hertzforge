@@ -86,7 +86,8 @@ DIFFERENTIATED = {value: key for key, value in INTEGRATED.items()}
 DRIFT_CORNER = 2.0
 
 
-def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -> np.ndarray:
+def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None,
+                         every: int = 1) -> np.ndarray:
     """`scipy.signal.sosfiltfilt` over a record's channels, one channel
     per thread.
 
@@ -101,6 +102,15 @@ def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -
     result is written. The rows go through the threads a few at a time and
     each result is written as it comes, so a long record holds no more
     than a few filtered rows beside its input and output.
+
+    `every` keeps every `every`-th sample of each filtered row along
+    `axis`, the values of filtering and then decimating to the bit. A
+    record decimated after its filter (`resample`) is then never held
+    filtered at the full rate: only the rows in flight are, each taking
+    about three rows of working space, and for such a call at most a
+    quarter of the record's rows (and no more than eight) are in flight
+    at once, so for a record of four rows or more the working space
+    stays under the record's own size.
     """
     # Threaded on 2026-10-01 (Brandon: use the cores).
     from scipy.signal import sosfiltfilt
@@ -109,15 +119,24 @@ def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -
     if rows.ndim < 2 or axis not in (-1, rows.ndim - 1) or rows.shape[0] < 2 \
             or rows.size < 1_000_000:
         result = sosfiltfilt(sos, rows, axis=axis)
+        if every > 1:
+            result = result[(slice(None),) * (axis % rows.ndim) + (slice(None, None, every),)]
         if out is None:
             return result
         out[...] = result
         return out
+
+    def one(row: np.ndarray) -> np.ndarray:
+        filtered = sosfiltfilt(sos, row)
+        # a copy, so the row filtered at the full rate is let go here
+        return filtered if every == 1 else filtered[::every].copy()
+
     pool = _filter_pool()
     step = 2 * pool._max_workers
+    if every > 1:
+        step = min(step, max(1, rows.shape[0] // 4))
     for first in range(0, rows.shape[0], step):
-        for k, row in enumerate(pool.map(lambda row: sosfiltfilt(sos, row),
-                                         rows[first:first + step]), start=first):
+        for k, row in enumerate(pool.map(one, rows[first:first + step]), start=first):
             if out is None:
                 out = np.empty((rows.shape[0], *row.shape), dtype=row.dtype)
             out[k] = row
@@ -274,15 +293,22 @@ def refuse_non_finite(data: TimeHistory, rows: np.ndarray,
                       records: list[int], spread: str) -> None:
     """Raise `ValueError` naming the first record of `records` (one per
     row of `rows`) holding a sample that is not a finite number, and the
-    sample: `spread` says what the computation would make of it."""
+    sample: `spread` says what the computation would make of it. When
+    more than that one sample is not a number, the message goes on to
+    give how many there are and every record that holds one."""
     bad = np.argwhere(~np.isfinite(rows))
     if len(bad):
         row, sample = (int(k) for k in bad[0])
         i = records[row]
+        more = ''
+        if len(bad) > 1:
+            held = [records[int(k)] for k in np.unique(bad[:, 0])]
+            more = (f'; {len(bad)} samples are not numbers, in '
+                    + ', '.join(f'record {k + 1} ({data.record_label(k)})' for k in held))
         raise ValueError(
             f'record {i + 1} ({data.record_label(i)}) has a sample that is not a '
             f'number (sample {sample + 1}, at {float(data.abscissa[sample]):g} s), '
-            f'which {spread}')
+            f'which {spread}{more}')
 
 
 def filtered(data: TimeHistory, filtering: Filtering) -> TimeHistory:

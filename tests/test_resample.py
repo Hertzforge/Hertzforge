@@ -520,13 +520,16 @@ def test_the_project_resamples_as_the_record_does_and_records_how():
 def test_a_sample_not_finite_is_refused_by_its_cause():
     """The filter runs forward and backward, so one sample that is not
     finite would make every sample of its channel so: refused, naming
-    the channel and the count. Kept as it is when no filter runs."""
+    the channel and the sample (`filters.refuse_non_finite`). Kept as it
+    is when no filter runs."""
     noisy = record(noise=0.001)
     noisy.ordinate[0, 1000] = np.nan
-    with pytest.raises(ValueError, match=r'1Z\+ holds 1 sample that is not '
-                       'finite; the anti-alias filter would carry'):
+    with pytest.raises(ValueError, match=r'^record 1 \(1Z\+\) has a sample that is not a '
+                       r'number \(sample 1001, .*\), which the anti-alias filter would '
+                       r'spread over the whole channel, so the record is not resampled$'):
         resample(noisy, RATE)
-    with pytest.raises(ValueError, match='1 sample that is not finite'):
+    with pytest.raises(ValueError, match=r'record 1 \(1Z\+\) has a sample that is not a '
+                       'number'):
         read_resample(noisy, RATE)
     with pytest.warns(AliasWarning):
         bare = resample(noisy, RATE, anti_alias=False)
@@ -543,7 +546,8 @@ def test_the_verb_refuses_a_sample_not_finite_and_adds_nothing():
     noisy.ordinate[0, 1000] = np.nan
     project = hertzforge.Project()
     project.add('Record', noisy)
-    with pytest.raises(ValueError, match='1 sample that is not finite'):
+    with pytest.raises(ValueError, match=r'record 1 \(1Z\+\) has a sample that is not a '
+                       'number'):
         project.resample('Record', RATE)
     assert list(project) == ['Record']
 
