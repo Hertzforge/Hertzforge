@@ -1591,7 +1591,7 @@ impl Service {
                 if m.is_live() {
                     m.stop(
                         crate::mimo::driver::StopOutcome::SafeStop,
-                        "the service (nobody held control)",
+                        crate::session::ORPHAN_BY,
                     );
                 }
             }
@@ -1620,7 +1620,7 @@ impl Service {
                 mimo_sine_methods::stop_mimo_sine(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1629,37 +1629,37 @@ impl Service {
                 mimo_twr_methods::stop_mimo_twr(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
             }
             if let Some(s) = playback {
-                playback_methods::stop_playback(&s, "the service (nobody held control)".into());
+                playback_methods::stop_playback(&s, crate::session::ORPHAN_BY.into());
             }
             if let Some(s) = modal {
-                modal_test_methods::end_modal_test(&s, "the service (nobody held control)".into());
+                modal_test_methods::end_modal_test(&s, crate::session::ORPHAN_BY.into());
             }
             if let Some(s) = recorder {
                 recorder_methods::stop_recorder(
                     &s,
                     false,
                     "safe_stop",
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                 );
             }
             if let Some(s) = explorer {
                 explorer_methods::stop_explorer(
                     &s,
                     hertzforge_explorer_host::StopCause::SafeStop,
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                 );
             }
             if let Some(s) = twr {
                 twr_methods::stop_twr(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1668,7 +1668,7 @@ impl Service {
                 mimo_mixed_methods::stop_mimo_mixed(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1677,7 +1677,7 @@ impl Service {
                 mixed_methods::stop_mixed(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1686,7 +1686,7 @@ impl Service {
                 sine_methods::stop_sine(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1695,7 +1695,7 @@ impl Service {
                 shock_methods::stop_shock(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1704,7 +1704,7 @@ impl Service {
                 srs_methods::stop_srs(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1713,19 +1713,13 @@ impl Service {
                 mimo_shock_methods::stop_mimo_shock(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
             }
             if let Some(run) = random {
-                stop_run(
-                    &run,
-                    "safe_stop",
-                    "the service (nobody held control)".into(),
-                    false,
-                )
-                .await;
+                stop_run(&run, "safe_stop", crate::session::ORPHAN_BY.into(), false).await;
             }
         }
     }

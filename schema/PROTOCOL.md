@@ -2460,6 +2460,15 @@ something), and for classical shock also `pulse` (one
 line per pulse fired) and `law` (the law's calls that were not used). The log starts at configure
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 
+An entry a command made names its sender in `data.by`: a client as the session names it (its
+name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
+names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
+control), "the service (shutting down)" (the stop at shutdown) and "a sender the run was not told
+of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
+the schedule or a protection brought), and "schedule" a level the schedule set; every module's
+log names its senders the same way. A report counts as an operator's action only an entry a
+client sent.
+
 ### Run Folders
 
 Every Random run and every classical shock run that arms leaves a run folder in the service's data folder, laid out in

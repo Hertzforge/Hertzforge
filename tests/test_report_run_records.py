@@ -349,6 +349,44 @@ def test_a_level_the_schedule_changed_is_not_an_operator_action(projects):
             if e.kind == 'level'] == ['level -3.0 dB, from Bench agent (controller)']
 
 
+def test_the_services_own_stops_are_not_operator_actions(projects):
+    # a safe stop when nobody held control, one at shutdown and a sender the run
+    # was never told of are the service's; a client's stop is an action
+    entries = [
+        ('state', 'stop began: the service (nobody held control)',
+         {'action': 'stop', 'cause': 'safe_stop', 'by': 'the service (nobody held control)'}),
+        ('operator', 'stop requested by the service (shutting down)',
+         {'action': 'stop', 'by': 'the service (shutting down)'}),
+        ('state', 'ended safe_stop: Nobody held control; the controlled stop ended the run.',
+         {'outcome': 'safe_stop', 'by': 'the service (nobody held control)'}),
+        ('state', 'stop began: a stop command from a sender the run was not told of',
+         {'action': 'stop', 'by': 'a sender the run was not told of'}),
+        ('state', 'stop began: a stop command from Bench agent (controller)',
+         {'action': 'stop', 'by': 'Bench agent (controller)'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'stop began: a stop command from Bench agent (controller)']
+
+
+def test_the_service_senders_are_the_services_own():
+    # the report's list is the one the service names in its run logs
+    with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),
+              encoding='utf-8') as f:
+        session = f.read()
+    consts = dict(re.findall(r'pub const ([A-Z_]+): &str = "([^"]*)";', session))
+    names = re.search(r'pub const SERVICE_SENDERS: \[&str; \d+\] = \[([^\]]*)\];',
+                      session).group(1)
+    assert rec.SERVICE_SENDERS == {consts[n.strip()] for n in names.split(',')}
+
+
 def test_a_record_with_no_identification_leaves_the_conditioning_owed(projects):
     def change(record):
         record.arrays.pop('identification')

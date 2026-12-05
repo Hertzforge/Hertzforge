@@ -76,6 +76,13 @@ HOLD_STATES = frozenset({'hold', 'held', 'paused', 'review', 'awaiting_review'})
 HOLD_KINDS = frozenset({'hold', 'held'})
 RESUME_KINDS = frozenset({'resume', 'resumed'})
 
+#: the senders a run log names that are no client: the service's own stops and
+#: a sender the run was never told of (schema/PROTOCOL.md, "Run Log"; the
+#: service's `session::SERVICE_SENDERS`)
+SERVICE_SENDERS = frozenset({'the service (nobody held control)',
+                             'the service (shutting down)',
+                             'a sender the run was not told of'})
+
 
 @dataclass(frozen=True)
 class Event:
@@ -346,9 +353,17 @@ def facts(record: Any) -> RunFacts:
         holds=tuple(holds), resumes=tuple(resumes),
         alarms=tuple(e for e in events if e.kind == 'alarm'), trips=tuple(trips),
         overloads=tuple(e for e in events if e.kind == 'overload'),
-        operator_actions=tuple(e for e in events if e.kind == 'operator'
-                               or e.data.get('by') not in (None, '', 'schedule')),
+        operator_actions=tuple(e for e in events if _client_sent(e)),
         counts=tuple(counts), events=tuple(events), missing=tuple(record.missing))
+
+
+def _client_sent(event: Event) -> bool:
+    """Whether a client sent the entry: one naming its sender, or of the kind
+    `operator`, unless the sender is the schedule or the service itself."""
+    by = event.data.get('by')
+    if by == 'schedule' or by in SERVICE_SENDERS:
+        return False
+    return event.kind == 'operator' or by not in (None, '')
 
 
 def _sweep_passes(record: Any) -> int | None:

@@ -43,9 +43,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-/// Who stops a run when the service shuts down (`Service::shutdown`). Its safe stop
-/// says so; a safe stop by anyone else is the orphan clock's.
-pub const SHUTDOWN_BY: &str = "the service (shutting down)";
+pub use crate::session::SHUTDOWN_BY;
 
 /// A run log entry (schema/PROTOCOL.md, "Run Log").
 #[derive(Debug, Clone, PartialEq)]
