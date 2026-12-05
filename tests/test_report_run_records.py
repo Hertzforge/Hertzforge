@@ -274,6 +274,19 @@ def test_the_service_picks_the_template_of_the_run(projects):
         reports.generate(Project(), {'template': 'run'})
 
 
+@pytest.mark.parametrize('name, title', [('mimo_sine', 'Sine Sweep Test Report'),
+                                         ('mimo_twr', 'Transient Test Report'),
+                                         ('mimo_mixed', 'Mixed Mode Vibration Test Report')])
+def test_a_multiple_input_run_is_reported_as_its_single_input_counterpart(tmp_path, name, title):
+    from hertzforge.service import reports
+
+    folder = str(tmp_path / name)
+    shutil.copytree(os.path.join(GOLDEN, name), folder)
+    project = Project.open(run_convert.convert(folder).path)
+    made = reports.generate(project, {'template': 'run', 'name': 'From the run'})
+    assert project[made].title == title
+
+
 # ---- falsifications: the blocks follow the record -----------------------------
 
 def _changed(project, change):

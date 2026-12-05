@@ -16,7 +16,7 @@ from typing import Any
 
 from .protocol import bad_request, not_found, refused
 
-REPORT_METHODS = ('report.generate', 'report.render', 'report.views', 'report.export',
+REPORT_METHODS = ('report.templates', 'report.generate', 'report.render', 'report.views', 'report.export',
                   'report.editor', 'report.operate', 'report.print', 'report.issue')
 
 #: the steps of an issue: the page that says issued is printed by the shell
@@ -37,11 +37,28 @@ _PRINTS = ("<script>history.replaceState(null, '', '#print');</script>",
 #: dialog once its figures are drawn (`ReportViewer`)
 PRINT_FLAG = '<meta name="hertzforge-print" content="1" />'
 
-#: the starter templates; 'empty' starts blank, and 'run' is the template of
-#: the test the project's run record is a run of (`core.report.TEST_TEMPLATES`)
-TEMPLATES = ('modal', 'random', 'shock', 'transient', 'sine', 'sysid', 'mimo', 'model',
-             'specify', 'signals', 'mixed_mode', 'explorer', 'recorder', 'mimo_shock', 'empty',
-             'run')
+#: the starter templates and their labels, in the order the Report module
+#: lists them; 'run' is the template of the test the project's run record is
+#: a run of (`core.report.TEST_TEMPLATES`), and 'empty' starts blank
+TEMPLATE_LABELS = (('modal', 'Modal test'), ('random', 'Random vibration'), ('shock', 'Shock'),
+                   ('transient', 'Transient'), ('sine', 'Sine sweep'),
+                   ('sysid', 'System identification'), ('mimo', 'MIMO random'),
+                   ('model', 'Model'), ('specify', 'Specification'), ('signals', 'Signals'),
+                   ('mixed_mode', 'Mixed Mode'), ('explorer', 'Explorer run'),
+                   ('recorder', 'Recording'), ('mimo_shock', 'MIMO shock'),
+                   ('run', "The recorded run's test"), ('empty', 'Empty'))
+TEMPLATES = tuple(template for template, _label in TEMPLATE_LABELS)
+
+#: each analysis module's own template, by its workspace; a module not here
+#: (Acquire & Control, which goes by its test, and Report) starts from 'modal'
+MODULE_TEMPLATES = {'modal': 'modal', 'random': 'random', 'shock': 'shock',
+                    'transient': 'transient', 'sine': 'sine', 'sysid': 'sysid',
+                    'geometry': 'model', 'specify': 'specify', 'signals': 'signals',
+                    'simulate': 'random'}
+
+#: the modules whose report is not a test's (a model, a specification,
+#: signals): a project holding a run record keeps their own template
+NOT_A_TEST = ('geometry', 'specify', 'signals')
 
 THEMES = ('light', 'dark')
 
@@ -57,6 +74,39 @@ def _report(project: Any, params: Mapping[str, Any], method: str) -> str:
     if not isinstance(project[name], Report):
         raise refused(f'{name} is not a report')
     return name
+
+
+def default_template(project: Any, module: str | None, test: str | None = None) -> str:
+    """The template the Report module starts from, after `module` (the
+    workspace the person came from) and, from Acquire & Control, `test`
+    (its test, by the name a run's manifest gives it). A project holding a
+    run record starts from 'run', except from a module whose report is not
+    a test's; a test or a module with no template of its own starts from
+    'modal'."""
+    from typing import get_args
+
+    from hertzforge.core.report import TEST_TEMPLATES
+    from hertzforge.core.run_record import RunRecord
+    from hertzforge.core.test_setup import MODULES
+
+    from .descriptors import Workspace
+
+    if module is not None and module not in get_args(Workspace):
+        raise bad_request(f'report.templates "module" is one of {", ".join(get_args(Workspace))}')
+    if test is not None and test not in MODULES:
+        raise bad_request(f'report.templates "test" is one of {", ".join(MODULES)}')
+    if module not in NOT_A_TEST and any(isinstance(obj, RunRecord) for obj in project.values()):
+        return 'run'
+    if module == 'acquire':
+        return TEST_TEMPLATES.get(test or '', 'modal')
+    return MODULE_TEMPLATES.get(module or '', 'modal')
+
+
+def templates(project: Any, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`report.templates`: the starter templates as `[template, label]`
+    pairs, and the one Generate Report starts from (`default_template`)."""
+    return {'templates': [list(pair) for pair in TEMPLATE_LABELS],
+            'default': default_template(project, params.get('module'), params.get('test'))}
 
 
 def generate(project: Any, params: Mapping[str, Any]) -> str:
