@@ -364,6 +364,34 @@ def test_a_refusal_falls_back_to_superlu(monkeypatch):
     assert factor_symmetric(_laplacian()).backend == 'superlu'
 
 
+def test_the_fall_back_to_superlu_is_held_to_superlus_estimate(monkeypatch):
+    """A fast solver sized the matrix, passed the memory check, then
+    refused it: SuperLU, whose peak is several times larger, is checked
+    against its own estimate before it starts, and that is the number
+    the factor carries."""
+    monkeypatch.delenv(BACKEND_VARIABLE, raising=False)
+
+    def refuse(self, matrix):
+        raise ValueError('refused the matrix: a test')
+
+    tried, made = _built(monkeypatch)
+    monkeypatch.setattr(AccelerateFactor, '__init__', refuse)
+    monkeypatch.setattr(PardisoFactor, '__init__', refuse)
+    fast, slow = 1000, 8000
+    monkeypatch.setattr(sparse_solve, 'factor_memory', lambda _m: (fast, 'accelerate'))
+    monkeypatch.setattr(sparse_solve, '_superlu_memory', lambda _m: slow)
+    monkeypatch.setattr(sparse_solve, 'physical_memory', lambda: int(4000 / MEMORY_SHARE))
+    with pytest.raises(FactorTooLarge) as refused:
+        factor_symmetric(_laplacian())
+    assert (refused.value.needed, refused.value.backend) == (slow, 'superlu')
+    assert 'superlu' not in tried, 'SuperLU was refused before it started'
+
+    monkeypatch.setattr(sparse_solve, 'physical_memory', lambda: int(4 * slow / MEMORY_SHARE))
+    factor = factor_symmetric(_laplacian())
+    assert (factor.backend, factor.memory) == ('superlu', slow)
+    assert made == ['superlu']
+
+
 def test_the_modes_are_the_same_through_either_factorization(monkeypatch):
     """The sparse solver and its polish both solve with the factor:
     the machine's fast backend and SuperLU must give one set of modes."""

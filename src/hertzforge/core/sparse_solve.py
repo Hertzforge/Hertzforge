@@ -855,13 +855,16 @@ def factor_symmetric(matrix: Any) -> AccelerateFactor | PardisoFactor | SuperLUF
     Returns
     -------
     AccelerateFactor, PardisoFactor or SuperLUFactor
-        With `memory`, the bytes `factor_memory` estimated it would take.
+        With `memory`, the bytes the solver that factored it was
+        estimated to take: `factor_memory`, or SuperLU's own estimate
+        where a fast solver sized the matrix and then refused it.
 
     Raises
     ------
     FactorTooLarge
         Before anything is factored, when `factor_memory` is more than
-        `MEMORY_SHARE` of the machine's physical memory.
+        `MEMORY_SHARE` of the machine's physical memory, or SuperLU's
+        estimate is when it is left to SuperLU.
     """
     needed, backend = factor_memory(matrix)
     _refuse_beyond_memory(needed, backend, matrix.shape[0])
@@ -874,6 +877,13 @@ def factor_symmetric(matrix: Any) -> AccelerateFactor | PardisoFactor | SuperLUF
             except ValueError:
                 pass
     if factor is None:
+        # a fast solver that sized the matrix and then refused it leaves
+        # SuperLU, whose peak is several times larger: checked against its
+        # own estimate before the call that cannot be stopped, and that
+        # estimate is the one held
+        if backend != 'superlu':
+            needed = _superlu_memory(matrix)
+            _refuse_beyond_memory(needed, 'superlu', matrix.shape[0])
         factor = SuperLUFactor(matrix)
     factor.memory = needed
     return factor
