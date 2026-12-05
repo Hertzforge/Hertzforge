@@ -375,6 +375,8 @@ pub struct SineService {
     operator_level_seen: u64,
     /// Whether the drive guard held the drive at its ceiling at the last batch.
     drive_was_at_ceiling: bool,
+    /// Whether the drive was last under one output step (logged on change).
+    drive_was_under_step: bool,
     last_snapshot: ControlSnapshot,
     tick_count: u64,
 
@@ -683,6 +685,7 @@ impl SineService {
             level_history: Vec::new(),
             operator_level_seen: 0,
             drive_was_at_ceiling: false,
+            drive_was_under_step: false,
             last_snapshot: ControlSnapshot::default(),
             tick_count: 0,
             capture: None,
@@ -2758,6 +2761,8 @@ impl SineService {
             at_level_db: self.cfg.ladder.start_db,
             at_tick: 0,
             drive_ceiling_vpk: None,
+            drive_vpk_under_step: None,
+            output_step_v: None,
         };
         if let Some(step) = self.step.as_mut() {
             step.zero_drive();
@@ -3065,6 +3070,10 @@ impl SineService {
         handles
             .display
             .set_input_indices(&self.input_channel_indices(n_input));
+        // One step of the station's output, so a drive the output cannot make is
+        // named (bench S6a, 2026-12-04).
+        let mut step = step;
+        step.set_output_step_v(self.backend.as_ref().and_then(|b| b.output_step_v()));
         self.step = Some(step);
         self.handles = Some(handles);
         Ok(())
@@ -3510,6 +3519,8 @@ impl SineService {
                     at_level_db: ctx.level_db,
                     at_tick: self.tick_count,
                     drive_ceiling_vpk: None,
+                    drive_vpk_under_step: None,
+                    output_step_v: None,
                 };
                 self.finish_abort(Some(record));
                 Ok(false)
@@ -3666,6 +3677,30 @@ impl SineService {
                         "the drive came off its ceiling at {:.2} Hz, {} dB",
                         f, level_db
                     )
+                },
+            });
+        }
+        // A drive under one step of the output: the station cannot make it, and a
+        // run asking for it reads nothing and aborts low with no other reason in
+        // the record (bench S6a, 2026-12-04). Logged when it starts and ends.
+        let under = self.step.as_ref().and_then(|s| s.drive_under_step());
+        if under.is_some() != self.drive_was_under_step {
+            self.drive_was_under_step = under.is_some();
+            let f = self.step.as_ref().map_or(f64::NAN, |s| s.freq_hz());
+            self.log.push(EventKind::Note {
+                text: match under {
+                    Some((drive, step)) => format!(
+                        "the drive, {} pk at {:.2} Hz, {} dB, is under one step of the \
+                         output ({}): the output cannot make it",
+                        volts3(drive),
+                        f,
+                        level_db,
+                        volts3(step)
+                    ),
+                    None => format!(
+                        "the drive is back over one step of the output at {:.2} Hz, {} dB",
+                        f, level_db
+                    ),
                 },
             });
         }
@@ -4928,3 +4963,22 @@ pub use report::{
     ChannelRow as ReportChannelRow, Event as ReportEvent, EventKind as ReportEventKind, ReportData,
     RunState as SineRunState, SineStatus as Status, TripKind, TripRecord as SineTripRecord,
 };
+
+/// A drive voltage to three figures for the words of a log note: in uV under a
+/// millivolt, where a DAC step lives, and in V otherwise.
+fn volts3(v: f64) -> String {
+    let (x, unit) = if v.abs() < 1e-3 {
+        (v * 1e6, "uV")
+    } else {
+        (v, "V")
+    };
+    if x == 0.0 || !x.is_finite() {
+        return format!("{x} {unit}");
+    }
+    let d = 2 - x.abs().log10().floor() as i32;
+    if d > 0 {
+        format!("{:.*} {unit}", d as usize, x)
+    } else {
+        format!("{:.0} {unit}", x)
+    }
+}

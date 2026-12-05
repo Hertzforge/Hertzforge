@@ -113,6 +113,21 @@ pub struct DeviceIdentity {
     pub chassis: Option<String>,
 }
 
+/// The converter resolution, bits, of an NI analog-output module, from its
+/// product string ("NI 9263", or "NI-9263" as some drivers report it): the
+/// datasheet figures. `None` for a module not listed here, which then reports no
+/// output step rather than a guessed one.
+pub fn ao_resolution_bits(product: &str) -> Option<u32> {
+    let digits: String = product.chars().filter(|c| c.is_ascii_digit()).collect();
+    match digits.as_str() {
+        // C Series voltage output: 16-bit.
+        "9263" | "9264" | "9269" => Some(16),
+        // NI 9260, the 24-bit delta-sigma output.
+        "9260" => Some(24),
+        _ => None,
+    }
+}
+
 /// An `hertzforge_hal::Backend` over NI-DAQmx.
 /// Taper length for a CONTROLLED stop (test complete, operator stop).
 ///
@@ -2339,6 +2354,18 @@ impl Backend for NiBackend {
     fn take_stop_drive(&mut self) -> Vec<f32> {
         std::mem::take(&mut self.stop_drive)
     }
+    fn output_step_v(&self) -> Option<f64> {
+        let devices = self.cfg.output_devices();
+        if devices.is_empty() {
+            return None;
+        }
+        let mut step: f64 = 0.0;
+        for dev in devices {
+            let bits = ao_resolution_bits(&self.identity(&dev)?.product)?;
+            step = step.max(2.0 * self.cfg.ao_range_v / 2f64.powi(bits as i32));
+        }
+        Some(step)
+    }
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         self.ramp_drive_to_zero(ABORT_RAMP_MS);
         if let Ok(d) = self.drv() {
@@ -2904,6 +2931,32 @@ mod tests {
         // ...and the lookahead contract is derived from THAT block size.
         let contract = b.caps().output_buffer.expect("drive configured");
         assert_eq!(contract.min_lookahead_frames, 512 * 2);
+    }
+
+    // --- the output step ----------------------------------------------------
+
+    /// The NI 9263 on +/-10 V steps 305 uV (20 V over 2^16), so a drive under that
+    /// cannot be made. Unknown modules and an unidentified device report no step
+    /// rather than a guessed one.
+    #[test]
+    fn the_output_step_is_the_ao_modules_converter_step_over_its_range() {
+        let mut b = backend(1, 1);
+        assert_eq!(b.output_step_v(), None, "no device identified yet");
+        let dev = b.cfg.output_devices()[0].clone();
+        b.devices = vec![DeviceIdentity {
+            id: dev.clone(),
+            product: "NI 9263".into(),
+            serial: "1".into(),
+            simulated: false,
+            chassis: None,
+        }];
+        let step = b.output_step_v().expect("a 9263 has a known step");
+        assert!((step - 305.18e-6).abs() < 0.01e-6, "{step}");
+        b.devices[0].product = "NI-9269".into();
+        assert!(b.output_step_v().is_some());
+        b.devices[0].product = "NI 9999".into();
+        assert_eq!(b.output_step_v(), None, "an unlisted module is not guessed");
+        assert_eq!(ao_resolution_bits("NI 9260"), Some(24));
     }
 
     // --- the cut-taper zero write -------------------------------------------

@@ -355,4 +355,7 @@ impl Backend for Recording {
         self.record_stop_drive();
         Vec::new()
     }
+    fn output_step_v(&self) -> Option<f64> {
+        self.inner.output_step_v()
+    }
 }

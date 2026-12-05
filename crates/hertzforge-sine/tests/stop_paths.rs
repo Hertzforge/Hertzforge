@@ -64,6 +64,8 @@ struct Counters {
     refuse: AtomicU32,
     /// Every drive frame the device accepted, in order (first output only).
     written: std::sync::Mutex<Vec<f32>>,
+    /// The output step the backend reports (`Backend::output_step_v`).
+    step_v: std::sync::Mutex<Option<f64>>,
 }
 
 /// A backend that DELIVERS FRAMES (so the engine actually runs) and counts the
@@ -200,6 +202,9 @@ impl Backend for CountingBackend {
         self.started = false;
         Ok(())
     }
+    fn output_step_v(&self) -> Option<f64> {
+        *self.c.step_v.lock().unwrap()
+    }
 }
 
 fn table(cola: bool) -> ChannelTable {
@@ -281,7 +286,16 @@ fn cfg(cola: bool, drive_vpk_abort: f64) -> SineTestConfig {
 /// Arm + sysID + engage against a counting backend. Returns the service and the
 /// counters (which outlive the boxed backend).
 fn engaged(cola: bool, drive_vpk_abort: f64, level: f32) -> (SineService, Arc<Counters>) {
-    let c = Arc::new(Counters::default());
+    engaged_on(Arc::new(Counters::default()), cola, drive_vpk_abort, level)
+}
+
+/// [`engaged`] on counters made by the caller (an output step set before the engage).
+fn engaged_on(
+    c: Arc<Counters>,
+    cola: bool,
+    drive_vpk_abort: f64,
+    level: f32,
+) -> (SineService, Arc<Counters>) {
     let n_in = 1;
     let n_out = if cola { 2 } else { 1 };
     let mut svc = SineService::new(
@@ -717,5 +731,58 @@ fn the_tone_runs_on_from_the_engage_lead_in_without_a_gap() {
         longest < 2,
         "{longest} frames of 0 V after the engage's first drive frame: the tone stopped \
          and restarted"
+    );
+}
+
+// =============================================================================
+// A drive under one step of the output
+// =============================================================================
+
+/// Bench S6a (2026-12-04): at -30 dB the run asked about 30 uV of the NI 9263,
+/// whose step is 305 uV, so the output never moved and the run aborted low with no
+/// reason given. A station that reports its step has a drive held under it logged,
+/// and a trip with the drive under it carries the drive and the step (the abort's
+/// words name them). A step under the drive, or no step known, says nothing.
+#[test]
+fn a_drive_under_one_output_step_is_named_in_the_log_and_the_trip() {
+    let under = |text: &str| text.contains("under one step of the output");
+    let notes = |svc: &SineService| -> Vec<String> {
+        svc.log()
+            .events()
+            .iter()
+            .filter_map(|e| match &e.kind {
+                hertzforge_sine::EventKind::Note { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    // Held at target (the input reads the target) with a step far over the drive.
+    for (step, named) in [(Some(10.0), true), (Some(1e-9), false), (None, false)] {
+        let c = Arc::new(Counters::default());
+        *c.step_v.lock().unwrap() = step;
+        let (mut svc, _c) = engaged_on(c, false, 1.0, 1.0);
+        // The run's own call: each chunk advances the state and writes the notes.
+        for _ in 0..20 {
+            if !matches!(svc.run_chunk(), Ok(true)) {
+                break;
+            }
+        }
+        let n = notes(&svc);
+        assert_eq!(n.iter().any(|t| under(t)), named, "step {step:?}: {:?}", n);
+    }
+    // A trip with the drive under the step carries both.
+    let c = Arc::new(Counters::default());
+    *c.step_v.lock().unwrap() = Some(10.0);
+    let (mut svc, _c) = engaged_on(c, false, 1e-3, 0.0);
+    for _ in 0..20 {
+        if !matches!(svc.run_chunk(), Ok(true)) {
+            break;
+        }
+    }
+    let t = svc.trip().expect("the drive guard trips");
+    assert_eq!(t.output_step_v, Some(10.0), "{t:?}");
+    assert!(
+        t.drive_vpk_under_step.is_some_and(|d| d > 0.0 && d < 10.0),
+        "{t:?}"
     );
 }

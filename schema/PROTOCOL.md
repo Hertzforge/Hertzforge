@@ -4250,7 +4250,10 @@ service's clock: it measures how long nobody has held control.
 `trip` is null unless `outcome` is `aborted` or `law_fault`; it has `kind`, `at_hz`,
 `at_level_db`, `at_tick`, `drive_ceiling_vpk` when the drive guard was holding the drive at its
 ceiling on the trip's tick (the `message` then ends "The drive was held at its ... V ceiling."),
-and its kind's facts:
+`drive_vpk_under_step` and `output_step_v` when the drive in force was under one step of the
+station's output, which cannot make it (the `message` then ends "The drive, ... V pk, was under
+one step of the output (... V), so the output could not make it."; a station that does not report
+its step never sets them), and its kind's facts:
 
 | `kind` | Facts |
 |---|---|

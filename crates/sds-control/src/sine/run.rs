@@ -2596,7 +2596,36 @@ pub fn trip_facts(t: &TripRecord, unit: &str) -> (Value, String) {
         }
         None => words,
     };
+    // A drive under one step of the output is a level the station cannot make: the
+    // cause of a low-side trip there (bench S6a, 2026-12-04, said only "outside its
+    // abort band").
+    let words = match (t.drive_vpk_under_step, t.output_step_v) {
+        (Some(d), Some(q)) => {
+            out.insert(
+                "drive_vpk_under_step".into(),
+                num(super::profile::sig(d, 4)),
+            );
+            out.insert("output_step_v".into(), num(super::profile::sig(q, 4)));
+            format!(
+                "{} The drive, {} pk, was under one step of the output ({}), so the output could not make it.",
+                words,
+                small_volts(d),
+                small_volts(q)
+            )
+        }
+        _ => words,
+    };
     (Value::Object(out), words)
+}
+
+/// A drive voltage in words, to three figures: in uV under a millivolt, where a
+/// DAC step lives, and in V otherwise.
+fn small_volts(v: f64) -> String {
+    if v.abs() < 1e-3 {
+        format!("{} uV", super::profile::sig(v * 1e6, 3))
+    } else {
+        format!("{} V", super::profile::sig(v, 3))
+    }
 }
 
 /// The clock a run times its law calls on. On hardware, and on a simulator paced
@@ -3132,5 +3161,40 @@ mod tests {
             vec![105.0, 190.0, 400.0],
             "a limit is evaluated where each point was measured"
         );
+    }
+
+    /// A trip with the drive under one output step names the drive and the step in
+    /// its words and facts (bench S6a, 2026-12-04, said only "outside its abort
+    /// band"); one without says nothing of a step.
+    #[test]
+    fn a_trip_under_one_output_step_says_the_output_could_not_make_the_drive() {
+        use hertzforge_sine::service::report::{TripKind, TripRecord};
+        let mut t = TripRecord {
+            kind: TripKind::ScalarAbort {
+                side: "low".into(),
+                measured_g: 0.00308,
+                limit_g: 0.00396,
+            },
+            at_freq_hz: 40.0,
+            at_level_db: -30.0,
+            at_tick: 900,
+            drive_ceiling_vpk: None,
+            drive_vpk_under_step: Some(30.2e-6),
+            output_step_v: Some(305.18e-6),
+        };
+        let (facts, words) = trip_facts(&t, "g");
+        assert!(
+            words.ends_with(
+                "The drive, 30.2 uV pk, was under one step of the output (305 uV), so the output could not make it."
+            ),
+            "{words}"
+        );
+        assert_eq!(facts["output_step_v"].as_f64(), Some(0.0003052));
+        assert!(facts["drive_vpk_under_step"].as_f64().is_some());
+        t.drive_vpk_under_step = None;
+        t.output_step_v = None;
+        let (facts, words) = trip_facts(&t, "g");
+        assert!(!words.contains("step"), "{words}");
+        assert!(facts.get("output_step_v").is_none());
     }
 }

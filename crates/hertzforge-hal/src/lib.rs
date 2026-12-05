@@ -445,6 +445,16 @@ pub trait Backend: Send {
     fn take_stop_drive(&mut self) -> Vec<f32> {
         Vec::new()
     }
+    /// The smallest change the drive output can make, volts: one step of its
+    /// converter over the configured range (the coarsest, with several outputs),
+    /// once configured. `None` when the backend does not know it (the simulator's
+    /// output is continuous). A drive under one step cannot be made: the NI 9263's
+    /// step is 305 uV on +/-10 V, and a -30 dB level asking about 30 uV left the
+    /// output still and aborted on the low side with no reason given (bench,
+    /// 2026-12-04).
+    fn output_step_v(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// The fraction of an input's configured range at which a sample counts as an
@@ -560,6 +570,9 @@ impl<T: Backend + ?Sized> Backend for Box<T> {
     fn take_stop_drive(&mut self) -> Vec<f32> {
         (**self).take_stop_drive()
     }
+    fn output_step_v(&self) -> Option<f64> {
+        (**self).output_step_v()
+    }
 }
 
 // NOTE: the old `resolve_loop_owner(caps) -> LoopOwner` free function that lived here was
@@ -649,6 +662,9 @@ mod tests {
             fn take_stop_drive(&mut self) -> Vec<f32> {
                 vec![0.5, 0.25]
             }
+            fn output_step_v(&self) -> Option<f64> {
+                Some(20.0 / 65_536.0)
+            }
         }
 
         let mut boxed: Box<dyn Backend> = Box::new(Talkative);
@@ -656,6 +672,11 @@ mod tests {
             boxed.take_stop_drive(),
             vec![0.5, 0.25],
             "the Box impl swallowed the station's stop taper"
+        );
+        assert_eq!(
+            boxed.output_step_v(),
+            Some(20.0 / 65_536.0),
+            "the Box impl swallowed the output's step"
         );
         assert_eq!(
             boxed.take_warnings().len(),

@@ -842,6 +842,13 @@ pub struct SineProcessStep {
     overload_hold_scale: f64,
     /// The drive guard clamped this tick's drive to its ceiling.
     drive_clamped: bool,
+    /// One step of the station's drive output, volts (0 when not known), and the
+    /// consecutive ticks the drive in force has been under it. A drive under one
+    /// step cannot be made (bench S6a, 2026-12-04: about 30 uV asked of the NI
+    /// 9263's 305 uV step left the output still).
+    output_step_v: f64,
+    under_step_ticks: u32,
+    under_step_after_ticks: u32,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1194,6 +1201,13 @@ impl SineProcessStep {
             jump_hold_remaining: 0,
             overload_hold_scale: f64::NAN,
             drive_clamped: false,
+            output_step_v: 0.0,
+            under_step_ticks: 0,
+            // A quarter second, so the engage lead-in and a level ramp passing
+            // through small drives are not named.
+            under_step_after_ticks: ((0.25 * b.fs_hz) / b.control_tick_frames.max(1) as f64)
+                .ceil()
+                .max(1.0) as u32,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -1297,6 +1311,45 @@ impl SineProcessStep {
     /// Whether the drive guard clamped the last tick's drive to its ceiling.
     pub fn drive_at_ceiling(&self) -> bool {
         self.drive_clamped
+    }
+
+    /// The station's output step, volts, from the backend
+    /// (`hertzforge_hal::Backend::output_step_v`); `None` leaves it unknown.
+    pub fn set_output_step_v(&mut self, step: Option<f64>) {
+        self.output_step_v = step.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.0);
+    }
+
+    /// The drive in force and the output's step, volts, when the drive has been
+    /// under one step for a quarter second or more (and is not ramping down):
+    /// the output cannot make the drive the run is asking for.
+    pub fn drive_under_step(&self) -> Option<(f64, f64)> {
+        (self.under_step_ticks >= self.under_step_after_ticks)
+            .then_some((self.current_drive_scale, self.output_step_v))
+    }
+
+    /// Count the ticks the drive in force has been under one output step.
+    fn note_drive_against_step(&mut self, drive: f64) {
+        let under = self.output_step_v > 0.0
+            && !self.ramping_down
+            && drive.is_finite()
+            && drive > 0.0
+            && drive < self.output_step_v;
+        self.under_step_ticks = if under {
+            self.under_step_ticks.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    /// The drive and the step for a trip record, when the drive in force at the
+    /// trip was under one output step.
+    fn under_step_now(&self) -> (Option<f64>, Option<f64>) {
+        let d = self.current_drive_scale;
+        if self.output_step_v > 0.0 && d.is_finite() && d > 0.0 && d < self.output_step_v {
+            (Some(d), Some(self.output_step_v))
+        } else {
+            (None, None)
+        }
     }
 
     pub fn operator_level(&self) -> (u64, f64) {
@@ -1615,6 +1668,7 @@ impl SineProcessStep {
             values: LawRecord::values_of(&self.law_buf),
         });
         self.current_drive_scale = drive;
+        self.note_drive_against_step(drive);
         if let Some(slot) = self.frame_ctx.first_mut() {
             slot.drive_scale = drive;
         }
@@ -1807,6 +1861,8 @@ impl SineProcessStep {
             at_level_db: self.ladder.level_db(),
             at_tick: self.tick_count,
             drive_ceiling_vpk: self.drive_clamped.then_some(self.drive_guard.vpk_ceiling),
+            drive_vpk_under_step: self.under_step_now().0,
+            output_step_v: self.under_step_now().1,
         };
         self.abort.set_controlled(record);
         self.law_stopped = true;
@@ -2085,6 +2141,7 @@ impl SineProcessStep {
             }
         }
         self.current_drive_scale = requested;
+        self.note_drive_against_step(requested);
 
         // 11. Scalar alarm/abort at the current frequency. The abort is
         //     DEBOUNCED (N consecutive out-of-band ticks) and SUPPRESSED during
@@ -2464,6 +2521,8 @@ impl SineProcessStep {
             at_level_db: self.ladder.level_db(),
             at_tick: self.tick_count,
             drive_ceiling_vpk: self.drive_clamped.then_some(self.drive_guard.vpk_ceiling),
+            drive_vpk_under_step: self.under_step_now().0,
+            output_step_v: self.under_step_now().1,
         };
         self.abort.set(record);
         self.ramping_down = true;

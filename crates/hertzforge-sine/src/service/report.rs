@@ -188,6 +188,15 @@ pub struct TripRecord {
     /// said only "outside its abort band" (bench S3a, 2026-12-04).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drive_ceiling_vpk: Option<f64>,
+    /// The drive in force, volts peak, and one step of the station's output,
+    /// volts, when that drive was under one step on the trip's tick; `None`
+    /// otherwise. The output cannot make a drive under one step, so a low-side
+    /// abort there is a level the station cannot produce (bench S6a, 2026-12-04,
+    /// said only "outside its abort band").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drive_vpk_under_step: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_step_v: Option<f64>,
 }
 
 /// A single event in the run log with a monotonic index + coarse wall-clock
