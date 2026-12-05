@@ -949,6 +949,23 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill.update(_filter_fill(project, fill.get('source')))
         if op.id == 'project.set_shock':
             fill.update(_shock_fill(project, fill.get('history')))
+        if op.id == 'project.drive_points':
+            # it picks the drive points in the tree and asks nothing: the plot of what is picked
+            # draws them, and they stay picked when a shape set is selected beside them
+            # (Resynthesis of the drive points alone)
+            from hertzforge.core.data import Psd, drive_point_records
+
+            data = project[fill['data']]
+            if data.reference_dof is None:
+                rows.append(_op_row(op, 'It has no references', fill=fill))
+                continue
+            found = drive_point_records(data, records.get(fill['data']) or None)
+            if not found:
+                what = 'autospectra' if isinstance(data, Psd) else 'drive points'
+                among = ' among the records picked' if records.get(fill['data']) else ''
+                rows.append(_op_row(op, f'It has no {what}{among}', fill=fill))
+                continue
+            more['picks'] = {fill['data']: found}
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:
