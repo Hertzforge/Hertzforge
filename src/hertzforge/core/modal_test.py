@@ -87,20 +87,19 @@ WINDOW_NOTE = 'exponential window'
 _DIRECTION = re.compile(r'[XYZ][+-]?$', re.IGNORECASE)
 
 
-def _quantity_refusal(obj: Any, rows: Sequence[int]) -> str:
+def _quantity_refusal(obj: Frf, rows: Sequence[int]) -> str:
     for i in rows:
-        dim = obj.known_dim(i) if isinstance(obj, Frf) else obj.ordinate_dim[i]
-        if isinstance(obj, Frf):
-            if dim == UNKNOWN:
-                return (f'the record of {obj.response_dof[i]} against {obj.reference_dof[i]} '
-                        'does not say what it measures, and reciprocity holds only for a '
-                        'motion per force')
-            response, reference = channel_quantities(dim)
-            if response not in MOTIONS or reference != 'force':
-                words = 'displacement' if response == 'length' else response
-                return (f'the record of {obj.response_dof[i]} against {obj.reference_dof[i]} '
-                        f'is {words} per {reference}, and reciprocity turns only a '
-                        'translational motion per force into the same quantity')
+        dim = obj.known_dim(i)
+        if dim == UNKNOWN:
+            return (f'the record of {obj.response_dof[i]} against {obj.reference_dof[i]} '
+                    'does not say what it measures, and reciprocity holds only for a '
+                    'motion per force')
+        response, reference = channel_quantities(dim)
+        if response not in MOTIONS or reference != 'force':
+            words = 'displacement' if response == 'length' else response
+            return (f'the record of {obj.response_dof[i]} against {obj.reference_dof[i]} '
+                    f'is {words} per {reference}, and reciprocity turns only a '
+                    'translational motion per force into the same quantity')
     return ''
 
 
