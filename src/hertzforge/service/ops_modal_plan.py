@@ -104,6 +104,7 @@ def _sensor_view(title: str, geometry: Any, shapes: Any, modes: list[int],
     `surfaces` is (found, offered ids, kept ids, params): the model's
     faces are then its surfaces', and a click on one leaves it out or puts
     it back, as a click does in the pane."""
+    from hertzforge.core.geometry import point_extent
     from hertzforge.drawing.viz.geometry import dof_arrow_length
 
     drawn, triangles, lines = drawn_mesh(geometry)
@@ -116,8 +117,7 @@ def _sensor_view(title: str, geometry: Any, shapes: Any, modes: list[int],
     seat_rows = np.array([row_of[int(places.source[k])] for k in seats], dtype=np.int64)
     leg_rows = np.array([row_of[int(places.source[k])] for k, _axis in legs], dtype=np.int64)
     points = xyz[drawn]
-    extent = float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
-    length = dof_arrow_length(xyz[seat_rows], extent)
+    length = dof_arrow_length(xyz[seat_rows], point_extent(points))
     tips = xyz[leg_rows] + length * np.array([frames[k][axis] for k, axis in legs])
     seat_index = {k: len(drawn) + n for n, k in enumerate(seats)}
     first_tip = len(drawn) + len(seats)

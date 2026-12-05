@@ -22,6 +22,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.geometry import point_extent
 from hertzforge.drawing.viz.geometry import dof_arrow_solids
 
 from . import display_units, group_cells
@@ -49,15 +50,6 @@ ID_ARRAYS = {'nodes': 'node_id', 'coordinate_systems': 'cs_id', 'elements': 'ele
 
 
 # ---- drawing ------------------------------------------------------------------------
-
-def _extent(points: np.ndarray) -> float:
-    """How far the farthest point is from their center: the size an
-    arrow or an axis is drawn against."""
-    if not len(points):
-        return 1.0
-    return float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
-
-
 def _drawn(title: str, geometry: Any, extra_nodes: Any = None,
            extra_lines: Any = None) -> dict:
     """The geometry with every node, its faces and lines, and `extra_nodes`
@@ -113,7 +105,7 @@ def frames(geometry: Any, drawn: Any = None) -> list[dict[str, Any]]:
     matrices = np.asarray(geometry.cs_matrix, dtype=float).reshape(-1, 4, 3)
     model = np.asarray(geometry.node_xyz if drawn is None else drawn, dtype=float).reshape(-1, 3)
     points = np.vstack([model, matrices[:, 3]])
-    length = 0.25 * _extent(points)
+    length = 0.25 * point_extent(points)
     return [{'origin': [float(c) for c in matrix[3]],
              'axes': [[float(c) for c in matrix[axis]] for axis in range(3)],
              'length': float(length)} for matrix in matrices]
@@ -1185,7 +1177,7 @@ def dof_arrows(project: Any, params: dict[str, Any]) -> list[dict]:
              if hit is not None]
     view = _drawn(f'{home}, DOFs of {name}', geometry)
     if drawn:
-        length = dof_arrow_length(xyz[[hit[0] for _d, _i, hit in drawn]], _extent(xyz))
+        length = dof_arrow_length(xyz[[hit[0] for _d, _i, hit in drawn]], point_extent(xyz))
         view['arrows'] = dof_arrow_solids(xyz, [(into, hit) for _d, into, hit in drawn], length,
                                 [dof for dof, _i, _h in drawn])
     rows = []

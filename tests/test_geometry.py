@@ -588,3 +588,13 @@ def test_a_geometry_with_drawn_lines_saves_and_reads_back(tmp_path, fmt):
         assert sum(len(line['chains']) for line in back.drawn_lines()) == \
             sum(len(line['chains']) for line in geo.drawn_lines()), \
             'every run of every drawn line comes back'
+
+
+def test_a_set_of_points_has_the_extent_of_its_farthest_from_the_mean():
+    from hertzforge.core.geometry import point_extent
+
+    assert point_extent([[0, 0, 0], [2, 0, 0]]) == pytest.approx(1.0)
+    assert point_extent([[0, 0, 0], [0, 6, 0], [0, 0, 0]]) == pytest.approx(4.0)
+    # none, or all at one place, is 1, so a length scaled by it is never zero
+    assert point_extent(np.zeros((0, 3))) == 1.0
+    assert point_extent([[3, 4, 5]]) == 1.0

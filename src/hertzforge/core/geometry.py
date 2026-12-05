@@ -179,6 +179,16 @@ def pen_up_runs(entries: Sequence[int]) -> list[list[int]]:
     return [r for r in runs if len(r) >= 2]
 
 
+def point_extent(points: ArrayLike) -> float:
+    """How far the farthest of `points` (n by 3) is from their mean position: the size a
+    correlation's tolerance and a drawn arrow or axis are scaled by. 1 for no points, or for
+    points all at one place, so what is scaled by it never comes out zero."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if not len(points):
+        return 1.0
+    return float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
+
+
 def _id_set(ids: int | Ids) -> set[int]:
     """One id or many, as a set: the delete methods take either."""
     if isinstance(ids, (int, np.integer)):

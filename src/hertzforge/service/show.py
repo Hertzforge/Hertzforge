@@ -246,14 +246,13 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
     table, picked = _marked_table(project, objects, geometry_name)
     if not (prefs['arrows'] or picked or prefs['sensors']):
         return []
+    from hertzforge.core.geometry import point_extent
     from hertzforge.drawing.viz.geometry import (
         dof_arrow_length,
         dof_arrow_solids,
         dof_arrow_vectors,
     )
     from hertzforge.drawing.viz.sensors import rows_of, sensor_bodies
-
-    from .ops_geometry import _extent
 
     geometry = project[geometry_name]
     xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
@@ -268,7 +267,7 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
             drawn = [(i, hit) for i, hit in zip(into, hits, strict=True) if hit is not None]
             labels = [dof for dof, hit in zip(dofs, hits, strict=True) if hit is not None]
             if drawn:
-                length = dof_arrow_length(xyz[[hit[0] for _i, hit in drawn]], _extent(xyz))
+                length = dof_arrow_length(xyz[[hit[0] for _i, hit in drawn]], point_extent(xyz))
                 for stage in stages:
                     # each its own, since converting a stage's units writes into it; a
                     # stage that draws a force of its own keeps that arrow alone
@@ -1253,14 +1252,13 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
     modes included: without the rigid-body modes, displacement at 0 Hz is the elastic
     static deflection. `prefs.drive` picks among several force references. None for any
     other selection."""
+    from hertzforge.core.geometry import point_extent
     from hertzforge.deform import modal_ods_deflection
     from hertzforge.drawing.viz.geometry import (
         dof_arrow_length,
         dof_arrow_solids,
         dof_arrow_vectors,
     )
-
-    from .ops_geometry import _extent
 
     chosen = _driven_selection(project, objects, records)
     if chosen is None:
@@ -1327,7 +1325,7 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
         row = int(np.argmin(np.linalg.norm(xyz[drawn_rows] - place, axis=1)))
         at_node = xyz[drawn_rows][[row]]
         stage['arrows'] = dof_arrow_solids(at_node, [(True, (0, hit[1], hit[2]))],
-                                 dof_arrow_length(at_node, _extent(xyz)), [drive])
+                                 dof_arrow_length(at_node, point_extent(xyz)), [drive])
         stage['arrows']['follow'] = np.array([row], dtype=np.uint32)
     else:
         notes.append(f'{drive} is not a node of {geometry_name if home is None else home}: '

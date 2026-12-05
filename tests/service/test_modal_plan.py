@@ -282,3 +282,24 @@ def test_the_projection_overlays_a_set_from_another_geometry(plate, validate):
     with pytest.raises(ProtocolError, match='both on Geometry') as error:
         run(plate, 'project.projection_overlay', first=MODEL, second=shapes)
     assert error.value.code == 'refused'
+
+
+def test_the_sensor_legs_are_sized_by_the_cores_extent(plate, monkeypatch):
+    """The plan's drawing, the geometry's and the correlation's tolerance read the
+    model's size from one function, `core.geometry.point_extent`."""
+    from hertzforge.core import correlate
+    from hertzforge.core import geometry as core_geometry
+    from hertzforge.service import ops_geometry
+
+    assert correlate.point_extent is core_geometry.point_extent
+    assert ops_geometry.point_extent is core_geometry.point_extent
+    assert not hasattr(ops_geometry, '_extent') and not hasattr(correlate, '_extent')
+    measured = []
+
+    def extent(points):
+        measured.append(len(points))
+        return 1.0
+
+    monkeypatch.setattr(core_geometry, 'point_extent', extent)
+    run(plate, 'project.plan_instrumentation', uniaxial=8, edge_distance=0.0)
+    assert measured and measured[0] > 0
