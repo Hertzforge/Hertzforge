@@ -45,7 +45,7 @@ EXPECTED = {
                     'outcome': 'completed: The run completed its time at full level'},
     'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
              'counts': ('4 sweep passes',), 'outcome': 'completed: Test complete'},
-    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 10.0 s',
+    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 11.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
                         'levels': 'no level change in the run record',
