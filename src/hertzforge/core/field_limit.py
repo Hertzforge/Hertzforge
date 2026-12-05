@@ -310,13 +310,18 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
         lines in the band; or a NaN, or a level at or below zero, at a
         line inside it, named by record and frequency.
     """
-    from .data import Bounded, Psd, Srs, autospectrum
+    from .data import Bounded, DataArray, Psd, Srs, autospectrum
 
     members = _members(spectra, records)
     if not members:
         raise ValueError('no records chosen: a limit is taken over a set')
     kinds = set()
     for data, record in members:
+        # the range first: the refusals below name the record
+        if isinstance(data, DataArray) and not 0 <= record < len(data.response_dof):
+            raise ValueError(f'{type(data).__name__} has '
+                             f'{len(data.response_dof)} records; no record '
+                             f'{record + 1}')
         if isinstance(data, Bounded):
             raise TypeError(
                 f'{_label(data, record)} is a specification, a requirement '
@@ -329,10 +334,6 @@ def gather(spectra: Any, records: Sequence[int] | None = None, *,
             raise TypeError(
                 f'{_label(data, record)} is not a PSD or an SRS; a field '
                 'limit is taken over autospectra or shock response spectra')
-        if not 0 <= record < len(data.response_dof):
-            raise ValueError(f'{type(data).__name__} has '
-                             f'{len(data.response_dof)} records; no record '
-                             f'{record + 1}')
     if len(kinds) > 1:
         raise ValueError('the set mixes PSDs and SRSs, which are different '
                          'quantities; take a limit over one kind')
