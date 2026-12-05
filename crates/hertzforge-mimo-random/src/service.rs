@@ -3210,6 +3210,7 @@ impl MimoRandomService {
                 FrfMode::Update { blend } => serde_json::json!({"mode": "update", "blend": blend}),
             },
             "estimation": c.estimation,
+            "identification": c.identification,
             "caps": c.caps,
             "law_budget": c.law_guards.budget_fraction,
             "soft_start_db": c.soft_start_db,

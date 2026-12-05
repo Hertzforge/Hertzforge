@@ -10,6 +10,7 @@ use crate::protocol::{num, ErrorCode, MethodError};
 use crate::table::{unit_name, Item, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_law_host::{MimoManifest, ParamKind};
+use hertzforge_mimo_random::config::{DriveSpec, Identification as CoreIdentification};
 use hertzforge_random::RunMode;
 use hertzforge_sdm::law::MimoShape;
 use serde_json::{json, Map, Value};
@@ -150,6 +151,9 @@ pub struct Identification {
     pub coherence_floor: f64,
     pub condition_limit: f64,
     pub review: bool,
+    /// The rms each drive starts identification's level search at, volts. At most
+    /// every drive's identification limit (a tenth of its ceiling) when given.
+    pub start_vrms: f64,
 }
 
 /// The loop's own settings.
@@ -1046,7 +1050,33 @@ pub fn parse(setup: &Value, ctx: &SetupContext<'_>) -> Result<(MimoSetup, Report
         coherence_floor: number(&i, "coherence_floor", p)?.unwrap_or(0.5),
         condition_limit: number(&i, "condition_limit", p)?.unwrap_or(1000.0),
         review: boolean(&i, "review", p)?.unwrap_or(true),
+        start_vrms: number(&i, "start_vrms", p)?
+            .unwrap_or(CoreIdentification::for_drives(1).start_vrms),
     };
+    if !(identification.start_vrms.is_finite() && identification.start_vrms > 0.0) {
+        report.errors.push(Item::field(
+            "out_of_range",
+            "setup.identification.start_vrms",
+            "\"start_vrms\" is above 0 V rms.",
+        ));
+    } else if opt(&i, "start_vrms").is_some() {
+        for d in &drives {
+            let limit = DriveSpec::new(d.channel, d.ceiling_vrms).pretest_max_vrms;
+            if identification.start_vrms > limit {
+                report.errors.push(Item::field(
+                    "out_of_range",
+                    "setup.identification.start_vrms",
+                    format!(
+                        "\"start_vrms\" {} V rms is above drive channel {}'s identification \
+                         limit, {} V rms (a tenth of its ceiling); lower the start.",
+                        num(identification.start_vrms),
+                        d.channel,
+                        num(limit)
+                    ),
+                ));
+            }
+        }
+    }
     let ranges: [(&str, f64, f64, f64); 5] = [
         ("level_db", identification.level_db, -60.0, 0.0),
         ("frames", identification.frames as f64, 1.0, 4096.0),

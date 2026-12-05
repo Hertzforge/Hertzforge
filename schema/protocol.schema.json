@@ -2467,7 +2467,8 @@
             "noise_frames": {"type": "integer", "minimum": 0, "maximum": 4096},
             "coherence_floor": {"type": "number", "minimum": 0, "maximum": 1},
             "condition_limit": {"type": "number", "minimum": 1},
-            "review": {"type": "boolean"}
+            "review": {"type": "boolean"},
+             "start_vrms": {"type": "number", "exclusiveMinimum": 0}
           }
         },
         "control": {
