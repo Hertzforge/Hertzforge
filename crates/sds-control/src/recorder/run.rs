@@ -105,6 +105,27 @@ impl Handoff {
     }
 }
 
+/// The station frame a command took effect at: `None` before the first batch.
+type CommandFrame = Option<u64>;
+
+/// The station frame a command took effect at: none before the first batch, as
+/// for every entry made then.
+fn command_frame(st: &RecStatus) -> CommandFrame {
+    frame_after(st.batches, st.station_frames)
+}
+
+/// The station frame after `batches` batches of `station_frames` frames in all:
+/// none before the first.
+fn frame_after(batches: u64, station_frames: u64) -> Option<u64> {
+    (batches > 0).then_some(station_frames)
+}
+
+/// The frame an entry kept with its facts goes to the record with: a command's
+/// own (`Some`, none before the first batch), or `now` for one that kept none.
+fn entry_frame(kept: Option<CommandFrame>, now: Option<u64>) -> Option<u64> {
+    kept.unwrap_or(now)
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     match m.lock() {
         Ok(g) => g,
@@ -236,7 +257,7 @@ pub struct RecorderRun {
     /// The facts of the start, command, stop and end entries for the record, by
     /// each entry's log sequence number, with the station frame a command took
     /// effect at: the pump forwards the wire log to the record itself.
-    entry_data: Mutex<Vec<(u64, Value, Option<u64>)>>,
+    entry_data: Mutex<Vec<(u64, Value, Option<CommandFrame>)>>,
     /// The run folder, once made.
     folder: Mutex<Option<PathBuf>>,
     /// Recordings saved since the last arm.
@@ -723,14 +744,21 @@ impl RecorderRun {
     // -----------------------------------------------------------------------------
 
     /// An entry with its facts for the record, and the station frame a command
-    /// took effect at (`None`: the frame when the entry reaches the record).
-    fn command_entry(&self, kind: &'static str, text: String, data: Value, frame: Option<u64>) {
+    /// took effect at (`Some(None)`: before the first batch, no frame; `None`: the
+    /// frame when the entry reaches the record).
+    fn command_entry(
+        &self,
+        kind: &'static str,
+        text: String,
+        data: Value,
+        frame: Option<CommandFrame>,
+    ) {
         let seq = self.shared.add_log_seq(kind, text);
         lock(&self.entry_data).push((seq, data, frame));
     }
 
     /// The facts and frame kept for the entry numbered `seq`, taken.
-    fn take_entry_data(&self, seq: u64) -> Option<(Value, Option<u64>)> {
+    fn take_entry_data(&self, seq: u64) -> Option<(Value, Option<CommandFrame>)> {
         let mut d = lock(&self.entry_data);
         d.iter().position(|(s, ..)| *s == seq).map(|i| {
             let (_, data, frame) = d.remove(i);
@@ -779,7 +807,7 @@ impl RecorderRun {
             "note",
             format!("armed: an arm command from {by}"),
             json!({"action": "arm", "by": by}),
-            Some(st.station_frames),
+            Some(command_frame(&st)),
         );
         Ok(json!({"pre_frames": st.pre_frames_asked, "held_frames": st.pre_frames_held}))
     }
@@ -801,7 +829,7 @@ impl RecorderRun {
             "note",
             format!("disarmed: a disarm command from {by}"),
             json!({"action": "disarm", "by": by}),
-            Some(s.status(0).station_frames),
+            Some(command_frame(&s.status(0))),
         );
         Ok(Value::Null)
     }
@@ -819,6 +847,7 @@ impl RecorderRun {
         s.record_now()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.record ({e})")))?;
         let st = s.status(0);
+        let at = command_frame(&st);
         let now = st
             .recording
             .ok_or_else(|| MethodError::internal("the recording did not begin"))?;
@@ -827,7 +856,7 @@ impl RecorderRun {
             "recording",
             format!("{}: a record command from {by}", now.name),
             json!({"action": "record", "recording": now.name, "by": by}),
-            Some(st.station_frames),
+            Some(at),
         );
         Ok(json!({
             "name": now.name,
@@ -844,6 +873,7 @@ impl RecorderRun {
         let svc = self.running("recorder.cut")?;
         let mut s = self.handoff.take(&svc);
         let st = s.status(0);
+        let at = command_frame(&st);
         let Some(now) = st.recording.filter(|_| s.state() == RecState::Recording) else {
             return Err(wrong_state(&self.view(), "recorder.cut"));
         };
@@ -854,7 +884,7 @@ impl RecorderRun {
             "recording",
             format!("{} cut: a cut command from {by}", now.name),
             json!({"action": "cut", "recording": now.name, "by": by}),
-            Some(st.station_frames),
+            Some(at),
         );
         Ok(json!({
             "name": now.name,
@@ -1007,14 +1037,14 @@ impl RecorderRun {
             let v = self.compose(&st, fs, floor, free, driver_warnings, done);
             // The log to the record, each entry with the station frame now (a mark's
             // own), and a mark's facts.
-            let frame = (st.batches > 0).then_some(st.station_frames);
+            let frame = frame_after(st.batches, st.station_frames);
             let forward = |log_written: &mut u64, mark_data: &mut HashMap<u64, (Value, u64)>| {
                 let (entries, next) = self.shared.log_since(*log_written);
                 for e in &entries {
                     let kept = self.take_entry_data(e.seq);
                     let (data, at) = match (mark_data.remove(&e.seq), kept) {
                         (Some((d, f)), _) => (Some(d), Some(f)),
-                        (None, Some((d, f))) => (Some(d), f.or(frame)),
+                        (None, Some((d, f))) => (Some(d), entry_frame(f, frame)),
                         (None, None) => (None, frame),
                     };
                     log.append(log_entry(e, at, data));
@@ -1400,6 +1430,22 @@ pub fn mark_words(m: &Mark) -> (&'static str, String) {
 #[cfg(test)]
 mod recorder_handoff_tests {
     use super::*;
+
+    /// A command before the first batch has no frame, as every entry made then,
+    /// whichever frame the record takes it at; one after has the frame it took
+    /// effect at.
+    #[test]
+    fn recorder_a_command_before_the_first_batch_has_no_frame() {
+        let before = frame_after(0, 0);
+        assert_eq!(before, None);
+        assert_eq!(entry_frame(Some(before), Some(4_000)), None);
+        let after = frame_after(1, 2_000);
+        assert_eq!(after, Some(2_000));
+        assert_eq!(entry_frame(Some(after), Some(4_000)), Some(2_000));
+        // An entry that kept no frame takes the frame it reaches the record at.
+        assert_eq!(entry_frame(None, Some(4_000)), Some(4_000));
+        assert_eq!(entry_frame(None, None), None);
+    }
 
     /// The lock held by this same service (a run just finishing) is waited for, not refused.
     #[test]
