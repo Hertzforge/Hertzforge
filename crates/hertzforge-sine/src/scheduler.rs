@@ -1360,8 +1360,9 @@ impl LadderPlan {
     }
 
     /// Manual level trim: move the commanded level by `delta_db`, clamped to
-    /// the table's `[min, max]` range. Returns the new level. Does NOT reset
-    /// the rung clock and does not restart the sweep.
+    /// the table's `[min, max]` range. Returns the new level. The rung follows
+    /// the level (the highest rung at or below it); its clock restarts only when
+    /// the rung changes. Does not restart the sweep.
     pub fn step_db(&mut self, delta_db: f64) -> f64 {
         if delta_db.is_nan() {
             return self.level_db;
@@ -1379,7 +1380,36 @@ impl LadderPlan {
             .copied()
             .fold(f64::NEG_INFINITY, f64::max);
         self.level_db = (self.level_db + delta_db).clamp(lo, hi);
+        self.anchor_rung();
         self.level_db
+    }
+
+    /// Put the rung under the level the run is at: the highest rung at or
+    /// below it (never a rung above the level, so a rung's rule, and the full
+    /// rung's completion, is judged only at or over that rung's level). The
+    /// rung clock restarts when the rung changes. Before, a trim left the rung
+    /// where it was: trimmed 12 dB down from full level and handed back to
+    /// auto, the ladder finished its full-level rule at -12 dB.
+    fn anchor_rung(&mut self) {
+        let eps = 1e-9;
+        let below = self
+            .cfg
+            .table_db
+            .iter()
+            .enumerate()
+            .filter(|(_, &l)| l <= self.level_db + eps)
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .map(|(i, _)| i);
+        let Some(i) = below else { return };
+        if i != self.rung_idx {
+            self.rung_idx = i;
+            self.rung_elapsed_s = 0.0;
+            self.rung_sweeps = 0;
+        }
+        let full = self.cfg.table_db.len() - 1;
+        if self.done && (self.rung_idx != full || self.level_db < self.cfg.table_db[full] - eps) {
+            self.done = false;
+        }
     }
 
     /// Jump to rung `i`: the level moves to `table_db[i]` and the RUNG clock
