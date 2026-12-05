@@ -1821,7 +1821,10 @@ impl WireSine {
         // does not clamp it, so a burst whose peak is over the ceiling would drive past
         // it (a -3 dB burst under a 0.03 V ceiling peaks at 0.035 V). Refused by name.
         let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db, c);
-        if ceiling_ok && burst > c {
+        // Over by more than rounding: 0.05 V at -20 dB is 0.005000000000000001 V,
+        // and a burst at a 0.005 V ceiling was refused as over it (bench S4c,
+        // 2026-12-04).
+        if ceiling_ok && burst > c * (1.0 + 1e-9) {
             r.errors.push(Item::field(
                 "identification_over_ceiling",
                 "identification.level_db",

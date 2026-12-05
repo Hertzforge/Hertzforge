@@ -737,7 +737,12 @@ fn an_identification_burst_is_never_over_the_drive_ceiling() {
     assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
     let bench = hertzforge_sine::service::sysid_burst_peak_vpk(-3.0, 0.03);
     assert!((bench - 0.0212).abs() < 0.0001, "{bench}");
-    for ceiling in [1e-4, 0.001, 0.03, 0.05, 0.0707, 1.0, 10.0] {
+    // Bench S4c: a 0.005 V ceiling, the level -20 dB.
+    set(&mut c, "limits.drive_vpk_ceiling", json!(0.005));
+    set(&mut c, "limits.drive_vpk_abort", json!(0.01));
+    set(&mut c, "identification.level_db", json!(-20));
+    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+    for ceiling in [1e-4, 0.001, 0.005, 0.03, 0.05, 0.0707, 1.0, 10.0] {
         for tenth in -600..=0 {
             let level = tenth as f64 / 10.0;
             let peak = hertzforge_sine::service::sysid_burst_peak_vpk(level, ceiling);
