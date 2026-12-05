@@ -686,7 +686,7 @@ fn a_one_level_dwell_needs_no_time_at_the_levels_before_full_level() {
     assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
     // With a level still to come, the time there is needed and a sweep count is refused.
     c["schedule"] = json!({"mode": "auto", "levels_db": [-6, 0], "start_db": -6,
-                           "full_level": {"seconds": 30}});
+                           "per_level": {"sweeps": 1}, "full_level": {"seconds": 30}});
     assert!(refusals(&c, 1)
         .iter()
         .any(|(r, f)| r == "out_of_range" && f == "schedule.per_level.sweeps"));
@@ -778,4 +778,33 @@ fn an_abort_at_the_ceiling_is_warned_at_configure() {
     set(&mut c, "limits.drive_vpk_abort", json!(0.8));
     let (r, _) = wire(&c).check(&ctx);
     assert!(!warned(&r));
+}
+
+/// A test that is not a sweep takes its schedule in seconds by default: 10 s at
+/// each level before the last, and full level for the rest of the test. Before,
+/// both defaulted to one sweep, which every dwell and step test refused, so a
+/// dwell with a ladder had to state seconds by hand (bench, 2026-12-04).
+#[test]
+fn a_test_that_is_not_a_sweep_takes_its_schedule_in_seconds_by_default() {
+    let mut c = golden();
+    c["test"] = json!({"kind": "dwell", "freq_hz": 100, "end": {"seconds": 60}});
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-12, -6, 0], "start_db": -12});
+    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+    let b = build(&c);
+    assert_eq!(b.ladder.per_rung, RungFor::Seconds(10.0));
+    assert_eq!(
+        b.ladder.full_for,
+        RungFor::Seconds(40.0),
+        "the rest of the 60 s test"
+    );
+    // A start at full level holds it for the whole test.
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-12, -6, 0], "start_db": 0});
+    assert_eq!(build(&c).ladder.full_for, RungFor::Seconds(60.0));
+    // A sweep keeps its default of one sweep at each.
+    let g = golden();
+    let mut c = g.clone();
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-12, -6, 0], "start_db": -12});
+    let b = build(&c);
+    assert_eq!(b.ladder.per_rung, RungFor::Sweeps(1));
+    assert_eq!(b.ladder.full_for, RungFor::Sweeps(1));
 }

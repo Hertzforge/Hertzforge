@@ -577,6 +577,9 @@ pub(crate) fn channel_index(o: &Obj<'_>, k: &str) -> Result<u32, MethodError> {
 }
 
 /// Parse `params.config`.
+/// A dwell or step test's default time at each level before the last, seconds.
+const DEFAULT_LEVEL_S: f64 = 10.0;
+
 pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let c = Obj::of(config, "config")?;
     let title = c.opt_str("title")?.unwrap_or("").to_owned();
@@ -596,6 +599,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
     let ladder = LadderConfig::default();
     let (mut mode, mut levels_db, mut start_db) = (RunMode::Auto, ladder.table_db.clone(), None);
     let (mut per_level, mut full_level) = (ladder.per_rung, ladder.full_for);
+    let (mut per_given, mut full_given) = (false, false);
     if let Some(s) = c.opt_obj("schedule")? {
         mode = s.choice("mode", &MODES, Some(RunMode::Auto))?;
         if let Some(list) = s.array("levels_db")? {
@@ -615,9 +619,11 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         start_db = s.opt_f64("start_db")?;
         if let Some(r) = parse_rung_for(&s, "per_level")? {
             per_level = r;
+            per_given = true;
         }
         if let Some(r) = parse_rung_for(&s, "full_level")? {
             full_level = r;
+            full_given = true;
         }
     }
 
@@ -786,7 +792,7 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         }
     };
 
-    Ok(WireSine {
+    let mut w = WireSine {
         title,
         profile,
         test,
@@ -826,7 +832,26 @@ pub fn parse(config: &Value) -> Result<WireSine, MethodError> {
         specification,
         record_streams,
         raw: config.clone(),
-    })
+    };
+    // A test that is not a sweep counts no sweeps: by default it holds each
+    // level before the last for 10 s and full level for the rest of the test,
+    // as Mixed's tones do. Before, both defaulted to one sweep, which every
+    // dwell and step test then refused (bench, 2026-12-04).
+    if !w.test.is_sweep() {
+        if !per_given {
+            w.per_level = RungFor::Seconds(DEFAULT_LEVEL_S);
+        }
+        if !full_given {
+            w.full_level = RungFor::Seconds(DEFAULT_LEVEL_S);
+            if let (Some(end), Some(before)) = (w.end_s(), w.ladder_s()) {
+                let rest = end - (before - DEFAULT_LEVEL_S);
+                if rest > 0.0 {
+                    w.full_level = RungFor::Seconds(rest);
+                }
+            }
+        }
+    }
+    Ok(w)
 }
 
 // ---------------------------------------------------------------------------------
