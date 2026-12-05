@@ -268,6 +268,11 @@ def _members(spectra: Any, records: Sequence[int] | None
 
 
 def _label(data: Any, record: int) -> str:
+    from .data import DataArray
+
+    # what is not a data object has no records to name, only its kind
+    if not isinstance(data, DataArray):
+        return f'{type(data).__name__} object'
     return (f'{type(data).__name__} record {record + 1} '
             f'({data.response_dof[record] or "no DOF"})')
 

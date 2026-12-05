@@ -241,6 +241,8 @@ def test_kinds_q_and_cross_spectra_are_refused():
         fl.gather(spec, [-1])
     with pytest.raises(ValueError, match='^TimeHistory has 1 records; no record 0$'):
         fl.gather(history, [-1])
+    with pytest.raises(TypeError, match=r'^ndarray object is not a PSD or an SRS; a field limit'):
+        fl.gather([(np.ones(3), 0)])
     real_cross = Psd(np.asarray(f), [[1.0, 1.0, 1.0]], '101Z+',
                      reference_dof='102Z+', ordinate_dim=DENSITY)
     with pytest.raises(ValueError, match='cross spectrum'):
