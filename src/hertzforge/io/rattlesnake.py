@@ -54,7 +54,7 @@ something rarely looked at.
 The reader does not write `.nc4` files. A `.nc4` records a controller
 run, including hardware settings and environments, that this
 package does not hold, so a file written from here would describe a
-test that never happened (see docs/export.md). The one exception adds
+test that never happened. The one exception adds
 nothing of its own: `save_window` copies a run with its streams cut to
 a time window, and every other attribute, dimension and variable as
 the file has it.
