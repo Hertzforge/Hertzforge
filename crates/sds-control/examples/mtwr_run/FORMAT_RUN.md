@@ -166,7 +166,8 @@ engine's own behavior; none is changed here.
   testbed asks it of the last two drives; (c) the engine's plateau excludes an improvement of
   exactly 5 %, the testbed's includes it; (d) on a diverged run the testbed's `final` is the
   rung's best play and `final_last` the last; here `final_worst_rms_error_pct` is the last play
-  and `best_worst_rms_error_pct` the run's best.
+  at `top_rung_db` and `best_worst_rms_error_pct` the least worst-control error over the plays
+  at `top_rung_db` (both as `outcome` defines them).
 - **The envelope abort.** The testbed's `widened` has none; the engine's cannot be turned off.
   `widened` sets it at its widest: 1.0 of each control's reference peak for 64 samples.
 - **The first drive's check.** The testbed has none; the engine refuses a first drive whose
@@ -238,7 +239,7 @@ order, per-drive lists in `structure.drives` order.
 | `law` | common: `id`, `params`; engine: `name`, `version` | `params` as given |
 | `settings` | common: `guard`, `gate_pct`, `ladder_db`, `max_plays_per_rung`, `rung_rule`, `level_rule`, `judge_reachable`, `drive_gain`, `band_hz`, `noise_rms`, `noise_seed`, `exposure`; engine: `engine_config` | `exposure` is `{"window", "hop", "floor", "overtest_db"}` (below); `engine_config` the engine's whole configuration as run |
 | `identification` | engine | The engine's identification record: `level_rule`, `level_db`, `drive_vrms`, `grid_points`, `grid_df_hz`, `blocks`, `trusted_pct` (per control), `frames`, `seconds` |
-| `prediction` | engine | Per control `unreachable_pct`, `not_judged_pct`, `out_of_reach_pct` (what the hold is judged on); `held` (the prediction held the run, answered or not), `held_controls` (names), `hold_answered`, `judged_reachable_controls` (names); the condition number of the identified plant over the band's grid lines, summarized as `condition_max`, `condition_median` and `condition_lines` (the finite lines counted) |
+| `prediction` | engine | Per control `unreachable_pct`, `not_judged_pct`, `out_of_reach_pct` (what the hold is judged on); `held` (the prediction held the run, answered or not), `held_controls` (names), `hold_answered`, `judged_reachable_controls` (names); the condition number of the identified plant on each line of the identification's whole grid (every line from 0 Hz to half the sample rate, not only the band), summarized over the lines where it is finite: `condition_max` (the largest), `condition_median` (the median) and `condition_lines` (how many lines have a finite condition number; a singular line's is infinite and is not counted) |
 | `outcome` | below | |
 | `plays` | below | One object per play, in order |
 
@@ -297,7 +298,7 @@ reference (`reference` at the controls, `held_out_reference` at the held-out gau
 |---|---|
 | `short_time_db_controls`, `peak_db_controls` | Per control |
 | `short_time_db_held_out`, `peak_db_held_out` | Per held-out gauge; null when the case has none, or when the station's held-out samples for this play could not be aligned to its record (`held_out_note` says why) |
-| `overtest_controls`, `overtest_held_out` | Channels whose short-time reading is over `overtest_db` = 3 dB |
+| `overtest_controls`, `overtest_held_out` | Counts: how many controls, and how many held-out gauges, have a short-time reading over `overtest_db` = 3 dB (`overtest_held_out` is null where the held-out readings are) |
 | `worst_db` | The largest of every reading above |
 
 How the held-out samples are found. The engine's play record holds the controls aligned to the
