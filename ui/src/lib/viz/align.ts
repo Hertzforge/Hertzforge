@@ -17,8 +17,8 @@ function sameValues(a: NumericArray, b: NumericArray): boolean {
 }
 
 /**
- * Align series on the union of their x values. `positiveOnly` drops x or y that cannot sit on a
- * log axis (zero, negative, non-finite).
+ * Align series on the union of their x values. A value that is not finite is dropped, and with
+ * `logX` or `logY` so is one at or below zero, which cannot sit on a log axis.
  */
 export function alignSeries(series: Series[], logX: boolean, logY: boolean): AlignedData {
 	if (series.length === 0) return [new Float64Array(0)];

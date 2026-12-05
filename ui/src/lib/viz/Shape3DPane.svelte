@@ -59,7 +59,6 @@
 		Object3D,
 		Points,
 		PointsMaterial,
-		Quaternion,
 		Raycaster,
 		Scene,
 		Vector2,
@@ -324,7 +323,6 @@
 		setTimeout(() => URL.revokeObjectURL(link.href), 5000);
 	}
 
-	let host: HTMLDivElement;
 	let canvasHost: HTMLDivElement;
 	let triad: SVGSVGElement;
 	/** The labeled axes over the canvas: ticks, values and a titled edge per axis, redrawn each frame the view moves. */
@@ -1988,7 +1986,6 @@
 <div
 	class="shape3d"
 	data-testid="view-shape3d"
-	bind:this={host}
 	tabindex="0"
 	role="group"
 	aria-label="{view.title}. Space plays or pauses, W toggles wireframe, G toggles the undeformed ghost, R resets the view, Up and Down step through the modes."

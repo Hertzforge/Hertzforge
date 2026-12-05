@@ -31,7 +31,7 @@ export interface ShellConfig {
 	/** `?runlog_file=<path>`: the log to open there. */
 	runLogFile: string | null;
 	page: string | null;
-	/** `&test=mimo_random`, `&test=shock`, `&test=srs`, `&test=sine`, `&test=twr`, `&test=explorer`, `&test=recorder` or `&test=mimo_shock`: the pop-out shows that run's page; otherwise Random's. */
+	/** `&test=` one of `mimo_random`, `shock`, `srs`, `sine`, `mixed`, `twr`, `explorer`, `recorder`, `mimo_shock`, `mimo_sine`, `mimo_mixed` or `mimo_twr`: the pop-out shows that run's page; otherwise Random's. */
 	popoutTest: 'random' | 'mimo_random' | 'shock' | 'srs' | 'sine' | 'mixed' | 'twr' | 'explorer' | 'recorder' | 'mimo_shock' | 'mimo_sine' | 'mimo_mixed' | 'mimo_twr';
 	/**
 	 * How the mock control service behaves, from `mock_*` parameters: `mock_speed` (run seconds
