@@ -1,3 +1,5 @@
+import { download, fileName } from './saveFile';
+
 /**
  * A drawing put on the clipboard as a PNG; saved as a PNG file instead where the clipboard refuses
  * an image.
@@ -22,11 +24,7 @@ export async function copyCanvas(
 		return 'copied';
 	} catch {
 		// no image on this clipboard: the file, where it can be put in a slide just the same
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(blob);
-		link.download = `${name.replace(/[^\w .-]+/g, '_').slice(0, 80) || 'figure'}.png`;
-		link.click();
-		setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+		download(fileName(name, 'png', 'figure'), blob);
 		return 'saved';
 	}
 }
