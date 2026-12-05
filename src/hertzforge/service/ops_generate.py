@@ -651,7 +651,7 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
     if pair is not None:
         title = _sentence(pair.describe())
         exaggeration = np.asarray(pair.exaggeration, dtype=float)
-        judged = np.isfinite(exaggeration) & (exaggeration > 0.0)
+        judged = v.can_draw(exaggeration, above_zero=True)
         if judged.any():
             low = int(np.argmin(np.where(judged, exaggeration, np.inf)))
             high = int(np.argmax(np.where(judged, exaggeration, -np.inf)))

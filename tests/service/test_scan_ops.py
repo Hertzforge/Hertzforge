@@ -237,6 +237,23 @@ def test_each_sensors_scan_sets_are_under_its_row_and_typed_into(validate):
     assert stray['rows'] == [['datum', '', '', '6', '']] and stray['edit']['rows'] == [10]
 
 
+def test_a_sets_rms_is_the_cores_with_a_point_not_read_left_out(monkeypatch):
+    """The RMS column is `rms_check.time_rms` of the set's distances from its surface,
+    which leaves a distance that is not a number out."""
+    from hertzforge.core.rms_check import time_rms
+    from hertzforge.service import ops_scan
+
+    def residuals(_fit, _surface, xyz):
+        distances = np.full(len(xyz), 2e-3)
+        distances[0] = np.nan
+        return distances
+
+    monkeypatch.setattr(ops_scan, 'residuals', residuals)
+    project, _centers = _project()
+    _view, sensors, _stray, _fits, _reading = run(project)
+    shown = {row[4] for under in sensors['nested'] for row in under['rows']}
+    assert shown == {f'{time_rms(residuals(None, None, range(6))) * 1e3:.4f}'} == {'2.0000'}
+
 def test_a_scan_set_is_given_to_another_sensor_or_surface():
     project, _centers = _project()
     # the stray set made sensor 50's second face: sensor 50 is then located

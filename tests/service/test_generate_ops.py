@@ -265,6 +265,25 @@ def test_the_ers_and_fds_are_the_cores_and_a_test_is_set_against_it(validate):
         run(project, 'project.fatigue', source='PSD (2)', duration=60.0)
 
 
+def test_the_exaggeration_drawn_is_judged_by_the_drawing_rule(monkeypatch):
+    """The test's exaggeration factors on the log axis of the time-compression plot are
+    the ones `views.can_draw` keeps."""
+    from hertzforge.service import views
+
+    seen = []
+    rule = views.can_draw
+
+    def can_draw(values, above_zero=False):
+        seen.append(np.array(values, dtype=float))
+        return rule(values, above_zero)
+
+    monkeypatch.setattr(views, 'can_draw', can_draw)
+    project = opened('random_spectra.nc4')
+    views_ = run(project, 'project.fatigue', source='Specification', duration=60.0,
+                 test='PSD', test_record=1, test_duration=30.0)
+    (line,) = [line for line in views_[2]['series'] if line['role'] == 'reference']
+    assert any(values.size > 2 and set(line['x']) <= set(values) for values in seen)
+
 # ---- Drive Prediction -------------------------------------------------------------
 
 def test_drives_are_predicted_through_the_frf(validate):

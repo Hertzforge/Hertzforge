@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.rms_check import time_rms
 from hertzforge.core.scan_fit import (
     CYLINDER_LABEL,
     CYLINDER_RMS,
@@ -92,7 +93,7 @@ def _set_rows(scan: Any, fits: dict, scale: float) -> list[tuple[str | None, lis
         sensor = parsed[0] if parsed else None
         distance = (residuals(fits[sensor], parsed[1], xyz[rows])
                     if parsed and sensor in fits else None)
-        rms = '' if distance is None else f'{float(np.sqrt(np.mean(distance ** 2))) * scale:.4f}'
+        rms = '' if distance is None else f'{time_rms(distance) * scale:.4f}'
         out.append((sensor, [name, sensor or '', surface_of(name, sensor in cylinders),
                              str(len(rows)), rms]))
     return out
