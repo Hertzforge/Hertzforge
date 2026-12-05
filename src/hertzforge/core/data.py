@@ -370,6 +370,18 @@ def autospectrum(data: Any, record: int) -> bool:
     return response == reference and first == second
 
 
+def _same_value(a: Any, b: Any) -> bool:
+    """Whether two attribute values of data objects are the same: both
+    None, arrays of one shape with the same numbers (NaN matching NaN),
+    or equal."""
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
+        a, b = np.asarray(a), np.asarray(b)
+        return a.shape == b.shape and bool(np.allclose(a, b, equal_nan=True))
+    return bool(a == b)
+
+
 def ordinary_coherence(gpp: ArrayLike, gqq: ArrayLike,
                        gpq: ArrayLike) -> np.ndarray:
     """The ordinary coherence of one pair of channels at every line,
@@ -1469,7 +1481,23 @@ class DataArray:
                 and self.ordinate_unit == other.ordinate_unit
                 and self.reference_unit == other.reference_unit
                 and self.dimension_hint == other.dimension_hint
-                and self.comment == other.comment)
+                and self.comment == other.comment
+                and all(_same_value(getattr(self, name, None),
+                                    getattr(other, name, None))
+                        for name in self._compared_names()))
+
+    #: what besides the records says what the values are, and so what
+    #: `__eq__` compares; a class with more lists its own here, and
+    #: equality reads the lists of every class it is built from
+    _compared: tuple[str, ...] = ('source',)
+
+    @classmethod
+    def _compared_names(cls) -> list[str]:
+        # a round trip that lost a simulated run's mark, a density's
+        # bands or how it is read would otherwise compare equal
+        return list(dict.fromkeys(
+            name for klass in reversed(cls.__mro__)
+            for name in vars(klass).get('_compared', ())))
 
     def __repr__(self) -> str:
         dims = sorted(set(self.ordinate_dim))
@@ -3629,6 +3657,7 @@ class _Bands:
     """
 
     bandwidth: np.ndarray | None = None
+    _compared = ('bandwidth',)
 
     def _take_bandwidth(self, bandwidth: ArrayLike | None) -> None:
         if bandwidth is None:
@@ -3881,6 +3910,9 @@ class Psd(_Bands, DataArray):
     #: `statistical_dof`. A sum of adjacent lines is worth less than
     #: their counts added by as much as these say (`core.chance`).
     line_correlation: np.ndarray | None = None
+
+    _compared = ('interpolation', 'scale_db', 'statistical_dof',
+                 'line_correlation')
 
     def confidence_band(self, level: float = 0.90,
                         dof: float | ArrayLike | None = None
