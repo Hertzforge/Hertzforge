@@ -299,8 +299,8 @@ correction band, the full-level target on the grid (the compensated pulse with i
 margins, limited to the correction band and brought to rest where the controller tapers every
 drive, so a target the played drive can reach; the main pulse's first sample and length; pulses
 are judged against the reference itself), the identified plant on the grid's bins
-(`H` in EU per volt, coherence, the controller's regularized inverse
-`conj(H) / (|H|^2 + epsilon)` with its epsilon, and the bins the controller trusts: in the band,
+(`H` in EU per volt, coherence, the controller's inverse
+`conj(H) / max(|H|^2, epsilon)`, exact down to its gain floor `epsilon`, and the bins the controller trusts: in the band,
 coherence at or over its floor, reference within its dynamic-range floor) and the drive ceiling.
 Each call: the pulse index, the last response referred to full level by the scale the controller
 actually commanded, the drive as played referred the same way, the controller's verdict (passed,
@@ -515,8 +515,8 @@ record); a law file's host deadline is the same number.
 **What it sees.** Fixed for the run: the rate and the record length (a power of two), the
 correction band, the full-level reference on the record grid (the prepared section between its
 quiet pads, with the section's first sample and length), the identified plant on the grid's bins
-(`H` in EU per volt, coherence, the controller's regularized inverse
-`conj(H) / (|H|^2 + epsilon)` with its epsilon, and the bins the controller trusts: in the band,
+(`H` in EU per volt, coherence, the controller's inverse
+`conj(H) / max(|H|^2, epsilon)`, exact down to its gain floor `epsilon`, and the bins the controller trusts: in the band,
 coherence at or over its floor, reference within its dynamic-range floor), and the drive ceiling.
 Each call: the play index (0 at the seed), whether the last play was a correction or a playback,
 the last response referred to full level by the scale the controller actually commanded, the drive

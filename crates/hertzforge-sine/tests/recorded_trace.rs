@@ -35,6 +35,12 @@
 //! always has. Two runs moved, the fast sweep and the slow bar, by at most
 //! 5.7e-15 relative on any sampled value; every run's end, trip and tick and
 //! notch counts are the same, and the other four runs byte for byte.
+//!
+//! Re-recorded for the identification's estimator: the plant gain the
+//! feedforward starts from is the H1 estimate `|Gxy|/Gxx`, not `sqrt(Gyy/Gxx)`,
+//! which response noise reads high. Every run's hash moved; on the sampled ticks
+//! the drive and the measured value moved by at most 0.054 dB (the slow bar), and
+//! every run's end, trip and tick and notch counts are the same.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
