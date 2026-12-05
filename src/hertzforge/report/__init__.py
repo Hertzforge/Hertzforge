@@ -112,10 +112,8 @@ _FIGURE_KINDS = ('plot', 'mac', 'map', 'scene', 'image', 'bars', 'stage',
 
 
 def render_html(report: Report, objects: Mapping[str, Any],
-                unit_system: UnitSystem | None = None, edit: bool = False,
-                channel_js: str | None = None,
+                unit_system: UnitSystem | None = None,
                 object_groups: Sequence[Mapping[str, Any]] | None = None,
-                selected: int | None = None,
                 labels: list[tuple[str, str]] | None = None,
                 fill: bool = False, theme: str | None = None) -> str:
     """The report as one HTML document string.
@@ -126,21 +124,13 @@ def render_html(report: Report, objects: Mapping[str, Any],
     such as '@basis:Frf' are resolved against them, so a report depends
     on how the project is linked, not on what its objects are named.
 
-    The reading page (`edit` False) leaves out blocks whose references
-    cannot be resolved, since an unbound block in a template is a place
-    to fill, not an error to show a reader. The edit page (`edit` True)
-    shows them as cards to bind again, tags every block with its index,
-    frames the block at `selected`, and sends one message to the app
-    through the channel `channel_js` provides: which block was clicked.
-    `channel_js` is the script put inline in the edit page that provides
-    that channel; without it the page asks for Qt's qwebchannel.js at
-    qrc:. The page has no insert bars, block toolbars or editors, and an
-    exported file has none of it. The service does not send the edit
-    page: the shell draws a report from `report.views.page_blocks`.
+    The page leaves out blocks whose references cannot be resolved,
+    since an unbound block in a template is a place to fill, not an
+    error to show a reader.
 
     `labels`, when given, is filled with (label, caption) for every
-    numbered figure and table, in order: what the editor's Reference
-    menu offers, with the same numbering the page shows.
+    numbered figure and table, in order, with the same numbering the
+    page shows.
 
     The report features enabled on `report` (`report.features`) act
     here, each only as its description says; with none enabled the
@@ -151,11 +141,11 @@ def render_html(report: Report, objects: Mapping[str, Any],
     marking or theme toggle (`export_html`). `theme`, 'light' or 'dark',
     fixes the page's theme, which otherwise follows the reader's.
     """
-    # All editing moved to the app's bar and pane on 2026-09-08.
     from .features import enabled as enabled_features
 
-    payload = _report_payload(report, objects, unit_system, edit,
-                              object_groups, selected, labels, fill, theme)
+    payload = _report_payload(report, objects, unit_system,
+                              object_groups=object_groups, labels=labels,
+                              fill=fill, theme=theme)
     active = enabled_features(report)
     css = ''
     if 'report_identity' in active:
@@ -170,14 +160,18 @@ def render_html(report: Report, objects: Mapping[str, Any],
             # the run log's part of the flash page, set tight; a page
             # without a run log keeps its stylesheet as it was
             css += LOG_CSS
-    return _page_html(payload, edit, channel_js, active, css)
+    return _page_html(payload, active, css)
 
 
 def _report_payload(report, objects, unit_system=None, edit=False,
-                    object_groups=None, selected=None, labels=None,
+                    object_groups=None, labels=None,
                     fill=False, theme=None) -> dict[str, Any]:
     """The data a report's page draws from, as `render_html` describes
-    its arguments: one JSON-ready dict, already in display units."""
+    its arguments: one JSON-ready dict, already in display units. With
+    `edit`, as the shell's page draws it (`report.views.page_blocks`):
+    unbound blocks kept as slots to bind, every block tagged with its
+    index, and a reference that cannot be filled marked where it stands
+    rather than its sentence left out."""
     us = unit_system or DEFAULT_SYSTEM
     from ..drawing.theme import DARK, LIGHT, VIRIDIS
 
@@ -199,8 +193,6 @@ def _report_payload(report, objects, unit_system=None, edit=False,
                'curve_width': CURVE_WIDTH,
                'curve_colors': {'light': CURVE_COLORS_LIGHT,
                                 'dark': CURVE_COLORS}}
-    if edit:
-        payload['selected'] = -1 if selected is None else int(selected)
     # the report features enabled on this report (`report.features`).
     # Each acts only when enabled, so with none the page below is the
     # page it always was, byte for byte
@@ -499,8 +491,7 @@ def _report_payload(report, objects, unit_system=None, edit=False,
     return payload
 
 
-def _page_html(payload, edit=False, channel_js=None, features=(),
-               extra_css='') -> str:
+def _page_html(payload, features=(), extra_css='') -> str:
     """The one-file page around a payload: its stylesheet, its viewers
     and the payload itself inline. `features` are the report features
     enabled (`report.features`), whose page code `page_parts` adds; with
@@ -509,26 +500,10 @@ def _page_html(payload, edit=False, channel_js=None, features=(),
     data = json.dumps(payload, allow_nan=False)
     css, script = page_parts(features)
     css += extra_css
-    scripts = script + (_EDIT_JS if edit else '')
-    shell = _PAGE
-    if edit:
-        # a caller hands over the script that provides the web channel
-        # to inline; the qrc tag remains for rendering edit HTML
-        # without one
-        channel = (f'<script>{channel_js}</script>' if channel_js else
-                   '<script src="qrc:///qtwebchannel/qwebchannel.js">'
-                   '</script>')
-        # edit pages trap script errors where the app can read them —
-        # a blank editor with no diagnosis cost a debugging session
-        trap = ('<script>window.__err = [];'
-                "window.onerror = (m, s, l) => __err.push(m + ' @' + l);"
-                '</script>')
-        shell = shell.replace('<script id="data"',
-                              trap + channel + '\n<script id="data"')
-    return (shell.replace('__TITLE__', html_escape.escape(payload['title']))
+    return (_PAGE.replace('__TITLE__', html_escape.escape(payload['title']))
                  .replace('__DATA__', data.replace('</', '<\\/'))
-                 .replace('__CSS__', css + (_EDIT_CSS if edit else ''))
-                 .replace('__JS__', scripts))
+                 .replace('__CSS__', css)
+                 .replace('__JS__', script))
 
 
 #: significant digits a number keeps on the page. A figure is a
@@ -759,7 +734,7 @@ def _resolve_figures(text, labeled, edit=False):
     is left out: a sentence that cites a figure is about that figure,
     and one that quotes a value is about that value. A line that is
     not prose (a heading, a table row) keeps its words and loses only
-    the reference. On the edit page the reference is marked in place
+    the reference. On the shell's page the reference is marked in place
     instead, so a person who typed a caption or a field wrong sees it
     rather than losing the sentence.
     """
@@ -2634,7 +2609,7 @@ def _scene_bodies(table, geometry, quantity, node_row, us):
     nodes = bodies['nodes'].astype(float)
     if geometry.units_defined:
         nodes = us.from_si(nodes, 'length')
-    # lists, since the edit page carries the built block as JSON
+    # lists, since the page carries the built block as JSON
     return {'nodes': [[_compact(v) for v in p] for p in nodes],
             'triangles': bodies['triangles'].tolist(),
             'colors': bodies['colors'].tolist(),
@@ -3846,8 +3821,6 @@ def _table_block(block, source, geometry=None):
 
 
 from .page import (
-    _EDIT_CSS,
-    _EDIT_JS,
     _PAGE,
     page_parts,
 )

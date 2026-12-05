@@ -20,8 +20,8 @@ import hertzforge
 from hertzforge.core.channel_table import ChannelTable
 from hertzforge.core.data import Psd
 from hertzforge.core.report import Report, prune_unbound
+from hertzforge.report import _report_payload, page, render_html
 from hertzforge.report import features as rf
-from hertzforge.report import page, render_html
 from hertzforge.report import skeleton as sk
 from hertzforge.report.markdown import to_html
 
@@ -44,6 +44,13 @@ def _render(project, name, **kwargs):
     return render_html(project[name], project,
                        unit_system=hertzforge.SI,
                        object_groups=project.object_groups, **kwargs)
+
+
+def _edited(project, name):
+    """The report as the shell's page is built from it
+    (`report.views.page_blocks`), as JSON text."""
+    return json.dumps(_report_payload(project[name], project, hertzforge.SI, edit=True,
+                                      object_groups=project.object_groups))
 
 
 @pytest.fixture
@@ -117,12 +124,12 @@ def test_an_unknown_section_is_refused_by_name():
 def test_off_the_page_is_the_page_it_was_even_with_sections_written(run):
     """The section blocks the feature writes are drawn only while it is
     on: a report whose skeleton was filled in and then turned off renders
-    byte for byte as it did before, read and edit pages alike."""
+    byte for byte as it did before, on the reading page and the shell's."""
     project, name = run
     report = project[name]
     blocks = [dict(block) for block in report.blocks]
     plain = _render(project, name)
-    plain_edit = _render(project, name, edit=True, channel_js='')
+    plain_edit = _edited(project, name)
     try:
         project.report_features(name, enable=['skeleton_sections'])
         project.report_section(name, 'article', 'A bracket, S/N 7.')
@@ -134,7 +141,7 @@ def test_off_the_page_is_the_page_it_was_even_with_sections_written(run):
         project.report_features(name, disable=['skeleton_sections'])
         assert len(report.blocks) == len(blocks) + 3, 'the words are kept'
         assert _render(project, name) == plain
-        assert _render(project, name, edit=True, channel_js='') == plain_edit
+        assert _edited(project, name) == plain_edit
         assert f'<style>{page._CSS}</style>' in plain
         assert 'skeleton' not in plain and 'NOT YET WRITTEN' not in plain
     finally:
@@ -287,8 +294,7 @@ def test_a_written_head_names_its_first_block_for_the_editor():
                     features=[sk.FEATURE])
     sk.write(report, 'article', 'First.')
     report.add({'kind': 'text', 'text': 'Second.', 'section': 'article'})
-    blocks = _payload(render_html(report, {}, edit=True,
-                                  channel_js=''))['blocks']
+    blocks = _report_payload(report, {}, edit=True)['blocks']
     heads = [block for block in blocks
              if block.get('html', '').startswith('<h2 class="skeleton">')]
     assert heads[3]['index'] == 1
@@ -401,8 +407,7 @@ def test_dead_nan_and_unbound_inputs_and_blank_words():
                      features=[sk.FEATURE])
     assert 'results' in [o.key for o in sk.check(missing, psds)]
     for edit in (False, True):
-        heads = dict(_heads(_payload(render_html(
-            missing, psds, edit=edit, channel_js=''))['blocks']))
+        heads = dict(_heads(_report_payload(missing, psds, edit=edit)['blocks']))
         assert 'NOT YET WRITTEN' in heads['8. Results'], edit
     blank = Report('R', features=[sk.FEATURE])
     sk.write(blank, 'article', '  \n\t ')
