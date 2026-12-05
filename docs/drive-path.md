@@ -27,9 +27,9 @@ Not on the drive path: the analysis service and the Python package (`src/hertzfo
 (`ui`), the readers and writers of recorded data, the recorder (it records inputs and opens no
 output), and the analysis crates. The shell's Acquire & Control screens are a client of the
 control service; by invariant 4 below, no protection may rest on them. The protocol files under
-`schema/` hold both services' contract in one file each, so they are not listed: a change to the
-control contract changes the Rust crates that carry it (`hertzforge-protocol`, `sds-control`) in
-the same pull request, and those are drive path.
+`schema/` hold both services' contract in one file each, so they are on the `[not drive path]`
+list: a change to the control contract changes the Rust crates that carry it
+(`hertzforge-protocol`, `sds-control`) in the same pull request, and those are drive path.
 
 ## The Invariants
 
@@ -40,7 +40,7 @@ These hold in every build, whoever changes what.
 3. **Any failure on a run thread ends in the emergency stop.** Panics are caught on the run
    thread, and the emergency stop is issued from there. `panic = "abort"` is not used while this is
    how drive safety works (`Cargo.toml` says why).
-4. **Every protection lives in the control service.** The shell may show a limit or grey out a
+4. **Every protection lives in the control service.** The shell may show a limit or gray out a
    button, but it is never the only thing between an operator and the drive.
 5. **Only the control service drives,** and only through the run commands of the control
    protocol, which pass its arm gates. The analysis service has no route to a drive.

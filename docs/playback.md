@@ -1,7 +1,7 @@
 # Playback
 
 A Playback test plays a drive you made: volts at each drive output, one signal a drive, of any
-length, on as many drives as the station has. Nothing closes a loop and nothing is analysed. The
+length, on as many drives as the station has. Nothing closes a loop and nothing is analyzed. The
 run plays the file as it is, scaled by one level, records every enabled input and every drive as
 played, and leaves a run folder that opens in the analysis side. Before anything is driven, the
 control service checks the file: that it is whole, that it fits the channel table and the drive

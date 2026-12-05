@@ -34,7 +34,7 @@ choices on the setup, not fixed.
 - **Narrowbands.** Up to 12. Each has a width (in hertz or as a share of its center) and a
   statement at every control: either a **raise**, the floor lifted by so many dB in the band, or an
   **added** density, with one coherence between the controls.
-- **Drives.** Up to 8. Each has an rms ceiling on its random part and a peak ceiling on its summed
+- **Drives.** Up to 12. Each has an rms ceiling on its random part and a peak ceiling on its summed
   drive, in volts, and may have an rms abort of its own. There is no default for either ceiling:
   they are your amplifier's input.
 
@@ -264,7 +264,7 @@ Built").
 
 Every run that arms leaves a run folder under the data folder, named
 `<date>-<time>_mimo_mixed_<run id>`. It is written while the run goes and can be read at any
-moment. The run is labelled SIM or HARDWARE from the station it ran on.
+moment. The run is labeled SIM or HARDWARE from the station it ran on.
 
 **From the arm:**
 
