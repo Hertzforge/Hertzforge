@@ -123,10 +123,6 @@ def _call(make: Callable[[], Any]) -> Any:
 
 # ---- the geometry drawn, and its solids listed ---------------------------------
 
-def _f(value: float) -> str:
-    return f'{float(value):.4g}'
-
-
 def _meters(geometry: Any) -> str | None:
     """The unit of a length row: an undefined geometry's numbers are the file's own."""
     return 'm' if geometry.units_defined else None

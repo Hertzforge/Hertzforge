@@ -2,8 +2,8 @@
 fitting screen over the protocol (`fit.*`).
 
 One mode at a time, on the residual. Find Mode moves the cursor to the
-most prominent peak left in the residual CMIF inside the frequencies on
-screen, `fit.fit` fits wherever the cursor lands without adding the mode,
+most prominent peak left in the residual mode indicator (CMIF or QMIF,
+`fit.indicator`) inside the frequencies on screen, `fit.fit` fits wherever the cursor lands without adding the mode,
 so its synthesis can be judged, and Confirm Mode adds it; Refine fits every confirmed mode's
 residues again together, and Publish puts the fit in the project as a
 shape set. The session is the core's `ModalFitSession`, so a fit made
@@ -11,7 +11,7 @@ here and one made in a script are the same fit. A session started from a
 shape set adopts it (Edit Fit), and publishing replaces that set.
 
 Every answer carries the session's state and one `spectrum` view: each
-measured CMIF singular value solid, the synthesis's following it dashed in
+measured singular value of the indicator solid, the synthesis's following it dashed in
 its color, and the pending mode's curve under the cursor.
 """
 
@@ -304,7 +304,7 @@ def _journal(project: Any, fit: Fit) -> None:
 
 def state(fit: Fit) -> dict[str, Any]:
     """What the shell shows: the pending mode, the preview, the confirmed
-    modes and the CMIF view."""
+    modes and the indicator's view."""
     session = fit.session
     preview = session.preview
     pending = session.pending
