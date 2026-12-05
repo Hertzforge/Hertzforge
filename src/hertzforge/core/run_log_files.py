@@ -1,5 +1,5 @@
 """Controller files: what a controller writes while a test runs,
-proposed for the run log, and the log's files in a report's data index.
+proposed for the run log.
 
 A controller writes its records (a run's stream, its spectra, its
 settings) into an output folder. `ControllerWatch` watches one or more
@@ -1018,19 +1018,3 @@ def accept(log: RunLog, proposal: Proposal, *, author: str,
                       event_time=proposal.seen, test=where.test,
                       axis=where.axis, run=where.run,
                       files=[proposal.file_ref()])
-
-
-# ---- the data index -----------------------------------------------------------
-
-
-def _found(ref: FileRef, search: Sequence[str]) -> str | None:
-    candidates = ([ref.path] if ref.path else []) + [
-        os.path.join(folder, ref.name) for folder in search]
-    return next((path for path in candidates if os.path.isfile(path)), None)
-
-
-def _heads(log: RunLog, tests: Sequence[int | None]) -> str:
-    title = f'run log, {log.header.title}' if log.header.title else 'run log'
-    heads = [f'{"between tests" if test is None else f"test {test}"} head '
-             f'{log.head(test)}' for test in tests]
-    return '; '.join([title, *heads]) if heads else f'{title}; no test yet'
