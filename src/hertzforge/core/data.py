@@ -2513,6 +2513,28 @@ class TimeHistory(DataArray):
         """
         return Srs
 
+    @staticmethod
+    def _equal_captures(groups, averaging, what):
+        """Refuse channels holding different numbers of captures.
+
+        A cross spectrum pairs two channels frame by frame, so the n-th
+        frame of one must have played with the n-th frame of the other.
+        Channels with unequal captures (a history put together from
+        unequal runs) have no such pairing: numpy broadcast one capture
+        against three into a cross spectrum that never happened, or
+        failed with a shape error that named no channel.
+        """
+        counts = {key: len(frames) // averaging.frames
+                  for key, frames in groups.items()}
+        if len(set(counts.values())) > 1:
+            fewest = min(counts, key=counts.get)
+            most = max(counts, key=counts.get)
+            raise ValueError(
+                f'{what} needs every channel to hold the same captures, '
+                'since a cross spectrum pairs two channels frame by frame; '
+                f'{fewest[0]} ({fewest[1]}) holds {counts[fewest]} and '
+                f'{most[0]} ({most[1]}) holds {counts[most]}')
+
     def compute_cpsds(self, averaging: Averaging | None = None) -> Psd:
         """The full cross-spectral density matrix, averaged across the
         frames: every channel against every channel.
@@ -2544,11 +2566,13 @@ class TimeHistory(DataArray):
         Raises
         ------
         ValueError
-            If the samples are not evenly spaced, or the frames do not
-            fit in the record.
+            If the samples are not evenly spaced, the frames do not fit
+            in the record, or the channels hold different numbers of
+            captures.
         """
         frequencies, scale, groups = self._spectral_frame(averaging)
         used = self._resolved_averaging(averaging)
+        self._equal_captures(groups, used, 'a CPSD')
         keys = list(groups)
         frames = {key: scipy_fft.rfft(workers=-1, x=windowed, axis=1)
                   for key, windowed in groups.items()}
@@ -2775,6 +2799,8 @@ class TimeHistory(DataArray):
         bare DOF.
         """
         frequencies, scale, groups = self._spectral_frame(averaging)
+        self._equal_captures(groups, self._resolved_averaging(averaging),
+                             what)
         keys = list(groups)
         def indices(identities):
             # a channel key is (DOF, quantity, unit hint); the identity
@@ -2921,7 +2947,9 @@ class TimeHistory(DataArray):
             If `method` is unknown, there are no reference or no response
             channels, there are no more averages than references, a channel
             holds a sample that is not a finite number in the frames read,
-            or H2 is asked of a multi-reference set that is not square.
+            a reference recorded nothing (zero power at every line), the
+            channels hold different numbers of captures, or H2 is asked of
+            a multi-reference set that is not square.
 
         References
         ----------
@@ -2952,6 +2980,16 @@ class TimeHistory(DataArray):
                 + ', '.join(self.FRF_METHODS))
         frequencies, keys, drives, responses, cross, averages = \
             self._cross_spectral_frame('FRFs', references, averaging)
+        for i in drives:
+            # read on, a reference that recorded nothing gave H1 zero, H2
+            # infinite and Hv minus infinity at every line, three numbers
+            # that each look like a measurement
+            if not np.any(np.real(cross(i, i)) > 0.0):
+                raise ValueError(
+                    f'the reference channel {keys[i][0]} ({keys[i][1]}) '
+                    'recorded nothing in the frames read: its power is '
+                    'zero at every line, so no FRF can be estimated '
+                    'against it')
         # Multi-reference H2 exists only where the system is square —
         # as many responses as references — and there it is the
         # classical coupled form, Gxx * Gfx^-1 (Rocklin, Crowley and
@@ -3121,8 +3159,9 @@ class TimeHistory(DataArray):
         Raises
         ------
         ValueError
-            If there are no reference or no response channels, or no more
-            averages than references.
+            If there are no reference or no response channels, no more
+            averages than references, or the channels hold different
+            numbers of captures.
 
         References
         ----------
