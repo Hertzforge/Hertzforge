@@ -316,6 +316,19 @@ def test_adopt_renames_through_the_mapping_and_merges(tmp_path):
         'without a mapping the names stand'
 
 
+def test_adopt_tells_browser_sent_files_apart_by_name(tmp_path):
+    """Sent from a browser, a file has no path; two of equal content and
+    different names are two files, as `add` keeps them, and one of the
+    same name is merged."""
+    mine, theirs = di.DataIndex(), di.DataIndex()
+    mine.add(_file(tmp_path, 'run 1.csv', b'same'), 'a', objects=['X'], location='')
+    theirs.add(_file(tmp_path, 'run 2.csv', b'same'), 'b', objects=['T'], location='')
+    theirs.add(_file(tmp_path, 'run 1.csv', b'same'), 'a', objects=['U'], location='')
+    mine.adopt(theirs)
+    assert [(entry.name, entry.objects) for entry in mine] == [
+        ('run 1.csv', ('X', 'U')), ('run 2.csv', ('T',))]
+
+
 def test_an_index_holds_entries_only():
     with pytest.raises(TypeError, match='holds IndexEntry, not dict'):
         di.DataIndex([{'name': 'a'}])
