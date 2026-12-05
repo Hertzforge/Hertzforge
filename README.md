@@ -76,7 +76,10 @@ time, so building and testing need no NI software installed.
   saves and where, by the rules in [`docs/run-data.md`](docs/run-data.md); the paths are listed in
   `tools/run_data_paths.txt`.
 - A simulated run is always marked `source: "SIM"` and is never presented as a hardware result.
-- No employer, client, laboratory or partner names anywhere in the tree.
+- No employer, client, laboratory or partner names anywhere in the tree. `tools/check_tree.py`
+  holds every tracked file to that, with two exemptions: the exact reference strings it lists
+  (`REFERENCES`), and the one credited name it lists (`CREDITED`) in the credit files it lists
+  (`CREDIT_FILES`), as the source of a credited concept, on a line that speaks of no hardware.
 - Python and Rust dependencies are permissive (MIT, BSD, Apache-2.0, ISC, Zlib and the like), LGPL
   or MPL-2.0. The shell bundles its npm packages into one build, so those are permissive only, with
   OFL-1.1 for bundled fonts. No GPL, AGPL or SSPL anywhere. The one exception is Intel's oneMKL,

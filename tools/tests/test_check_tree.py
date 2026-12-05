@@ -261,6 +261,15 @@ def test_the_agents_rule_names_every_exemption_the_names_check_has():
         assert f'`{name}`' in rule, name
 
 
+def test_the_readme_names_every_exemption_the_names_check_has():
+    # README's summary of the names rule says what hard rule 4 says.
+    text = (check_tree.ROOT / 'README.md').read_text(encoding='utf-8')
+    rule = next(item for item in text.split('\n- ') if item.startswith('No employer'))
+    for name in ('REFERENCES', 'CREDITED', 'CREDIT_FILES'):
+        assert hasattr(check_tree, name), name
+        assert f'`{name}`' in rule, name
+
+
 def test_the_readme_states_the_license_rule_the_checks_enforce():
     import tomllib
 
