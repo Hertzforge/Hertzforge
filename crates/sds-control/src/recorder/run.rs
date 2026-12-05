@@ -234,9 +234,9 @@ pub struct RecorderRun {
     stop: AtomicU8,
     stop_cause: Mutex<Option<&'static str>>,
     /// The facts of the start, command, stop and end entries for the record, by
-    /// each entry's log sequence number: the pump forwards the wire log to the
-    /// record itself.
-    entry_data: Mutex<Vec<(u64, Value)>>,
+    /// each entry's log sequence number, with the station frame a command took
+    /// effect at: the pump forwards the wire log to the record itself.
+    entry_data: Mutex<Vec<(u64, Value, Option<u64>)>>,
     /// The run folder, once made.
     folder: Mutex<Option<PathBuf>>,
     /// Recordings saved since the last arm.
@@ -563,13 +563,15 @@ impl RecorderRun {
             "state",
             format!("running, {}: a start command from {}", v.phase, ctx.by),
             json!({"action": "start", "by": ctx.by}),
+            None,
         );
         // The entries made before the first batch, to the record now: the station has
         // delivered no frame yet.
         let (entries, log_written) = self.shared.log_since(log_written);
         let to_record = record.log();
         for e in &entries {
-            to_record.append(log_entry(e, None, self.take_entry_data(e.seq)));
+            let data = self.take_entry_data(e.seq).map(|(d, _)| d);
+            to_record.append(log_entry(e, None, data));
         }
         self.publish(v);
 
@@ -705,6 +707,7 @@ impl RecorderRun {
         lock(&self.entry_data).push((
             seq,
             json!({"action": if abort { "abort" } else { "stop" }, "cause": cause, "by": by}),
+            None,
         ));
         let mut v = (*self.view()).clone();
         if v.state == State::Running {
@@ -719,20 +722,24 @@ impl RecorderRun {
     // The verbs. Each takes the service lock: the server runs them on the blocking pool.
     // -----------------------------------------------------------------------------
 
+    /// An entry with its facts for the record, and the station frame a command
+    /// took effect at (`None`: the frame when the entry reaches the record).
+    fn command_entry(&self, kind: &'static str, text: String, data: Value, frame: Option<u64>) {
+        let seq = self.shared.add_log_seq(kind, text);
+        lock(&self.entry_data).push((seq, data, frame));
+    }
+
+    /// The facts and frame kept for the entry numbered `seq`, taken.
+    fn take_entry_data(&self, seq: u64) -> Option<(Value, Option<u64>)> {
+        let mut d = lock(&self.entry_data);
+        d.iter().position(|(s, ..)| *s == seq).map(|i| {
+            let (_, data, frame) = d.remove(i);
+            (data, frame)
+        })
+    }
+
     /// Publish the phase a verb has just made, so a state read after its answer
     /// shows it.
-    /// An entry with its facts for the record.
-    fn command_entry(&self, kind: &'static str, text: String, data: Value) {
-        let seq = self.shared.add_log_seq(kind, text);
-        lock(&self.entry_data).push((seq, data));
-    }
-
-    /// The facts kept for the entry numbered `seq`, taken.
-    fn take_entry_data(&self, seq: u64) -> Option<Value> {
-        let mut d = lock(&self.entry_data);
-        d.iter().position(|(s, _)| *s == seq).map(|i| d.remove(i).1)
-    }
-
     fn note_phase(&self, st: RecState) {
         let mut v = (*self.view()).clone();
         if v.state == State::Running {
@@ -772,6 +779,7 @@ impl RecorderRun {
             "note",
             format!("armed: an arm command from {by}"),
             json!({"action": "arm", "by": by}),
+            Some(st.station_frames),
         );
         Ok(json!({"pre_frames": st.pre_frames_asked, "held_frames": st.pre_frames_held}))
     }
@@ -793,6 +801,7 @@ impl RecorderRun {
             "note",
             format!("disarmed: a disarm command from {by}"),
             json!({"action": "disarm", "by": by}),
+            Some(s.status(0).station_frames),
         );
         Ok(Value::Null)
     }
@@ -809,8 +818,8 @@ impl RecorderRun {
         }
         s.record_now()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.record ({e})")))?;
-        let now = s
-            .status(0)
+        let st = s.status(0);
+        let now = st
             .recording
             .ok_or_else(|| MethodError::internal("the recording did not begin"))?;
         self.note_phase(s.state());
@@ -818,6 +827,7 @@ impl RecorderRun {
             "recording",
             format!("{}: a record command from {by}", now.name),
             json!({"action": "record", "recording": now.name, "by": by}),
+            Some(st.station_frames),
         );
         Ok(json!({
             "name": now.name,
@@ -844,6 +854,7 @@ impl RecorderRun {
             "recording",
             format!("{} cut: a cut command from {by}", now.name),
             json!({"action": "cut", "recording": now.name, "by": by}),
+            Some(st.station_frames),
         );
         Ok(json!({
             "name": now.name,
@@ -1000,10 +1011,11 @@ impl RecorderRun {
             let forward = |log_written: &mut u64, mark_data: &mut HashMap<u64, (Value, u64)>| {
                 let (entries, next) = self.shared.log_since(*log_written);
                 for e in &entries {
-                    let end = self.take_entry_data(e.seq);
-                    let (data, at) = match mark_data.remove(&e.seq) {
-                        Some((d, f)) => (Some(d), Some(f)),
-                        None => (end, frame),
+                    let kept = self.take_entry_data(e.seq);
+                    let (data, at) = match (mark_data.remove(&e.seq), kept) {
+                        (Some((d, f)), _) => (Some(d), Some(f)),
+                        (None, Some((d, f))) => (Some(d), f.or(frame)),
+                        (None, None) => (None, frame),
                     };
                     log.append(log_entry(e, at, data));
                 }
@@ -1193,7 +1205,11 @@ impl RecorderRun {
                     let seq = self
                         .shared
                         .add_log_seq("state", format!("ended {outcome}: {message}"));
-                    lock(&self.entry_data).push((seq, json!({"outcome": outcome, "by": null})));
+                    lock(&self.entry_data).push((
+                        seq,
+                        json!({"outcome": outcome, "by": null}),
+                        None,
+                    ));
                 }
                 v.end = Some(End {
                     outcome,
@@ -1242,7 +1258,7 @@ impl RecorderRun {
                     let seq = self
                         .shared
                         .add_log_seq("state", format!("ended {outcome}: {message}"));
-                    lock(&self.entry_data).push((seq, json!({"outcome": outcome, "by": by})));
+                    lock(&self.entry_data).push((seq, json!({"outcome": outcome, "by": by}), None));
                 }
                 v.state = State::Finished;
                 v.end = Some(End {

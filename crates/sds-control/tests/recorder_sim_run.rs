@@ -297,6 +297,13 @@ async fn recorder_sim_manual_recordings_carry_their_pre_windows() {
         ],
         "Shell (controller)",
     );
+    // A command's entry carries the station frame it took effect at, not the frame
+    // when the entry reached the record.
+    let first = log
+        .iter()
+        .find(|e| e["data"]["action"] == "record")
+        .unwrap();
+    assert_eq!(first["frame"], record_frame, "{first}");
     let list = r.c.ok("recorder.recordings", json!({})).await;
     let one = &list["recordings"][0];
     assert_eq!(one["pre_frames"], 12_800);
