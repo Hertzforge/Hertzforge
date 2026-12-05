@@ -313,6 +313,10 @@ struct Actor {
     table: ChannelTable,
     started: Option<Instant>,
     ended_at: Option<f64>,
+    /// The test clock: the station frame at the start and the loop's rate. The
+    /// outcome's duration and time at full level are both on it.
+    start_frame: Option<u64>,
+    loop_fs_hz: f64,
     stop_outcome: &'static str,
     stopped_by: String,
     /// The run thread has taken a stop request (`stop_cmd`), or the ramp-down the
@@ -411,6 +415,8 @@ pub fn spawn(
             table: ChannelTable::new(),
             started: None,
             ended_at: None,
+            start_frame: None,
+            loop_fs_hz: 0.0,
             stop_outcome: "operator_stop",
             stopped_by: UNNAMED_SENDER.into(),
             stop_taken: false,
@@ -581,6 +587,8 @@ impl Actor {
             _ => return Err(self.run_active()),
         }
         self.started = Some(Instant::now());
+        let frame = self.shared.station_frame.load(Ordering::Relaxed);
+        self.start_frame = Some(if frame == NO_FRAME { 0 } else { frame });
         let sysid = self.plan.config.control.pretest_level_db;
         self.view.level_db = Some(sysid);
         self.view.live_level_db = Some(sysid);
@@ -874,6 +882,7 @@ impl Actor {
         if let Ok(mut r) = self.shared.ramp.lock() {
             *r = Some(svc.drive_ramp());
         }
+        self.loop_fs_hz = svc.loop_config().fs_hz;
         self.svc = Some(svc);
         self.lock = lock;
         self.set(State::Armed, "armed");
@@ -1811,8 +1820,15 @@ impl Actor {
                 }
                 _ => None,
             };
+            // The test time from the start to the end: the frames the station
+            // delivered over the loop's rate, the clock the time at full level is on.
+            let test_s = self
+                .start_frame
+                .filter(|_| frame != NO_FRAME && self.loop_fs_hz > 0.0)
+                .map(|f0| frame.saturating_sub(f0) as f64 / self.loop_fs_hz);
             rec::outcome(
                 &state["end"],
+                test_s,
                 Some(self.stopped_by.as_str()),
                 self.view.lines.as_deref(),
                 &self.view.limits,

@@ -217,8 +217,8 @@ end. It is deterministic: the same run gives the same summary.
 | `outcome`, `message` | The module's own outcome word and the end's words, as `end` has them |
 | `protection` | The protection that ended it, for `protection`; else null |
 | `by` | Who sent the end, for `stop`, `abort` and `safe_stop` only; else null |
-| `duration_s` | The run's time to its end, on the module's own clock |
-| `full_level_s` | The time at full level (the schedule's 0 dB; for TWR and MIMO TWR the plays at full level); null when the run never reached it, for the pulse modules (a pulse has no time held) and for a module with no level |
+| `duration_s` | The run's time from its start to its end, on the same clock as `full_level_s`: the run's test time, which on hardware is the wall time and in the unpaced simulator runs ahead of it. Random and MIMO Random: the station's frames over the loop's rate; Sine, Mixed, MIMO Sine and MIMO Mixed: the controller's test time; TWR and MIMO TWR: the frames clocked over the rate (null for TWR before the station's rate is known). A module with no time at full level keeps its own: Classical Shock, SRS and MIMO Shock the wall clock from the start; Playback and Modal Test the samples generated over the rate; the Recorder the station's frames over the rate |
+| `full_level_s` | The time at full level (the schedule's 0 dB; for TWR and MIMO TWR the plays at full level); null when the run never reached it, for the pulse modules (a pulse has no time held) and for a module with no level. Never more than `duration_s`: one that would be is given as `duration_s`, and `detail` keeps what was measured (`full_level_s_measured`) |
 | `all_within` | Whether every judged line, band, point, pulse or play was within its tolerance; null when nothing was judged |
 | `judged_on` | In words, what was judged and where in the record it is |
 | `judged` | One entry per control or limit channel (or part, or the global verdict), below |

@@ -329,7 +329,17 @@ async fn an_envelope_abort_is_named_a_protection_in_the_outcome() {
     assert_eq!(o["reason"], "protection", "{o}");
     assert_eq!(o["protection"], "envelope", "{o}");
     assert_eq!(o["by"], Value::Null, "{o}");
-    assert_eq!(o["duration_s"], end["end"]["at_s"], "{o}");
+    // The duration is the test time: the station's frames from the start to
+    // the end over the loop's rate, the clock the time at full level is on.
+    let run = read_json(&folder.join("run.json"));
+    let ended = read_json(&folder.join("end.json"));
+    let frames =
+        ended["station_frames"].as_u64().unwrap() - run["start"]["station_frame"].as_u64().unwrap();
+    let test_s = frames as f64 / run["grid"]["fs_hz"].as_f64().unwrap();
+    assert!(
+        (o["duration_s"].as_f64().unwrap() - test_s).abs() < 1e-3,
+        "{test_s} {o}"
+    );
     let composite = &o["judged"][0];
     assert_eq!(composite["label"], "control estimate", "{o}");
     assert!(composite["judged"].as_u64().unwrap() > 0, "{o}");
@@ -699,6 +709,13 @@ async fn an_abort_at_full_level_points_the_outcome_at_the_end_record() {
     assert_eq!(r + 1, whys.len(), "{whys:?} {o}");
     assert_eq!(whys[r], "end", "{whys:?} {o}");
     assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+    // The time at full level and the duration are on one clock.
+    let (d, f) = (
+        o["duration_s"].as_f64().unwrap(),
+        o["full_level_s"].as_f64().unwrap(),
+    );
+    assert!(f > 0.0 && f <= d, "{o}");
+    assert!(o["detail"].get("full_level_s_measured").is_none(), "{o}");
 }
 
 /// A stop sent in the middle of a long control loop at full level takes the drive

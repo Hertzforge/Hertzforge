@@ -388,6 +388,13 @@ async fn a_mixed_abort_at_full_level_points_the_outcome_at_the_end_record() {
     assert_eq!(r + 1, whys.len(), "{whys:?} {o}");
     assert_eq!(whys[r], "end", "{whys:?} {o}");
     assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+    // The time at full level and the duration are on one clock.
+    let (d, f) = (
+        o["duration_s"].as_f64().unwrap(),
+        o["full_level_s"].as_f64().unwrap(),
+    );
+    assert!(f > 0.0 && f <= d, "{o}");
+    assert!(o["detail"].get("full_level_s_measured").is_none(), "{o}");
 }
 
 /// The arm gate: a record that cannot be written refuses the arm, naming the path

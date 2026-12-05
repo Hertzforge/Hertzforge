@@ -1108,9 +1108,12 @@ pub fn drive_width(table: &ChannelTable) -> usize {
 /// against its alarm lines (the tolerance), on the last loop at full level.
 /// `judged` is that loop's response matrix and index; `reference` the reference
 /// and tolerances in force (after any control was taken out at the gate).
+/// `duration_s` is the test time from the start to the end, the clock
+/// `full_level_s` is on (`None`: the end's `at_s`).
 #[allow(clippy::too_many_arguments)]
 pub fn outcome(
     end: &Value,
+    duration_s: Option<f64>,
     by: Option<&str>,
     judged: Option<(&HermitianStack, u64)>,
     reference: Option<&(HermitianStack, hertzforge_sdm::law::Tolerances)>,
@@ -1121,6 +1124,7 @@ pub fn outcome(
 ) -> Outcome {
     let mut o = Outcome::new("mimo_random", end)
         .by(by)
+        .duration_s(duration_s.or_else(|| end.get("at_s").and_then(Value::as_f64)))
         .full_level_s(full_level_s);
     let (Some((resp, idx)), Some((reference, tol))) = (judged, reference) else {
         return o;
@@ -1189,6 +1193,7 @@ mod outcome_tests {
         let resp = HermitianStack::zeros(4, 3);
         let o = outcome(
             &end,
+            None,
             None,
             Some((&resp, 7)),
             Some(&(reference, tol)),

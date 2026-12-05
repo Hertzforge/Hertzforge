@@ -807,9 +807,13 @@ pub type JudgedSpectra<'a> = (&'a Spectra, Option<(u64, &'static str)>, &'static
 /// by line against the alarm band (the tolerance) at full level, and each limit
 /// channel against its ceiling; on the spectra kept at full level before the
 /// controlled stop, or the last loop when the run ended at full level without
-/// one, or the spectra a trip at full level was judged on.
+/// one, or the spectra a trip at full level was judged on. `duration_s` is the
+/// test time from the start to the end, the clock `full_level_s` is on (`None`:
+/// the end's `at_s`, when the station delivered no frame).
+#[allow(clippy::too_many_arguments)]
 pub fn outcome(
     end: &Value,
+    duration_s: Option<f64>,
     by: Option<&str>,
     lines: Option<&Lines>,
     limits: &[LimitLines],
@@ -818,6 +822,7 @@ pub fn outcome(
 ) -> Outcome {
     let mut o = Outcome::new("random", end)
         .by(by)
+        .duration_s(duration_s.or_else(|| end.get("at_s").and_then(Value::as_f64)))
         .full_level_s(full_level_s);
     let (Some(lines), Some((s, record, words))) = (lines, judged) else {
         return o;

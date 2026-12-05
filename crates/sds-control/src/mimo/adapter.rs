@@ -1803,6 +1803,9 @@ struct Keeping {
     /// at full level.
     judge_ref: Option<(HermitianStack, hertzforge_sdm::law::Tolerances)>,
     full_level_s: Option<f64>,
+    /// The loop's rate: the station's frames over it are the test time, the
+    /// clock `full_level_s` is on.
+    loop_fs_hz: f64,
 }
 
 /// A service call that panicked: the run ends with the drive at zero.
@@ -2517,6 +2520,7 @@ impl Actor {
                 svc.config().reference.tolerances.clone(),
             )),
             full_level_s: None,
+            loop_fs_hz: svc.loop_config().fs_hz,
         });
         Ok(())
     }
@@ -2670,8 +2674,12 @@ impl Actor {
                 .as_ref()
                 .map(|r| r.by.clone());
             let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+            // The station counts from zero as the run starts.
+            let frames = self.shared.station_frame.load(Ordering::Relaxed);
+            let test_s = (k.loop_fs_hz > 0.0).then(|| frames as f64 / k.loop_fs_hz);
             mrec::outcome(
                 &end_value,
+                test_s,
                 by.as_deref(),
                 last_full.as_ref().map(|(i, r, _)| (r, *i)),
                 k.judge_ref.as_ref(),

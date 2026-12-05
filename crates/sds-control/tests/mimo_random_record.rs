@@ -189,6 +189,15 @@ async fn a_mimo_random_run_leaves_a_complete_self_describing_folder() {
 
     // The end, and the loops it counts.
     assert_eq!(ended["end"]["outcome"], "completed");
+    let o = &ended["outcome"];
+    // The time at full level and the duration are on one clock.
+    let (d, f) = (
+        o["duration_s"].as_f64().unwrap(),
+        o["full_level_s"].as_f64().unwrap(),
+    );
+    assert!(f > 0.0 && f <= d, "{o}");
+    assert!(o["detail"].get("full_level_s_measured").is_none(), "{o}");
+
     let loops = read_lines(&folder.join("results/drive_spectra.jsonl"));
     assert_eq!(
         loops.len() as u64,

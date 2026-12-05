@@ -18,7 +18,8 @@
 //!   protection that ended it, who sent the end (a sender only for a stop, an
 //!   abort or a safe stop) and the end's words;
 //! - `duration_s` and `full_level_s`: the run's time to its end and its time at
-//!   full level, on the module's own clock;
+//!   full level, both on the run's test clock, so the second is never more
+//!   than the first;
 //! - `judged` and `all_within`: per control or limit channel, what was judged
 //!   against the setup's tolerance (lines, bands, points, pulses or plays) and
 //!   how many were within it, with the worst few;
@@ -647,6 +648,21 @@ impl Outcome {
         Value::from(self.judged.iter().all(|j| j.within == j.judged))
     }
 
+    /// The time at full level is never more than the duration: both are on the
+    /// run's test clock, so one that is (a module reading two clocks) is given
+    /// as the duration, and `detail` keeps what was measured
+    /// (`full_level_s_measured`).
+    fn within_duration(mut self) -> Outcome {
+        if let (Some(d), Some(f)) = (self.duration_s, self.full_level_s) {
+            if round(f, 3) > round(d, 3) {
+                self.detail
+                    .insert("full_level_s_measured".into(), num(round(f, 3)));
+                self.full_level_s = Some(d);
+            }
+        }
+        self
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "module": self.module,
@@ -670,7 +686,9 @@ impl Outcome {
 /// is not allowed to take the end with it: `outcome` then says it could not be
 /// made, and the end is written as before.
 pub fn insert(end: &mut Map<String, Value>, make: impl FnOnce() -> Outcome) {
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| make().to_json()));
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        make().within_duration().to_json()
+    }));
     let v = made.unwrap_or_else(|_| json!({"error": "the outcome summary could not be made"}));
     end.insert("outcome".into(), v);
 }
@@ -678,6 +696,36 @@ pub fn insert(end: &mut Map<String, Value>, make: impl FnOnce() -> Outcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The summary as `insert` writes it.
+    fn inserted(o: Outcome) -> Value {
+        let mut end = Map::new();
+        insert(&mut end, || o);
+        end["outcome"].clone()
+    }
+
+    #[test]
+    fn the_time_at_full_level_is_never_more_than_the_duration() {
+        let end = json!({"outcome": "completed", "message": "done", "at_s": 10.0});
+        // On one clock: kept as it is.
+        let o = inserted(Outcome::new("random", &end).full_level_s(Some(6.0)));
+        assert_eq!(o["full_level_s"], 6.0, "{o}");
+        assert_eq!(o["detail"], Value::Null, "{o}");
+        // Read off another clock: given as the duration, what was measured kept.
+        let o = inserted(Outcome::new("random", &end).full_level_s(Some(39.0)));
+        assert_eq!(o["full_level_s"], 10.0, "{o}");
+        assert_eq!(o["detail"]["full_level_s_measured"], 39.0, "{o}");
+        // A duration on the test clock replaces the end's.
+        let o = inserted(
+            Outcome::new("random", &end)
+                .duration_s(Some(40.0))
+                .full_level_s(Some(39.0)),
+        );
+        assert_eq!(o["duration_s"], 40.0, "{o}");
+        assert_eq!(o["full_level_s"], 39.0, "{o}");
+        let (d, f) = (o["duration_s"].as_f64(), o["full_level_s"].as_f64());
+        assert!(f.unwrap() <= d.unwrap(), "{o}");
+    }
 
     #[test]
     fn a_host_stopped_or_ended_as_the_service_shuts_down_is_its_safe_stop() {
