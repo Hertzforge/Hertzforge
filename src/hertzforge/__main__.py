@@ -420,7 +420,8 @@ def _record(args: argparse.Namespace) -> int:
 def _still(args: argparse.Namespace) -> int:
     """`hertzforge still`: the project opened and the picture drawn in headless Chrome."""
     from hertzforge.project import Project
-    from hertzforge.still import Still, StillError, write_still
+    from hertzforge.record import RecordError
+    from hertzforge.still import Still, write_still
 
     try:
         width, height = (int(part) for part in args.size.lower().split("x"))
@@ -455,7 +456,7 @@ def _still(args: argparse.Namespace) -> int:
                   up=up, frame=args.frame, theme=args.theme, labels=args.labels)
     try:
         out = write_still(Project.open(args.project), still, args.output)
-    except (StillError, OSError, ValueError) as error:
+    except (RecordError, OSError, ValueError) as error:
         print(f"hertzforge still: {error}")
         return 1
     print(f"wrote {out}")

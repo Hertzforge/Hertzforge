@@ -238,6 +238,22 @@ def test_the_command_refuses_a_setting_its_mode_does_not_use(plate, tmp_path, ca
     assert not out.exists()
 
 
+def test_the_command_says_when_there_is_no_chrome(plate, tmp_path, capsys, monkeypatch):
+    """No Chrome is a `RecordError` from `find_chrome`, the base of `StillError`: the command
+    says so in a line rather than ending in a traceback."""
+    import hertzforge.record
+
+    def missing():
+        raise RecordError('recording needs Chrome, Chromium or Edge')
+
+    monkeypatch.setattr(hertzforge.record, 'find_chrome', missing)
+    path = tmp_path / 'plate.hforge'
+    plate.save(path)
+    assert main(['still', str(path), '-o', str(tmp_path / 'still.png'),
+                 '--geometry', 'Geometry']) == 1
+    assert 'hertzforge still: recording needs Chrome' in capsys.readouterr().out
+
+
 def _png_size(path: Path) -> tuple[int, int]:
     data = path.read_bytes()
     assert data[:8] == b'\x89PNG\r\n\x1a\n'
