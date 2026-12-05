@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _version
+from typing import Any
 
 PROTOCOL = 'sds/1'
 SERVICE = 'analysis'
@@ -48,6 +51,33 @@ def refused(message: str) -> ProtocolError:
     """An error for a well-formed request the service will not carry out,
     such as an operation run on the wrong kind of dataset."""
     return ProtocolError('refused', message)
+
+
+@contextmanager
+def core_refusals() -> Iterator[None]:
+    """Refuse, in its own words, a ValueError or an OSError the block raises.
+
+    A ValueError is how the core says a request cannot be carried out, its
+    message naming the cause, so the user reads that message. An OSError is
+    a file or folder that is not there or cannot be read or written: the
+    user's own input, refused in the operating system's words with the path
+    after them. Any other exception passes on: the server logs it and
+    answers that the request failed inside the service. Every operation
+    refuses through this one rule, so which errors a user reads as a refusal
+    does not depend on the module that ran them."""
+    try:
+        yield
+    except ValueError as error:
+        raise refused(str(error)) from None
+    except OSError as error:
+        where = f': {error.filename}' if error.filename else ''
+        raise refused(f'{error.strerror or error}{where}') from None
+
+
+def refusing(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """`call(*args, **kwargs)` under `core_refusals`."""
+    with core_refusals():
+        return call(*args, **kwargs)
 
 
 def hello() -> dict:

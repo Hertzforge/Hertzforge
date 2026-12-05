@@ -27,7 +27,7 @@ from .descriptors import Operation, Option, Param
 from .mesh import drawn_mesh, element_colors, sides_view
 from .op_progress import hook
 from .parsing import parse_id_runs, parse_numbers
-from .protocol import refused
+from .protocol import refused, refusing
 
 GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
 NAME = Param('name', 'Name', 'string', default='')
@@ -110,16 +110,6 @@ def _parts(geometry: Any) -> list[int]:
     from hertzforge.core import solids
 
     return [s.id for s in solids.top_level(geometry)]
-
-
-def _call(make: Callable[[], Any]) -> Any:
-    """What `make` returns, a refusal of the core's said in its own words."""
-    try:
-        return make()
-    except (ValueError, KeyError) as error:
-        text = error.args[0] if isinstance(error, KeyError) and error.args else str(error)
-        raise refused(str(text)) from None
-
 
 # ---- the geometry drawn, and its solids listed ---------------------------------
 
@@ -229,7 +219,7 @@ def new_geometry(project: Any, params: dict[str, Any]) -> list[dict]:
     unit = params['unit'] or words_in('length')[0]
     if unit not in ('m', 'mm', 'in', 'ft'):
         unit = 'm'
-    added = _call(lambda: project.new_geometry(params['name'].strip() or 'Geometry', unit=unit))
+    added = refusing(lambda: project.new_geometry(params['name'].strip() or 'Geometry', unit=unit))
     return [v.reading(f'New geometry {added}', [
         v.row('Added', added, None, 'pass'),
         v.row('Length unit', unit, None, 'info'),
@@ -370,7 +360,7 @@ def _edited(project: Any, name: str, geometry: Any, params: dict[str, Any],
     changes = {key: value for key, value in _recipe(kind, params).items()
                if not _same(value, now.get(key))}
     if changes:
-        _call(lambda: project.edit_solid(name, solid_id, **changes))
+        refusing(lambda: project.edit_solid(name, solid_id, **changes))
     rows = [v.row('Changed' if changes else 'Unchanged',
                   f'{_label(solids.solid(geometry, solid_id))}, solid {solid_id}', None,
                   'pass' if changes else 'info')]
@@ -388,7 +378,7 @@ def _add(project: Any, params: dict[str, Any], make: Callable[[str], int],
     name, geometry = _geometry(project, params)
     if params.get('solid'):
         return _edited(project, name, geometry, params, kind)
-    new = _call(lambda: make(name))
+    new = refusing(lambda: make(name))
     item = solids.solid(geometry, new)
     rows = [v.row('Added', f'{_label(item)}, solid {new}', None, 'pass')]
     try:
@@ -523,7 +513,7 @@ def edit_solid(project: Any, params: dict[str, Any]) -> list[dict]:
         changes['name'] = params['name'].strip()
     if not changes:
         raise refused('type what changes: a field left empty keeps it')
-    _call(lambda: project.edit_solid(name, solid_id, **changes))
+    refusing(lambda: project.edit_solid(name, solid_id, **changes))
     item = solids.solid(geometry, solid_id)
     rows = [v.row('Changed', f'{_label(item)}, solid {solid_id}: {", ".join(changes)}',
                   None, 'pass')]
@@ -545,7 +535,7 @@ def move_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     offset = tuple(params[f'offset_{a}'] for a in 'xyz')
     turn = _angles(params, 'turn')
     if any(offset) or any(turn):
-        _call(lambda: project.move_solids(name, ids, offset, turn))
+        refusing(lambda: project.move_solids(name, ids, offset, turn))
     views = _result(name, geometry, f'Moved in {name}', [])
     views[-1]['gizmo'] = _solids_gizmo(name, geometry, ids)
     return views
@@ -575,7 +565,7 @@ def copy_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     name, geometry = _geometry(project, params)
     ids = _ids(geometry, params['solids'])
     into = params['into']
-    _call(lambda: project.copy_solids(name, ids, into=into))
+    refusing(lambda: project.copy_solids(name, ids, into=into))
     return _result(into, project[into], f'Copied into {into}', [])
 
 
@@ -590,7 +580,7 @@ def reorder_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     name, geometry = _geometry(project, params)
     ids = _ids(geometry, params['solids'])
     within = params['within'] or None
-    _call(lambda: project.reorder_solids(name, ids, within=within))
+    refusing(lambda: project.reorder_solids(name, ids, within=within))
     return _result(name, geometry, f'Reordered in {name}', [])
 
 
@@ -605,7 +595,7 @@ def combine_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.combine_solids`)."""
     name, geometry = _geometry(project, params)
     ids = _ids(geometry, params['solids'])
-    _call(lambda: project.combine_solids(name, params['operation'], ids,
+    refusing(lambda: project.combine_solids(name, params['operation'], ids,
                                          params['name'].strip()))
     return _result(name, geometry, f'Combined in {name}', [])
 
@@ -616,7 +606,7 @@ def separate_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     Take Apart."""
     name, geometry = _geometry(project, params)
     ids = _ids(geometry, params['solids'])
-    _call(lambda: project.separate_solids(name, ids))
+    refusing(lambda: project.separate_solids(name, ids))
     return _result(name, geometry, f'Taken apart in {name}', [])
 
 
@@ -625,7 +615,7 @@ def delete_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     made of (`Project.delete_solids`); a mesh made from them stays."""
     name, geometry = _geometry(project, params)
     ids = _ids(geometry, params['solids'])
-    _call(lambda: project.delete_solids(name, ids))
+    refusing(lambda: project.delete_solids(name, ids))
     return _result(name, geometry, f'Deleted from {name}', [])
 
 
@@ -645,7 +635,7 @@ def pattern_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     copies = counts[0] * counts[1] * counts[2] - 1
     if not copies:
         raise refused('one of each along every axis: no copies yet')
-    made = _call(lambda: project.pattern_solids(
+    made = refusing(lambda: project.pattern_solids(
         name, ids, counts, [params[f'spacing_{a}'] for a in 'xyz']))
     return _result(name, geometry, f'Patterned in {name}', [], [made])
 
@@ -804,7 +794,7 @@ def _piece_sizes(text: str) -> dict[int, float]:
 
 
 def _likely_or_refused(geometry: Any, ids: list[int]) -> float:
-    return _call(lambda: _likely_size(geometry, ids, 'hexes'))
+    return refusing(lambda: _likely_size(geometry, ids, 'hexes'))
 
 
 def _likely_of_piece(geometry: Any, ids: list[int], entry: dict) -> float:
@@ -837,12 +827,12 @@ def mesh_solids(project: Any, params: dict[str, Any]) -> list[dict]:
     if flat and not shell:
         raise refused(f'{solids.piece_name(geometry, flat[0])} is flat: a plate or a disk '
                       'is meshed into shells, quads or triangles')
-    size = params['size'] or _call(lambda: _likely_size(geometry, ids, elements))
+    size = params['size'] or refusing(lambda: _likely_size(geometry, ids, elements))
     sizes = _piece_sizes(params['sizes']) if elements == 'hexes' else {}
     said: list[dict] = []
     fold = ''
     if elements == 'hexes':
-        plan = _call(lambda: solids.piece_plan(geometry, ids, size))
+        plan = refusing(lambda: solids.piece_plan(geometry, ids, size))
         in_pieces = len(plan) > 1
         wrong = sorted(set(sizes) - {entry['id'] for entry in plan} if in_pieces else sizes)
         if wrong:
@@ -856,12 +846,12 @@ def mesh_solids(project: Any, params: dict[str, Any]) -> list[dict]:
             likely = _likely_of_piece(geometry, ids, plan[0])
             said.append(v.row('Detect', f'these parts mesh as one, likely to hold at '
                               f'{likely:.4g}{_in_meters(geometry)}', None, 'warn'))
-        fold = _call(lambda: _fold_check(geometry, ids, size, sizes))
+        fold = refusing(lambda: _fold_check(geometry, ids, size, sizes))
     if fold:
         said.append(v.row('Fit', fold, None, 'warn'))
     if fold and not params['anyway']:
         raise refused(f'{fold}. Mesh at the size suggested, or ask to mesh anyway')
-    found = _call(lambda: project.mesh_solids(
+    found = refusing(lambda: project.mesh_solids(
         name, ids, size, apart=params['apart'],
         parts_apart=params['parts_apart'] and elements == 'hexes', elements=elements,
         sizes=sizes or None, progress=hook()))
@@ -1026,11 +1016,8 @@ def mate_surfaces(project: Any, params: dict[str, Any]) -> list[dict]:
         chosen = _group_ids(geometry, params['groups'])
         tolerance = params['tolerance']
         if not tolerance:
-            spacing = geometry.node_spacing(chosen)
-            low, high = geometry.extent
-            tolerance = (0.25 * spacing if spacing
-                         else 1e-6 * float(np.linalg.norm(high - low) or 1.0))
-        found = _call(lambda: project.detect_mated_surfaces(name, chosen, tolerance))
+            tolerance = core_mates.mate_tolerance(geometry, chosen)
+        found = refusing(lambda: project.detect_mated_surfaces(name, chosen, tolerance))
         if not found:
             raise refused(f'no surface of these element groups lies on another within '
                           f'{tolerance:.4g}{_in_meters(geometry)}')
@@ -1056,7 +1043,7 @@ def mate_surfaces(project: Any, params: dict[str, Any]) -> list[dict]:
         offered_a, offered_b = tuple(held_a), tuple(held_b)
     else:
         held_a, held_b = (picks[1], picks[2]) if picks else (base_a, base_b)
-        offered_a, offered_b = _call(lambda: core_mates.offered(geometry, groups))
+        offered_a, offered_b = refusing(lambda: core_mates.offered(geometry, groups))
         offered_a = tuple(sorted({*offered_a, *base_a, *held_a}))
         offered_b = tuple(sorted({*offered_b, *base_b, *held_b}))
         if params['toggle'].strip():
@@ -1078,14 +1065,14 @@ def mate_surfaces(project: Any, params: dict[str, Any]) -> list[dict]:
                 ('nodes_a', tuple(held_a)), ('nodes_b', tuple(held_b)), *held.items(),
                 ('name', label)) if value is not None and getattr(mated, key) != value}
             if changes:
-                _call(lambda: project.edit_mated_surfaces(name, mated.id, **changes))
+                refusing(lambda: project.edit_mated_surfaces(name, mated.id, **changes))
             (mated,) = [m for m in geometry.mates if m.id == params['mate']]
         elif every:
             for p in found:
-                _call(lambda p=p: project.add_mated_surfaces(
+                refusing(lambda p=p: project.add_mated_surfaces(
                     name, p['groups'], p['nodes_a'], p['nodes_b'], **held))
         else:
-            _call(lambda: project.add_mated_surfaces(name, groups, held_a, held_b,
+            refusing(lambda: project.add_mated_surfaces(name, groups, held_a, held_b,
                                                      name=label, **held))
     side = 'b' if params['side'] == 'b' and not every else 'a'
     what = mated.name if mated is not None else f'{first} on {second}'
@@ -1145,7 +1132,7 @@ def set_view(project: Any, params: dict[str, Any]) -> list[dict]:
     name, geometry = _geometry(project, params)
     eye = tuple(params[f'eye_{a}'] for a in 'xyz')
     up = tuple(params[f'up_{a}'] for a in 'xyz')
-    view = None if not any(eye) else _call(lambda: View(eye=eye, up=up))
+    view = None if not any(eye) else refusing(lambda: View(eye=eye, up=up))
     project.set_view(name, view)
     return [_drawn(name, geometry)[0]]
 

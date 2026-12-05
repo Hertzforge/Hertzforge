@@ -26,7 +26,7 @@ from . import views as v
 from .descriptors import Operation, Param
 from .ops_project import RECORDS, _source, picked_records
 from .ops_time_compare import comparison_views
-from .protocol import refused
+from .protocol import core_refusals
 
 GEOMETRY = Param('geometry', 'Geometry (blank: the one it is drawn on)', 'enum', default='',
                  options_from='objects:geometry')
@@ -50,12 +50,10 @@ def rigid_body_check(project: Any, params: dict[str, Any]) -> list[dict]:
     bars, the sTRAC bars, the picked channel's two traces with the part
     scored marked, the score table and the summary."""
     name = params['source']
-    try:
+    with core_refusals():
         check = project.rigid_body_check(
             name, params['geometry'] or None, band=(params['low'], params['high']),
             records=picked_records(project, name, params['records']))
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     on = params['geometry'] or project.geometry_for(name)[0]
     scored = check.scored
     judged = [one for one in scored if not one.reason]

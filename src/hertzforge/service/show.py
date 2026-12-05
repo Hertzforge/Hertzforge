@@ -28,10 +28,8 @@ import numpy as np
 
 from . import views as v
 from .mesh import drawn_mesh, shown_mesh
-from .protocol import ProtocolError, refused
-
-#: how the shell numbers records when it asks an operation for some
-FIRST_RECORD = 1
+from .parsing import picks_text
+from .protocol import ProtocolError, core_refusals, refused
 
 
 def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
@@ -45,21 +43,6 @@ def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
                                          for name, obj in project.items()},
                         verbs={name: projects.verbs_of(project, name) for name in project})
     return op.run(project, values)
-
-
-def _runs(indices: list[int]) -> str:
-    """'1-3, 7' for 0-based `indices`, as Plot Records takes them."""
-    out: list[str] = []
-    for i in sorted(set(indices)):
-        n = i + FIRST_RECORD
-        if out and out[-1].endswith(f'-{n - 1}'):
-            out[-1] = out[-1].rsplit('-', 1)[0] + f'-{n}'
-        elif out and out[-1] == str(n - 1):
-            out[-1] = f'{n - 1}-{n}'
-        else:
-            out.append(str(n))
-    return ', '.join(out)
-
 
 def _kind(obj: Any) -> str:
     from . import projects
@@ -263,14 +246,13 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
     table, picked = _marked_table(project, objects, geometry_name)
     if not (prefs['arrows'] or picked or prefs['sensors']):
         return []
+    from hertzforge.core.geometry import point_extent
     from hertzforge.drawing.viz.geometry import (
         dof_arrow_length,
         dof_arrow_solids,
         dof_arrow_vectors,
     )
     from hertzforge.drawing.viz.sensors import rows_of, sensor_bodies
-
-    from .ops_geometry import _extent
 
     geometry = project[geometry_name]
     xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
@@ -285,7 +267,7 @@ def _marks(project: Any, views: list[dict], objects: list[str], prefs: dict[str,
             drawn = [(i, hit) for i, hit in zip(into, hits, strict=True) if hit is not None]
             labels = [dof for dof, hit in zip(dofs, hits, strict=True) if hit is not None]
             if drawn:
-                length = dof_arrow_length(xyz[[hit[0] for _i, hit in drawn]], _extent(xyz))
+                length = dof_arrow_length(xyz[[hit[0] for _i, hit in drawn]], point_extent(xyz))
                 for stage in stages:
                     # each its own, since converting a stage's units writes into it; a
                     # stage that draws a force of its own keeps that arrow alone
@@ -545,7 +527,7 @@ def _alone(project: Any, name: str, picks: list[int],
     if isinstance(obj, TimeComparison):
         # its scores, and the stations picked under it in the tree drawn over each other
         return _run(project, 'project.time_comparison', comparison=name,
-                    records=_runs(sorted(set(picks))) if picks else '',
+                    records=picks_text(sorted(set(picks))) if picks else '',
                     flat=bool({**PREFS, **(prefs or {})}['flat'])), []
     if _is_data(obj):
         prefs = {**PREFS, **(prefs or {})}
@@ -553,7 +535,7 @@ def _alone(project: Any, name: str, picks: list[int],
         if prefs['flat'] and prefs['coherence_reading'] == 'map' and _is_coherence(obj):
             return [_coherence_map(name, obj, picks)], []
         if picks and prefs['flat']:
-            return _run(project, 'project.plot', data=name, records=_runs(picks),
+            return _run(project, 'project.plot', data=name, records=picks_text(picks),
                         component=component, limits=bool(prefs['limits'])), []
         if picks:
             from .waterfalls import waterfall_view
@@ -567,7 +549,7 @@ def _alone(project: Any, name: str, picks: list[int],
         if prefs['flat']:
             # the flat plot draws every record
             return _run(project, 'project.plot', data=name,
-                        records=_runs(list(range(int(obj.num_records)))),
+                        records=picks_text(list(range(int(obj.num_records)))),
                         component=component, limits=bool(prefs['limits'])), []
         views = _run(project, 'project.waterfall', data=name, component=component,
                      quantity=prefs['quantity'] or '')
@@ -907,8 +889,8 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
     if apart and prefs.get('projection'):
         try:
             views = _run(project, 'project.projection_overlay', first=first, second=second,
-                         first_modes=_runs(records.get(first) or []),
-                         second_modes=_runs(records.get(second) or []))
+                         first_modes=picks_text(records.get(first) or []),
+                         second_modes=picks_text(records.get(second) or []))
         except ProtocolError as error:
             if not isinstance(error.__cause__, NoNodeMatched):
                 raise
@@ -918,16 +900,15 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
     else:
         from hertzforge.core.shapes import cross_mac
 
-        try:
-            # the two sets as they are compared: one projected onto the other's DOFs when
-            # they are on two geometries, for the MAC and for each pair's alignment
-            ours, theirs, said, report = ((rows, columns, '', None) if first == second
-                                          else project.compared_sets(first, second))
-            values = rows.auto_mac() if first == second else cross_mac(ours, theirs)
-        except NoNodeMatched as error:
-            return _none_matched(first, second, homes, error)
-        except ValueError as error:
-            raise refused(str(error)) from None
+        with core_refusals():
+            try:
+                # the two sets as they are compared: one projected onto the other's DOFs
+                # when they are on two geometries, for the MAC and for each pair's alignment
+                ours, theirs, said, report = ((rows, columns, '', None) if first == second
+                                              else project.compared_sets(first, second))
+                values = rows.auto_mac() if first == second else cross_mac(ours, theirs)
+            except NoNodeMatched as error:
+                return _none_matched(first, second, homes, error)
         # the whole matrix is computed and the picked rows and columns read from it: a
         # pair's MAC does not depend on which other modes are compared
         values = np.asarray(values)[np.ix_(row_modes, column_modes)]
@@ -1271,14 +1252,13 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
     modes included: without the rigid-body modes, displacement at 0 Hz is the elastic
     static deflection. `prefs.drive` picks among several force references. None for any
     other selection."""
+    from hertzforge.core.geometry import point_extent
     from hertzforge.deform import modal_ods_deflection
     from hertzforge.drawing.viz.geometry import (
         dof_arrow_length,
         dof_arrow_solids,
         dof_arrow_vectors,
     )
-
-    from .ops_geometry import _extent
 
     chosen = _driven_selection(project, objects, records)
     if chosen is None:
@@ -1345,12 +1325,12 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
         row = int(np.argmin(np.linalg.norm(xyz[drawn_rows] - place, axis=1)))
         at_node = xyz[drawn_rows][[row]]
         stage['arrows'] = dof_arrow_solids(at_node, [(True, (0, hit[1], hit[2]))],
-                                 dof_arrow_length(at_node, _extent(xyz)), [drive])
+                                 dof_arrow_length(at_node, point_extent(xyz)), [drive])
         stage['arrows']['follow'] = np.array([row], dtype=np.uint32)
     else:
         notes.append(f'{drive} is not a node of {geometry_name if home is None else home}: '
                      'the force is not drawn')
-    curves = _run(project, 'project.plot', data=modal, records=_runs(read),
+    curves = _run(project, 'project.plot', data=modal, records=picks_text(read),
                   component=prefs['component'])
     for curve in curves:
         if curve.get('view') == 'spectrum':
@@ -1436,7 +1416,7 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
                       triangles=triangles, lines=lines, normalization='unscaled',
                       node_ids=np.asarray(geometry.node_id)[drawn_rows],
                       cursor='frequency')
-    curves = _run(project, 'project.plot', data=data_name, records=_runs(records),
+    curves = _run(project, 'project.plot', data=data_name, records=picks_text(records),
                   component=prefs['component'])
     for curve in curves:
         if curve.get('view') == 'spectrum':
@@ -1603,10 +1583,8 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     # an object picked whole stands for all of it, as on every other plot
     picks = records.get(frf_name, []) or list(range(int(frf.num_records)))
     modes = records.get(set_name) or None
-    try:
+    with core_refusals():
         synth = synthesize_overlay(shapes, frf, records=picks, modes=modes)
-    except ValueError as why:
-        raise refused(str(why)) from None
     if synth is None:
         raise refused(f'no picked record of {frf_name} is at a DOF {set_name} has')
     component = prefs['component']

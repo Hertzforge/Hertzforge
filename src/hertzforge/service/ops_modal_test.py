@@ -10,7 +10,7 @@ from typing import Any
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .parsing import parse_optional_picks
-from .protocol import refused
+from .protocol import core_refusals
 
 FRAMES = Param('source', 'Measurement frames', 'enum', options_from='objects:time_history')
 ESTIMATOR = Param('method', 'Estimator', 'enum', default='H1',
@@ -42,10 +42,8 @@ def reprocess_modal_test(project: Any, params: dict[str, Any]) -> list[dict]:
         'exponential': float(params['exponential']) or None,
         'block': int(params['block']) or None, 'captures': captures,
         'shaker_window': params['shaker_window'] or None}
-    try:
+    with core_refusals():
         frf, coherence = project.reprocess_modal_test(name, params['method'], **extra)
-    except ValueError as error:
-        raise refused(str(error)) from None
     made = project[frf]
     rows = [v.row('Added', frf, None, 'info'), v.row('Added', coherence, None, 'info'),
             v.row('Records', float(made.num_records), '', 'info'),

@@ -18,7 +18,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import picks_param
 from .parsing import parse_numbers, parse_optional_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 HISTORY = Param('history', 'Time history', 'enum', options_from='objects:time_history')
@@ -69,11 +69,8 @@ def _flat(name: str, role: Any, x0: float, x1: float, y: float) -> dict:
 
 
 def _positive(name: str, role: Any, x: Any, y: Any) -> dict:
-    """A curve on log axes: the points finite and above zero."""
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    keep = np.isfinite(x) & np.isfinite(y) & (x > 0.0) & (y > 0.0)
-    return v.series(name, role, x[keep], y[keep])
+    """A curve on log axes: the points finite and above zero (`views.drawable`)."""
+    return v.drawable(name, role, x, y, positive=True, x_above_zero=True)
 
 
 def _verdict(passed: bool | None) -> str:
@@ -106,15 +103,13 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
     name, spec_name = params['history'], params['specification']
     history, spec = project[name], project[spec_name]
     automatic = params['smoothing'] == 'automatic'
-    try:
+    with core_refusals():
         rate = float(history.sample_rate)
         setting = SineExtraction(cycles=None if automatic else params['cycles'],
                                  target_db=params['target'], refine=params['refine'])
         cycles = (suggest_cycles(history, spec, setting.target_db) if automatic
                   else float(params['cycles']))
         sampled = sample_levels(history, spec, cycles)
-    except ValueError as error:
-        raise refused(str(error)) from None
     history.sine_extraction = replace(setting, chosen=cycles if automatic else None)
     project.record_setting(name, 'sine_extraction', history.sine_extraction)
     rows = [v.row('Smoothing', history.sine_extraction.describe(), None, 'info')]
@@ -337,12 +332,10 @@ def distortion(project: Any, params: dict[str, Any]) -> list[dict]:
     tone = _nth(list(levels.tone_names), params['tone'], 'tone', 'the levels')
     dof = _nth([str(d) for d in levels.response_dof], params['record'], 'control channel',
                'the levels')
-    try:
+    with core_refusals():
         check = check_distortion(project[name], project[spec_name], levels, tone=tone,
                                  excess=params['excess'] / 100.0)
         row = check.row(dof)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     limit = check.limit
     rows = [v.row('Distortion limit', f'{100.0 * limit:.1f} % '
                   f'({float(decibels(limit)):.1f} dB)', None, 'info')]
@@ -384,12 +377,10 @@ def frequency_check(project: Any, params: dict[str, Any]) -> list[dict]:
     tone = _nth(list(levels.tone_names), params['tone'], 'tone', 'the levels')
     dof = _nth([str(d) for d in levels.response_dof], params['record'], 'control channel',
                'the levels')
-    try:
+    with core_refusals():
         check = check_frequency(project[name], project[spec_name], levels, tone=tone,
                                 tolerance=params['tolerance'] / 100.0, floor=params['floor'])
         row = check.row(dof)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     rows = [v.row('Band', check.band_words(), None, 'info')]
     worst = check.worst(dof)
     if worst is not None:
@@ -430,11 +421,9 @@ def dwell(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{spec_name} holds no dwell: each of its tones sweeps')
     row = _chosen(history, params['record'], name)
     share = round(params['share'] / 100.0, 6)
-    try:
+    with core_refusals():
         reading = read_dwell(history, spec, share=share,
                              channel=None if row is None else str(history.response_dof[row]))
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(reading.dimension)
     percent, rest = f'{100.0 * share:g} %', f'{100.0 * (1.0 - share):g} %'
 
@@ -492,13 +481,11 @@ def mixed_mode(project: Any, params: dict[str, Any]) -> list[dict]:
     if not channels:
         raise refused(f'{floor_name} is written at no channel {name} holds')
     channel = _nth(channels, params['record'], 'control channel', f'{floor_name} at {name}')
-    try:
+    with core_refusals():
         spec = MixedSpecification(floor, project[spec_name], exclusion=params['exclusion'])
         reading = judge_mixed(history, spec, channel=channel,
                               band=SineTracking(fixed=params['band']),
                               tone_tolerance=params['tone_tolerance'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(reading.dimension) or ''
     rms, peak = f'{unit} rms'.strip(), f'{unit} peak'.strip()
     sheet = reading.floor
@@ -628,10 +615,8 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     row = _chosen(history, params['record'], name)
-    try:
+    with core_refusals():
         channel = pulses.pulse_channel(history, row)
-    except ValueError as error:
-        raise refused(str(error)) from None
     dof = str(history.response_dof[channel])
     peak, duration = params['peak'], params['duration']
     if peak == 0.0 or duration == 0.0:
@@ -644,7 +629,7 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
         peak = peak or suggested[0]
         duration = duration or suggested[1]
     shape = params['shape']
-    try:
+    with core_refusals():
         pulse = pulses.ClassicalPulse(shape, peak, duration,
                                       pulse_edge(shape, params['edge'], duration))
         check = pulses.check_pulse(
@@ -652,8 +637,6 @@ def pulse_check(project: Any, params: dict[str, Any]) -> list[dict]:
             duration_tolerance=params['duration_tolerance'] / 100.0,
             edge_limit=params['edge_limit'] / 100.0,
             velocity_tolerance=params['velocity_tolerance'] / 100.0, quiet=params['quiet'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     words = readout(check, hz.SI)
     names = {'peak': 'Peak', 'duration': 'Duration', 'rise': 'Rise', 'fall': 'Fall',
              'velocity': 'Velocity change', 'outside': 'Outside'}
@@ -722,10 +705,8 @@ def stroke(project: Any, params: dict[str, Any]) -> list[dict]:
     history = project[name]
     row = _chosen(history, params['record'], name)
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
-    try:
+    with core_refusals():
         reading = read_stroke(history, row, **ratings)
-    except ValueError as error:
-        raise refused(str(error)) from None
     us = hz.SI
     rows = [v.row('Peak', reading.peak_acceleration, unit_text('acceleration'), 'info'),
             v.row('Peak velocity', reading.peak_velocity, unit_text('velocity'), 'info'),
@@ -822,7 +803,7 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
     history = project[name]
     row = _chosen(history, params['record'], name)
     cutoffs = _cutoffs(params['cutoffs'])
-    try:
+    with core_refusals():
         from hertzforge.core.shaker import acceleration_channel
 
         channel = acceleration_channel(history, row)
@@ -835,8 +816,6 @@ def replication_fit(project: Any, params: dict[str, Any]) -> list[dict]:
             case = fit.case(params['cutoff'])
         else:
             case = fit.lowest_fitting or fit.cases[0]
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip('\'"')) from None
     rows = [v.row('Largest peak', f'{fit.peak_acceleration:.4g} m/s² at {fit.peak_time:.4g} s',
                   None, 'info'),
             v.row('Force needed', f'{fit.force:.4g} N, {100.0 * fit.force_share:.0f} %', None,
@@ -912,17 +891,13 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     history = project[name]
     row = _record(history, params['record'], name)
-    try:
+    with core_refusals():
         rate = float(history.sample_rate)
-    except ValueError as error:
-        raise refused(str(error)) from None
     duration = len(history.abscissa) / rate
     omega0, per_octave = params['omega0'], params['per_octave']
-    try:
+    with core_refusals():
         low, high, frequencies = cwt.lines_for(rate, duration, params['low'], params['high'],
                                                per_octave)
-    except ValueError as error:
-        raise refused(str(error)) from None
     values = np.real(np.asarray(history.ordinate)[row])
     try:
         refuse_non_finite(history, values[None, :], [row], cwt.SPREAD)
@@ -1092,10 +1067,8 @@ def _editable(history: Any) -> tuple[tuple, float]:
     if history.split_into_frames:
         raise refused('The file already cut this record into captures, so the events are '
                       'settled.')
-    try:
+    with core_refusals():
         rate = float(history.sample_rate)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return tuple(history.shocks or ()), rate
 
 
@@ -1114,10 +1087,8 @@ def set_shock(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} has {len(shocks)} shock{"s" * (len(shocks) != 1)}; the next '
                       f'is shock {len(shocks) + 1}')
     origin = float(history.abscissa[0])
-    try:
+    with core_refusals():
         moved = Shock(params['start'] - origin, params['stop'] - params['start'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     length = int(np.asarray(history.ordinate).shape[-1]) / rate
     if moved.start >= length:
         raise refused(f'{name} ends at {origin + length:g} s; a window cannot start at '

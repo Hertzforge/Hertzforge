@@ -18,7 +18,7 @@ from .mesh import drawn_mesh, shown_mesh
 from .mode_pairs import FIRST_MODES, SECOND_MODES, translations
 from .op_progress import hook
 from .parsing import parse_optional_picks, parse_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import COMPONENTS, QUANTITY, axes, unit_text, waterfall_view
 
 #: the data objects a waterfall draws, by kind
@@ -147,10 +147,8 @@ def _derived(project: Any, call: Any) -> list[dict]:
     draw what it added as a waterfall. The view offers no choice of
     quantity: choosing would run the verb again and add a second object.
     The Waterfall operation draws the others."""
-    try:
+    with core_refusals():
         added = call()
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     view = waterfall_view(added, project[added])
     view.pop('quantities', None)
     view.pop('quantity', None)
@@ -173,10 +171,8 @@ def derived_set(project: Any, call: Any) -> list[dict]:
     """Run a verb that adds a copy of each of several histories into a group of their own,
     refusing in the core's words, and draw the first copy as a waterfall with a reading of
     the group and every copy in it."""
-    try:
+    with core_refusals():
         added = call()
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     view = waterfall_view(added[0], project[added[0]])
     view.pop('quantities', None)
     view.pop('quantity', None)
@@ -300,11 +296,9 @@ def detect_shocks(project: Any, params: dict[str, Any]) -> list[dict]:
 
     source = params['source']
     _editable(project[source])
-    try:
+    with core_refusals():
         count = project.detect_shocks(
             source, records=picked_records(project, source, params.get('records', '')))
-    except ValueError as error:
-        raise refused(str(error)) from None
     return [v.reading(f'Shocks on {source}', [
         v.row('Shocks marked', float(count), '', 'info')])]
 
@@ -318,12 +312,10 @@ def extract_sine(project: Any, params: dict[str, Any]) -> list[dict]:
     specification found in a time history (`Project.extract_sine`), one
     sine-level set added per tone. The project's one specification when
     none is picked."""
-    try:
+    with core_refusals():
         added = project.extract_sine(
             params['source'], params['specification'] or None, progress=hook(),
             records=picked_records(project, params['source'], params.get('records', '')))
-    except ValueError as error:
-        raise refused(str(error)) from None
     from .show import _sine
 
     views = []
@@ -356,10 +348,8 @@ def convert_to_psd(project: Any, params: dict[str, Any]) -> list[dict]:
     used = (spacing or project.remembered_spacing(name)) if breakpoints else None
     notes: list[str] = []
     if used is not None:
-        try:
+        with core_refusals():
             _lines, notes = read_onto_lines(spec, float(used))
-        except ValueError as error:
-            raise refused(str(error)) from None
     limits = spec.has_limits
     kind = 'PSD' if spec.is_autospectrum() else 'CPSD'
     views = _derived(project, lambda: project.convert_to_psd(name, spacing))
@@ -422,13 +412,11 @@ def fit_modes(project: Any, params: dict[str, Any]) -> list[dict]:
     if not high > low:
         raise refused(f'the band {low:g} to {high:g} Hz is empty; To must be '
                       'above From')
-    try:
+    with core_refusals():
         added = project.fit_modes(params['frf'], bounds=(low, high),
                                   limit=params['count'],
                                   records=picked_records(project, params['frf'],
                                                          params.get('records', '')))
-    except ValueError as error:
-        raise refused(str(error)) from None
     shapes = project[added]
     geometry = _geometry(project)
     if geometry is not None:
@@ -485,10 +473,8 @@ def _added_shapes(project: Any, call: Any) -> list[dict]:
     """Run a verb that adds a shape set, refusing in the core's words, and
     draw the set on the geometry it belongs to, or list its modes when it
     has none."""
-    try:
+    with core_refusals():
         added = call()
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     found = project.geometry_for(added)
     geometry = found[0] if found else _geometry(project)
     if geometry is not None:
@@ -538,10 +524,8 @@ def rigid_body_modes(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['keep']:
         return _added_shapes(project, lambda: project.generate_rigid_body_modes(
             name, point=point, mass=mass, inertia=inertia))
-    try:
+    with core_refusals():
         shapes = rigid_body_shapes(geometry, MassProperties(point, mass, inertia))
-    except ValueError as error:
-        raise refused(str(error)) from None
     return [_shapes_drawn(f'Preview of the rigid body modes of {name}', shapes, geometry)]
 
 
@@ -610,10 +594,8 @@ def expand(project: Any, params: dict[str, Any]) -> list[dict]:
     at_table = isinstance(project.get(partner), ChannelTable)
     if not at_table:
         return _derived(project, lambda: project.expand(source, partner))
-    try:
+    with core_refusals():
         added = project.expand(source, partner, distance=distance)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     made = project[added]
     view = waterfall_view(added, made)
     view.pop('quantities', None)
@@ -761,15 +743,14 @@ def set_projection(project: Any, params: dict[str, Any]) -> list[dict]:
     first, second = params['first'], params['second']
     source, onto = (second, first) if params['direction'] == 'reversed' else (first, second)
     distance = params['distance'] or None
-    try:
-        project.set_projection(first, second, source=source, distance=distance)
-        report = (project.projected(source, onto, distance=distance).projection_report
-                  if isinstance(project[onto], Geometry)
-                  else project.compared_sets(first, second)[3])
-    except NoNodeMatched as error:
-        report = error.report
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        try:
+            project.set_projection(first, second, source=source, distance=distance)
+            report = (project.projected(source, onto, distance=distance).projection_report
+                      if isinstance(project[onto], Geometry)
+                      else project.compared_sets(first, second)[3])
+        except NoNodeMatched as error:
+            report = error.report
     from .ops_modal_plan import _report_rows
 
     defined = project.geometry_for(source)[1].units_defined
@@ -789,7 +770,7 @@ def expand_modes(project: Any, params: dict[str, Any]) -> list[dict]:
     modes = parse_optional_picks(params['modes'], project[source].num_shapes, 'test mode')
     basis = parse_optional_picks(params['basis'], project[onto].num_shapes, 'model mode')
     distance = params['distance'] or None
-    try:
+    with core_refusals():
         if params['keep']:
             added = project.expand_modes(source, onto=onto, modes=modes, basis=basis,
                                          distance=distance)
@@ -798,8 +779,6 @@ def expand_modes(project: Any, params: dict[str, Any]) -> list[dict]:
             expanded = project.expanded(source, onto, modes=modes, basis=basis,
                                         distance=distance)
             title = f'{source} expanded through {onto}: what Apply would add'
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     report = expanded.expansion_report
     model = project.geometry_for(onto)
     defined = project.geometry_for(source)[1].units_defined
@@ -829,16 +808,15 @@ def onto_basis(project: Any, params: dict[str, Any]) -> list[dict]:
         source, onto = onto, source
     # the modes are the projected set's: the ones picked under it, every one when blank
     modes = parse_optional_picks(params.get('modes', ''), project[source].num_shapes, 'mode')
-    try:
-        added = project.project_onto_basis(source, onto=onto, modes=modes,
-                                           distance=params['distance'] or None)
-    except NoNodeMatched as error:
-        defined = project.geometry_for(source)[1].units_defined
-        return [node_matches(project, source, onto, error.report),
-                v.reading(f'No node of {onto} matched, so nothing was added',
-                          _report_rows(error.report, defined))]
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        try:
+            added = project.project_onto_basis(source, onto=onto, modes=modes,
+                                               distance=params['distance'] or None)
+        except NoNodeMatched as error:
+            defined = project.geometry_for(source)[1].units_defined
+            return [node_matches(project, source, onto, error.report),
+                    v.reading(f'No node of {onto} matched, so nothing was added',
+                              _report_rows(error.report, defined))]
     report = project[added].projection_report
     found = project.geometry_for(added)
     reading = v.reading(f'{added}: projection',
@@ -862,10 +840,8 @@ def mac_views(project: Any, first: str, second: str, row_modes: list[int] | None
     rows, columns = project[first], project[second]
     if not rows.num_shapes or not columns.num_shapes:
         raise refused(f'{first if not rows.num_shapes else second} has no modes')
-    try:
+    with core_refusals():
         values = rows.auto_mac() if first == second else project.comparison_mac(first, second)
-    except ValueError as error:
-        raise refused(str(error)) from None
     row_modes = picked_modes(rows, row_modes)
     column_modes = picked_modes(columns, column_modes)
     values = np.asarray(values)[np.ix_(row_modes, column_modes)]
@@ -1039,7 +1015,7 @@ def rescale(project: Any, params: dict[str, Any]) -> list[dict]:
     text = params['records'].strip()
     records = parse_picks(text, history.num_records, 'record') if text else None
     more = more_histories(params)
-    try:
+    with core_refusals():
         factor = (sensitivity_factor(params['recorded'], params['correct'])
                   if params['by'] == 'sensitivities' else float(params['factor']))
         if params['keep'] and more:
@@ -1049,8 +1025,6 @@ def rescale(project: Any, params: dict[str, Any]) -> list[dict]:
         if params['keep']:
             return _derived(project, lambda: project.rescale(name, factor, records=records))
         made = history.rescale(factor, records)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     picked = sorted(set(records)) if records is not None else list(range(history.num_records))
     dim = str(history.ordinate_dim[picked[0]])
     alike = [i for i in picked if str(history.ordinate_dim[i]) == dim]

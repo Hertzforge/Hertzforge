@@ -36,6 +36,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .geometry import point_extent
+
 if TYPE_CHECKING:                                    # pragma: no cover
     from .geometry import Geometry
     from .shapes import ShapeSet
@@ -122,15 +124,6 @@ def si_points(geometry: Geometry) -> np.ndarray:
 
     return np.asarray(display_points(geometry, SYSTEMS['m-kg-N-s'])[0], dtype=float)
 
-
-def _extent(points: np.ndarray) -> float:
-    """The largest distance of a node from the nodes' mean position; 1 for none."""
-    if not len(points):
-        return 1.0
-    center = points.mean(axis=0)
-    return float(np.sqrt(((points - center) ** 2).sum(axis=1).max())) or 1.0
-
-
 def _surface(fem_geometry: Geometry) -> float:
     """Half the thickest plate of a geometry with units defined, 0 for one with none.
 
@@ -152,7 +145,7 @@ def match_distance(fem_geometry: Geometry, test_geometry: Geometry,
     node from the nodes' mean position), plus half the FEM geometry's thickest plate,
     because sensors are on surfaces and plate nodes are on mid-surfaces. In meters when
     the geometries' units are defined, in the model's own units otherwise."""
-    return float(tolerance) * _extent(si_points(test_geometry)) + _surface(fem_geometry)
+    return float(tolerance) * point_extent(si_points(test_geometry)) + _surface(fem_geometry)
 
 
 def project_shapes(fem_shapes: ShapeSet, fem_geometry: Geometry,
@@ -203,7 +196,7 @@ def project_shapes(fem_shapes: ShapeSet, fem_geometry: Geometry,
                          'translations on the test geometry')
 
     limit = (float(distance) if distance is not None
-             else float(tolerance) * _extent(test_points) + _surface(fem_geometry))
+             else float(tolerance) * point_extent(test_points) + _surface(fem_geometry))
 
     # nearest FEM node per unique test node, one row at a time — the
     # full (test x fem) distance matrix would not fit for a real mesh

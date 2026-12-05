@@ -25,7 +25,7 @@ import numpy as np
 
 from . import views as v
 from .projects import kind_of
-from .protocol import bad_request, not_found, refused
+from .protocol import bad_request, core_refusals, not_found, refused
 from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
@@ -101,7 +101,7 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
     elif coherence is not None and (not isinstance(coherence, str) or coherence not in project
                                     or kind_of(project[coherence]) not in COHERENCES):
         raise refused(f'{coherence!r} is not a coherence in the project')
-    try:
+    with core_refusals():
         if shapes is not None:
             # a set is edited on the records it says something about: the
             # rest are not read as a mode shape of zero
@@ -117,8 +117,6 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
             coherence = None
         if shapes is not None:
             session.adopt(project[shapes])
-    except ValueError as error:
-        raise refused(str(error)) from None
     measured = session.measured_singular_values()
     return Fit(session, name, shapes, {'cmif': measured[:CMIF_LINES]}, coherence)
 
@@ -126,7 +124,7 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
 def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
     """One step of the fit, in the core's words when it refuses."""
     session = fit.session
-    try:
+    with core_refusals():
         if method == 'fit.find':
             low, high = params.get('low'), params.get('high')
             within = None
@@ -169,8 +167,6 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             if not isinstance(complex_modes, bool):
                 raise bad_request('fit.complex needs "complex", true or false')
             session.set_complex(complex_modes)
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def _indices(params: Mapping[str, Any], method: str, count: int) -> list[int]:
@@ -408,6 +404,5 @@ def _view(fit: Fit) -> dict[str, Any]:
 
 
 def _finite(x: Any, y: Any) -> tuple[np.ndarray, np.ndarray]:
-    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
-    kept = np.isfinite(x) & np.isfinite(y) & (y > 0)
-    return x[kept], y[kept]
+    """A curve on a log value axis over a linear frequency axis (`views.drawable_points`)."""
+    return v.drawable_points(x, y, positive=True)

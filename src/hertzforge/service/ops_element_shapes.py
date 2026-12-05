@@ -25,7 +25,7 @@ from .descriptors import Operation, Option, Param
 from .mesh import drawn_mesh
 from .mode_pairs import translations
 from .parsing import parse_id_runs, parse_optional_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 QUANTITY = Param('quantity', 'Quantity', 'enum', default='stress',
                  options=(Option('stress', 'Stress'), Option('strain', 'Strain')))
@@ -320,10 +320,8 @@ def element_shapes(project: Any, params: dict[str, Any]) -> list[dict]:
                 raise refused(f'{found[0]} has element groups {", ".join(map(str, known))}; '
                               f'not {group}')
     modes = parse_optional_picks(params['modes'], modal.num_shapes, 'mode')
-    try:
+    with core_refusals():
         added = project.element_shapes(name, groups=groups, modes=modes)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     shapes = project[added]
     view = element_view(project, added, None, params['quantity'], params['component'])
     return [view, v.reading(f'{added}: strain and stress at {len(shapes.elements):,} elements',

@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple
 
 import numpy as np
 
-from .validate import DIRECTIONS
+from .validate import DIRECTIONS, NotFound
 
 if TYPE_CHECKING:                                    # pragma: no cover
     import pandas as pd
@@ -734,9 +734,9 @@ class ChannelTable:
         # Strict where `_typed` is lenient: a person typing gets the
         # reason, where a file gets the benefit of the doubt.
         if name not in self.COLUMNS:
-            raise KeyError(f'no column {name!r}')
+            raise NotFound(f'no column {name!r}')
         if name not in self.frame.columns:
-            raise KeyError(f'{name!r} is a controller setting, and this table has none; '
+            raise NotFound(f'{name!r} is a controller setting, and this table has none; '
                            'add the controller settings first')
         if name == 'control' and self.environments:
             raise ValueError(

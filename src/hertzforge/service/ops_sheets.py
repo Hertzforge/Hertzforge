@@ -29,7 +29,7 @@ from . import views as v
 from .descriptors import TREE_PICKS, Operation, Option, Param
 from .ops_project import chosen_records
 from .parsing import each_picked, parse_id_runs, parse_numbers, parse_optional_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .spec_lines import FREQUENCY, NAMES, ROLES, sig, spec_line
 from .waterfalls import unit_text
 
@@ -190,10 +190,8 @@ def add_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.add_channels`: blank channels added at the end of a channel
     table, numbered on from its highest (`Project.add_channels`); their cells are typed in after."""
     name = params['table']
-    try:
+    with core_refusals():
         numbers = project.add_channels(name, params['count'])
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     table = project[name]
     said = (f'channel {numbers[0]}' if len(numbers) == 1
             else f'channels {numbers[0]} to {numbers[-1]}')
@@ -211,10 +209,8 @@ def delete_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     numbers = parse_id_runs(params['ids'], 'a channel number')
     if not numbers:
         raise refused('name the channels to delete, such as 1-3, 7')
-    try:
+    with core_refusals():
         gone = project.delete_channels(name, numbers)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     said = f'channel{"" if len(gone) == 1 else "s"} {", ".join(str(n) for n in gone)}'
     return [channel_table(project, name),
             v.reading(f'{name}: deleted {said}',
@@ -240,10 +236,8 @@ def _set_cell(project: Any, name: str, number: int, key: str, text: str) -> list
         noted.append(v.row('Role', f'{dof} ({quantity}) is a {role} on '
                            f'{", ".join(changed)}', None, 'info'))
     else:
-        try:
+        with core_refusals():
             table.set_cell(key, row, text)
-        except (ValueError, KeyError) as error:
-            raise refused(str(error).strip('"')) from None
         project.record_call(name, 'set_cell', key, row, text)
     channel = table.frame.loc[row, 'channel']
     stored = _cell(table, row, key)
@@ -290,15 +284,13 @@ def calibration_check(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.calibration import EXPIRED, IN_DATE, LAPSES, check, span_of
 
     name = params['table']
-    try:
+    with core_refusals():
         span = span_of(params['start'].strip() or None, params['end'].strip() or None)
         if span is None:
             raise ValueError('enter the first test day, YYYY-MM-DD')
         # the rows picked under the table, every row when none is
         rows = parse_optional_picks(params.get('rows', ''), project[name].num_channels, 'row')
         result = check(project[name], span, rows)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     status = {IN_DATE: 'pass', EXPIRED: 'fail', LAPSES: 'warn'}
     head = result.summary()[0]
     rows = [v.row('Test dates', str(span), None, 'info'),
@@ -449,7 +441,7 @@ def _sheet(project: Any, name: str, draft: Any, params: dict[str, Any]) -> Any:
     """The draft with the sheet's fields applied in the order the panel
     holds them: the band constraints, the breakpoints, the bands, the
     cross terms (every pair, then each one typed), then the form."""
-    try:
+    with core_refusals():
         constraints = {key: params[key] == 'on' for key in ('symmetric', 'uniform')
                        if params[key] != 'keep'}
         if constraints:
@@ -469,8 +461,6 @@ def _sheet(project: Any, name: str, draft: Any, params: dict[str, Any]) -> Any:
         elif params['form'] == 'lines':
             draft = draft.to_lines(params['spacing'] or draft.spacing
                                    or _spacing_hint(project, name))
-    except ValueError as error:
-        raise refused(str(error)) from None
     return draft
 
 
@@ -620,10 +610,8 @@ def create_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     except ValueError as error:
         raise refused(f'{name}: {error}') from None
     draft = _sheet(project, name, draft, params)
-    try:
+    with core_refusals():
         added = project.author_specification(name, draft, name=params['name'].strip() or None)
-    except ValueError as error:
-        raise refused(str(error)) from None
     where = (f'the picked rows {params["rows"].strip()}' if params['rows'].strip()
              else 'the control channels')
     return _spec_views(project, added, draft, params['drawn'],
@@ -774,10 +762,8 @@ def set_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['specification']
     draft = _opened(project, name, params['channels'])
-    try:
+    with core_refusals():
         draft = draft.with_entry(params['entry'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     by_slope = draft.entry == 'slopes' and draft.form == 'breakpoints'
     count = len(draft.frequencies)
     if not 1 <= params['row'] <= count:
@@ -788,7 +774,7 @@ def set_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
     except ValueError:
         raise refused(f'{text!r} is not a number') from None
     channel = key.removesuffix(SLOPE)
-    try:
+    with core_refusals():
         if key == 'frequency':
             if not value > 0:
                 raise ValueError('a breakpoint frequency is positive')
@@ -821,8 +807,6 @@ def set_breakpoint(project: Any, params: dict[str, Any]) -> list[dict]:
                 columns += [f'{c}{SLOPE}' for c in draft.channels]
             raise ValueError(f'the sheet has no column {key!r}; its columns are '
                              f'{", ".join(columns)}')
-    except ValueError as error:
-        raise refused(str(error)) from None
     _write(project, name, draft)
     return _spec_views(project, name, draft, 1, f'{name}, row {params["row"]} {key} set to '
                        f'{value:g}', params['channels'])
@@ -896,7 +880,7 @@ def predict(project: Any, params: dict[str, Any]) -> list[dict]:
     transmissibility = params['predicted'] == 'transmissibility'
     name = params['name'].strip() or 'Predictions'
     before = list(project.get(name) or [])
-    try:
+    with core_refusals():
         name = project.predict(
             name, params['dof'], params['predicted'], _peaks(params['peaks']),
             unit=params['unit'].strip() or None,
@@ -905,8 +889,6 @@ def predict(project: Any, params: dict[str, Any]) -> list[dict]:
             customer=params['customer'],
             frequency_uncertainty=params['frequency_uncertainty'] or None,
             level_uncertainty=params['level_uncertainty'] or None)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     held = project[name]
     entered = next(p for p in held if all(p is not q for q in before))
     rows = [v.row('Entered', entered.describe(), None, 'pass'),

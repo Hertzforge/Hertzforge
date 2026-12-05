@@ -20,7 +20,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from ..units import from_si, si_transform
 from .entities import EntityView
-from .validate import IdArray, Ids
+from .validate import IdArray, Ids, NotFound
 from .validate import ids as _ids
 
 if TYPE_CHECKING:                                    # pragma: no cover
@@ -177,6 +177,16 @@ def pen_up_runs(entries: Sequence[int]) -> list[list[int]]:
             run.append(entry)
     runs.append(run)
     return [r for r in runs if len(r) >= 2]
+
+
+def point_extent(points: ArrayLike) -> float:
+    """How far the farthest of `points` (n by 3) is from their mean position: the size a
+    correlation's tolerance and a drawn arrow or axis are scaled by. 1 for no points, or for
+    points all at one place, so what is scaled by it never comes out zero."""
+    points = np.asarray(points, dtype=float).reshape(-1, 3)
+    if not len(points):
+        return 1.0
+    return float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
 
 
 def _id_set(ids: int | Ids) -> set[int]:
@@ -968,7 +978,7 @@ class Geometry:
             self.node_id[rows] != ids if order.size else np.ones(ids.shape, bool))]
         if missing.size:
             shown = ', '.join(str(i) for i in missing[:5].tolist())
-            raise KeyError(f'the geometry has no node {shown}')
+            raise NotFound(f'the geometry has no node {shown}')
         return rows
 
     @property
@@ -1342,7 +1352,7 @@ class Geometry:
 
         rows = np.flatnonzero(self.cs_id == int(cs_id))
         if not len(rows):
-            raise KeyError(f'no coordinate system {int(cs_id)}')
+            raise NotFound(f'no coordinate system {int(cs_id)}')
         if angles is not None and rotation is not None:
             raise ValueError('give the turn as angles or as a rotation, '
                              'not both')
@@ -1396,7 +1406,7 @@ class Geometry:
                              f'{sorted(CS_TYPES)}, not {cs_type}')
         rows = np.flatnonzero(self.cs_id == int(cs_id))
         if not len(rows):
-            raise KeyError(f'no coordinate system {int(cs_id)}')
+            raise NotFound(f'no coordinate system {int(cs_id)}')
         local = self.node_local_xyz()
         self.cs_type[int(rows[0])] = int(cs_type)
         placed_here = self.node_def_cs == int(cs_id)
@@ -2260,15 +2270,24 @@ class Geometry:
         base = self.node_id.tolist() if nodes is None else nodes
         return [int(n) for n in base if int(n) not in left_out]
 
+    def merge_tolerance(self) -> float:
+        """How close two nodes are to be one when no tolerance is given: a
+        millionth of the diagonal of the nodes' extent (of 1 when they are
+        all at one place), in the stored length unit. Merge Coincident
+        Nodes takes it, and its preview marks the places by it, so what is
+        marked is what merges."""
+        low, high = self.extent
+        return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+
     def node_spacing(self, groups: Ids | None = None) -> float | None:
         """The mesh's finest spacing: the shortest nonzero distance between
         two nodes of one element, such as a brick's shortest edge or half
         an edge of a quad8.
 
-        Merge Coincident Nodes sets its default tolerance to a quarter of
-        this value. Nodes of parts meshed separately are usually much
-        closer than that where the parts meet, and no two nodes of one
-        element are.
+        Mate Surfaces sets its default tolerance to a quarter of this
+        value (`core.mates.mate_tolerance`). Nodes of parts meshed
+        separately are usually much closer than that where the parts
+        meet, and no two nodes of one element are.
 
         Parameters
         ----------

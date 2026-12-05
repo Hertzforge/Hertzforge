@@ -79,6 +79,22 @@ def test_a_bad_box_is_refused_by_its_label_and_writes_nothing(keeper):
     assert len(call(keeper, 'runlog.state')['log']['rows']) == before
 
 
+def test_a_list_box_reads_a_list_as_every_other_form_does(keeper):
+    """The step schedule is read by the one number-list rule (`core.lists`): spaces
+    separate as commas do, and what it refuses is refused by the box's label."""
+    from hertzforge.service.parsing import parse_numbers
+
+    log = write(keeper, 'open test', test_kind='Random Vibration', title='Z axis random',
+                steps_db='-12 -6; 0', sigma='3', rated_current_peak='60',
+                rail_voltage='120')['log']
+    assert log['level'] == -12.0 and parse_numbers('-12 -6; 0') == [-12.0, -6.0, 0.0]
+    with pytest.raises(ProtocolError, match=r"Step schedule \(dB\): '-12 inf' is not a list"):
+        write(keeper, 'open test', test_kind='Random Vibration', title='again',
+              steps_db='-12 inf', sigma='3', rated_current_peak='60', rail_voltage='120')
+    with pytest.raises(ProtocolError, match="'-12 inf' is not a list of numbers"):
+        parse_numbers('-12 inf')
+
+
 def test_an_abort_writes_the_stop_with_it_and_says_what_is_owed(keeper):
     opened(keeper)
     write(keeper, 'run start', level_db='-6')
