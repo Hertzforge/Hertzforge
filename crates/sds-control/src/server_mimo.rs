@@ -71,6 +71,8 @@ impl Service {
                     catalog: Some(self.catalog.clone()),
                     law_factory: None,
                     record: self.opts.record.clone(),
+                    answer_wait: crate::mimo::adapter::ANSWER_WAIT,
+                    station_built: None,
                 })
                 .on_station(ctx),
             ),

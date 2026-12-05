@@ -72,7 +72,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a driver call waits for the run thread to answer a command.
-const ANSWER_WAIT: Duration = Duration::from_secs(60);
+pub const ANSWER_WAIT: Duration = Duration::from_secs(60);
 
 /// The law catalog the control service keeps, shared with the driver so a law file
 /// chosen in the setup is resolved through the law host.
@@ -97,6 +97,12 @@ pub struct AdapterOptions {
     pub law_factory: Option<Arc<dyn MimoLawFactory>>,
     /// How the run's record is written (`docs/run-folder.md`).
     pub record: RecordOptions,
+    /// How long a driver call waits for the run thread to answer. [`ANSWER_WAIT`] in
+    /// service; a test of a start that is not answered in time sets a shorter one.
+    pub answer_wait: Duration,
+    /// Called on the run thread once the station is built, before it is locked or
+    /// armed. Tests stand in for a slow hardware build with it; `None` in service.
+    pub station_built: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl AdapterOptions {
@@ -111,6 +117,8 @@ impl AdapterOptions {
             catalog: None,
             law_factory: None,
             record: RecordOptions::default(),
+            answer_wait: ANSWER_WAIT,
+            station_built: None,
         }
     }
 }
@@ -903,11 +911,11 @@ impl ServiceDriver {
         let (rtx, rrx) = mpsc::channel();
         tx.send(make(rtx))
             .map_err(|_| MethodError::internal("the MIMO run thread has ended"))?;
-        match rrx.recv_timeout(ANSWER_WAIT) {
+        match rrx.recv_timeout(self.opts.answer_wait) {
             Ok(r) => r,
             Err(RecvTimeoutError::Timeout) => Err(MethodError::internal(format!(
                 "the MIMO run did not answer within {} s; the request stands",
-                ANSWER_WAIT.as_secs()
+                self.opts.answer_wait.as_secs()
             ))),
             Err(RecvTimeoutError::Disconnected) => Err(MethodError::internal(
                 "the MIMO run ended before it answered",
@@ -1894,6 +1902,9 @@ impl Actor {
             };
             station::build(&plan, &*self.opts.scanner)?
         };
+        if let Some(f) = &self.opts.station_built {
+            f();
+        }
         let hardware = built.station.is_hardware();
         if hardware {
             self.lock = Some(
