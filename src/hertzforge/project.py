@@ -7487,7 +7487,7 @@ class Project(dict):
                   = None, limit: int = 30, name: str | None = None,
                   at: Sequence[tuple[float, float]] | None = None,
                   refine: int = 0, records: Sequence[int] | None = None,
-                  coherence: Any = None) -> str:
+                  coherence: Any = None, complex_modes: bool = False) -> str:
         """Fit a modal model to an FRF set, as the fitting screen does.
 
         This runs the screen's loop: confirm the suggested mode, then
@@ -7540,6 +7540,11 @@ class Project(dict):
             line by line. The screen weights by
             `fit_coherence(source, records)` when the project has one.
             Unweighted when omitted.
+        complex_modes : bool, default False
+            Fit complex modes, each with a complex shape scaled by its modal
+            A, in place of real normal modes
+            (`ModalFitSession.set_complex`). The screen's Real/Complex
+            toggle.
 
         Returns
         -------
@@ -7572,7 +7577,8 @@ class Project(dict):
                     f'{lines[-1]:g} Hz at {np.median(np.diff(lines)):g} Hz')
         if isinstance(coherence, str):
             coherence = self[self.name_of(coherence)]
-        session = ModalFitSession(self[source], records, coherence)
+        session = ModalFitSession(self[source], records, coherence,
+                                  complex_modes=complex_modes)
         if at is not None:
             _confirm_picks(session, at)
         else:
@@ -7618,7 +7624,8 @@ class Project(dict):
         args = '' if replay is None else f'at={replay["at"]!r}' + ''.join(
             f', {key}={value!r}' for key, value in (
                 ('refine', replay['refine'] or None), ('records', replay['records']),
-                ('coherence', coherence)) if value is not None)
+                ('coherence', coherence), ('complex_modes', replay['complex_modes'] or None))
+            if value is not None)
         if replay is None:
             self.provenance.pop(name, None)
             return f'# project.fit_modes({source!r}, name={name!r}) — not replayable'

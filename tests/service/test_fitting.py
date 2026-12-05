@@ -358,14 +358,56 @@ def test_edit_fit_refuses_a_set_sharing_no_dofs_and_leaves_it_alone():
     assert project['FE'].coordinate == ['7Z+', '8Z+']
 
 
-def test_edit_fit_refuses_a_complex_set_and_says_so_before_it_is_clicked():
+def test_edit_fit_takes_a_complex_set_as_complex_modes_with_their_modal_a(validate):
+    # each mode's own modal A is carried, so the set comes back as it went in and its modes
+    # leave nothing of the FRF they synthesize
+    modal_a = [2j * 2 * np.pi * f * np.sqrt(1 - z ** 2) * 1.5
+               for f, z in zip([20.0, 50.0, 90.0], [0.01, 0.02, 0.015])]
+    complex_set = ShapeSet([20.0, 50.0, 90.0], [0.01, 0.02, 0.015], DOFS,
+                           PHI * np.exp(0.3j * np.arange(len(DOFS)))[None, :],
+                           modal_mass=modal_a, mass_unit='kg')
+    project = _project_of(H=_frf(truth=complex_set), C=complex_set)
+    assert _row_of(project, ['H', 'C'], 'self.edit_fit')['ready']
+    fit = fitting.start(project, {'frf': 'H', 'shapes': 'C'})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    assert state['complex'] and len(state['modes']) == 3
+    session = fit.session
+    assert np.linalg.norm(session.residual_matrix()) < 1e-9 * np.linalg.norm(session.matrix)
+    published = session.shape_set()
+    assert published.is_complex
+    assert np.allclose(published.modal_mass, modal_a)
+    assert np.allclose(published.shape_matrix, complex_set.shape_matrix)
+    with pytest.raises(ProtocolError, match='take them back'):
+        fitting.act(fit, 'fit.complex', {'complex': False})
+
+
+def test_edit_fit_refuses_a_complex_set_with_no_modal_a_and_says_so_before_it_is_clicked():
     complex_set = ShapeSet([20.0, 50.0, 90.0], [0.01, 0.02, 0.015], DOFS, PHI * np.exp(0.2j),
-                           modal_mass=[2j, 2j, 2j], mass_unit='kg')
+                           modal_mass=[2j, 0.0, 2j], mass_unit='kg')
     project = _project_of(H=_frf(), C=complex_set)
     row = _row_of(project, ['H', 'C'], 'self.edit_fit')
-    assert not row['ready'] and 'complex' in row['reason']
-    with pytest.raises(ProtocolError, match='complex'):
+    assert not row['ready'] and 'modal A' in row['reason']
+    with pytest.raises(ProtocolError, match='modal A'):
         fitting.start(project, {'frf': 'H', 'shapes': 'C'})
+
+
+def test_the_kind_of_mode_is_chosen_before_the_first_confirm(project, validate):
+    fit = fitting.start(project, {'frf': 'FRF'})
+    assert fitting.state(fit)['complex'] is False
+    fitting.act(fit, 'fit.complex', {'complex': True})
+    fitting.act(fit, 'fit.confirm', {})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    assert state['complex'] is True
+    assert fit.session.modes[0]['shape'].dtype == np.complex128
+    with pytest.raises(ProtocolError, match='1 mode is confirmed as complex modes'):
+        fitting.act(fit, 'fit.complex', {'complex': False})
+    with pytest.raises(ProtocolError, match='"complex", true or false'):
+        fitting.act(fit, 'fit.complex', {'complex': 'yes'})
+    name = fitting.publish(project, fit, {})
+    assert project[name].is_complex
+    assert 'complex_modes=True' in project.journal[-1]
 
 
 def test_edit_fit_keeps_the_dofs_it_does_not_fit_and_what_else_the_set_held():
@@ -672,3 +714,19 @@ def test_an_frf_of_two_quantities_is_not_fitted_and_the_rows_say_why(project):
     assert not rows['self.fit']['ready'] and 'a fit takes one quantity' in rows['self.fit']['reason']
     with pytest.raises(ProtocolError, match='a fit takes one quantity'):
         fitting.start(project, {'frf': 'FRF'})
+
+
+def test_each_mode_carries_the_phase_collinearity_it_was_fitted_from(project, validate):
+    # measured on the fit, so a mode adopted from a set has none, and the state says so
+    fit = fitting.start(project, {'frf': 'FRF'})
+    fitting.act(fit, 'fit.fit', {})
+    previewed = fitting.state(fit)
+    assert 0.0 < previewed['preview']['mpc'] <= 1.0
+    fitting.act(fit, 'fit.confirm', {})
+    confirmed = fitting.state(fit)
+    validate(frames.to_wire(confirmed)[0], 'fitState')
+    assert confirmed['modes'][0]['mpc'] == pytest.approx(previewed['preview']['mpc'])
+    name = fitting.publish(project, fit, {})
+    edit = fitting.state(fitting.start(project, {'frf': 'FRF', 'shapes': name}))
+    validate(frames.to_wire(edit)[0], 'fitState')
+    assert edit['modes'][0]['mpc'] is None

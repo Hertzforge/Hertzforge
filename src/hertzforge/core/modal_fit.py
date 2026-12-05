@@ -158,8 +158,13 @@ def _missing_pairs(responses: list[str], references: list[str],
 def _adoption_refusal(shapes: ShapeSet) -> str:
     """Why a fit cannot hold this set's modes as they are, or ''."""
     if shapes.is_complex:
-        return ('it is a complex shape set and a fit holds real normal modes, so its phases '
-                'would be lost; fit a new set instead')
+        modal_a = np.asarray(shapes.modal_mass)
+        if not np.all(np.isfinite(modal_a)) or np.any(modal_a == 0.0):
+            return 'its modal A is not finite and nonzero for every mode, as a complex fit needs'
+        if np.any(np.asarray(shapes.frequency) == 0.0):
+            return ('it holds a complex mode at 0 Hz, which has no pole pair for a complex fit '
+                    'to hold')
+        return ''
     if np.iscomplexobj(shapes.modal_mass) or not np.all(shapes.modal_mass > 0.0):
         return 'its modal masses are not all real and positive, as a fit\'s scaling needs'
     return ''
@@ -239,8 +244,24 @@ def prominence(values: Any, peaks: Any, window: int) -> np.ndarray:
     return out
 
 
+def phase_collinearity(vector: np.ndarray) -> float:
+    """The modal phase collinearity (MPC) of a complex shape, |v^T v|^2 / (v^H v)^2:
+    1 when every DOF moves in phase or in antiphase (a real normal mode, at any overall
+    phase), falling toward 0 as the DOFs' phases spread. NaN for an all-zero vector.
+
+    It is the eigenvalue form of the collinearity of the shape's real and imaginary parts
+    plotted against each other, (l1 - l2)^2 / (l1 + l2)^2, written without the eigenvalues.
+    """
+    vector = np.asarray(vector)
+    size = float(np.vdot(vector, vector).real)
+    if size == 0.0:
+        return float('nan')
+    return float(abs(np.sum(vector * vector)) ** 2 / size ** 2)
+
+
 class ModalFitSession:
-    """An interactive fit of real normal modes to one FRF set.
+    """An interactive fit of modes to one FRF set: real normal modes, or
+    complex modes with `complex_modes` (`set_complex`).
 
     `frf` is the measured FRF. `records` picks which of its records
     take part, all of them when None; they must hold every response
@@ -264,7 +285,7 @@ class ModalFitSession:
     """
 
     def __init__(self, frf: Frf, records: Sequence[int] | None = None,
-                 coherence: Any | None = None) -> None:
+                 coherence: Any | None = None, complex_modes: bool = False) -> None:
         self.frf: Frf = frf
         self.rows: list[int] = (list(range(frf.num_records)) if records is None
                      else [int(i) for i in records])
@@ -280,6 +301,8 @@ class ModalFitSession:
         self.power: int = measured_power(frf, self.rows)
         #: the indicator drawn, searched by Find Mode and read for Q (`set_indicator`)
         self.indicator: str = 'cmif'
+        #: whether the modes fitted are complex (`set_complex`)
+        self.complex_modes: bool = bool(complex_modes)
         lines = np.asarray(frf.abscissa, dtype=np.float64)
         matrix = np.zeros((len(lines), len(self.responses), len(self.references)),
                           dtype=np.complex128)
@@ -380,13 +403,15 @@ class ModalFitSession:
         adopted modes are replayed in frequency order. A new suggestion is
         made afterward.
 
-        What the session cannot hold faithfully raises ValueError rather
-        than be published over: a complex set (the session's modes are real
-        and second order), a modal mass that is not real and positive, and
-        a set with no value at one of this session's DOFs
-        (`adoptable_records` gives the records it can start on). A modal
-        mass other than one is carried as the same residues at unit modal
-        mass and given back in `shape_set`. The set's DOFs this session
+        A complex set makes the session fit complex modes (`set_complex`),
+        each mode carried with its own modal A; a real set, real ones. What
+        the session cannot hold faithfully raises ValueError rather than be
+        published over: a real set's modal mass that is not real and
+        positive, a complex set's modal A that is zero or not finite or a
+        complex mode at 0 Hz, and a set with no value at one of this
+        session's DOFs (`adoptable_records` gives the records it can start
+        on). A real set's modal mass other than one is carried as the same
+        residues at unit modal mass and given back in `shape_set`. The set's DOFs this session
         does not fit are kept, scaled with their mode, and while there are
         any a new mode cannot be confirmed, since it would have no value
         there.
@@ -408,7 +433,30 @@ class ModalFitSession:
                 if _split_sign(dof)[0] not in ours]
         self.kept = [shapes.coordinate[k] for k in kept]
         self._adopted = shapes
+        self.complex_modes = shapes.is_complex
+        self.preview = None
         for m in range(shapes.num_shapes):
+            if self.complex_modes:
+                shape = shapes.shape_matrix[m, columns] * signs
+                modal_a = complex(shapes.modal_mass[m])
+                self.modes.append({
+                    'frequency': float(shapes.frequency[m]),
+                    'damping': float(shapes.damping[m]),
+                    'shape': shape,
+                    'participation': shape[[self.coordinate.index(dof)
+                                            for dof in self.references]] / modal_a,
+                    'modal_a': modal_a,
+                    'scaled': not shapes.unscaled,
+                    'description': shapes.description[m],
+                    'comment': shapes.comment[m],
+                    'modal_damping': (None if shapes.modal_damping is None
+                                      else shapes.modal_damping[m]),
+                    'adopted': shape.copy(),
+                    'kept': shapes.shape_matrix[m, kept],
+                    'pick': (float(shapes.frequency[m]), float(shapes.damping[m]))})
+                self.confirmed.append((float(shapes.frequency[m]),
+                                       float(shapes.damping[m])))
+                continue
             mass = float(shapes.modal_mass[m])
             shape = shapes.shape_matrix[m, columns] * signs / np.sqrt(mass)
             self.modes.append({'frequency': float(shapes.frequency[m]),
@@ -444,12 +492,70 @@ class ModalFitSession:
         other powers that line is unbounded and contributes nothing here
         rather than a NaN that stops the whole residual's SVD converging.
         """
-        q = self._mode_scalars(mode)
+        return np.einsum('fc,cjk->fjk', self._basis(mode), self._mode_flat(mode))
+
+    def _basis(self, mode, omega=None):
+        """This mode's frequency response as the columns its residues multiply, (lines,
+        columns), at every line or at `omega`.
+
+        A real mode has one column, `_mode_scalars`, multiplied by its real residues. A complex
+        mode with pole l and residue matrix R responds as (iw)^p [R/(iw - l) + conj(R)/(iw -
+        conj(l))], the first-order form of `ShapeSet.synthesize_frf`. That is linear in the
+        real and imaginary parts of R, so it has two columns, (iw)^p (g + g') and
+        i (iw)^p (g - g') with g = 1/(iw - l) and g' its conjugate pole's, and the fit's and
+        Refine's least squares stay linear and real.
+        """
+        if not self.complex_modes:
+            return self._mode_scalars(mode, omega)[:, None]
+        first, second = self._pole_terms(mode, omega)
+        return np.stack([first + second, 1j * (first - second)], axis=1)
+
+    def _pole_terms(self, mode, omega=None):
+        """A complex mode's two pole terms, (iw)^p/(iw - l) and (iw)^p/(iw - conj(l)), with
+        l = -z w_r + i w_r sqrt(1 - z^2), as `ShapeSet.synthesize_frf` places it."""
+        omega = self.omega if omega is None else omega
+        omega_r = 2.0 * np.pi * mode['frequency']
+        zeta = mode['damping']
+        pole = -zeta * omega_r + 1j * omega_r * np.sqrt(1.0 - zeta ** 2)
+        lift = (1j * omega) ** self.power
+        return lift / (1j * omega - pole), lift / (1j * omega - np.conj(pole))
+
+    def _residue(self, mode):
+        """This mode's residue matrix, (responses, references): its shape at the responses
+        times its participation. Real for a real mode; the first-order residue for a complex
+        one."""
+        return np.outer(mode['shape'][:len(self.responses)], self._participation(mode))
+
+    def _mode_flat(self, mode):
+        """The residues each `_basis` column multiplies, (columns, responses, references): the
+        residue matrix of a real mode, the real and imaginary parts of a complex one's."""
+        residue = self._residue(mode)
+        if not self.complex_modes:
+            return residue[None]
+        return np.stack([residue.real, residue.imag])
+
+    def _participation(self, mode):
+        """What this mode's shape at the responses is multiplied by, one value per
+        reference, to give its residues: the residues its fit found, on the shape's scale.
+
+        A fitted mode keeps these apart from its shape at the references. The shape is
+        mass-normalized from the drive points' votes, which ties a drive point's
+        participation to its own response value, and that reciprocal form is not what the
+        least squares fitted: on the plate it differed from the fit by up to 46 %, and the
+        residual rose with each mode confirmed after the eighth. The residual, the synthesis
+        and Refine use the fit; the published set carries the shapes. An adopted mode has
+        no fit of its own and participates as its shape says.
+        """
+        if 'participation' in mode:
+            return mode['participation']
         shape = mode['shape']
-        residue = np.outer(shape[:len(self.responses)],
-                           [shape[self.coordinate.index(dof)]
-                            for dof in self.references])
-        return q[:, None, None] * residue[None, :, :]
+        return np.array([shape[self.coordinate.index(dof)] for dof in self.references])
+
+    def _fitted_participation(self, shape, direction, residues):
+        """The participation that gives back `outer(direction, residues)` exactly with the
+        shape `_shape_from` made of them, which is the direction times a signed scale."""
+        along = float(direction @ shape[:len(self.responses)])
+        return residues / along if along else np.zeros_like(residues)
 
     def _mode_scalars(self, mode, omega=None):
         """This mode's frequency response, one complex value per line, or at
@@ -505,8 +611,9 @@ class ModalFitSession:
         computed without building the synthesis matrix.
 
         The modal synthesis of m modes has rank m: each mode adds
-        `q_k(w) * outer(shape, participation)`, so the whole matrix is
-        `U diag(q(w)) V^T` with U and V constant over frequency.
+        `q_k(w) * outer(shape, participation)` (a complex mode adds two such
+        terms, `_factors`), so the whole matrix is `U diag(q(w)) V^T` with U
+        and V constant over frequency.
         Singular values do not change under a matrix with orthonormal
         columns on the left or orthonormal rows on the right, so U and V
         are each QR-factored once, and the SVD at each line is taken of
@@ -530,18 +637,8 @@ class ModalFitSession:
             modes.append(self.preview)
         if not modes:
             return None
-        left = np.stack([mode['shape'][:len(self.responses)]
-                         for mode in modes], axis=1)
-        right = np.stack(
-            [[mode['shape'][self.coordinate.index(dof)]
-              for dof in self.references] for mode in modes], axis=1)
-        scalars = np.stack([self._mode_scalars(mode) for mode in modes],
-                           axis=1)                       # (freqs, m)
+        left, right, scalars = self._factors(modes)
         full = min(len(self.responses), len(self.references))
-        if self.indicator != 'cmif':
-            # a fit's shapes are real (a complex set is refused), so the quadrature part of
-            # U diag(q) V^T is U diag(part of q) V^T and the factoring holds
-            scalars = quadrature(scalars, self.power)
         r_left = np.linalg.qr(left, mode='r')            # (min(nr,m), m)
         r_right = np.linalg.qr(right, mode='r')          # (min(nc,m), m)
         core = np.einsum('im,fm,jm->fij', r_left, scalars, r_right)
@@ -551,6 +648,41 @@ class ModalFitSession:
                 singular, np.zeros((full - singular.shape[0],
                                     singular.shape[1]))])
         return singular
+
+    def _factors(self, modes):
+        """The synthesis of `modes` as U diag(q(w)) V^T, under the indicator: (U, V, q), U
+        (responses, n), V (references, n), q (lines, n).
+
+        A real mode is one column: its shape, its participation and `_mode_scalars`, all of the
+        first two real, so the quadrature part of the term is the quadrature part of the
+        scalar. A complex mode is two, the residue's factors with the first pole term and their
+        conjugates with the second (`_basis`). Its quadrature part, the real or the imaginary
+        part of the term, is (T + conj T)/2 or (T - conj T)/2i, and conj T is the same two
+        columns with the scalars conjugated and swapped, so the factoring holds with the
+        scalars combined.
+        """
+        lefts, rights, scalars = [], [], []
+        for mode in modes:
+            shape = mode['shape'][:len(self.responses)]
+            participation = self._participation(mode)
+            if not self.complex_modes:
+                q = self._mode_scalars(mode)
+                lefts.append(shape)
+                rights.append(participation)
+                scalars.append(q if self.indicator == 'cmif' else quadrature(q, self.power))
+                continue
+            first, second = self._pole_terms(mode)
+            if self.indicator != 'cmif':
+                if self.power == 1:
+                    first, second = ((first + np.conj(second)) / 2.0,
+                                     (second + np.conj(first)) / 2.0)
+                else:
+                    first, second = ((first - np.conj(second)) / 2j,
+                                     (second - np.conj(first)) / 2j)
+            lefts += [shape, np.conj(shape)]
+            rights += [participation, np.conj(participation)]
+            scalars += [first, second]
+        return np.stack(lefts, axis=1), np.stack(rights, axis=1), np.stack(scalars, axis=1)
 
     def synthesis_records(self, include_preview: bool = True) -> np.ndarray:
         """The synthesis of the confirmed modes, and of the previewed mode
@@ -593,6 +725,27 @@ class ModalFitSession:
             raise ValueError(f'the indicator is one of {", ".join(INDICATORS)}; '
                              f'not {indicator!r}')
         self.indicator = indicator
+
+    def set_complex(self, complex_modes: bool) -> None:
+        """Fit complex modes (True) or real normal modes (False) from the next fit on.
+
+        A complex mode has a complex shape and participation, and its pole and the pole's
+        conjugate each carry a residue, the second the conjugate of the first, so the points'
+        phases may spread as a non-proportionally damped structure's do (`_basis`). Its scale is
+        modal A, set to 2i w_d (w_d the damped natural frequency) and fixed by the drive
+        points, which gives a real mode the shape it has mass-normalized. Refused while modes
+        are confirmed, since one set holds one kind; any preview is dropped.
+        """
+        if bool(complex_modes) == self.complex_modes:
+            return
+        if self.modes:
+            raise ValueError(
+                f'{len(self.modes)} {"mode is" if len(self.modes) == 1 else "modes are"} '
+                f'confirmed as {"complex" if self.complex_modes else "real"} modes, and one '
+                'set holds one kind; take them back to fit '
+                f'{"real" if self.complex_modes else "complex"} modes')
+        self.complex_modes = bool(complex_modes)
+        self.preview = None
 
     def _indicated(self, matrix: np.ndarray) -> np.ndarray:
         """`matrix` as the indicator decomposes it: itself, or its quadrature part."""
@@ -791,9 +944,23 @@ class ModalFitSession:
         lying entirely in their span. Two SVDs of one line, on a Find
         Mode click — never on the drag path.
         """
+        # A confirmed mode narrower than a line is that line, not a
+        # resonance with a width a second mode could share, so nothing more
+        # is offered inside its claim by shape. A one-line spike forty times
+        # its neighbors on the plate's FRFs took four of five automatic
+        # modes, each at the search's least damping, once each confirm took
+        # out exactly what its fit found: the real-mode fit leaves the
+        # line's complex part, which lies outside the confirmed shapes' span
+        # and so passed the test below. The plate's repeated pair at
+        # 1142 Hz, 2 % wide, is still found.
+        here = self.frequencies[index]
+        if any(abs(here - mode['frequency']) <= self._claim(mode)
+               and mode['damping'] * mode['frequency'] < 0.5 * self._spacing(index)
+               for mode in self.modes):
+            return False
         covering = [mode['shape'][:len(self.responses)]
                     for mode in self.modes
-                    if abs(self.frequencies[index] - mode['frequency'])
+                    if abs(here - mode['frequency'])
                     <= self._claim(mode)]
         basis = np.array([shape for shape in covering
                           if np.vdot(shape, shape).real > 0.0]).T
@@ -1064,14 +1231,22 @@ class ModalFitSession:
         the peak line, rotated to the nearest real vector; the residues
         come from a least-squares fit of the SDOF term over the half-power
         band, one per reference; a drive point ties down the
-        mass-normalized scale.
+        mass-normalized scale. The residues are kept beside the shape as
+        its participation (`_participation`), which is what the residual
+        loses when the mode is confirmed.
         """
         index = int(np.argmin(np.abs(self.frequencies - frequency)))
 
         band = self._band(index)
         q = self._mode_scalars({'frequency': frequency, 'damping': damping}, self.omega[band])
-        direction = (self._line_direction(index) if self.weights is None
-                     else self._band_direction(index, band, q))
+        if self.weights is None:
+            measured, weights = self._line_vector(index), 1.0
+        else:
+            measured, weights = self._band_vector(index, band, q)
+        if self.complex_modes:
+            return self._fit_complex_mode(frequency, damping, description, pin, index, band,
+                                          measured)
+        direction = self._nearest_real(measured, weights)
         projected, root = self._projected(direction, band)
         q = q * root
         weight = float(np.sum(np.abs(q) ** 2)) or 1.0
@@ -1109,7 +1284,127 @@ class ModalFitSession:
         shape, scaled = self._shape_from(direction, residues)
         return {'frequency': frequency, 'damping': damping,
                 'shape': shape, 'description': description,
-                'scaled': scaled}
+                'scaled': scaled,
+                'participation': self._fitted_participation(shape, direction, residues),
+                'mpc': phase_collinearity(measured)}
+
+    def _fit_complex_mode(self, frequency, damping, description, pin, index, band, measured):
+        """One complex mode from the residual (`_fit_mode`, `set_complex`).
+
+        The shape direction is the complex shape the residual gives at the
+        line, kept complex. Each reference's participation is a complex
+        least squares of the first-order term over the band, every response
+        at its weight with coherence: the residual's column for that
+        reference against direction times participation on the first pole
+        term and their conjugates on the second, which is linear in the
+        participation's real and imaginary parts. A held damping scales the
+        result to meet the curve drawn, as for a real mode.
+        """
+        mode = {'frequency': frequency, 'damping': damping}
+        norm = float(np.linalg.norm(measured))
+        direction = measured / norm if norm else measured
+        first, second = self._pole_terms(mode, self.omega[band])
+        # (lines, responses) for the participation's real and imaginary parts
+        along_real = (first[:, None] * direction[None, :]
+                      + second[:, None] * np.conj(direction)[None, :])
+        along_imag = 1j * (first[:, None] * direction[None, :]
+                           - second[:, None] * np.conj(direction)[None, :])
+        root = (np.ones((len(first), len(self.responses))) if self.weights is None
+                else np.sqrt(self.weights[band]))
+        columns = np.stack([(along_real * root).ravel(), (along_imag * root).ravel()], axis=1)
+        stacked = np.vstack([columns.real, columns.imag])
+        residual = self.residual_matrix()[band] * root[:, :, None]
+        targets = residual.reshape(-1, len(self.references))
+        solved = np.linalg.lstsq(stacked, np.vstack([targets.real, targets.imag]),
+                                 rcond=None)[0]
+        participation = solved[0] + 1j * solved[1]
+        if not pin:
+            participation = participation * self._whole_residual_share(mode, direction,
+                                                                       participation)
+        if pin:
+            term = self._mode_term_at(mode, direction, participation, index)
+            base = float(np.linalg.svd(self._indicated(term), compute_uv=False)[0])
+            target = float(self._indicator_curve()[index])
+            if base > 0 and np.isfinite(base) and target > 0:
+                participation = participation * float(np.clip(target / base, 0.25, 4.0))
+        shape, scaled, fitted, modal_a = self._complex_shape_from(direction, participation,
+                                                                  frequency, damping)
+        return {'frequency': frequency, 'damping': damping,
+                'shape': shape, 'description': description,
+                'scaled': scaled, 'participation': fitted, 'modal_a': modal_a,
+                'mpc': phase_collinearity(measured)}
+
+    def _whole_residual_share(self, mode, left, right):
+        """The factor, from 0 to 1, a complex mode fitted over its band is
+        scaled by so it explains the most of the whole residual: the least
+        squares of one real scale over every line, each channel at its
+        weight with coherence.
+
+        The band's least squares cannot raise the residual over the band,
+        but it says nothing of the lines outside it, and a complex mode's
+        term does not die away there as a real mode's does. Any real part of
+        its first-order residue answers in accelerance as a term growing in
+        proportion to frequency above the pole, where a real mode's tends to
+        its mass line. On the plate survey's FRFs the automatic loop picked
+        complex modes at 3 to 18 Hz from noise, each fitted over a band a
+        few lines wide, and their tails took the resynthesis error over the
+        whole range to 4.7 times the measurement. Scaled so, a confirmed
+        mode never raises the whole residual, and a mode the band fits well
+        keeps a factor of one.
+        """
+        first, second = self._pole_terms(mode)
+        residue = np.outer(left, right)
+        with np.errstate(invalid='ignore', over='ignore'):
+            term = (first[:, None, None] * residue[None]
+                    + second[:, None, None] * np.conj(residue)[None])
+        residual = self.residual_matrix()
+        if self.weights is not None:
+            root = np.sqrt(self.weights)[:, :, None]
+            term, residual = term * root, residual * root
+        size = float(np.sum(np.abs(term) ** 2))
+        if not np.isfinite(size) or size <= 0.0:
+            return 1.0
+        share = float(np.real(np.vdot(term, residual))) / size
+        return float(np.clip(share, 0.0, 1.0))
+
+    def _mode_term_at(self, mode, left, right, index):
+        """A complex mode's term at one line, (responses, references), from its residue's
+        factors."""
+        first, second = self._pole_terms(mode, self.omega[[index]])
+        residue = np.outer(left, right)
+        return first[0] * residue + second[0] * np.conj(residue)
+
+    def _complex_shape_from(self, direction, residues, frequency, damping):
+        """(shape over the coordinate, scaled?, participation, modal A) of a complex mode
+        from a unit complex direction and one first-order residue per reference.
+
+        Modal A is 2i w_d, the value that makes the first-order form of a real
+        mass-normalized mode give its second-order FRF (`ShapeSet.synthesize_frf`), so a
+        nearly real mode comes out with nearly its mass-normalized shape. A drive point's
+        residue is psi_k^2 / A, and with psi = c * direction each drive point gives
+        c^2 = A residue_k / direction_k; the votes are averaged weighted by |direction_k|^2,
+        as `_shape_from` weights a real mode's, since a drive near a node has no standing on
+        scale. Without a drive point, c is the root of |A| times the residues' length and the
+        flag says the scale is a convention.
+        """
+        omega_d = 2.0 * np.pi * frequency * np.sqrt(1.0 - damping ** 2)
+        modal_a = 2j * omega_d
+        row = {dof: k for k, dof in enumerate(self.responses)}
+        votes = [(modal_a * residues[k] / direction[row[dof]], abs(direction[row[dof]]) ** 2)
+                 for k, dof in enumerate(self.references)
+                 if dof in row and abs(direction[row[dof]]) > 1e-6]
+        if votes:
+            squared = sum(v * w for v, w in votes) / sum(w for _v, w in votes)
+        else:
+            squared = abs(modal_a) * float(np.linalg.norm(residues))
+        scale = np.sqrt(complex(squared)) if squared != 0 else 1.0
+        shape = np.empty(len(self.coordinate), dtype=np.complex128)
+        shape[:len(self.responses)] = scale * direction
+        participation = residues / scale
+        for position, dof in enumerate(self.coordinate[len(self.responses):],
+                                       start=len(self.responses)):
+            shape[position] = modal_a * participation[self.references.index(dof)]
+        return shape, bool(votes), participation, modal_a
 
     @staticmethod
     def _nearest_real(vector, weights=1.0):
@@ -1121,15 +1416,19 @@ class ModalFitSession:
         return direction / norm if norm else direction
 
     def _line_direction(self, index):
-        """The shape direction the residual gives at one line. With coherence
+        """The shape direction the residual gives at one line, real (`_line_vector`)."""
+        return self._nearest_real(self._line_vector(index))
+
+    def _line_vector(self, index):
+        """The complex shape the residual gives at one line. With coherence
         the references' pattern comes from the channels at their weights, and
         each channel's value is then its own least squares on that pattern,
         which no weight on the channel alone can change."""
         line = self.residual_matrix()[index]
         if self.weights is None:
             u, _s, _vh = np.linalg.svd(line)
-            return self._nearest_real(u[:, 0])
-        return self._nearest_real(line @ self._reference_pattern(index))
+            return u[:, 0]
+        return line @ self._reference_pattern(index)
 
     def _reference_pattern(self, index):
         """The references' pattern at a line, the channels at their weights."""
@@ -1138,17 +1437,18 @@ class ModalFitSession:
         _u, _s, vh = np.linalg.svd(line * root, full_matrices=False)
         return vh[0].conj()
 
-    def _band_direction(self, index, band, q):
-        """The shape direction over a band with coherence: each channel's
-        weighted least squares on this mode's SDOF term, so the channel's
-        better lines set its value where one line would carry its noise."""
+    def _band_vector(self, index, band, q):
+        """The complex shape over a band with coherence, and the channels'
+        mean weights: each channel's weighted least squares on this mode's
+        SDOF term, so the channel's better lines set its value where one
+        line would carry its noise."""
         lines = self.weights[band]
         along = self.residual_matrix()[band] @ self._reference_pattern(index)
         above = np.sum(lines * np.conj(q)[:, None] * along, axis=0)
         below = np.sum(lines * (np.abs(q) ** 2)[:, None], axis=0)
         values = np.divide(above, below, out=np.zeros_like(above),
                            where=below > 0.0)
-        return self._nearest_real(values, lines.mean(axis=0))
+        return values, lines.mean(axis=0)
 
     def _projected(self, direction, band):
         """The residual over a band projected on a direction, (lines,
@@ -1277,21 +1577,20 @@ class ModalFitSession:
             reach = max(round(half_width / self._spacing(index)), 2)
             bands.append((max(index - reach, 0),
                           min(index + reach + 1, len(self.frequencies))))
-        # (lines, modes), every mode's own term, the 0 Hz line of a rigid
-        # one included
-        scalars = np.stack([self._mode_scalars(mode) for mode in self.modes],
-                           axis=1)
+        # (lines, columns), every mode's own terms (`_basis`: one column a
+        # real mode, two a complex one), the 0 Hz line of a rigid one included
+        scalars = np.concatenate([self._basis(mode) for mode in self.modes], axis=1)
         count = len(self.modes)
+        width = 2 if self.complex_modes else 1
         responses, references = len(self.responses), len(self.references)
+
+        def columns(rows):
+            return [r * width + c for r in rows for c in range(width)]
+
         # the sequential answer, as residue matrices: the ridge's prior
         # and the ladder's safety net
-        prior = []
-        for mode in self.modes:
-            phi = mode['shape'][:responses]
-            psi = np.array([mode['shape'][self.coordinate.index(dof)]
-                            for dof in self.references])
-            prior.append(np.outer(phi, psi))
-        prior = np.stack(prior).reshape(count, -1)
+        prior = np.concatenate([self._mode_flat(mode).reshape(width, -1)
+                                for mode in self.modes])
 
         # Modes couple through the solve only when their bands overlap.
         # An accelerance SDOF term tends to a constant at frequencies
@@ -1317,8 +1616,7 @@ class ModalFitSession:
                 current = [r]
         clusters.append(current)
 
-        refined = [(mode['frequency'], mode['damping'], mode['shape'], mode['scaled'])
-                   for mode in self.modes]
+        refined = [(mode['frequency'], mode['damping'], {}) for mode in self.modes]
         for members in clusters:
             if len(members) == 1:
                 # A cluster of one has nobody to borrow from, and
@@ -1336,30 +1634,31 @@ class ModalFitSession:
             others = [r for r in range(count) if r not in members]
             background = np.zeros((len(lines), responses, references), dtype=np.complex128)
             if others:
-                background += (scalars[lines][:, others] @ prior[others]).reshape(
+                background += (scalars[lines][:, columns(others)]
+                               @ prior[columns(others)]).reshape(
                     len(lines), responses, references)
             poles = [(self.modes[r]['frequency'], self.modes[r]['damping']) for r in members]
-            score, shapes = self._ladder(lines, background, scalars[lines][:, members],
-                                         prior[members])
+            score, shapes = self._ladder(lines, background, scalars[lines][:, columns(members)],
+                                         prior[columns(members)], poles)
             searched = self._joint_poles(lines, self.matrix[lines] - background, poles)
             if searched is not None:
-                trial = np.stack([self._mode_scalars({'frequency': f, 'damping': z},
-                                                     self.omega[lines])
-                                  for f, z in searched], axis=1)
-                moved, moved_shapes = self._ladder(lines, background, trial, prior[members])
+                trial = np.concatenate([self._basis({'frequency': f, 'damping': z},
+                                                    self.omega[lines])
+                                        for f, z in searched], axis=1)
+                moved, moved_shapes = self._ladder(lines, background, trial,
+                                                   prior[columns(members)], searched)
                 # better by more than rounding: poles that were already
                 # right must not drift by a last digit from one machine's
                 # arithmetic to another's
                 if moved < score - 1e-9:
                     poles, shapes = searched, moved_shapes
-            for r, (frequency, damping), (shape, scaled) in zip(members, poles, shapes):
-                refined[r] = (frequency, damping, shape, scaled)
+            for r, (frequency, damping), fitted in zip(members, poles, shapes):
+                refined[r] = (frequency, damping, fitted)
 
-        for mode, (frequency, damping, shape, scaled) in zip(self.modes, refined):
+        for mode, (frequency, damping, fitted) in zip(self.modes, refined):
             mode['frequency'] = float(frequency)
             mode['damping'] = float(damping)
-            mode['shape'] = shape
-            mode['scaled'] = scaled
+            mode.update(fitted)
         self.modes.sort(key=lambda entry: entry['frequency'])
         # the caches stamp on the frequencies and dampings, which may not
         # have changed — the shapes did, so the residual is stale and must
@@ -1371,14 +1670,15 @@ class ModalFitSession:
         self.preview = None
         return count
 
-    def _ladder(self, lines, background, basis, prior):
-        """(score, [(shape, scaled) per mode]) of the refine's best
-        candidate for one cluster, at the poles `basis` holds.
+    def _ladder(self, lines, background, basis, prior, poles):
+        """(score, [what each mode's dict takes]) of the refine's best
+        candidate for one cluster, at `poles`, the (frequency, damping) the
+        columns of `basis` hold.
 
         `lines` are the cluster's lines, `background` the other modes over
-        them (lines, responses, references), `basis` the cluster's SDOF
-        terms (lines, modes) and `prior` its current residues (modes,
-        responses x references). The score is how far the synthesized
+        them (lines, responses, references), `basis` the cluster's terms
+        (lines, columns; `_basis`) and `prior` its current residues
+        (columns, responses x references). The score is how far the synthesized
         CMIF lies from the measured one over these lines, relative to the
         measured one.
         """
@@ -1402,20 +1702,31 @@ class ModalFitSession:
             judged = self.matrix[lines] * trust
         s_measured = np.linalg.svd(judged, compute_uv=False)[:, 0]
         scale = float(np.linalg.norm(s_measured)) or 1.0
+        width = 2 if self.complex_modes else 1
         best = None
         for fraction in (0.0, 0.01, 0.05, 0.2, None):
             flat = (prior if fraction is None
                     else self._cluster_residues(lines, basis, target, prior, fraction))
             shapes, adopted = [], []
-            for row in flat:
-                matrix = row.reshape(responses, references)
+            for m, (frequency, damping) in enumerate(poles):
+                rows = flat[m * width:(m + 1) * width].reshape(width, responses, references)
+                matrix = rows[0] if width == 1 else rows[0] + 1j * rows[1]
                 u, _s, _vh = np.linalg.svd(matrix)
                 direction = u[:, 0]
-                shape, scaled = self._shape_from(direction, direction @ matrix)
-                shapes.append((shape, scaled))
-                adopted.append(np.outer(
-                    shape[:responses],
-                    [shape[self.coordinate.index(dof)] for dof in self.references]).ravel())
+                residues = np.conj(direction) @ matrix
+                if self.complex_modes:
+                    shape, scaled, participation, modal_a = self._complex_shape_from(
+                        direction, residues, frequency, damping)
+                    shapes.append({'shape': shape, 'scaled': scaled,
+                                   'participation': participation, 'modal_a': modal_a})
+                    residue = np.outer(shape[:responses], participation)
+                    adopted += [residue.real.ravel(), residue.imag.ravel()]
+                    continue
+                shape, scaled = self._shape_from(direction, residues)
+                participation = self._fitted_participation(shape, direction, residues)
+                shapes.append({'shape': shape, 'scaled': scaled,
+                               'participation': participation})
+                adopted.append(np.outer(shape[:responses], participation).ravel())
             synthesis = background + (basis @ np.stack(adopted)).reshape(
                 len(lines), responses, references)
             if trust is not None:
@@ -1472,7 +1783,7 @@ class ModalFitSession:
         taken out (lines, responses, references), and `poles` the current
         (frequency, damping) of each mode. Only the poles are nonlinear:
         for each trial set, the residues, one real value per mode and
-        record, are a linear least squares, and so are a mass line and a
+        record (one complex value for complex modes, `_basis`), are a linear least squares, and so are a mass line and a
         stiffness line per record for what modes below and above the band
         leave in it. The poles are then the ones whose least squares
         leaves the least behind (variable projection). With coherence,
@@ -1504,7 +1815,9 @@ class ModalFitSession:
         omega = self.omega[lines]
         start = np.array(poles, dtype=np.float64)
         n = len(start)
-        if np.any(omega <= 0.0) or np.any(start[:, 0] <= 0.0) or 2 * len(lines) <= n + 2:
+        width = 2 if self.complex_modes else 1
+        if (np.any(omega <= 0.0) or np.any(start[:, 0] <= 0.0)
+                or 2 * len(lines) <= width * n + 2):
             return None
         width = start[:, 0] * start[:, 1]
         residual_terms = [term / np.linalg.norm(term)
@@ -1540,8 +1853,8 @@ class ModalFitSession:
                 return out
 
             def leftover(x, found=found):
-                columns = [self._mode_scalars({'frequency': f, 'damping': z}, omega)
-                           for f, z in found(x)]
+                columns = [column for f, z in found(x)
+                           for column in self._basis({'frequency': f, 'damping': z}, omega).T]
                 stacked = np.stack(columns + residual_terms, axis=1)
                 q, _r = np.linalg.qr(np.vstack([stacked.real, stacked.imag]))
                 return (values - q @ (q.T @ values)).ravel()
@@ -1612,6 +1925,8 @@ class ModalFitSession:
         Returns a cost normalized by the projected residual's own size,
         so 0 is a perfect mode and 1 is having explained nothing.
         """
+        if self.complex_modes:
+            return self._complex_residual_cost(index, widest)
         direction = self._line_direction(index)
 
         band = self._search_band(index, widest)
@@ -1633,6 +1948,54 @@ class ModalFitSession:
             residues = np.real(np.conj(q) @ projected) / weight
             left = projected - q[:, None] * residues[None, :]
             return float(np.sum(np.abs(left) ** 2)) / total
+
+        return cost
+
+    def _complex_residual_cost(self, index, widest):
+        """`_residual_cost` for complex modes: the residual over the band is
+        projected on the complex shape at the line, and each trial pole's
+        first-order term (`_basis`) is fitted with a complex participation.
+
+        The projection of the conjugate pole's term on the direction is not
+        the direction's own: with d the unit shape, d^H conj(d) = sum
+        conj(d)^2, which is 1 for a real shape and falls toward 0 as its
+        phases spread. Projected, the mode is root * L * g + beta * conj(L)
+        * g' per line, root and beta carrying each channel's weight with
+        coherence, linear in L's real and imaginary parts. A real-mode cost
+        put a 45-degree mode 0.03 Hz off at 50 Hz and 1 %, leaving 5 % of the
+        measurement in the residual.
+        """
+        vector = self._line_vector(index)
+        norm = float(np.linalg.norm(vector))
+        direction = vector / norm if norm else vector
+        band = self._search_band(index, widest)
+        omega = self.omega[band]
+        residual = self.residual_matrix()[band]
+        if self.weights is None:
+            projected = np.einsum('j,ljk->lk', np.conj(direction), residual)
+            root = np.ones(len(omega))
+            beta = np.full(len(omega), np.sum(np.conj(direction) ** 2))
+        else:
+            lines = self.weights[band]
+            root = np.sqrt(np.sum(lines * np.abs(direction) ** 2, axis=1))
+            safe = np.where(root > 0.0, root, 1.0)
+            projected = np.einsum('lj,ljk->lk', lines * np.conj(direction), residual) / safe[:, None]
+            beta = np.sum(lines * np.conj(direction) ** 2, axis=1) / safe
+        total = float(np.sum(np.abs(projected) ** 2)) or 1.0
+        stacked_target = np.vstack([projected.real, projected.imag])
+
+        def cost(frequency: float, damping: float) -> float:
+            with np.errstate(divide='ignore', invalid='ignore', over='ignore'):
+                first, second = self._pole_terms({'frequency': frequency, 'damping': damping},
+                                                 omega)
+            if not (np.all(np.isfinite(first)) and np.all(np.isfinite(second))):
+                return 1.0
+            columns = np.stack([root * first + beta * second,
+                                1j * (root * first - beta * second)], axis=1)
+            stacked = np.vstack([columns.real, columns.imag])
+            solved, *_ = np.linalg.lstsq(stacked, stacked_target, rcond=None)
+            left = stacked_target - stacked @ solved
+            return float(np.sum(left ** 2)) / total
 
         return cost
 
@@ -1820,7 +2183,7 @@ class ModalFitSession:
 
     def replay(self) -> dict[str, Any] | None:
         """What `Project.fit_modes` takes to fit these modes again: `at`,
-        `refine` and `records`. None when no call can: an adopted set's other
+        `refine`, `records` and `complex_modes`. None when no call can: an adopted set's other
         DOFs or modal mass are not in the FRF."""
         if self.kept or any(mode.get('modal_mass', 1.0) != 1.0 for mode in self.modes):
             return None
@@ -1828,7 +2191,8 @@ class ModalFitSession:
         at = [(*pick, described[pick]) if described.get(pick) else pick
               for pick in self.confirmed]
         every = self.rows == list(range(self.frf.num_records))
-        return {'at': at, 'refine': self.refined, 'records': None if every else list(self.rows)}
+        return {'at': at, 'refine': self.refined, 'records': None if every else list(self.rows),
+                'complex_modes': self.complex_modes}
 
     def shape_set(self) -> ShapeSet:
         """The confirmed modes as a ShapeSet, ready for the project.
@@ -1868,7 +2232,9 @@ class ModalFitSession:
             shape_matrix=np.array([self._published_shape(mode) for mode in self.modes]),
             description=[mode['description'] for mode in self.modes],
             comment=[mode.get('comment', '') for mode in self.modes],
-            modal_mass=[mode.get('modal_mass', 1.0) for mode in self.modes],
+            # a complex mode's scale is its modal A (`_complex_shape_from`)
+            modal_mass=[mode['modal_a'] if self.complex_modes else mode.get('modal_mass', 1.0)
+                        for mode in self.modes],
             # a mode the source never saw has no estimate of it
             modal_damping=([mode.get('modal_damping', np.nan) for mode in self.modes]
                            if carried else None),
@@ -1884,7 +2250,11 @@ class ModalFitSession:
         shape = mode['shape']
         if self.kept:
             before = mode['adopted']
-            size = float(before @ before)
-            factor = float(shape @ before) / size if size > 0.0 else 1.0
+            size = float(np.vdot(before, before).real)
+            factor = np.vdot(before, shape) / size if size > 0.0 else 1.0
+            if not self.complex_modes:
+                factor = float(np.real(factor))
             shape = np.concatenate([shape, factor * mode['kept']])
+        if self.complex_modes:
+            return shape
         return shape * np.sqrt(mode.get('modal_mass', 1.0))

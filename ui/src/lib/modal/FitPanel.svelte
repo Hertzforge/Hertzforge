@@ -18,6 +18,14 @@
 		['qmif', 'QMIF', "The singular values of the FRFs' quadrature part: the imaginary part of receptance and accelerance, the real part of mobility. Modes outside the band mostly fall in the other part, so close modes stand apart; it assumes nearly real modes"]
 	];
 	import { modeMarks } from './modeMarks';
+	/** The kinds of mode the fit can hold, as the toggle offers them. */
+	const KINDS: [boolean, string, string][] = [
+		[false, 'Real', 'Real normal modes: every point moves in phase or in antiphase, the shapes mass-normalized'],
+		[true, 'Complex', "Complex modes: each point has its own phase, as a structure with non-proportional damping moves, the shapes scaled by modal A. The MPC column shows how far a real fit's modes are from real"]
+	];
+	/** What the MPC column reads, and where it cannot be trusted. */
+	const MPC_TITLE =
+		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";
 
 	interface Props {
 		fit: FitState;
@@ -177,6 +185,15 @@
 						disabled={fit.busy !== null} onclick={() => fit.showIndicator(value)}>{label}</button>
 				{/each}
 			</div>
+			<!-- one set holds one kind of mode, so the kind is chosen before the first confirm -->
+			<div class="seg" role="radiogroup" aria-label="Mode kind" data-testid="fit-kind">
+				{#each KINDS as [value, label, title] (label)}
+					<button type="button" role="radio" data-testid="fit-kind-{label.toLowerCase()}"
+						title={s.modes.length ? `${title}. Take back the confirmed modes to change the kind: one set holds one kind` : title}
+						aria-checked={(s.complex ?? false) === value} class:on={(s.complex ?? false) === value}
+						disabled={fit.busy !== null || s.modes.length > 0} onclick={() => fit.fitComplex(value)}>{label}</button>
+				{/each}
+			</div>
 			<span class="sep"></span>
 			{#if s.modes.length}
 				<button class="btn ghost sm" data-testid="fit-refine" onclick={() => fit.refine()} disabled={fit.busy !== null}>Refine</button>
@@ -196,7 +213,7 @@
 		<div class="readout" data-testid="fit-pending">
 			<span>Cursor <b class="num">{formatFixed(s.pending.frequency, 4)}</b> Hz</span>
 			<span>Damping <b class="num" data-testid="fit-damping">{formatFixed((dragged ?? s.pending.damping) * 100, 3)}</b> %{s.pending.held || dragged !== null ? ' (held)' : ''}</span>
-			{#if s.preview}<span class="preview">Previewing the mode at {formatFixed(s.preview.frequency, 4)} Hz</span>{/if}
+			{#if s.preview}<span class="preview">Previewing the mode at {formatFixed(s.preview.frequency, 4)} Hz{#if s.preview.mpc != null}, <span data-testid="fit-preview-mpc" title={MPC_TITLE}>MPC <b class="num">{formatFixed(s.preview.mpc, 3)}</b></span>{/if}</span>{/if}
 			{#if s.indicator === 'qmif'}<span data-testid="fit-qmif-note" title="The QMIF is the CMIF of the FRFs' quadrature part. A strongly complex mode, or a channel with a phase error, puts part of each mode in the part left out: where the two disagree, trust the CMIF">QMIF: assumes nearly real modes</span>{/if}
 			{#if s.coherence}<span data-testid="fit-weighted" title="Each channel at each line counts by its coherence, γ²/(1 − γ²): a noisy line pulls the fit less">Weighted by {s.coherence}</span>{/if}
 			{#if s.half_power}
@@ -235,7 +252,7 @@
 		<div class="list">
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the table takes Delete for its picked rows) -->
 		<table class="modes" data-testid="fit-modes" aria-label="Confirmed modes" tabindex="0" onkeydown={tableKey}>
-			<thead><tr><th>Mode</th><th>Frequency (Hz)</th><th>Damping (%)</th><th>Description</th><th></th></tr></thead>
+			<thead><tr><th>Mode</th><th>Frequency (Hz)</th><th>Damping (%)</th><th title={MPC_TITLE}>MPC</th><th>Description</th><th></th></tr></thead>
 			<tbody>
 				{#each s.modes as md, i (`${i}:${md.frequency}:${md.damping}:${md.description}`)}
 					<tr data-testid="fit-mode-{i}" class:on={picked.includes(i)} aria-selected={picked.includes(i)} onclick={(e) => pickRow(e, i)}>
@@ -245,6 +262,7 @@
 							<input class="cell num" aria-label="Damping of mode {i + 1}, percent" data-testid="fit-mode-damping-{i}" value={formatFixed(md.damping * 100, 3)}
 								onchange={(e) => editDamping(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
 						</td>
+						<td class="num" data-testid="fit-mode-mpc-{i}" title={md.mpc == null ? 'Adopted from a set: the fit did not measure this mode' : MPC_TITLE}>{md.mpc == null ? '' : formatFixed(md.mpc, 3)}</td>
 						<td>
 							<input class="cell" aria-label="Description of mode {i + 1}" data-testid="fit-mode-description-{i}" value={md.description ?? ''}
 								onchange={(e) => editDescription(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
@@ -256,7 +274,7 @@
 						</td>
 					</tr>
 				{:else}
-					<tr><td colspan="5" class="muted">No mode confirmed yet. Find Mode, then Confirm Mode.</td></tr>
+					<tr><td colspan="6" class="muted">No mode confirmed yet. Find Mode, then Confirm Mode.</td></tr>
 				{/each}
 			</tbody>
 		</table>

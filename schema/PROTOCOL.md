@@ -1289,6 +1289,7 @@ project, and opening or starting another project ends it.
 | `fit.edit` | `{"mode","damping"?,"description"?}` | `{"fit","project"?}` |
 | `fit.residual` | `{"show"}` | `{"fit"}` |
 | `fit.indicator` | `{"indicator"}` | `{"fit"}` |
+| `fit.complex` | `{"complex"}` | `{"fit"}` |
 | `fit.publish` | `{"name"?}` | `{"name","project","fit"}` |
 | `fit.end` | `{}` | `{}` |
 
@@ -1312,7 +1313,11 @@ quadrature part of the FRF matrix: the imaginary part of receptance and accelera
 of mobility. The measured, synthesized and residual curves, the pending mode's curve, `fit.find`'s
 search and the half-power reading all follow it, the reading's crossings taken at half the peak on
 the QMIF; the fit's modes are fitted to the complex FRFs either way. The state's `indicator` says
-which is drawn. With
+which is drawn. `fit.complex` fits complex modes (`true`) or real normal modes (`false`, the
+default) from the next fit on: a complex mode has a complex shape and participation, its pole and
+the pole's conjugate each carrying a residue, and is published with its modal A, 2iω_d, set by the
+drive points. It is refused while any mode is confirmed, since one set holds one kind, and Edit Fit
+on a complex set fits complex modes. The state's `complex` says which. With
 `coherence`, the name of a coherence or multiple coherence in the project, `fit.start` weights each
 response at each line by γ²/(1-γ²) in the frequency and damping search, the residues and `fit.refine`,
 and `fit.find` reads the residual CMIF with each response at its median weight (`ModalFitSession`).
@@ -1326,8 +1331,11 @@ ends.
 
 `fit` is `{"frf","shapes","pending":{"frequency","damping","held"},"preview","modes":[...],"view"}`.
 `shapes` is the set the fit edits or last published, or null. `preview` is null or the previewed
-mode's `{"frequency","damping"}`; each of `modes` is `{"frequency","damping","description"}` in
-frequency order, damping a fraction of critical. `view` is a `spectrum` view, frames carrying its
+mode's `{"frequency","damping","mpc"}`; each of `modes` is `{"frequency","damping","description","mpc"}` in
+frequency order, damping a fraction of critical. `mpc` is the modal phase collinearity of the complex
+shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
+normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
+residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its
 arrays as `op.run` does: x `Frequency` Hz, y `CMIF` log, `link` `frequency`, the measured CMIF's
 first four singular values (`CMIF 1`...), the synthesis's (`CMIF 1, synthesized`...) each
 `follows` its measured line, and the pending mode's curve (`Pending mode`, role `reference`).
