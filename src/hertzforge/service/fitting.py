@@ -404,6 +404,5 @@ def _view(fit: Fit) -> dict[str, Any]:
 
 
 def _finite(x: Any, y: Any) -> tuple[np.ndarray, np.ndarray]:
-    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
-    kept = np.isfinite(x) & np.isfinite(y) & (y > 0)
-    return x[kept], y[kept]
+    """A curve on a log value axis over a linear frequency axis (`views.drawable_points`)."""
+    return v.drawable_points(x, y, positive=True)

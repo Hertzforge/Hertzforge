@@ -81,9 +81,8 @@ def amplitude_spectrum(project: Any, params: dict[str, Any]) -> list[dict]:
     drawn = [k for k in range(count) if spectrum.ordinate_dim[k] == quantity]
     lines = []
     for k in drawn:
-        y = np.asarray(spectrum.amplitude[k], dtype=float)
-        keep = np.isfinite(y) & (y > 0) & (f > 0)
-        lines.append(v.series(spectrum.label(k), 'measured', f[keep], y[keep]))
+        lines.append(v.drawable(spectrum.label(k), 'measured', f, spectrum.amplitude[k],
+                                positive=True, x_above_zero=True))
     unit = unit_text(quantity)
     rows = [v.row('Channel', spectrum.label(record), None, 'info')]
     try:
@@ -131,9 +130,8 @@ def resample_reading(project: Any, params: dict[str, Any]) -> list[dict]:
     for key, label, role in looks:
         if key not in reading.spectra:
             continue
-        f, g = (np.asarray(a, dtype=float) for a in reading.spectra[key])
-        keep = np.isfinite(g) & (g > 0) & (f > 0)
-        lines.append(v.series(label, role, f[keep], g[keep]))
+        lines.append(v.drawable(label, role, *reading.spectra[key], positive=True,
+                                x_above_zero=True))
     top = max(float(np.max(line['x'])) for line in lines) if lines else reading.nyquist
     dropped = [v.region(reading.span, max(top, reading.nyquist), 'cut',
                         f'Dropped lines, above the {reading.span:g} Hz span')]

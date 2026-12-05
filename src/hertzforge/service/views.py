@@ -50,18 +50,27 @@ def series(name: str, role: Role, x: Any, y: Any, shape: Shape = 'line',
     return out
 
 
+def can_draw(values: Any, above_zero: bool = False) -> np.ndarray:
+    """Which values an axis can draw: a finite number, and above zero on a log
+    axis (`above_zero`). Every curve's points are judged by this one rule; a view
+    then leaves the others out (`drawable_points`) or draws them as a gap."""
+    values = np.asarray(values, dtype=float)
+    return np.isfinite(values) & (values > 0.0) if above_zero else np.isfinite(values)
+
+
+def drawable_points(x: Any, y: Any, positive: bool = False,
+                    x_above_zero: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """A curve's points with those that cannot be drawn left out (`can_draw`):
+    `positive` for values on a log axis, `x_above_zero` for an abscissa on one."""
+    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
+    keep = can_draw(x, x_above_zero) & can_draw(y, positive)
+    return x[keep], y[keep]
+
+
 def drawable(name: str, role: Any, x: Any, y: Any, positive: bool = False,
              x_above_zero: bool = False) -> dict[str, Any]:
-    """A `series` with the points that cannot be drawn left out: not a
-    number anywhere, and at or under zero on a log axis, `positive` for
-    the values and `x_above_zero` for the abscissa."""
-    x, y = np.asarray(x, dtype=float), np.asarray(y, dtype=float)
-    keep = np.isfinite(x) & np.isfinite(y)
-    if positive:
-        keep &= y > 0.0
-    if x_above_zero:
-        keep &= x > 0.0
-    return series(name, role, x[keep], y[keep])
+    """A `series` of the points `drawable_points` keeps."""
+    return series(name, role, *drawable_points(x, y, positive, x_above_zero))
 
 
 def shaped(name: str, role: Role, data: Any, x: Any, y: Any) -> dict[str, Any]:

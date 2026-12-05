@@ -669,10 +669,8 @@ def signature(project: Any, params: dict[str, Any]) -> list[dict]:
     unit = unit_text(dimension)
     lines = []
     for name, data, i in ((before_name, before, record), (after_name, after, other)):
-        x = np.asarray(data.abscissa, dtype=float)
-        y = np.abs(np.atleast_2d(data.ordinate)[i]).astype(float)
-        keep = np.isfinite(y) & (y > 0.0)
-        lines.append(v.series(name, 'measured', x[keep], y[keep]))
+        lines.append(v.drawable(name, 'measured', data.abscissa,
+                                np.abs(np.atleast_2d(data.ordinate)[i]), positive=True))
     rows = []
     for shift in comparison.shifts:
         f_low, f_high, h_low, h_high = shift.box()
@@ -788,11 +786,10 @@ def srs_spectra(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} has no spectrum at {dof}')
     lines = []
     for i in keep:
-        x = np.asarray(measured.abscissa, dtype=float)
-        y = np.real(np.asarray(measured.ordinate[i]))
-        good = (x > 0.0) & np.isfinite(y) & (y > 0.0)
+        x, y = v.drawable_points(measured.abscissa, np.real(np.asarray(measured.ordinate[i])),
+                                 positive=True, x_above_zero=True)
         event = '' if measured.block is None else f', {measured.block[i]}'
-        lines.append(v.shaped(f'{dof}{event}', 'measured', measured, x[good], y[good]))
+        lines.append(v.shaped(f'{dof}{event}', 'measured', measured, x, y))
     x = np.asarray(spec.abscissa, dtype=float)
     lines.append(v.shaped('Required', 'reference', spec, x, positive(np.real(spec.ordinate[j]))))
     for key in getattr(spec, 'LIMITS', ()):

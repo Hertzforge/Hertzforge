@@ -72,10 +72,9 @@ LOG_FREQUENCY = v.axis('Frequency', 'Hz', 'log')
 def _shaped(name: str, role: Any, data: Any, record: int) -> dict:
     """One record of a density drawn, lines
     off the log axis left out."""
-    f = np.asarray(data.abscissa, dtype=float)
-    y = np.abs(np.asarray(data.ordinate[record]))
-    keep = np.isfinite(y) & (y > 0.0) & (f > 0.0)
-    return v.shaped(name, role, data, f[keep], y[keep])
+    f, y = v.drawable_points(data.abscissa, np.abs(np.asarray(data.ordinate[record])),
+                             positive=True, x_above_zero=True)
+    return v.shaped(name, role, data, f, y)
 
 
 def _amplitude_quantity(dimension: str) -> str | None:

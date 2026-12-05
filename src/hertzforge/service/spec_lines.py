@@ -35,9 +35,10 @@ def quantity_of(dimension: str) -> str:
 
 
 def positive(y: np.ndarray) -> np.ndarray:
-    """Non-positive values as NaN, a gap on a log axis."""
+    """The values a log axis cannot draw (`views.can_draw`) as NaN, a gap: a
+    stepped density keeps every bin, so a line it cannot draw is not left out."""
     y = np.array(y, dtype=float)
-    y[~(y > 0.0)] = np.nan
+    y[~v.can_draw(y, above_zero=True)] = np.nan
     return y
 
 

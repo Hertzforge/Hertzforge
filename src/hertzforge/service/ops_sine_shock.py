@@ -69,11 +69,8 @@ def _flat(name: str, role: Any, x0: float, x1: float, y: float) -> dict:
 
 
 def _positive(name: str, role: Any, x: Any, y: Any) -> dict:
-    """A curve on log axes: the points finite and above zero."""
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
-    keep = np.isfinite(x) & np.isfinite(y) & (x > 0.0) & (y > 0.0)
-    return v.series(name, role, x[keep], y[keep])
+    """A curve on log axes: the points finite and above zero (`views.drawable`)."""
+    return v.drawable(name, role, x, y, positive=True, x_above_zero=True)
 
 
 def _verdict(passed: bool | None) -> str:

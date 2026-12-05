@@ -447,7 +447,7 @@ def filter_spectrum(name: str, history: Any, record: int, filtering: Any,
     after = np.asarray(passed.amplitude[0], dtype=float)[lines]
     _f, decibels = response(filtering, _rate(history), frequencies=f)
     label = history.record_label(record)
-    seen = np.isfinite(before) & (before > 0)
+    seen = v.can_draw(before, above_zero=True)
     rows = []
     if seen.any():
         peak = float(before[seen].max())
@@ -510,7 +510,7 @@ def spectra_stage(name: str, history: Any, record: int, regions: list[dict]) -> 
     for k in rows:
         level = np.asarray(spectrum.amplitude[k], dtype=float)[lines]
         # a line at zero has no place on a log axis: a gap
-        curves.append((f[lines], np.where(np.isfinite(level) & (level > 0), level, np.nan)))
+        curves.append((f[lines], np.where(v.can_draw(level, above_zero=True), level, np.nan)))
     title = f'{name}: amplitude spectra'
     if len(rows) < len(spectrum.response_dof):
         title += f' ({len(spectrum.response_dof) - len(rows)} of another quantity left out)'
