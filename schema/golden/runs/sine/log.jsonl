@@ -8,17 +8,15 @@
 {"seq":7,"at_unix":1794240007.25,"frame":null,"kind":"station","text":"armed on sim at 4096 Hz, a 410 frame tick, shared clock"}
 {"seq":8,"at_unix":1794240008.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
 {"seq":9,"at_unix":1794240009.25,"frame":null,"kind":"note","text":"started; identification at -20 dB under full level","data":{"action":"start","level_db":-20.0}}
-{"seq":10,"at_unix":1794240010.25,"frame":131072,"kind":"note","text":"sysID align: record 131072 samples, nfft 16384, lag 0 frames, peak |r| 0.633, searched 4096 lags; APPLIED; win 32768+8192, d_rms 2.9106e-3, r_rms 3.7109e-3, d_mean -4.6359e-5, r_mean -4.8541e-7"}
+{"seq":10,"at_unix":1794240010.25,"frame":131072,"kind":"note","text":"sysID align: record 131072 samples, nfft 16384, lag 0 frames, peak |r| 0.636, searched 4096 lags; APPLIED; win 32768+8192, d_rms 2.9106e-3, r_rms 3.6914e-3, d_mean -4.6359e-5, r_mean -4.5967e-7"}
 {"seq":11,"at_unix":1794240011.25,"frame":131072,"kind":"state","text":"sysid to coherence gate","data":{"from":"sysid","to":"coherence_gate","state":"running"}}
-{"seq":12,"at_unix":1794240012.25,"frame":131072,"kind":"gate","text":"coherence gate passed: band coherence 0.995, gate 0.50","data":{"band_coherence":0.995295833008224,"gate":0.5,"passed":true}}
+{"seq":12,"at_unix":1794240012.25,"frame":131072,"kind":"gate","text":"coherence gate passed: band coherence 0.995, gate 0.50","data":{"band_coherence":0.9952959380072466,"gate":0.5,"passed":true}}
 {"seq":13,"at_unix":1794240013.25,"frame":131072,"kind":"note","text":"REVIEW HOLD: coherence gate PASSED at 0.9953 (floor 0.500). The sysID |H| and coherence are published; the loop is NOT closed and nothing is driven until proceed_after_review()."}
 {"seq":14,"at_unix":1794240014.25,"frame":131072,"kind":"note","text":"engage cold start: 4 frame(s) of REAL drive loaded before start (queue had 4096, held back 1 for the first tick). The device's own start prefill has nothing left to fill with silence."}
 {"seq":15,"at_unix":1794240015.25,"frame":131072,"kind":"state","text":"coherence gate to engaged","data":{"from":"coherence_gate","to":"engaged","state":"running"}}
-{"seq":16,"at_unix":1794240016.25,"frame":131072,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level","state":"running"}}
-{"seq":17,"at_unix":1794240017.25,"frame":132096,"kind":"state","text":"full level to engaged","data":{"from":"full_level","to":"engaged","state":"running"}}
-{"seq":18,"at_unix":1794240018.25,"frame":139264,"kind":"level","text":"level 0 dB (schedule)","data":{"level_db":0.0,"from_db":-6.0,"by":"schedule"}}
-{"seq":19,"at_unix":1794240019.25,"frame":139264,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level","state":"running"}}
-{"seq":20,"at_unix":1794240020.25,"frame":151190,"kind":"note","text":"run ended: schedule complete: drive ramped to zero, generation drained, tasks stopped"}
-{"seq":21,"at_unix":1794240021.25,"frame":151190,"kind":"note","text":"run ended: schedule complete"}
-{"seq":22,"at_unix":1794240022.25,"frame":151190,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped","state":"finished"}}
-{"seq":23,"at_unix":1794240023.25,"frame":151190,"kind":"note","text":"Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.","data":{"outcome":"completed","by":null}}
+{"seq":16,"at_unix":1794240016.25,"frame":139264,"kind":"level","text":"level 0 dB (schedule)","data":{"level_db":0.0,"from_db":-6.0,"by":"schedule"}}
+{"seq":17,"at_unix":1794240017.25,"frame":139264,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level","state":"running"}}
+{"seq":18,"at_unix":1794240018.25,"frame":151190,"kind":"note","text":"run ended: schedule complete: drive ramped to zero, generation drained, tasks stopped"}
+{"seq":19,"at_unix":1794240019.25,"frame":151190,"kind":"note","text":"run ended: schedule complete"}
+{"seq":20,"at_unix":1794240020.25,"frame":151190,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped","state":"finished"}}
+{"seq":21,"at_unix":1794240021.25,"frame":151190,"kind":"note","text":"Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.","data":{"outcome":"completed","by":null}}
