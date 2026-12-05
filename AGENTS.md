@@ -1,6 +1,6 @@
 # Rules for AI agents working on Hertzforge
 
-This file is for any AI assistant (Claude, or anything else that reads `AGENTS.md`) working in a checkout of the Hertzforge repository. Read it, then `CONTRIBUTING.md` (how a change reaches the project), `PRINCIPLES.md` (the principles a change is measured against) and the layer rules in `README.md`, before doing real work. The docstrings are the API reference; `docs/` holds the guides and the rules for the drive path (`docs/drive-path.md`) and run data (`docs/run-data.md`).
+This file is for any AI assistant (Claude, or anything else that reads `AGENTS.md`) working in a checkout of the Hertzforge repository. Read it, then `CONTRIBUTING.md` (how a change reaches the project), `PRINCIPLES.md` (the principles a change is measured against) and the layer rules in `README.md`, before doing real work. The docstrings are the API reference; `docs/` holds the guides and the rules for the drive path (`docs/drive-path.md`), run data (`docs/run-data.md`) and the cleanup pass (`docs/cleanup-pass.md`).
 
 ## What this is
 

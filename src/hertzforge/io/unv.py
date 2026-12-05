@@ -1,6 +1,5 @@
 """Read and write Universal Files (.unv, .uff, .uf), following the SDRL
-dataset specifications (https://www.ceas3.uc.edu/sdrluff/; local copies
-are in docs/uff_spec).
+dataset specifications (https://www.ceas3.uc.edu/sdrluff/).
 
 Datasets read:
 
@@ -135,8 +134,7 @@ def _ints(line):
 #: The marker line of a binary dataset: the number, a lowercase 'b',
 #: then the fields that say how to read what follows. Format
 #: (I6,1A1,I6,I6,I12,I12,I6,I6,I12,I12) — byte ordering, floating point
-#: format, the count of ASCII lines, and the count of bytes after them
-#: (docs/uff_spec/58b.asc).
+#: format, the count of ASCII lines, and the count of bytes after them.
 _BINARY_MARKER = re.compile(r'\s*(\d+)b\s*(-?\d+)\s+(-?\d+)\s+'
                             r'(-?\d+)\s+(-?\d+)')
 
@@ -328,8 +326,7 @@ def _parse_2420(records, systems):
     and row 3 is its origin, which is exactly how hertzforge holds one.
 
     NOTE: the published spec for this dataset could not be reached when
-    this was written (the SDRL pages 404, including for datasets already
-    mirrored under docs/uff_spec). The layout below — a part header, then
+    this was written (the SDRL pages 404). The layout below — a part header, then
     per system an integer record, a name record and four matrix records —
     round trips through hertzforge, but has not been checked against the
     standard or against another tool's file.
@@ -653,7 +650,7 @@ def _parse_58(records, functions, payload=None):
     })
 
 
-def _build_data_objects(functions, factors, ordinate_unit, path,
+def _build_data_objects(functions, factors, ordinate_unit,
                         temperature=None):
     """Group parsed 58 entries by function type into hertzforge data objects.
 
@@ -907,7 +904,7 @@ def load(path: str | os.PathLike, length_unit: str | None = None,
 
     if reference_node is not None:
         _move_trace_references(functions, reference_node, path)
-    out = _build_data_objects(functions, factors, ordinate_unit, path,
+    out = _build_data_objects(functions, factors, ordinate_unit,
                               temperature)
     if mode_shapes:
         out['shapes'] = _build_shapes(mode_shapes, path)
@@ -1082,8 +1079,7 @@ def _binary_block(number, header, blob):
     written the other way round.
 
     The marker's format is (I6,1A1,I6,I6,I12,I12,I6,I6,I12,I12); the
-    last four fields are reserved and written as zeros
-    (docs/uff_spec/58b.asc).
+    last four fields are reserved and written as zeros.
     """
     lines = header.count('\n')
     marker = (f'{number:6d}b{LITTLE_ENDIAN:6d}{IEEE_754:6d}'

@@ -5,6 +5,7 @@ import { formatDb } from '$lib/viz/format';
 
 export const MIMO_PHASE_WORDS: Record<MimoPhase, string> = {
 	idle: 'Not set up',
+	starting: 'Building the station, nothing driving',
 	armed: 'Armed, nothing driving',
 	sysid_noise: 'Measuring the noise floor',
 	sysid: 'Identifying the plant',
