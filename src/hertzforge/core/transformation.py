@@ -539,8 +539,7 @@ class Transformation:
 
     def matrix_at(self) -> MatrixAt:
         """The matrix as `transform.matrix_at` gives a shape set's, rows
-        the outputs and columns the inputs, so its weights draw on a
-        geometry as arrows (`viz.geometry.plot_transformation`)."""
+        the outputs and columns the inputs."""
         return MatrixAt('response', list(self.outputs), list(self.inputs),
                         np.array(self.matrix))
 

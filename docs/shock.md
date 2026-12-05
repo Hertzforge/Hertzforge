@@ -175,7 +175,7 @@ still kept. A run whose folder cannot be written does not arm, and says which fo
 Once armed, the Run card names the folder; when recording has a problem the card says so and the
 run goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and
 opens its data in the Shock workspace (each pulse's time history and SRS, the reference SRS and its
-band, the identification), and **Copy Folder Path**. The run has no capture of its own any more:
+band, the identification), and **Copy Folder Path**. The run has no capture of its own:
 the run folder is the one record.
 
 ## The Run

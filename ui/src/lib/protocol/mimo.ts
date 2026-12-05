@@ -243,6 +243,7 @@ export interface MimoOverride {
 
 export type MimoPhase =
 	| 'idle'
+	| 'starting'
 	| 'armed'
 	| 'sysid_noise'
 	| 'sysid'

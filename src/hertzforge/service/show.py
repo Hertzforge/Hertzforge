@@ -1569,10 +1569,12 @@ def _compared(project: Any, objects: list[str], prefs: dict[str, Any]
 def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, list[int]],
                  prefs: dict[str, Any]) -> tuple[list[dict], list[str]]:
     """An FRF beside a shape set: the modal model's prediction of the
-    picked records (every record when the FRF is picked whole), each synthesis
-    following its measurement dashed in its colour
+    picked records (every record when the FRF is picked whole)
     (`core.shapes.synthesize_overlay`, the Resynthesis reading); picked
-    modes limit the synthesis to them. Edit Fit is the act beside it."""
+    modes limit the synthesis to them. On the flat plot each synthesis
+    follows its measurement dashed in its color; on the stage each record
+    is a station, the measurement colored by level and the synthesis in
+    the reference gray at the same depth. Edit Fit is the act beside it."""
     import hertzforge as hz
     from hertzforge.core.shapes import synthesize_overlay
     from hertzforge.drawing.viz.waterfall import waterfall_arrays
@@ -1590,6 +1592,9 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
     if synth is None:
         raise refused(f'no picked record of {frf_name} is at a DOF {set_name} has')
     component = prefs['component']
+    used = shapes.num_shapes if modes is None else len(modes)
+    if not prefs['flat']:
+        return _resynthesis_stage(frf_name, set_name, frf, synth, picks, component, used)
     arrays = waterfall_arrays(frf, picks, unit_system=hz.SI, exponents=False,
                               component=component)
     lines = []
@@ -1611,12 +1616,57 @@ def _resynthesis(project: Any, frf_name: str, set_name: str, records: dict[str, 
         followed += 1
     view = v.spectrum(f'{frf_name} with {set_name} resynthesized',
                       *axes(frf, arrays['drawn'][0], component, arrays), lines)
-    used = shapes.num_shapes if modes is None else len(modes)
-    note = (f'{followed} of {len(arrays["drawn"])} records resynthesized from {used} '
-            f'mode{"s" * (used != 1)}')
-    if followed < len(arrays['drawn']):
+    return [view], [_resynthesis_note(followed, len(arrays['drawn']), used, set_name)]
+
+
+def _resynthesis_note(followed: int, drawn: int, used: int, set_name: str) -> str:
+    note = f'{followed} of {drawn} records resynthesized from {used} mode{"s" * (used != 1)}'
+    if followed < drawn:
         note += f'; the others are at a DOF {set_name} has no shape for'
-    return [view], [note]
+    return note
+
+
+def _resynthesis_stage(frf_name: str, set_name: str, frf: Any, synth: Any, picks: list[int],
+                       component: str, used: int) -> tuple[list[dict], list[str]]:
+    """The Resynthesis reading on the 3-D stage: one station a record, its
+    synthesis beside it at the same depth. A record at a DOF the set has no
+    shape for stands alone at its station. The page holds half the records
+    a stage of one curve a record would, since each station draws two."""
+    import hertzforge as hz
+    from hertzforge.drawing.viz.waterfall import SCENE_BUDGET, drawn_span, waterfall_arrays
+
+    from .ops_stages import _pages
+    from .waterfalls import axes
+
+    arrays = waterfall_arrays(frf, picks, unit_system=hz.SI, exponents=False,
+                              component=component, scene_budget=SCENE_BUDGET // 2)
+    index = {(synth.response_dof[k], synth.reference_dof[k]): k
+             for k in range(int(synth.num_records))}
+    wanted = [index.get((frf.response_dof[r], frf.reference_dof[r])) for r in arrays['drawn']]
+    found = [k for k in wanted if k is not None]
+    synth_arrays = (waterfall_arrays(synth, found, unit_system=hz.SI, exponents=False,
+                                     component=component, scene_budget=SCENE_BUDGET // 2)
+                    if found else {'drawn': [], 'curves': []})
+    synthesized = dict(zip(synth_arrays['drawn'], synth_arrays['curves'], strict=True))
+    stations, labels, curves, depths, roles = [], [], [], [], []
+    for depth, (record, curve, k) in enumerate(zip(arrays['drawn'], arrays['curves'], wanted,
+                                                   strict=True)):
+        label = frf.record_label(record)
+        stations.append(label)
+        if k in synthesized:
+            labels.append(f'{label}, synthesized')
+            curves.append(synthesized[k])
+            depths.append(depth)
+            roles.append('reference')
+        labels.append(label)
+        curves.append(curve)
+        depths.append(depth)
+        roles.append('measured')
+    x, z = axes(frf, arrays['drawn'][0], component, arrays)
+    view = v.waterfall(f'{frf_name} with {set_name} resynthesized', x, z, labels, curves,
+                       drawn_span(curves), page=_pages(arrays))
+    return ([v.staged(view, stations, depths, roles)],
+            [_resynthesis_note(roles.count('reference'), len(arrays['drawn']), used, set_name)])
 
 
 def _offers(project: Any, objects: list[str], prefs: dict[str, Any],

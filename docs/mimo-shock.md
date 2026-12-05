@@ -343,7 +343,7 @@ draws, and the control dock beside them. Its pages to start with:
   delay, with its tolerance band. Traces differ by line style as well as color.
 - **SRS**: each control's SRS over its target and tolerance (an SRS target).
 - **Drives**: every drive as played.
-- **Verdicts**: the verdict grid (controls down, pulses across) and the latest judgement as a table.
+- **Verdicts**: the verdict grid (controls down, pulses across) and the latest judgment as a table.
   Pick a pulse in the grid to see its detail.
 - **Ladder**: the levels and the run's numbers.
 - **Identification**: the identified gain from every drive to a control, every control's
@@ -376,8 +376,8 @@ specification), each pulse's SRS, the identification's transfer function matrix 
 and the run record with the setup, the log and the outcome. **Copy Folder Path** puts the folder's
 path on the clipboard.
 
-The run's records used to be written only with a capture switched on, and only when the run ended;
-that switch is gone, and a configuration that still asks for it is refused by name.
+A configuration that asks for a capture switch is refused by name: the run is always recorded in its
+run folder.
 
 ## Limits of This Version
 
@@ -394,5 +394,5 @@ that switch is gone, and a configuration that still asks for it is refused by na
   and gain damping with level in a stated way. A real joint can do more, and less, than the model.
 - **The hardware proof so far is a wire loopback.** It shows the timing, the channel sync, the drive
   path, the ceilings, the guards and the stops. It does not show a structure: coupling between
-  shakers and behaviour that changes with level are shown on the simulator only.
+  shakers and behavior that changes with level are shown on the simulator only.
 - **The level is the ladder's alone.** There are no trains, bursts or manual level moves.

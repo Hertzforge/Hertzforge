@@ -1618,6 +1618,7 @@ plain words: it never names a protocol method.
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
 | `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
+| `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
 | `stale_revision` | `refused` | `channels.set` or `channels.apply` quoted a revision that is no longer current | `current`, `provided` |
 | `table_invalid` | `bad_request` | The channel table has errors | `errors`, `warnings` |
@@ -2280,6 +2281,7 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `law_fault` | The control law did not produce a usable drive for several loops in a row (3 by default); the run took its controlled stop, with its shutdown ramp. `trip` says why |
 | `reset` | `random.reset` while `armed`: the run ended before start, having driven nothing, and a new run took its configuration |
 | `cleared` | `random.clear` while `armed`: the run ended before start, having driven nothing |
+| `start_withdrawn` | MIMO Random only: the start was not answered within 60 s while the station was built, so it was withdrawn (refused `start_withdrawn`); the run ended without arming or driving, and the station was released |
 
 The shell shows every outcome but `completed`, `operator_stop`, `reset` and `cleared` as an
 abort with `message`. `trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
@@ -2556,7 +2558,7 @@ identification and goes to the gates. `{"identification"}` is
 | `reference` | (required) | Inline, for a small reference: `{"kind":"inline","freqs_hz","n","re","im"}`, the packed matrices of `n` channels (or degrees of freedom) on the lines `freqs_hz` (at least 8, rising), at most 262,144 values; lines off the run's grid are interpolated onto it, each packed element linearly between the two reference lines around a grid line (a mix of two positive semi-definite matrices stays one), so a programmatic client need not build on the grid. By file, for a large one (which must already be on the run's grid; a file off the grid is refused): `{"kind":"file","path","sha256"}`, a native reference file on the computer that runs the test, named with the SHA-256 of its bytes; the run reads it when it starts and refuses a file whose hash differs |
 | `law` | `{"id":"pinv_closed"}` | The control law, by its catalog `id` (see "Control Laws"), and values for the parameters its manifest declares |
 | `estimation` | as shown | The frame (`fs_hz` 256 to 204,800, `n_pts` a power of two from 64), frames per loop (1 to 1024), window (`hann` or `rectangular`), overlap (0 to 0.75) and how many loops the estimate remembers (1 to 64) |
-| `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards |
+| `identification` | as shown | The identification level (-60 to 0 dB relative to the reference), its frames and the noise-floor frames, the gates (the smallest multiple coherence over the band, `coherence_floor`, and the largest FRF condition number, `condition_limit`), and whether to hold for review afterwards; `start_vrms`, the rms each drive starts the identification's level search at (default 0.01 V rms; given, it is above 0 and at most every drive's identification limit, a tenth of its ceiling, refused `out_of_range` at `setup.identification.start_vrms` otherwise; a drive ceiling under 0.1 V rms needs it, since the default start is then above the limit and the arm is refused) |
 | `control` | as shown | `frf` `hold` (the FRF from identification) or `update` (re-estimated each loop); ramp times; consecutive loops out of tolerance before the divergence abort; `frf_blend` (under `update`, the weight of each loop's estimate against identification's, above 0 and at most 1, default 0.5); `cap_up_db` and `cap_down_db` (the core's per-loop rise and fall caps on each drive's PSD, default 3.5 and 6 dB, the rise at most 6); `law_budget` (the law call's time budget, a fraction of the loop, default 0.25) and `law_misses` (unusable law calls in a row that stop the run, 1 to 100, default 3); `soft_start_db` (single-output Random's soft start: the loop engages this many dB below the lowest scheduled level and ramps to the first rung over the level ramp, or 5 s when that is 0, with the envelope's bands widened by 6 dB until it arrives; the first rung's dwell starts there; 0 to 30, default 9, 0 for none) |
 | `schedule` | (required) | Single-output Random's schedule |
 | `backend` | the selected station | `{"kind":"sim"}` or `{"kind":"ni"}`; must be the station selected (`backend_not_selected` otherwise) |
@@ -2631,6 +2633,7 @@ alarm, faults or prediction.
 |---|---|---|
 | `unconfigured` | `idle` | No setup |
 | `configured` | `idle` | Set up; nothing open |
+| `armed` | `starting` | The start is building and locking the station (on NI hardware this can take a minute); nothing is armed or driven yet |
 | `armed` | `armed` | Station open; nothing driven yet |
 | `running` | `sysid_noise`, `sysid`, `engaged`, `full_level` | Driving: the noise floor with the drives off, identification, the ladder, full level |
 | `review` | `awaiting_review`, `gate_failed`, `prediction_exceeded` | Identification is done; nothing drives until `proceed` (gates passed, prediction within every ceiling) or an `override` of what holds the run (a failed gate, or a prediction over a ceiling) |
@@ -2659,7 +2662,13 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
 (`mimo_random.exclude`). `faults` lists `{"kind","message"}`.
 
 - **`mimo_random.start`** arms the station and runs identification, then holds for review when
-  `identification.review` is true or a gate failed; otherwise it engages. It answers at once. Every
+  `identification.review` is true or a gate failed; otherwise it engages. It answers once the
+  station is built and armed; until then the status says `starting`, and status, stop and abort
+  answer at once from any connection. A stop or an abort while `starting` ends the run as soon
+  as the station is built, before it is armed: nothing is driven, the station is released, and
+  `end` says who. When the station is not ready within 60 s the start is withdrawn: it is
+  refused `start_withdrawn`, the run never arms, and once the station is built it ends with the
+  outcome `start_withdrawn` and the station is released. A setup sent again then runs. Every
   run writes its run folder from arm (`docs/run-folder.md`, "What a MIMO Random Run Saves"); the
   start is refused `record_unwritable`, with the path and the reason in `detail`, when the record
   cannot be written, and nothing has been driven then. `record` in the status is

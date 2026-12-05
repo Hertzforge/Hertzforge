@@ -430,8 +430,7 @@ def spec_composite(project: Any, params: dict[str, Any]) -> list[dict]:
 
 
 def _composite_row(reading: Any) -> dict:
-    """The composite's line, as `plot.multi_point.describe_composite`
-    words it."""
+    """The composite's line in the reading."""
     head = f'{reading.strategy} of {len(reading.channels)}'
     if not reading.judged_lines:
         return v.row('Composite', f'{head}: not judged, since it was formed at no line', None,
@@ -443,8 +442,7 @@ def _composite_row(reading: Any) -> dict:
 
 
 def _channel_row(channel: Any, reading: Any) -> dict:
-    """One channel's line, as `plot.multi_point.describe_channel` words
-    it."""
+    """One channel's line in the reading."""
     if not channel.judged_lines:
         return v.row(channel.label, 'not judged, since it has no finite line', None, 'warn')
     count = channel.outside_lines

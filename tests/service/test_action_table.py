@@ -232,7 +232,7 @@ def test_an_frf_starts_a_fit_in_modal_only(plate):
 def test_picks_fill_the_records(plate):
     frf = named(plate, 'frf')
     first = table(plate, frf, records={frf: [0, 1, 2, 6]})[0]
-    assert frf in row(first, 'CMIF')['fill'].values()
+    assert frf in row(first, 'Mode Indicators')['fill'].values()
     assert row(first, 'Export')['fill'].get('records', '1-3, 7') == '1-3, 7'
 
 

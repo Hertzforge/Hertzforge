@@ -750,7 +750,7 @@ OPERATIONS = (
         outputs=('spectrum', 'reading'),
         run=sine_profile),
     Operation(
-        id='project.cmif', title='CMIF', workspace='modal',
+        id='project.cmif', title='Mode Indicators', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
                 'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
                 'where modes are nearly real. Records "1-8"; blank for every record.',

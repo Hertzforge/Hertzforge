@@ -175,72 +175,13 @@ def paired_mode(a: ShapeSet, i: int, b: ShapeSet, j: int,
     Sets on one geometry share DOFs and are aligned directly. Sets on two
     geometries share none, so the alignment is measured against
     `projected` (b projected onto a's DOFs by `correlate.project_shapes`)
-    and applied to b's original shape. The window's overlay, the
-    report's overlay and `ShapeSet.animate_pair` all use this function.
+    and applied to b's original shape. The report's overlay uses this
+    function.
     """
     if projected is None:
         return aligned_mode(a, i, b, j)
     return apply_alignment(b.shape_matrix[j],
                            alignment_factor(a, i, projected, j))
-
-
-def pair_scale_note(a_name: str, a: ShapeSet, b_name: str, b: ShapeSet,
-                    i: int, j: int) -> str | None:
-    """One line giving the size of this pair's second shape relative to
-    its first, as in ``'Test/Model = 1.02'``, or None when it cannot be
-    computed.
-
-    An overlay scales each shape to its own peak, which makes a sparse
-    test set and a dense model comparable but also hides a set that is
-    thirty times the size of the other. This line gives the number the
-    overlay cannot show.
-
-    It is for the pair on screen, not for the whole sets. A constant
-    factor across every mode is a unit or a normalization convention,
-    but a factor that is 1.00 everywhere and 3.4 on one mode means that
-    mode was fitted poorly, and a figure averaged over the set would hide
-    that. `ScaleComparison.message` describes the whole set and is what
-    the report uses.
-
-    The sets are named by `a_name` and `b_name` rather than as first and
-    second, so a reader looking at two animations can tell which one is
-    larger. A set that is `unscaled` is named in parentheses after the
-    ratio, since its size has no physical meaning.
-    """
-    try:
-        ratios = compare_scaling(a, b, [(i, j)]).ratios
-    except (ValueError, IndexError):
-        return None
-    if not ratios.size or not np.isfinite(ratios[0]):
-        return None
-    # an unscaled fit has no drive point pinning its size, so the ratio
-    # is arithmetic rather than physics — said in a word, because the
-    # number is about to be read as if it meant one
-    unscaled = [name for name, shapes in ((a_name, a), (b_name, b))
-                if getattr(shapes, 'unscaled', False)]
-    note = f'{b_name}/{a_name} = {float(ratios[0]):.2f}'
-    return note + (f'  ({", ".join(unscaled)} unscaled)'
-                   if unscaled else '')
-
-
-def pair_caption(a_name: str, a: ShapeSet, b_name: str, b: ShapeSet,
-                 i: int, j: int) -> str:
-    """The caption in the corner of an overlay.
-
-    One line for each mode (set name, mode number, description,
-    frequency in Hz and damping in percent), then the scale note from
-    `pair_scale_note` when there is one.
-    """
-    def described(name: str, shape_set: ShapeSet, mode: int) -> str:
-        description = str(shape_set.description[mode]).strip()
-        return (f'{name}  mode {mode + 1}'
-                + (f'  {description}' if description else '')
-                + f'  {float(shape_set.frequency[mode]):.4f} Hz'
-                f'  {float(shape_set.damping[mode]) * 100:.3f} %')
-
-    caption = described(a_name, a, i) + '\n' + described(b_name, b, j)
-    scaling = pair_scale_note(a_name, a, b_name, b, i, j)
-    return caption + ('\n' + scaling if scaling else '')
 
 
 #: how far the two sets' levels may differ before it is worth saying so,
@@ -286,8 +227,8 @@ class ScaleComparison:
     mass units and whether either is unscaled.
     """
 
-    def __init__(self, ratios: ArrayLike, first: str | None = None,
-                 second: str | None = None) -> None:
+    def __init__(self, ratios: ArrayLike, first: ShapeSet | None = None,
+                 second: ShapeSet | None = None) -> None:
         self.ratios: np.ndarray = np.asarray(ratios, dtype=float)
         self.first, self.second = first, second
 
