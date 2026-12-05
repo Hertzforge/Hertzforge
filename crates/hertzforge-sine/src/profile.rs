@@ -541,7 +541,7 @@ impl SineProfile {
         let band_lo = self.rows.first()?.freq_hz;
         let band_hi = self.rows.last()?.freq_hz;
         let (lo, hi) = (lo.max(band_lo), hi.min(band_hi));
-        if !(lo <= hi) {
+        if lo.is_nan() || hi.is_nan() || lo > hi {
             return None;
         }
         let mut least: Option<f64> = None;

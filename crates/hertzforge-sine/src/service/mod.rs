@@ -2212,11 +2212,11 @@ impl SineService {
         self.log.push(EventKind::Note {
             text: format!(
                 "identification burst: noise band-limited to {burst_lo:.1} to {burst_hi:.1} Hz, \
-                 {} s, peak {} pk ({} dB under {})",
+                 {} s, peak {} pk ({} dB under the {} V drive ceiling)",
                 (n as f64 / fs * 10.0).round() / 10.0,
                 volts3(peak),
                 self.cfg.sysid_level_db,
-                format!("the {} V drive ceiling", self.cfg.drive_vpk_ceiling)
+                self.cfg.drive_vpk_ceiling
             ),
         });
 
