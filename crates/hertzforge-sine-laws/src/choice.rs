@@ -52,6 +52,26 @@ pub fn resolve_sine(
     catalog: &LawCatalog,
     choice: &LawChoice,
 ) -> Result<Arc<dyn SineLawFactory>, ChoiceError> {
+    resolve(catalog, choice, false)
+}
+
+/// [`resolve_sine`] for the law check: a law file's calls are timed on their
+/// thread's CPU time, with a real-time backstop
+/// ([`WasmSineLawFactory::timed_on_thread_cpu`]; decided by Kevin,
+/// 2026-12-05). The built-in runs natively and is the same either way. Never
+/// for a run.
+pub fn resolve_sine_for_check(
+    catalog: &LawCatalog,
+    choice: &LawChoice,
+) -> Result<Arc<dyn SineLawFactory>, ChoiceError> {
+    resolve(catalog, choice, true)
+}
+
+fn resolve(
+    catalog: &LawCatalog,
+    choice: &LawChoice,
+    for_check: bool,
+) -> Result<Arc<dyn SineLawFactory>, ChoiceError> {
     if choice.id == DEFAULT_SINE_LAW_ID {
         let p = builtin_sine_params(choice)?;
         return Ok(Arc::new(BuiltinSineFactory { params: p }));
@@ -64,7 +84,12 @@ pub fn resolve_sine(
                     .sine_law(&choice.id)
                     .ok_or_else(|| ChoiceError::UnknownLaw(choice.id.clone()))?;
                 let params = law.resolve_params(&choice.params, 1).map_err(bad_param)?;
-                Ok(Arc::new(WasmSineLawFactory::new(law.clone(), params)))
+                let f = WasmSineLawFactory::new(law.clone(), params);
+                Ok(Arc::new(if for_check {
+                    f.timed_on_thread_cpu()
+                } else {
+                    f
+                }))
             }
             LawWorld::Single
             | LawWorld::Mimo

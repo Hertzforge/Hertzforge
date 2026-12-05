@@ -36,8 +36,9 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 /// The version of the Sine check written into its records. A change to the
-/// plant set or to the rules changes it.
-pub const SINE_CHECK_VERSION: &str = "sine-check 2";
+/// plant set or to the rules changes it. 3: a call is timed on its thread's
+/// CPU time, not the wall clock (2026-12-04).
+pub const SINE_CHECK_VERSION: &str = "sine-check 3";
 
 /// The rate every case runs at, Hz.
 pub const SINE_CHECK_FS_HZ: f64 = 16_384.0;
@@ -925,7 +926,11 @@ pub fn run_check_case(
     )
     .map_err(|e| CheckRunError::Setup(e.to_string()))?
     .with_law_factory(factory.clone())
-    .with_tick_observer(observer);
+    .with_tick_observer(observer)
+    // The check runs as fast as the host goes, with nothing waiting on it in
+    // real time: a call is charged the law's own work, its thread's CPU time,
+    // not the host's load (Kevin, 2026-12-04).
+    .with_law_clock(Arc::new(hertzforge_sine::law::ThreadCpuClock));
     let mut svc = svc;
     let fault = drive(case, &mut svc, &factory).err();
     if matches!(svc.state(), RunState::Engaged | RunState::FullLevel) {

@@ -291,3 +291,61 @@ fn json_missing_globals_take_defaults() {
     assert_eq!(p.global_alarm_db, (1.5, 1.5));
     assert_eq!(p.global_abort_db, (3.0, 3.0));
 }
+
+// --- units: a unit other than the column's is refused, never dropped ----------------
+
+fn refused(src: &str, want: &str) {
+    match import_with_report(src, None) {
+        Err(ProfileError::Parse(msg)) => assert!(msg.contains(want), "{src:?}: {msg}"),
+        Ok((p, r)) => panic!(
+            "{src:?} was accepted: first row {} {:?}, warnings {:?}",
+            p.rows[0].value, p.rows[0].quantity, r.warnings
+        ),
+        Err(other) => panic!("{src:?}: expected a parse error naming {want:?}, got {other:?}"),
+    }
+}
+
+/// A header's unit is the column's unit or the import is refused: `9.81` under
+/// `Accel (m/s^2)` was read as 9.81 g, a 19.8 dB overtest, with no warning.
+#[test]
+fn a_header_unit_that_is_not_the_columns_is_refused() {
+    refused("freq,Accel (m/s^2)\n20,9.81\n2000,9.81\n", "m/s^2");
+    refused("freq,Displacement (in pk)\n5,0.5\n20,0.5\n", "in pk");
+    refused("Frequency (kHz),g\n0.02,1\n2,1\n", "kHz");
+    refused("freq,Velocity (mm/s)\n10,5\n100,5\n", "mm/s");
+    refused("freq,g,Abort (%)\n10,1,3\n2000,1,3\n", "%");
+    // The column's own units still read.
+    for src in [
+        "Freq (Hz),Accel (g pk)\n20,1\n2000,1\n",
+        "freq,accel (g)\n20,1\n2000,1\n",
+        "freq_hz,displacement (in pk-pk)\n5,0.5\n20,0.5\n",
+        "freq,Velocity (in/s pk)\n10,5\n100,5\n",
+        "freq,g,abort (dB),alarm_pct (%)\n10,1,3,10\n2000,1,3,10\n",
+    ] {
+        import_with_report(src, None).unwrap_or_else(|e| panic!("{src:?}: {e}"));
+    }
+}
+
+/// A unit written in a cell is the column's unit or the import is refused; a
+/// band cell that does not read is refused, not left to the global band.
+#[test]
+fn a_cell_unit_that_is_not_the_columns_is_refused() {
+    refused("freq,accel\n20,9.81 m/s2\n2000,9.81\n", "m/s2");
+    refused("freq,g\n20 kHz,1\n2000,1\n", "kHz");
+    refused("freq,g,abort\n10,1,3 g\n2000,1,3\n", "abort");
+    refused("freq,g,abort\n10,1,three\n2000,1,3\n", "abort");
+    let (p, _) = import_with_report("freq,g,abort\n20 Hz,1 g,3dB\n2000,12 g pk,3 dB\n", None)
+        .expect("the column's own units read");
+    assert_eq!(p.rows[0].freq_hz, 20.0);
+    assert_eq!(p.rows[1].value, 12.0);
+    assert_eq!(p.rows[0].abort_db, Some((3.0, 3.0)));
+}
+
+/// A `units` column is ignored only when it states the row's own unit.
+#[test]
+fn a_units_column_naming_another_unit_is_refused() {
+    refused(
+        "freq,accel,units\n20,9.81,m/s^2\n2000,9.81,m/s^2\n",
+        "m/s^2",
+    );
+}

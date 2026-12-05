@@ -266,6 +266,33 @@ impl fmt::Display for HalError {
 
 impl std::error::Error for HalError {}
 
+/// The words a host's run-signal wrapper fails a backend call with once the run's
+/// ABORT signal has taken the station down with its own abort stop.
+///
+/// It reaches a controller as `HalError::Io`, which an engine reports as a backend
+/// error. It is not one: the station did what it was told. A controller that names
+/// its run's end recognises these words (see [`HalError::is_run_signal`]) and
+/// records the abort or stop instead (bench S4, 2026-12-04, logged "run ended:
+/// backend error: io error: aborted on the run's abort signal").
+pub const RUN_ABORT_SIGNAL_REFUSAL: &str = "aborted on the run's abort signal";
+/// As [`RUN_ABORT_SIGNAL_REFUSAL`], for the run's STOP signal and the station's
+/// controlled stop.
+pub const RUN_STOP_SIGNAL_REFUSAL: &str = "stopped on the run's stop signal";
+
+impl HalError {
+    /// The refusal a run-signal wrapper gives, as text an engine passed on (it
+    /// formats the error into its stop reason): `Some("abort")` or `Some("stop")`.
+    pub fn is_run_signal(text: &str) -> Option<&'static str> {
+        if text.contains(RUN_ABORT_SIGNAL_REFUSAL) {
+            Some("abort")
+        } else if text.contains(RUN_STOP_SIGNAL_REFUSAL) {
+            Some("stop")
+        } else {
+            None
+        }
+    }
+}
+
 /// Outcome of one [`Backend::read_input`] poll.
 ///
 /// This replaces the old `Ok(usize)` return whose `Ok(0)` was OVERLOADED: it meant
@@ -406,6 +433,28 @@ pub trait Backend: Send {
     fn poll_status(&mut self) -> BackendStatus;
     /// Emergency ramp-down and safe stop. Must NEVER issue flash/firmware opcodes.
     fn emergency_stop(&mut self) -> Result<(), HalError>;
+    /// The drive the backend wrote on its own during [`Backend::stop`] or
+    /// [`Backend::emergency_stop`] since this was last called (channel-interleaved,
+    /// whole frames, as [`Backend::write_drive`] takes them): a station's own
+    /// shutdown taper. Empty for a backend that writes nothing at a stop.
+    ///
+    /// A run records the drive where `write_drive` passes, and a taper the
+    /// station writes inside its own stop never passes there, so without this
+    /// the record ends where the module stopped writing and the station's last
+    /// 25 to 250 ms at the output are not in it (bench, 2026-12-04).
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        Vec::new()
+    }
+    /// The smallest change the drive output can make, volts: one step of its
+    /// converter over the configured range (the coarsest, with several outputs),
+    /// once configured. `None` when the backend does not know it (the simulator's
+    /// output is continuous). A drive under one step cannot be made: the NI 9263's
+    /// step is 305 uV on +/-10 V, and a -30 dB level asking about 30 uV left the
+    /// output still and aborted on the low side with no reason given (bench,
+    /// 2026-12-04).
+    fn output_step_v(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// The fraction of an input's configured range at which a sample counts as an
@@ -518,6 +567,12 @@ impl<T: Backend + ?Sized> Backend for Box<T> {
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         (**self).emergency_stop()
     }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        (**self).take_stop_drive()
+    }
+    fn output_step_v(&self) -> Option<f64> {
+        (**self).output_step_v()
+    }
 }
 
 // NOTE: the old `resolve_loop_owner(caps) -> LoopOwner` free function that lived here was
@@ -604,9 +659,25 @@ mod tests {
             fn emergency_stop(&mut self) -> Result<(), HalError> {
                 Ok(())
             }
+            fn take_stop_drive(&mut self) -> Vec<f32> {
+                vec![0.5, 0.25]
+            }
+            fn output_step_v(&self) -> Option<f64> {
+                Some(20.0 / 65_536.0)
+            }
         }
 
         let mut boxed: Box<dyn Backend> = Box::new(Talkative);
+        assert_eq!(
+            boxed.take_stop_drive(),
+            vec![0.5, 0.25],
+            "the Box impl swallowed the station's stop taper"
+        );
+        assert_eq!(
+            boxed.output_step_v(),
+            Some(20.0 / 65_536.0),
+            "the Box impl swallowed the output's step"
+        );
         assert_eq!(
             boxed.take_warnings().len(),
             1,

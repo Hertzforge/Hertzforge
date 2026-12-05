@@ -254,6 +254,8 @@ export type SineItemReason =
 	| 'end_before_full_level'
 	| 'tick_out_of_range'
 	| 'abort_below_ceiling'
+	| 'identification_over_ceiling'
+	| 'abort_at_ceiling'
 	| 'limit_on_control_channel'
 	| 'cola_needs_two_outputs'
 	| 'safe_stop_budget'
@@ -459,7 +461,16 @@ export type SineLawFaultReason =
 	| 'undeclared_value'
 	| 'too_many_values';
 
-export type SineTrip = { at_hz: number; at_level_db: number; at_tick: number } & (
+export type SineTrip = {
+	at_hz: number;
+	at_level_db: number;
+	at_tick: number;
+	/** Set when the drive was held at its ceiling on the trip's tick. */
+	drive_ceiling_vpk?: number;
+	/** Set, with `output_step_v`, when the drive in force was under one step of the output. */
+	drive_vpk_under_step?: number;
+	output_step_v?: number;
+} & (
 	| { kind: 'abort_band'; side: 'high' | 'low'; measured_g: number; limit_g: number }
 	| { kind: 'kinematic'; axis: 'velocity' | 'displacement'; value: number; limit: number }
 	| { kind: 'limit_channel'; channel: number; measured: number; limit: number }

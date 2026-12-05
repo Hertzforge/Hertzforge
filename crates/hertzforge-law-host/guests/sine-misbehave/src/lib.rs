@@ -10,6 +10,8 @@
 //!   at once, so this one answers).
 //! - `sleep_after`: the first `after` ticks answer; every later one runs past
 //!   any budget (a busy loop).
+//! - `work`: works through `after` thousand steps of a busy loop, then
+//!   answers: a law that takes a set amount of CPU time.
 //! - `open_file`: tries to read, list and write files and open a network
 //!   connection, and returns an error if every attempt fails.
 //! - `nan`, `negative`, `undeclared`: returns a NaN drive, a drive below
@@ -34,6 +36,7 @@ const MODES: &[&str] = &[
     "grow",
     "sleep",
     "sleep_after",
+    "work",
     "open_file",
     "nan",
     "negative",
@@ -93,7 +96,9 @@ impl SineSingleLaw for SineMisbehave {
         m.law.params.push(ParamSpec {
             key: "after".into(),
             label: "Good ticks first".into(),
-            help: "With sleep_after: how many ticks answer before every call runs late.".into(),
+            help: "With sleep_after: how many ticks answer before every call runs late. \
+                   With work: thousands of busy-loop steps each tick works through."
+                .into(),
             kind: ParamKind::Integer(IntegerSpec {
                 unit: "ticks".into(),
                 min: 0,
@@ -148,6 +153,13 @@ impl SineSingleLaw for SineMisbehave {
                 loop {
                     x = black_box(x.wrapping_add(1));
                 }
+            }
+            "work" => {
+                let mut x = 0u64;
+                for _ in 0..self.after.max(0) as u64 * 1000 {
+                    x = black_box(x.wrapping_add(1));
+                }
+                black_box(x);
             }
             "open_file" => escape()?,
             "law_error" => return Err("deliberate error from the misbehaving fixture".into()),

@@ -478,10 +478,31 @@ fn a_first_drive_at_the_ceiling_is_bounded_by_the_prediction() {
         "the first drive is {over:.2} dB over the prediction (the bound is 6 dB), {first} V"
     );
 
-    // At 150 Hz this plant's identification is not trusted (its gain is under
-    // the trust floor): the first drive is at most 0.05 of the start level's
-    // scale (here 0 dB, so 0.05), moved by the first tick's 1 dB at most.
-    let untrusted = run(Mode::FirstAtCeiling);
+    // At 100 Hz this plant's identification is not trusted (its gain is about
+    // half the trust floor): the first drive is at most 0.05 of the start
+    // level's scale (here 0 dB, so 0.05), moved by the first tick's 1 dB at most.
+    //
+    // 100 Hz, not 150 Hz as this was first written: at 150 Hz the gain is the
+    // floor to within 0.3 % (|H| 1.022 against 0.05 of a 20.5 peak), so which
+    // side of it the bin fell on turned on the identification's last frame of
+    // alignment, and a better lag measurement (2026-12-04) put it over.
+    let untrusted = run_with(
+        Mode::FirstAtCeiling,
+        cfg(dwell(100.0, 4.0)),
+        table(false),
+        40,
+    );
+    let frf = untrusted.svc.frf().expect("identification ran");
+    let k = frf
+        .freqs
+        .iter()
+        .position(|&f| f >= 100.0)
+        .expect("100 Hz on the grid");
+    assert!(
+        !frf.trusted[k],
+        "the premise: 100 Hz is untrusted (|H| {:.3})",
+        frf.h_mag[k]
+    );
     let first = untrusted.ticks.first().expect("ticks").drive;
     assert!(first <= 0.05 * 10f64.powf(1.0 / 20.0) + 1e-12, "{first} V");
 }

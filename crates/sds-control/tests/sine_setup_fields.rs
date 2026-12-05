@@ -686,7 +686,7 @@ fn a_one_level_dwell_needs_no_time_at_the_levels_before_full_level() {
     assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
     // With a level still to come, the time there is needed and a sweep count is refused.
     c["schedule"] = json!({"mode": "auto", "levels_db": [-6, 0], "start_db": -6,
-                           "full_level": {"seconds": 30}});
+                           "per_level": {"sweeps": 1}, "full_level": {"seconds": 30}});
     assert!(refusals(&c, 1)
         .iter()
         .any(|(r, f)| r == "out_of_range" && f == "schedule.per_level.sweeps"));
@@ -719,4 +719,116 @@ fn the_built_in_named_without_its_compression_takes_its_declared_default() {
             "the manifest declares {name}"
         );
     }
+}
+
+/// The identification burst plays before the loop engages, unclamped by the drive
+/// ceiling. The bench case: a -3 dB burst (0.0354 V pk) under a 0.03 V ceiling was
+/// accepted by configure and by arm. The burst's level is now under the ceiling
+/// (with no 0.05 V cap since 2026-12-05, Kevin's decision), so at every accepted
+/// level it peaks at or under the ceiling, and at 0 dB at the ceiling itself:
+/// the bench case peaks at 0.0212 V and configures, and no accepted level or
+/// ceiling can reach the `identification_over_ceiling` refusal, which stays as a
+/// backstop. Red if the burst's reference were ever above the ceiling.
+#[test]
+fn an_identification_burst_is_never_over_the_drive_ceiling() {
+    let mut c = golden();
+    set(&mut c, "limits.drive_vpk_ceiling", json!(0.03));
+    set(&mut c, "limits.drive_vpk_abort", json!(0.06));
+    set(&mut c, "identification.level_db", json!(-3));
+    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+    let bench = hertzforge_sine::service::sysid_burst_peak_vpk(-3.0, 0.03);
+    assert!((bench - 0.0212).abs() < 0.0001, "{bench}");
+    // Bench S4c: a 0.005 V ceiling, the level -20 dB.
+    set(&mut c, "limits.drive_vpk_ceiling", json!(0.005));
+    set(&mut c, "limits.drive_vpk_abort", json!(0.01));
+    set(&mut c, "identification.level_db", json!(-20));
+    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+    for ceiling in [1e-4, 0.001, 0.005, 0.03, 0.05, 0.0707, 1.0, 10.0] {
+        for tenth in -600..=0 {
+            let level = tenth as f64 / 10.0;
+            let peak = hertzforge_sine::service::sysid_burst_peak_vpk(level, ceiling);
+            assert!(
+                peak <= ceiling * (1.0 + 1e-12),
+                "{level} dB under a {ceiling} V ceiling peaks at {peak} V"
+            );
+        }
+        assert_eq!(
+            hertzforge_sine::service::sysid_burst_peak_vpk(0.0, ceiling),
+            ceiling,
+            "0 dB is the ceiling itself"
+        );
+        set(&mut c, "limits.drive_vpk_ceiling", json!(ceiling));
+        set(&mut c, "limits.drive_vpk_abort", json!(ceiling * 2.0));
+        set(&mut c, "identification.level_db", json!(0));
+        assert!(
+            !refusals(&c, 1)
+                .iter()
+                .any(|(r, _)| r == "identification_over_ceiling"),
+            "{ceiling}: {:?}",
+            refusals(&c, 1)
+        );
+    }
+}
+
+/// An abort equal to the ceiling is allowed but aborts the run the first time the drive
+/// is held at the ceiling (a bench run aborted on its first tick). Configure warns.
+#[test]
+fn an_abort_at_the_ceiling_is_warned_at_configure() {
+    let mut c = golden();
+    set(&mut c, "limits.drive_vpk_abort", json!(0.5));
+    let w = wire(&c);
+    let t = table(false);
+    let law = |id: &str| sds_control::laws::sine_lookup(None, id);
+    let ctx = CheckContext {
+        table: &t,
+        law: &law,
+        timeout_s: 30.0,
+        station_outputs: 1,
+    };
+    let (r, _) = w.check(&ctx);
+    assert!(
+        r.errors.is_empty(),
+        "{:?}",
+        r.errors.iter().map(|i| i.reason).collect::<Vec<_>>()
+    );
+    let warned = |r: &sds_control::table::Report| {
+        r.warnings.iter().any(|i| {
+            i.reason == "abort_at_ceiling"
+                && matches!(&i.at, table::At::Field(f) if f == "limits.drive_vpk_abort")
+        })
+    };
+    assert!(warned(&r));
+    // Above the ceiling, no warning.
+    set(&mut c, "limits.drive_vpk_abort", json!(0.8));
+    let (r, _) = wire(&c).check(&ctx);
+    assert!(!warned(&r));
+}
+
+/// A test that is not a sweep takes its schedule in seconds by default: 10 s at
+/// each level before the last, and full level for the rest of the test. Before,
+/// both defaulted to one sweep, which every dwell and step test refused, so a
+/// dwell with a ladder had to state seconds by hand (bench, 2026-12-04).
+#[test]
+fn a_test_that_is_not_a_sweep_takes_its_schedule_in_seconds_by_default() {
+    let mut c = golden();
+    c["test"] = json!({"kind": "dwell", "freq_hz": 100, "end": {"seconds": 60}});
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-12, -6, 0], "start_db": -12});
+    assert!(refusals(&c, 1).is_empty(), "{:?}", refusals(&c, 1));
+    let b = build(&c);
+    assert_eq!(b.ladder.per_rung, RungFor::Seconds(10.0));
+    assert_eq!(
+        b.ladder.full_for,
+        RungFor::Seconds(40.0),
+        "the rest of the 60 s test"
+    );
+    // A start at full level holds it for the whole test.
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-12, -6, 0], "start_db": 0});
+    assert_eq!(build(&c).ladder.full_for, RungFor::Seconds(60.0));
+    // A sweep keeps its default of one sweep at each.
+    let g = golden();
+    let mut c = g.clone();
+    c["schedule"] = json!({"mode": "auto", "levels_db": [-12, -6, 0], "start_db": -12});
+    let b = build(&c);
+    assert_eq!(b.ladder.per_rung, RungFor::Sweeps(1));
+    assert_eq!(b.ladder.full_for, RungFor::Sweeps(1));
 }

@@ -1606,9 +1606,19 @@ impl Actor {
             level.map_or_else(|| "before driving".to_owned(), db),
             elapsed.unwrap_or(0.0)
         );
+        // "at <level> after <t> s" once the loop drove; plainly "before the loop engaged"
+        // when it never did (it read "at before driving after 0.0 s").
+        let (when, from) = if level.is_some() {
+            (format!("at {at}"), format!("from {at}"))
+        } else {
+            (
+                "before the loop engaged".to_owned(),
+                "before the loop engaged".to_owned(),
+            )
+        };
         let message = message.unwrap_or_else(|| match outcome {
-            "operator_stop" => format!("Stopped by {} at {at}.", self.stopped_by),
-            "operator_abort" => format!("Aborted by {} at {at}.", self.stopped_by),
+            "operator_stop" => format!("Stopped by {} {when}.", self.stopped_by),
+            "operator_abort" => format!("Aborted by {} {when}.", self.stopped_by),
             "reset" => format!(
                 "Reset by {} before start: the armed run never drove, and a new run takes its \
                  configuration.",
@@ -1620,11 +1630,11 @@ impl Actor {
             ),
             "safe_stop" if self.stopped_by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its shutdown ramp, \
-                 from {at}."
+                 {from}."
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its shutdown \
-                 ramp, from {at}.",
+                 ramp, {from}.",
                 num(self.plan.timeout_s)
             ),
             _ => "The run ended.".to_owned(),
