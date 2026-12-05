@@ -1,8 +1,8 @@
 /**
  * The waterfall's arithmetic, kept out of the component so it can be tested without a GPU: which
  * points join into segments, the level range the colors span, the ticks, and which records are
- * named. The vertex shader repeats the axis mapping (`stageX`, `stageZ`) on the GPU, so changing
- * an axis between linear and log moves no data.
+ * named. The vertex shader repeats the axis mapping (`fraction`, as `stageMap`'s `x` and `z` apply
+ * it) on the GPU, so changing an axis between linear and log moves no data.
  */
 
 import { logTicks } from './logTicks';

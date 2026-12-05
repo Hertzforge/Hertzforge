@@ -16,7 +16,7 @@ import type {
 } from './types';
 import type { LawEntry, MimoShape } from './mimo';
 import type { ShockLawChoice } from './shock';
-import type { TwrLawRef, TwrOutcome, TwrRefusalReason, TwrSubscribeResult } from './twr';
+import type { TwrOutcome, TwrRefusalReason, TwrSubscribeResult } from './twr';
 
 /** Event topics of MIMO TWR. */
 export const MIMO_TWR_TOPICS = {
