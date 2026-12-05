@@ -45,24 +45,18 @@ use engine::{
 };
 pub use engine::{RunMode, RAMP_DB_PER_S};
 
-/// The identification burst's level is in dB under its reference: the run's drive
-/// ceiling, or [`SYSID_BURST_FULL_VPK`] when the ceiling is higher. The burst at
-/// `level_db` never exceeds `reference * 10^(level_db/20)`, so it is never over the
-/// ceiling and never louder than it was before 2026-12-04, when the reference was
-/// always 0.05 V and the log called the level "under full level", which it was not.
-/// Tying the level to the ceiling alone made the burst follow however generous the
-/// ceiling was (a 10 V ceiling identified at 1 V at -20 dB), so the cap stays until
-/// Kevin decides otherwise.
-pub const SYSID_BURST_FULL_VPK: f64 = 0.05;
-
-/// The reference the identification level is under, V pk: the drive ceiling, or
-/// [`SYSID_BURST_FULL_VPK`] when the ceiling is higher.
+/// The reference the identification level is under, V pk: the run's drive
+/// ceiling. The burst at `level_db` never exceeds `ceiling * 10^(level_db/20)`, so
+/// it is never over the ceiling.
+///
+/// Until 2026-12-04 the reference was always 0.05 V and the log called the level
+/// "under full level", which it was not; that day it became the ceiling with a
+/// 0.05 V cap. Kevin removed the cap on 2026-12-05 ("Tie identification burst to
+/// the ceiling with no cap"): on any setup with a ceiling over 0.05 V the burst is
+/// louder than it was, by the ratio of the two. The configuration validates the
+/// ceiling as positive.
 pub fn sysid_burst_reference_vpk(drive_vpk_ceiling: f64) -> f64 {
-    if drive_vpk_ceiling.is_finite() && drive_vpk_ceiling > 0.0 {
-        drive_vpk_ceiling.min(SYSID_BURST_FULL_VPK)
-    } else {
-        SYSID_BURST_FULL_VPK
-    }
+    drive_vpk_ceiling
 }
 
 /// How far, in octaves, the burst's band reaches past the identification band on
@@ -2222,11 +2216,7 @@ impl SineService {
                 (n as f64 / fs * 10.0).round() / 10.0,
                 volts3(peak),
                 self.cfg.sysid_level_db,
-                if self.cfg.drive_vpk_ceiling < SYSID_BURST_FULL_VPK {
-                    format!("the {} V drive ceiling", self.cfg.drive_vpk_ceiling)
-                } else {
-                    format!("{SYSID_BURST_FULL_VPK} V, the cap under a higher drive ceiling")
-                }
+                format!("the {} V drive ceiling", self.cfg.drive_vpk_ceiling)
             ),
         });
 

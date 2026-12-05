@@ -36,7 +36,7 @@ pub const DEFAULT_TICK_MS: f64 = 10.0;
 pub const MAX_TICK_MS: f64 = 1000.0;
 /// Accepted schedule levels, dB.
 pub const LEVEL_DB_RANGE: (f64, f64) = (-60.0, 12.0);
-/// Accepted identification levels, dB under the drive ceiling or 0.05 V, the lower.
+/// Accepted identification levels, dB under the drive ceiling.
 pub const IDENT_LEVEL_DB_RANGE: (f64, f64) = (-60.0, 0.0);
 /// The largest drive ceiling, abort and COLA amplitude, V pk.
 pub const MAX_DRIVE_V: f64 = 10.0;
@@ -1823,7 +1823,8 @@ impl WireSine {
         let burst = hertzforge_sine::service::sysid_burst_peak_vpk(self.ident_level_db, c);
         // Over by more than rounding: 0.05 V at -20 dB is 0.005000000000000001 V,
         // and a burst at a 0.005 V ceiling was refused as over it (bench S4c,
-        // 2026-12-04).
+        // 2026-12-04). With the level under the ceiling alone (Kevin, 2026-12-05)
+        // only a level over 0 dB is refused; the check stays as the backstop.
         if ceiling_ok && burst > c * (1.0 + 1e-9) {
             r.errors.push(Item::field(
                 "identification_over_ceiling",

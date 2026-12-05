@@ -64,6 +64,13 @@
 //! lag as 0 frames where the window correlation read 1. Every run's end, trip,
 //! tick and notch counts are the same; on the sampled ticks the drive and the
 //! reading moved at most 0.082 % and the servo's level at most 0.0071 dB.
+//!
+//! Re-recorded a fifth time, 2026-12-05, when the burst's 0.05 V cap went (Kevin:
+//! the level is under the drive ceiling alone). The fixtures' 1e4 V ceiling, which
+//! would now put the burst at 1 kV, is a realistic 5 V (abort 10 V; the largest
+//! drive any fixture asks is 2.01 V) with identification at -60 dB under it: the
+//! same 5 mV burst as before. The drive differs by float rounding only (at most
+//! 3e-13 %); every run's end, trip, tick and notch counts are the same.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
@@ -146,16 +153,16 @@ fn base(band: (f64, f64), rate: SweepRate, profile: SineProfile) -> SineTestConf
         feedforward: FeedforwardConfig::default(),
         notch: NotchGovernorConfig::default(),
         ladder: LadderConfig {
-            sysid_level_db: -20.0,
+            sysid_level_db: -60.0,
             start_db: 0.0,
             table_db: vec![0.0],
             per_rung: RungFor::Sweeps(1),
             full_for: RungFor::Sweeps(1),
         },
-        sysid_level_db: -20.0,
+        sysid_level_db: -60.0,
         coherence_floor: 0.5,
-        drive_vpk_ceiling: 1e4,
-        drive_vpk_abort: 1e5,
+        drive_vpk_ceiling: 5.0, // a realistic ceiling: the identification burst is under it (Kevin, 2026-12-05)
+        drive_vpk_abort: 10.0,
         fault_debounce_ticks: 0,
         kinematic_monitor: false,
         capture: CaptureConfig::default(),

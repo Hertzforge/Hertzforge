@@ -3983,7 +3983,7 @@ binary frame.
 | `schedule.levels_db` | `[-12,-9,-6,-3,0]` | Levels relative to the profile, dB, ascending, each from -60 to 12; the last is full level |
 | `schedule.start_db` | the first level | The level the run engages at; a level of the schedule |
 | `schedule.per_level`, `full_level` | a sweep: `{"sweeps":1}` each; a dwell or step: `{"seconds":10}`, and full level for the rest of the test | In `auto`, how long each level but the last is held before the ladder moves on, and how long full level is held before the ladder counts as done: `{"sweeps"}` (one-way sweeps, at least 1; a sweep test only) or `{"seconds"}`. In a dwell or step test left at its defaults, full level is held from when the ladder reaches it to the test's end (10 s when the end is not known). `per_level` is checked only when the run starts below the last level: with one level, or a start at the last, it is never used. The run itself ends at the test's `end`; an `end` that would come before the ladder has held full level is refused (`end_before_full_level`) |
-| `identification.level_db` | -20 | The noise burst's peak, dB (-60 to 0) under the drive ceiling (`limits.drive_vpk_ceiling`) or 0.05 V, whichever is lower: the burst never exceeds that times 10^(level/20), so never the ceiling. The burst is noise band-limited to the identification band (the run band, or an octave either side of a dwell) with an octave either side, at least a tenth of the rate wide |
+| `identification.level_db` | -20 | The noise burst's peak, dB (-60 to 0) under the drive ceiling (`limits.drive_vpk_ceiling`): the burst never exceeds the ceiling times 10^(level/20), so never the ceiling. Until 2026-12-05 the reference was the ceiling or 0.05 V, whichever was lower. The burst is noise band-limited to the identification band (the run band, or an octave either side of a dwell) with an octave either side, at least a tenth of the rate wide |
 | `identification.gate_coherence` | 0.5 | The band coherence the identification must reach; under it the run is held (`held`), 0 to 1 |
 | `identification.trust_coherence`, `trust_h_floor_frac` | 0.5, 0.05 | Where the identification is trusted: a frequency whose coherence is under `trust_coherence`, or whose gain is under `trust_h_floor_frac` of the in-band peak, has no prediction there (the law is told it is absent) |
 | `identification.review` | true | Hold for the operator after the gate passes (`review`) |
@@ -4119,7 +4119,7 @@ equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_la
 - **`sine.start`** from `configured` arms first, and answers once the arm is done (so after the
   IEPE settle, above: 12 to 15 s on the bench's NI 9234, 2026-12-04); from `armed` it answers at
   once. It runs identification (`phase` `sysid`): a
-  band-limited noise burst at `identification.level_db` (under the drive ceiling or 0.05 V, whichever is lower), measuring the gain and coherence to each
+  band-limited noise burst at `identification.level_db` under the drive ceiling, measuring the gain and coherence to each
   control row and the drive-to-response lag, then the coherence gate (`coherence_gate`). Under
   `gate_coherence` the run ends `held`; otherwise it holds for review (`review`) or, without
   one, goes on as `sine.proceed` does.

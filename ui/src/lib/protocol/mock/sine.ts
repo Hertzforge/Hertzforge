@@ -686,9 +686,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 		if (!(isNum(lim.drive_vpk_abort) && lim.drive_vpk_abort <= 10)) errors.push(item('out_of_range', 'The drive abort is at most 10 V pk.', 'config.limits.drive_vpk_abort'));
 		else if (lim.drive_vpk_abort < lim.drive_vpk_ceiling) errors.push(item('abort_below_ceiling', 'The drive abort is at least the drive ceiling.', 'config.limits.drive_vpk_abort'));
 		else if (lim.drive_vpk_abort === lim.drive_vpk_ceiling) warnings.push(item('abort_at_ceiling', 'The drive abort equals the drive ceiling: a drive held at the ceiling aborts the run.', 'config.limits.drive_vpk_abort'));
-		// The identification burst is not clamped by the ceiling: its peak is 0.05 V at 0 dB.
+		// The identification burst is not clamped by the ceiling: its peak is the ceiling at 0 dB.
 		const identDb = config.identification?.level_db ?? -20;
-		if (isNum(lim.drive_vpk_ceiling) && lim.drive_vpk_ceiling > 0 && 0.05 * 10 ** (identDb / 20) > lim.drive_vpk_ceiling) errors.push(item('identification_over_ceiling', 'The identification burst peaks over the drive ceiling; lower identification.level_db or raise the ceiling.', 'config.identification.level_db'));
+		if (isNum(lim.drive_vpk_ceiling) && lim.drive_vpk_ceiling > 0 && lim.drive_vpk_ceiling * 10 ** (identDb / 20) > lim.drive_vpk_ceiling * (1 + 1e-9)) errors.push(item('identification_over_ceiling', 'The identification burst peaks over the drive ceiling; lower identification.level_db or raise the ceiling.', 'config.identification.level_db'));
 		const ins = new Set(inputs().map((r) => r.index));
 		(lim.channels ?? []).forEach((ch, i) => {
 			if (ctl.has(ch.channel)) errors.push(item('limit_on_control_channel', `Channel ${ch.channel} is a control row; a limit channel is another input.`, `config.limits.channels[${i}].channel`));

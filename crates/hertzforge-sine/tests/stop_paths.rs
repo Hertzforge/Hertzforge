@@ -852,9 +852,8 @@ fn a_drive_under_one_output_step_is_named_in_the_log_and_the_trip() {
 /// pk for a 0.25 g test (bench S1b, 2026-12-04). It is now noise band-limited to
 /// the identification band (an octave either side of a dwell, then an octave of
 /// margin, at least a tenth of the rate wide), and its peak is the identification
-/// level under the drive ceiling, or under 0.05 V when the ceiling is higher. Red
-/// before: the 200 Hz dwell's white burst put about a fifth of its energy on its
-/// band.
+/// level under the drive ceiling (with no cap, Kevin 2026-12-05). Red before: the
+/// 200 Hz dwell's white burst put about a fifth of its energy on its band.
 #[test]
 fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling() {
     let c = Arc::new(Counters::default());
@@ -880,20 +879,20 @@ fn the_identification_burst_is_on_the_test_band_at_its_level_under_the_ceiling()
         .map(|v| f64::from(*v))
         .collect();
     let peak = w.iter().fold(0f64, |m, v| m.max(v.abs()));
-    // Under a 9 V ceiling the reference is the 0.05 V cap.
-    let level = 0.05 * 10f64.powf(-20.0 / 20.0);
+    // Under a 9 V ceiling at -20 dB the burst peaks at 0.9 V.
+    let level = 9.0 * 10f64.powf(-20.0 / 20.0);
     assert!(
         peak <= level * (1.0 + 1e-6) && peak > 0.99 * level,
-        "the burst peaks at {peak} V; its level under the 0.05 V cap is {level} V"
+        "the burst peaks at {peak} V; its level under the 9 V ceiling is {level} V"
     );
-    // Under a ceiling lower than the cap, the ceiling is the reference.
+    // The ceiling is the reference at every ceiling, with no cap.
     assert_eq!(
         hertzforge_sine::service::sysid_burst_peak_vpk(-20.0, 0.02),
         0.002
     );
     assert_eq!(
         hertzforge_sine::service::sysid_burst_peak_vpk(0.0, 10.0),
-        0.05
+        10.0
     );
     let (lo, hi) = hertzforge_sine::service::sysid_burst_band((DWELL_HZ, DWELL_HZ), FS_HZ);
     let (f, p) = hertzforge_dsp::spectrum::psd_welch(&w, FS_HZ, 4096, 0.5);

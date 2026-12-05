@@ -723,8 +723,9 @@ fn the_built_in_named_without_its_compression_takes_its_declared_default() {
 
 /// The identification burst plays before the loop engages, unclamped by the drive
 /// ceiling. The bench case: a -3 dB burst (0.0354 V pk) under a 0.03 V ceiling was
-/// accepted by configure and by arm. The burst's level is now under the ceiling (or
-/// 0.05 V, the lower), so at every accepted level it peaks at or under the ceiling:
+/// accepted by configure and by arm. The burst's level is now under the ceiling
+/// (with no 0.05 V cap since 2026-12-05, Kevin's decision), so at every accepted
+/// level it peaks at or under the ceiling, and at 0 dB at the ceiling itself:
 /// the bench case peaks at 0.0212 V and configures, and no accepted level or
 /// ceiling can reach the `identification_over_ceiling` refusal, which stays as a
 /// backstop. Red if the burst's reference were ever above the ceiling.
@@ -747,10 +748,15 @@ fn an_identification_burst_is_never_over_the_drive_ceiling() {
             let level = tenth as f64 / 10.0;
             let peak = hertzforge_sine::service::sysid_burst_peak_vpk(level, ceiling);
             assert!(
-                peak <= ceiling * (1.0 + 1e-12) && peak <= 0.05 * (1.0 + 1e-12),
+                peak <= ceiling * (1.0 + 1e-12),
                 "{level} dB under a {ceiling} V ceiling peaks at {peak} V"
             );
         }
+        assert_eq!(
+            hertzforge_sine::service::sysid_burst_peak_vpk(0.0, ceiling),
+            ceiling,
+            "0 dB is the ceiling itself"
+        );
         set(&mut c, "limits.drive_vpk_ceiling", json!(ceiling));
         set(&mut c, "limits.drive_vpk_abort", json!(ceiling * 2.0));
         set(&mut c, "identification.level_db", json!(0));

@@ -105,9 +105,9 @@
 
 	<section class="aq-panel" aria-labelledby="ns-id" data-testid="sine-identification">
 		<div class="aq-head"><h2 id="ns-id">Identification</h2><span class="aq-sub">Before any level, at a low drive.</span></div>
-		<p class="aq-lead aq-small lead">The control service plays a noise burst on the test band, under the drive ceiling (and never over 0.05 V at 0 dB), and measures how each control channel answers, and the delay between the drive and the response. The control law's first drive comes from that gain at the start frequency. Nothing is driven at test level until identification is done.</p>
+		<p class="aq-lead aq-small lead">The control service plays a noise burst on the test band, under the drive ceiling, and measures how each control channel answers, and the delay between the drive and the response. The control law's first drive comes from that gain at the start frequency. Nothing is driven at test level until identification is done.</p>
 		<div class="aq-fields">
-			<NumberField id="ns-lv" label="Burst peak under the ceiling (at most 0.05 V)" unit="dB" step={1} max={0} min={-60} bind:value={id.level_db} errors={errs('identification.level_db')} disabled={locked} testid="sine-id-level" help="From -60 to 0 dB. Usual: -20 dB." />
+			<NumberField id="ns-lv" label="Burst peak under the ceiling" unit="dB" step={1} max={0} min={-60} bind:value={id.level_db} errors={errs('identification.level_db')} disabled={locked} testid="sine-id-level" help="From -60 to 0 dB. Usual: -20 dB." />
 			<NumberField id="ns-gate" label="Coherence it must reach" step={0.05} min={0} max={1} bind:value={id.gate_coherence} errors={errs('identification.gate_coherence')} disabled={locked} testid="sine-id-gate" help="Over the band. Under it the run is held and never drives at test level. Usual: 0.5." />
 		</div>
 		<label class="aq-switch tog" for="ns-rev">
