@@ -697,8 +697,10 @@ def _is_coherence(obj: Any) -> bool:
 def _coherence_map(name: str, obj: Any, picks: list[int]) -> dict:
     """A coherence on the flat plot as a map (`prefs['coherence_reading']`
     'map'): frequency across, a row per record (those picked, or every one),
-    the coherence as color on 0 to 1, every line sent so the shell draws each
-    across its own bin on a linear or log axis. What the report's coherence
+    the coherence as color on 0 to 1, every line sent with the edges of its
+    bin (`views.drawn_edges`, the object's own bands when it has them), so
+    the shell draws each across its own bin on a linear or log axis. A
+    single line has no bin and is sent without edges. What the report's coherence
     figure shows. A value outside 0 to 1 is estimation scatter and is held
     to the scale's ends; a NaN is left for the shell to leave blank."""
     import hertzforge as hz
@@ -713,9 +715,10 @@ def _coherence_map(name: str, obj: Any, picks: list[int]) -> dict:
     arrays = waterfall_arrays(obj, rows, unit_system=hz.SI, exponents=False,
                               component='magnitude')
     x_axis, _ = axes(obj, rows[0], 'magnitude', arrays)
+    lines = np.asarray(obj.abscissa, dtype=float)
     return v.heatmap(name, 'Channel', [obj.record_label(i) for i in rows], x_axis,
-                     np.asarray(obj.abscissa, dtype=float), np.clip(values, 0.0, 1.0),
-                     'Coherence', None)
+                     lines, np.clip(values, 0.0, 1.0), 'Coherence', None,
+                     edges=v.drawn_edges(obj, lines))
 
 
 def _faced(views: list[dict], obj: Any) -> None:

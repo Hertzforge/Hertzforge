@@ -443,9 +443,12 @@ bands read without hue, and hovering a cell reads its row, frequency and value. 
 one column per pixel of the plot, each the line nearest the column's center.
 
 A heatmap with no `row_bands` holds values from 0 to 1, a coherence map from the analysis service
-(`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, and the shell
-draws each line across its own bin on a frequency axis it makes linear or log, colored on the same
-lightness-ordered scale from 0 to 1, a NaN left blank.
+(`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, with `edges`
+(`{"$array":.. f64 [C + 1]}`), the edges of each line's bin by the drawing rule (`plot.bin_edges`:
+the object's own bands when it has them, otherwise midway between lines with the outer edges
+mirrored). The shell draws line `i` from `edges[i]` to `edges[i+1]` on a frequency axis it makes
+linear or log, colored on the same lightness-ordered scale from 0 to 1, a NaN left blank. A single
+line has no bin: it is sent without `edges`, and the map draws nothing.
 
 **`sdm`** (a block of a spectral density matrix, such as MIMO Random's matrix grid)
 
