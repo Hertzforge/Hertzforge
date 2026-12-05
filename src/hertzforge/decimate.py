@@ -5,10 +5,10 @@ keeping every n-th sample can skip the one large peak that was the
 reason to look at the record. Peak-keeping decimation cuts the samples
 into equal slices and keeps each slice's smallest and largest value at
 their own abscissa positions, so no resonance, dropout or shock is lost.
-It is the same method as pyqtgraph's `peak` downsampling, which the 2-D
-plot uses.
+It is the same method as pyqtgraph's `peak` downsampling.
 
-The report and the 3-D waterfall both use this module. It works on all
+The report, the 3-D waterfall and the traces the service sends all use
+this module. It works on all
 of an object's records at once, because the waterfall passes it hundreds
 of them. It needs only numpy.
 
