@@ -346,8 +346,13 @@ def _whole(text: str, what: str) -> int | None:
 
 
 def _numbers(text: str, what: str) -> list[float] | None:
-    items = [item for item in text.replace(';', ',').split(',') if item.strip()]
-    return [_number(item, what) for item in items] or None  # type: ignore[misc]
+    """The list `core.lists.parse_numbers` reads, every form's; None for a blank."""
+    from hertzforge.core.lists import parse_numbers
+
+    try:
+        return parse_numbers(text) or None
+    except ValueError as error:
+        raise RunLogError(f'{what}: {error}') from None
 
 
 def _texts(text: str) -> list[str] | None:

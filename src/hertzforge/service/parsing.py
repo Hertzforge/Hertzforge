@@ -1,14 +1,12 @@
-"""What is typed into a list: the one id parser and the one number parser. Commas and spaces
-both separate, and a run reads as the Element Groups table prints it (`1-16 33-48`), so a space
-never glues two values into one."""
+"""What is typed into a list: the one id parser, and the number parser every form shares
+(`core.lists`). Commas and spaces both separate, and a run reads as the Element Groups table
+prints it (`1-16 33-48`), so a space never glues two values into one."""
 
 from __future__ import annotations
 
-import math
-import re
 from typing import Any
 
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 
 def parse_id_runs(text: str, what: str = 'an id') -> list[int]:
@@ -104,11 +102,9 @@ def parse_optional_picks(text: str, count: int, what: str) -> list[int] | None:
 
 
 def parse_numbers(text: str, what: str = 'a list of numbers') -> list[float]:
-    """The numbers typed, separated by commas, spaces or semicolons; each one finite."""
-    try:
-        values = [float(part) for part in re.split(r'[,;\s]+', str(text).strip()) if part]
-    except ValueError:
-        raise refused(f'{str(text).strip()!r} is not {what}') from None
-    if not all(math.isfinite(value) for value in values):
-        raise refused(f'{str(text).strip()!r} is not {what}')
-    return values
+    """The numbers typed, separated by commas, spaces or semicolons; each one finite
+    (`core.lists.parse_numbers`, refused in its words)."""
+    from hertzforge.core import lists
+
+    with core_refusals():
+        return lists.parse_numbers(text, what)
