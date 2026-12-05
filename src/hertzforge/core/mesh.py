@@ -777,8 +777,12 @@ def tie_nodes(geometry: Geometry, followers: Any, target: Any,
             group_id = int(geometry.group_id[names.index(name)])
             held = geometry.group_properties.get(group_id)
             if held is not None and held.kind != 'rigid':
-                made = {'mass': 'point masses', 'spring': 'springs',
-                        'ground': 'ground'}.get(held.kind) or held.material.name
+                # a group given a thickness or a section but no material yet
+                # has no material to name
+                made = ({'mass': 'point masses', 'spring': 'springs',
+                         'ground': 'ground'}.get(held.kind)
+                        or (held.material.name if held.material is not None
+                            else 'without a material'))
                 raise ValueError(f'element group {name!r} is {made}, '
                                  'not rigid: name another for the ties')
         else:
