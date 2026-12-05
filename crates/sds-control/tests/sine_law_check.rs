@@ -183,7 +183,7 @@ async fn the_built_in_sine_law_passes_every_case_and_is_not_recorded() {
     schema.assert_valid(&r, Some("lawsCheckResult"));
     assert_eq!(r["report"]["passed"], true, "{r}");
     assert_eq!(r["report"]["recorded"], false);
-    assert_eq!(r["report"]["tool_version"], "sine-check 2");
+    assert_eq!(r["report"]["tool_version"], "sine-check 3");
     let cases = r["report"]["cases"].as_array().unwrap();
     assert_eq!(cases.len(), 8);
     for k in cases {

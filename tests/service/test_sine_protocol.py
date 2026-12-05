@@ -283,7 +283,7 @@ def test_a_sine_law_entry_alone_carries_live_and_its_check_says_which_world(vali
     _refused(validate, {**other, 'live': []}, 'lawEntry')
     validate({'world': 'sine'}, 'lawsListParams')
     report = _text('response_laws_check_sine')['result']['report']
-    assert report['tool_version'] == 'sine-check 2' and not report['recorded']
+    assert report['tool_version'] == 'sine-check 3' and not report['recorded']
     assert [c['name'] for c in report['cases']] == [
         'slow sweep', 'fast sweep', 'close modes', 'anti-resonance', 'measurement noise',
         'level ladder', 'limit channel', 'transport delay']

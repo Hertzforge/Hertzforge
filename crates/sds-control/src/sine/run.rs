@@ -770,6 +770,7 @@ impl Actor {
                 self.plan.config.fs_hz(),
             ))
         };
+        let svc = svc.with_law_clock(law_clock_for(hardware, self.plan.sim_speed));
         let mut svc = svc.with_law_factory(law);
         svc.set_run_mode(self.view.mode)
             .map_err(|e| arm_refused(e.to_string()))?;
@@ -2621,6 +2622,19 @@ pub fn trip_facts(t: &TripRecord, unit: &str) -> (Value, String) {
     (Value::Object(out), words)
 }
 
+/// The clock a run times its law calls on. On hardware, and on a simulator paced
+/// to station time, a late call misses a real deadline whatever made it late, so
+/// it is the wall clock. On a simulator at speed 0 (as fast as the host goes)
+/// nothing waits on a call in real time, so a call is charged the law's own work,
+/// its thread's CPU time, and not the host's load (Kevin, 2026-12-04).
+fn law_clock_for(hardware: bool, sim_speed: f64) -> std::sync::Arc<dyn hertzforge_sine::LawClock> {
+    if !hardware && sim_speed <= 0.0 {
+        std::sync::Arc::new(hertzforge_sine::ThreadCpuClock)
+    } else {
+        std::sync::Arc::new(hertzforge_sine::MonotonicClock::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The run thread on the controller as it is before the law seam (its two
@@ -2734,6 +2748,31 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// A law call is timed on the wall clock wherever a real deadline waits on
+    /// it, and on its thread's CPU time only on a simulator at speed 0.
+    #[test]
+    fn a_law_call_is_timed_on_cpu_time_only_on_a_simulator_at_speed_0() {
+        let waited = |hardware: bool, speed: f64| {
+            let c = law_clock_for(hardware, speed);
+            let t0 = c.now_s();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            c.now_s() - t0
+        };
+        assert!(waited(false, 0.0) < 0.010, "speed 0 charged the wait");
+        assert!(
+            waited(false, 1.0) >= 0.030,
+            "a paced simulator did not charge the wait"
+        );
+        assert!(
+            waited(true, 0.0) >= 0.030,
+            "hardware did not charge the wait"
+        );
+        assert!(
+            waited(true, 1.0) >= 0.030,
+            "hardware did not charge the wait"
+        );
     }
 
     #[test]

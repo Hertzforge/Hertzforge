@@ -1794,8 +1794,10 @@ dependencies = [
  "hertzforge-hal-sim",
  "hertzforge-module-abi",
  "hertzforge-shaker-db",
+ "libc",
  "serde",
  "serde_json",
+ "windows-sys",
 ]
 
 [[package]]
