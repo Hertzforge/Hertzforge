@@ -49,6 +49,7 @@ use hertzforge_mimo_sine::service::{
 };
 use hertzforge_mimo_sine::{LevelMode, MimoSineLawFactory, Request};
 use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
@@ -361,8 +362,9 @@ struct Actor {
     level_since_s: f64,
     in_alarm: Vec<bool>,
     operator_hold: bool,
-    /// The sender of the hold or resume the controller has not yet reported.
-    hold_by: Option<String>,
+    /// The senders of the holds and resumes the controller has not yet reported,
+    /// oldest first ([`hold_asked`]).
+    hold_by: VecDeque<String>,
     /// The sender of the go to the controller has not yet reported.
     goto_by: Option<String>,
     acc: Acc,
@@ -441,7 +443,7 @@ pub fn spawn(
             level_since_s: 0.0,
             in_alarm: Vec::new(),
             operator_hold: false,
-            hold_by: None,
+            hold_by: VecDeque::new(),
             goto_by: None,
             acc: Acc::default(),
             last_request: None,
@@ -1383,7 +1385,11 @@ impl Actor {
             }
             EventKind::Held { by_law } => {
                 // A hold the law asked for has no sender; a hold command's has.
-                let by = if by_law { None } else { self.hold_by.take() };
+                let by = if by_law {
+                    None
+                } else {
+                    self.hold_by.pop_front()
+                };
                 self.shared.add_log_data(
                     "hold",
                     if by_law {
@@ -1395,7 +1401,7 @@ impl Actor {
                 )
             }
             EventKind::Resumed => {
-                let by = self.hold_by.take();
+                let by = self.hold_by.pop_front();
                 self.shared.add_log_data(
                     "hold",
                     format!("the schedule resumed at {hz} Hz"),
@@ -1895,7 +1901,7 @@ impl Actor {
             ));
         }
         self.send(if on { Command::Hold } else { Command::Resume })?;
-        self.hold_by = Some(by);
+        hold_asked(&mut self.hold_by, self.operator_hold, on, by);
         self.operator_hold = on;
         self.view.held = on;
         Ok(())
@@ -2495,8 +2501,35 @@ fn notch_in(r: &TickRecord) -> bool {
     r.notch_depth < 1.0 || r.notch_scale < 1.0
 }
 
+/// A hold (`on`) or a resume from `by` while the operator's hold is `held`: the
+/// controller reports one that changes the hold, as held or resumed, in the
+/// commands' order, and one that changes nothing not at all. Its sender waits in
+/// `senders` for that report only, so no later report is credited to it.
+fn hold_asked(senders: &mut VecDeque<String>, held: bool, on: bool, by: String) {
+    if on != held {
+        senders.push_back(by);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
+    #[test]
+    fn mimo_sine_a_hold_or_resume_that_changes_nothing_waits_for_no_report() {
+        let mut q = VecDeque::new();
+        // A resume while not held, then a hold, a second hold and a resume, all
+        // taken before the controller reports: two reports come, the hold's and
+        // the resume's.
+        super::hold_asked(&mut q, false, false, "A".into());
+        super::hold_asked(&mut q, false, true, "B".into());
+        super::hold_asked(&mut q, true, true, "C".into());
+        super::hold_asked(&mut q, true, false, "D".into());
+        assert_eq!(q.pop_front().as_deref(), Some("B"), "held");
+        assert_eq!(q.pop_front().as_deref(), Some("D"), "resumed");
+        assert_eq!(q.pop_front(), None, "nothing else is anyone's");
+    }
+
     #[test]
     fn mimo_sine_the_stop_ramp_length_is_the_engines() {
         let db = -20.0 * hertzforge_mimo_sine::core::RAMP_FLOOR_SCALE.log10();
