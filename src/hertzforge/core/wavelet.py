@@ -522,6 +522,42 @@ def default_range(sample_rate: float, duration: float) -> tuple[float, float]:
     return low, high
 
 
+def lines_for(sample_rate: float, duration: float, low: float | None = None,
+              high: float | None = None,
+              per_octave: int | None = None) -> tuple[float, float, np.ndarray]:
+    """(low, high, frequencies): the range a record's scalogram is read
+    over and its lines, in Hz.
+
+    A low or high left out (None or zero) takes `default_range`. A
+    typed one is brought to what the record carries rather than
+    refused: the high is held between a thousandth of Nyquist and 0.98
+    of it, and the low between a ten-thousandth of Nyquist and half the
+    high, so the range is at least an octave. The lines are
+    `log_frequencies` at `per_octave` (`PER_OCTAVE` when left out), with
+    those at or above Nyquist dropped. The service's reading, `reading`
+    and the report all take their range and lines from here.
+
+    Raises
+    ------
+    ValueError
+        When fewer than two lines of the range lie under Nyquist.
+    """
+    rate = float(sample_rate)
+    nyquist = rate / 2.0
+    default_low, default_high = default_range(rate, duration)
+    high = float(high) if high else default_high
+    low = float(low) if low else default_low
+    high = min(max(high, nyquist / 1000.0), nyquist * 0.98)
+    low = min(max(low, nyquist / 10000.0), high / 2.0)
+    frequencies = log_frequencies(low, high,
+                                  PER_OCTAVE if per_octave is None else per_octave)
+    frequencies = frequencies[frequencies < nyquist]
+    if frequencies.size < 2:
+        raise ValueError('no frequencies this record can carry in that '
+                         f'range; it reaches {nyquist:g} Hz')
+    return low, high, frequencies
+
+
 def reading(history: Any, channel: int = 0, *, low: float | None = None,
             high: float | None = None, per_octave: int | None = None,
             omega0: float | None = None
@@ -529,9 +565,11 @@ def reading(history: Any, channel: int = 0, *, low: float | None = None,
     """One channel's scalogram as the app draws it, flat or in 3-D.
 
     Returns (clock, magnitude, frequencies, omega0) for row `channel`
-    of `history`. Settings left out take the defaults the panel opens
-    with (`default_range`, `PER_OCTAVE`, `OMEGA0`), and lines at or
-    above Nyquist are dropped. Time is reduced to at most `COLUMNS`
+    of `history`. The range and its lines are `lines_for`'s, so settings
+    left out take the defaults the panel opens with (`default_range`,
+    `PER_OCTAVE`), a range past what the record carries is brought to
+    it, and lines at or above Nyquist are dropped; `omega0` left out is
+    `OMEGA0`. Time is reduced to at most `COLUMNS`
     columns by a peak hold (`scalogram_peaks`), so a long record is
     computed in bounded memory and a transient's ridge is kept. The
     clock is in seconds and starts at the record's first time value.
@@ -549,15 +587,7 @@ def reading(history: Any, channel: int = 0, *, low: float | None = None,
     values = np.real(np.asarray(history.ordinate)[channel])
     refuse_non_finite(history, values[None, :], [channel], SPREAD)
     duration = len(history.abscissa) / rate
-    default_low, default_high = default_range(rate, duration)
-    frequencies = log_frequencies(
-        default_low if low is None else low,
-        default_high if high is None else high,
-        PER_OCTAVE if per_octave is None else per_octave)
-    frequencies = frequencies[frequencies < rate / 2.0]
-    if frequencies.size < 2:
-        raise ValueError('no frequencies this record can carry in that '
-                         f'range; it reaches {rate / 2.0:g} Hz')
+    _low, _high, frequencies = lines_for(rate, duration, low, high, per_octave)
     width = OMEGA0 if omega0 is None else float(omega0)
     clock, magnitude = scalogram_peaks(values, rate, frequencies, width)
     return clock + float(history.abscissa[0]), magnitude, frequencies, width
