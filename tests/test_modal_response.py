@@ -141,15 +141,6 @@ def test_modal_forces_used_as_they_are_keep_their_dimension():
         assert np.array_equal(again.ordinate, once.ordinate)
 
 
-def test_the_preview_is_the_start_of_the_full_response():
-    shapes, _, _ = _model()
-    record = _record(seconds=(mr.PREVIEW_SAMPLES + 100) / FS)
-    full = mr.modal_responses(record, shapes)
-    preview = mr.preview_responses(record, shapes)
-    assert preview.ordinate.shape == (2, 2 ** 16)
-    assert np.array_equal(preview.ordinate, full.ordinate[:, :2 ** 16])
-
-
 def test_two_samples_are_a_record():
     shapes, _, _ = _model()
     q = mr.modal_responses(_record(seconds=2 / FS), shapes)

@@ -1137,7 +1137,7 @@ def _home(project: Any, name: str) -> tuple[str, Any]:
     return found
 
 
-def _marked_dofs(project: Any, name: str, params: dict[str, Any], geometry: Any
+def _marked_dofs(project: Any, name: str, params: dict[str, Any]
                  ) -> tuple[list[str], list[bool], str]:
     """The DOFs to mark, whether each points in, and what they are:
     a geometry's every node X, Y and Z; a channel table's channels in a
@@ -1190,7 +1190,7 @@ def dof_arrows(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['source']
     home, geometry = _home(project, name)
-    dofs, incoming, what = _marked_dofs(project, name, params, geometry)
+    dofs, incoming, what = _marked_dofs(project, name, params)
     if not dofs:
         raise refused(f'{name} has no {what} to mark')
     found = dof_arrow_vectors(geometry, dofs)

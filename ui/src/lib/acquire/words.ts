@@ -93,7 +93,8 @@ export const OUTCOME_WORDS: Record<RandomOutcome, string> = {
 	fault: 'Stopped on a Fault',
 	law_fault: 'Stopped: No Usable Drive From the Control Law',
 	reset: 'Reset Before Start',
-	cleared: 'Cleared Before Start'
+	cleared: 'Cleared Before Start',
+	start_withdrawn: 'Start Withdrawn: Station Not Ready'
 };
 
 /** Every outcome but a completed schedule, the operator's own stop and a reset or clear before start is shown as an abort. */
@@ -298,7 +299,8 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	law_check_not_recorded: 'The Check Was Not Recorded',
 	law_not_checked: 'The Law Has Not Passed Its Check',
 	shutting_down: 'The Control Service Is Shutting Down',
-	record_unwritable: "The Run's Record Cannot Be Written"
+	record_unwritable: "The Run's Record Cannot Be Written",
+	start_withdrawn: 'The Station Was Not Ready in Time'
 };
 
 /** Refusals of one test type's own methods (classical shock's, Sine's, TWR's, Explorer's), beside the shared ones. */

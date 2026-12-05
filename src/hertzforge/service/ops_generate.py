@@ -1,16 +1,17 @@
 """The tools that generate, convert and predict: a signal made
 from a spectrum, a specification or a channel table; a shock synthesized to
 a shock spectrum; how each mode of a shape set answers a record's forces;
+each mode's own FRF synthesized from a shape set;
 a sine sweep's rate against the modes it passes; the extreme response and
 fatigue damage spectra of a record; the drives a specification asks for
 through an FRF; the notch a set of limit channels would cut; and the
 conditioning and realizability of a matrix.
 
-Generate Signal, SRS Synthesis and Compute Modal Responses add an object, and draw what
-they added; the others are readings
-of objects that exist and add nothing. Every number is the core's:
-`core.signals`, `core.shock_synthesis`, `core.modal_response`,
-`core.sweep_rate`, `core.fatigue`, `core.drive_prediction`,
+Generate Signal, SRS Synthesis, Compute Modal Responses and Synthesize
+Modal FRFs add an object, and draw what they added; the others are
+readings of objects that exist and add nothing. Every number is the
+core's: `core.signals`, `core.shock_synthesis`, `core.modal_response`,
+`core.modal_frf`, `core.sweep_rate`, `core.fatigue`, `core.drive_prediction`,
 `core.limit_prediction` and `core.matrix_checks`.
 """
 
