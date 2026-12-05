@@ -12,6 +12,7 @@ use crate::mixed::view::{self, LawState, RoleState, State, StationRef};
 use crate::mixed::{refuse, wrong_state, MixedRun};
 use crate::protocol::{self, num, MethodError};
 use crate::random::run::LevelTarget;
+use crate::session::Signed;
 use crate::station::{self, Selection, StationPlan};
 use crate::table;
 use crate::views::{self, Axis, Role, Scale, Series};
@@ -432,6 +433,13 @@ impl Service {
                 .get("override_ack")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -530,7 +538,8 @@ impl Service {
                 if v.state != State::Review {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                run.ask(|reply| Cmd::Proceed { reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Proceed { by, reply }, w).await?;
                 Ok(state())
             }
             "mixed.level" => {

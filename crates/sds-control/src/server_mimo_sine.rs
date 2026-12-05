@@ -12,6 +12,7 @@ use crate::mimo_sine::{laws as mlaws, MsineRun};
 use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::random::run::LevelTarget;
 use crate::random::view::State;
+use crate::session::Signed;
 use crate::sine::view::StationRef;
 use crate::station::{self, Selection, StationPlan};
 use crate::table;
@@ -476,6 +477,13 @@ impl Service {
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -503,7 +511,8 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
-        run.ask(|reply| Cmd::Proceed { ack, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -527,8 +536,9 @@ impl Service {
             }
         };
         let run = self.controlled_mimo_sine(conn).await?;
+        let by = self.sender(conn).await;
         let level = run
-            .ask(|reply| Cmd::Level { target, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": num(crate::sine::config::round(level, 2))}))
     }

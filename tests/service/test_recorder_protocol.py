@@ -195,10 +195,13 @@ def test_recorder_golden_run_folder_reads_as_its_records_say(validate):
     validate(end['end'], 'recorderEnd')
     for line in (RUN / 'log.jsonl').read_text(encoding='utf-8').splitlines():
         entry = json.loads(line)
-        # the wire's members, and a mark's facts as recorder.marks gives them
+        # the wire's members, a mark's facts as recorder.marks gives them, and
+        # the end's outcome and who sent it
         validate({k: entry[k] for k in ('seq', 'at_unix', 'kind', 'text')}, 'logEntry')
-        if 'data' in entry:
+        if entry['kind'] in ('mark', 'overload'):
             validate(entry['data'], 'recorderMark')
+        elif 'data' in entry:
+            assert entry['data'] == {'outcome': 'operator_stop', 'by': 'Shell (controller)'}
 
     rec = RUN / 'streams' / 'rec_0001'
     side = json.loads((rec / 'stream.json').read_text(encoding='utf-8'))

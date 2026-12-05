@@ -13,4 +13,4 @@
 {"seq":12,"at_unix":1794240012.25,"frame":57344,"kind":"state","text":"engaged to ramping down","data":{"from":"engaged","to":"ramping_down","state":"stopping"}}
 {"seq":13,"at_unix":1794240013.25,"frame":73728,"kind":"state","text":"every drive at zero (completed)","data":{"t_s":0.5999,"tick":12,"frequency_hz":81,"level_db":0,"event":"ended","outcome":"completed"}}
 {"seq":14,"at_unix":1794240014.25,"frame":75264,"kind":"state","text":"ramping down to stopped","data":{"from":"ramping_down","to":"stopped","state":"finished"}}
-{"seq":15,"at_unix":1794240015.25,"frame":75264,"kind":"note","text":"Test complete: the schedule ran its 0.5 s of test time and every drive ramped down with the controlled stop.","data":{"outcome":"completed","by":"the operator"}}
+{"seq":15,"at_unix":1794240015.25,"frame":75264,"kind":"note","text":"Test complete: the schedule ran its 0.5 s of test time and every drive ramped down with the controlled stop.","data":{"outcome":"completed","by":null}}

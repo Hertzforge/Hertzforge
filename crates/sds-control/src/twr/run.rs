@@ -37,6 +37,7 @@ use crate::pulse::rails::{self, guarded, now_unix, Shared, Waited};
 use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
 use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::shock::config::LawFacts;
 use crate::station::{NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -79,7 +80,7 @@ pub struct ArmContext {
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -87,7 +88,10 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Iterate {
@@ -250,7 +254,7 @@ pub fn spawn(
             hold_message: String::new(),
             cancelled: None,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
             record: None,
             record_status: None,
             run_uid: String::new(),
@@ -410,12 +414,12 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => match self.view.state {
+            Cmd::Proceed { by, reply } => match self.view.state {
                 State::Review => {
                     self.shared.add_log_data(
                         "note",
-                        "the operator reviewed identification and proceeded",
-                        Some(json!({"action": "proceed"})),
+                        format!("{by} reviewed identification and proceeded"),
+                        Some(json!({"action": "proceed", "by": by})),
                     );
                     let _ = reply.send(Ok(()));
                     self.proceed();
@@ -486,7 +490,7 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -557,7 +561,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
         // already under its free-space floor.
@@ -586,7 +590,7 @@ impl Actor {
             data_root: ctx.data_root,
             bind: ctx.bind,
             law: ctx.law,
-            ack: ack.clone(),
+            ack: ack.as_ref().map(|a| a.words.clone()),
             devices: ctx.devices,
             streams: streams_off.is_none(),
             stream_buffer_s: self.plan.record.stream_buffer_s,
@@ -613,8 +617,9 @@ impl Actor {
                 if let Some(ack) = &ack {
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {ack}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": ack})),
+                        format!("acknowledgement from {}: {}", ack.by, ack.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": ack.words, "by": ack.by})),
                     );
                 }
                 self.view.feasibility = Some(a.feasibility.clone());
@@ -1351,7 +1356,8 @@ impl Actor {
             .ended_by()
             .unwrap_or_else(|| self.stopped_by.clone());
         let engine = &mut self.engine;
-        let _ = guarded(|| engine.abort("the operator aborted"));
+        let reason = format!("aborted by {by}");
+        let _ = guarded(|| engine.abort(&reason));
         self.end("operator_abort", None, Some(format!("Aborted by {by}.")));
     }
 

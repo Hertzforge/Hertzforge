@@ -11,7 +11,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
-use support::{options, serve, Client};
+use support::{log_texts, options, serve, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -214,6 +214,23 @@ async fn sim_2_hold_resume_reverse_jog_goto_level_adjust_and_stop() {
         .unwrap()
         .iter()
         .any(|e| e["kind"] == "law"));
+    // The level step and the blend change name the seat holder that sent them.
+    let texts: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert!(
+        texts.contains(&"level -7 dB, from Shell (controller)"),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.ends_with("set to 0.2, from Shell (controller)")),
+        "{texts:?}"
+    );
     // Stop: the drive falls monotonically at no more than 132 dB/s of station time.
     c.pump(Duration::from_millis(500)).await;
     let n0 = lives(&c).len();
@@ -221,6 +238,15 @@ async fn sim_2_hold_resume_reverse_jog_goto_level_adjust_and_stop() {
     let end = finished(&mut c).await;
     assert_eq!(end["end"]["outcome"], "operator_stop");
     assert_eq!(end["end"]["level_db"], -7);
+    // The run's end is logged once.
+    let log = c.ok("sine.log", json!({})).await;
+    let ended: Vec<&Value> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["text"].as_str().unwrap().starts_with("run ended"))
+        .collect();
+    assert_eq!(ended.len(), 1, "{ended:?}");
     let ramp: Vec<(f64, f64)> = lives(&c)[n0..]
         .iter()
         .filter(|f| f["phase"] == "ramping_down")
@@ -292,6 +318,10 @@ async fn sim_4_the_shakers_displacement_limit_trips_the_kinematic_abort() {
     assert_eq!(trip["at_level_db"], 0);
     let v = trip["value"].as_f64().unwrap();
     assert!((v - 0.00978).abs() / 0.00978 < 0.03, "{v}");
+    // The override names the seat holder whose words it carries.
+    let texts = log_texts(&c.ok("sine.log", json!({})).await);
+    let want = "acknowledgement from Shell (controller): a displacement abort is the test";
+    assert!(texts.contains(&want.to_owned()), "{texts:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -512,7 +542,7 @@ async fn a_stop_from_review_reads_before_the_loop_engaged() {
     assert!(m.starts_with("Stopped by Shell"), "{m}");
 }
 
-/// An operator's level change is logged once, as the operator's (bench S3c,
+/// An operator's level change is logged once, naming its sender (bench S3c,
 /// 2026-12-04: "level 12 dB (schedule)" then "level 12 dB (operator)").
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_operator_level_change_is_logged_once_as_the_operators() {
@@ -556,7 +586,10 @@ async fn an_operator_level_change_is_logged_once_as_the_operators() {
         .filter(|e| e["text"].as_str().unwrap_or("").contains("to full level"))
         .collect();
     assert!(full.is_empty(), "the run was never at full level: {full:?}");
-    assert_eq!(levels[0]["text"], "level -12 dB (operator)", "{levels:?}");
+    assert_eq!(
+        levels[0]["text"], "level -12 dB, from Shell (controller)",
+        "{levels:?}"
+    );
     c.ok("sine.stop", json!({})).await;
     let _ = finished(&mut c).await;
 }

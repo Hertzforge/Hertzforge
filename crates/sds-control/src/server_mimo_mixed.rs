@@ -480,7 +480,9 @@ impl Service {
                 if v.state != State::Review {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                run.ask(|reply| Cmd::Proceed { reply }, VERB_WAIT).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Proceed { by, reply }, VERB_WAIT)
+                    .await?;
                 Ok(state())
             }
             "mimo_mixed.level" => {

@@ -35,6 +35,7 @@ use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -253,7 +254,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -267,8 +268,10 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
@@ -290,9 +293,12 @@ pub enum Cmd {
         hz: f64,
         reply: Reply<f64>,
     },
+    /// Set a law parameter live; `by` is how the run log names the seat holder who
+    /// sent it.
     Adjust {
         key: String,
         value: f64,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -358,6 +364,9 @@ struct Actor {
     table: ChannelTable,
     /// The controller's log events already forwarded.
     forwarded: usize,
+    /// How the run log names the sender of the last level command: the level
+    /// change the controller reports for it is theirs.
+    level_by: Option<String>,
     /// How a requested stop ends the run, and who asked; `None`: no stop asked.
     stop: Option<(&'static str, String)>,
     /// Station time when the controlled stop was asked.
@@ -438,6 +447,7 @@ pub fn spawn(
             view: initial,
             table: ChannelTable::new(),
             forwarded: 0,
+            level_by: None,
             stop: None,
             stop_at_t: None,
             t_before: None,
@@ -568,8 +578,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -598,8 +608,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Adjust { key, value, reply } => {
-                let r = self.adjust_cmd(&key, value);
+            Cmd::Adjust {
+                key,
+                value,
+                by,
+                reply,
+            } => {
+                let r = self.adjust_cmd(&key, value, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -642,7 +657,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -702,7 +717,7 @@ impl Actor {
     }
 
     /// Feasibility, the station and the arm gate. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         let law = ctx.law?;
         let cfg = self.controller_config(&ctx.table);
         let table = ctx.table.clone();
@@ -799,11 +814,12 @@ impl Actor {
         if svc.state() == RunState::FeasibilityBlocked {
             match &ack {
                 Some(a) => {
-                    svc.arm_with_override(a).map_err(arm_refused)?;
+                    svc.arm_with_override(&a.words).map_err(arm_refused)?;
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {a}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                        format!("acknowledgement from {}: {}", a.by, a.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": a.words, "by": a.by})),
                     );
                 }
                 None => {
@@ -1147,7 +1163,7 @@ impl Actor {
             .lock()
             .ok()
             .and_then(|b| b.clone())
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -1613,7 +1629,7 @@ impl Actor {
         }
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: String) -> Result<f64, MethodError> {
         if self.view.mode != RunMode::Manual {
             return Err(refuse(
                 "manual_mode_required",
@@ -1625,6 +1641,7 @@ impl Actor {
             return Err(wrong_state(&self.view, "A level change"));
         }
         let levels = self.view.levels_db.clone();
+        self.level_by = Some(by.clone());
         let svc = self
             .svc
             .as_ref()
@@ -1670,25 +1687,19 @@ impl Actor {
                 self.shared.add_log_data(
                     "note",
                     text.clone(),
-                    Some(json!({"action": "level_refused", "by": "operator", "detail": detail})),
+                    Some(json!({"action": "level_refused", "by": by, "detail": detail})),
                 );
                 refuse("level_under_output_step", text).with_detail(detail)
             }
             e => refuse("wrong_state", e.to_string()),
         })?;
-        let before = self.view.level_db;
         self.settle_command();
         let level = self.view.level_db.unwrap_or(0.0);
-        // A level the run moved to is logged by the controller's own level event,
-        // labelled the operator's (bench S3c, 2026-12-04, logged it twice). Only a
-        // request that left the level where it was is noted here.
-        if before == Some(level) {
-            self.shared.add_log_data(
-                "level",
-                format!("level {} (operator; already there)", db(level)),
-                Some(json!({"level_db": level, "by": "operator", "action": "level"})),
-            );
-        }
+        self.shared.add_log_data(
+            "level",
+            format!("level {}, from {by}", db(level)),
+            Some(json!({"level_db": level, "by": by, "action": "level"})),
+        );
         Ok(level)
     }
 
@@ -1789,7 +1800,7 @@ impl Actor {
         self.sweep_cmd("A go to", |s| s.go_to(hz))
     }
 
-    fn adjust_cmd(&mut self, key: &str, value: f64) -> Result<f64, MethodError> {
+    fn adjust_cmd(&mut self, key: &str, value: f64, by: &str) -> Result<f64, MethodError> {
         if !(self.driving() || self.view.state == State::Review) {
             return Err(wrong_state(&self.view, "Adjusting a law parameter"));
         }
@@ -1846,8 +1857,8 @@ impl Actor {
         }
         self.shared.add_log_data(
             "law",
-            format!("{} set to {} (operator)", spec.label, num(value)),
-            Some(json!({"action": "adjust", "key": key, "value": value})),
+            format!("{} set to {}, from {by}", spec.label, num(value)),
+            Some(json!({"action": "adjust", "key": key, "value": value, "by": by})),
         );
         if self.driving() {
             self.settle_command();
@@ -2273,6 +2284,12 @@ impl Actor {
 
     // ---- the controller's log -------------------------------------------------------
 
+    /// How the run log names the sender of a level change the controller made
+    /// on a level command.
+    fn level_sender(&self) -> &str {
+        self.level_by.as_deref().unwrap_or(UNNAMED_SENDER)
+    }
+
     fn forward_log_now(&mut self) {
         if let Some(svc) = self.svc.take() {
             self.forward_log(&svc);
@@ -2309,11 +2326,11 @@ impl Actor {
                 } => (from_db != to_db).then(|| {
                     (
                         "level",
-                        format!(
-                            "level {} ({})",
-                            db(*to_db),
-                            if *auto { "schedule" } else { "operator" }
-                        ),
+                        if *auto {
+                            format!("level {} (schedule)", db(*to_db))
+                        } else {
+                            format!("level {}, from {}", db(*to_db), self.level_sender())
+                        },
                     )
                 }),
                 EventKind::ScalarAlarm { .. } => None,
@@ -2372,12 +2389,8 @@ impl Actor {
                     from_db,
                     to_db,
                     auto,
-                } => Some(if *auto {
-                    json!({"level_db": to_db, "from_db": from_db, "by": "schedule"})
-                } else {
-                    json!({"level_db": to_db, "from_db": from_db, "by": "operator",
-                           "action": "level"})
-                }),
+                } => Some(json!({"level_db": to_db, "from_db": from_db,
+                                 "by": if *auto { "schedule" } else { self.level_sender() }})),
                 EventKind::CoherenceGate {
                     band_coherence,
                     floor,
@@ -2981,6 +2994,7 @@ mod tests {
         // Nothing drives in review: a level change is refused.
         let e = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::Delta(-1.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3010,12 +3024,14 @@ mod tests {
         assert!(!r.shared.view().held);
         let level = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(0.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap();
         assert_eq!(level, 0.0);
         let e = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(-3.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3023,6 +3039,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "kp".into(),
             value: 0.4,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3030,6 +3047,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "blend_w".into(),
             value: 2.0,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3037,6 +3055,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "nope".into(),
             value: 1.0,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3045,6 +3064,7 @@ mod tests {
             ask(&r, |reply| Cmd::Adjust {
                 key: "blend_w".into(),
                 value: 0.2,
+                by: "the test".into(),
                 reply,
             })
             .unwrap(),

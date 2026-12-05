@@ -9,6 +9,6 @@
 {"seq":8,"at_unix":1794240008.25,"frame":16384,"kind":"hit","text":"frame 4 at point 0: accepted","data":{"point":0,"seq":4,"status":"accepted","reason":null}}
 {"seq":9,"at_unix":1794240009.25,"frame":16384,"kind":"result","text":"point 0 measured: 4 averages (measurement 1)","data":{"point":0,"measurement":1,"replaces":null}}
 {"seq":10,"at_unix":1794240010.25,"frame":16384,"kind":"state","text":"state point_done","data":{"event":"state","state":"point_done"}}
-{"seq":11,"at_unix":1794240011.25,"frame":16384,"kind":"operator","text":"end of test asked","data":{"action":"end"}}
+{"seq":11,"at_unix":1794240011.25,"frame":16384,"kind":"operator","text":"end of test asked by Shell (controller)","data":{"action":"end","by":"Shell (controller)"}}
 {"seq":12,"at_unix":1794240012.25,"frame":16384,"kind":"state","text":"state ended","data":{"event":"state","state":"ended"}}
-{"seq":13,"at_unix":1794240013.25,"frame":16384,"kind":"outcome","text":"ended (ended): the test was ended with the drive at zero (by Shell (controller))","data":{"outcome":"ended","emergency_stop":false}}
+{"seq":13,"at_unix":1794240013.25,"frame":16384,"kind":"outcome","text":"ended (ended): the test was ended with the drive at zero (by Shell (controller))","data":{"outcome":"ended","by":"Shell (controller)","emergency_stop":false}}

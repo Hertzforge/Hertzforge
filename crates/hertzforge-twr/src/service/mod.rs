@@ -1310,7 +1310,7 @@ impl<P: ReferencePlayer> TwrService<P> {
         }
         self.state = TwrState::Playing;
         self.plays_completed = 0;
-        self.log("operator started the run schedule");
+        self.log("the run schedule started on a play command");
         Ok(())
     }
 

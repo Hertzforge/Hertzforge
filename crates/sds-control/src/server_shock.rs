@@ -7,6 +7,7 @@ use crate::codec::{self, Arrays};
 use crate::laws;
 use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::pulse::rails::{Jobs, Shared};
+use crate::session::Signed;
 use crate::shock::config::{self, CheckContext, LawFacts, WireShock};
 use crate::shock::engine::{self, LevelMove};
 use crate::shock::preview;
@@ -511,6 +512,13 @@ impl Service {
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
                 .await?;
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.jobs
                 .ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
@@ -525,8 +533,9 @@ impl Service {
         if v.state != State::Review {
             return Err(srun::wrong_state(&v, "Proceeding"));
         }
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -551,8 +560,9 @@ impl Service {
     pub(super) async fn shock_fire(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_shock(conn).await?;
         Self::pre_fire(&run, "A fire")?;
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Fire { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Fire { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }

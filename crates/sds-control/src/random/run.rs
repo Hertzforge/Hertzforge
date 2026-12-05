@@ -26,6 +26,7 @@ use super::view::{
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::record::tap::{self, Recording};
 use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -236,7 +237,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -250,8 +251,10 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
@@ -301,6 +304,9 @@ struct Actor {
     stop_taken: bool,
     /// Controller log events already forwarded.
     forwarded: usize,
+    /// How the run log names the sender of the last level command: the level
+    /// change the controller reports for it is theirs.
+    level_by: Option<String>,
     alarm_was: bool,
     sim_frames: Arc<AtomicU64>,
     /// The run's record, from arm until the run ends.
@@ -383,9 +389,10 @@ pub fn spawn(
             started: None,
             ended_at: None,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
             stop_taken: false,
             forwarded: 0,
+            level_by: None,
             alarm_was: false,
             sim_frames: Arc::new(AtomicU64::new(0)),
             record: None,
@@ -495,8 +502,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -522,7 +529,7 @@ impl Actor {
 
     // ---- arm and start -------------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -596,7 +603,7 @@ impl Actor {
 
     /// Feasibility, the station, the arm gate and the grid at the rate the station
     /// programmed. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         let cfg = self.plan.config.clone();
         let cfg = &cfg;
         let (report, _) = cfg.check(&ctx.table);
@@ -679,11 +686,12 @@ impl Actor {
         if svc.state() == RunState::FeasibilityBlocked {
             match &ack {
                 Some(a) => {
-                    svc.arm_with_override(a).map_err(arm_refused)?;
+                    svc.arm_with_override(&a.words).map_err(arm_refused)?;
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {a}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                        format!("acknowledgement from {}: {}", a.by, a.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": a.words, "by": a.by})),
                     );
                 }
                 None => {
@@ -1382,7 +1390,7 @@ impl Actor {
         Ok(())
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: String) -> Result<f64, MethodError> {
         let driving = self.view.state == State::Running
             && matches!(self.view.phase, "engaged" | "full_level");
         if self.view.mode != RunMode::Manual {
@@ -1396,6 +1404,7 @@ impl Actor {
             return Err(wrong_state(&self.view, "A level change"));
         }
         let levels = self.view.levels_db.clone();
+        self.level_by = Some(by);
         let svc = self
             .svc
             .as_mut()
@@ -1796,15 +1805,19 @@ impl Actor {
                 )),
                 EventKind::LevelChange { to_db, auto, .. } => {
                     level_changed = true;
+                    let by = if *auto {
+                        "schedule"
+                    } else {
+                        self.level_by.as_deref().unwrap_or(UNNAMED_SENDER)
+                    };
                     Some((
                         "level",
-                        format!(
-                            "level {} ({})",
-                            db(*to_db),
-                            if *auto { "schedule" } else { "operator" }
-                        ),
-                        Some(json!({"level_db": to_db,
-                                    "by": if *auto { "schedule" } else { "operator" }})),
+                        if *auto {
+                            format!("level {} (schedule)", db(*to_db))
+                        } else {
+                            format!("level {}, from {by}", db(*to_db))
+                        },
+                        Some(json!({"level_db": to_db, "by": by})),
                     ))
                 }
                 EventKind::EnvelopeAlarm { lines, worst_db } => {

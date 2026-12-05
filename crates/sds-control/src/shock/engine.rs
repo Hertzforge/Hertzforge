@@ -395,7 +395,7 @@ pub fn end_of_trip(t: &hertzforge_shock_host::TripRecord, predicted_db: f64) -> 
         },
         TripKind::OperatorAbort { .. } => EngineEnd {
             outcome: "operator_abort",
-            message: "The operator aborted the run.".into(),
+            message: "An abort command aborted the run.".into(),
             trip: None,
         },
         TripKind::Overshoot {

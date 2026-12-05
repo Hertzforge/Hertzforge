@@ -849,12 +849,15 @@ impl PlaybackRun {
                     emergency_stop: o.emergency_stop,
                     trip,
                 });
+                // Only a stop or an abort was sent by someone (the service's safe stop
+                // is a stop it sends): a completion or a protection has no sender.
+                let sent_by = by.filter(|_| matches!(o.outcome, "stopped" | "aborted"));
                 self.shared.add_log_data(
                     "outcome",
                     format!("ended {}: {message}", o.outcome),
                     Some(
-                        json!({"outcome": o.outcome, "played": o.played, "samples": st.samples,
-                                "emergency_stop": o.emergency_stop}),
+                        json!({"outcome": o.outcome, "by": sent_by, "played": o.played,
+                                "samples": st.samples, "emergency_stop": o.emergency_stop}),
                     ),
                 );
             }

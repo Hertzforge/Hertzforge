@@ -1165,7 +1165,7 @@ impl ModalRun {
                 } else {
                     o.outcome
                 };
-                let message = match by {
+                let message = match &by {
                     Some(b) => format!("{} (by {b})", o.message),
                     None => o.message.clone(),
                 };
@@ -1176,10 +1176,14 @@ impl ModalRun {
                         Some(json!({"outcome": o.outcome})),
                     );
                 }
+                // Only an end or an abort was sent by someone (the service's safe stop
+                // is an end it sends): a protection or a fault has no sender.
+                let sent_by = by.filter(|_| matches!(outcome, "ended" | "aborted"));
                 self.shared.add_log_data(
                     "outcome",
                     format!("ended ({outcome}): {message}"),
-                    Some(json!({"outcome": outcome, "emergency_stop": o.emergency_stop})),
+                    Some(json!({"outcome": outcome, "by": sent_by,
+                                "emergency_stop": o.emergency_stop})),
                 );
                 let end = End {
                     outcome,
@@ -1313,10 +1317,14 @@ impl ModalRun {
                 *ending = true;
                 *want = false;
                 self.sim.armed.store(false, Ordering::Release);
+                let by = self.shared.ended_by();
                 self.shared.add_log_data(
                     "operator",
-                    "end of test asked",
-                    Some(json!({"action": "end"})),
+                    match &by {
+                        Some(b) => format!("end of test asked by {b}"),
+                        None => "end of test asked".to_owned(),
+                    },
+                    Some(json!({"action": "end", "by": by})),
                 );
                 host.finish();
                 let mut ev = s.disarm();

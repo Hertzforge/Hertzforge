@@ -791,5 +791,6 @@ pub(super) async fn abort_explorer(run: &ExplorerRun, by: String) {
     run.shared.set_ended_by(&by);
     run.note_operator_abort();
     let host = run.host.clone();
-    let _ = blocking(VERB_WAIT, move || host.abort("operator abort")).await;
+    let reason = format!("aborted by {by}");
+    let _ = blocking(VERB_WAIT, move || host.abort(&reason)).await;
 }

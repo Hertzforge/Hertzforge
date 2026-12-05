@@ -20,7 +20,7 @@ use crate::random::run::{self as rrun, ArmContext, Cmd, LevelTarget, RunPlan, Ru
 use crate::random::subscribe::{self, Subscription};
 use crate::random::view::{self, RunView, State, StationRef};
 use crate::random::RandomRun;
-use crate::session::{self, ConnId, Session};
+use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
 use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
 use crate::table::{self, StationContext, Table};
@@ -3323,6 +3323,13 @@ impl Service {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
             self.spawn_live(run.clone());
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -3395,16 +3402,20 @@ impl Service {
         inner.need_run()
     }
 
+    /// How the run log names the client on `conn` as the sender of a command: the
+    /// seat holder by the name it claimed with, anyone else by its address.
+    pub(crate) async fn sender(&self, conn: &Conn) -> String {
+        let inner = self.inner.lock().await;
+        inner.session.client_name(conn.id, &conn.peer)
+    }
+
     async fn random_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_run(conn).await?;
         let v = run.view();
         if v.state != State::Review {
             return Err(wrong_state(&v, "Proceeding"));
         }
-        let by = {
-            let inner = self.inner.lock().await;
-            inner.session.client_name(conn.id, &conn.peer)
-        };
+        let by = self.sender(conn).await;
         run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
@@ -3440,8 +3451,9 @@ impl Service {
         if !(v.state == State::Running && matches!(v.phase, "engaged" | "full_level")) {
             return Err(wrong_state(&v, "A level change"));
         }
+        let by = self.sender(conn).await;
         let level = run
-            .ask(|reply| Cmd::Level { target, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": protocol::num(rconfig::round(level, 2))}))
     }

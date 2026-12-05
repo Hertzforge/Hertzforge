@@ -13,7 +13,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{log_texts, options, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(30);
 
@@ -312,6 +312,12 @@ async fn an_auto_run_goes_from_the_import_through_review_to_completed() {
     assert_eq!(last["plots"][1]["views"].as_array().unwrap().len(), 2);
     let log = obs.ok("twr.log", json!({})).await;
     assert!(log["next"].as_u64().unwrap() > 3);
+    // The proceed past the review hold names the seat holder who sent it.
+    let texts = log_texts(&log);
+    assert!(
+        texts.contains(&"Shell (controller) reviewed identification and proceeded".to_owned()),
+        "{texts:?}"
+    );
 
     // A finished run arms again only after a reset; clear forgets it.
     assert_eq!(

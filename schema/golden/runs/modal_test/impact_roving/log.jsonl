@@ -30,6 +30,6 @@
 {"seq":29,"at_unix":1794240029.25,"frame":16384,"kind":"state","text":"state arming","data":{"event":"state","state":"arming"}}
 {"seq":30,"at_unix":1794240030.25,"frame":16384,"kind":"result","text":"point 2 measured: 2 averages (measurement 3)","data":{"point":2,"measurement":3,"replaces":null}}
 {"seq":31,"at_unix":1794240031.25,"frame":16384,"kind":"state","text":"state point_done","data":{"event":"state","state":"point_done"}}
-{"seq":32,"at_unix":1794240032.25,"frame":16384,"kind":"operator","text":"end of test asked","data":{"action":"end"}}
+{"seq":32,"at_unix":1794240032.25,"frame":16384,"kind":"operator","text":"end of test asked by Shell (controller)","data":{"action":"end","by":"Shell (controller)"}}
 {"seq":33,"at_unix":1794240033.25,"frame":16384,"kind":"state","text":"state ended","data":{"event":"state","state":"ended"}}
-{"seq":34,"at_unix":1794240034.25,"frame":16384,"kind":"outcome","text":"ended (ended): the test was ended (by Shell (controller))","data":{"outcome":"ended","emergency_stop":false}}
+{"seq":34,"at_unix":1794240034.25,"frame":16384,"kind":"outcome","text":"ended (ended): the test was ended (by Shell (controller))","data":{"outcome":"ended","by":"Shell (controller)","emergency_stop":false}}

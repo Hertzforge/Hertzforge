@@ -1853,7 +1853,7 @@ async fn mimo_twr_the_operator_steps_the_manual_ladder_down_up_and_to_a_rung() {
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .filter(|e| {
             e["kind"] == "level"
-                && e["data"]["by"] == "operator"
+                && e["data"]["by"] == "Shell (controller)"
                 && e["data"]["action"]
                     .as_str()
                     .is_some_and(|a| a.starts_with("rung_"))

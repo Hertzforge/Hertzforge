@@ -10,7 +10,7 @@
 {"seq":9,"at_unix":1794240009.25,"frame":35328,"kind":"identification","text":"identified at -20.15 dB in 2 steps: band coherence [0.926, 0.946, 0.931, 0.938], gate passed","data":{"event":"identification","level_db":-20.1474884610582,"steps":2,"band_coherence":[0.9261958540267572,0.9455659004665876,0.9308990864738907,0.9381248619746771],"passed":true,"lag_frames":74}}
 {"seq":10,"at_unix":1794240010.25,"frame":35328,"kind":"identification","text":"prediction within every drive ceiling","data":{"event":"prediction","within":true,"refused":null}}
 {"seq":11,"at_unix":1794240011.25,"frame":35328,"kind":"state","text":"coherence gate to awaiting review","data":{"from":"coherence_gate","to":"awaiting_review","state":"review"}}
-{"seq":12,"at_unix":1794240012.25,"frame":35328,"kind":"note","text":"the operator reviewed the identification and proceeded","data":{"action":"proceed"}}
+{"seq":12,"at_unix":1794240012.25,"frame":35328,"kind":"note","text":"Shell (controller) reviewed the identification and proceeded","data":{"action":"proceed","by":"Shell (controller)"}}
 {"seq":13,"at_unix":1794240013.25,"frame":35328,"kind":"note","text":"0.00 s: Engaged at -6.0 dB, the floor alone.","data":{"source":"controller"}}
 {"seq":14,"at_unix":1794240014.25,"frame":35328,"kind":"engage","text":"engaged: the floor plays alone at the soft-start level","data":{"event":"engage"}}
 {"seq":15,"at_unix":1794240015.25,"frame":35328,"kind":"state","text":"awaiting review to floor only","data":{"from":"awaiting_review","to":"floor_only","state":"running"}}
@@ -33,4 +33,4 @@
 {"seq":32,"at_unix":1794240032.25,"frame":68096,"kind":"part","text":"tone t1 out","data":{"event":"part_out","part":"t1","t_s":8.0}}
 {"seq":33,"at_unix":1794240033.25,"frame":69632,"kind":"note","text":"8.38 s: Ended: completed (the schedule ran to its end)","data":{"source":"controller"}}
 {"seq":34,"at_unix":1794240034.25,"frame":69632,"kind":"state","text":"ramping down to stopped","data":{"from":"ramping_down","to":"stopped","state":"finished"}}
-{"seq":35,"at_unix":1794240035.25,"frame":69632,"kind":"stop","text":"Test complete: the schedule finished and every part ramped down with the controlled stop.","data":{"event":"stop","outcome":"completed","end":{"outcome":"completed","name":"completed","message":"Test complete: the schedule finished and every part ramped down with the controlled stop.","at_s":8.25,"level_db":0,"part":null,"control":null,"drive":null,"ramp_s":0.875}}}
+{"seq":35,"at_unix":1794240035.25,"frame":69632,"kind":"stop","text":"Test complete: the schedule finished and every part ramped down with the controlled stop.","data":{"event":"stop","outcome":"completed","by":null,"end":{"outcome":"completed","name":"completed","message":"Test complete: the schedule finished and every part ramped down with the controlled stop.","at_s":8.25,"level_db":0,"part":null,"control":null,"drive":null,"ramp_s":0.875}}}

@@ -407,8 +407,9 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Proceed { ack, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }

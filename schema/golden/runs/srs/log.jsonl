@@ -7,7 +7,7 @@
 {"seq":6,"at_unix":1794240006.25,"frame":null,"kind":"note","text":"No shaker configured; feasibility NOT evaluated. Arming allowed without a shaker-limit block."}
 {"seq":7,"at_unix":1794240007.25,"frame":1133,"kind":"note","text":"identified at -20 dB: mean coherence 0.997","data":{"identified":true,"level_db":-20.0,"coherence_mean":0.9974293248881112,"channels":["control"]}}
 {"seq":8,"at_unix":1794240008.25,"frame":1133,"kind":"note","text":"identification complete; holding for review. Nothing drives until proceed_after_review()."}
-{"seq":9,"at_unix":1794240009.25,"frame":1133,"kind":"note","text":"operator reviewed the system ID and proceeded"}
+{"seq":9,"at_unix":1794240009.25,"frame":1133,"kind":"note","text":"the system ID review hold released; proceeding"}
 {"seq":10,"at_unix":1794240010.25,"frame":1133,"kind":"note","text":"control law: SRS ratio 0.1.0 (built in)"}
 {"seq":11,"at_unix":1794240011.25,"frame":1133,"kind":"state","text":"sysid to waiting","data":{"from":"sysid","to":"waiting","state":"running"}}
 {"seq":12,"at_unix":1794240012.25,"frame":1133,"kind":"note","text":"seeded; the predicted full-level drive is 1.2141 V pk","data":{"seeded":true,"drive_vpk":1.214105710077082,"drive_vpk_ceiling":5.0,"drive_vpk_abort":8.0,"notch":null}}

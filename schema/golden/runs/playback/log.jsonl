@@ -8,4 +8,4 @@
 {"seq":7,"at_unix":1794240007.25,"frame":4096,"kind":"state","text":"playing the drive file at -6 dB","data":{"event":"playing","generated_frame":256}}
 {"seq":8,"at_unix":1794240008.25,"frame":4096,"kind":"state","text":"post-roll: 0.125 s at zero drive","data":{"event":"post_roll","generated_frame":1280}}
 {"seq":9,"at_unix":1794240009.25,"frame":4096,"kind":"state","text":"the post-roll has been played","data":{"event":"post_roll_done","generated_frame":1536}}
-{"seq":10,"at_unix":1794240010.25,"frame":4096,"kind":"outcome","text":"ended completed: the file played to its end and the post-roll was recorded","data":{"outcome":"completed","played":1024,"samples":1024,"emergency_stop":false}}
+{"seq":10,"at_unix":1794240010.25,"frame":4096,"kind":"outcome","text":"ended completed: the file played to its end and the post-roll was recorded","data":{"outcome":"completed","by":null,"played":1024,"samples":1024,"emergency_stop":false}}

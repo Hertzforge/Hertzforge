@@ -781,7 +781,12 @@ impl Shared {
 
     /// One line of the run's operator log, also appended to the record as `kind`.
     fn log_line(&self, kind: &str, text: String) {
-        self.record_entry(kind, text.clone(), None);
+        self.log_line_data(kind, text, None);
+    }
+
+    /// [`Shared::log_line`], with the entry's facts for the record.
+    fn log_line_data(&self, kind: &str, text: String, data: Option<Value>) {
+        self.record_entry(kind, text.clone(), data);
         lock(&self.log).push(text);
     }
 
@@ -3225,8 +3230,20 @@ impl Actor {
         }
         p.report = self.report.clone();
         drop(p);
-        self.shared
-            .log_line("operator", format!("finished: {outcome}"));
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop")
+            .then(|| {
+                lock(&self.shared.end_request)
+                    .as_ref()
+                    .map(|r| r.by.clone())
+            })
+            .flatten();
+        self.shared.log_line_data(
+            "operator",
+            format!("finished: {outcome}"),
+            Some(json!({"outcome": outcome, "by": by})),
+        );
         let report = self.report.clone();
         self.finish_record(end_json, report.as_ref());
     }

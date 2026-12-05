@@ -21,6 +21,7 @@ use crate::pulse::rails::{now_unix, Shared};
 use crate::random::record as rrec;
 use crate::record::tap::{self, Recording};
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::sine::profile::sig;
 use crate::station::{self, NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -628,8 +629,19 @@ impl ExplorerRun {
             let done = v.state == State::Finished;
             if done && prev.state != State::Finished {
                 if let Some(e) = &v.end {
-                    self.shared
-                        .add_log("state", format!("ended {}: {}", e.outcome, e.message));
+                    // Only a stop, an abort or the service's own safe stop was sent by
+                    // someone: a limit, a protection or a fault has no sender.
+                    let by = matches!(e.outcome, "operator_stop" | "operator_abort" | "safe_stop")
+                        .then(|| {
+                            self.shared
+                                .ended_by()
+                                .unwrap_or_else(|| UNNAMED_SENDER.into())
+                        });
+                    self.shared.add_log_data(
+                        "state",
+                        format!("ended {}: {}", e.outcome, e.message),
+                        Some(json!({"outcome": e.outcome, "by": by})),
+                    );
                 }
             }
             self.shared.publish(&self.id, v.clone());
@@ -859,7 +871,7 @@ impl ExplorerRun {
         let by = self
             .shared
             .ended_by()
-            .unwrap_or_else(|| "the operator".into());
+            .unwrap_or_else(|| UNNAMED_SENDER.into());
         // The core's axis, in the wire's word.
         let axis = |a: &dyn std::fmt::Debug| match format!("{a:?}").as_str() {
             "Velocity" => "velocity",

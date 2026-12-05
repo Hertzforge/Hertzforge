@@ -35,6 +35,7 @@ use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::{RecordRef, State};
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sine::config::round;
 use crate::sine::view::StationRef;
 use crate::station::{self, class_name, NiScanner, StationPlan};
@@ -230,7 +231,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -238,12 +239,17 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
         ack: Option<String>,
+        by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
@@ -548,13 +554,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { ack, reply } => {
-                let r = self.proceed_cmd(ack);
+            Cmd::Proceed { ack, by, reply } => {
+                let r = self.proceed_cmd(ack, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -616,7 +622,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -663,7 +669,7 @@ impl Actor {
     }
 
     /// Feasibility, the station, the arm gate and the record. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         let law = ctx.law?;
         let w = self.plan.config.clone();
         // Feasibility first: a blocked run opens nothing.
@@ -673,8 +679,9 @@ impl Actor {
             match &ack {
                 Some(a) => self.shared.add_log_data(
                     "override",
-                    format!("operator acknowledgement: {a}"),
-                    Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                    format!("acknowledgement from {}: {}", a.by, a.words),
+                    Some(json!({"what": "feasibility_exceeded",
+                                "acknowledgement": a.words, "by": a.by})),
                 ),
                 None => {
                     self.set(State::Blocked, "feasibility_blocked");
@@ -1152,7 +1159,7 @@ impl Actor {
     fn ender(&self) -> String {
         lock(&self.shared.ended_by)
             .clone()
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -1176,17 +1183,17 @@ impl Actor {
 
     // ---- review and engage ------------------------------------------------------
 
-    fn proceed_cmd(&mut self, ack: Option<String>) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, ack: Option<String>, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
         self.shared.add_log_data(
             "note",
             match &ack {
-                Some(a) => format!("the operator reviewed the identification and proceeded: {a}"),
-                None => "the operator reviewed the identification and proceeded".into(),
+                Some(a) => format!("{by} reviewed the identification and proceeded: {a}"),
+                None => format!("{by} reviewed the identification and proceeded"),
             },
-            Some(json!({"action": "proceed", "acknowledgement": ack})),
+            Some(json!({"action": "proceed", "acknowledgement": ack, "by": by})),
         );
         if let (Some(svc), Some(a)) = (self.svc.as_ref(), ack.as_deref()) {
             if let Some(rep) = svc.identification() {
@@ -1363,7 +1370,7 @@ impl Actor {
             EventKind::ManualFrequency { to_hz } => self.shared.add_log_data(
                 "note",
                 format!(
-                    "the operator sent the tone to {} Hz from {hz} Hz",
+                    "a go-to command sent the tone to {} Hz from {hz} Hz",
                     num(round(to_hz, 2))
                 ),
                 Some(with(
@@ -1777,7 +1784,7 @@ impl Actor {
             .map_err(|_| MethodError::internal("the run's loop did not take the request"))
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: &str) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "A level change"));
         }
@@ -1809,8 +1816,8 @@ impl Actor {
         self.send(Command::StepLevel(to - now))?;
         self.shared.add_log_data(
             "level",
-            format!("the operator moved the level to {}", db(to)),
-            Some(json!({"action": "level", "level_db": num(to)})),
+            format!("{by} moved the level to {}", db(to)),
+            Some(json!({"action": "level", "level_db": num(to), "by": by})),
         );
         Ok(to)
     }
@@ -2210,8 +2217,15 @@ impl Actor {
         self.set(State::Finished, phase);
         self.view.held = false;
         self.view.request_held = false;
-        self.shared
-            .add_log_data("note", message, Some(json!({"outcome": outcome, "by": by})));
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let sent_by =
+            matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then_some(by);
+        self.shared.add_log_data(
+            "note",
+            message,
+            Some(json!({"outcome": outcome, "by": sent_by})),
+        );
         self.view.report = Some(self.report_json());
         self.finish_record();
         self.publish();

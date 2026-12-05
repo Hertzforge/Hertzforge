@@ -10,7 +10,7 @@ use sds_control::server::Service;
 use serde_json::{json, Value};
 use std::time::Duration;
 use support::msine::{self, config, controller, dwell, opts, stepped, sweep};
-use support::{serve, Client};
+use support::{logged, record_log, serve, Client};
 
 async fn client() -> Client {
     let svc = Service::with_options(opts(Duration::from_secs(600)));
@@ -276,6 +276,34 @@ async fn mimo_sine_hold_resume_and_a_manual_frequency_act_on_a_sweep() {
         .filter_map(|e| e["kind"].as_str())
         .collect();
     assert!(kinds.contains(&"hold"), "{kinds:?}");
+}
+
+/// The proceed past the review hold and the stop name the seat holder that sent
+/// them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn mimo_sine_the_proceed_and_the_stop_name_the_seat_holder() {
+    let mut c = client().await;
+    controller(&mut c, 4, 0, 4).await;
+    let mut cfg = config("sine-linear-4x4", 4, 0, 4, dwell(80.0, 600.0), "matrix");
+    cfg["identification"]["review"] = json!(true);
+    c.ok("mimo_sine.configure", json!({"config": cfg})).await;
+    c.ok("mimo_sine.start", json!({})).await;
+    msine::state(&mut c, "review").await;
+    c.ok("mimo_sine.proceed", json!({})).await;
+    msine::phase(&mut c, "engaged").await;
+    c.ok("mimo_sine.stop", json!({})).await;
+    let end = msine::state(&mut c, "finished").await;
+    assert_eq!(end["end"]["outcome"], "operator_stop", "{}", end["end"]);
+    // The proceed and the stop name the seat holder who sent them.
+    let log = record_log(&end).await;
+    let proceed = logged(&log, "action", "proceed");
+    assert_eq!(
+        proceed["text"], "Shell (controller) reviewed the identification and proceeded",
+        "{proceed}"
+    );
+    assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
+    let last = logged(&log, "outcome", "operator_stop");
+    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

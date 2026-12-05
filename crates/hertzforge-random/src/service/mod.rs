@@ -2325,7 +2325,8 @@ impl RandomService {
         self.review_after_sysid = on;
     }
 
-    /// Operator reviewed the sysID and chose to PROCEED.
+    /// The sysID was reviewed and the run PROCEEDS. The log line names no sender:
+    /// the host that called this logs who sent the proceed, if anyone did.
     ///
     /// Valid only from [`RunState::AwaitingReview`]; from anywhere else this is
     /// a refusal rather than a no-op, because "proceed" arriving in a state that
@@ -2338,7 +2339,7 @@ impl RandomService {
             )));
         }
         self.log.push(EventKind::Note {
-            text: "operator reviewed the sysID and proceeded".into(),
+            text: "the sysID review hold released; proceeding".into(),
         });
         self.engage_at_start();
         Ok(())

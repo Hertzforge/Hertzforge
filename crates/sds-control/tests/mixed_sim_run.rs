@@ -11,7 +11,7 @@ use sds_control::server::Service;
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::time::Duration;
-use support::{options, serve, Client};
+use support::{logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(240);
 
@@ -224,6 +224,16 @@ async fn a_stop_ramps_every_part_down_and_ends_operator_stop() {
     let end = wait_state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
     assert!(end["end"]["ramp_s"].as_f64().is_some(), "{end}");
+    // The proceed and the stop name the seat holder who sent them.
+    let log = record_log(&end).await;
+    let proceed = logged(&log, "action", "proceed");
+    assert_eq!(
+        proceed["text"], "Shell (controller) reviewed the identification and proceeded",
+        "{proceed}"
+    );
+    assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
+    let last = logged(&log, "outcome", "operator_stop");
+    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

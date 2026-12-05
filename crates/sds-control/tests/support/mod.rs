@@ -373,6 +373,35 @@ impl Client {
     }
 }
 
+/// A finished state's run-folder log, once its record is complete.
+pub async fn record_log(state: &Value) -> Vec<Value> {
+    let folder = msine::folder(state);
+    msine::complete(&folder).await;
+    std::fs::read_to_string(folder.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// The last run-folder log entry whose `data.<key>` is `value`.
+pub fn logged<'a>(log: &'a [Value], key: &str, value: &str) -> &'a Value {
+    log.iter()
+        .rev()
+        .find(|e| e["data"][key] == value)
+        .unwrap_or_else(|| panic!("no entry with {key} {value} in the log: {log:?}"))
+}
+
+/// The texts of a `<module>.log` answer's entries, in order.
+pub fn log_texts(log: &Value) -> Vec<String> {
+    log["entries"]
+        .as_array()
+        .expect("the log's entries")
+        .iter()
+        .map(|e| e["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
 /// A Random configuration for the simulator: the classic ramp-and-plateau profile,
 /// 8192 Hz, 16 Hz lines, a half-second control loop of 8 averages, the protocol's
 /// soft start and level ramp, and a short shutdown ramp.

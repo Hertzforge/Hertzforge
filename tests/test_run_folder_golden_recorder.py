@@ -106,9 +106,12 @@ def test_the_run_record_holds_the_setup_the_log_the_marks_and_the_outcome(conver
     side = record.streams['rec_0001']
     assert side == _json('streams', 'rec_0001', 'stream.json')
     # the marks: in the recording they fell in, and in the log with their facts
-    marked = [e['data'] for e in record.log if 'data' in e]
-    assert side['marks'] and marked == side['marks']
-    assert all(e['frame'] == e['data']['station_frame'] for e in record.log if 'data' in e)
+    marks = [e for e in record.log if e['kind'] in ('mark', 'overload')]
+    assert side['marks'] and [e['data'] for e in marks] == side['marks']
+    assert all(e['frame'] == e['data']['station_frame'] for e in marks)
+    # the end, and who sent it; no other entry has data
+    assert [e['data'] for e in record.log if 'data' in e and e not in marks] == [
+        {'outcome': 'operator_stop', 'by': 'Shell (controller)'}]
     # the gaps (none in the golden run) and the trigger
     assert side['gaps'] == []
     assert side['trigger_station_frame'] - side['first_station_frame'] == side['pre_frames']

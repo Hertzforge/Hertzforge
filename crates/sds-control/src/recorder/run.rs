@@ -19,6 +19,7 @@ use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::rails::Shared;
 use crate::random::record as run_ids;
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::station::{self, NiScanner, StationPlan};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_recorder::service::{EndCause, Mark, RecState, RecStatus};
@@ -230,6 +231,9 @@ pub struct RecorderRun {
     started: AtomicBool,
     stop: AtomicU8,
     stop_cause: Mutex<Option<&'static str>>,
+    /// The end entry's facts for the record, by the entry's log sequence number:
+    /// the pump forwards the wire log to the record itself.
+    end_data: Mutex<Option<(u64, Value)>>,
     /// The run folder, once made.
     folder: Mutex<Option<PathBuf>>,
     /// Recordings saved since the last arm.
@@ -265,6 +269,7 @@ impl RecorderRun {
             started: AtomicBool::new(false),
             stop: AtomicU8::new(NONE),
             stop_cause: Mutex::new(None),
+            end_data: Mutex::new(None),
             folder: Mutex::new(None),
             saved_at_arm: Mutex::new(0),
             handoff: Handoff::default(),
@@ -947,9 +952,12 @@ impl RecorderRun {
             let forward = |log_written: &mut u64, mark_data: &mut HashMap<u64, (Value, u64)>| {
                 let (entries, next) = self.shared.log_since(*log_written);
                 for e in &entries {
+                    let end = lock(&self.end_data)
+                        .take_if(|(seq, _)| *seq == e.seq)
+                        .map(|(_, d)| d);
                     let (data, at) = match mark_data.remove(&e.seq) {
                         Some((d, f)) => (Some(d), Some(f)),
-                        None => (None, frame),
+                        None => (end, frame),
                     };
                     log.append(log_entry(e, at, data));
                 }
@@ -1135,8 +1143,11 @@ impl RecorderRun {
                     EndCause::Fault => ("fault", f.message.clone()),
                 };
                 if v.end.is_none() {
-                    self.shared
-                        .add_log("state", format!("ended {outcome}: {message}"));
+                    // A write failure or a fault: nobody sent this end.
+                    let seq = self
+                        .shared
+                        .add_log_seq("state", format!("ended {outcome}: {message}"));
+                    *lock(&self.end_data) = Some((seq, json!({"outcome": outcome, "by": null})));
                 }
                 v.end = Some(End {
                     outcome,
@@ -1155,7 +1166,7 @@ impl RecorderRun {
                 let by = self
                     .shared
                     .ended_by()
-                    .unwrap_or_else(|| "the operator".into());
+                    .unwrap_or_else(|| UNNAMED_SENDER.into());
                 let (outcome, message) = if stop == ABORT {
                     (
                         "operator_abort",
@@ -1181,8 +1192,11 @@ impl RecorderRun {
                     }
                 };
                 if v.end.is_none() {
-                    self.shared
-                        .add_log("state", format!("ended {outcome}: {message}"));
+                    // A stop, an abort or the service's safe stop: each was sent.
+                    let seq = self
+                        .shared
+                        .add_log_seq("state", format!("ended {outcome}: {message}"));
+                    *lock(&self.end_data) = Some((seq, json!({"outcome": outcome, "by": by})));
                 }
                 v.state = State::Finished;
                 v.end = Some(End {
