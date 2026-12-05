@@ -1374,6 +1374,7 @@ impl ExplorerHostService {
             vpk,
             clamped_hz: freq.is_some_and(|a| a.clamped),
             clamped_vpk: lvl.is_some_and(|a| a.clamped),
+            seq: rec.seq,
             frame: rec.frame,
             input_frame: rec.input_frame,
         })
