@@ -480,7 +480,7 @@ def test_verify_data_index_reports_and_states_the_project_file(tmp_path):
     saved = str(tmp_path / 'p')
     project.save(saved)
     assert project.file == str(tmp_path / 'p.hforge')
-    # moved beside the project file: found by its name there
+    # moved into a folder of its own: found only when that folder is searched
     os.replace(path, tmp_path / 'moved.hforge')
     os.makedirs(tmp_path / 'kept')
     os.replace(tmp_path / 'moved.hforge', tmp_path / 'kept' / 'run1.hforge')

@@ -56,7 +56,7 @@ def test_frames_are_pooled_across_records():
 def test_a_window_is_periodic_not_symmetric():
     """The spectral convention — scipy's fftbins=True — where a frame is
     one period of an assumed-repeating signal."""
-    get_window = pytest.importorskip('scipy.signal').get_window
+    from scipy.signal import get_window
 
     for name in ('hann', 'hamming', 'blackman', 'flattop'):
         assert np.allclose(window_shape(name, 64),

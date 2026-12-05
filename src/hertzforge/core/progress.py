@@ -1,8 +1,8 @@
 """Progress through a long computation, reported to a callback.
 
 Every long verb reports progress the same way: a callable is called
-with ``(done, total)`` as the work goes on. The window uses it to
-update its progress bar, and a script can print it. Each stage of a
+with ``(done, total)`` as the work goes on. The service sends it to
+the shell as progress events, and a script can print it. Each stage of a
 computation adds its count once that count is known (a matched filter
 per tone, an assembly per element, a solve's pieces per channel), so
 the total increases stage by stage and the bar is accurate within
@@ -11,7 +11,7 @@ computation, which is how a cancel works: the callback raises.
 
 A stage that cannot say how far along it is, one long call into a
 library, is announced with a total of `BUSY`: ``(done, BUSY)`` means
-work is going on and no count can be given, and the window shows a
+work is going on and no count can be given, and the shell shows a
 moving bar until the next ordinary report.
 """
 
@@ -30,8 +30,8 @@ BUSY = -1
 class Cancelled(Exception):
     """Raised by a progress callback to stop the computation it reports on.
 
-    The window's Cancel button sets a flag that the callback reads on
-    the next tick. Nothing between the callback and the caller of the
+    The service's callback raises it once the shell asks to cancel
+    (`op.cancel`). Nothing between the callback and the caller of the
     computation catches this exception.
     """
 
@@ -42,8 +42,8 @@ class Ticker:
     Call `add` with a stage's count when it is known and `tick` as each
     piece finishes. The callback is called with ``(done, total)`` at
     most once every `interval` seconds (default 0.05 s), and always when
-    `done` reaches `total`, because a window processes its events
-    inside the callback. `Ticker(None)` does nothing.
+    `done` reaches `total`, so the last report always reaches the
+    caller. `Ticker(None)` does nothing.
     """
 
     def __init__(self, callback: Callable[[int, int], None] | None,

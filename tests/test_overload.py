@@ -30,8 +30,6 @@ from hertzforge.core.overload import (
     OVERLOADS,
     STEP_DB,
     channel_overload,
-    headroom_rows,
-    notes_for,
     range_in_unit,
     table_full_scales,
 )
@@ -364,10 +362,6 @@ def test_a_channel_with_no_range_is_not_judged(run):
     assert check.channels[1].reason == 'no range given'
     assert check.channels[1].flags() == {}
     assert check.describe().endswith('2 channels with no range.')
-    assert notes_for(check) == {1: 'no range: no range given',
-                                2: 'no range: no range given'}
-    rows = headroom_rows(check)
-    assert rows[0][0] == '1Z+' and np.isnan(rows[1][1])
 
 
 def test_one_range_serves_every_channel(run):
@@ -450,9 +444,6 @@ def test_a_channel_of_zeros_is_not_read_and_never_passes(clean):
         'All 1 channel inside their ranges, at +6 dB as well. Not read: '
         '2Z+, zero throughout: a dead channel has no peak to read against '
         'its range.')
-    assert notes_for(check) == {1: 'not read: zero throughout: a dead '
-                                   'channel has no peak to read against its '
-                                   'range'}
     alone = channel_overload(np.zeros(64), RATE, 25.0)
     assert alone.statistics is None and alone.flags() == {}
 
