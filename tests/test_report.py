@@ -1139,6 +1139,26 @@ def test_the_front_matter_draws_a_dof_scene_per_quantity_the_run_holds():
         'nothing to ask: the slots stay'
 
 
+def test_a_scalogram_of_a_channel_holding_a_nan_draws_no_figure():
+    """The transform refuses a sample that is not a number; the report
+    leaves the figure out, as it does for a record with no sample rate,
+    and the rest of the document is still built."""
+    from hertzforge.core.data import TimeHistory
+
+    t = np.arange(2048) / 1024.0
+    values = np.sin(2 * np.pi * 100.0 * t)
+    values[50] = np.nan
+    history = TimeHistory(t, values[None, :], response_dof=['101Z+'],
+                          ordinate_dim='acceleration')
+    report = Report('R', [
+        {'kind': 'plot', 'source': 'Time History', 'mode': 'scalogram',
+         'select': 'dim:acceleration', 'caption': 'Scalogram'}])
+    payload = json.loads(render_html(
+        report, {'Time History': history}).split(
+        'type="application/json">')[1].split('</script>')[0])
+    assert 'sheet' not in json.dumps(payload['blocks'])
+
+
 def test_the_scalogram_figure_says_when_it_thinned_time():
     """The figure holds time to `SCALOGRAM_COLUMNS` by peak-hold — the
     reading the app draws from — and says so in its note, with the
