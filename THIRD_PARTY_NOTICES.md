@@ -122,11 +122,11 @@ and their `LICENSE` is kept beside them, unmodified, as that license requires.
 
 ## Format specifications and reference material (consulted, not linked)
 
-Parsers in `hertzforge-formats` are written from public format specifications: UFF/UNV (UC-SDRL
-publications), MATLAB MAT-File Format (MathWorks, R2026a), MTS RPC-3 specification (MTS
-Systems), Abaqus `.fil` documentation (Dassault Systemes public documentation), ASAM ODS base
-model (highQSoft public publication), NI TDMS internal-structure documentation (National
-Instruments). The specifications themselves are not part of this repository. No third-party
+Parsers in `hertzforge-formats` are written from public format specifications: UFF/UNV (the
+Universal File Format dataset specifications), MATLAB MAT-File Format (MathWorks, R2026a), MTS
+RPC-3 specification (MTS Systems), Abaqus `.fil` documentation (Dassault Systemes public
+documentation), ASAM ODS base model (highQSoft public publication), NI TDMS internal-structure
+documentation (National Instruments). The specifications themselves are not part of this repository. No third-party
 source code was ported into this repository. Behavioral-oracle projects consulted as
 documentation only: pyuff (MIT), pyNastran (BSD-3-Clause), MYSTRAN (MIT).
 

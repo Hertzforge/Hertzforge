@@ -44,6 +44,8 @@ def test_a_change_rust_does_not_read_leaves_rust_out(path):
     'testdata/mimo_reference/three_channel/x.bin',
     'tests/data/modal_test_windows.json',
     'ui/src-tauri/src/main.rs',
+    'ui/Cargo.toml',
+    'ui/src-tauri/Cargo.toml',
     'Cargo.lock',
     'Cargo.toml',
     'rust-toolchain.toml',
@@ -60,6 +62,12 @@ def test_a_change_rust_does_not_read_leaves_rust_out(path):
 def test_a_change_rust_may_read_runs_rust(path):
     assert ci_paths.reaches_rust(path)
     assert ci_paths.needs_rust(['src/hertzforge/project.py', path])
+
+
+def test_every_path_the_rule_says_rust_reads_is_in_the_tree():
+    # A listed folder that is gone says nothing about what Rust reads now.
+    for prefix in ci_paths.READ_BY_RUST:
+        assert (ci_paths.ROOT / prefix).is_dir(), prefix
 
 
 def test_no_changes_at_all_runs_rust():

@@ -475,3 +475,13 @@ def test_a_file_with_nothing_in_it_says_only_that(tmp_path):
     path.write_text(END + '  9999\nnot a dataset read here\n' + END)
     with pytest.raises(ValueError, match=r'empty\.uff$'):
         unv.load(path)
+
+
+def test_the_specification_is_cited_by_its_title():
+    # Hard rule 4: the specification is named by its title, not by the
+    # institution that hosts it, and no address is given.
+    import inspect
+
+    source = inspect.getsource(unv)
+    assert unv.__doc__.splitlines()[1].strip() == 'Universal File Format dataset specifications.'
+    assert 'SDRL' not in source and 'http' not in unv.__doc__
