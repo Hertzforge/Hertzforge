@@ -1572,33 +1572,7 @@ impl Actor {
                 ..Figures::default()
             }
         } else {
-            let c = &d.sweep;
-            let x = d.grid_hz.clone();
-            Figures {
-                against_time: false,
-                visited: d.visited.clone(),
-                reference: v(&d.reference),
-                alarm_lo: v(&d.alarm_lo),
-                alarm_hi: v(&d.alarm_hi),
-                abort_lo: v(&d.abort_lo),
-                abort_hi: v(&d.abort_hi),
-                measured: v(&c.measured),
-                drive: v(&c.drive_vpk),
-                cola: c.cola_vpk.as_deref().map(v),
-                thd: v(&c.thd),
-                inputs: c
-                    .inputs
-                    .iter()
-                    .map(|i| InputCurves {
-                        index: i.channel_index,
-                        tracked: v(&i.tracked),
-                        phase_deg: v(&i.phase_deg),
-                        limit: limit_of(i.channel_index, &x),
-                    })
-                    .collect(),
-                x,
-                ..Figures::default()
-            }
+            frequency_figures(d, limit_of)
         };
         f.time = self.time.clone();
         f.time_fs_hz = self.time_fs_hz;
@@ -2638,6 +2612,74 @@ fn law_clock_for(hardware: bool, sim_speed: f64) -> std::sync::Arc<dyn hertzforg
     }
 }
 
+/// The figures against frequency. The measured value at a grid point is the latest
+/// tick whose frequency rounds to it, at that tick's frequency and level, so the
+/// profile and its bands at a point the run has been are that same tick's (kept on
+/// the grid with it). Ahead of the run, where nothing was measured, they are the
+/// profile at the present level on the grid. Before, every point drew the profile at
+/// the grid frequency and the present level, so a point measured off the grid
+/// frequency on a slope, or at a lower rung of the ladder, drew outside bands it was
+/// inside (bench, 2026-12-04). Display only: the alarms and aborts are unchanged.
+fn frequency_figures(
+    d: &SineDisplay,
+    limit_of: impl Fn(u32, &[f64]) -> Option<Vec<f64>>,
+) -> Figures {
+    let v = |x: &[f32]| x.iter().map(|y| f64::from(*y)).collect::<Vec<f64>>();
+    let c = &d.sweep;
+    let x = d.grid_hz.clone();
+    let measured_at =
+        |k: usize, y: f64| d.visited.get(k).copied().unwrap_or(false) && y.is_finite();
+    // The tick's own value where the run measured the point, the profile now elsewhere.
+    // A limit channel's abort bound at the frequency each point was measured at.
+    let at_hz: Vec<f64> = (0..x.len())
+        .map(|k| {
+            let f = c.freq_hz.get(k).map_or(f64::NAN, |y| f64::from(*y));
+            if measured_at(k, f) && f > 0.0 {
+                f
+            } else {
+                x[k]
+            }
+        })
+        .collect();
+    let spec = |now: &[f32], at_tick: &[f32]| -> Vec<f64> {
+        (0..x.len())
+            .map(|k| {
+                let t = at_tick.get(k).map_or(f64::NAN, |y| f64::from(*y));
+                if measured_at(k, t) {
+                    t
+                } else {
+                    now.get(k).map_or(f64::NAN, |y| f64::from(*y))
+                }
+            })
+            .collect()
+    };
+    Figures {
+        against_time: false,
+        visited: d.visited.clone(),
+        reference: spec(&d.reference, &c.target),
+        alarm_lo: spec(&d.alarm_lo, &c.alarm_lo),
+        alarm_hi: spec(&d.alarm_hi, &c.alarm_hi),
+        abort_lo: spec(&d.abort_lo, &c.abort_lo),
+        abort_hi: spec(&d.abort_hi, &c.abort_hi),
+        measured: v(&c.measured),
+        drive: v(&c.drive_vpk),
+        cola: c.cola_vpk.as_deref().map(v),
+        thd: v(&c.thd),
+        inputs: c
+            .inputs
+            .iter()
+            .map(|i| InputCurves {
+                index: i.channel_index,
+                tracked: v(&i.tracked),
+                phase_deg: v(&i.phase_deg),
+                limit: limit_of(i.channel_index, &at_hz),
+            })
+            .collect(),
+        x,
+        ..Figures::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! The run thread on the controller as it is before the law seam (its two
@@ -3020,5 +3062,75 @@ mod tests {
             reply,
         })
         .unwrap();
+    }
+
+    /// Against frequency, a point's spec is the one its measured value was held to:
+    /// the profile and bands of the tick that wrote the point (its own frequency and
+    /// level), and the profile at the present level only ahead of the run. Red before:
+    /// a point measured at -6 dB on the ladder, or off its grid frequency on a slope,
+    /// drew the present-level bands at the grid frequency and sat outside them while
+    /// the run held it inside (the watcher, bench 2026-12-04).
+    #[test]
+    fn a_measured_point_is_drawn_against_the_spec_it_was_measured_to() {
+        use hertzforge_sine::service::display::{SineCurves, SineInputCurves};
+        let nan = f32::NAN;
+        let sweep = SineCurves {
+            freq_hz: vec![105.0, 190.0, nan],
+            level_db: vec![-6.0, -6.0, nan],
+            measured: vec![0.52, 0.88, nan],
+            target: vec![0.5, 0.9, nan],
+            alarm_lo: vec![0.45, 0.8, nan],
+            alarm_hi: vec![0.56, 1.0, nan],
+            abort_lo: vec![0.35, 0.64, nan],
+            abort_hi: vec![0.7, 1.27, nan],
+            drive_vpk: vec![0.01, 0.02, nan],
+            cola_vpk: None,
+            thd: vec![0.0, 0.0, nan],
+            inputs: vec![SineInputCurves {
+                channel_index: 1,
+                is_control: true,
+                tracked: vec![0.52, 0.88, nan],
+                phase_deg: vec![0.0, 0.0, nan],
+                rms: vec![0.37, 0.62, nan],
+                limit: None,
+            }],
+        };
+        let d = SineDisplay {
+            grid_hz: vec![100.0, 200.0, 400.0],
+            visited: vec![true, true, false],
+            reference: vec![1.0, 2.0, 4.0],
+            alarm_lo: vec![0.9, 1.8, 3.6],
+            alarm_hi: vec![1.1, 2.2, 4.4],
+            abort_lo: vec![0.7, 1.4, 2.8],
+            abort_hi: vec![1.4, 2.8, 5.6],
+            sweep,
+            history_t_s: vec![],
+            history: SineCurves::default(),
+            identification: None,
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let f = frequency_figures(&d, |_, x| {
+            asked.borrow_mut().push(x.to_vec());
+            Some(x.iter().map(|f| f / 100.0).collect())
+        });
+        assert_eq!(f.reference[..2], [0.5f32 as f64, 0.9f32 as f64]);
+        assert_eq!(f.reference[2], 4.0, "ahead of the run: the profile now");
+        for k in 0..2 {
+            assert!(
+                f.alarm_lo[k] <= f.measured[k] && f.measured[k] <= f.alarm_hi[k],
+                "point {k}: {} drawn outside its alarm band {}..{}",
+                f.measured[k],
+                f.alarm_lo[k],
+                f.alarm_hi[k]
+            );
+            assert!(f.abort_lo[k] <= f.measured[k] && f.measured[k] <= f.abort_hi[k]);
+        }
+        assert_eq!(f.alarm_hi[2], 4.4f32 as f64);
+        assert_eq!(f.x, vec![100.0, 200.0, 400.0], "drawn on the same grid");
+        assert_eq!(
+            asked.borrow()[0],
+            vec![105.0, 190.0, 400.0],
+            "a limit is evaluated where each point was measured"
+        );
     }
 }
