@@ -718,6 +718,9 @@ impl Backend for TrackedBackend {
     fn emergency_stop(&mut self) -> Result<(), hertzforge_hal::HalError> {
         self.inner.emergency_stop()
     }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
 }
 
 /// The HERTZFORGE-SIM station. Infallible: a software plant has nothing to fail at
@@ -1535,9 +1538,17 @@ mod tests {
             fn emergency_stop(&mut self) -> Result<(), HalError> {
                 Ok(())
             }
+            fn take_stop_drive(&mut self) -> Vec<f32> {
+                vec![0.1, 0.0]
+            }
         }
 
         let mut wrapped = TrackedBackend::wrap(Box::new(Reporting));
+        assert_eq!(
+            wrapped.take_stop_drive(),
+            vec![0.1, 0.0],
+            "the station wrapper swallowed the backend's stop taper"
+        );
         assert_eq!(
             wrapped.input_overloads(),
             vec![true],

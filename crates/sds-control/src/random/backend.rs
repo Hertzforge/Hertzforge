@@ -131,6 +131,9 @@ impl Backend for Interruptible {
         self.acted = true;
         self.inner.emergency_stop()
     }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.inner.take_stop_drive()
+    }
 }
 
 #[cfg(test)]

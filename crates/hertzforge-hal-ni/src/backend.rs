@@ -223,6 +223,10 @@ pub struct NiBackend {
     /// generated, so those paths then zero the outputs explicitly
     /// (`zero_outputs_after_cut_taper`). Never set on a taper that completed.
     taper_cut_short: bool,
+    /// The shutdown taper's frames the device accepted, kept until the run takes
+    /// them for its record (`Backend::take_stop_drive`): the taper is written from
+    /// inside `stop()` / `emergency_stop()`, below any recording wrapper.
+    stop_drive: Vec<f32>,
     /// The last drive FRAME actually accepted by the device, one value per
     /// output channel. A shutdown taper has to start from the value already on
     /// the wire; starting from anywhere else puts a step at the top of the very
@@ -371,6 +375,7 @@ impl NiBackend {
             gen_stuck_polls: 0,
             refuse_reported: false,
             taper_cut_short: false,
+            stop_drive: Vec::new(),
             last_drive_frame: Vec::new(),
             warnings: WarningLog::new(),
             #[cfg(windows)]
@@ -1199,6 +1204,7 @@ impl NiBackend {
                 Err(_) => break,
             }
         }
+        self.stop_drive = ramp[..sent * n_ch].to_vec();
         if sent < n_frames {
             self.warnings.push(format!(
                 "shutdown taper incomplete: {sent}/{n_frames} frames accepted before the \
@@ -2330,6 +2336,9 @@ impl Backend for NiBackend {
     /// NI 9263 does not**: DAQmx answers `-200452, property not supported by the
     /// device` for ZeroVolts and HighImpedance alike (measured 2026-08-01,
     /// directly against the driver). Do not rely on it here.
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.stop_drive)
+    }
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         self.ramp_drive_to_zero(ABORT_RAMP_MS);
         if let Ok(d) = self.drv() {

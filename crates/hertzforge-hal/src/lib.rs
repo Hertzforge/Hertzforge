@@ -433,6 +433,18 @@ pub trait Backend: Send {
     fn poll_status(&mut self) -> BackendStatus;
     /// Emergency ramp-down and safe stop. Must NEVER issue flash/firmware opcodes.
     fn emergency_stop(&mut self) -> Result<(), HalError>;
+    /// The drive the backend wrote on its own during [`Backend::stop`] or
+    /// [`Backend::emergency_stop`] since this was last called (channel-interleaved,
+    /// whole frames, as [`Backend::write_drive`] takes them): a station's own
+    /// shutdown taper. Empty for a backend that writes nothing at a stop.
+    ///
+    /// A run records the drive where `write_drive` passes, and a taper the
+    /// station writes inside its own stop never passes there, so without this
+    /// the record ends where the module stopped writing and the station's last
+    /// 25 to 250 ms at the output are not in it (bench, 2026-12-04).
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        Vec::new()
+    }
 }
 
 /// The fraction of an input's configured range at which a sample counts as an
@@ -545,6 +557,9 @@ impl<T: Backend + ?Sized> Backend for Box<T> {
     fn emergency_stop(&mut self) -> Result<(), HalError> {
         (**self).emergency_stop()
     }
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        (**self).take_stop_drive()
+    }
 }
 
 // NOTE: the old `resolve_loop_owner(caps) -> LoopOwner` free function that lived here was
@@ -631,9 +646,17 @@ mod tests {
             fn emergency_stop(&mut self) -> Result<(), HalError> {
                 Ok(())
             }
+            fn take_stop_drive(&mut self) -> Vec<f32> {
+                vec![0.5, 0.25]
+            }
         }
 
         let mut boxed: Box<dyn Backend> = Box::new(Talkative);
+        assert_eq!(
+            boxed.take_stop_drive(),
+            vec![0.5, 0.25],
+            "the Box impl swallowed the station's stop taper"
+        );
         assert_eq!(
             boxed.take_warnings().len(),
             1,
