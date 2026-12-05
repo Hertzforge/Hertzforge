@@ -47,6 +47,42 @@ def test_a_row_writes_through_to_the_geometry(geometry):
     assert geometry.group_name[0] == 'renamed'
 
 
+def test_a_written_value_takes_its_columns_type(geometry):
+    """An element's nodes written as a list are stored as the integer
+    array the rest of the geometry reads, so it still validates and a
+    renumbered node is found in it; a name is stored as text."""
+    geometry.elements[0].nodes = [1, 2, 4]
+    assert geometry.elem_conn[0].dtype == np.int64
+    assert geometry.elem_conn[0].tolist() == [1, 2, 4]
+    geometry.validate()
+    geometry.renumber_node(3, 40)
+    assert geometry.elem_conn[0].tolist() == [1, 2, 40]
+    geometry.groups[0].name = 7
+    assert geometry.group_name[0] == '7'
+
+
+def test_an_id_written_through_a_row_renumbers_or_is_refused(geometry):
+    """A node's new id carries its elements with it, and an id another
+    entity of the kind has is refused, for every kind."""
+    geometry.nodes[2].id = 30
+    assert geometry.node_id.tolist() == [1, 2, 30, 4]
+    assert geometry.elem_conn[0].tolist() == [1, 2, 30]
+    with pytest.raises(ValueError, match='node 2 already exists'):
+        geometry.nodes[0].id = 2
+    assert geometry.node_id.tolist() == [1, 2, 30, 4]
+    geometry.add_element([2, 30, 4], elem_type=41)
+    with pytest.raises(ValueError, match='element 1 already exists'):
+        geometry.elements[1].id = 1
+    geometry.elements[1].id = 9
+    assert geometry.elem_id.tolist() == [1, 9]
+    group = geometry.add_group('other')
+    with pytest.raises(ValueError, match=f'element group {group} already exists'):
+        geometry.groups[0].id = group
+    system = geometry.add_coordinate_system()
+    with pytest.raises(ValueError, match=f'coordinate system {system} already exists'):
+        geometry.coordinate_systems[0].id = system
+
+
 def test_a_row_reads_the_geometry_as_it_stands_now(geometry):
     """It holds a row number, not the values."""
     node = geometry.nodes[1]

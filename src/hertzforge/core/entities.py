@@ -14,12 +14,20 @@ row: `nodes.ids` is every id, and `nodes[3].id` is one. Adding and
 deleting are passed to the geometry's own methods, which keep ids unique
 and make sure elements only refer to nodes that exist. All four kinds of
 entity are deleted by id.
+
+A value written through a row is converted to its column's type: an
+element's nodes to an array of ids, a name to text. An id written
+through a row renumbers the entity as the geometry's own methods do
+(`Geometry.renumber_node` and the like), so what refers to it follows,
+and an id another entity of the kind already has is refused.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from .validate import Ids
 
@@ -70,6 +78,14 @@ VERBS: dict[str, tuple[str, str]] = {
     'groups': ('add_group', 'delete_groups'),
 }
 
+# what the geometry calls giving one of these a new id; an element has no
+# references to follow, so its id is only checked against the others
+RENUMBER: dict[str, str] = {
+    'nodes': 'renumber_node',
+    'coordinate_systems': 'renumber_coordinate_system',
+    'groups': 'renumber_group',
+}
+
 LABELS: dict[str, str] = {
     'nodes': 'node',
     'coordinate_systems': 'coordinate system',
@@ -108,11 +124,27 @@ class EntityRow:
         return getattr(self._view.geometry, attr)[self._row]
 
     def __setattr__(self, name: str, value: Any) -> None:
+        kind = self._view.kind
         attr = self._view._by_singular.get(name)
         if attr is None:
-            raise AttributeError(
-                f'cannot set {name!r} on a {LABELS[self._view.kind]}')
-        getattr(self._view.geometry, attr)[self._row] = value
+            raise AttributeError(f'cannot set {name!r} on a {LABELS[kind]}')
+        geometry = self._view.geometry
+        if name == 'id':
+            if kind in RENUMBER:
+                getattr(geometry, RENUMBER[kind])(self._row, value)
+                return
+            value = int(value)
+            clash = np.flatnonzero(geometry.elem_id == value)
+            if len(clash) and clash[0] != self._row:
+                raise ValueError(f'element {value} already exists')
+        column = getattr(geometry, attr)
+        if attr == 'elem_conn':
+            # as `Geometry.add_element` stores them: the rest of the
+            # geometry reads a row's nodes as an integer array
+            value = np.asarray([int(n) for n in value], dtype=np.int64)
+        elif isinstance(column, list):
+            value = str(value)
+        column[self._row] = value
 
     def __repr__(self) -> str:
         parts = []
