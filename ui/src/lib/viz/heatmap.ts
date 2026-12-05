@@ -5,7 +5,7 @@
  * changes a number, it only places and colors it.
  */
 
-import { bandClass, DEFAULT_BAND, errorRgb, sequentialRgb, type RowBand, type ThemeKind } from './scales';
+import { bandClass, errorRgb, sequentialRgb, type RowBand, type ThemeKind } from './scales';
 
 export type HeatMode = 'error' | 'coherence';
 
@@ -14,8 +14,8 @@ export interface HeatData {
 	cols: number;
 	/** Row-major, `rows * cols`. */
 	values: ArrayLike<number>;
-	/** One per row; missing rows use the default band. */
-	bands: RowBand[];
+	/** One per row, as the service sent them; a row without one is not judged. */
+	bands: (RowBand | undefined)[];
 }
 
 /**
@@ -26,7 +26,7 @@ export function rasterize(d: HeatData, mode: HeatMode, theme: ThemeKind, order: 
 	const { cols, values } = d;
 	for (let k = 0; k < order.length; k++) {
 		const r = order[k];
-		const band = d.bands[r] ?? DEFAULT_BAND;
+		const band = d.bands[r];
 		const base = r * cols;
 		let p = k * cols * 4;
 		for (let c = 0; c < cols; c++, p += 4) {
@@ -49,7 +49,7 @@ export interface RowSummary {
 
 /** One row's numbers for the right-hand column. */
 export function rowSummary(d: HeatData, r: number, mode: HeatMode): RowSummary {
-	const band = d.bands[r] ?? DEFAULT_BAND;
+	const band = d.bands[r];
 	let sum = 0;
 	let n = 0;
 	let worst: number | null = null;
@@ -64,7 +64,7 @@ export function rowSummary(d: HeatData, r: number, mode: HeatMode): RowSummary {
 		if (worst === null || Math.abs(v) > Math.abs(worst)) worst = v;
 		if (mode === 'error') {
 			const k = bandClass(v, band);
-			if (k >= 1) alarm++;
+			if (k !== null && k >= 1) alarm++;
 			if (k === 2) abort++;
 		}
 	}
@@ -78,13 +78,13 @@ export function summaries(d: HeatData, mode: HeatMode): RowSummary[] {
 
 /** Runs of columns `[start, end)` in row `r` beyond the abort band: what the view hatches. */
 export function abortRuns(d: HeatData, r: number): [number, number][] {
-	const band = d.bands[r] ?? DEFAULT_BAND;
+	const band = d.bands[r];
 	const runs: [number, number][] = [];
 	let start = -1;
 	const base = r * d.cols;
 	for (let c = 0; c <= d.cols; c++) {
 		const v = c < d.cols ? d.values[base + c] : NaN;
-		const beyond = Number.isFinite(v) && bandClass(v, band) === 2;
+		const beyond = bandClass(v, band) === 2;
 		if (beyond && start < 0) start = c;
 		else if (!beyond && start >= 0) {
 			runs.push([start, c]);
