@@ -28,10 +28,8 @@ import numpy as np
 
 from . import views as v
 from .mesh import drawn_mesh, shown_mesh
+from .parsing import picks_text
 from .protocol import ProtocolError, core_refusals, refused
-
-#: how the shell numbers records when it asks an operation for some
-FIRST_RECORD = 1
 
 
 def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
@@ -45,21 +43,6 @@ def _run(project: Any, op_id: str, **params: Any) -> list[dict]:
                                          for name, obj in project.items()},
                         verbs={name: projects.verbs_of(project, name) for name in project})
     return op.run(project, values)
-
-
-def _runs(indices: list[int]) -> str:
-    """'1-3, 7' for 0-based `indices`, as Plot Records takes them."""
-    out: list[str] = []
-    for i in sorted(set(indices)):
-        n = i + FIRST_RECORD
-        if out and out[-1].endswith(f'-{n - 1}'):
-            out[-1] = out[-1].rsplit('-', 1)[0] + f'-{n}'
-        elif out and out[-1] == str(n - 1):
-            out[-1] = f'{n - 1}-{n}'
-        else:
-            out.append(str(n))
-    return ', '.join(out)
-
 
 def _kind(obj: Any) -> str:
     from . import projects
@@ -545,7 +528,7 @@ def _alone(project: Any, name: str, picks: list[int],
     if isinstance(obj, TimeComparison):
         # its scores, and the stations picked under it in the tree drawn over each other
         return _run(project, 'project.time_comparison', comparison=name,
-                    records=_runs(sorted(set(picks))) if picks else '',
+                    records=picks_text(sorted(set(picks))) if picks else '',
                     flat=bool({**PREFS, **(prefs or {})}['flat'])), []
     if _is_data(obj):
         prefs = {**PREFS, **(prefs or {})}
@@ -553,7 +536,7 @@ def _alone(project: Any, name: str, picks: list[int],
         if prefs['flat'] and prefs['coherence_reading'] == 'map' and _is_coherence(obj):
             return [_coherence_map(name, obj, picks)], []
         if picks and prefs['flat']:
-            return _run(project, 'project.plot', data=name, records=_runs(picks),
+            return _run(project, 'project.plot', data=name, records=picks_text(picks),
                         component=component, limits=bool(prefs['limits'])), []
         if picks:
             from .waterfalls import waterfall_view
@@ -567,7 +550,7 @@ def _alone(project: Any, name: str, picks: list[int],
         if prefs['flat']:
             # the flat plot draws every record
             return _run(project, 'project.plot', data=name,
-                        records=_runs(list(range(int(obj.num_records)))),
+                        records=picks_text(list(range(int(obj.num_records)))),
                         component=component, limits=bool(prefs['limits'])), []
         views = _run(project, 'project.waterfall', data=name, component=component,
                      quantity=prefs['quantity'] or '')
@@ -907,8 +890,8 @@ def _mac(project: Any, first: str, second: str, geometry: str | None,
     if apart and prefs.get('projection'):
         try:
             views = _run(project, 'project.projection_overlay', first=first, second=second,
-                         first_modes=_runs(records.get(first) or []),
-                         second_modes=_runs(records.get(second) or []))
+                         first_modes=picks_text(records.get(first) or []),
+                         second_modes=picks_text(records.get(second) or []))
         except ProtocolError as error:
             if not isinstance(error.__cause__, NoNodeMatched):
                 raise
@@ -1349,7 +1332,7 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
     else:
         notes.append(f'{drive} is not a node of {geometry_name if home is None else home}: '
                      'the force is not drawn')
-    curves = _run(project, 'project.plot', data=modal, records=_runs(read),
+    curves = _run(project, 'project.plot', data=modal, records=picks_text(read),
                   component=prefs['component'])
     for curve in curves:
         if curve.get('view') == 'spectrum':
@@ -1435,7 +1418,7 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
                       triangles=triangles, lines=lines, normalization='unscaled',
                       node_ids=np.asarray(geometry.node_id)[drawn_rows],
                       cursor='frequency')
-    curves = _run(project, 'project.plot', data=data_name, records=_runs(records),
+    curves = _run(project, 'project.plot', data=data_name, records=picks_text(records),
                   component=prefs['component'])
     for curve in curves:
         if curve.get('view') == 'spectrum':

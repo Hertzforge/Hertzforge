@@ -54,11 +54,6 @@ def _fill(op: Operation, chosen: list[tuple[str, str, list[str]]]) -> dict[str, 
     return None
 
 
-def _runs(indices: list[int]) -> str:
-    from .show import _runs
-
-    return _runs(indices)
-
 
 
 def actions(project: Any, objects: list[str], records: dict[str, list[int]],

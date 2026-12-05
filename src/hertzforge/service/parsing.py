@@ -37,6 +37,18 @@ def parse_picks(text: str, count: int, what: str) -> list[int]:
     return [number - 1 for number in picked]
 
 
+def picks_text(indices: Any) -> str:
+    """0-based `indices` as `parse_picks` reads them: numbered from 1, sorted, each once, and
+    run together where they follow on, '1-3, 7'."""
+    runs: list[list[int]] = []
+    for n in sorted({int(i) + 1 for i in indices}):
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    return ', '.join(f'{r[0]}' if len(r) == 1 else f'{r[0]}-{r[-1]}' for r in runs)
+
+
 #: every channel of the object, as `picked` says it
 ALL_PICKED = 'all'
 

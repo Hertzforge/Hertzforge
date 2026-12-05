@@ -176,10 +176,24 @@ def test_what_cannot_be_shown_is_refused_or_said(plate):
 
 
 def test_record_runs_read_as_the_shell_numbers_them():
-    assert show._runs([0, 1, 2, 6]) == '1-3, 7'
-    assert show._runs([4]) == '5'
-    assert show._runs([2, 0, 1]) == '1-3'
-    assert show._runs([0, 2, 3, 4, 7, 8]) == '1, 3-5, 8-9'
+    from hertzforge.service.parsing import parse_picks, picks_text
+
+    assert picks_text([0, 1, 2, 6]) == '1-3, 7'
+    assert picks_text([4]) == '5'
+    assert picks_text([2, 0, 1]) == '1-3'
+    assert picks_text([0, 2, 3, 4, 7, 8]) == '1, 3-5, 8-9'
+    # a repeat is named once, as `parse_picks` reads it back
+    assert picks_text([3, 3, 4, 4]) == '4-5'
+    assert parse_picks(picks_text([6, 0, 1, 1, 2]), 9, 'record') == [0, 1, 2, 6]
+
+
+def test_every_list_of_picks_is_written_by_the_one_formatter():
+    from hertzforge.service import action_table, actions, ops_modal_plan, parsing
+
+    for module in (show, ops_modal_plan, action_table):
+        assert module.picks_text is parsing.picks_text
+    for module in (show, ops_modal_plan, actions):
+        assert not hasattr(module, '_runs'), f'{module.__name__}._runs is back'
 
 
 def test_time_data_on_a_geometry_that_shares_no_node_says_so(validate):

@@ -28,22 +28,9 @@ from .op_progress import hook
 from .ops_model import _family, _groups
 from .ops_project import MATCH as TOLERANCE
 from .ops_project import _shape_view
-from .parsing import parse_id_runs, parse_optional_picks
+from .parsing import parse_id_runs, parse_optional_picks, picks_text
 from .protocol import core_refusals, refused
 from .waterfalls import unit_text
-
-
-def _runs(indices: Any) -> str:
-    """0-based indices named by number from 1, run together where they
-    follow on: '7-9, 11'."""
-    runs: list[list[int]] = []
-    for n in sorted(int(m) + 1 for m in indices):
-        if runs and n == runs[-1][-1] + 1:
-            runs[-1].append(n)
-        else:
-            runs.append([n])
-    return ', '.join(f'{r[0]}' if len(r) == 1 else f'{r[0]}-{r[-1]}' for r in runs)
-
 
 # ---- Plan Instrumentation ---------------------------------------------------------
 
@@ -239,7 +226,7 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
                                                       max(modes, key=shapes.frequency.__getitem__)))
     how = ('every mode above 0 Hz' if modes == elastic(shapes) else 'the modes named')
     rows = [v.row('Shape set', f'{source}, on {geometry_name}', None, 'info'),
-            v.row('Measuring', f'{len(modes)} mode{"s" * (len(modes) != 1)} ({_runs(modes)}), '
+            v.row('Measuring', f'{len(modes)} mode{"s" * (len(modes) != 1)} ({picks_text(modes)}), '
                   f'{low:,.4g} to {high:,.4g} Hz: {how}', None, 'info'),
             v.row('Surfaces', f'sensors on {len(kept)} of {len(offered)}', None, 'info'),
             v.row('Sensors', f'{len(placement.triaxial)} tri-axial and '
@@ -256,7 +243,7 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
         left = [m for k, m in enumerate(modes) if k not in set(placement.planned.tolist())]
         rows.append(v.row('Warning', f'{len(placement.planned)} directions for {len(modes)} '
                           f'modes, planned for the lowest {len(placement.planned)}; modes '
-                          f'{_runs(left)} cannot be told apart by these sensors', None, 'warn'))
+                          f'{picks_text(left)} cannot be told apart by these sensors', None, 'warn'))
     if params['keep']:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', FewerDirectionsWarning)
