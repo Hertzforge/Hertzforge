@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from hertzforge.core.geometry import ELEMENT_TYPES
-from hertzforge.drawing.theme import VIRIDIS
+from hertzforge.drawing import theme
 from hertzforge.drawing.viz.geometry import color_rgb
 
 #: the most points one layer draws; a larger one is drawn every nth point
@@ -44,11 +44,7 @@ def _by_height(points: np.ndarray) -> np.ndarray:
     height = points[:, int(np.argmin(np.ptp(points, axis=0)))]
     low, high = float(height.min()), float(height.max())
     at = (height - low) / (high - low) if high > low else np.zeros(len(height))
-    stops = np.asarray(VIRIDIS, dtype=float)
-    place = at * (len(stops) - 1)
-    lower = np.minimum(place.astype(int), len(stops) - 2)
-    part = (place - lower)[:, None]
-    return np.rint(stops[lower] * (1 - part) + stops[lower + 1] * part).astype(np.uint8)
+    return theme.viridis_rgb(at)
 
 
 def _point_elements(geometry: Any) -> np.ndarray:

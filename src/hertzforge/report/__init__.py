@@ -1591,10 +1591,9 @@ def _scalogram_figure(block, source, us, caption):
 
     values = np.real(np.asarray(source.ordinate)[channel])
     duration = len(values) / rate
-    low, high = wavelet.default_range(rate, duration)
-    frequencies = wavelet.log_frequencies(low, high)
-    frequencies = frequencies[frequencies < rate / 2.0]
-    if frequencies.size < 2:
+    try:
+        _low, _high, frequencies = wavelet.lines_for(rate, duration)
+    except ValueError:
         return None
     # peak-held down to the columns a figure can carry, by the reading
     # the app's view draws from: the ridges are the story, and a stride

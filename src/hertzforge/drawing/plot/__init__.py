@@ -222,7 +222,9 @@ def drawing_shape(data: Any, tagged: bool = False) -> str:
     # is drawn flat across it, whatever component is read.
     if data.abscissa_dim != 'frequency':
         return 'line'
-    banded = getattr(data, 'bandwidth', None) is not None
+    from ...core.report import is_banded
+
+    banded = is_banded(data)
     if tagged:
         return 'steps' if banded else 'line'
     shape = {'bin': 'steps', 'log_log': 'law'}.get(

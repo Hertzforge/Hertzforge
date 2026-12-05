@@ -414,16 +414,11 @@ CONTOUR_OPACITY = 0.6
 
 
 def _viridis(values: np.ndarray, low: float, high: float) -> np.ndarray:
-    """`values` on the app's one color scale (`drawing.theme.VIRIDIS`), u8 RGB,
-    clipped to `low` to `high`."""
-    from hertzforge.drawing.theme import VIRIDIS
+    """`values` on the app's one color scale (`drawing.theme.viridis_rgb`), u8
+    RGB, clipped to `low` to `high`."""
+    from hertzforge.drawing import theme
 
-    stops = np.asarray(VIRIDIS, dtype=float)
-    where = np.clip((np.asarray(values, dtype=float) - low) / (high - low), 0.0, 1.0)
-    at = where * (len(stops) - 1)
-    lower = np.minimum(at.astype(int), len(stops) - 2)
-    frac = (at - lower)[:, None]
-    return np.round(stops[lower] * (1 - frac) + stops[lower + 1] * frac).astype(np.uint8)
+    return theme.viridis_rgb((np.asarray(values, dtype=float) - low) / (high - low))
 
 
 def time_comparison_map(project: Any, params: dict[str, Any]) -> list[dict]:

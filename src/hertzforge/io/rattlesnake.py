@@ -113,37 +113,17 @@ LARGE_STREAM_SHARE = 0.25
 PREVIEW_POINTS = 4096
 
 
-def machine_memory() -> int:
-    """The machine's physical memory in bytes, or 0 when it cannot be
-    found.
+def _machine_memory() -> int | None:
+    """The machine's physical memory in bytes (`core.sparse_solve.
+    physical_memory`), or None when it could not be read: a summary is
+    still a summary without it, and the import window says it could not
+    be read."""
+    from ..core.sparse_solve import physical_memory
 
-    This is the one query of the operating system this package makes,
-    used to tell whether a stream about to be imported would take a
-    large share of memory. POSIX systems are read through `sysconf`,
-    Windows through `GlobalMemoryStatusEx`.
-    """
     try:
-        if hasattr(os, 'sysconf'):
-            return int(os.sysconf('SC_PAGE_SIZE')) * int(os.sysconf('SC_PHYS_PAGES'))
-        import ctypes
-
-        class Status(ctypes.Structure):
-            _fields_ = [('dwLength', ctypes.c_ulong),
-                        ('dwMemoryLoad', ctypes.c_ulong),
-                        ('ullTotalPhys', ctypes.c_ulonglong),
-                        ('ullAvailPhys', ctypes.c_ulonglong),
-                        ('ullTotalPageFile', ctypes.c_ulonglong),
-                        ('ullAvailPageFile', ctypes.c_ulonglong),
-                        ('ullTotalVirtual', ctypes.c_ulonglong),
-                        ('ullAvailVirtual', ctypes.c_ulonglong),
-                        ('ullAvailExtendedVirtual', ctypes.c_ulonglong)]
-
-        status = Status()
-        status.dwLength = ctypes.sizeof(Status)
-        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined]
-        return int(status.ullTotalPhys)
-    except Exception:  # noqa: BLE001 - an unanswerable question is 0, not a crash
-        return 0
+        return physical_memory()
+    except OSError:
+        return None
 
 
 def _sample_window(start, stop, samples: int, sample_rate: float):
@@ -547,16 +527,17 @@ def stream_summary(path: str | os.PathLike) -> dict[str, Any]:
         'streams', one dict per stream with 'key' (the name the
         import gives it), 'variable', 'channels', 'samples',
         'seconds' and 'bytes' (as float64, the size the import holds);
-        'memory', `machine_memory()`. A file with no channel table (a
-        system-ID package) gives a 'sample_rate' of None and empty
-        lists.
+        'memory', the machine's physical memory in bytes, or None when it
+        could not be read (`core.sparse_solve.physical_memory`). A file
+        with no channel table (a system-ID package) gives a
+        'sample_rate' of None and empty lists.
     """
     import netCDF4
 
     with netCDF4.Dataset(path) as ds:
         if 'channels' not in ds.groups:
             return {'sample_rate': None, 'channels': [], 'units': [],
-                    'streams': [], 'memory': machine_memory()}
+                    'streams': [], 'memory': _machine_memory()}
         _table, dofs, units, _columns = _channel_table(ds)
         rate = float(ds.sample_rate)
         streams = []
@@ -567,7 +548,7 @@ def stream_summary(path: str | os.PathLike) -> dict[str, Any]:
                             'seconds': (samples - 1) / rate,
                             'bytes': int(channels) * int(samples) * 8})
     return {'sample_rate': rate, 'channels': dofs, 'units': units,
-            'streams': streams, 'memory': machine_memory()}
+            'streams': streams, 'memory': _machine_memory()}
 
 
 def stream_preview(path: str | os.PathLike, channel: int | str = 0,

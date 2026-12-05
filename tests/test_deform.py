@@ -275,20 +275,17 @@ def test_envelope_offsets_are_sqrt_psd_at_full_scale():
     assert np.allclose(envelope.offsets(0.0)[:, 2], [1.0, 1.0])
 
 
-def test_envelope_color_is_absolute():
-    """Length answers where the energy sits at this line; color answers
-    how loud this line is anywhere: dB below the loudest node at any
-    line, floored at -40."""
+def test_an_envelope_line_is_drawn_at_its_own_full_scale():
+    """Length answers where the energy sits at this line: each line at
+    its own full scale, however quiet, and a channel silent at a line
+    does not move."""
     geometry = simple_geometry()
     ordinate = np.array([[100.0, 1.0],
                          [1.0, 0.0]])
     envelope = EnvelopeDeflection(geometry, ['1Z+', '2Z+'], ordinate)
-    assert np.allclose(envelope.node_decibels(), [0.0, -20.0])
+    assert np.allclose(envelope.offsets(0.0)[:, 2], [1.0, 0.1])
     envelope.line = 1
-    # full length (per-line normalization), quiet color (absolute)
     assert np.allclose(envelope.offsets(0.0)[:, 2], [1.0, 0.0])
-    assert np.allclose(envelope.node_decibels(), [-20.0, -40.0]), (
-        'a silent channel sits on the floor, not at -infinity')
 
 
 def test_envelope_combines_axes_on_a_node():

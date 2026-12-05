@@ -182,6 +182,26 @@ def test_what_cannot_cut_a_plate_square_is_refused_by_name():
         shells.shell_mesh(g, [joined], 0.2)
 
 
+def test_a_disk_is_as_far_across_as_its_diameter_wherever_that_is_read():
+    """How far across the first disk is scales the tolerance for a second
+    plate or disk to be on its plane. The disk is 2 across, so a second
+    disk 1.5e-9 off the plane is within 1e-9 of that reach and is kept;
+    reading the reach as the radius alone would refuse it."""
+    g = _empty()
+    first = solids.add_disk(g, (0, 0, 0), 1.0, name='base')
+    second = solids.add_disk(g, (0.5, 0, 1.5e-9), 0.2, name='boss')
+    joined = solids.combine(g, 'union', [first, second])
+    assert shells._reach(g, joined) == pytest.approx(2.0)
+    scratch, _rotation, _origin = shells.flat_scratch(g, joined, 0.1)
+    assert len(scratch.solids) == 3
+    g = _empty()
+    first = solids.add_disk(g, (0, 0, 0), 1.0, name='base')
+    second = solids.add_disk(g, (0.5, 0, 2.5e-9), 0.2, name='boss')
+    joined = solids.combine(g, 'union', [first, second])
+    with pytest.raises(ValueError, match='boss is not on the plane of base'):
+        shells.flat_scratch(g, joined, 0.1)
+
+
 def test_plates_meshed_together_share_their_edge():
     g = _empty()
     floor = solids.add_plate(g, (0, 0, 0), (2, 2), name='floor')

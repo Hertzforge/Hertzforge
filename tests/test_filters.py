@@ -96,11 +96,27 @@ def test_a_corner_at_or_above_nyquist_is_refused():
 
 @pytest.mark.parametrize('bad', [np.nan, np.inf])
 def test_a_sample_that_is_not_a_number_is_refused_with_its_channel_named(bad):
+    """The filter and the resampler's anti-alias filter refuse a sample
+    that is not finite by one rule (`refuse_non_finite`): the first one
+    named with its record and time, and, when there are more, how many
+    and every record holding one."""
+    from hertzforge.core.resample import resample
+
     rows = np.vstack([_sine(50.0), _sine(60.0)])
     rows[1, 100] = bad
     with pytest.raises(ValueError, match=r'^record 2 \(102Z\+\) has a sample that is not a '
-                                         r'number'):
+                                         r'number \(sample 101, at 0\.0244141 s\), which the '
+                                         r'filter would spread over the whole channel$'):
         filtered(_history(rows), Filtering(high=400.0))
+    rows[1, 200] = bad
+    rows[0, 300] = bad
+    with pytest.raises(ValueError, match=r'^record 1 \(101Z\+\) has a sample that is not a '
+                                         r'number \(sample 301, at 0\.0732422 s\), which the '
+                                         r'anti-alias filter would spread over the whole '
+                                         r'channel, so the record is not resampled; 3 samples '
+                                         r'are not numbers, in record 1 \(101Z\+\), record 2 '
+                                         r'\(102Z\+\)$'):
+        resample(_history(rows), RATE / 4)
 
 
 @pytest.mark.parametrize('corner', [DRIFT_CORNER, None])
@@ -415,6 +431,21 @@ def test_a_long_record_is_filtered_a_channel_per_core(monkeypatch):
     short = rng.standard_normal((4, 1000))
     threaded_sosfiltfilt(sos, short)
     assert calls == [2], 'a short record in one call'
+
+
+@pytest.mark.parametrize('shape', [(8, 131_072), (3, 1000), (1, 1_100_000)])
+def test_every_kth_sample_kept_is_filtering_then_decimating_to_the_bit(shape):
+    """`every` is what `resample` decimates with: the same scipy call per
+    row, the k-th samples kept, on the threads and in one serial call."""
+    import scipy.signal
+
+    from hertzforge.core.filters import threaded_sosfiltfilt
+
+    sos = scipy.signal.butter(4, 0.1, output='sos')
+    rows = np.random.default_rng(11).standard_normal(shape)
+    kept = threaded_sosfiltfilt(sos, rows, every=16)
+    assert kept.shape == (shape[0], len(range(0, shape[1], 16)))
+    assert np.array_equal(kept, scipy.signal.sosfiltfilt(sos, rows, axis=-1)[:, ::16])
 
 
 def test_a_long_record_is_filtered_into_the_array_given_with_little_beside_it():

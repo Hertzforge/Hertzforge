@@ -308,7 +308,7 @@ class Deflection:
     @property
     def peak(self) -> float:
         """The largest single displacement component over the whole
-        animation, which the animator scales against."""
+        animation, 0.0 when nothing moves."""
         raise NotImplementedError
 
     @property
@@ -468,9 +468,9 @@ class OdsDeflection(Deflection):
 
     @property
     def peak(self) -> float:
-        """1.0, the value the animator scales against, or 0.0 when there
-        is no data. Every line is normalized to its own largest record, so
-        the largest DOF value any line shows is 1."""
+        """1.0, or 0.0 when there is no data. Every line is normalized to
+        its own largest record, so the largest DOF value any line shows
+        is 1."""
         return 1.0 if self.num_lines and np.any(self._ordinate) else 0.0
 
     @property
@@ -593,8 +593,7 @@ class ModalOdsDeflection(OdsDeflection):
 
     @property
     def peak(self) -> float:
-        """1.0, the value the animator scales against, or 0.0 when
-        nothing moves at any line."""
+        """1.0, or 0.0 when nothing moves at any line."""
         return 1.0 if self.num_lines and self._reach().max() > 0.0 else 0.0
 
 
@@ -619,26 +618,19 @@ class EnvelopeDeflection(Deflection):
 
     An autospectrum gives each DOF an amplitude, the square root of the
     PSD value, and no phase or sign. So what is drawn is the envelope:
-    the extreme each DOF reaches, with no claim about when. One of these
-    deflects a copy of the geometry by +pattern; the animator draws a
-    second copy at -pattern by giving it a negative scale, and the pair
-    is the envelope.
+    the extreme each DOF reaches, with no claim about when. This gives
+    the +pattern, which the service hands the 3-D view as one real mode
+    shape (`service.show`); swung as a mode is, it reaches -pattern as
+    well, and the pair is the envelope.
 
     `line` moves as `OdsDeflection`'s does, and each line is drawn at its
-    own full scale for the same reason. The level is shown by color, on
-    an absolute scale: `node_decibels` gives each node's level against
-    the loudest node at any line, with `FLOOR_DB` as the bottom.
+    own full scale for the same reason.
 
     A node measured along two axes is drawn at the in-phase diagonal of
     the two, because two copies of the geometry cannot show the four
     corners of the true rectangle. That is exact for single-axis surveys,
     and the plotting guide says so for the rest.
     """
-
-    #: the bottom of the color scale, in dB below the loudest node at
-    #: any line: two decades of amplitude (four of power), below which
-    #: everything reads equally quiet
-    FLOOR_DB = -40.0
 
     def __init__(self, geometry: Geometry, dofs: Sequence[str],
                  ordinate: ArrayLike) -> None:
@@ -651,10 +643,8 @@ class EnvelopeDeflection(Deflection):
         self._directions = directions
         self.rows, self._targets = _unique_rows(rows)
         self._offsets = np.zeros((len(self.rows), 3))
-        self._db = np.zeros(len(self.rows))
         self.num_lines: int = self._amplitude.shape[1] if len(rows) else 0
         self._line = 0
-        self._loudest = self._loudest_norm()
         if self.num_lines:
             self._bake()
 
@@ -665,17 +655,6 @@ class EnvelopeDeflection(Deflection):
                   columns[:, :, np.newaxis]
                   * self._directions[:, np.newaxis, :])
         return np.sqrt(np.einsum('ijk,ijk->ij', spread, spread))
-
-    def _loudest_norm(self) -> float:
-        """The largest travel any node has at any line — the 0 dB mark."""
-        if not len(self.rows) or not self.num_lines:
-            return 0.0
-        largest = 0.0
-        chunk = max(1, int(4e6) // (3 * max(len(self.rows), 1)) or 1)
-        for start in range(0, self.num_lines, chunk):
-            norms = self._node_norms(self._amplitude[:, start:start + chunk])
-            largest = max(largest, float(norms.max(initial=0.0)))
-        return largest
 
     @property
     def line(self) -> int:
@@ -692,14 +671,8 @@ class EnvelopeDeflection(Deflection):
 
     def _bake(self):
         column = self._amplitude[:, self._line]
-        norms = self._node_norms(column[:, np.newaxis])[:, 0]
-        with np.errstate(divide='ignore'):
-            self._db = (np.clip(20.0 * np.log10(norms / self._loudest),
-                                self.FLOOR_DB, 0.0)
-                        if self._loudest else
-                        np.full(len(self.rows), self.FLOOR_DB))
         # each line at its own full scale, the ODS's own convention: the
-        # shape is the answer here, the level is the color
+        # shape is the answer here, and the level is read off the curves
         strongest = float(column.max(initial=0.0))
         if strongest:
             column = column / strongest
@@ -716,15 +689,9 @@ class EnvelopeDeflection(Deflection):
 
     def offsets(self, parameter: float) -> np.ndarray:
         """The +pattern at the current line. `parameter` is not used:
-        the line sets the pattern, and the sign is the animator's
-        scale."""
+        the line sets the pattern, and the view's swing gives the
+        sign."""
         return self._offsets
-
-    def node_decibels(self) -> np.ndarray:
-        """Each moving node's level at the current line, in dB relative
-        to the loudest node at any line (0 dB), no lower than
-        `FLOOR_DB`. The color scale shows these values."""
-        return self._db
 
     @property
     def peak(self) -> float:
@@ -735,8 +702,7 @@ class EnvelopeDeflection(Deflection):
     @property
     def peak_magnitude(self) -> float:
         """The furthest any node gets, with each line at its normalized
-        scale. The animator does not use it when it fixes the color
-        range in dB, but every deflection provides it."""
+        scale."""
         if not len(self.rows) or not self.num_lines:
             return 0.0
         largest = 0.0

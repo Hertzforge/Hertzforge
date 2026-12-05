@@ -554,6 +554,26 @@ def test_a_spectrum_stale_because_a_window_was_added_counts_them():
     assert project.stale()[made] == 'computed with 1 window; the recording now says 2 windows'
 
 
+def test_an_edit_or_an_add_moves_only_the_window_it_names():
+    """The rule for editing shock windows lives in the service's
+    `project.set_shock`: the window typed or dragged takes the edges it
+    was given, held off its neighbors, and no other window changes. A
+    series detected at one length does not keep it: the other windows
+    keep their own length, and an added window takes its typed length,
+    not the series' median."""
+    t, y = _pulse()
+    project = Project()
+    project.add('H', history(t, y))
+    data = project['H']
+    data.shocks = (Shock(0.2, 0.25), Shock(0.6, 0.25), Shock(1.0, 0.25))
+    run(project, 'project.set_shock', history='H', shock=2, start=0.6, stop=0.9)
+    assert [s.duration for s in data.shocks] == pytest.approx([0.25, 0.3, 0.25], abs=1e-3)
+    run(project, 'project.set_shock', history='H', shock=4, start=1.5, stop=1.6)
+    assert [s.start for s in data.shocks] == pytest.approx([0.2, 0.6, 1.0, 1.5], abs=1e-3)
+    assert [s.duration for s in data.shocks] == pytest.approx([0.25, 0.3, 0.25, 0.1],
+                                                              abs=1e-3)
+
+
 # ---- what is listed ------------------------------------------------------------------------
 
 def test_no_operation_shares_a_kind_of_data_twice():
