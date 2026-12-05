@@ -61,11 +61,11 @@ EXPECTED = {
     'recorder': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('1 recording',),
-                 'outcome': 'stopped by the operator: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Shell'},
     'explorer': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('2 steering actions',),
-                 'outcome': 'stopped by the operator: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Shell'},
 }
 
 
@@ -329,6 +329,24 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
     assert 'hold at 27.0 s: running to held; trip at 28.0 s: drive over its abort' in text
+
+
+def test_a_level_the_schedule_changed_is_not_an_operator_action(projects):
+    # the Random record's ladder is the schedule's; a level sent by a seat
+    # holder is an action, credited to whoever sent it
+    record = projects['random']['Run Record']
+    found = rr.facts(record)
+    assert any(e.data.get('by') == 'schedule' for e in found.events)
+    assert not any(e.data.get('by') == 'schedule' for e in found.operator_actions)
+
+    def change(record):
+        record.log.append({'seq': 99, 'at_unix': record.log[-1]['at_unix'] + 1,
+                           'frame': None, 'kind': 'level',
+                           'text': 'level -3.0 dB, from Bench agent (controller)',
+                           'data': {'level_db': -3.0, 'by': 'Bench agent (controller)'}})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    assert [e.text for e in changed.operator_actions
+            if e.kind == 'level'] == ['level -3.0 dB, from Bench agent (controller)']
 
 
 def test_a_record_with_no_identification_leaves_the_conditioning_owed(projects):

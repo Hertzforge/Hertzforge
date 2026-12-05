@@ -47,7 +47,7 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
 
 #: how a run ended, in words; an outcome not here is printed as written
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',
-            'operator_stop': 'stopped by the operator',
+            'operator_stop': 'stopped on command',
             'law_fault': 'stopped: the control law faulted',
             'reset': 'reset before start', 'cleared': 'cleared before start',
             'held': 'held', 'stopped': 'stopped',
@@ -347,7 +347,7 @@ def facts(record: Any) -> RunFacts:
         alarms=tuple(e for e in events if e.kind == 'alarm'), trips=tuple(trips),
         overloads=tuple(e for e in events if e.kind == 'overload'),
         operator_actions=tuple(e for e in events if e.kind == 'operator'
-                               or 'by' in e.data and e.data.get('by')),
+                               or e.data.get('by') not in (None, '', 'schedule')),
         counts=tuple(counts), events=tuple(events), missing=tuple(record.missing))
 
 
