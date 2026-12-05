@@ -3354,6 +3354,7 @@ mod tests {
             drive_vpk: vec![0.01, 0.02, nan],
             cola_vpk: None,
             thd: vec![0.0, 0.0, nan],
+            settling: vec![0.0, 0.0, nan],
             inputs: vec![SineInputCurves {
                 channel_index: 1,
                 is_control: true,
