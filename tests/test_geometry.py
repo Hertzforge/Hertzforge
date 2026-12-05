@@ -263,6 +263,19 @@ def test_an_element_is_not_put_in_an_empty_group_made_for_another_family():
     assert int(geo.elem_group[row]) == quads, 'a quad goes in the group made for it'
 
 
+def test_many_elements_are_not_put_in_an_empty_group_made_for_another_family():
+    """`add_elements` keeps the rule `add_element` keeps, and a refused call
+    adds nothing."""
+    geo = hertzforge.Geometry(node_id=[1, 2, 3, 4], node_xyz=np.eye(4, 3),
+                              length_unit='m')
+    quads = geo.add_group('skin', family='quads')
+    with pytest.raises(ValueError, match=f'element group {quads} would hold beams and quads'):
+        geo.add_elements([[1, 2], [2, 3]], [21, 21], [quads, quads])
+    assert len(geo.elem_conn) == 0
+    geo.add_elements([[1, 2, 3, 4]], [44], [quads])
+    assert geo.elem_group.tolist() == [quads]
+
+
 def test_a_quad8s_mesh_size_is_its_shortest_edge_not_a_bricks():
     """Align Meshes' reach reads a brick's middle edge from its first
     corner; a quad8 has eight nodes too, and is read by its shortest

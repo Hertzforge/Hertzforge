@@ -1822,11 +1822,7 @@ class Geometry:
         if int(elem_type) not in ELEMENT_TYPES:
             raise ValueError(f'unknown element type {elem_type}')
         family = element_family(int(elem_type))
-        # an empty element group made for a family (`group_family`) holds
-        # that family already, as `move_elements` reads it
-        held_by = dict(self.group_family)
-        held_by.update({int(b): element_family(int(code))
-                        for code, b in zip(self.elem_type, self.elem_group)})
+        held_by = self._held_families()
         if group is None:
             group = next((b for b in self.group_id.tolist()
                           if held_by.get(int(b), family) == family), None)
@@ -1848,6 +1844,15 @@ class Geometry:
         self.elem_group = np.append(self.elem_group, group)
         self.elem_conn.append(nodes)
         return len(self.elem_conn) - 1
+
+    def _held_families(self) -> dict[int, str]:
+        """{element group id: the family it holds}: its elements' family,
+        or for an empty group the one it was made for (`group_family`), as
+        `move_elements` reads it. A group in neither holds no family yet."""
+        held = dict(self.group_family)
+        held.update({int(b): element_family(int(code))
+                     for code, b in zip(self.elem_type, self.elem_group)})
+        return held
 
     def add_elements(self, connectivity: Sequence[Ids],
                      elem_types: Ids, groups: Ids) -> None:
@@ -1894,9 +1899,9 @@ class Geometry:
         coming: dict[int, set[str]] = {}
         for group, code in zip(groups, types):
             coming.setdefault(group, set()).add(element_family(code))
+        held_by = self._held_families()
         for group, families in coming.items():
-            held = {element_family(int(code)) for code
-                    in self.elem_type[self.elem_group == group]}
+            held = {held_by[group]} if group in held_by else set()
             if len(held | families) > 1:
                 raise ValueError(
                     f'element group {group} would hold '
