@@ -34,14 +34,22 @@ it and the indicator driving it are set out.
 1. Ewins, D. J. (2000). *Modal Testing: Theory, Practice and
    Application*, 2nd ed. Research Studies Press. The residue form
    fitted here, and what neighboring modes leave behind as residuals.
-2. Allemang, R. J., & Brown, D. L. (1998). "A Complete Review of the
+2. Shih, C. Y., Tsuei, Y. G., Allemang, R. J., & Brown, D. L. (1988).
+   "Complex Mode Indication Function and Its Application to Spatial
+   Domain Parameter Estimation." *Mechanical Systems and Signal
+   Processing*, 2(4), 367-377.
+   [doi:10.1016/0888-3270(88)90060-X](https://doi.org/10.1016/0888-3270(88)90060-X)
+   The CMIF, and shapes estimated in the spatial domain from its
+   singular vectors: a mode is looked for at a peak, and its shape is
+   taken from the singular vector there.
+3. Allemang, R. J., & Brown, D. L. (1998). "A Complete Review of the
    Complex Mode Indicator Function (CMIF) with Applications."
    *Proceedings of ISMA*. The indicator whose peaks suggest the next
    mode, and whose peak drops away once that mode is confirmed.
-3. Maia, N. M. M., & Silva, J. M. M. (1997). *Theoretical and
+4. Maia, N. M. M., & Silva, J. M. M. (1997). *Theoretical and
    Experimental Modal Analysis*. Research Studies Press. Residue to
    mode-shape scaling, including the unit-modal-mass convention.
-4. Golub, G. H., & Pereyra, V. (1973). "The Differentiation of
+5. Golub, G. H., & Pereyra, V. (1973). "The Differentiation of
    Pseudo-Inverses and Nonlinear Least Squares Problems Whose Variables
    Separate." *SIAM Journal on Numerical Analysis*. Variable
    projection: the joint pole search, in which the residues are solved

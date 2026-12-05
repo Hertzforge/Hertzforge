@@ -472,7 +472,7 @@ def test_an_frf_beside_a_shape_set_shows_its_resynthesis(plate, validate):
     project.add('Fit', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
                                 shape_matrix=rng.normal(size=(2, len(dofs))), coordinate=dofs))
     try:
-        out = shown(plate, named(plate, 'frf'), 'Fit', validate=validate)
+        out = shown(plate, named(plate, 'frf'), 'Fit', prefs={'flat': True}, validate=validate)
         (plot,) = out['views']
         assert plot['view'] == 'spectrum' and 'resynthesized' in plot['title']
         followers = [s for s in plot['series'] if 'follows' in s]
@@ -481,6 +481,44 @@ def test_an_frf_beside_a_shape_set_shows_its_resynthesis(plate, validate):
         assert 'resynthesized from 2 modes' in out['note']
         one = shown(plate, named(plate, 'frf'), 'Fit', records={'Fit': [0]})
         assert 'from 1 mode' in one['note']
+    finally:
+        project.remove('Fit')
+
+
+def test_resynthesis_on_the_stage_puts_each_synthesis_at_its_records_station(plate, validate):
+    # the bar's 3D is the stage, not the flat plot under another name: one station a record,
+    # the measurement colored by level and its synthesis in the reference gray at its depth,
+    # and a record at a DOF the set has no shape for alone at its station
+    project = plate.project
+    name = named(plate, 'frf')
+    frf = project[name]
+    references = set(frf.reference_dof)
+    alone = next(r for r in range(int(frf.num_records))
+                 if frf.response_dof[r] not in references
+                 and frf.response_dof[r] not in frf.response_dof[:3])
+    picked = [0, 1, 2, alone]
+    covered = list(dict.fromkeys([*(frf.response_dof[r] for r in picked[:3]), *references]))
+    assert frf.response_dof[alone] not in covered
+    rng = np.random.default_rng(11)
+    project.add('Fit', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
+                                shape_matrix=rng.normal(size=(2, len(covered))),
+                                coordinate=covered))
+    try:
+        out = shown(plate, name, 'Fit', records={name: picked}, validate=validate)
+        (stage,) = out['views']
+        assert stage['view'] == 'waterfall' and 'resynthesized' in stage['title']
+        labels = [frf.record_label(r) for r in picked]
+        assert stage['stations'] == labels
+        assert stage['roles'] == ['reference', 'measured'] * 3 + ['measured']
+        assert stage['depths'] == [0, 0, 1, 1, 2, 2, 3]
+        assert stage['records'] == [part for label in labels[:3]
+                                    for part in (f'{label}, synthesized', label)] + [labels[3]]
+        assert out['note'] == ('3 of 4 records resynthesized from 2 modes; '
+                               'the others are at a DOF Fit has no shape for')
+        flat = shown(plate, name, 'Fit', records={name: picked}, prefs={'flat': True})
+        assert [view['view'] for view in flat['views']] == ['spectrum']
+        assert flat['note'] == out['note']
+        assert out['offers']['flat'] is True, 'the bar offers 3D and 2D, and both are drawn'
     finally:
         project.remove('Fit')
 
@@ -498,13 +536,17 @@ def test_an_frf_picked_whole_resynthesizes_every_record(plate):
     project.add('Every', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
                                   shape_matrix=rng.normal(size=(2, len(dofs))), coordinate=dofs))
     try:
-        out = shown(plate, name, 'Every')
+        out = shown(plate, name, 'Every', prefs={'flat': True})
         series = out['views'][0]['series']
         followers = [s for s in series if 'follows' in s]
         assert len(series) - len(followers) == count and len(followers) == count
         assert out['note'] == f'{count} of {count} records resynthesized from 2 modes'
-        picked = shown(plate, name, 'Every', records={name: [0, count - 1]})
+        picked = shown(plate, name, 'Every', records={name: [0, count - 1]},
+                       prefs={'flat': True})
         assert len(picked['views'][0]['series']) == 4, 'records picked are drawn alone'
+        stage = shown(plate, name, 'Every')
+        assert len(stage['views'][0]['stations']) == count, 'every record a station'
+        assert stage['note'] == out['note']
     finally:
         project.remove('Every')
     covered = [d for d in dofs if d != frf.response_dof[count - 1]]
@@ -515,7 +557,7 @@ def test_an_frf_picked_whole_resynthesizes_every_record(plate):
         kept = sum(frf.response_dof[r] in covered and frf.reference_dof[r] in covered
                    for r in range(count))
         assert 0 < kept < count
-        note = shown(plate, name, 'Some')['note']
+        note = shown(plate, name, 'Some', prefs={'flat': True})['note']
         assert note.startswith(f'{kept} of {count} records resynthesized from 1 mode;')
         assert 'the others are at a DOF Some has no shape for' in note
     finally:
