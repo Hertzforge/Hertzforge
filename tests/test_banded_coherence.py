@@ -13,19 +13,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hertzforge.core.data import Coherence, Psd
+from hertzforge.core.data import Coherence
 
 F = np.linspace(0.0, 2000.0, 2001)
-
-
-def cpsd(pp=1.0, qq=4.0, pq=1.0 + 0.0j):
-    """Two channels' CPSD with a flat coherence of |pq|² / (pp qq)."""
-    ones = np.ones_like(F)
-    return Psd(F, np.array([pp * ones, pq * ones, np.conj(pq) * ones,
-                            qq * ones]),
-               response_dof=['1X+', '1X+', '2X+', '2X+'],
-               reference_dof=['1X+', '2X+', '1X+', '2X+'],
-               ordinate_dim=['acceleration**2/frequency'] * 4)
 
 
 def test_a_coherence_takes_bands_and_refuses_the_wrong_shape():

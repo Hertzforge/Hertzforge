@@ -679,7 +679,7 @@ class MatrixComparison:
 
         Nothing is read again: the levels and every coherence and phase
         are kept, and only the judgment moves, so a tolerance changed
-        in the app redraws without comparing the levels a second time.
+        need not compare the levels a second time.
 
         Parameters
         ----------
@@ -870,7 +870,6 @@ def compare_matrix(specification: Any, measured: Any, *,
     progress : callable, optional
         Told ``(done, total)`` as the levels and the cross terms are
         judged, one count each; what it raises stops the comparison.
-        The app's progress bar uses it.
 
     Returns
     -------

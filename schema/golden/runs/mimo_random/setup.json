@@ -450,7 +450,8 @@
       "noise_frames": 16,
       "coherence_floor": 0.5,
       "condition_limit": 1000,
-      "review": false
+      "review": false,
+      "start_vrms": 0.01
     },
     "control": {
       "frf": "hold",
@@ -519,6 +520,14 @@
         "memory_loops": 2.0,
         "window": "Hann",
         "overlap": 0.5
+      },
+      "identification": {
+        "start_vrms": 0.01,
+        "below_reference_db": 20.0,
+        "tolerance_db": 1.0,
+        "max_steps": 8,
+        "frames": 64,
+        "noise_frames": 16
       },
       "caps": {
         "up_db": 3.5,

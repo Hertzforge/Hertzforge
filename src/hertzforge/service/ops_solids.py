@@ -123,10 +123,6 @@ def _call(make: Callable[[], Any]) -> Any:
 
 # ---- the geometry drawn, and its solids listed ---------------------------------
 
-def _f(value: float) -> str:
-    return f'{float(value):.4g}'
-
-
 def _meters(geometry: Any) -> str | None:
     """The unit of a length row: an undefined geometry's numbers are the file's own."""
     return 'm' if geometry.units_defined else None
@@ -719,7 +715,7 @@ def _fold_check(geometry: Any, ids: list[int], size: float,
             # the size it is likely to hold at, counted as the limit counts:
             # bricks by volume and pillow, and the grid
             bricks = solids.fitted_brick_count(geometry, shown, read['suggested'])
-            cells = hexmesh.grid_cells(geometry, shown, read['suggested'], piece=True)
+            cells = hexmesh.grid_cells(geometry, shown, read['suggested'])
         why = []
         if np.isfinite(read['across']) and read['across'] < hexmesh.ACROSS - 0.5:
             why.append(f'the smallest round feature is {read["across"]:.1f} bricks across '

@@ -20,8 +20,7 @@ the kurtosis bars read (`core.kurtosis.analyzed_span`). What this adds
 is what a range makes of them:
 
 - The range itself, read from the channel table for every channel at
-  once, where the Statistics reading takes one range typed for one
-  channel.
+  once.
 - The samples on the rail as a rate per second, beside the count and
   the share.
 - The headroom of the range over the largest excursion, in dB:
@@ -632,8 +631,8 @@ def overload_check(history: TimeHistory,
     """Read each channel of a time history against its range.
 
     Over the span `core.kurtosis.analyzed_span` names, as the kurtosis
-    bars and the Statistics reading read it, so a channel's rail count
-    here is that reading's for the same range and margin.
+    bars read it, so a channel's rail count here is what
+    `TimeHistory.time_statistics` gives for the same range and margin.
 
     Parameters
     ----------
@@ -730,21 +729,3 @@ def overload_check(history: TimeHistory,
             note=notes[i]))
     return OverloadCheck(channels=tuple(channels), step_db=float(step_db),
                          margin=float(margin))
-
-
-def headroom_rows(check: OverloadCheck) -> list[tuple[str, float]]:
-    """[(label, headroom in dB)] for each channel, NaN where there is
-    no range: the rows the headroom bars draw."""
-    return [(channel.label, channel.headroom_db)
-            for channel in check.channels]
-
-
-def notes_for(check: OverloadCheck) -> dict[int, str]:
-    """{row: why} for each channel with no range: the sentence the
-    headroom bars write along its row in place of a bar."""
-    return {row: (f'not read: {channel.reason}'
-                  if channel.statistics is None
-                  else f'no range: {channel.reason}')
-            for row, channel in enumerate(check.channels)
-            if not channel.has_range}
-

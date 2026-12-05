@@ -12,7 +12,7 @@ The format is a NumPy .npz with two entries:
   universal file code, 1 to 6.
 
 sdynpy holds a cross-spectral density as X·conj(Y), and this package
-stores it as conj(X)·Y (`DataArray.compute_cpsds`). The two are
+stores it as conj(X)·Y (`TimeHistory.compute_cpsds`). The two are
 elementwise conjugates and the file does not say which it holds, so a
 PSD is conjugated in both directions. No other kind of data is touched.
 

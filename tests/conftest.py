@@ -17,6 +17,38 @@ PLATE = os.path.join(TESTDATA, 'plate')
 FETCH = 'scripts/fetch_testdata.sh'
 
 
+def pytest_configure(config):
+    """Let the xdist controller rebuild one worker's warning at a time.
+
+    A warning a test leaves uncaught is sent to the controller, which imports
+    the module of its class to rebuild it, on the receiving thread of the
+    worker that sent it. The controller imports no hertzforge code of its own,
+    so two workers sending warnings defined in hertzforge (a ScaleWarning and
+    an ImportNote) start two imports of the package at once, on two threads,
+    and the module locks deadlock: the controller marks a worker down and the
+    run fails. One lock around the rebuilding keeps those imports apart."""
+    if hasattr(config, 'workerinput'):
+        return
+    try:
+        from xdist import workermanage
+    except ImportError:
+        return
+    rebuild = getattr(workermanage, 'unserialize_warning_message', None)
+    if rebuild is None:
+        return
+    import functools
+    import threading
+
+    lock = threading.Lock()
+
+    @functools.wraps(rebuild)
+    def one_at_a_time(data):
+        with lock:
+            return rebuild(data)
+
+    workermanage.unserialize_warning_message = one_at_a_time
+
+
 def pytest_runtest_setup(item):
     """A wall-clock bound says nothing beside other workers on the same cores: run alone, as
     CI does (`-m timing`), or not at all."""

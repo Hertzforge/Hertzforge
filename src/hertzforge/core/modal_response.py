@@ -401,23 +401,3 @@ def modal_response_density(density: Psd, shapes: ShapeSet, *,
     return Psd(density.abscissa, response, response_dof=rows,
                reference_dof=columns, ordinate_dim=dim if known else UNKNOWN,
                dimension_hint=None if known else dim)
-
-
-#: the most samples a preview computes, so that it answers while the
-#: pane is open; Compute runs the whole record
-PREVIEW_SAMPLES = 2 ** 16
-
-
-def preview_responses(history: TimeHistory, shapes: ShapeSet, *,
-                      modes: Sequence[int] | None = None,
-                      quantity: str = 'acceleration',
-                      records: Sequence[int] | None = None,
-                      label: str = 'shapes') -> TimeHistory:
-    """`modal_responses` over the first `PREVIEW_SAMPLES` of the record:
-    the same responses there, since each starts from rest at the
-    record's start."""
-    short = copy.copy(history)
-    short.abscissa = np.asarray(history.abscissa)[:PREVIEW_SAMPLES]
-    short.ordinate = np.asarray(history.ordinate)[:, :PREVIEW_SAMPLES]
-    return modal_responses(short, shapes, modes=modes, quantity=quantity,
-                           records=records, label=label)

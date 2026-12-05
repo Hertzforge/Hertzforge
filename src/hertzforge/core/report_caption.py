@@ -55,7 +55,7 @@ A fact nothing records is written as "not recorded" rather than left
 out, so a reader sees the gap instead of assuming the line was never
 needed. `Project.caption_of` gathers the record's surroundings from a
 project and returns the caption; the report draws it under a plot
-block that asks for it, and `plot.plot_captioned` under a saved plot.
+block that asks for it.
 """
 
 from __future__ import annotations

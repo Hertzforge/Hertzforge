@@ -527,9 +527,8 @@ class Project(dict):
     A Project is a dict from name to object, so `project['FRF']`,
     `list(project)` and `project.items()` give what the tree shows.
 
-    The desktop app holds one of these: the window's `objects`,
-    `project_type` and `active_geometry` are properties over it, and its
-    buttons call the verbs below. A project built in the app and one
+    The analysis service holds one of these for each open project, and
+    the interface's actions call the verbs below. A project built in the app and one
     built in a script are the same object, and each opens in the other.
 
     Objects are usually reached by type rather than by name, as in
@@ -7487,7 +7486,7 @@ class Project(dict):
                   = None, limit: int = 30, name: str | None = None,
                   at: Sequence[tuple[float, float]] | None = None,
                   refine: int = 0, records: Sequence[int] | None = None,
-                  coherence: Any = None) -> str:
+                  coherence: Any = None, complex_modes: bool = False) -> str:
         """Fit a modal model to an FRF set, as the fitting screen does.
 
         This runs the screen's loop: confirm the suggested mode, then
@@ -7540,6 +7539,11 @@ class Project(dict):
             line by line. The screen weights by
             `fit_coherence(source, records)` when the project has one.
             Unweighted when omitted.
+        complex_modes : bool, default False
+            Fit complex modes, each with a complex shape scaled by its modal
+            A, in place of real normal modes
+            (`ModalFitSession.set_complex`). The screen's Real/Complex
+            toggle.
 
         Returns
         -------
@@ -7572,7 +7576,8 @@ class Project(dict):
                     f'{lines[-1]:g} Hz at {np.median(np.diff(lines)):g} Hz')
         if isinstance(coherence, str):
             coherence = self[self.name_of(coherence)]
-        session = ModalFitSession(self[source], records, coherence)
+        session = ModalFitSession(self[source], records, coherence,
+                                  complex_modes=complex_modes)
         if at is not None:
             _confirm_picks(session, at)
         else:
@@ -7618,7 +7623,8 @@ class Project(dict):
         args = '' if replay is None else f'at={replay["at"]!r}' + ''.join(
             f', {key}={value!r}' for key, value in (
                 ('refine', replay['refine'] or None), ('records', replay['records']),
-                ('coherence', coherence)) if value is not None)
+                ('coherence', coherence), ('complex_modes', replay['complex_modes'] or None))
+            if value is not None)
         if replay is None:
             self.provenance.pop(name, None)
             return f'# project.fit_modes({source!r}, name={name!r}) — not replayable'
@@ -9967,15 +9973,6 @@ class Project(dict):
         return render_html(self._report(name), self, unit_system,
                            object_groups=self.object_groups, theme='light')
 
-    def _export_page(self, name: str, unit_system: Any = None) -> str:
-        """`_report_page`, refused when the report was issued and has
-        changed since (`report.identity.guard`)."""
-        from .report.identity import guard
-
-        page = self._report_page(name, unit_system)
-        guard(self._report(name), page)
-        return page
-
     def _viewer_export(self, name: str, unit_system: Any = None) -> str:
         """The report as it is exported, printed and issued: the shell's
         own page (`report.viewer.viewer_html`), light as paper is, for the
@@ -11653,8 +11650,8 @@ def _differentiable(project, obj):
 
 
 #: verb → does it apply to this object — the one applicability table,
-#: read by `Project.verbs` and by the window's bar, so the
-#: API and the interface cannot disagree about what an object offers.
+#: read by `Project.verbs`, which the service asks for the interface
+#: (`service.projects.verbs_of`), so the API and the interface cannot disagree about what an object offers.
 #: Each predicate mirrors the verb's own cheap refusals (a time history
 #: with no acceleration cannot integrate; FRFs need drive channels),
 #: never its deep ones — a predicate that re-ran the verb to answer

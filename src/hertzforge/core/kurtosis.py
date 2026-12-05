@@ -176,9 +176,9 @@ def channel_kurtosis(data: Any, records: Sequence[int] | None = None
 
     Every channel goes on one chart, whatever it measures: kurtosis is
     dimensionless, so accelerations, forces and volts can share an
-    axis. A channel whose record is dead gives NaN and is drawn as a
-    gap, because a zero would look like an impossibly flat
-    distribution.
+    axis. A channel whose record is dead gives NaN and has no bar: the
+    report leaves it out and says so, and the reading lists it as dead,
+    because a zero would look like an impossibly flat distribution.
     """
     # Every channel on one chart whatever it measures (Brandon,
     # 2026-08-24): this is the one value in the package where mixing

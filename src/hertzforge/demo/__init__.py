@@ -13,7 +13,6 @@ computed by this package.
 
     model = plate.build()
     shapes = model.eigensolution(maximum_frequency=3000, damping=0.02)
-    model.geometry().plot()
 
 A model is built by calling `build()`, not when the module is imported:
 the Frame-Wing takes a minute to mesh and solve, which an import that

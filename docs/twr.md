@@ -163,7 +163,7 @@ are the correction share, the growth limit, and a backoff for the first drive.
   run.
 - **Envelope:** the alarm and abort bands around the target at the level, a share of the target's
   peak. Outside the alarm band raises the alarm. Outside the abort band for the samples in a row
-  given, during a play or after it, the play is cancelled with the station's own stop and the run
+  given, during a play or after it, the play is canceled with the station's own stop and the run
   aborts.
 - **Divergence:** correction plays in a row at one level, above the gate, each with its error up by
   more than the share given, end the run.
@@ -259,7 +259,7 @@ the station clocked over every play and pad since the run armed, so the clock st
 plays.
 
 When nobody holds control, no new play starts and the play in flight finishes; a screen that takes
-control within the timeout resumes the run, and otherwise a play still in flight is cancelled with
+control within the timeout resumes the run, and otherwise a play still in flight is canceled with
 the stop's taper and the run ends. The same holds at the review hold and at the coherence hold.
 
 ## How a Run Ends

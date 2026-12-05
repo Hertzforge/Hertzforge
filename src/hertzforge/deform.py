@@ -285,24 +285,6 @@ def _passes(targets):
     return [np.asarray(group, dtype=np.int64) for group in groups if group]
 
 
-def model_size(geometry: Geometry) -> float:
-    """The length of the geometry's bounding-box diagonal, which
-    deflections are scaled against; 1.0 for a geometry with no extent."""
-    low, high = geometry.extent
-    diagonal = float(np.linalg.norm(np.asarray(high) - np.asarray(low)))
-    return diagonal or 1.0
-
-
-def auto_scale(geometry: Geometry, peak: float,
-               fraction: float = 0.1) -> float:
-    """The scale that draws a deflection of `peak` at `fraction` of the
-    model size (`model_size`); 1.0 when `peak` is zero or not finite."""
-    peak = float(abs(peak))
-    if not peak or not np.isfinite(peak):
-        return 1.0
-    return fraction * model_size(geometry) / peak
-
-
 class Deflection:
     """Node offsets as a function of one parameter (a phase, or a sample
     index).
