@@ -4110,7 +4110,8 @@ equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_la
 
 - **`sine.arm`** checks feasibility (when given), opens the station, adopts its rate, converts
   the tick to the nearest whole frame at that rate, narrows the band to under 0.45 times it (logged) and
-  passes the arm gate. Nothing is driven. On an NI station with IEPE inputs the arm also waits,
+  passes the arm gate. Nothing is driven, and the output is not started until `sine.start`, so an
+  armed run may wait for its start. On an NI station with IEPE inputs the arm also waits,
   with nothing driving, until those inputs have settled from their bias step (about 12 s on the
   NI 9234; once per test, while the input task stays reserved), and it answers after that.
   Refusals as `random.arm`'s, with `law_not_checked` on a hardware station for an imported law

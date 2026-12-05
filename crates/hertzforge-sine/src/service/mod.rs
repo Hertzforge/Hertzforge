@@ -532,6 +532,9 @@ pub struct SineService {
     /// Set by `park_after_sysid`: the AO/AI tasks are STOPPED and the engage path
     /// must bring them back up.
     device_parked: bool,
+    /// The device has been started since the arm (`start_device`). The arm only
+    /// arms it.
+    device_started: bool,
     /// Frames of the tone the engage wrote to the device before its start (the
     /// lead-in, the device's lookahead). The engine is told, so it writes no
     /// zero prefill of its own and its queue continues the tone.
@@ -797,6 +800,7 @@ impl SineService {
             surfaced_rstd_search: false,
             surfaced_rstd_setpoint: false,
             device_parked: false,
+            device_started: false,
             leadin_frames: 0,
             sysid_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sysid_lag_frames: 0,
@@ -1753,7 +1757,7 @@ impl SineService {
         self.arm_inner()
     }
 
-    /// Open the station backend up to Running and enter SysId. (The step itself
+    /// Arm the station backend (the identification starts it) and enter SysId. (The step itself
     /// is built at `coherence_gate` engage, so its start frequency + level + the
     /// sysID feedforward are seeded from the sysID pass.)
     fn arm_inner(&mut self) -> Result<(), ServiceError> {
@@ -1885,14 +1889,33 @@ impl SineService {
         )
         .map_err(|reason| ServiceError::BadState(format!("arm refused: {reason}")))?;
 
+        // ARMED, NOT STARTED. The output starts with the identification
+        // (`start_device`), because an arm may be followed by a wait: a host arms,
+        // the operator reads the armed run, and starts it later. A non-regenerating
+        // output started here plays out its silence prefill during that wait and
+        // then takes nothing; on the NI bench (2026-12-04) every arm, five seconds,
+        // start faulted with "drive output accepted nothing after 0 frames".
         backend
             .arm()
             .map_err(|e| ServiceError::Plant(e.to_string()))?;
-        backend
-            .start()
-            .map_err(|e| ServiceError::Plant(e.to_string()))?;
+        self.device_started = false;
         self.backend = Some(backend);
         self.transition(RunState::SysId);
+        Ok(())
+    }
+
+    /// Start the armed device, once, right before the identification burst is
+    /// written to it (see `arm_inner`).
+    fn start_device(&mut self) -> Result<(), ServiceError> {
+        if self.device_started {
+            return Ok(());
+        }
+        self.backend
+            .as_mut()
+            .ok_or_else(|| ServiceError::BadState("not armed".into()))?
+            .start()
+            .map_err(|e| ServiceError::Plant(e.to_string()))?;
+        self.device_started = true;
         Ok(())
     }
 
@@ -2209,6 +2232,8 @@ impl SineService {
 
         // Drive the plant burst through the backend and record the control
         // channel's response, one frame per write (frames_per_tick = 1 shape).
+        // The device starts here, with the burst ready to follow its prefill.
+        self.start_device()?;
         let response = self.drive_burst(&drive)?;
 
         // PARK THE DEVICE BEFORE THE GATE COMPUTE.

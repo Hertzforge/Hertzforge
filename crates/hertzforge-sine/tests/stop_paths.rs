@@ -66,6 +66,11 @@ struct Counters {
     written: std::sync::Mutex<Vec<f32>>,
     /// The output step the backend reports (`Backend::output_step_v`).
     step_v: std::sync::Mutex<Option<f64>>,
+    /// Stands for the wall clock between an arm and a start: a test adds one for
+    /// each wait. An output STARTED before a wait and not fed since has played out
+    /// its silence prefill, and a non-regenerating output (the NI 9263) then takes
+    /// nothing more.
+    waits: AtomicU32,
 }
 
 /// A backend that DELIVERS FRAMES (so the engine actually runs) and counts the
@@ -87,6 +92,10 @@ struct CountingBackend {
     /// draining at the sample clock).
     drain_per_read: usize,
     started: bool,
+    /// `Counters::waits` when the output was started; `None` until it is.
+    started_at_wait: Option<u32>,
+    /// A drive frame has been accepted since the start.
+    fed: bool,
 }
 
 impl CountingBackend {
@@ -100,6 +109,8 @@ impl CountingBackend {
             capacity: BLOCK * 8,
             drain_per_read: BLOCK,
             started: false,
+            started_at_wait: None,
+            fed: false,
         }
     }
 }
@@ -144,6 +155,8 @@ impl Backend for CountingBackend {
     }
     fn start(&mut self) -> Result<(), HalError> {
         self.started = true;
+        self.started_at_wait = Some(self.c.waits.load(Ordering::SeqCst));
+        self.fed = false;
         Ok(())
     }
     fn stop(&mut self) -> Result<(), HalError> {
@@ -171,10 +184,21 @@ impl Backend for CountingBackend {
         Ok(InputRead::Frames(frames))
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
+        // Started, then left unfed through a wait: the output ran dry and takes
+        // nothing, as the NI 9263 does.
+        let ran_dry = self.started
+            && !self.fed
+            && self
+                .started_at_wait
+                .is_some_and(|w| self.c.waits.load(Ordering::SeqCst) > w);
+        if ran_dry {
+            return Ok(0);
+        }
         let offered = drive.len() / self.n_out;
         let room = self.capacity.saturating_sub(self.queued);
         let taken = offered.min(room);
         self.queued += taken;
+        self.fed |= self.started && taken > 0;
         if let Ok(mut w) = self.c.written.lock() {
             w.extend(drive.iter().step_by(self.n_out).take(taken));
         }
@@ -314,6 +338,38 @@ fn engaged_on(
     assert!(svc.coherence_gate().expect("gate"), "floor 0.0 passes");
     assert_eq!(svc.state(), RunState::Engaged);
     (svc, c)
+}
+
+/// An arm, a wait, then the start: the identification still plays.
+///
+/// Found on the NI bench 2026-12-04: `sine.arm`, five seconds, `sine.start`
+/// faulted every time with "drive output accepted nothing after 0 frames with
+/// none in flight", and a start straight from configured never did. The arm
+/// started the output, which played out its silence prefill during the wait and
+/// then took nothing. The output starts with the identification, not at the arm.
+#[test]
+fn an_armed_wait_before_the_start_does_not_leave_the_output_dry() {
+    let c = Arc::new(Counters::default());
+    let mut svc = SineService::new(
+        cfg(false, 10.0),
+        table(false),
+        Box::new(CountingBackend::new(c.clone(), 1, 1, 1.0)),
+        hertzforge_module_abi::StationClass::NiReal,
+        0x51E5_0001,
+        None,
+    )
+    .expect("construction")
+    .with_block_frames(BLOCK);
+    svc.assess_feasibility().expect("no shaker configured");
+    svc.arm().expect("shared clock + abort bound");
+    // The operator reads the armed run before starting it.
+    c.waits.fetch_add(1, Ordering::SeqCst);
+    svc.run_sysid(4096)
+        .expect("the identification plays after a wait in armed");
+    assert!(
+        !c.written.lock().unwrap().is_empty(),
+        "the burst reached the output"
+    );
 }
 
 // =============================================================================
