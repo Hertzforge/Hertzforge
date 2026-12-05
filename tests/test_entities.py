@@ -83,6 +83,35 @@ def test_an_id_written_through_a_row_renumbers_or_is_refused(geometry):
         geometry.coordinate_systems[0].id = system
 
 
+def test_a_write_into_a_column_keeps_a_rows_rules(geometry):
+    """The id column and the columns kept as lists take a write row by
+    row, as a row does: a node's new id carries its elements with it, a
+    taken id is refused, an element's nodes are stored as an id array
+    and a name as text. Reading them still reads the geometry."""
+    ids = geometry.nodes.ids
+    assert ids.tolist() == [1, 2, 3, 4] and 3 in ids and ids.max() == 4
+    ids[2] = 30
+    assert geometry.node_id.tolist() == [1, 2, 30, 4]
+    assert geometry.elem_conn[0].tolist() == [1, 2, 30]
+    with pytest.raises(ValueError, match='node 2 already exists'):
+        geometry.nodes.ids[0] = 2
+    geometry.nodes.ids[[0, 1]] = [10, 20]
+    assert geometry.elem_conn[0].tolist() == [10, 20, 30]
+    part = geometry.nodes.ids[:2]
+    part[0] = 99
+    assert geometry.node_id[0] == 10, 'a slice is a copy of its own'
+    geometry.add_element([20, 30, 4], elem_type=41)
+    with pytest.raises(ValueError, match='element 1 already exists'):
+        geometry.elements.ids[1] = 1
+    geometry.elements.nodes[0] = [10, 20, 4]
+    assert geometry.elem_conn[0].dtype == np.int64
+    geometry.validate()
+    assert [list(conn) for conn in geometry.elements.nodes] == [[10, 20, 4], [20, 30, 4]]
+    geometry.groups.names[0] = 7
+    assert geometry.group_name[0] == '7'
+    assert geometry.groups.names[0] == '7' and len(geometry.groups.names) == 1
+
+
 def test_a_row_reads_the_geometry_as_it_stands_now(geometry):
     """It holds a row number, not the values."""
     node = geometry.nodes[1]

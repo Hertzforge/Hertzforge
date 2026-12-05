@@ -8,6 +8,7 @@ geometry:
 
     geometry.nodes[0].xyz = [0.0, 0.1, 0.0]     # moves the node
     geometry.nodes.xyz[:, 2] += 0.5             # and so does this
+    geometry.nodes.ids[0] = 7                   # renumbers it, as a row does
 
 A column has its plural name on the view and its singular name on a
 row: `nodes.ids` is every id, and `nodes[3].id` is one. Adding and
@@ -19,12 +20,14 @@ A value written through a row is converted to its column's type: an
 element's nodes to an array of ids, a name to text. An id written
 through a row renumbers the entity as the geometry's own methods do
 (`Geometry.renumber_node` and the like), so what refers to it follows,
-and an id another entity of the kind already has is refused.
+and an id another entity of the kind already has is refused. A write
+into a view's id column, or into a column the geometry keeps as a list
+(an element's nodes, a name), goes through the same rules, row by row.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -158,6 +161,62 @@ class EntityRow:
         return f'<{LABELS[self._view.kind]} {", ".join(parts)}>'
 
 
+class _IdColumn(np.ndarray):
+    """A view's id column: the geometry's own array to read, with a write
+    into it made row by row through `EntityRow`, so it renumbers and
+    refuses a taken id as a row does. What is taken out of it (a slice,
+    a sum) is a plain array of its own."""
+
+    _view: EntityView | None = None
+
+    def __array_finalize__(self, obj: Any) -> None:
+        self._view = None
+
+    def __getitem__(self, key: Any) -> Any:
+        found = np.asarray(self)[key]
+        return found.copy() if isinstance(found, np.ndarray) else found
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        if self._view is None:
+            super().__setitem__(key, value)
+            return
+        rows = np.arange(len(self))[key]
+        values = np.broadcast_to(np.asarray(value), np.shape(rows))
+        for row, item in zip(np.atleast_1d(rows).tolist(), np.atleast_1d(values).tolist(),
+                             strict=True):
+            self._view[row].id = item
+
+
+class _ListColumn(Sequence):
+    """A column the geometry keeps as a list (an element's nodes, a
+    name): read as the list is, and written row by row through
+    `EntityRow`, so each value takes its column's type."""
+
+    def __init__(self, view: EntityView, attr: str, single: str) -> None:
+        self._view, self._attr, self._single = view, attr, single
+
+    def __len__(self) -> int:
+        return len(getattr(self._view.geometry, self._attr))
+
+    def __getitem__(self, key: Any) -> Any:
+        return getattr(self._view.geometry, self._attr)[key]
+
+    def __setitem__(self, key: int | slice, value: Any) -> None:
+        if isinstance(key, slice):
+            rows = range(*key.indices(len(self)))
+            values = list(value)
+            if len(values) != len(rows):
+                raise ValueError(f'{len(values)} values for {len(rows)} '
+                                 f'{self._view.kind}')
+            for row, item in zip(rows, values, strict=True):
+                setattr(self._view[row], self._single, item)
+            return
+        setattr(self._view[key], self._single, value)
+
+    def __repr__(self) -> str:
+        return repr(getattr(self._view.geometry, self._attr))
+
+
 class EntityView:
     """One of a geometry's four kinds of entity, as rows and columns.
 
@@ -165,7 +224,9 @@ class EntityView:
     `geometry.elements` and `geometry.groups`. Iterating gives one
     `EntityRow` per entity. A column is read by its plural name and is the
     geometry's own array, so slicing and assigning into it edit the
-    geometry in place.
+    geometry in place. The id column and the columns the geometry keeps
+    as lists (an element's nodes, a name) read the geometry's own values
+    but take a write row by row, by a row's rules.
     """
 
     def __init__(self, geometry: Geometry, kind: str) -> None:
@@ -174,6 +235,8 @@ class EntityView:
         self._by_plural = {plural: attr
                            for plural, _single, attr in COLUMNS[kind]}
         self._by_singular = {single: attr
+                             for _plural, single, attr in COLUMNS[kind]}
+        self._singular_of = {attr: single
                              for _plural, single, attr in COLUMNS[kind]}
 
     def __len__(self) -> int:
@@ -204,7 +267,15 @@ class EntityView:
                 f'{self.kind} has no column {name!r}; it has '
                 + ', '.join(repr(plural) for plural, _s, _a
                             in COLUMNS[self.kind]))
-        return getattr(self.geometry, attr)
+        column = getattr(self.geometry, attr)
+        single = self._singular_of[attr]
+        if single == 'id':
+            guarded = column.view(_IdColumn)
+            guarded._view = self
+            return guarded
+        if isinstance(column, list):
+            return _ListColumn(self, attr, single)
+        return column
 
     @property
     def columns(self) -> tuple[str, ...]:
