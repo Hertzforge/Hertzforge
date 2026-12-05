@@ -312,6 +312,37 @@ def channel_quantities(dim: str) -> tuple[str, str]:
     return numerator, denominator or numerator
 
 
+def drive_point_records(data: Any, records: Sequence[int] | None = None) -> list[int]:
+    """The records of a spectrum measured at their own reference: for an
+    FRF, a response and reference at one node and axis, either sign
+    (`same_axis`); for a density, its autospectra (`autospectrum`).
+
+    Parameters
+    ----------
+    data : DataArray
+        An FRF or a spectral density with references.
+    records : sequence of int, optional
+        The records to look among, every record when None.
+
+    Returns
+    -------
+    list of int
+        The drive-point records, in the order given.
+
+    Raises
+    ------
+    ValueError
+        When the data has no references, so every record is an
+        autospectrum and none is a drive point to choose.
+    """
+    if data.reference_dof is None:
+        raise ValueError('the spectrum has no references: every record is an autospectrum')
+    among = range(int(data.num_records)) if records is None else records
+    if isinstance(data, Psd):
+        return [int(i) for i in among if autospectrum(data, i)]
+    return [int(i) for i in among if same_axis(data.response_dof[i], data.reference_dof[i])]
+
+
 def autospectrum(data: Any, record: int) -> bool:
     """Whether one record of a spectrum is an autospectrum: a channel
     against itself, one DOF and one quantity on both sides.

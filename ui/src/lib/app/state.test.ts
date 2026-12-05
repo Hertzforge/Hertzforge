@@ -1662,3 +1662,17 @@ describe('the analysis service connecting again', () => {
 		expect(app.project.error).toBe(null);
 	});
 });
+
+describe('an act that only picks', () => {
+	it('picks its records in the tree, opens the object on them and runs nothing', async () => {
+		const { app, a, runs } = make();
+		app.project.clickObject('G', ['G', 'H']);
+		const drive = { id: 'project.drive_points', verb: 'Drive Points', kind: 'run', ready: true, fill: { data: 'H' }, picks: { H: [0, 3] } } as unknown as ActionRow;
+		await a.perform(drive, column);
+		expect(app.project.selection.objects).toEqual(['G', 'H']);
+		expect(app.project.selection.records).toEqual({ H: [0, 3] });
+		expect(app.project.expanded.has('H')).toBe(true);
+		expect(runs).toEqual([]);
+		expect(a.op).toBeNull();
+	});
+});

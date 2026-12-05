@@ -816,6 +816,8 @@ export interface ActionRow {
 	omit?: string[];
 	/** Runs at once with what it is filled with (a shape added, then edited). */
 	instant?: true;
+	/** Picks these records in the tree, by object, and runs nothing (Drive Points). */
+	picks?: Record<string, number[]>;
 	/** Its form applies each change as it is made: a field when it is left, a gimbal when it is let go. */
 	live?: true;
 	/** A live form that only reads: it runs as it opens, and again after each change and each new pick, with no Apply (Wavelet). */
