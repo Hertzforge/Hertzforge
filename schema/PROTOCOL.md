@@ -1618,7 +1618,7 @@ plain words: it never names a protocol method.
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
 | `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
-| `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built and released | |
+| `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
 | `stale_revision` | `refused` | `channels.set` or `channels.apply` quoted a revision that is no longer current | `current`, `provided` |
 | `table_invalid` | `bad_request` | The channel table has errors | `errors`, `warnings` |
@@ -2281,7 +2281,7 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `law_fault` | The control law did not produce a usable drive for several loops in a row (3 by default); the run took its controlled stop, with its shutdown ramp. `trip` says why |
 | `reset` | `random.reset` while `armed`: the run ended before start, having driven nothing, and a new run took its configuration |
 | `cleared` | `random.clear` while `armed`: the run ended before start, having driven nothing |
-| `start_withdrawn` | MIMO Random only: the start was not answered within 60 s while the station was built, so it was withdrawn (refused `start_withdrawn`); the run ended without arming or driving, and the station was released |
+| `start_withdrawn` | MIMO Random only: the start was not answered within 60 s while the station was built or its tasks made, so it was withdrawn (refused `start_withdrawn`); the run ended without arming or driving, and the station was released |
 
 The shell shows every outcome but `completed`, `operator_stop`, `reset` and `cleared` as an
 abort with `message`. `trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
@@ -2664,11 +2664,13 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
 - **`mimo_random.start`** arms the station and runs identification, then holds for review when
   `identification.review` is true or a gate failed; otherwise it engages. It answers once the
   station is built and armed; until then the status says `starting`, and status, stop and abort
-  answer at once from any connection. A stop or an abort while `starting` ends the run as soon
-  as the station is built, before it is armed: nothing is driven, the station is released, and
+  answer at once from any connection. A stop or an abort while `starting` ends the run once the
+  station is built, or once its tasks are made if the stop came while they were made, before
+  any block runs or the run folder is written: nothing is driven, the station is released, and
   `end` says who. When the station is not ready within 60 s the start is withdrawn: it is
-  refused `start_withdrawn`, the run never arms, and once the station is built it ends with the
-  outcome `start_withdrawn` and the station is released. A setup sent again then runs. Every
+  refused `start_withdrawn`, the run never runs, and once the station is built (or its tasks
+  made) it ends with the outcome `start_withdrawn` and the station is released. A setup sent
+  again then runs. Every
   run writes its run folder from arm (`docs/run-folder.md`, "What a MIMO Random Run Saves"); the
   start is refused `record_unwritable`, with the path and the reason in `detail`, when the record
   cannot be written, and nothing has been driven then. `record` in the status is

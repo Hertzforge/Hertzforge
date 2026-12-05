@@ -749,15 +749,16 @@ struct Shared {
 const START_NONE: u8 = 0;
 /// The start is handed to the run thread, which is building the station.
 const START_PENDING: u8 = 1;
-/// The station is built and the run thread goes on to arm: the answer follows.
+/// The station is built and armed and the run thread goes on to run: the answer
+/// follows.
 const START_COMMITTED: u8 = 2;
 /// Nobody waits for the start any more (its answer timed out): the run thread ends
 /// the run without arming.
 const START_WITHDRAWN: u8 = 3;
 
 impl Shared {
-    /// The run thread, with the station built: go on to arm, unless the start was
-    /// withdrawn meanwhile.
+    /// The run thread, with the station built and armed and nothing run: go on,
+    /// unless the start was withdrawn meanwhile.
     fn commit_start(&self) -> bool {
         match self.start_gate.compare_exchange(
             START_PENDING,
@@ -2109,8 +2110,10 @@ impl Actor {
         }
         // The station is built and locked, and nothing is armed. A start withdrawn
         // while it was built (its answer timed out), or a stop or an abort asked
-        // meanwhile, ends the run here: the station released, nothing driven.
-        if !self.shared.commit_start() {
+        // meanwhile, ends the run here: the station released, nothing driven. The
+        // start is not committed yet: the service still arms the station, and on NI
+        // that is the slow part (see the check after the arm).
+        if self.shared.start_withdrawn() {
             self.lock = None;
             return Err(refused(
                 "start_withdrawn",
@@ -2189,6 +2192,30 @@ impl Actor {
             Ok(Some(Ok(()))) => {
                 if let Some(f) = &self.opts.station_armed {
                     f();
+                }
+                // The station is armed (its tasks made and reserved) and nothing has
+                // run: no block read or written, no record opened. The start commits
+                // here, once: a start withdrawn while the station was built or armed,
+                // or a stop or an abort asked meanwhile, ends the run now, the station
+                // released, nothing run and no run folder.
+                let committed = self.shared.commit_start();
+                let request = lock(&self.shared.end_request).clone();
+                if !committed || request.is_some() {
+                    let _ = self.call(|s| s.stop());
+                    self.svc = None;
+                    self.lock = None;
+                    *lock(&self.shared.started) = None;
+                    *lock(&self.shared.ramp) = None;
+                    if !committed {
+                        return Err(refused(
+                            "start_withdrawn",
+                            "The start was withdrawn while the station was armed.",
+                        ));
+                    }
+                    if let Some(r) = request {
+                        self.finish_now(r.outcome, request_words(&r), None);
+                    }
+                    return Ok(());
                 }
                 // The run's record, before any sample is driven: refused here, the arm
                 // is refused and the station released.
