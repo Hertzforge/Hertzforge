@@ -130,9 +130,10 @@ def analyzed_span(data: Any) -> tuple[list[tuple[int, int]], str]:
 
     Returns ``([(first, last), ...], phrase)``: sample ranges, and the
     phrase a caption uses for them. A record with averaging frames set
-    gives its analysis span, one with shocks found gives the shock
-    windows (order does not matter to a distribution, so separate
-    windows are read together), and one with neither is read whole.
+    gives its analysis span, one with shocks found gives the samples
+    of the shock windows the SRS reads (`TimeHistory.srs_windows`; order
+    does not matter to a distribution, so separate windows are read
+    together), and one with neither is read whole.
     """
     # Found on a system-ID excitation (Brandon, 2026-08-24): read whole
     # it came out at 4.23, where every steady frame of it read 2.92.
@@ -159,11 +160,12 @@ def analyzed_span(data: Any) -> tuple[list[tuple[int, int]], str]:
         except ValueError:
             rate = None
         if rate:
-            windows = [(int(shock.start * rate), round(shock.stop * rate))
-                       for shock in shocks]
-            windows = [(low, high) for low, high in windows if high > low]
-            if windows:
-                return windows, 'over the shock windows'
+            # the samples the SRS reads (`srs_windows`, `Shock.bounds`):
+            # cut by their own rounding, the two disagreed by a sample at
+            # either edge and a window under a sample was dropped here
+            # while the SRS read it as two
+            windows = [shock.bounds(rate) for shock in data.srs_windows(shocks)]
+            return windows, 'over the shock windows'
     return [(0, int(np.asarray(data.ordinate).shape[1]))], 'over the record'
 
 
