@@ -718,11 +718,15 @@ def plan(shapes: Any, geometry: Any, triaxial: int, uniaxial: int = 0, *,
     ValueError
         When no mode is chosen, or as `effective_independence` does.
     """
+    # the cause is named by where the empty list came from: the modes
+    # chosen, or the elastic ones when none were
+    chosen = modes is not None
     if modes is None:
         modes = elastic(shapes)
     modes = [int(m) for m in modes]
     if not modes:
-        raise ValueError('no modes to measure: every mode is a rigid-body mode at 0 Hz')
+        raise ValueError('no modes to measure: none was chosen' if chosen else
+                         'no modes to measure: every mode is a rigid-body mode at 0 Hz')
     if edge_distance is None:
         edge_distance = EDGE_DISTANCE if geometry.units_defined else 0.0
     places = candidates(geometry, groups, surfaces,
