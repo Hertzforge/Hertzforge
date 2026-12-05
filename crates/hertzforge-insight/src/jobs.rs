@@ -61,6 +61,9 @@ pub struct JobEngine {
     cancel: Arc<AtomicBool>,
     handle: Mutex<Option<JoinHandle<()>>>,
     next_id: Mutex<u64>,
+    /// The worker's stack size; None takes the platform's default. A test
+    /// asks for one no system can give, to make the spawn fail.
+    stack_size: Option<usize>,
 }
 
 impl Default for JobEngine {
@@ -70,6 +73,7 @@ impl Default for JobEngine {
             cancel: Arc::new(AtomicBool::new(false)),
             handle: Mutex::new(None),
             next_id: Mutex::new(0),
+            stack_size: None,
         }
     }
 }
@@ -90,12 +94,7 @@ impl JobEngine {
     /// Start a job unless one is running. `work` receives (progress, cancel)
     /// and returns Ok(records_done) or Err(message). `on_change` fires on
     /// every status transition and throttled progress (the Emitter adapter).
-    pub fn start<W, C>(
-        &self,
-        label: &str,
-        work: W,
-        on_change: C,
-    ) -> Result<u64, crate::jobs::BusyError>
+    pub fn start<W, C>(&self, label: &str, work: W, on_change: C) -> Result<u64, StartError>
     where
         W: FnOnce(&mut dyn FnMut(usize, u64, u64), &dyn Fn() -> bool) -> Result<usize, String>
             + Send
@@ -105,7 +104,7 @@ impl JobEngine {
         {
             let st = lock_recover(&self.status);
             if matches!(st.phase, JobPhase::Running | JobPhase::Cancelling) {
-                return Err(BusyError);
+                return Err(StartError::Busy);
             }
         }
         // Reap the previous worker so handles never accumulate.
@@ -132,44 +131,58 @@ impl JobEngine {
         let cancel = Arc::clone(&self.cancel);
         let on_change = Arc::new(on_change);
         let oc = Arc::clone(&on_change);
-        let handle = std::thread::Builder::new()
-            .name(format!("insight-job-{id}"))
-            .spawn(move || {
-                let mut last_emit = std::time::Instant::now();
-                let mut progress = |records: usize, done: u64, total: u64| {
-                    let mut st = lock_recover(&status);
-                    st.records_done = records;
-                    st.bytes_done = done;
-                    st.bytes_total = total;
-                    // Throttle progress emissions to ~10 Hz.
-                    if last_emit.elapsed().as_millis() >= 100 {
-                        last_emit = std::time::Instant::now();
-                        oc(st.clone());
-                    }
-                };
-                let cancelled = || cancel.load(Ordering::SeqCst);
-                let result = work(&mut progress, &cancelled);
+        let mut builder = std::thread::Builder::new().name(format!("insight-job-{id}"));
+        if let Some(size) = self.stack_size {
+            builder = builder.stack_size(size);
+        }
+        let spawned = builder.spawn(move || {
+            let mut last_emit = std::time::Instant::now();
+            let mut progress = |records: usize, done: u64, total: u64| {
                 let mut st = lock_recover(&status);
-                match result {
-                    Ok(n) => {
-                        st.records_done = n;
-                        st.phase = if cancel.load(Ordering::SeqCst) {
-                            JobPhase::Failed
-                        } else {
-                            JobPhase::Done
-                        };
-                        if st.phase == JobPhase::Failed {
-                            st.error = Some("cancelled".into());
-                        }
-                    }
-                    Err(e) => {
-                        st.phase = JobPhase::Failed;
-                        st.error = Some(e);
+                st.records_done = records;
+                st.bytes_done = done;
+                st.bytes_total = total;
+                // Throttle progress emissions to ~10 Hz.
+                if last_emit.elapsed().as_millis() >= 100 {
+                    last_emit = std::time::Instant::now();
+                    oc(st.clone());
+                }
+            };
+            let cancelled = || cancel.load(Ordering::SeqCst);
+            let result = work(&mut progress, &cancelled);
+            let mut st = lock_recover(&status);
+            match result {
+                Ok(n) => {
+                    st.records_done = n;
+                    st.phase = if cancel.load(Ordering::SeqCst) {
+                        JobPhase::Failed
+                    } else {
+                        JobPhase::Done
+                    };
+                    if st.phase == JobPhase::Failed {
+                        st.error = Some("cancelled".into());
                     }
                 }
-                oc(st.clone());
-            })
-            .map_err(|_| BusyError)?;
+                Err(e) => {
+                    st.phase = JobPhase::Failed;
+                    st.error = Some(e);
+                }
+            }
+            oc(st.clone());
+        });
+        // A job that never started has failed; leaving it Running would
+        // refuse every later job as busy.
+        let handle = match spawned {
+            Ok(handle) => handle,
+            Err(e) => {
+                let err = StartError::Spawn(e.to_string());
+                let mut st = lock_recover(&self.status);
+                st.phase = JobPhase::Failed;
+                st.error = Some(err.to_string());
+                on_change(st.clone());
+                return Err(err);
+            }
+        };
         *lock_recover(&self.handle) = Some(handle);
         Ok(id)
     }
@@ -182,16 +195,25 @@ impl JobEngine {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BusyError;
+/// Why a job did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StartError {
+    /// Another job is running or cancelling.
+    Busy,
+    /// The worker thread could not be started; the system's reason.
+    Spawn(String),
+}
 
-impl std::fmt::Display for BusyError {
+impl std::fmt::Display for StartError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "another job is already running")
+        match self {
+            StartError::Busy => write!(f, "another job is already running"),
+            StartError::Spawn(e) => write!(f, "the job's worker thread could not be started: {e}"),
+        }
     }
 }
 
-impl std::error::Error for BusyError {}
+impl std::error::Error for StartError {}
 
 #[cfg(test)]
 mod tests {
@@ -221,7 +243,7 @@ mod tests {
         assert!(id > 0);
         // Second start while running -> Busy.
         let busy = engine.start("again", |_, _| Ok(0), |_| {});
-        assert!(busy.is_err());
+        assert_eq!(busy, Err(StartError::Busy));
         engine.join();
         let st = engine.status();
         assert_eq!(st.phase, JobPhase::Done);
@@ -273,5 +295,27 @@ mod tests {
         let st = engine.status();
         assert_eq!(st.phase, JobPhase::Failed);
         assert!(st.error.as_deref().unwrap().contains("boom"));
+    }
+
+    /// A worker thread that cannot be started is reported as that, with the
+    /// system's reason, not as a busy engine, and does not leave the engine
+    /// refusing the next job.
+    #[test]
+    fn failed_spawn_is_not_reported_as_busy() {
+        let mut engine = JobEngine {
+            stack_size: Some(1 << 60),
+            ..JobEngine::default()
+        };
+        let err = engine
+            .start("import", |_, _| Ok(0), |_| {})
+            .expect_err("a 1 EiB stack cannot be had");
+        assert!(matches!(err, StartError::Spawn(_)), "{err:?}");
+        assert!(err.to_string().contains("could not be started"), "{err}");
+        let st = engine.status();
+        assert_eq!(st.phase, JobPhase::Failed);
+        assert_eq!(st.error, Some(err.to_string()));
+        engine.stack_size = None;
+        engine.start("next", |_, _| Ok(0), |_| {}).unwrap();
+        engine.join();
     }
 }
