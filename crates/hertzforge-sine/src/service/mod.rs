@@ -2270,7 +2270,7 @@ impl SineService {
             self.sysid_lag_frames = lag;
             self.log.push(EventKind::Note {
                 text: format!(
-                    "sysID align: record {} samples, nfft {nfft}, lag {lag} frames, peak |r| \
+                    "sysID align: record {} samples, nfft {nfft}, lag {lag} frames, peak \
                      {peak_r:.3}, searched {searched} lags; {diag}",
                     drive.len()
                 ),
@@ -4906,11 +4906,17 @@ impl SineTestConfig {
 /// these numbers).
 #[derive(Debug, Clone, Copy)]
 pub struct LagDiag {
-    /// Where the correlation window was anchored.
-    pub win_start: usize,
-    /// Correlation window length in frames.
-    pub w: usize,
-    /// Mean-removed RMS of the drive window / the whole response.
+    /// Segments averaged into the cross-spectrum.
+    pub segments: usize,
+    /// Segment and FFT length in frames.
+    pub n_fft: usize,
+    /// Bins the drive excited (within 40 dB of its strongest), the only bins
+    /// the phase transform weighs.
+    pub bins: usize,
+    /// The peak a decision needs: the trust floor or six noise sigmas over the
+    /// excited bins, whichever is higher.
+    pub bar: f64,
+    /// Mean-removed RMS of the drive / the response.
     pub d_rms: f64,
     pub r_rms: f64,
     /// The removed means (a large `r_mean` names DC dilution outright).
@@ -4927,14 +4933,17 @@ impl std::fmt::Display for LagDiag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}; win {}+{}, d_rms {:.4e}, r_rms {:.4e}, d_mean {:.4e}, r_mean {:.4e}",
+            "{}; {} segments of {}, {} excited bins, bar {:.3}, d_rms {:.4e}, r_rms {:.4e}, \
+             d_mean {:.4e}, r_mean {:.4e}",
             if self.applied {
                 "APPLIED"
             } else {
                 "NO-PEAK (alignment OFF)"
             },
-            self.win_start,
-            self.w,
+            self.segments,
+            self.n_fft,
+            self.bins,
+            self.bar,
             self.d_rms,
             self.r_rms,
             self.d_mean,
@@ -4955,14 +4964,20 @@ pub fn measured_pipeline_lag_for_tests(
 }
 
 fn measured_pipeline_lag(drive: &[f64], resp: &[f64], fs_hz: f64) -> (usize, f64, usize, LagDiag) {
-    /// Normalized |r| a peak must clear to be trusted.
+    use hertzforge_dsp::fft::{fft, ifft, Cplx};
+    /// The peak a lag must clear to be trusted, at the least.
     const TRUST: f64 = 0.2;
-    /// Multiply-accumulate budget for the coarse pass.
-    const OP_BUDGET: usize = 100_000_000;
+    /// Noise sigmas over the excited bins a peak must also clear.
+    const NOISE_SIGMAS: f64 = 6.0;
+    /// A bin is excited when the drive's power there is within 40 dB of its
+    /// strongest bin.
+    const EXCITED_POWER_FLOOR: f64 = 1e-4;
 
-    let empty = LagDiag {
-        win_start: 0,
-        w: 0,
+    let mut diag = LagDiag {
+        segments: 0,
+        n_fft: 0,
+        bins: 0,
+        bar: TRUST,
         d_rms: 0.0,
         r_rms: 0.0,
         d_mean: 0.0,
@@ -4971,109 +4986,115 @@ fn measured_pipeline_lag(drive: &[f64], resp: &[f64], fs_hz: f64) -> (usize, f64
     };
     let len = drive.len().min(resp.len());
     if len < 64 {
-        return (0, 0.0, 0, empty);
-    }
-    // The lag is set by the DEVICE queue, not by the analysis block, so one
-    // second of frames is generous headroom at any nfft. Range is PHYSICAL; the
-    // correlation window is what buys estimate quality and must not be traded for
-    // range (Random tried the swap and made it worse).
-    let phys_cap = fs_hz.max(1.0) as usize;
-    // SINGLE-FRAME stride, BY CONSTRUCTION. Sine's burst WAS white to Nyquist
-    // until 2026-12-04; it is now band-limited (`sysid_burst`), never narrower than
-    // a tenth of the rate, so its lobe is ~10 frames and a single-frame grid still
-    // lands on the peak. The history below is why the stride stays at one.
-    // (run_sysid's bare xorshift; the chassis proved it - r_rms/d_rms 0.883 is
-    // exactly the full-band ZOH loss, 2026-08-08), so the xcorr lobe through
-    // the loopback is 2-3 frames and ANY coarser grid steps over the peak:
-    // the shipped band_hi-derived stride of 25 returned the max of ~2000 pure
-    // noise draws (|r| 0.043 = 4.1/sqrt(8192)) at every context while the same
-    // pair cohered at 0.990 per Welch window. Random's twin keeps its lobe
-    // formula legitimately - its pretest drive IS band-limited; Sine ported
-    // the function without its premise. There is deliberately no band
-    // parameter left to get this wrong with. Window pays for resolution:
-    // w = OP_BUDGET / evals ~= 1953 frames, noise ceiling 4.8/sqrt(1953) =
-    // 0.109, still under TRUST = 0.2; the true peak reads ~0.88 (ZOH).
-    let stride = 1usize;
-    let max_lag_wanted = phys_cap.min(len.saturating_sub(64));
-    let evals = (max_lag_wanted / stride).max(1);
-    let w = (OP_BUDGET / evals).clamp(256, 8192).min(len / 2);
-    // Anchor the window a quarter into the record, not at its head: sysID bursts
-    // ramp in, and a head-anchored window correlates mostly-attenuated drive
-    // (2026-08-08 chassis sitting: the head window + an offset-bearing response
-    // read `lag 0, peak 0.040` on a jumpered wire whose windowed coherence was
-    // 0.990). Clamp so the full lag range still fits.
-    let win_start = (len / 4).min(len.saturating_sub(w + max_lag_wanted));
-    let max_lag = max_lag_wanted.min(len.saturating_sub(win_start + w));
-    if max_lag == 0 || len < win_start + w + max_lag {
-        return (0, 0.0, 0, empty);
-    }
-    // MEAN-REMOVED correlation. Any common DC (an AI offset, drift) rides both
-    // signals and scores as confident correlation at EVERY lag - the fixture
-    // for this function measured |r| 0.75 between two genuinely unrelated
-    // streams that merely shared a -0.5 mean. Remove the means; the normalized
-    // score is then a real correlation coefficient.
-    let dwin = &drive[win_start..win_start + w];
-    let d_mean = dwin.iter().sum::<f64>() / w as f64;
-    let r_mean = resp[..len].iter().sum::<f64>() / len as f64;
-    let d_rms = (dwin
-        .iter()
-        .map(|x| (x - d_mean) * (x - d_mean))
-        .sum::<f64>()
-        / w as f64)
-        .sqrt();
-    let r_rms = (resp[..len]
-        .iter()
-        .map(|x| (x - r_mean) * (x - r_mean))
-        .sum::<f64>()
-        / len as f64)
-        .sqrt();
-    let mut diag = LagDiag {
-        win_start,
-        w,
-        d_rms,
-        r_rms,
-        d_mean,
-        r_mean,
-        applied: false,
-    };
-    if d_rms <= 0.0 || r_rms <= 0.0 {
         return (0, 0.0, 0, diag);
     }
-    let score = |lag: usize| -> f64 {
-        let mut acc = 0.0;
-        for i in 0..w {
-            acc += (dwin[i] - d_mean) * (resp[win_start + i + lag] - r_mean);
-        }
-        ((acc / w as f64) / (d_rms * r_rms)).abs()
+    // MEAN-REMOVED. Any common DC (an AI offset, drift) rides both signals; the
+    // fixture for this function measured |r| 0.75 between two unrelated streams
+    // that merely shared a -0.5 mean. The DC bin is also left out below.
+    let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
+    let rms = |x: &[f64], m: f64| {
+        (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len() as f64).sqrt()
     };
+    diag.d_mean = mean(&drive[..len]);
+    diag.r_mean = mean(&resp[..len]);
+    diag.d_rms = rms(&drive[..len], diag.d_mean);
+    diag.r_rms = rms(&resp[..len], diag.r_mean);
+    if diag.d_rms <= 0.0 || diag.r_rms <= 0.0 {
+        return (0, 0.0, 0, diag);
+    }
+    // The lag is set by the DEVICE queue, not by the analysis block, so one
+    // second of frames is generous headroom at any rate. A segment holds twice
+    // the search so a lag at its end still overlaps most of the segment.
+    let max_lag = (fs_hz.max(1.0) as usize).min(len / 4).max(1);
+    let n = (2 * max_lag)
+        .next_power_of_two()
+        .min(len.next_power_of_two() / 2)
+        .max(2);
+    let half = n / 2;
+    // THE PHASE TRANSFORM (GCC-PHAT), on the bins the drive excited.
+    //
+    // Until 2026-12-04 this was a time-domain correlation of a short drive window
+    // against the response, trusted over |r| 0.2. That floor assumes the window's
+    // samples are independent, which a white drive gave it. The burst is now
+    // band-limited (`sysid_burst`), and through a narrow resonance the response
+    // is close to one tone: on the Sim station (65536 Hz, 250 Hz at Q 20) a
+    // 1525-frame window had a handful of independent samples, and a peak 588 ms
+    // out cleared the floor; the sweep-rate check then refused the run.
+    //
+    // Averaged cross-spectrum G = sum conj(D) R over half-overlapped segments,
+    // each bin weighed by its phase alone (G / |G|), so neither the plant's
+    // resonances nor the drive's band shape the peak; only bins the drive
+    // excited take part. A pure delay of L frames puts every phase on one line
+    // and the inverse transform reads 1 at L. A plant adds its own phase, which
+    // spreads the peak and can move it by the plant's group delay (a few frames
+    // on the bench), never by the 588 ms above.
+    let mut g: Vec<Cplx> = vec![(0.0, 0.0); half + 1];
+    let mut p: Vec<f64> = vec![0.0; half + 1];
+    let mut start = 0usize;
+    let mut segments = 0usize;
+    while start + n <= len {
+        let ds: Vec<Cplx> = drive[start..start + n]
+            .iter()
+            .map(|&v| (v - diag.d_mean, 0.0))
+            .collect();
+        let rs: Vec<Cplx> = resp[start..start + n]
+            .iter()
+            .map(|&v| (v - diag.r_mean, 0.0))
+            .collect();
+        let (dk, rk) = (fft(&ds), fft(&rs));
+        for k in 1..=half {
+            let (a, b) = (dk[k], rk[k]);
+            // conj(a) * b
+            g[k].0 += a.0 * b.0 + a.1 * b.1;
+            g[k].1 += a.0 * b.1 - a.1 * b.0;
+            p[k] += a.0 * a.0 + a.1 * a.1;
+        }
+        segments += 1;
+        start += half;
+    }
+    diag.segments = segments;
+    diag.n_fft = n;
+    if segments == 0 {
+        return (0, 0.0, 0, diag);
+    }
+    let p_max = p.iter().cloned().fold(0.0f64, f64::max);
+    let mut spec: Vec<Cplx> = vec![(0.0, 0.0); n];
+    let mut bins = 0usize;
+    for k in 1..half {
+        let m = (g[k].0 * g[k].0 + g[k].1 * g[k].1).sqrt();
+        if p[k] >= EXCITED_POWER_FLOOR * p_max && m > 0.0 {
+            let w = (g[k].0 / m, g[k].1 / m);
+            spec[k] = w;
+            spec[n - k] = (w.0, -w.1);
+            bins += 1;
+        }
+    }
+    diag.bins = bins;
+    if bins == 0 {
+        return (0, 0.0, 0, diag);
+    }
+    // Normalized so a pure delay reads 1: ifft carries 1/n, and each excited bin
+    // and its mirror add 2/n at the delay.
+    let corr = ifft(&spec);
+    let scale = n as f64 / (2.0 * bins as f64);
     let mut best = (0usize, 0.0f64);
-    let mut lag = 0usize;
-    while lag < max_lag {
-        let r = score(lag);
+    for (lag, c) in corr.iter().take(max_lag).enumerate() {
+        let r = (c.0 * scale).abs();
         if r > best.1 {
             best = (lag, r);
         }
-        lag += stride;
     }
-    // Refine around the coarse winner at single-frame resolution.
-    if stride > 1 {
-        let lo = best.0.saturating_sub(stride);
-        let hi = (best.0 + stride).min(max_lag);
-        for lag in lo..hi {
-            let r = score(lag);
-            if r > best.1 {
-                best = (lag, r);
-            }
-        }
-    }
-    let searched = (max_lag / stride.max(1)).max(1);
-    if best.1 < TRUST {
+    // A peak must clear the floor AND the noise of this many bins: unrelated
+    // signals read about 1 / sqrt(2 bins) at each lag, and the search takes the
+    // largest of max_lag of them.
+    diag.bar = TRUST.max(NOISE_SIGMAS / (2.0 * bins as f64).sqrt());
+    if best.1 < diag.bar {
         // NOT decisive. Align nothing and let the gate judge the estimate as
         // measured - a confident wrong shift manufactures coherence.
-        return (0, best.1, searched, diag);
+        return (0, best.1, max_lag, diag);
     }
     diag.applied = true;
-    (best.0, best.1, searched, diag)
+    (best.0, best.1, max_lag, diag)
 }
 
 /// Human unit label for the report.

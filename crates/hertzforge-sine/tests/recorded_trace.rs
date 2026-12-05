@@ -58,6 +58,12 @@
 //! run's end, trip, tick and notch counts are the same; on the sampled ticks the
 //! drive moved at most 0.24 %, the reading at most 0.39 % and the servo's level
 //! at most 0.021 dB.
+//!
+//! Re-recorded a fourth time that day for the identification's lag: measured by
+//! a phase transform over the bins the burst excited, which reads this plant's
+//! lag as 0 frames where the window correlation read 1. Every run's end, trip,
+//! tick and notch counts are the same; on the sampled ticks the drive and the
+//! reading moved at most 0.082 % and the servo's level at most 0.0071 dB.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
