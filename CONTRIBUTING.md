@@ -42,6 +42,10 @@ Name the branch for what it carries: `fix/`, `feature/`, `docs/` or `tooling/`, 
 
 Nothing reaches `main` except through a pull request with its required checks green, and nobody pushes to `main` directly, the maintainers included. A maintainer may merge their own pull request once its checks pass. Anyone else's pull request needs a maintainer's approval as well.
 
+A pull request merges through the merge queue, not straight onto `main`. When it is ready, a maintainer adds it to the queue. The queue builds it on top of `main` and of every pull request ahead of it, runs the required checks on that combination, and merges it only if they pass; if they fail, it leaves the queue and `main` is untouched. This is what catches two changes that are each green alone and break together, such as a new crate and a version pull request: `Cargo.lock` lists every crate at the workspace version, so a crate added on a branch that never took in the new version no longer matches. When the queue sends a pull request back for that, merge `main` into the branch, run `cargo metadata --format-version 1 > /dev/null` to refresh `Cargo.lock`, and push.
+
+Keep a pull request small and short-lived, so that it meets `main` while `main` is still close to where it started. Where a change has to touch a shared list or table (the protocol, the safety and timing test lists, the guides' tables), add a row or an optional member beside the others and leave the existing ones as they are; a pull request that reorders, reformats or restructures shared files conflicts with everything open at the same time, and is best sent on its own.
+
 ## Before you push
 
 ```bash

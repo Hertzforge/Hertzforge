@@ -349,6 +349,20 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml names
         if: steps.paths.outputs.rust == 'true'
         run: rustup toolchain install --no-self-update
+      # Cargo.lock lists every workspace crate at the workspace version. A pull
+      # request that adds a crate, merged after a version pull request it never
+      # took in, leaves main with that crate locked at the old version: each was
+      # green alone, and every `--locked` build on the result refuses to run with
+      # a message that does not say why. The merge queue runs this on the
+      # combined state before anything reaches main; this step says what went
+      # wrong and what to do. `--no-deps` would skip the resolve and miss it.
+      - name: Cargo.lock matches the workspace
+        if: steps.paths.outputs.rust == 'true'
+        run: |
+          if ! cargo metadata --locked --format-version 1 > /dev/null; then
+            echo "::error::Cargo.lock does not match the workspace, usually because the version on main moved after this branch last took main in. Merge main into the branch, run 'cargo metadata --format-version 1 > /dev/null' to refresh Cargo.lock, check that the diff touches only this branch's crates, commit and push."
+            exit 1
+          fi
       - name: Install cargo-deny
         if: steps.paths.outputs.rust == 'true'
         run: cargo install --locked cargo-deny
