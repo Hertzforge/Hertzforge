@@ -289,7 +289,7 @@ def played_rows(project: Any, name: str, basis: str, played: list[int]) -> list[
     return [where[s] for s in played]
 
 
-def _read_rows(name: str, shapes: Any) -> list[dict]:
+def _read_rows(shapes: Any) -> list[dict]:
     energy = shapes.strain_energy()
     return [v.row('Elements', float(len(shapes.elements)), '', 'info'),
             v.row('Stress points', float(shapes.num_points), '', 'info'),
@@ -327,7 +327,7 @@ def element_shapes(project: Any, params: dict[str, Any]) -> list[dict]:
     shapes = project[added]
     view = element_view(project, added, None, params['quantity'], params['component'])
     return [view, v.reading(f'{added}: strain and stress at {len(shapes.elements):,} elements',
-                            [v.row('Added', added, None, 'info'), *_read_rows(added, shapes)])]
+                            [v.row('Added', added, None, 'info'), *_read_rows(shapes)])]
 
 
 def color_element_shapes(project: Any, params: dict[str, Any]) -> list[dict]:

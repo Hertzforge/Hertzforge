@@ -361,7 +361,7 @@ def read_half_power(frequencies: Any, magnitude: Any, near: float, *,
         i = int(band[np.argmax(m[band])])
     else:
         i = _climb(m, int(np.argmin(np.abs(f - float(near)))))
-    peak, height = _top(f, np.where(np.isfinite(m), m, 0.0), i)
+    peak, height = _top(f, m, i)
     # the spacing the peak was sampled at: the mean of the two steps
     # about it, which is the one step on an even axis
     spacing = float((f[min(i + 1, len(f) - 1)] - f[max(i - 1, 0)])

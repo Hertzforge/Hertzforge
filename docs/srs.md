@@ -67,7 +67,7 @@ Channels).
   file on the computer that runs the test: two columns, frequency and SRS, separated by tabs,
   commas or spaces, with a header row and comment lines allowed. The control service reads the file
   and says what it found; a row it cannot read is named, and the setup keeps its target.
-- **Band grid:** from the first band's centre to the first centre at or above the top, below half
+- **Band grid:** from the first band's center to the first center at or above the top, below half
   the sample rate, in whole, 1/3, 1/6 or 1/12 octaves, and the quality factor every SRS of the test
   is computed at (usually 10). Because the last band sits at or just above the top, the target's
   breakpoints run to that band or past it.
@@ -79,7 +79,7 @@ offline synthesis against it.
 
 - **Engine:** wavelets (odd half-cycle wavelets, at rest at both ends by construction) or damped
   sines (with the terms that bring the pulse to rest).
-- **Components:** one per band (the service places one at each band's centre), or a table: typed
+- **Components:** one per band (the service places one at each band's center), or a table: typed
   here, or read from a file by **Read Table** (the engine's columns named in a header row).
 - **Offline fit:** at most so many passes, done when every band is within a tolerance, each pass
   moving a component at most so far. This does not set the run's control law; the law refines from
@@ -190,8 +190,8 @@ still kept. A run whose folder cannot be written does not arm, and says which fo
 armed, the run card names the folder; when recording has a problem the card says so and the run
 goes on. A finished run's end line offers **Open in Analysis**, which converts the folder and opens
 its data in the Shock workspace (each pulse's time history and SRS, the target and its alarm and
-abort bands, the identification), and **Copy Folder Path**. The run has no capture of its own any
-more: the run folder is the one record.
+abort bands, the identification), and **Copy Folder Path**. The run has no capture of its own:
+the run folder is the one record.
 
 ## The Run
 
