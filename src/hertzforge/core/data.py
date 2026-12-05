@@ -4810,6 +4810,11 @@ class Psd(_Bands, DataArray):
             else tolerance, progress=progress)
         return repaired
 
+    def _plain_kwargs(self):
+        # a banded density's bins are its bands; a copy without them
+        # would read its edges off the centers
+        return {'bandwidth': self.bandwidth}
+
     @classmethod
     def units_for(cls, dimension: str,
                   system: UnitSystem = SI) -> tuple[str, str | None]:
@@ -5044,8 +5049,9 @@ class Bounded:
         """One limit as an object of the underlying kind (`PLAIN`), or None
         if that limit is not stored.
 
-        The object has the specification's records and units, and its
-        `interpolation` where it has one.
+        The object has the specification's records, units, dimension
+        hints and bands, and its `interpolation` where it has one, so a
+        banded specification's limit steps on the target's band edges.
 
         Parameters
         ----------
@@ -5066,6 +5072,7 @@ class Bounded:
             ordinate_dim=self.ordinate_dim,
             ordinate_unit=self.ordinate_unit,
             reference_unit=self.reference_unit,
+            dimension_hint=self.dimension_hint,
             comment=[f'{c} {name}'.strip() for c in self.comment],
             **self._plain_kwargs())
         # a limit is written the way its specification is, so it is read
