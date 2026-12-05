@@ -1768,7 +1768,8 @@ def srs_errors(specification: DataArray, measured: DataArray
                             signed_rms_db(got[good], target[good]),
                             note=note,
                             unread=srs_unread(specification, j,
-                                              measured.abscissa[got > 0.0])))
+                                              measured.abscissa[np.isfinite(got)
+                                                                & (got > 0.0)])))
     return out
 
 
