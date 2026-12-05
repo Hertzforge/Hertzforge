@@ -94,18 +94,26 @@ CURVE_COLORS_LIGHT = [
 
 def axis_label(dimension: str, unit_system: UnitSystem,
                 hint: str | None = None) -> str:
-    """Axis label for a dimension, or a note when units are undefined.
+    """Axis label for a dimension as 'name [unit]', such as
+    'acceleration [g]', or a note when units are undefined.
 
-    The unit is written as HTML, which pyqtgraph renders, so a quotient
-    dimension is shown as a stacked fraction and not as '(in/s**2)/lbf'.
+    The name is the dimension's response quantity in the interface's
+    words, and the unit is plain text with superscript exponents
+    (`UnitSystem.label_text`): the report reads the label as
+    "name [unit]" (`report.views.axis_of`) and the shell draws it as
+    text, so HTML markup would show as written.
 
     A `hint` is the quantity the source named without giving its units.
     The label includes it, as in 'acceleration [units undefined]',
     because that is more useful than an axis with no name at all.
     """
+    from ...core.data import channel_quantities
+    from ...core.unit_choices import shown_dimension
+
     if dimension == UNKNOWN:
         return f'{hint} [units undefined]' if hint else 'units undefined'
-    return unit_system.label_html(dimension) or '-'
+    name = shown_dimension(channel_quantities(dimension)[0])
+    return f'{name} [{unit_system.label_text(dimension) or "-"}]'
 
 
 #: points per decade a breakpoint specification is filled in to, so the

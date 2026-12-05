@@ -420,7 +420,8 @@ def _record(args: argparse.Namespace) -> int:
 def _still(args: argparse.Namespace) -> int:
     """`hertzforge still`: the project opened and the picture drawn in headless Chrome."""
     from hertzforge.project import Project
-    from hertzforge.still import Still, StillError, write_still
+    from hertzforge.record import RecordError
+    from hertzforge.still import Still, write_still
 
     try:
         width, height = (int(part) for part in args.size.lower().split("x"))
@@ -434,12 +435,28 @@ def _still(args: argparse.Namespace) -> int:
         return 1
     if args.data or args.shapes or args.strain_stress:
         return _frame_still(args, width, height, eye, up)
+    # these set up a frame of an animation; with arrows alone they would do nothing. Their
+    # defaults are Recording's, so a value other than it was typed
+    from dataclasses import fields
+
+    from hertzforge.record import Recording
+
+    default = {f.name: f.default for f in fields(Recording)}
+    ignored = [flag for flag, given in (
+        ("--at", args.at is not None),
+        *((f"--{name.replace('_', '-')}", getattr(args, name) != default[name])
+          for name in ("mode", "scale", "quantity", "color", "color_max", "color_groups",
+                       "units"))) if given]
+    if ignored:
+        print(f"hertzforge still: {', '.join(ignored)} set up a frame of --data, --shapes or "
+              "--strain-stress; leave them out to draw DOF arrows")
+        return 1
     still = Still(geometry=args.geometry, dofs=args.dofs, on=args.on, distance=args.distance,
                   width=width, height=height, opacity=args.opacity, view=args.view, eye=eye,
                   up=up, frame=args.frame, theme=args.theme, labels=args.labels)
     try:
         out = write_still(Project.open(args.project), still, args.output)
-    except (StillError, OSError, ValueError) as error:
+    except (RecordError, OSError, ValueError) as error:
         print(f"hertzforge still: {error}")
         return 1
     print(f"wrote {out}")
@@ -453,9 +470,9 @@ def _frame_still(args: argparse.Namespace, width: int, height: int, eye: tuple |
     from hertzforge.project import Project
     from hertzforge.record import RecordError, Recording, picture
 
-    if args.dofs or args.on or args.labels:
+    if args.dofs or args.on or args.labels is not None or args.distance is not None:
         print("hertzforge still: a frame of an animation draws no DOF arrows; leave out --dofs, "
-              "--on and --labels")
+              "--on, --distance and --labels")
         return 1
     recording = Recording(
         geometry=args.geometry, data=args.data, shapes=args.shapes, mode=args.mode,

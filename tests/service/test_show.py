@@ -342,6 +342,30 @@ def test_a_cpsd_on_a_geometry_is_its_principal_shape_or_one_reference_column(pla
         project.remove(cpsd)
 
 
+def test_a_psd_envelope_leaves_out_a_cross_record_listed_first(plate, validate):
+    """A PSD whose cross-spectral block is incomplete has no principal shape and
+    falls back to its envelope. A cross record listed first at a DOF must not take
+    the place of that DOF's autospectrum (`deform.envelope_records`)."""
+    project = plate.project
+    geometry = named(plate, 'geometry')
+    dofs = [f'{int(n)}Z+' for n in project[geometry].node_id[:3]]
+    rows = np.ones((4, 50), dtype=complex)
+    rows[0] = 9.0
+    project.add('Partial', Psd(np.linspace(1.0, 100.0, 50), rows,
+                               response_dof=[dofs[0], dofs[0], dofs[1], dofs[2]],
+                               reference_dof=[dofs[1], dofs[0], dofs[1], dofs[2]],
+                               ordinate_dim=['acceleration**2/frequency'] * 4))
+    try:
+        out = shown(plate, geometry, 'Partial', validate=validate)
+        mode = out['views'][0]['modes'][0]
+        assert mode['label'].startswith('Envelope')
+        moved = np.abs(np.asarray(mode['shape'])).max(axis=1)
+        assert np.allclose(moved[moved > 0], 1.0), 'three equal autospectra, equal motion'
+        assert '1 cross records are not part of an envelope' in out['note']
+    finally:
+        project.remove('Partial')
+
+
 def test_the_stage_reads_at_the_line_the_cursor_asks_for(plate, validate):
     geometry, frf = named(plate, 'geometry'), named(plate, 'frf')
     loudest = shown(plate, geometry, frf, validate=validate)['views'][0]['modes'][0]['frequency_hz']

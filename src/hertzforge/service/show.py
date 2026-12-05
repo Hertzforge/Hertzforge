@@ -985,6 +985,24 @@ def _played(data: Any, picks: list[int]) -> tuple[list[int], str, list[str]]:
     return records, quantity, notes
 
 
+def _enveloped(data: Any, picks: list[int]) -> tuple[list[int], list[str]]:
+    """The records a PSD envelope shows (`deform.envelope_records`, then
+    `deform.animation_records`): autospectra of one quantity, one per DOF;
+    the notes say what was left out."""
+    from hertzforge.deform import animation_records, envelope_records
+
+    records, _quantity, crossed, other = envelope_records(data, picks or None)
+    records, repeated = animation_records(data, records)
+    notes = []
+    if crossed:
+        notes.append(f'{crossed} cross records are not part of an envelope')
+    if other:
+        notes.append(f'{other} records of another quantity are not shown')
+    if repeated:
+        notes.append(repeated.lstrip(' —'))
+    return records, notes
+
+
 def _three_played(project: Any, objects: list[str], records: dict[str, list[int]]
                   ) -> tuple[list[dict], list[str]] | None:
     """A geometry, a shape set and modal coordinates selected together: the coordinates
@@ -1379,7 +1397,7 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
             records = [i for i in range(int(data.num_records)) if autospectrum(data, i)]
             flavor = f'Principal {used} shape'
         except ValueError as why:
-            records, _quantity, notes = _played(data, picks)
+            records, notes = _enveloped(data, picks)
             dofs = [data.response_dof[i] for i in records]
             ordinate = np.asarray(data.ordinate)[records]
             envelope = True
