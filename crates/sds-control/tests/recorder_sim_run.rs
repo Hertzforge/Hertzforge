@@ -273,10 +273,30 @@ async fn recorder_sim_manual_recordings_carry_their_pre_windows() {
     let rec2 = r.c.ok("recorder.record", json!({})).await;
     r.c.pump(Duration::from_millis(500)).await;
     r.c.ok("recorder.cut", json!({})).await;
+    r.c.ok("recorder.arm", json!({})).await;
+    r.c.ok("recorder.disarm", json!({})).await;
     r.c.ok("recorder.stop", json!({})).await;
     state_where(&mut r.c, "finished", LONG, |s| s["state"] == "finished").await;
 
     let folder = records_folder(&mut r.c).await;
+    // The start and every arm, disarm, record and cut name the seat holder that
+    // sent them.
+    let log: Vec<Value> = std::fs::read_to_string(folder.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    support::assert_sent_by(
+        &log,
+        &[
+            ("action", "start"),
+            ("action", "arm"),
+            ("action", "disarm"),
+            ("action", "record"),
+            ("action", "cut"),
+        ],
+        "Shell (controller)",
+    );
     let list = r.c.ok("recorder.recordings", json!({})).await;
     let one = &list["recordings"][0];
     assert_eq!(one["pre_frames"], 12_800);

@@ -395,6 +395,7 @@ impl Service {
                 revision,
                 devices,
                 record: self.opts.record.clone(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };

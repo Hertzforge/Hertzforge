@@ -173,6 +173,8 @@ pub struct StartContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// How the run's record is written.
     pub record: RecordOptions,
+    /// Who sent the start.
+    pub by: String,
 }
 
 /// What the pump and the run's thread hand on for the display.
@@ -231,8 +233,9 @@ pub struct RecorderRun {
     started: AtomicBool,
     stop: AtomicU8,
     stop_cause: Mutex<Option<&'static str>>,
-    /// The stop and end entries' facts for the record, by each entry's log
-    /// sequence number: the pump forwards the wire log to the record itself.
+    /// The facts of the start, command, stop and end entries for the record, by
+    /// each entry's log sequence number: the pump forwards the wire log to the
+    /// record itself.
     entry_data: Mutex<Vec<(u64, Value)>>,
     /// The run folder, once made.
     folder: Mutex<Option<PathBuf>>,
@@ -556,14 +559,17 @@ impl RecorderRun {
             folder: folder.display().to_string(),
             problem: None,
         });
-        self.shared
-            .add_log("state", format!("running, {}", v.phase));
+        self.command_entry(
+            "state",
+            format!("running, {}: a start command from {}", v.phase, ctx.by),
+            json!({"action": "start", "by": ctx.by}),
+        );
         // The entries made before the first batch, to the record now: the station has
         // delivered no frame yet.
         let (entries, log_written) = self.shared.log_since(log_written);
         let to_record = record.log();
         for e in &entries {
-            to_record.append(log_entry(e, None, None));
+            to_record.append(log_entry(e, None, self.take_entry_data(e.seq)));
         }
         self.publish(v);
 
@@ -715,6 +721,18 @@ impl RecorderRun {
 
     /// Publish the phase a verb has just made, so a state read after its answer
     /// shows it.
+    /// An entry with its facts for the record.
+    fn command_entry(&self, kind: &'static str, text: String, data: Value) {
+        let seq = self.shared.add_log_seq(kind, text);
+        lock(&self.entry_data).push((seq, data));
+    }
+
+    /// The facts kept for the entry numbered `seq`, taken.
+    fn take_entry_data(&self, seq: u64) -> Option<Value> {
+        let mut d = lock(&self.entry_data);
+        d.iter().position(|(s, _)| *s == seq).map(|i| d.remove(i).1)
+    }
+
     fn note_phase(&self, st: RecState) {
         let mut v = (*self.view()).clone();
         if v.state == State::Running {
@@ -735,7 +753,7 @@ impl RecorderRun {
         self.service().ok_or_else(|| wrong_state(&v, verb))
     }
 
-    pub fn arm(&self) -> Result<Value, MethodError> {
+    pub fn arm(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode == Mode::Start {
             return Err(wrong_mode(&v, "recorder.arm"));
@@ -750,10 +768,15 @@ impl RecorderRun {
         let st = s.status(0);
         *lock(&self.saved_at_arm) = st.recordings_saved;
         self.note_phase(s.state());
+        self.command_entry(
+            "note",
+            format!("armed: an arm command from {by}"),
+            json!({"action": "arm", "by": by}),
+        );
         Ok(json!({"pre_frames": st.pre_frames_asked, "held_frames": st.pre_frames_held}))
     }
 
-    pub fn disarm(&self) -> Result<Value, MethodError> {
+    pub fn disarm(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode == Mode::Start {
             return Err(wrong_mode(&v, "recorder.disarm"));
@@ -766,10 +789,15 @@ impl RecorderRun {
         s.disarm()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.disarm ({e})")))?;
         self.note_phase(s.state());
+        self.command_entry(
+            "note",
+            format!("disarmed: a disarm command from {by}"),
+            json!({"action": "disarm", "by": by}),
+        );
         Ok(Value::Null)
     }
 
-    pub fn record(&self) -> Result<Value, MethodError> {
+    pub fn record(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode != Mode::Manual {
             return Err(wrong_mode(&v, "recorder.record"));
@@ -786,6 +814,11 @@ impl RecorderRun {
             .recording
             .ok_or_else(|| MethodError::internal("the recording did not begin"))?;
         self.note_phase(s.state());
+        self.command_entry(
+            "recording",
+            format!("{}: a record command from {by}", now.name),
+            json!({"action": "record", "recording": now.name, "by": by}),
+        );
         Ok(json!({
             "name": now.name,
             "station_frame": now.trigger_station_frame,
@@ -793,7 +826,7 @@ impl RecorderRun {
         }))
     }
 
-    pub fn cut(&self) -> Result<Value, MethodError> {
+    pub fn cut(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode == Mode::Level {
             return Err(wrong_mode(&v, "recorder.cut"));
@@ -807,6 +840,11 @@ impl RecorderRun {
         s.stop_recording()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.cut ({e})")))?;
         self.note_phase(s.state());
+        self.command_entry(
+            "recording",
+            format!("{} cut: a cut command from {by}", now.name),
+            json!({"action": "cut", "recording": now.name, "by": by}),
+        );
         Ok(json!({
             "name": now.name,
             "last_station_frame": st.station_frames.saturating_sub(1),
@@ -962,12 +1000,7 @@ impl RecorderRun {
             let forward = |log_written: &mut u64, mark_data: &mut HashMap<u64, (Value, u64)>| {
                 let (entries, next) = self.shared.log_since(*log_written);
                 for e in &entries {
-                    let end = {
-                        let mut d = lock(&self.entry_data);
-                        d.iter()
-                            .position(|(seq, _)| *seq == e.seq)
-                            .map(|i| d.remove(i).1)
-                    };
+                    let end = self.take_entry_data(e.seq);
                     let (data, at) = match mark_data.remove(&e.seq) {
                         Some((d, f)) => (Some(d), Some(f)),
                         None => (end, frame),

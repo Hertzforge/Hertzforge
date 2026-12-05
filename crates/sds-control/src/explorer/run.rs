@@ -258,6 +258,8 @@ pub struct StartContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// How the run's record is written.
     pub record: RecordOptions,
+    /// Who sent the start.
+    pub by: String,
 }
 
 /// The service's handle on one configured run.
@@ -438,6 +440,11 @@ impl ExplorerRun {
                 .finish(records::end_map(&kept.run_uid, &self.view(), at, None));
             return Err(e);
         }
+        self.shared.add_log_data(
+            "state",
+            format!("started: a start command from {}", ctx.by),
+            Some(json!({"action": "start", "by": ctx.by})),
+        );
         let run = self.clone();
         let facts = Facts {
             lookahead,

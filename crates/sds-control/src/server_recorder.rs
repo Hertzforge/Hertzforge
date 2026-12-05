@@ -365,6 +365,7 @@ impl Service {
                 revision: inner.table.revision,
                 devices: inner.stations.devices().to_vec(),
                 record: self.opts.record.clone(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -383,12 +384,13 @@ impl Service {
         conn: &Conn,
         params: &Map<String, Value>,
         verb: &'static str,
-        f: fn(&RecorderRun) -> Result<Value, MethodError>,
+        f: fn(&RecorderRun, &str) -> Result<Value, MethodError>,
     ) -> Result<Value, MethodError> {
         no_params(params, verb)?;
         let run = self.controlled_recorder(conn).await?;
+        let by = self.sender(conn).await;
         let r = run.clone();
-        let answer = blocking(VERB_WAIT, move || f(&r)).await??;
+        let answer = blocking(VERB_WAIT, move || f(&r, &by)).await??;
         Ok(if answer.is_null() {
             view::state_json(Some(&run.view()))
         } else {
