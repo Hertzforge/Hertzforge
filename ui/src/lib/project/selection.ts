@@ -50,6 +50,32 @@ export function clickObject(selection: Selection, name: string, order: string[],
 	return { objects: [name], records: {}, part: null, anchor: name };
 }
 
+/**
+ * A group's row clicked (`folders.ts`): its members stand for it. A plain click selects them all and
+ * nothing else; Cmd (Ctrl) or Shift adds them to what is selected, or takes them out when they are
+ * all selected already, so a second group's row picked with Cmd gives the two sets together.
+ */
+export function clickGroup(selection: Selection, members: string[], mods: Modifiers = {}): Selection {
+	if (!members.length) return selection;
+	if (mods.toggle || mods.extend) {
+		if (members.every((m) => selection.objects.includes(m))) {
+			let next = selection;
+			for (const m of members) next = without(next, m);
+			return { ...next, part: null, anchor: next.objects.at(-1) ?? null };
+		}
+		const objects = [...selection.objects, ...members.filter((m) => !selection.objects.includes(m))];
+		const records = { ...selection.records };
+		for (const m of members) delete records[m];
+		return { objects, records, part: null, anchor: members[0] };
+	}
+	return { objects: [...members], records: {}, part: null, anchor: members[0] };
+}
+
+/** Whether every member of a group is selected, which is when its row shows as picked. */
+export function groupIsPicked(selection: Selection, members: string[]): boolean {
+	return members.length > 0 && members.every((m) => selection.objects.includes(m));
+}
+
 /** A cell of `name`'s grid clicked: record `index`. Shift extends the block from the anchor cell. */
 export function clickRecord(
 	selection: Selection,
@@ -67,6 +93,36 @@ export function clickRecord(
 	const records = mods.toggle || mods.extend ? { ...selection.records, [name]: next } : { [name]: next };
 	if (next.length === 0) delete records[name];
 	return { objects, records, part: null, anchor: name };
+}
+
+/**
+ * A row or column header of `name`'s grid clicked: every record under it (`indices`, holes as
+ * negative). A plain click picks those alone; Cmd (Ctrl) or Shift adds them to the records picked,
+ * or takes them out when they are all picked already, as a group's row does for objects.
+ */
+export function clickRecords(selection: Selection, name: string, indices: number[], mods: Modifiers = {}): Selection {
+	const wanted = indices.filter((i) => i >= 0);
+	if (!wanted.length) return selection;
+	const together = mods.toggle || mods.extend;
+	const picked = selection.records[name] ?? [];
+	let next: number[];
+	if (!together) next = wanted;
+	else if (wanted.every((i) => picked.includes(i))) next = picked.filter((i) => !wanted.includes(i));
+	else next = [...picked, ...wanted.filter((i) => !picked.includes(i))];
+	const objects = together ? (selection.objects.includes(name) ? selection.objects : [...selection.objects, name]) : [name];
+	const records = together ? { ...selection.records, [name]: next } : { [name]: next };
+	if (next.length === 0) delete records[name];
+	return { objects, records, part: null, anchor: name };
+}
+
+/** The records in row `r` of a grid, holes left out. */
+export function gridRow(grid: number[][], r: number): number[] {
+	return (grid[r] ?? []).filter((i) => i >= 0);
+}
+
+/** The records in column `c` of a grid, holes left out. */
+export function gridColumn(grid: number[][], c: number): number[] {
+	return grid.map((row) => row[c]).filter((i) => i !== undefined && i >= 0);
 }
 
 /** The records in the rectangle of `grid` cells spanned by two record indices; holes left out. */
@@ -157,4 +213,20 @@ export function renamed(selection: Selection, from: string, to: string): Selecti
 		part: selection.part?.name === from ? { ...selection.part, name: to } : selection.part,
 		anchor: selection.anchor === from ? to : selection.anchor
 	};
+}
+
+/** What a geometry lists one a row under its parts, each marked apart (`viz/marks.svelte.ts`). */
+export type Listed = 'nodes' | 'systems' | 'elements';
+
+/**
+ * The lists a tree row stands for whole: an object's row every list it holds, the Nodes row its
+ * nodes, the coordinate systems row its systems, a family's or a group's row its elements. When
+ * such a row is picked, what was marked among them is no longer picked apart from it.
+ */
+export function listsHeld(kind: string, id?: string | number): Listed[] {
+	if (kind === 'object') return ['nodes', 'systems', 'elements'];
+	if (kind === 'part' && id === 'nodes') return ['nodes'];
+	if (kind === 'part' && id === 'coordinate_systems') return ['systems'];
+	if (kind === 'family' || kind === 'group') return ['elements'];
+	return [];
 }

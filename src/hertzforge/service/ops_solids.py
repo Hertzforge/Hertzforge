@@ -24,7 +24,7 @@ import numpy as np
 
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .mesh import drawn_mesh, sides_view
+from .mesh import drawn_mesh, element_colors, sides_view
 from .op_progress import hook
 from .parsing import parse_id_runs, parse_numbers
 from .protocol import refused
@@ -175,6 +175,9 @@ def _drawn(title: str, geometry: Any, defined: bool | None = None,
     defined = geometry.units_defined if defined is None else defined
     view = v.shape3d(title, 'm' if defined else 'undefined',
                      np.concatenate(nodes), [], triangles=np.concatenate(faces), lines=lines)
+    if len(geometry.elem_id):
+        # the meshed elements in their own colors; the solids' surfaces come after their nodes
+        view['element_colors'] = element_colors(geometry, used)
     if shown:
         corners = np.concatenate(shown).astype(np.float32)
         view['bodies'] = {
@@ -1246,7 +1249,7 @@ OPERATIONS = (
         params=(GEOMETRY, SOLIDS, WITHIN), outputs=('reading', 'shape3d'),
         run=reorder_solids, edits=True),
     Operation(
-        id='project.combine_solids', title='Combine Solids', workspace='geometry',
+        id='project.combine_solids', title='Boolean', workspace='geometry',
         summary='Make two or more parts one: their union, the rest subtracted from the '
                 'first, or their intersection.',
         params=(GEOMETRY, OPERATION, SOLIDS, NAME), outputs=('reading', 'shape3d'),

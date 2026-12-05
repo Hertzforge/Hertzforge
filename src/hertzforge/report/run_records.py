@@ -42,13 +42,17 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
               'mixed': 'Mixed Mode', 'classical_shock': 'Classical Shock',
               'srs': 'SRS Shock', 'twr': 'Time Waveform Replication',
               'mimo_shock': 'MIMO Shock', 'explorer': 'Explorer',
-              'recorder': 'Recorder'}
+              'recorder': 'Recorder', 'playback': 'Playback',
+              'modal_test': 'Modal Test', 'mimo_twr': 'MIMO Time Waveform Replication'}
 
 #: how a run ended, in words; an outcome not here is printed as written
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',
             'operator_stop': 'stopped by the operator',
             'law_fault': 'stopped: the control law faulted',
-            'held': 'held', 'stopped': 'stopped'}
+            'reset': 'reset before start', 'cleared': 'cleared before start',
+            'held': 'held', 'stopped': 'stopped',
+            'run_panicked': 'stopped by a fault in the control service',
+            'run_not_started': 'not started', 'source_failed': 'stopped when the drive source failed'}
 
 #: the end's summary counts a report prints, in the order it prints them
 SUMMARY_COUNTS = (('loops', 'control loop', 'control loops'),
@@ -99,7 +103,8 @@ class RunFacts:
     `resumes`, `alarms`, `trips`, `overloads` and `operator` are the
     log's entries of each sort. `counts` are (count, words) in the order
     printed. `outcome` is the end's code ('' for a run that did not end
-    cleanly) and `outcome_text` it in words with the end's message.
+    cleanly) and `outcome_text` it in words with the end's message, and
+    that the emergency stop was issued when the end says so.
     """
 
     test: str
@@ -307,6 +312,8 @@ def facts(record: Any) -> RunFacts:
         words = OUTCOMES.get(outcome, outcome.replace('_', ' '))
         message = str(end.get('message') or '').strip()
         outcome_text = f'{words}: {message}' if message else words
+        if end.get('emergency_stop') is True:
+            outcome_text += '; the emergency stop was issued'
     else:
         outcome_text = 'did not end cleanly: the run record holds no end'
     counts: list[tuple[int, str]] = []
@@ -383,6 +390,30 @@ def record_of(objects: Mapping[str, Any], name: str,
         if len(found) == 1:
             return found[0]
     return None
+
+
+def full_level_records(objects: Mapping[str, Any], name: str,
+                       object_groups: Sequence[Mapping[str, Any]] | None = None
+                       ) -> list[int] | None:
+    """The records of the spectrum `name` a report compares with its
+    specification: the ones its run kept at full level, before the
+    controlled stop ramped down (`run_convert.FULL_LEVEL`). A Random run
+    also keeps a spectrum before each level change and one at its end;
+    the first is a step below full level and the last is taken after the
+    ramp down. None when the object has no run record, or its run kept no
+    full-level spectrum (a run written before it was kept, one that
+    stopped before full level, or a Mixed run, which keeps none): it is
+    then read as before."""
+    from ..io.run_convert import full_level_label
+
+    measured = objects.get(name)
+    blocks = getattr(measured, 'block', None)
+    record = record_of(objects, name, object_groups) if blocks is not None else None
+    if record is None:
+        return None
+    label = full_level_label((record.results.get(name) or {}).get('records'))
+    rows = [i for i, block in enumerate(blocks) if block == label]
+    return rows or None
 
 
 # ---- the live references a report's text makes to a record ---------------

@@ -3,8 +3,8 @@ fitting screen over the protocol (`fit.*`).
 
 One mode at a time, on the residual. Find Mode moves the cursor to the
 most prominent peak left in the residual CMIF inside the frequencies on
-screen, Fit Mode fits there without adding the mode so its synthesis can
-be judged, and Confirm Mode adds it; Refine fits every confirmed mode's
+screen, `fit.fit` fits wherever the cursor lands without adding the mode,
+so its synthesis can be judged, and Confirm Mode adds it; Refine fits every confirmed mode's
 residues again together, and Publish puts the fit in the project as a
 shape set. The session is the core's `ModalFitSession`, so a fit made
 here and one made in a script are the same fit. A session started from a
@@ -30,7 +30,7 @@ from .waterfalls import unit_text
 
 FIT_METHODS = ('fit.start', 'fit.find', 'fit.move', 'fit.damping', 'fit.fit',
                'fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit', 'fit.residual',
-               'fit.publish', 'fit.end')
+               'fit.indicator', 'fit.complex', 'fit.publish', 'fit.end')
 
 #: the most measured singular values drawn: the rest are noise floor
 CMIF_LINES = 4
@@ -47,12 +47,14 @@ class Fit:
     session: Any
     frf: str
     shapes: str | None
-    #: the measured CMIF (k, lines), computed once
-    measured: np.ndarray = field(repr=False)
+    #: the measured singular values (k, lines) under each indicator drawn, computed once each
+    measured: dict[str, np.ndarray] = field(repr=False)
     #: the coherence the least squares is weighted by, or None
     coherence: str | None = None
     #: whether the view draws the residual's own CMIF
     residual: bool = False
+    #: whether the fit added `shapes` to the project, rather than starting from it
+    created: bool = False
 
 
 def _number(params: Mapping[str, Any], key: str, method: str) -> float:
@@ -66,7 +68,11 @@ def _number(params: Mapping[str, Any], key: str, method: str) -> float:
 def start(project: Any, params: Mapping[str, Any]) -> Fit:
     """`fit.start`: a session on the FRF `frf`, on the `records` picked when
     given, from the shape set `shapes` when given (Edit Fit), on the records
-    that set holds."""
+    that set holds. Its least squares is weighted by the coherence `coherence`
+    names, or else by the one the project chooses (`Project.fit_coherence`),
+    with nothing to choose, as the earlier toolset weighted a fit (Brandon,
+    2026-11-14); none when no coherence covers the fit's responses, or when
+    `coherence` is empty."""
     from hertzforge.core.data import Frf
     from hertzforge.core.modal_fit import ModalFitSession, adoptable_records, fit_refusal
     from hertzforge.core.shapes import ShapeSet
@@ -89,8 +95,11 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
         raise refused(f'{name} has records 0 to {project[name].num_records - 1}; '
                       f'not {records!r}')
     coherence = params.get('coherence')
-    if coherence is not None and (not isinstance(coherence, str) or coherence not in project
-                                  or kind_of(project[coherence]) not in COHERENCES):
+    unweighted = coherence == ''
+    if unweighted:
+        coherence = None
+    elif coherence is not None and (not isinstance(coherence, str) or coherence not in project
+                                    or kind_of(project[coherence]) not in COHERENCES):
         raise refused(f'{coherence!r} is not a coherence in the project')
     try:
         if shapes is not None:
@@ -100,14 +109,18 @@ def start(project: Any, params: Mapping[str, Any]) -> Fit:
             if why:
                 raise refused(why)
             records = adoptable_records(project[name], project[shapes], records)
+        if coherence is None and not unweighted:
+            coherence = project.fit_coherence(name, records)
         session = ModalFitSession(project[name], records=records, coherence=None if coherence is None
                                   else project[coherence])
+        if session.weights is None:
+            coherence = None
         if shapes is not None:
             session.adopt(project[shapes])
     except ValueError as error:
         raise refused(str(error)) from None
-    measured = np.linalg.svd(session.matrix, compute_uv=False).T
-    return Fit(session, name, shapes, measured[:CMIF_LINES], coherence)
+    measured = session.measured_singular_values()
+    return Fit(session, name, shapes, {'cmif': measured[:CMIF_LINES]}, coherence)
 
 
 def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
@@ -144,6 +157,18 @@ def act(fit: Fit, method: str, params: Mapping[str, Any]) -> None:
             if not isinstance(show, bool):
                 raise bad_request('fit.residual needs "show", true or false')
             fit.residual = show
+        elif method == 'fit.indicator':
+            indicator = params.get('indicator')
+            if not isinstance(indicator, str):
+                raise bad_request('fit.indicator needs "indicator", "cmif" or "qmif"')
+            session.set_indicator(indicator)
+            if indicator not in fit.measured:
+                fit.measured[indicator] = session.measured_singular_values()[:CMIF_LINES]
+        elif method == 'fit.complex':
+            complex_modes = params.get('complex')
+            if not isinstance(complex_modes, bool):
+                raise bad_request('fit.complex needs "complex", true or false')
+            session.set_complex(complex_modes)
     except ValueError as error:
         raise refused(str(error)) from None
 
@@ -164,7 +189,7 @@ def delete(session: Any, indices: list[int]) -> None:
     """`fit.delete`: confirmed modes taken back: each leaves the modes and the replay list, and the
     preview, fitted against a residual that is gone, is dropped."""
     for k in sorted(set(indices), reverse=True):
-        pick = (float(session.modes[k]['frequency']), float(session.modes[k]['damping']))
+        pick = session.pick(k)
         if pick in session.confirmed:
             session.confirmed.remove(pick)
         del session.modes[k]
@@ -197,9 +222,10 @@ def edit(session: Any, params: Mapping[str, Any]) -> None:
         raise bad_request('fit.edit needs "damping" or "description"')
     if damping is not None:
         value = _damping(params, 'fit.edit')
-        pick = (float(session.modes[k]['frequency']), float(session.modes[k]['damping']))
+        pick = session.pick(k)
         if pick in session.confirmed:
             session.confirmed[session.confirmed.index(pick)] = (pick[0], value)
+        session.modes[k]['pick'] = (pick[0], value)
         session.modes[k]['damping'] = value
     if description is not None:
         if not isinstance(description, str):
@@ -210,9 +236,13 @@ def edit(session: Any, params: Mapping[str, Any]) -> None:
 def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
     """`fit.publish`: the confirmed modes added to the project as a shape
     set, or put in place of the set the fit was started from; its name."""
+    from hertzforge.core.modal_test import note_window_damping
+
     if not fit.session.modes:
         raise refused('confirm a mode before publishing the fit')
     shapes = fit.session.shape_set()
+    # an FRF estimated with an exponential window: each mode notes the damping it added
+    note_window_damping(shapes, project[fit.frf])
     # what a simulated run gives is simulated, however far it is carried
     if getattr(project[fit.frf], 'source', None) is not None:
         shapes.source = project[fit.frf].source
@@ -233,8 +263,31 @@ def publish(project: Any, fit: Fit, params: Mapping[str, Any]) -> str:
         except ValueError:
             pass
     fit.shapes = added
+    fit.created = True
     _journal(project, fit)
     return added
+
+
+#: the steps that change the confirmed modes, after each of which the fit is saved
+SAVES = ('fit.confirm', 'fit.refine', 'fit.delete', 'fit.edit')
+
+
+def save(project: Any, fit: Fit) -> bool:
+    """The fit kept in the project as it goes, as the earlier toolset kept it: the confirmed
+    modes published after each change (`publish`), so nothing waits on a Publish and leaving
+    the fit loses nothing (Brandon, 2026-11-14). A set the fit added goes again when its last
+    mode is taken back; a set it was started from keeps what it had. Whether the project
+    changed."""
+    if fit.session.modes:
+        publish(project, fit, {})
+        return True
+    if fit.created and fit.shapes is not None and fit.shapes in project:
+        with project.journal_as(None):
+            project.remove(fit.shapes)
+        fit.shapes = None
+        fit.created = False
+        return True
+    return False
 
 
 def _journal(project: Any, fit: Fit) -> None:
@@ -262,23 +315,35 @@ def state(fit: Fit) -> dict[str, Any]:
                     'held': bool(pending['overridden'])},
         'preview': None if not preview else {
             'frequency': float(preview['frequency']),
-            'damping': float(preview['damping'])},
+            'damping': float(preview['damping']),
+            'mpc': _mpc(preview)},
         'modes': [{'frequency': float(mode['frequency']),
                    'damping': float(mode['damping']),
-                   'description': str(mode.get('description') or '')}
+                   'description': str(mode.get('description') or ''),
+                   'mpc': _mpc(mode)}
                   for mode in session.modes],
         'view': _view(fit),
         'mac': _mac(fit),
         'coherence': fit.coherence,
         'residual': fit.residual,
+        'indicator': session.indicator,
+        'complex': session.complex_modes,
         'half_power': _half_power(fit)}
     return out
 
 
+def _mpc(mode: Mapping[str, Any]) -> float | None:
+    """A mode's phase collinearity as the fit measured it, or None for a mode the fit did not
+    measure (adopted from a set) or one whose shape was all zero."""
+    value = mode.get('mpc')
+    return None if value is None or not np.isfinite(value) else float(value)
+
+
 def _half_power(fit: Fit) -> dict[str, Any]:
-    """The half-power reading of the residual CMIF peak under the cursor
+    """The half-power reading of the residual CMIF or QMIF peak under the cursor
     (`ModalFitSession.half_power`): the peak's frequency, the two crossings, Q and the damping they
-    give, or why it could not be read."""
+    give, or why it could not be read. On the QMIF the crossings are read at half the peak, where
+    the quadrature part falls at the half-power frequencies."""
     try:
         reading = fit.session.half_power(warn=False)
     except ValueError as error:
@@ -319,25 +384,27 @@ def _view(fit: Fit) -> dict[str, Any]:
     frf = session.frf
     f = session.frequencies
     unit = unit_text(frf.known_dim(session.rows[0])) if frf.num_records else None
-    lines = [v.series(f'CMIF {k + 1}', 'measured', *_finite(f, fit.measured[k]))
-             for k in range(len(fit.measured))]
+    label = session.indicator.upper()
+    measured = fit.measured[session.indicator]
+    lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
+             for k in range(len(measured))]
     synthesized = session.synthesis_singular_values()
     if synthesized is not None:
-        for k in range(min(len(synthesized), len(fit.measured))):
-            lines.append(v.series(f'CMIF {k + 1}, synthesized', 'measured',
+        for k in range(min(len(synthesized), len(measured))):
+            lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
                                   *_finite(f, synthesized[k]), follows=k))
     if fit.residual and session.modes:
-        residual = np.linalg.svd(session.residual_matrix(), compute_uv=False).T
+        residual = session.residual_singular_values()
         floor = residual.max() * 1e-10
         for k in range(min(len(residual), CMIF_LINES)):
             if residual[k].max() > floor:
-                lines.append(v.series(f'CMIF {k + 1}, residual', 'drive',
+                lines.append(v.series(f'{label} {k + 1}, residual', 'drive',
                                       *_finite(f, residual[k])))
     curve = session.pending_curve()
     if curve is not None and len(curve[0]):
         lines.append(v.series('Pending mode', 'reference', *_finite(*curve)))
-    return v.spectrum(f'{fit.frf}: CMIF', v.axis('Frequency', 'Hz', 'linear'),
-                      v.axis('CMIF', unit, 'log'), lines, link='frequency')
+    return v.spectrum(f'{fit.frf}: {label}', v.axis('Frequency', 'Hz', 'linear'),
+                      v.axis(label, unit, 'log'), lines, link='frequency')
 
 
 def _finite(x: Any, y: Any) -> tuple[np.ndarray, np.ndarray]:

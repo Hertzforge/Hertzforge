@@ -1,0 +1,13 @@
+{
+ "type": "response",
+ "id": 43,
+ "error": {
+  "code": "refused",
+  "reason": "level_not_available",
+  "message": "The rung at -6 dB has not passed: the ladder goes up after a pass.",
+  "detail": {
+   "rung": 1,
+   "asked": 2
+  }
+ }
+}

@@ -6,8 +6,8 @@ control law proposes the next drive and the controller checks it before it plays
 volts throughout, held under a drive ceiling and an abort that the operator gives.
 
 This guide is written for the test engineer running the test. It follows the order of a run: the
-station and channels, the pulse, the standard, the schedule, identification, control and limits,
-trains and the run's record, then the run itself. Classical shock shares its run bar, station panel,
+channels, the pulse, the standard, the schedule, identification, control and limits,
+trains and the run's record, then the run itself. Classical shock shares its run bar,
 channel table and control-law panel with Random and MIMO Random, so an engineer who has run one
 will find the others familiar.
 
@@ -40,7 +40,7 @@ whichever law it is.
 ## Opening the Test
 
 In Acquire & Control, choose **Classical Shock** from the test types. The screen has two steps,
-**Setup** and **Run**. The run bar (where the data comes from, the run's state, elapsed time,
+**Setup** and **Run**. The run bar (the run's state, elapsed time,
 level, the pulses fired and passed, who holds control, and Stop and Abort once a run is live)
 stays in view on both. The setup's sections are tabs; the summary beside every section says what
 the setup holds, what the control service worked out from it, and what is still missing, each a
@@ -50,9 +50,10 @@ click from its section.
 **Start** arms if needed, then runs identification. The setup is checked as it is edited: every
 problem shows in the section it belongs to, and a setup with errors is never accepted.
 
-## Station and Channels
+## Channels
 
-The station panel chooses the simulator or the NI hardware, as for Random. The run controls on the
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The run controls on the
 channel table's first enabled **control** row and drives its first enabled **drive** row; the
 section names both. Any other enabled row can be monitored (Limits).
 
@@ -98,6 +99,26 @@ a warning, not an error: the test may run, and longer, lower shoulders bring it 
 - **Time between pulses:** at least the largest of the cooling, settling and computing times,
   from the moment the station starts one pulse to the moment it starts the next. It also sets the
   control law's time budget, a share of it.
+
+Each pulse's record holds the compensated pulse with a quiet margin on either side: the standard's
+quiet surround or half a period of the control band's low edge, whichever is longer (50 ms at a
+10 Hz edge). Below the shaker's suspension the drive needs slow content to make the compensation,
+and it runs into the margins; the controller brings the drive to rest over the outer half of each
+margin, and a margin shorter than that slow content cut it off in a few milliseconds and rang the
+shaker ahead of the pulse.
+
+The margins never make the record longer than twice the identification's block size, and never
+go under the quiet surround. A longer record has lines between DC and the identification's first
+line that no identification line vouches for; the law holds them, and whatever slow content of the
+pulse falls on them stays uncorrected. On a 51.2 kHz station identified in 2048-sample blocks, a
+6 ms haversine's velocity change stayed 10% short for that reason. To give a low band edge its
+full margin at a high rate, raise the identification's block size (`identification.nfft`).
+
+Each pulse goes out with four blocks of silence behind it (one output buffer plus one block on the
+NI chassis); the measured record does not include them. Without that silence, the second pulse of
+a run on the NI chassis stopped on an output underflow before its record was through. The cause
+inside the driver is not known; the silence is what was shown on the bench to let every pulse of a
+train play in full.
 
 ## Identification
 

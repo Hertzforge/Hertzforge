@@ -166,7 +166,9 @@ fills in all eight fields:
 - **Seeds from:** the analysis objects it can take its inputs from, or none.
 - **Flows to:** the analysis objects it becomes, or none.
 - **Bridge test:** "row added or updated", "row not possible yet", or "no run data touched" for a
-  change on a listed path that adds nothing a run holds (a refactor, a test fix).
+  change on a listed path that adds nothing a run holds (a refactor, a test fix). As this field's
+  whole answer the words are accepted; anywhere else in a filled section they are read as the
+  untouched line, and the check fails.
 
 CI fails until the fields are there and filled in when the diff touches a listed path. A Markdown
 file can be listed by one section (`docs/hforge-format.md#channel_table`); it counts as touched

@@ -2,10 +2,14 @@ name: desktop
 
 # The desktop app (desktop/, docs/desktop-app.md): its own lint, tests and
 # dependency checks, and its installers for macOS, Windows and Linux. It is not a
-# required check. A tag v* builds them and, once every one has built, publishes a
-# release with all of them on it (the macOS images signed) and starts release.yml. A run started by hand on main builds them as a test and publishes
-# nothing; its images are artifacts, for a maintainer to try. A push to the desktop
-# branch on a maintainer's fork builds them too, unsigned: a fork has no certificate.
+# required check. A run on a tag v* builds them and, once every one has built,
+# publishes a release with all of them on it (the macOS images signed) and starts
+# release.yml. The tag workflow (tag.yml) starts that run by name when a version
+# lands on main, since the tag it makes with its own token starts no workflow; a
+# tag a maintainer pushes starts it too. A run started by hand on main builds them
+# as a test and publishes nothing; its images are artifacts, for a maintainer to
+# try. A push to the desktop branch on a maintainer's fork builds them too,
+# unsigned: a fork has no certificate.
 on:
   push:
     branches: [feature/desktop-app]

@@ -10,27 +10,43 @@ thread so the event loop stays responsive.
 Each connection has at most one project of its own (`project.*`), which
 every operation runs on and which ends with it. Table files (`tables.*`) are
 read and written by path beside it, without touching it.
+
+A plain HTTP request, one that does not ask to upgrade to WebSocket, is
+answered with the shell's built pages when the package carries them
+(`shell_folder`), so `hertzforge` with no command can open the interface in
+a browser from a pip install, or from a source checkout whose shell is built.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import importlib
 import itertools
+import json
 import logging
 import pkgutil
+import shutil
+import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from websockets.asyncio.server import Server, ServerConnection, serve
+from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Request, Response
 
+from ..drawing.viz.geometry import forget_drawings
 from . import (
+    dialogs,
     display_units,
+    drive_files,
     fitting,
     frames,
     op_progress,
@@ -39,7 +55,9 @@ from . import (
     run_files,
     run_logs,
     table_files,
+    uploads,
     verbs,
+    zoom,
 )
 from .descriptors import Operation, json_type
 from .protocol import ProtocolError, bad_request, hello, not_found, refused
@@ -64,16 +82,26 @@ def _operations() -> tuple[Operation, ...]:
 OPERATIONS: tuple[Operation, ...] = _operations()
 
 #: the requests on a connection's own project
-PROJECT_METHODS = ('project.new', 'project.open', 'project.import', 'project.save',
+PROJECT_METHODS = ('project.claim', 'project.new', 'project.open', 'project.import',
+                   'project.upload',
+                   'project.save',
                    'project.drag_out',
+                   'project.retitle',
                    'project.rename', 'project.remove', 'project.delete_parts', 'project.activate',
                    'project.duplicate', 'project.refresh',
                    'project.units', 'project.define_units', 'project.children', 'project.entity_rows',
                    'project.mesh_size', 'project.journal',
-                   'project.show', 'project.actions',
+                   'project.show', 'project.averaging', 'project.truncation',
+                   'project.actions',
                    'project.setups', 'project.save_setup', 'project.open_setup',
                    'project.channel_table', 'project.put_channel_table',
                    'project.seeds', 'project.seed')
+
+#: the requests that change no geometry, so the drawings the views kept stay good across
+#: them; any other request forgets them as it starts and as it ends
+#: (`viz.geometry.drawing_once`)
+KEEPS_DRAWINGS = frozenset({'catalog.list', 'units.system', 'op.cancel', 'project.show',
+                            'project.actions', 'project.children'})
 
 #: the largest frame a client may send; requests are small
 MAX_INCOMING = 16 * 2**20
@@ -98,6 +126,8 @@ PRELOAD = (
     'hertzforge.deform',
     # what showing a selection reaches, imported inside the core at first use
     'hertzforge.service.show',
+    # a geometry's bare and measured nodes drawn as points
+    'hertzforge.service.scans',
     # the table a selection answers with
     'hertzforge.service.action_table',
     'hertzforge.core.merge',
@@ -114,8 +144,10 @@ PRELOAD = (
     # forming its octave and coherence products
     'hertzforge.core.detect',
     'hertzforge.core.octave',
-    # fitting a modal survey's FRFs
+    # fitting a modal survey's FRFs, and noting an exponential window's
+    # damping on each published mode
     'hertzforge.core.modal_fit',
+    'hertzforge.core.modal_test',
     'hertzforge.core.partial_coherence',
     # solving a model's modes
     'hertzforge.core.sparse_solve',
@@ -155,13 +187,51 @@ SWITCH_INTERVAL = 0.001
 
 
 
-def _preview_copy(project: Any, name: str) -> Any:
-    """A project holding only a copy of geometry `name`, for an operation to act on while
-    its form is typed: nothing it does reaches the project or its journal."""
+def _typed_on(project: Any, op: Any, values: dict[str, Any]) -> Any:
+    """The geometry whose units an operation's lengths are typed in: its `geometry`, or
+    else the one the first object it names is drawn on; None when it names none."""
+    from hertzforge.core.geometry import Geometry
+
+    names = ([values['geometry']] if 'geometry' in values else
+             [values[p.name] for p in op.params if (p.kinds or p.verb) and p.name in values])
+    for name in names:
+        held = project.get(name) if isinstance(name, str) else None
+        if isinstance(held, Geometry):
+            return held
+        found = project.geometry_for(name) if held is not None else None
+        if found is not None:
+            return found[1]
+    return None
+
+
+def _preview_copy(project: Any, *names: str) -> Any:
+    """A project holding only copies of the objects `names`, for an operation to act on while
+    its form is typed: nothing it does reaches the project or its journal. Each is linked to
+    copies of the geometries linked to it, and the active geometry is copied for an object
+    with none, so a preview draws on, and matches against, the geometry Apply would."""
     from hertzforge import Project
+    from hertzforge.core.geometry import Geometry
 
     scratch = Project('preview')
-    scratch.add(name, copy.deepcopy(project[name]))
+    named = list(dict.fromkeys(names))
+    for name in named:
+        scratch.add(name, copy.deepcopy(project[name]))
+    lonely = False
+    for name in named:
+        if isinstance(project[name], Geometry):
+            continue
+        homes = [m for m in project.object_group_of(name) or ()
+                 if m != name and isinstance(project.get(m), Geometry)]
+        lonely = lonely or not homes
+        for home in homes:
+            if home not in scratch:
+                scratch.add(home, copy.deepcopy(project[home]))
+            scratch.link(home, name)
+    active = project.active_geometry
+    if lonely and active is not None and active in project:
+        if active not in scratch:
+            scratch.add(active, copy.deepcopy(project[active]))
+        scratch.active_geometry = active
     return scratch
 
 
@@ -175,8 +245,36 @@ def _said_as_preview(views: list[dict[str, Any]], units: Any) -> list[dict[str, 
         for row in view.get('rows', ()) if view.get('view') == 'reading' else ():
             if row.get('label') in AS_PREVIEW:
                 row['label'] = AS_PREVIEW[row['label']]
+        if view.get('view') == 'table':
+            # a copy's table: its rows are not the project's, so nothing is typed into it
+            view.pop('edit', None)
+            view.pop('select', None)
     display_units.convert(views, units)
     return views
+
+
+#: how long the project of a connection that broke off is kept for the browser that had it to
+#: take back (`project.claim`), as it does when it connects again a moment later. A project can
+#: hold gigabytes, so it is let go after this.
+KEPT_S = 600.0
+
+#: the keepalive: the service pings each browser this often and drops one that has not answered
+#: within the timeout (`websockets.asyncio.server.serve`'s own defaults, named here so the line
+#: that says why a connection closed can name them)
+PING_INTERVAL_S = 20.0
+PING_TIMEOUT_S = 20.0
+#: how long a closing handshake is waited for before the connection is dropped (the library's own
+#: default)
+CLOSE_TIMEOUT_S = 10.0
+
+
+@dataclass
+class Kept:
+    """A broken-off connection's project and what it reads from, until it is claimed."""
+    project: projects.OpenProject
+    fit: Any
+    uploads: uploads.Uploads
+    since: float
 
 
 class Service:
@@ -184,15 +282,46 @@ class Service:
     threads. One per process."""
 
     def __init__(self, operations: Sequence[Operation] = OPERATIONS,
-                 workers: int = 2) -> None:
+                 workers: int = 2, dialogs: bool = False) -> None:
         self.operations: dict[str, Operation] = {op.id: op for op in operations}
+        #: the clients connected now, and the event loop's time when the last one left (None
+        #: until one has come and gone): `hertzforge` with no command stops once its browser
+        #: tab has been closed for a while (`__main__._closed_for`)
+        self.connections: int = 0
+        self.last_closed: float | None = None
+        #: whether `files.choose` shows the system's file dialogs: only for `hertzforge`
+        #: with no command, whose browser is on this machine. `hertzforge serve` may run
+        #: where its client is not, and a dialog there would wait on a screen nobody sees.
+        self.dialogs: bool = dialogs
         self.executor: ThreadPoolExecutor = ThreadPoolExecutor(
             workers, thread_name_prefix='hertzforge-service')
+        #: the projects of connections that broke off, by the session that claimed them
+        self.kept: dict[str, Kept] = {}
 
     def close(self) -> None:
         """Stop the worker threads without waiting; work not yet started is
         cancelled."""
         self.executor.shutdown(wait=False, cancel_futures=True)
+        for session in list(self.kept):
+            self.kept.pop(session).uploads.close()
+
+    def keep(self, session: str, kept: Kept) -> None:
+        """Hold a broken-off connection's project for `KEPT_S`, for its session to claim."""
+        self.let_go()
+        self.kept[session] = kept
+        with contextlib.suppress(RuntimeError):
+            asyncio.get_running_loop().call_later(KEPT_S + 1.0, self.let_go)
+
+    def claim(self, session: str) -> Kept | None:
+        """The project held for `session`, now no longer held; None when there is none."""
+        self.let_go()
+        return self.kept.pop(session, None)
+
+    def let_go(self) -> None:
+        """Let go of every project held longer than `KEPT_S`."""
+        now = time.monotonic()
+        for session in [s for s, kept in self.kept.items() if now - kept.since > KEPT_S]:
+            self.kept.pop(session).uploads.close()
 
     async def in_worker(self, call: Callable[..., Any], *args: Any) -> Any:
         """`call(*args)` run on a worker thread, awaited without blocking the
@@ -208,7 +337,7 @@ class Service:
 
     def operation(self, params: Any) -> Operation:
         """The operation an `op.run` names."""
-        _only(params, ('op', 'params', 'preview'), 'op.run')
+        _only(params, ('op', 'params', 'preview', 'span'), 'op.run')
         op = self.operations.get(params.get('op'))
         if op is None:
             raise not_found(f'No operation named {params.get("op")!r}; '
@@ -228,6 +357,10 @@ def _only(params: Any, allowed: Sequence[str], method: str) -> None:
 
 #: the shortest gap between two `project.progress` events of one file
 PROGRESS_INTERVAL_S = 0.1
+
+#: the longest an operation goes without an `op.progress` event: its last one is sent again,
+#: so the shell knows it is still running through a stage that cannot count itself
+HEARTBEAT_S = 10.0
 
 
 class Connection:
@@ -256,8 +389,17 @@ class Connection:
         #: the operation running on the project, which `op.cancel` stops, and whether it was asked to
         self.running_op: str | None = None
         self.cancel_asked: bool = False
+        #: the last `op.progress` event sent: its operation, when (monotonic) and its data
+        self.progress_sent: tuple[str, float, dict[str, Any]] | None = None
         self.sending: asyncio.Lock = asyncio.Lock()
         self._seq = itertools.count(1)
+        #: the files a browser sent by their contents (`project.upload`), until it goes
+        self.uploads: uploads.Uploads = uploads.Uploads()
+        #: the session the browser named (`project.claim`): the project is kept under it when
+        #: the connection breaks off, for the same page to take back
+        self.session: str | None = None
+        #: whether the project was kept when the connection ended (`serve`)
+        self.kept: bool = False
 
     async def send(self, frame: str | bytes) -> None:
         """Send one frame, under the lock, so concurrent responses never
@@ -309,8 +451,25 @@ class Connection:
                 return
             last[0], last[1] = now, total
             data = {'op': op_id, 'done': int(done), 'total': int(total)}
+            self.progress_sent = (op_id, now, data)
             asyncio.run_coroutine_threadsafe(self.event('op.progress', data), loop)
         return report
+
+    async def heartbeat(self, op_id: str) -> None:
+        """Until cancelled, send `op_id`'s last `op.progress` event again whenever HEARTBEAT_S
+        pass without one, or a stage that cannot count itself (`total` -1) when it has sent
+        none: the shell waits on an operation for as long as these come."""
+        while True:
+            await asyncio.sleep(HEARTBEAT_S)
+            sent = self.progress_sent
+            if sent is not None and sent[0] == op_id:
+                if time.monotonic() - sent[1] < HEARTBEAT_S:
+                    continue
+                data = sent[2]
+            else:
+                data = {'op': op_id, 'done': 0, 'total': -1}
+            self.progress_sent = (op_id, time.monotonic(), data)
+            await self.event('op.progress', data)
 
     def cancel_op(self, params: Any) -> dict[str, Any]:
         """`op.cancel`: stop the operation running on the project at its next report of
@@ -319,6 +478,17 @@ class Connection:
         if self.running_op is not None:
             self.cancel_asked = True
         return {'op': self.running_op}
+
+    def _received(self, params: Any, method: str) -> tuple[dict[str, Any], bool]:
+        """`params` with the file an `upload` names in place of `path`, and whether it was
+        one: a file a browser sent by its contents (`uploads`)."""
+        if 'upload' not in params:
+            return params, False
+        if 'path' in params:
+            raise bad_request(f'{method} takes a file by its "path" or by its "upload", not both')
+        upload = self.uploads.taken(params['upload'])
+        rest = {key: value for key, value in params.items() if key != 'upload'}
+        return {**rest, 'path': upload.path}, True
 
     async def project_request(self, method: str,
                               params: Any) -> dict[str, Any]:
@@ -330,24 +500,49 @@ class Connection:
     async def _project_request(self, method: str,
                                params: Any) -> dict[str, Any]:
         call = self.service.in_worker
+        if method == 'project.claim':
+            _only(params, ('session',), method)
+            session = params.get('session')
+            if not isinstance(session, str) or not session:
+                raise bad_request('project.claim "session" must be a string that names the page')
+            self.session = session
+            kept = self.service.claim(session)
+            if kept is None:
+                return {'project': None}
+            self.uploads.close()
+            self.project, self.fit, self.uploads = kept.project, kept.fit, kept.uploads
+            return {'project': projects.summary(self.project)}
         if method == 'project.new':
             _only(params, ('title',), method)
             self.project = await call(projects.new, params)
             self.fit = None
             return {'project': projects.summary(self.project)}
+        if method == 'project.upload':
+            _only(params, ('upload', 'name', 'size', 'offset', 'data'), method)
+            return await call(self.uploads.receive, params)
         if method == 'project.open':
-            _only(params, ('path',), method)
-            self.project = await call(projects.open_file, params)
+            _only(params, ('path', 'upload'), method)
+            params, received = self._received(params, method)
+            self.project = await call(projects.open_file, params, received)
             self.fit = None
             return {'project': projects.summary(self.project)}
         if method == 'project.import':
-            _only(params, ('path', 'units'), method)
+            _only(params, ('path', 'upload', 'units', 'reference_node'), method)
+            params, received = self._received(params, method)
+            # a question the file raises is answered before it is read: the
+            # shell asks it and sends the import again with the answer
+            ask = await call(projects.import_question, params)
+            if ask is not None:
+                if self.project is None:
+                    self.project = await call(projects.new, {})
+                return {'added': [], 'ask': ask, 'project': projects.summary(self.project)}
             path = params.get('path')
             report = self.progress(path) if isinstance(path, str) else None
             self.project, added = await call(projects.import_file, self.project,
-                                             params, report)
+                                             params, report, received)
             return {'added': added, 'project': projects.summary(self.project)}
-        edits = {'project.rename': (projects.rename, ('name', 'to', 'index')),
+        edits = {'project.rename': (projects.rename, ('name', 'to', 'index', *projects.SUB_ITEMS)),
+                 'project.retitle': (projects.retitle, ('title',)),
                  'project.remove': (projects.remove, ('names',)),
                  'project.delete_parts': (projects.delete_parts, ('parts',)),
                  'project.activate': (projects.activate, ('geometry',)),
@@ -385,6 +580,12 @@ class Connection:
         if method == 'project.children':
             _only(params, ('name',), method)
             return await call(projects.children, self.project, params)
+        if method == 'project.averaging':
+            _only(params, ('name', 'averaging'), method)
+            return await call(projects.averaging, self.project, params)
+        if method == 'project.truncation':
+            _only(params, ('name', 'truncation'), method)
+            return await call(projects.truncation, self.project, params)
         if method == 'project.mesh_size':
             # the whole form comes along; only these are read
             found = await call(projects.mesh_size, self.project, params)
@@ -407,9 +608,12 @@ class Connection:
             return await call(display_units.running_in, self.units, projects.actions,
                               self.project, params)
         if method == 'project.show':
-            _only(params, ('objects', 'records', 'part', 'prefs'), method)
-            shown = await call(display_units.running_in, self.units, projects.show, self.project,
-                               params)
+            _only(params, ('objects', 'records', 'part', 'prefs', 'span'), method)
+            span = zoom.checked_span(params['span']) if params.get('span') is not None else None
+            shown, thinned = await call(zoom.drawn, span, display_units.running_in, self.units,
+                                        projects.show, self.project, params)
+            if thinned:
+                zoom.mark(shown['views'], method, params)
             display_units.convert(shown['views'], self.units)
             if verbs.part_key(params.get('part')) in ('solids', 'solid'):
                 # the solids table says its lengths in words, as Move Part's own answer does
@@ -436,6 +640,11 @@ class Connection:
         project's summary, which counts as modified when the operation
         added or removed an object."""
         op = self.service.operation(params)
+        span = zoom.checked_span(params['span']) if params.get('span') is not None else None
+        if span is not None and op.edits and not params.get('preview'):
+            # drawing a span again runs the operation again, which must change nothing; a preview
+            # runs on copies
+            raise bad_request(f'{op.id} changes the project, so it is not run again for a span')
         async with self.project_lock:
             state = self.project
             project = state.project
@@ -448,34 +657,52 @@ class Connection:
                 values['units'] = self.units
             if any(param.length or param.quantity for param in op.params):
                 values = display_units.typed_lengths(op.params, values, self.units,
-                                                     project[values['geometry']])
+                                                     _typed_on(project, op, values))
             if params.get('preview') and not op.previews:
                 raise bad_request(f'{op.id} does not preview')
             if params.get('preview'):
-                scratch = _preview_copy(project, values['geometry'])
-                return {'views': _said_as_preview(await self._ran(op, scratch, values), self.units)}
+                if op.previews_in_place and op.edits_when is not None \
+                        and not op.edits_when(values):
+                    # a preview that changes nothing needs no copy to change
+                    scratch = project
+                else:
+                    scratch = _preview_copy(project, *(
+                        values[p.name] for p in op.params
+                        if (p.kinds or p.verb) and values.get(p.name) in project))
+                views, thinned = await self._ran(op, scratch, values, span=span)
+                if thinned:
+                    zoom.mark(views, 'op.run', params)
+                return {'views': _said_as_preview(views, self.units)}
             before, journaled = list(project), len(project.journal)
             self.running_op, self.cancel_asked = op.id, False
             try:
-                views = await self._ran(op, project, values, self.op_progress(op.id))
+                views, thinned = await self._ran(op, project, values, self.op_progress(op.id),
+                                                 span=span)
             finally:
                 self.running_op, self.cancel_asked = None, False
-            if (op.edits and (op.edits_when is None or op.edits_when(values))
-                    or list(project) != before or len(project.journal) != journaled):
+            changed = (op.edits and (op.edits_when is None or op.edits_when(values))
+                       or list(project) != before or len(project.journal) != journaled)
+            if changed:
                 state.modified = True
+            elif thinned:
+                # a run that changed nothing can be run again for the span a zoomed plot shows
+                zoom.mark(views, 'op.run', params)
             display_units.convert(views, self.units)
             return {'views': views, 'project': projects.summary(state)}
 
     async def _ran(self, op: Operation, project: Any, values: dict[str, Any],
-                   report: Callable[[int, int], None] | None = None) -> list[dict]:
-        """The operation's views, with what it says of lengths in words in the display system;
-        `report` its progress (`op_progress`), which an operation's verb reports to."""
+                   report: Callable[[int, int], None] | None = None,
+                   span: tuple[float, float, int] | None = None) -> tuple[list[dict], bool]:
+        """The operation's views, with what it says of lengths in words in the display system,
+        and whether it thinned a trace (`zoom.drawn`); `report` its progress (`op_progress`),
+        which an operation's verb reports to, and `span` the part of x a zoomed plot shows."""
         from hertzforge.core.progress import Cancelled
 
+        beat = asyncio.create_task(self.heartbeat(op.id))
         try:
-            views = await self.service.in_worker(op_progress.running_with, report,
-                                                 display_units.running_in, self.units, op.run,
-                                                 project, values)
+            views, thinned = await self.service.in_worker(
+                zoom.drawn, span, op_progress.running_with, report,
+                display_units.running_in, self.units, op.run, project, values)
         except Cancelled:
             raise refused(f'{op.title} was cancelled; the project is as it was') from None
         except ProtocolError as error:
@@ -483,9 +710,11 @@ class Connection:
                 error.message = display_units.lengths_in_words(error.message, self.units)
                 error.args = (error.message,)
             raise
+        finally:
+            beat.cancel()
         if op.says_lengths:
             display_units.say_lengths(views, self.units)
-        return views
+        return views, thinned
 
     async def report_request(self, method: str, params: Any) -> dict[str, Any]:
         """Answer one `report.*` request on this connection's project."""
@@ -495,7 +724,8 @@ class Connection:
                 'report.editor': ('name', 'selected', 'theme', 'page'),
                 'report.operate': ('name', 'op', 'selected', 'theme', 'at', 'from', 'to',
                                    'kind', 'field', 'value'),
-                'report.print': ('name', 'anyway'), 'report.issue': ('name', 'step', 'path', 'anyway')}
+                'report.print': ('name', 'anyway', 'browser'),
+                'report.issue': ('name', 'step', 'path', 'anyway', 'browser')}
         _only(params, keys[method], method)
         call = self.service.in_worker
         async with self.project_lock:
@@ -586,9 +816,15 @@ class Connection:
             keys = {'fit.find': ('low', 'high'), 'fit.move': ('frequency',),
                     'fit.damping': ('damping',), 'fit.confirm': ('description',),
                     'fit.delete': ('modes',), 'fit.edit': ('mode', 'damping', 'description'),
-                    'fit.residual': ('show',)}
+                    'fit.residual': ('show',), 'fit.indicator': ('indicator',),
+                    'fit.complex': ('complex',)}
             _only(params, keys.get(method, ()), method)
             await call(fitting.act, fit, method, params)
+            if method in fitting.SAVES and await call(fitting.save, project, fit):
+                # kept in the project as it goes: the tree shows the set as modes are confirmed
+                self.project.modified = True
+                return {'fit': await call(self.fit_state, fit),
+                        'project': projects.summary(self.project)}
             return {'fit': await call(self.fit_state, fit)}
 
     async def serve(self) -> None:
@@ -623,6 +859,35 @@ class Connection:
             # the log's lock is released with the connection, so another
             # writer can take it
             self.run_log.close()
+            if self.session is not None and why_closed(self.socket) is not None:
+                # broken off, not closed by its page: the page reconnects and claims it
+                self.service.keep(self.session, Kept(self.project, self.fit, self.uploads,
+                                                     time.monotonic()))
+                self.kept = True
+            else:
+                self.uploads.close()
+
+    async def choose_files(self, params: Any) -> dict[str, Any]:
+        """`files.choose`: the system's open or save dialog on this machine, and the
+        paths chosen in it (none when cancelled). Refused where the service shows no
+        dialogs or none can be shown here, so the shell asks for a typed path."""
+        _only(params, ('purpose', 'name'), 'files.choose')
+        purpose = params.get('purpose')
+        if purpose not in dialogs.PURPOSES:
+            raise bad_request(f'files.choose takes a purpose of {", ".join(dialogs.PURPOSES)}')
+        if not self.service.dialogs:
+            raise refused('This service shows no file dialogs; type the path instead.')
+        name = params.get('name') or ''
+        if not isinstance(name, str):
+            raise bad_request('files.choose takes a name as text')
+        try:
+            # a dialog waits on the person for as long as it takes: on a thread of its own,
+            # not one of the workers an operation needs
+            paths = await asyncio.to_thread(dialogs.choose, purpose, name)
+        except dialogs.DialogUnavailable as error:
+            raise refused(f'No file dialog could be shown: {error}. Type the path '
+                          'instead.') from None
+        return {'paths': paths}
 
     async def answer(self, request: dict[str, Any]) -> None:
         """Run one request and send its response. A ProtocolError becomes an
@@ -631,6 +896,9 @@ class Connection:
         ident, method = request['id'], request.get('method')
         params = request.get('params', {})
         started = time.perf_counter()
+        keeps = method in KEEPS_DRAWINGS
+        if not keeps:
+            forget_drawings()
         try:
             if method == 'catalog.list':
                 _only(params, (), 'catalog.list')
@@ -663,6 +931,9 @@ class Connection:
                 else:
                     frame = frames.encode_text({'type': 'response', 'id': ident,
                                                 'result': result})
+            elif method == 'files.choose':
+                frame = frames.encode_text({'type': 'response', 'id': ident,
+                                            'result': await self.choose_files(params)})
             elif method == 'units.system':
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': self.units_request(params)})
@@ -685,6 +956,18 @@ class Connection:
                 result = await self.service.in_worker(table_files.request, method, params)
                 frame = frames.encode_text({'type': 'response', 'id': ident,
                                             'result': result})
+            elif method in drive_files.DRIVE_METHODS:
+                # a file by its path needs nothing of the connection; the open
+                # project's objects are read under its lock
+                if drive_files.needs_project(params):
+                    async with self.project_lock:
+                        project = self.project.project if self.project is not None else None
+                        result = await self.service.in_worker(drive_files.request, method,
+                                                              params, project)
+                else:
+                    result = await self.service.in_worker(drive_files.request, method, params)
+                frame = frames.encode_text({'type': 'response', 'id': ident,
+                                            'result': result})
             elif method in fitting.FIT_METHODS:
                 result = await self.fit_request(method, params)
                 frame = await self.service.in_worker(
@@ -699,6 +982,7 @@ class Connection:
                     f'{", ".join(fitting.FIT_METHODS)}, '
                     f'{", ".join(run_logs.RUN_LOG_METHODS)}, '
                     f'{", ".join(table_files.TABLE_METHODS)}, '
+                    f'{", ".join(drive_files.DRIVE_METHODS)}, '
                     f'{", ".join(run_files.RUN_METHODS)} and '
                     f'{", ".join(reports.REPORT_METHODS)}.')
         except ProtocolError as error:
@@ -710,6 +994,9 @@ class Connection:
             frame = _error(ident, 'internal',
                            f'{method} failed inside the service: '
                            f'{type(error).__name__}: {error}')
+        finally:
+            if not keeps:
+                forget_drawings()
         log.info('%s #%s %.3f s', method, ident, time.perf_counter() - started)
         try:
             await self.send(frame)
@@ -728,18 +1015,232 @@ def _reason(text: str) -> str:
     return text if len(data) <= 123 else data[:120].decode('utf-8', 'ignore') + '...'
 
 
+#: what the shell's build holds, by suffix; anything else is sent as bytes
+_SHELL_TYPES = {
+    '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8', '.json': 'application/json',
+    '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon',
+    '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf',
+    '.wasm': 'application/wasm', '.txt': 'text/plain; charset=utf-8',
+}
+
+
+#: the folder of the `hertzforge` package this module was loaded from
+_PACKAGE = Path(__file__).resolve().parents[1]
+
+
+def _built(folder: Path) -> float | None:
+    """When the shell in `folder` was built, in seconds since the epoch, or
+    None when it holds no `index.html`."""
+    index = folder / 'index.html'
+    if not index.is_file():
+        return None
+    # SvelteKit names every build by the clock when it started, in
+    # milliseconds, in _app/version.json. A copy of the build keeps that
+    # name while its files take the time of the copy (as `cp -R ui/build
+    # src/hertzforge/shell` gives them), so the name is read first and the
+    # page's own time only where there is none.
+    try:
+        return int(json.loads((folder / '_app' / 'version.json').read_text())['version']) / 1000
+    except (OSError, ValueError, KeyError, TypeError):
+        return index.stat().st_mtime
+
+
+def shell_folder() -> Path | None:
+    """The shell's built pages: `hertzforge/shell` in an installed package
+    (the release workflow builds it into the wheel), or `ui/build` in a
+    source checkout after `npm --prefix ui run build`. None when neither
+    holds an `index.html`.
+
+    A source checkout can hold both, and neither is rebuilt when the
+    sources change, so the one built last is served: the build
+    `shell_stale` asks for is then the one that opens, whatever older copy
+    lies in the package. Of two builds of one time it is the package's."""
+    folders = (_PACKAGE / 'shell', _PACKAGE.parents[1] / 'ui' / 'build')
+    built = [(when, folder) for folder in folders if (when := _built(folder)) is not None]
+    # max keeps the first of equal times
+    return max(built, key=lambda pair: pair[0])[1] if built else None
+
+
+def shell_stale(folder: Path) -> str | None:
+    """One line saying the shell built in `folder` is older than the shell's
+    sources, with the command that builds it again, or None when it is not.
+    The sources are the files of `ui/src` and `ui/static` in a source
+    checkout; an installed package has none beside it, so nothing is said
+    there.
+
+    A source checkout runs the service's Python as it stands and the shell
+    from its last build, so once the sources have changed the service can
+    send the built shell a view it draws only in part, and nothing on the
+    screen says why."""
+    root = _PACKAGE.parents[1]
+    # Judged by the files' own times, not by the commit: git gives every file
+    # it changes on a pull or a checkout the time it wrote it, an edit that is
+    # not committed counts too, and it needs neither git on the path, nor the
+    # network, nor a build that records its commit.
+    changed = max((entry.stat().st_mtime for part in ('src', 'static')
+                   for entry in (root / 'ui' / part).rglob('*') if entry.is_file()),
+                  default=None)
+    built = _built(folder)
+    if changed is None or built is None or changed <= built:
+        return None
+    where = folder.relative_to(root).as_posix() if folder.is_relative_to(root) else str(folder)
+    return (f'The interface in {where} was built before the latest change to its sources in '
+            'ui/src, so parts of it may not work with this code. Build it again with '
+            '`npm --prefix ui run build`, then start hertzforge again.')
+
+
+def shell_sources() -> Path | None:
+    """The shell's sources beside the package, `ui`, in a source checkout,
+    which holds `ui/src`; None in an installed package, which has none."""
+    ui = _PACKAGE.parents[1] / 'ui'
+    return ui if (ui / 'src').is_dir() else None
+
+
+def _packages_installed(ui: Path) -> bool:
+    """Whether the shell's packages in `ui/node_modules` are the ones its
+    lockfile names: every package the lockfile needs on any machine is
+    there, at its version. A package marked optional is one npm leaves out
+    on other platforms, so it is not asked for."""
+    try:
+        wanted = json.loads((ui / 'package-lock.json').read_text())['packages']
+        # npm keeps what it installed in this file of its own
+        have = json.loads((ui / 'node_modules' / '.package-lock.json').read_text())['packages']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    # Compared by content, not by the files' times: a pull rewrites the
+    # lockfile, and gives it a new time, whenever any line of it changes
+    return all(name in have and have[name].get('version') == entry.get('version')
+               for name, entry in wanted.items()
+               if name.startswith('node_modules/') and not entry.get('optional'))
+
+
+def shell_unbuildable() -> str | None:
+    """Why the shell of a source checkout cannot be built here without
+    downloading anything, with what to run, or None when it can: Node.js is
+    on the path and the shell's packages are installed as its lockfile
+    names them.
+
+    Installing the packages (`npm ci --prefix ui`) downloads them, which a
+    machine on a closed network cannot do and should not be made to try at
+    start, so that is named and not run."""
+    if shutil.which('npm') is None:
+        return ('Node.js is not on the PATH, so the interface is not built again here: build it '
+                'with `npm --prefix ui run build`, then start hertzforge again.')
+    if not _packages_installed(_PACKAGE.parents[1] / 'ui'):
+        return ("The interface's packages are not the ones ui/package-lock.json names, so it is "
+                'not built again here. Install them with `npm ci --prefix ui`, which downloads '
+                'them, then start hertzforge again.')
+    return None
+
+
+def build_shell() -> str | None:
+    """Build the shell of a source checkout from its sources, as
+    `npm --prefix ui run build` does, where `shell_unbuildable` finds
+    nothing in the way. None once it is built, or else one line saying why
+    it was not."""
+    why = shell_unbuildable()
+    if why is not None:
+        return why
+    # a failed build is said in words, with its last line, and the older build served
+    done = subprocess.run([shutil.which('npm'), 'run', 'build'], cwd=_PACKAGE.parents[1] / 'ui',
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        said = (done.stderr or done.stdout or '').strip().splitlines()
+        return ('Building the interface failed' + (f': {said[-1].strip()}' if said else '')
+                + '. `npm --prefix ui run build` shows the whole of it.')
+    return None
+
+
+def shell_response(folder: Path, request: Request) -> Response | None:
+    """The file a plain GET asks for from the shell's `folder`, or None for
+    a WebSocket upgrade, which the protocol handles. The shell is a
+    single-page app, so a path with no suffix gets `index.html`; a missing
+    file with a suffix is a 404, and nothing outside `folder` is served."""
+    if 'websocket' in request.headers.get('Upgrade', '').lower():
+        return None
+    root = folder.resolve()
+    wanted = unquote(urlsplit(request.path).path).lstrip('/')
+    target = (root / wanted).resolve()
+    if not target.is_relative_to(root):
+        return _plain(404, 'Not Found', b'not found')
+    if not target.is_file():
+        if Path(wanted).suffix:
+            return _plain(404, 'Not Found', b'not found')
+        target = root / 'index.html'
+    body = target.read_bytes()
+    headers = Headers()
+    headers['Content-Type'] = _SHELL_TYPES.get(target.suffix, 'application/octet-stream')
+    headers['Content-Length'] = str(len(body))
+    # the hashed bundles under _app/immutable never change; the page that
+    # names them must be fetched afresh so an upgrade is seen
+    headers['Cache-Control'] = ('max-age=31536000, immutable' if '/immutable/' in target.as_posix()
+                                else 'no-cache')
+    return Response(200, 'OK', headers, body)
+
+
+def _plain(status: int, reason: str, body: bytes) -> Response:
+    headers = Headers()
+    headers['Content-Type'] = 'text/plain; charset=utf-8'
+    headers['Content-Length'] = str(len(body))
+    return Response(status, reason, headers, body)
+
+
 async def start(service: Service, host: str = '127.0.0.1',
-                port: int = 8791) -> Server:
+                port: int = 8791, shell: Path | None = None) -> Server:
     """A listening server (port 0 picks a free one; `server.sockets` says
-    which). It changes nothing beyond the server: the process that serves
-    calls `preload` and sets `SWITCH_INTERVAL` first (`__main__._serve`)."""
+    which). With `shell`, a plain HTTP request is answered from that folder
+    of built pages (`shell_response`). It changes nothing beyond the server:
+    the process that serves calls `preload` and sets `SWITCH_INTERVAL` first
+    (`__main__._serve`)."""
 
     async def handler(socket: ServerConnection) -> None:
         log.info('connection from %s', socket.remote_address)
-        await Connection(service, socket).serve()
-        log.info('connection from %s closed', socket.remote_address)
+        service.connections += 1
+        connection = Connection(service, socket)
+        try:
+            await connection.serve()
+        finally:
+            service.connections -= 1
+            if not service.connections:
+                service.last_closed = asyncio.get_running_loop().time()
+        why = why_closed(socket)
+        if why is None:
+            log.info('connection from %s closed', socket.remote_address)
+        else:
+            kept = (f' Its project is kept for {KEPT_S / 60:.0f} minutes for the page to take '
+                    'back when it connects again.' if connection.kept else '')
+            log.warning('The connection to the browser closed: %s.%s', why, kept)
 
     # no per-message compression: loopback, and deflating a dense model's
     # shapes would run on the event loop
+    def pages(_connection: ServerConnection, request: Request) -> Response | None:
+        return shell_response(shell, request) if shell is not None else None
+
     return await serve(handler, host, port, compression=None,
-                       max_size=MAX_INCOMING)
+                       max_size=MAX_INCOMING, process_request=pages,
+                       ping_interval=PING_INTERVAL_S, ping_timeout=PING_TIMEOUT_S,
+                       close_timeout=CLOSE_TIMEOUT_S)
+
+
+def why_closed(socket: ServerConnection) -> str | None:
+    """Why a connection ended, for the line the service writes; None when either side closed it
+    as a page or a service going away does (a tab closed or reloaded, the service stopped)."""
+    received = socket.protocol.close_rcvd
+    sent = socket.protocol.close_sent
+    if received is not None and (sent is None or socket.protocol.close_rcvd_then_sent):
+        if received.code in (1000, 1001):
+            return None
+        said = f': {received.reason}' if received.reason else ''
+        return f'the browser closed it with code {received.code}{said}'
+    if sent is not None:
+        if sent.code == 1001:
+            return None
+        if sent.code == 1011 and 'keepalive' in sent.reason:
+            return (f'the browser did not answer the service\'s keepalive ping within '
+                    f'{PING_TIMEOUT_S:g} s, as a browser or computer that is paused, asleep '
+                    'or short of memory does')
+        said = f': {sent.reason}' if sent.reason else ''
+        return f'the service closed it with code {sent.code}{said}'
+    return ('it broke off with no closing handshake from either side, as when the browser\'s '
+            'page is ended or the network between them fails')

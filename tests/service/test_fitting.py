@@ -112,7 +112,9 @@ def test_a_fit_runs_over_the_socket_and_ends_with_its_project(validate):
         ('fit.start', {'frf': 'FRF'}),
         ('fit.fit', {}),
         ('fit.confirm', {}),
-        ('fit.publish', {'name': 'Plate Modes'}),
+        ('fit.confirm', {}),
+        ('fit.delete', {'modes': [1]}),
+        ('fit.delete', {'modes': [0]}),
         ('project.new', {}),
         ('fit.find', {}),
         ('fit.end', {}),
@@ -122,14 +124,21 @@ def test_a_fit_runs_over_the_socket_and_ends_with_its_project(validate):
     started = results[2]['result']
     validate(frames.to_wire(started)[0], 'fitResult')
     assert started['fit']['view']['series'][0]['name'] == 'CMIF 1'
-    assert results[4]['result']['fit']['modes']
-    published = results[5]['result']
-    validate(frames.to_wire(published)[0], 'fitPublishResult')
-    assert published['name'] == 'Plate Modes'
-    assert 'Plate Modes' in [o['name'] for o in published['project']['objects']]
-    assert published['project']['modified']
-    assert 'needs a fit under way' in results[7]['error']['message']
-    assert results[8]['result'] == {}
+    assert 'project' not in started and 'project' not in results[3]['result']
+    # kept in the project as modes are confirmed, with no Publish (Brandon, 2026-11-14)
+    confirmed = results[4]['result']
+    validate(frames.to_wire(confirmed)[0], 'fitResult')
+    assert confirmed['fit']['modes'] and confirmed['fit']['shapes'] == 'FRF Modes'
+    assert 'FRF Modes' in [o['name'] for o in confirmed['project']['objects']]
+    assert confirmed['project']['modified']
+    assert len(results[5]['result']['fit']['modes']) == 2
+    assert 'FRF Modes' in [o['name'] for o in results[6]['result']['project']['objects']]
+    # the set the fit added goes with its last mode
+    emptied = results[7]['result']
+    assert 'FRF Modes' not in [o['name'] for o in emptied['project']['objects']]
+    assert emptied['fit']['shapes'] is None
+    assert 'needs a fit under way' in results[9]['error']['message']
+    assert results[10]['result'] == {}
 
 
 def test_a_fit_ends_when_its_frf_leaves_the_project():
@@ -220,6 +229,33 @@ def test_the_residual_cmif_is_drawn_on_request(project, validate):
     assert state['residual'] and 'CMIF 1, residual' in names()
 
 
+def test_the_fit_is_drawn_on_the_qmif_on_request(project, validate):
+    fit = _two_confirmed(project)
+    fitting.act(fit, 'fit.residual', {'show': True})
+    assert fitting.state(fit)['indicator'] == 'cmif'
+    fitting.act(fit, 'fit.indicator', {'indicator': 'qmif'})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    view = state['view']
+    assert state['indicator'] == 'qmif' and view['title'] == 'FRF: QMIF'
+    assert view['y']['label'] == 'QMIF'
+    names = [s['name'] for s in view['series']]
+    assert {'QMIF 1', 'QMIF 1, synthesized', 'QMIF 1, residual', 'Pending mode'} <= set(names)
+    assert not any(name.startswith('CMIF') for name in names)
+    # the measured curve is the quadrature part's, not the CMIF's
+    session = fit.session
+    expected = np.linalg.svd(session.matrix.imag, compute_uv=False).T[0]
+    first = next(s for s in view['series'] if s['name'] == 'QMIF 1')
+    kept = expected > 0
+    np.testing.assert_allclose(first['y'], expected[kept], rtol=1e-9)
+    fitting.act(fit, 'fit.indicator', {'indicator': 'cmif'})
+    assert fitting.state(fit)['view']['title'] == 'FRF: CMIF'
+    with pytest.raises(ProtocolError, match='"indicator"'):
+        fitting.act(fit, 'fit.indicator', {})
+    with pytest.raises(ProtocolError, match="not 'nmif'"):
+        fitting.act(fit, 'fit.indicator', {'indicator': 'nmif'})
+
+
 def test_the_half_power_reading_is_under_the_cursor(project):
     fit = fitting.start(project, {'frf': 'FRF'})
     reading = fitting.state(fit)['half_power']
@@ -242,6 +278,12 @@ def test_a_fit_weighted_by_coherence(validate):
     assert out['coherence'] == coherence
     with pytest.raises(ProtocolError, match='is not a coherence'):
         fitting.start(project, {'frf': frf, 'coherence': 'Time History'})
+    # nothing named: the project's own choice, as the earlier toolset weighted a fit with
+    # nothing asked (Brandon, 2026-11-14); empty is unweighted
+    chosen = fitting.start(project, {'frf': frf})
+    assert chosen.coherence == coherence and chosen.session.weights is not None
+    plain = fitting.start(project, {'frf': frf, 'coherence': ''})
+    assert plain.coherence is None and plain.session.weights is None
 
 
 def _through_the_server(*requests):
@@ -316,14 +358,56 @@ def test_edit_fit_refuses_a_set_sharing_no_dofs_and_leaves_it_alone():
     assert project['FE'].coordinate == ['7Z+', '8Z+']
 
 
-def test_edit_fit_refuses_a_complex_set_and_says_so_before_it_is_clicked():
+def test_edit_fit_takes_a_complex_set_as_complex_modes_with_their_modal_a(validate):
+    # each mode's own modal A is carried, so the set comes back as it went in and its modes
+    # leave nothing of the FRF they synthesize
+    modal_a = [2j * 2 * np.pi * f * np.sqrt(1 - z ** 2) * 1.5
+               for f, z in zip([20.0, 50.0, 90.0], [0.01, 0.02, 0.015])]
+    complex_set = ShapeSet([20.0, 50.0, 90.0], [0.01, 0.02, 0.015], DOFS,
+                           PHI * np.exp(0.3j * np.arange(len(DOFS)))[None, :],
+                           modal_mass=modal_a, mass_unit='kg')
+    project = _project_of(H=_frf(truth=complex_set), C=complex_set)
+    assert _row_of(project, ['H', 'C'], 'self.edit_fit')['ready']
+    fit = fitting.start(project, {'frf': 'H', 'shapes': 'C'})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    assert state['complex'] and len(state['modes']) == 3
+    session = fit.session
+    assert np.linalg.norm(session.residual_matrix()) < 1e-9 * np.linalg.norm(session.matrix)
+    published = session.shape_set()
+    assert published.is_complex
+    assert np.allclose(published.modal_mass, modal_a)
+    assert np.allclose(published.shape_matrix, complex_set.shape_matrix)
+    with pytest.raises(ProtocolError, match='take them back'):
+        fitting.act(fit, 'fit.complex', {'complex': False})
+
+
+def test_edit_fit_refuses_a_complex_set_with_no_modal_a_and_says_so_before_it_is_clicked():
     complex_set = ShapeSet([20.0, 50.0, 90.0], [0.01, 0.02, 0.015], DOFS, PHI * np.exp(0.2j),
-                           modal_mass=[2j, 2j, 2j], mass_unit='kg')
+                           modal_mass=[2j, 0.0, 2j], mass_unit='kg')
     project = _project_of(H=_frf(), C=complex_set)
     row = _row_of(project, ['H', 'C'], 'self.edit_fit')
-    assert not row['ready'] and 'complex' in row['reason']
-    with pytest.raises(ProtocolError, match='complex'):
+    assert not row['ready'] and 'modal A' in row['reason']
+    with pytest.raises(ProtocolError, match='modal A'):
         fitting.start(project, {'frf': 'H', 'shapes': 'C'})
+
+
+def test_the_kind_of_mode_is_chosen_before_the_first_confirm(project, validate):
+    fit = fitting.start(project, {'frf': 'FRF'})
+    assert fitting.state(fit)['complex'] is False
+    fitting.act(fit, 'fit.complex', {'complex': True})
+    fitting.act(fit, 'fit.confirm', {})
+    state = fitting.state(fit)
+    validate(frames.to_wire(state)[0], 'fitState')
+    assert state['complex'] is True
+    assert fit.session.modes[0]['shape'].dtype == np.complex128
+    with pytest.raises(ProtocolError, match='1 mode is confirmed as complex modes'):
+        fitting.act(fit, 'fit.complex', {'complex': False})
+    with pytest.raises(ProtocolError, match='"complex", true or false'):
+        fitting.act(fit, 'fit.complex', {'complex': 'yes'})
+    name = fitting.publish(project, fit, {})
+    assert project[name].is_complex
+    assert 'complex_modes=True' in project.journal[-1]
 
 
 def test_edit_fit_keeps_the_dofs_it_does_not_fit_and_what_else_the_set_held():
@@ -568,7 +652,7 @@ def test_coherence_keeps_a_noisy_channels_lines_from_being_offered_and_fit(seed)
     found = [mode['frequency'] for mode in weighted.modes]
     assert found == pytest.approx([20.0, 50.0, 90.0], abs=0.25)
     shapes = np.array([mode['shape'] for mode in weighted.modes])
-    plain_found = np.array([mode['frequency'] for mode in _fitted(project).modes])
+    plain_found = np.array([mode['frequency'] for mode in _fitted(project, coherence='').modes])
     off = np.abs(np.array(found) - [20.0, 50.0, 90.0]).max()
     assert off < 0.1 * np.abs(plain_found - [20.0, 50.0, 90.0]).max(), 'plain it chases the noise'
     good = [0, 1, 3]
@@ -585,7 +669,7 @@ def test_coherence_moves_a_noisy_channels_shape_toward_its_better_lines():
     gamma[2, bad] = 0.1
     project = _project_of(H=measured, C=MultipleCoherence(LINES, gamma, response_dof=DOFS))
     error = {}
-    for label, more in (('plain', {}), ('weighted', {'coherence': 'C'})):
+    for label, more in (('plain', {'coherence': ''}), ('weighted', {'coherence': 'C'})):
         fit = fitting.start(project, {'frf': 'H', **more})
         fitting.act(fit, 'fit.move', {'frequency': 50.0})
         fitting.act(fit, 'fit.confirm', {})
@@ -630,3 +714,19 @@ def test_an_frf_of_two_quantities_is_not_fitted_and_the_rows_say_why(project):
     assert not rows['self.fit']['ready'] and 'a fit takes one quantity' in rows['self.fit']['reason']
     with pytest.raises(ProtocolError, match='a fit takes one quantity'):
         fitting.start(project, {'frf': 'FRF'})
+
+
+def test_each_mode_carries_the_phase_collinearity_it_was_fitted_from(project, validate):
+    # measured on the fit, so a mode adopted from a set has none, and the state says so
+    fit = fitting.start(project, {'frf': 'FRF'})
+    fitting.act(fit, 'fit.fit', {})
+    previewed = fitting.state(fit)
+    assert 0.0 < previewed['preview']['mpc'] <= 1.0
+    fitting.act(fit, 'fit.confirm', {})
+    confirmed = fitting.state(fit)
+    validate(frames.to_wire(confirmed)[0], 'fitState')
+    assert confirmed['modes'][0]['mpc'] == pytest.approx(previewed['preview']['mpc'])
+    name = fitting.publish(project, fit, {})
+    edit = fitting.state(fitting.start(project, {'frf': 'FRF', 'shapes': name}))
+    validate(frames.to_wire(edit)[0], 'fitState')
+    assert edit['modes'][0]['mpc'] is None

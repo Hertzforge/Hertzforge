@@ -16,7 +16,8 @@ from hertzforge.units import signed
 
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .parsing import parse_numbers
+from .ops_project import picks_param
+from .parsing import parse_numbers, parse_optional_picks
 from .protocol import refused
 from .waterfalls import unit_text
 
@@ -152,6 +153,15 @@ def sine_extraction(project: Any, params: dict[str, Any]) -> list[dict]:
 THRESHOLD = Param('threshold', 'Threshold', 'number', default=3.0, min=0.1, step=0.5, unit='dB')
 
 
+def picked_dofs(grouped: Any, text: str) -> set[str] | None:
+    """The control DOFs picked under a sine specification or a level set,
+    numbered as the tree lists them (`sine_dofs`); None for every DOF when
+    `text` is blank."""
+    dofs = sine_dofs(grouped)
+    picks = parse_optional_picks(text, len(dofs), 'channel')
+    return None if picks is None else {dofs[i] for i in picks}
+
+
 def sine_dofs(grouped: Any) -> list[str]:
     """The control DOFs a sine specification or a level set covers, in
     order: the specification's own, or the union of its levels', since a
@@ -250,6 +260,17 @@ def level_error(project: Any, params: dict[str, Any]) -> list[dict]:
     if not matched:
         raise refused(f'{levels_name} holds no tone of {spec_name} '
                       f'({", ".join(tones)})')
+    # the control DOFs picked under either, every DOF of one picked whole
+    wanted = [dofs for dofs in (picked_dofs(spec, params.get('specification_records', '')),
+                                picked_dofs(levels, params.get('levels_records', '')))
+              if dofs is not None]
+    if wanted:
+        dofs = set.intersection(*wanted)
+        matched = [level.kept([i for i, dof in enumerate(level.response_dof)
+                               if str(dof) in dofs])
+                   for level in matched if any(str(dof) in dofs for dof in level.response_dof)]
+        if not matched:
+            raise refused(f'no level of {levels_name} is at a DOF picked')
     tone = _nth(tones, params['tone'], 'tone', spec_name)
     lines, unit = sine_lines(spec, tone, matched)
     levels_view = v.spectrum(f'{tone}: the extracted levels against the requirement of '
@@ -934,7 +955,7 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
                        {'label': 'Frequency', 'ticks': [f'{f:.4g} Hz'
                                                         for f in frequencies[::-1]]},
                        {'label': 'Time', 'ticks': [f'{t:.4g} s' for t in clock]},
-                       magnitude[::-1], f'{history.ordinate_dim[row]}'
+                       magnitude[::-1], str(history.ordinate_dim[row]).capitalize()
                        + (f' [{unit}]' if unit else ''), (0.0, top if top > 0.0 else 1.0))
     surface = v.waterfall(
         f'Scalogram of {name}, {label}', v.axis('Time', 's', 'linear'),
@@ -1002,25 +1023,50 @@ def _shock_views(name: str, history: Any, params: dict[str, Any]) -> list[dict]:
     span (`ops_settings._trace`), the whole history on the stage with the
     same spans (`waterfalls.waterfall_view`), and the windows read. Dragging
     a window's middle slides it and an edge moves that edge, through Shock
-    Window; a record a file cut into captures has its events settled, and
-    its windows are shown but not dragged."""
+    Window. Each window says the gap it is held in, from where the window
+    before it closes to where the next one opens, or the record's end, so
+    it stops there while it is dragged as it will when it is let go
+    (`core.shocks.held_apart`), and the figures an edge let go is sent to
+    (`_clock_figures`). A record a file cut into captures has its events
+    settled, and its windows are shown but not dragged."""
     from .ops_settings import _trace
     from .waterfalls import waterfall_view
 
     record = _record(history, params.get('record', 1), name)
     origin = float(history.abscissa[0])
     settled = history.split_into_frames
+    shocks = tuple(history.shocks or ())
+    opens = [origin, *(origin + shock.stop for shock in shocks[:-1])]
+    closes = [*(origin + shock.start for shock in shocks[1:]), float(history.abscissa[-1])]
+    figures = _clock_figures(history)
     regions = [v.region(origin + shock.start, origin + shock.stop, 'span', f'Shock {k + 1}',
                         None if settled else v.dragging(
                             'project.set_shock', {'history': name, 'shock': k + 1,
-                                                  'record': record + 1}, 'start', 'stop'))
-               for k, shock in enumerate(history.shocks or ())]
+                                                  'record': record + 1}, 'start', 'stop'),
+                        between=None if settled else (opens[k], closes[k]),
+                        figures=None if settled else figures)
+               for k, shock in enumerate(shocks)]
     stage = waterfall_view(name, history)
     stage.pop('quantities', None)
     stage.pop('quantity', None)
     if regions:
         stage['regions'] = regions
     return [_trace(history, name, record, regions), stage, _shocks_reading(name, history)]
+
+
+def _clock_figures(history: Any) -> int | None:
+    """The significant figures that say a time anywhere on the record's
+    clock to within one sample, and to no less than a tenth of one: what an
+    edge let go on the plot is sent to. A pointer is let go at a pixel, many
+    samples wide, and the time it reads to sixteen figures is not one anyone
+    chose; rounded here, the window stored is the one its form then shows.
+    None for a record too short to have a sample spacing."""
+    times = np.asarray(history.abscissa, dtype=float)
+    if times.size < 2 or not times[-1] > times[0]:
+        return None
+    spacing = (times[-1] - times[0]) / (times.size - 1)
+    latest = max(abs(float(times[0])), abs(float(times[-1])))
+    return max(1, int(np.ceil(np.log10(latest / spacing))) + 1)
 
 
 def shocks(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -1117,7 +1163,8 @@ OPERATIONS = (
         summary='Extracted sine levels against the specification they were controlled to: '
                 'one tone\'s levels over its requirement, and each channel\'s RMS deviation '
                 'in dB across the sweep.',
-        params=(SWEEP, LEVELS, TONE, THRESHOLD), outputs=('spectrum', 'reading'),
+        params=(SWEEP, LEVELS, TONE, THRESHOLD, picks_param('specification'),
+                picks_param('levels')), outputs=('spectrum', 'reading'),
         run=level_error),
     Operation(
         id='project.sine_distortion', title='Distortion', workspace='sine',
@@ -1176,8 +1223,9 @@ OPERATIONS = (
         outputs=('waterfall', 'matrix', 'spectrum', 'reading'), run=wavelet),
     Operation(
         id='project.set_shock', title='Shock Window', workspace='shock',
-        summary='One shock window typed by its start and stop on the record\'s clock, held '
-                'off its neighbors; one past the last adds a window.',
+        summary='One shock window typed by its start and stop on the record\'s clock, or '
+                'dragged on the plot, held off its neighbors; one past the last adds a '
+                'window.',
         params=(HISTORY, SHOCK, START, STOP, SHOWN),
         outputs=('spectrum', 'waterfall', 'reading'), run=set_shock, edits=True),
     Operation(

@@ -824,6 +824,53 @@ def _captioned(block):
     return {**block, 'record_caption': True}
 
 
+def _full_level(measured, name, against, objects, object_groups):
+    """(the measurement a comparison with `against` reads, the records
+    of `measured` it holds): the records its run kept at full level
+    when it is compared with a spectral specification and its run kept
+    one (`run_records.full_level_records`), else `measured` itself and
+    None. A Random run keeps an earlier spectrum a step below full
+    level and a last one after the controlled stop ramped down, and
+    pairing by channel took the first."""
+    from ..core.data import Specification
+    from .run_records import full_level_records
+
+    if not isinstance(against, Specification) or not name:
+        return measured, None
+    records = full_level_records(objects, name, object_groups)
+    if records is None:
+        return measured, None
+    return measured.kept(records), records
+
+
+def _records_onto(built, records):
+    """Put the records a figure names for its caption (`_record`,
+    `_records`) back on the object's own numbering, after the figure
+    was drawn from a copy holding only `records` (`_full_level`)."""
+    if built is None or records is None:
+        return
+
+    def back(held):
+        return (records[int(held)] if np.ndim(held) == 0
+                else [records[int(r)] for r in held])
+
+    def figure(drawn):
+        for channel in drawn.get('channels') or []:
+            if isinstance(channel, dict) and channel.get('_record') is not None:
+                channel['_record'] = back(channel['_record'])
+        if drawn.get('_records'):
+            drawn['_records'] = back(drawn['_records'])
+
+    for drawn in built if isinstance(built, list) else [built]:
+        if drawn.get('kind') == 'grid':
+            for row in drawn.get('rows') or []:
+                for column in row.get('cells') or []:
+                    for cell in column:
+                        figure(cell)
+        else:
+            figure(drawn)
+
+
 def _build_block(block, objects, us, object_groups=None):
     from ..core.report import resolve_binding
 
@@ -833,7 +880,13 @@ def _build_block(block, objects, us, object_groups=None):
     resolved = {key: (resolve_binding(block.get(key), objects, object_groups)
                       or '')
                 for key in ('source', 'geometry', 'shapes', 'dofs_source',
-                            'measured', 'specification') if block.get(key)}
+                            'measured', 'specification', 'channels')
+                if block.get(key)}
+    if block.get('kind') == 'scene' and 'channels' not in block:
+        # a scene draws the sensors of the basis channel table, a
+        # report saved before scenes named one included
+        resolved['channels'] = resolve_binding(
+            '@basis:ChannelTable', objects, object_groups) or ''
     block = {**block, **resolved}
     if block.get('caption'):
         # captions carry live references too — a filtered-transients
@@ -853,15 +906,17 @@ def _build_block(block, objects, us, object_groups=None):
         source = objects.get(block.get('source'))
         if source is None:
             return None
+        drawn, records = _full_level(source, block.get('source'),
+                                     objects.get(block.get('specification') or ''),
+                                     objects, object_groups)
         if block.get('grid'):
             geometry = objects.get(
                 resolve_binding('@basis:Geometry', objects, object_groups) or '')
-            built = _grid_block(block, source, objects, us, geometry)
-            if built is not None and block.get('record_caption'):
-                _caption_figures(built, block, source, objects, us)
-            return _without_records(built)
-        built = _plot_block(block, source, objects, us)
+            built = _grid_block(block, drawn, objects, us, geometry)
+        else:
+            built = _plot_block(block, drawn, objects, us)
         if built is not None and block.get('record_caption'):
+            _records_onto(built, records)
             _caption_figures(built, block, source, objects, us)
         return _without_records(built)
     if kind == 'scene':
@@ -916,6 +971,8 @@ def _build_block(block, objects, us, object_groups=None):
         measured = objects.get(block.get('measured'))
         if source is None or measured is None:
             return None
+        measured, _records = _full_level(measured, block.get('measured'), source,
+                                         objects, object_groups)
         return _bars_block(block, source, measured, us)
     if kind == 'pairs':
         return _pairs_block(block, objects)
@@ -987,7 +1044,12 @@ def block_caption(block: Mapping[str, Any], objects: Mapping[str, Any],
         if measured is None:
             return None
     if kind == 'spectrum' and isinstance(against, Specification):
-        pairs = [mi for _label, si, mi in matched_records(against, source)
+        from .run_records import full_level_records
+
+        # the records the figure compares (`_full_level`)
+        kept = full_level_records(objects, name or '', object_groups)
+        pairs = [mi for _label, si, mi
+                 in matched_records(against, source, measured_records=kept)
                  if not named or _channel_label(against, si) == str(named)]
         if not pairs:
             return None
@@ -1044,7 +1106,8 @@ def _caption_figures(built, block, source, objects, us):
     spectrum the run, the estimate, the resolution, the window and the
     DOF), and each cell says only its own channel's rows (the caption's
     `CHANNEL_ROWS`), so eight cells do not repeat the same five lines
-    eight times.
+    eight times. A plot drawn against a requirement leaves those rows
+    out: its channel is its title, and the requirement is drawn on it.
 
     A measured spectrum, a shock response spectrum, a sine level and a
     time history have one (`report_caption.caption_kind`), and only
@@ -1076,9 +1139,13 @@ def _caption_figures(built, block, source, objects, us):
         return caption_of(name, records, specification=specification,
                           per_octave=octave, unit_system=us, **extra)
 
+    # Brandon, 2026-11-18: no Channel, Location and axis or Requirement
+    # lines under a plot against a requirement
+    quiet = () if against is None else ('Channel', 'Location and axis', 'Requirement')
+
     def rows(caption, only=None):
         return [list(row) for row in caption.rows()
-                if only is None or row[0] in only]
+                if (only is None or row[0] in only) and row[0] not in quiet]
 
     def channels_of(figure):
         return [channel for channel in figure.get('channels') or []
@@ -1253,6 +1320,7 @@ def _stage_page(block, source, objects, us, caption, page):
     # With a `floor` it is the paired stage instead: the two
     # objects met station by station, overlaid or divided, which
     # is the same choice the app's bar offers over two PSDs.
+    from ..core.data import TimeHistory
     from ..drawing.viz.waterfall import (
         STAGE,
         stage_basis,
@@ -1342,6 +1410,15 @@ def _stage_page(block, source, objects, us, caption, page):
         drawing = chosen[page * MAX_STAGE_RECORDS:
                          (page + 1) * MAX_STAGE_RECORDS]
         per_record = _stage_budget(len(drawing))
+        if isinstance(source, TimeHistory):
+            # a record's stage is read as its flat figure is, for where the
+            # run was at level and how the frames sat on it, and costs what
+            # the flat figure costs: half its points, since a point on the
+            # stage is stored with its depth. At the stage's two million the
+            # plate's random report was 33 MB, 5.5 MB flat (Brandon,
+            # 2026-11-18, time data in 3-D; 2026-09-20, the size)
+            per_record = min(per_record,
+                             max(TIME_FIGURE_POINTS // 2 // max(len(drawing), 1), 512))
         arrays = waterfall_arrays(
             source, drawing, us, block.get('component', 'magnitude'),
             budget=per_record,
@@ -2421,6 +2498,12 @@ def _scene_home(geometry):
             for axis in geometry.opening_view.basis()]
 
 
+#: past this many drawn nodes a scene leaves its node dots off unless told otherwise: the
+#: canvas draws each as a square of a few pixels, and on a finite element mesh they tile the
+#: surface and read as speckle, while a test geometry of a few hundred points needs them
+NODE_DOT_LIMIT = 1000
+
+
 def _scene_block(block, geometry, shapes, us, objects):
     points, node_colors, lines, faces = _scene_geometry(geometry, us)
     shown = _shown_rows(geometry, faces)
@@ -2439,6 +2522,15 @@ def _scene_block(block, geometry, shapes, us, objects):
              'node_colors': node_colors,
              'lines': lines, 'faces': faces, 'modes': [],
              'home': _scene_home(geometry)}
+    if block.get('frame') is not None:
+        from ..animation import frame_box
+
+        # the box the page fits its view to, in the points' own units;
+        # the shapes still swing by the whole model's extent
+        built['frame'] = frame_box(geometry, block['frame'], points,
+                                   np.asarray(geometry.node_id)[shown])
+    dots = block.get('node_dots')
+    built['node_dots'] = bool(len(points) <= NODE_DOT_LIMIT if dots is None else dots)
     quantity = block.get('dofs', '')
     if quantity:
         # a DOFs scene: labeled arrows where its one named data
@@ -2451,6 +2543,7 @@ def _scene_block(block, geometry, shapes, us, objects):
             AXIS_COLORS,
             dof_arrow_length,
             dof_arrow_vectors,
+            dof_arrows_on,
         )
 
         source = objects.get(block.get('dofs_source'))
@@ -2458,7 +2551,11 @@ def _scene_block(block, geometry, shapes, us, objects):
             return None
         arrows = []
         dofs = series_quantity_dofs([('', source, None)], quantity)
-        for dof, found in zip(dofs, dof_arrow_vectors(geometry, dofs)):
+        measured_on = objects.get(block.get('dofs_geometry') or '')
+        # measured on another geometry, the DOFs are placed by position, or refused by name
+        placed = (dof_arrows_on(geometry, dofs, measured_on) if measured_on is not None
+                  else dof_arrow_vectors(geometry, dofs))
+        for dof, found in zip(dofs, placed):
             if found is None:
                 continue
             row, vector, axis = found
@@ -2467,7 +2564,7 @@ def _scene_block(block, geometry, shapes, us, objects):
                 continue
             arrows.append({'node': node_row[node],
                            'vector': [_compact(v) for v in vector],
-                           'color': AXIS_COLORS[axis],
+                           'color': AXIS_COLORS[axis], 'axis': int(axis),
                            'label': dof})
         if not arrows:
             return None     # nothing measured as that quantity here
@@ -2478,6 +2575,15 @@ def _scene_block(block, geometry, shapes, us, objects):
         built['arrow_length'] = float(dof_arrow_length(
             points[[arrow['node'] for arrow in arrows]], extent))
         built['arrows_incoming'] = quantity in EXCITATION_QUANTITIES
+    from ..core.channel_table import ChannelTable
+
+    # the sensors on the figures of what was instrumented, not over a
+    # mode's animation
+    table = objects.get(block.get('channels') or '')
+    if shapes is None and isinstance(table, ChannelTable):
+        bodies = _scene_bodies(table, geometry, quantity, node_row, us)
+        if bodies is not None:
+            built['bodies'] = bodies
     if shapes is not None:
         from ..deform import ShapeDeflection
 
@@ -2500,6 +2606,32 @@ def _scene_block(block, geometry, shapes, us, objects):
                 'peak': float(deflection.peak_magnitude) or 1.0,
                 **_motion(real, imag)})
     return built
+
+
+def _scene_bodies(table, geometry, quantity, node_row, us):
+    """The sensor bodies a scene draws, as the 3-D view draws them
+    (`core.sensors.place`, `drawing.viz.sensors.sensor_bodies`), in the
+    scene's display coordinates: on a DOF scene the sensors that measure
+    its quantity, on the geometry alone every sensor. None with none."""
+    from ..core.sensors import place
+    from ..drawing.viz.sensors import sensor_bodies
+
+    placed, _notes = place(table, geometry)
+    if quantity:
+        types = table.types()
+        placed = [sensor for sensor in placed
+                  if any(types[row] == quantity for row in sensor.rows)]
+    bodies, _notes = sensor_bodies(placed, geometry, node_row.get)
+    if bodies is None:
+        return None
+    nodes = bodies['nodes'].astype(float)
+    if geometry.units_defined:
+        nodes = us.from_si(nodes, 'length')
+    # lists, since the edit page carries the built block as JSON
+    return {'nodes': [[_compact(v) for v in p] for p in nodes],
+            'triangles': bodies['triangles'].tolist(),
+            'colors': bodies['colors'].tolist(),
+            'follow': bodies['follow'].tolist()}
 
 
 def _motion(real: np.ndarray, imag: np.ndarray) -> dict[str, Any]:
@@ -3672,9 +3804,24 @@ def _table_block(block, source, geometry=None):
     asking what is in a channel table cannot answer differently. The
     caption is this end's business.
     """
+    from ..core.channel_table import TRANSFORMATION_FORMS, ChannelTable
     from ..core.shapes import ShapeSet
-    from ..core.tables import table_of
+    from ..core.tables import table_of, transformation_table
 
+    form = block.get('form')
+    if form is not None:
+        # a control loop's transformation, drawn only while the loop
+        # still holds it: a table re-imported without one leaves the
+        # block unrendered rather than an empty grid
+        held = (source.environments.get(block.get('environment', ''))
+                if isinstance(source, ChannelTable) else None)
+        if (form not in TRANSFORMATION_FORMS or held is None
+                or held.matrix(form) is None):
+            return None
+        headers, rows = transformation_table(source, block['environment'],
+                                             form)
+        return {'kind': 'table', 'caption': block.get('caption', ''),
+                'headers': headers, 'rows': rows}
     built = table_of(source, geometry)
     if built is None:
         return None
@@ -3890,7 +4037,8 @@ COMPONENTS = ('magnitude', 'phase', 'real', 'imag')
 def _figure_payload(data, specification, channel, mode, geometry, shapes,
                     dofs, name, caption, theme, unit_system, fill,
                     channels, max_points,
-                    component='magnitude') -> dict[str, Any]:
+                    component='magnitude', frame=None,
+                    node_dots=None) -> dict[str, Any]:
     """The payload of one figure, as `export_html` and `export_figure`
     both write it: built as a report of one block would be, then
     narrowed to `channels` and thinned to `max_points`."""
@@ -3904,6 +4052,12 @@ def _figure_payload(data, specification, channel, mode, geometry, shapes,
         raise ValueError(f'max_points is {max_points}; a curve keeps at '
                          f'least {MIN_TRIM_POINTS} points')
     # a setting that would do nothing is refused, not ignored
+    if frame is not None and geometry is None:
+        raise ValueError('frame chooses the part of a scene it opens on, '
+                         'and a plot has none; give a geometry')
+    if node_dots is not None and geometry is None:
+        raise ValueError('node_dots draws a scene\'s nodes, and a plot has '
+                         'none; give a geometry')
     if max_points is not None and geometry is not None:
         raise ValueError('max_points thins a plot\'s curves, and a scene has '
                          'none; choose its modes by passing fewer shapes')
@@ -3938,14 +4092,33 @@ def _figure_payload(data, specification, channel, mode, geometry, shapes,
         holder.add('Geometry', geometry)
         block = {'kind': 'scene', 'geometry': 'Geometry', 'shapes': '',
                  'caption': caption}
+        if frame is not None:
+            # this figure's own block only: a report's scene blocks do
+            # not take a frame, since the app's report view draws them
+            # through another path
+            block['frame'] = frame
         if shapes is not None:
             holder.add('Shapes', shapes)
             holder.link('Geometry', 'Shapes')
             block['shapes'] = 'Shapes'
+        if node_dots is not None:
+            block['node_dots'] = bool(node_dots)
         if dofs is not None:
-            quantity, source = dofs
+            quantity, source, *on = dofs
+            if len(on) > 1:
+                raise ValueError('dofs is (quantity, data) or (quantity, data, the geometry '
+                                 'the data was measured on)')
+            from ..core.report import series_quantity_dofs
+            from ..drawing.viz.geometry import dof_arrows_on
+
+            # refused here, by name, rather than drawn with arrows missing or on other nodes
+            dof_arrows_on(geometry, series_quantity_dofs([('', source, None)], quantity),
+                          on[0] if on else None)
             holder.add('Measured', source)
             block.update(dofs=quantity, dofs_source='Measured')
+            if on:
+                holder.add('Measured On', on[0])
+                block['dofs_geometry'] = 'Measured On'
     elif data is not None:
         label = name or ('Response' if specification is not None else 'Data')
         holder.add(label, data)
@@ -3978,14 +4151,16 @@ def _figure_payload(data, specification, channel, mode, geometry, shapes,
 def export_html(path: str | os.PathLike, data: Any = None, *,
                 specification: Any = None, channel: str | None = None,
                 mode: str = 'curves', geometry: Any = None,
-                shapes: Any = None, dofs: tuple[str, Any] | None = None,
+                shapes: Any = None, dofs: tuple[Any, ...] | None = None,
                 name: str | None = None, caption: str = '',
                 theme: str | None = None,
                 unit_system: UnitSystem | None = None,
                 fill: bool = True,
                 channels: Sequence[str] | None = None,
                 max_points: int | None = None,
-                component: str = 'magnitude') -> str:
+                component: str = 'magnitude',
+                frame: Sequence[str] | None = None,
+                node_dots: bool | None = None) -> str:
     """Write one interactive figure as a single self-contained HTML file.
 
         hertzforge.export_html('spec.html', psd, specification=spec,
@@ -4001,8 +4176,12 @@ def export_html(path: str | os.PathLike, data: Any = None, *,
 
     Given a `geometry`, the figure is a scene of it, with its `shapes`
     animating or, with `dofs`, the DOFs one object measures as a
-    quantity, ``('acceleration', frf)``, drawn as labeled arrows.
-    Otherwise it is a plot of `data`, against `specification` and its
+    quantity, ``('acceleration', frf)``, drawn as labeled arrows; a
+    test's DOFs drawn on a model, ``('acceleration', history, test)``,
+    are placed by position on it rather than by node id.
+    `frame` names element groups of the geometry the scene opens
+    framed on, the rest of it still drawn around them; the shapes
+    still swing by the whole model's size. Otherwise it is a plot of `data`, against `specification` and its
     zones when one is given, of one `channel` when named, in `mode`
     ('curves', 'stage', 'cmif', 'mac' or 'map').
 
@@ -4029,8 +4208,12 @@ def export_html(path: str | os.PathLike, data: Any = None, *,
         Makes the figure a scene.
     shapes : ShapeSet, optional
         What the scene animates.
-    dofs : (str, object), optional
+    dofs : (str, object) or (str, object, Geometry), optional
         A quantity and an object: its DOFs of that quantity, as arrows.
+        Their node ids are `geometry`'s own unless a third item names the
+        geometry the object was measured on; then each is drawn at the
+        nearest node of `geometry`, as DOF Mapping matches a test to a
+        model. A DOF with no place on `geometry` is refused by name.
     name : str, optional
         What the legend calls `data`.
     caption : str, optional
@@ -4048,6 +4231,12 @@ def export_html(path: str | os.PathLike, data: Any = None, *,
     component : {'magnitude', 'phase', 'real', 'imag'}, default 'magnitude'
         How a plot of complex data reads, as the app's drop-down
         reads it.
+    frame : sequence of str, optional
+        Element groups of `geometry` the scene opens framed on.
+    node_dots : bool, optional
+        Draw a dot at each node of the scene. Unset, the dots are drawn
+        on a geometry of at most `NODE_DOT_LIMIT` (1000) drawn nodes and
+        left off a larger one, where they tile the surface.
 
     Returns
     -------
@@ -4059,8 +4248,10 @@ def export_html(path: str | os.PathLike, data: Any = None, *,
     ValueError
         When neither `data` nor `geometry` is given, when `channels`
         names a channel `data` does not hold, when nothing of the
-        figure can be drawn, when `max_points` is under 16, or when
-        `component` is not one of the four.
+        figure can be drawn, when `max_points` is under 16, when
+        `component` is not one of the four, when `frame` or `node_dots`
+        is given without a geometry or `frame` names a group it does not
+        have, or when a DOF of `dofs` has no place on `geometry`.
     """
     # `fill` was added for an interactive slide deck made by the scripts
     # that draw a paper's printed figures (Brandon, 2026-09-27).
@@ -4069,7 +4260,7 @@ def export_html(path: str | os.PathLike, data: Any = None, *,
     payload = _figure_payload(data, specification, channel, mode, geometry,
                               shapes, dofs, name, caption, theme,
                               unit_system, fill, channels, max_points,
-                              component)
+                              component, frame, node_dots)
     path = pathlib.Path(path)
     path.write_text(_page_html(payload), encoding='utf-8')
     return str(path)
@@ -4080,14 +4271,16 @@ def export_figure(path: str | os.PathLike, data: Any = None, *,
                   specification: Any = None, channel: str | None = None,
                   mode: str = 'curves', geometry: Any = None,
                   shapes: Any = None,
-                  dofs: tuple[str, Any] | None = None,
+                  dofs: tuple[Any, ...] | None = None,
                   name: str | None = None, caption: str = '',
                   theme: str | None = None,
                   unit_system: UnitSystem | None = None,
                   fill: bool = False,
                   channels: Sequence[str] | None = None,
                   max_points: int | None = None,
-                  component: str = 'magnitude') -> str:
+                  component: str = 'magnitude',
+                  frame: Sequence[str] | None = None,
+                  node_dots: bool | None = None) -> str:
     """Write one interactive figure as a JSON data file, and optionally
     the script that draws it, for a page that mounts the figure itself.
 
@@ -4134,8 +4327,12 @@ def export_figure(path: str | os.PathLike, data: Any = None, *,
         Makes the figure a scene.
     shapes : ShapeSet, optional
         What the scene animates.
-    dofs : (str, object), optional
+    dofs : (str, object) or (str, object, Geometry), optional
         A quantity and an object: its DOFs of that quantity, as arrows.
+        Their node ids are `geometry`'s own unless a third item names the
+        geometry the object was measured on; then each is drawn at the
+        nearest node of `geometry`, as DOF Mapping matches a test to a
+        model. A DOF with no place on `geometry` is refused by name.
     name : str, optional
         What the legend calls `data`.
     caption : str, optional
@@ -4154,6 +4351,12 @@ def export_figure(path: str | os.PathLike, data: Any = None, *,
     component : {'magnitude', 'phase', 'real', 'imag'}, default 'magnitude'
         How a plot of complex data reads, as the app's drop-down
         reads it.
+    frame : sequence of str, optional
+        Element groups of `geometry` the scene opens framed on.
+    node_dots : bool, optional
+        Draw a dot at each node of the scene. Unset, the dots are drawn
+        on a geometry of at most `NODE_DOT_LIMIT` (1000) drawn nodes and
+        left off a larger one, where they tile the surface.
 
     Returns
     -------
@@ -4173,7 +4376,7 @@ def export_figure(path: str | os.PathLike, data: Any = None, *,
     payload = _figure_payload(data, specification, channel, mode, geometry,
                               shapes, dofs, name, caption, theme,
                               unit_system, fill, channels, max_points,
-                              component)
+                              component, frame, node_dots)
     payload['format'] = FIGURE_FORMAT
     path = pathlib.Path(path)
     path.write_text(json.dumps(payload, allow_nan=False, separators=(',', ':')),

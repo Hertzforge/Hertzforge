@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -75,7 +77,7 @@ async def _session(check, imported=None):
     server = await start(service, '127.0.0.1', 0)
     port = server.sockets[0].getsockname()[1]
     before = _heavy(dict(sys.modules))
-    lag = {'held': 0.0, 'busy': 0.0, 'run': True}
+    lag = {'held': 0.0, 'busy': 0.0, 'collecting': 0.0, 'run': True}
 
     async def ticker():
         last, spent = time.perf_counter(), time.thread_time()
@@ -86,6 +88,27 @@ async def _session(check, imported=None):
             lag['busy'] = max(lag['busy'], used - spent)
             last, spent = now, used
 
+    loop_thread, started = threading.get_ident(), {}
+
+    def collected(phase, info):
+        # the longest collection on the loop's thread, which the failure messages name
+        if threading.get_ident() != loop_thread:
+            return
+        if phase == 'start':
+            started['at'] = time.thread_time()
+        else:
+            lag['collecting'] = max(lag['collecting'], time.thread_time() - started['at'])
+
+    # What the process held before the session is frozen out of the collector while it runs, so
+    # a full collection that falls on the loop's thread walks what the session made and not the
+    # heap the tests before it left in this worker. On Python 3.13, at test_smoke in a worker of
+    # the full suite, that heap is about 360,000 objects and one full pass over it takes 87 ms of
+    # the thread on an M-series Mac, where everything the service does in the session takes
+    # 7-14 ms; on a CI runner five times slower such a pass held the thread 289 ms and failed the
+    # 250 ms bar. What preload imported is frozen too, which the service never does.
+    gc.collect()
+    gc.freeze()
+    gc.callbacks.append(collected)
     tick = asyncio.create_task(ticker())
     sys.setswitchinterval(SWITCH_INTERVAL)
     try:
@@ -96,6 +119,8 @@ async def _session(check, imported=None):
         sys.setswitchinterval(interval)
         lag['run'] = False
         await tick
+        gc.callbacks.remove(collected)
+        gc.unfreeze()
         server.close()
         await server.wait_closed()
         service.close()
@@ -142,26 +167,70 @@ async def _study(client, socket, validate, seen):
     seen['project.fit_modes'] = shape
 
 
+def _checked_after(validate):
+    """`(collect, check_all)`: the study hands its messages to `collect`, and
+    `check_all` checks them against the schema once the session has closed.
+
+    The client shares the event loop the session measures, so a check made as
+    a message arrives is counted as the service holding the loop. Building the
+    validator for the catalog alone took 45-48 ms on an M-series Mac and about
+    twice that on CI's runners, where it failed the 100 ms bar by itself; with
+    the checks after the session the loop is held about 6 ms locally."""
+    taken = []
+
+    def collect(instance, name=None):
+        taken.append((instance, name))
+
+    def check_all():
+        assert taken, 'the study handed over nothing to check'
+        for instance, name in taken:
+            validate(instance, name)
+
+    return collect, check_all
+
+
 # Beside other workers: what it holds to does not rest on the wall clock.
 @pytest.mark.xdist_group('serving')
 def test_smoke(validate):
     seen = {}
+    collect, check_all = _checked_after(validate)
 
     async def check(client, socket):
-        await _study(client, socket, validate, seen)
+        await _study(client, socket, collect, seen)
 
     imported = set()
     lag = asyncio.run(_session(check, imported))
+    check_all()
     assert seen['project.plot'][0]['view'] == 'spectrum'
     assert seen['project.waterfall'][0]['view'] == 'waterfall'
     # Nothing heavy was first imported while serving: that is what stalls the
     # loop on a cold machine (server.PRELOAD), however fast this one is.
     assert not imported, f'imported while serving: {sorted(imported)}'
     # heavy work ran off the loop: what the loop's thread itself spent between two ticks, which
-    # other processes sharing the cores do not add to as they do to the wall clock. Encoding and
-    # checking frames here came to 60-70 ms under load; a fit run on the loop would be seconds.
+    # other processes sharing the cores do not add to as they do to the wall clock. Encoding
+    # frames here comes to a few milliseconds; a fit run on the loop would be seconds.
     print(f'longest stretch on the event loop {lag["busy"] * 1000:.1f} ms of its thread')
-    assert lag['busy'] < 0.25, f'event loop kept busy for {lag["busy"]:.3f} s'
+    assert lag['busy'] < 0.25, (f'event loop kept busy for {lag["busy"]:.3f} s; its longest '
+                                f'garbage collection took {lag["collecting"]:.3f} s')
+
+
+@pytest.mark.xdist_group('serving')
+def test_a_collection_while_serving_walks_only_what_the_session_made():
+    """What the tests before it left in the worker is out of the collector's reach while a
+    session runs, so a full collection on the loop's thread is not counted as the service
+    holding the loop, and back in reach after."""
+    left = [[] for _ in range(1000)]
+    during = {}
+
+    async def check(client, socket):
+        await socket.recv()
+        reach = {id(o) for o in gc.get_objects()}
+        during['left'] = sum(id(o) in reach for o in left)
+
+    asyncio.run(_session(check))
+    reach = {id(o) for o in gc.get_objects()}
+    assert during['left'] == 0
+    assert sum(id(o) in reach for o in left) == len(left)
 
 
 # A timing test: CI runs it alone, after the rest (`-m timing`, without xdist), because any
@@ -174,13 +243,16 @@ def test_smoke(validate):
 @pytest.mark.xdist_group('serving')
 def test_the_event_loop_is_not_held_up_for_long(validate):
     seen = {}
+    collect, check_all = _checked_after(validate)
 
     async def check(client, socket):
-        await _study(client, socket, validate, seen)
+        await _study(client, socket, collect, seen)
 
     lag = asyncio.run(_session(check))
+    check_all()
     print(f'longest event-loop stall {lag["held"] * 1000:.1f} ms')
-    assert lag['held'] < 0.1, f'event loop held for {lag["held"]:.3f} s'
+    assert lag['held'] < 0.1, (f'event loop held for {lag["held"]:.3f} s; its longest garbage '
+                               f'collection took {lag["collecting"]:.3f} s')
 
 
 #: Run in a fresh interpreter (argv: HEAVY and the plate folder, as JSON):
@@ -462,5 +534,170 @@ def test_a_run_that_journals_marks_the_project_and_a_reading_does_not():
         state.project.project_type = None
         asyncio.run(connection.project_op({'op': 'project.work_up_random', 'params': {}}))
         assert state.project.project_type == 'Random Vibration' and state.modified
+    finally:
+        service.close()
+
+
+def test_a_plain_request_gets_the_shells_pages_beside_the_protocol(tmp_path):
+    """`hertzforge` with no command opens the interface from the service's
+    own port: a plain GET is a page of the shell's build, a path with no
+    suffix is the single-page app's index, a missing file and a path
+    outside the folder are 404s, and a WebSocket on the same port still
+    speaks the protocol."""
+    import urllib.error
+    import urllib.request
+
+    (tmp_path / 'index.html').write_text('<html>shell</html>')
+    (tmp_path / '_app' / 'immutable').mkdir(parents=True)
+    (tmp_path / '_app' / 'immutable' / 'start.js').write_text('export {}')
+    (tmp_path.parent / 'secret.txt').write_text('outside')
+    service = Service()
+
+    def get(url):
+        try:
+            with urllib.request.urlopen(url) as reply:
+                return reply.status, reply.headers, reply.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.headers, error.read()
+
+    async def run():
+        server = await start(service, '127.0.0.1', 0, shell=tmp_path)
+        port = server.sockets[0].getsockname()[1]
+        base = f'http://127.0.0.1:{port}'
+        try:
+            loop = asyncio.get_running_loop()
+            index = await loop.run_in_executor(None, get, f'{base}/?analysis=x&control=none')
+            route = await loop.run_in_executor(None, get, f'{base}/report')
+            script = await loop.run_in_executor(None, get, f'{base}/_app/immutable/start.js')
+            missing = await loop.run_in_executor(None, get, f'{base}/_app/gone.js')
+            outside = await loop.run_in_executor(None, get, f'{base}/%2E%2E/secret.txt')
+            async with connect(f'ws://127.0.0.1:{port}/', max_size=None) as socket:
+                said = frames.decode(await socket.recv())
+        finally:
+            server.close()
+            await server.wait_closed()
+        return index, route, script, missing, outside, said
+
+    try:
+        index, route, script, missing, outside, said = asyncio.run(run())
+    finally:
+        service.close()
+    assert index[0] == 200 and index[2] == b'<html>shell</html>'
+    assert index[1]['Content-Type'] == 'text/html; charset=utf-8'
+    assert index[1]['Cache-Control'] == 'no-cache'
+    assert route[0] == 200 and route[2] == b'<html>shell</html>'
+    assert script[0] == 200 and script[1]['Content-Type'] == 'text/javascript; charset=utf-8'
+    assert script[1]['Cache-Control'] == 'max-age=31536000, immutable'
+    assert missing[0] == 404
+    assert outside[0] == 404 and b'outside' not in outside[2]
+    assert said['type'] == 'hello'
+
+
+def test_without_the_shell_a_plain_request_is_refused_as_before():
+    """A service started with no shell folder (the desktop app's, which
+    draws its own) answers a plain GET as a WebSocket server does."""
+    import urllib.error
+    import urllib.request
+
+    service = Service()
+
+    async def run():
+        server = await start(service, '127.0.0.1', 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            def get():
+                try:
+                    urllib.request.urlopen(f'http://127.0.0.1:{port}/')
+                except urllib.error.HTTPError as error:
+                    return error.code
+                return 200
+            return await asyncio.get_running_loop().run_in_executor(None, get)
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    try:
+        assert asyncio.run(run()) == 426
+    finally:
+        service.close()
+
+
+def test_a_truncation_is_drawn_dragged_and_applied_through_the_service():
+    """What the shell does with the Truncation form open: asks for the span's regions alone,
+    runs the span's own drag when it is let go, and runs Apply."""
+    service, connection = _connection(PLATE / 'random.nc4')
+    state = connection.project
+    history = state.project['Time History']
+    times = history.abscissa
+    # an import is itself a change; from here only the truncation is
+    state.modified = False
+    try:
+        drawn = asyncio.run(connection.project_request(
+            'project.truncation', {'name': 'Time History', 'truncation': {'start': 0.5}}))
+        cut, span = drawn['regions']
+        assert (cut['kind'], cut['x1'], span['kind'], span['x0']) == ('cut', 0.5, 'span', 0.5)
+        assert history.truncation is None and not state.modified, 'drawn, not stored'
+        with pytest.raises(ProtocolError, match="it has no 'span'"):
+            asyncio.run(connection.project_request(
+                'project.truncation', {'name': 'Time History', 'span': {}}))
+        # the drag the span carries, let go between samples and past the record's end
+        drag = span['drag']
+        low = float(times[40]) + 0.3 * float(times[1] - times[0])
+        answer = asyncio.run(connection.project_op(
+            {'op': drag['op'], 'params': {**drag['params'], drag['low']: low, drag['high']: 1e9}}))
+        assert (history.truncation.start, history.truncation.stop) \
+            == (float(times[40]), float(times[-1]))
+        assert state.modified
+        held = next(o for o in answer['project']['objects'] if o['name'] == 'Time History')
+        assert held['settings']['truncation'] == {'start': float(times[40]),
+                                                 'stop': float(times[-1])}
+        # Apply, with what the form then holds
+        added = asyncio.run(connection.project_op(
+            {'op': 'project.set_truncation',
+             'params': {'source': 'Time History', 'start': float(times[40]),
+                        'stop': float(times[400]), 'keep': True}}))
+        assert 'Time History Truncated' in [o['name'] for o in added['project']['objects']]
+        assert len(state.project['Time History Truncated'].abscissa) == 361
+    finally:
+        service.close()
+
+
+def test_a_filter_previews_on_the_project_itself_and_changes_nothing(monkeypatch):
+    """A preview of Filter changes nothing, so it is given the project and not a copy: a
+    long history copied for every change typed would take seconds. A preview that asked to
+    keep its result would change something, and gets the copy."""
+    from hertzforge.service import server as serving
+
+    service, connection = _connection(PLATE / 'random.nc4')
+    state = connection.project
+    state.modified = False
+    copied = []
+    copy_of = serving._preview_copy
+    monkeypatch.setattr(serving, '_preview_copy',
+                        lambda project, *names: copied.append(names) or copy_of(project, *names))
+    params = {'source': 'Time History', 'kind': 'low-pass', 'high': 300.0}
+    try:
+        answer = asyncio.run(connection.project_op(
+            {'op': 'project.set_filter', 'params': params, 'preview': True}))
+        assert [view['view'] for view in answer['views']] == ['spectrum', 'spectrum',
+                                                              'waterfall', 'reading']
+        assert copied == [] and 'project' not in answer
+        assert state.project['Time History'].filtering is None and not state.modified
+        # the same run for real, without the go-ahead: still nothing changed
+        asyncio.run(connection.project_op({'op': 'project.set_filter', 'params': params}))
+        assert state.project['Time History'].filtering is None and not state.modified
+        # what is drawn under a drag
+        live = asyncio.run(connection.project_op(
+            {'op': 'project.filter_response', 'params': params}))
+        assert [view['view'] for view in live['views']] == ['spectrum'] and not state.modified
+        asyncio.run(connection.project_op(
+            {'op': 'project.set_filter', 'params': {**params, 'keep': True}, 'preview': True}))
+        assert copied == [('Time History',)]
+        assert 'Time History Filtered' not in state.project and not state.modified
+        # Apply
+        asyncio.run(connection.project_op(
+            {'op': 'project.set_filter', 'params': {**params, 'keep': True}}))
+        assert 'Time History Filtered' in state.project and state.modified
+        assert state.project['Time History'].filtering.high == 300.0
     finally:
         service.close()

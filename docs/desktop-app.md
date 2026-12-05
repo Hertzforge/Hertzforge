@@ -46,6 +46,12 @@ which must have the package installed for development (`pip install -e .`); `HER
 names another. The script resolves a pyenv shim to the interpreter itself, since the app starts the
 service from another folder, where the shim would choose another Python.
 
+A build folder named in `CARGO_TARGET_DIR` must itself be named `target` (`~/builds/sds/target`,
+not `~/builds/sds`): on macOS and Linux Tauri takes the app for a development build only when it
+runs from `target/debug`, and from anywhere else it looks for an installed app's resources and
+stops at start with "The app's own folders could not be found". The script refuses any other name
+before it builds.
+
 On a Mac, `scripts/make_dev_launcher.sh` makes "Hertzforge Dev" in `~/Applications` (or in the
 folder it is given), a launcher for the Dock or Spotlight that runs `scripts/dev_app.sh` from this
 checkout in a Terminal window, which shows the build and the services' output; quitting the app ends
@@ -156,7 +162,7 @@ below (Run Folders).
 
 Every control run leaves a run folder in the data folder (`docs/run-folder.md`).
 
-- **The data folder** is shown in the Station panel: its path, where it comes from and whether a
+- **The data folder** is shown in the Configure view: its path, where it comes from and whether a
   run's record can be written there. The app starts both services with it in
   `HERTZFORGE_DATA_ROOT`: a folder chosen with Change Folder, else the variable as the app was
   started with it, else `Hertzforge_Data` in the home folder. The choice is kept in the app's
@@ -264,9 +270,25 @@ handing it on.
 
 ## Releasing
 
-A release is a tag. Set the version in `pyproject.toml`, `src/hertzforge/__init__.py`,
-`desktop/tauri.conf.json`, `desktop/package.json` and the workspace `Cargo.toml` to the same number,
-merge, then tag that commit `v<version>` and push the tag. The desktop workflow builds, signs and
+A release is a version merged to `main`. `scripts/release.sh X.Y.Z notes.md` sets the version in
+every file that states it (`scripts/bump_version.py`), opens the pull request "Version X.Y.Z" with
+the notes as its body and asks GitHub to merge it once its required checks have passed and it is
+approved; a maintainer can merge it from GitHub sooner, as soon as the checks have passed. The merge
+is the release, and nothing after it needs a maintainer's computer.
+
+On every push to `main` the tag workflow (`.github/workflows/tag.yml`) reads the version the commit
+carries. `tools/release_decision.py` holds the rule: only `main` of this repository releases; a
+version whose tag `v<version>` exists is released already, so a push that leaves the version alone
+does nothing; a version with no tag is released when it is `X.Y.Z` and after the newest release, and
+is refused otherwise, which fails the run. For a version to release, the workflow makes the
+annotated tag `v<version>` on the commit and starts the desktop workflow on it by name, since a tag
+made with a workflow's own token starts no workflow. The tag carries no maintainer's signature; what
+a user installs is signed further on, the Mac apps with the Developer ID certificate and the update
+archives with the updater's key. The `release tags` ruleset lets anyone with write access create a
+`v*` tag and only the maintainers move or delete one, so a release's tag is made once and stays. A
+maintainer who pushes a tag `v<version>` by hand starts the same build.
+
+The desktop workflow builds, signs and
 notarizes both Mac images, builds the Windows and Linux installers, renames them
 `Hertzforge-macOS-AppleSilicon.dmg`, `Hertzforge-macOS-Intel.dmg`, `Hertzforge-Windows-x64-setup.exe`,
 `Hertzforge-Linux-x64.AppImage` and `Hertzforge-Linux-x64.deb`, and publishes the release with them, their
@@ -278,12 +300,25 @@ links the images through `releases/latest/download/<name>`, which GitHub answers
 published release's asset of that name, so the page needs no change per release; its script fills
 the version, date and sizes from the GitHub API when the visitor's browser can reach it.
 
+The tag workflow's `follow` job sees all of this through (`scripts/release.sh --follow <version>`).
+It watches the desktop run and reruns its failed jobs, twice at most, waits for the PyPI upload, and
+checks that the release is published with its 11 assets and that PyPI serves the version. A desktop
+run that still fails stops it there, unless the release is published all the same: the release
+waits for the installers, and a failed check of the app's own code does not hold it back. Its run
+on `main` passes only when the release is out. `scripts/release.sh --check <version>` makes that
+last check from any computer that has `gh` and `curl`. When the run fails after the tag is made,
+"Re-run failed jobs" on it follows the build again, starting the desktop workflow if no run of it
+exists; a release that is already published is never built a second time. When it fails before the
+tag is made, run the tag workflow by hand on `main`.
+
 ## Updates
 
 Check for Updates, in the shell's command palette, asks the Tauri updater: it reads the latest
 release's `latest.json`, says through a native dialog whether a newer version is published, and on
 Install downloads that release's `Hertzforge-macOS-<Arch>.app.tar.gz`, verifies it against the
 public key in `desktop/tauri.conf.json` (`plugins.updater.pubkey`), replaces the app and relaunches.
+From Install to the relaunch the shell shows a bar over the window: the megabytes downloaded of the
+archive's size, then installing, then relaunching.
 Only when asked, never at startup. The archive is the signed, stapled app
 the same run notarized, tarred after signing and signed again with the updater's key by
 `tauri signer sign`; `desktop/packaging/updater_manifest.py` writes the manifest beside it.
@@ -310,8 +345,11 @@ later app updates from.
   services of its own (there is no single-instance handling yet). On Linux the `.hforge` type is
   named by a MIME type no package declares yet.
 - On macOS the File menu has Open, Import, Save and Save As; on Windows and Linux, which have no menu
-  bar yet, those are buttons in the top bar. They use the native dialogs, and files dropped on the
-  window open or import by their paths (`capabilities/main.json` grants the main window its events
-  and the two dialogs; the display windows get nothing).
+  bar yet, those are buttons in the top bar. They use the native dialogs. Files dropped on the
+  window, or pasted, are imported into the open project by their paths, as Import does; a `.hforge`
+  or `.vdyn` project or a run's `run.json` opens in its place instead, after asking when that loses
+  unsaved changes, and a `.mat` or HDF5 file opens only into a project that holds nothing yet
+  (`capabilities/main.json` grants the main window its events and the two dialogs; the display
+  windows get nothing).
 - Windows on Arm.
 - Updates on Windows and Linux: the updater is wired for the macOS app only.

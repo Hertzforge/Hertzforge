@@ -1,8 +1,9 @@
 /**
  * Files by path. In the desktop app (a Tauri window) the shell gets a dropped file's path and the
- * native dialogs; the service then reads the file where it is, and nothing is uploaded. In a
- * browser, which gives a dropped file's contents but never its path, the project panel takes a
- * typed path instead.
+ * native dialogs; the service then reads the file where it is, and nothing is sent. A browser
+ * gives a dropped file's contents and name but never its path, so a drop there sends the
+ * contents (`sendFile`, `project.upload`) and the service reads its copy; the project panel also
+ * takes a typed path.
  *
  * Tauri is reached through the globals a Tauri v2 window exposes with `withGlobalTauri`, so the
  * shell needs no Tauri package of its own and runs unchanged in a browser.
@@ -36,9 +37,25 @@ export function isRunManifest(path: string): boolean {
  * order they came in: an import before it would go with the project it replaces, and a second project
  * file opened after it would replace the first.
  */
-export function openingOrder(paths: string[]): { opens: string | null; imports: string[] } {
-	const opens = paths.find(isProjectFile) ?? null;
+export function openingOrder(paths: string[], opensFile: (path: string) => boolean = isProjectFile): { opens: string | null; imports: string[] } {
+	const opens = paths.find(opensFile) ?? null;
 	return { opens, imports: paths.filter((path) => path !== opens) };
+}
+
+/** Project formats that are also how other programs write data (MATLAB and HDF5 files). */
+export const SHARED_SUFFIXES = ['.mat', '.h5', '.hdf5', '.escdf'];
+
+/**
+ * Whether a dropped or pasted file opens in place of the project rather than being imported into it.
+ * A Hertzforge project (`.hforge`, `.vdyn`) or a run's `run.json` opens, asking first when that
+ * loses work. A `.mat` or HDF5 file is as often another program's data as a saved project, so it is
+ * imported into a project that already holds something, as File > Import does, and opens only
+ * into an empty one.
+ */
+export function opensOnDrop(path: string, emptyProject: boolean): boolean {
+	if (!isProjectFile(path)) return false;
+	const lower = path.toLowerCase();
+	return emptyProject || !SHARED_SUFFIXES.some((suffix) => lower.endsWith(suffix));
 }
 
 /** Whether the person will lose the unsaved changes in `title` to open `next`. */
@@ -196,11 +213,11 @@ export async function pastedFiles(): Promise<string[]> {
 }
 
 /**
- * Call `onPaths` with the paths of files dropped on the window. In a browser a drop has no paths,
- * so `onPaths` gets null and the caller says to use the desktop app or type the path; the drop is
- * kept from opening the file in the page. Returns the function that stops listening.
+ * Call `onPaths` with the paths of files dropped on the window, in the desktop app. In a browser a
+ * drop has no paths, so `onFiles` gets the files themselves, to be sent by their contents, and the
+ * drop is kept from opening the file in the page. Returns the function that stops listening.
  */
-export function listenForDrops(onPaths: (paths: string[] | null) => void): () => void {
+export function listenForDrops(onPaths: (paths: string[]) => void, onFiles: (files: File[]) => void): () => void {
 	const webview = tauri()?.webview;
 	if (webview) {
 		let stop: (() => void) | null = null;
@@ -225,7 +242,7 @@ export function listenForDrops(onPaths: (paths: string[] | null) => void): () =>
 	const drop = (e: DragEvent) => {
 		if (!carriesFiles(e)) return;
 		e.preventDefault();
-		onPaths(null);
+		onFiles(Array.from(e.dataTransfer?.files ?? []));
 	};
 	window.addEventListener('dragover', over);
 	window.addEventListener('drop', drop);
@@ -233,6 +250,42 @@ export function listenForDrops(onPaths: (paths: string[] | null) => void): () =>
 		window.removeEventListener('dragover', over);
 		window.removeEventListener('drop', drop);
 	};
+}
+
+/** The most of a file one `project.upload` carries, under the service's frame limit. */
+export const PIECE_BYTES = 4 * 2 ** 20;
+
+/** What one `project.upload` sends: the file's name and size, and a piece of it at `offset`. */
+export type UploadPiece = { name: string; size: number; offset: number; data: Uint8Array; upload?: string };
+
+/**
+ * Send a file a browser gave by its contents, in pieces of `PIECE_BYTES`, through `send` (one
+ * `project.upload` each), and resolve with the upload's id, which `project.import` and
+ * `project.open` take in place of a path. `sent` hears the bytes sent so far. A folder, which a
+ * browser drops as a file it cannot read, is refused by name.
+ */
+export async function sendFile(
+	file: File,
+	send: (piece: UploadPiece) => Promise<{ upload: string; received: number }>,
+	sent: (done: number, total: number) => void = () => {}
+): Promise<string> {
+	let upload: string | undefined;
+	let offset = 0;
+	do {
+		let data: Uint8Array;
+		try {
+			data = new Uint8Array(await file.slice(offset, offset + PIECE_BYTES).arrayBuffer());
+		} catch {
+			throw new Error(`${file.name} cannot be read here: a browser sends files, not folders. Give a folder's path under Project.`);
+		}
+		const piece: UploadPiece = { name: file.name, size: file.size, offset, data };
+		if (upload) piece.upload = upload;
+		const got = await send(piece);
+		upload = got.upload;
+		offset = got.received;
+		sent(offset, file.size);
+	} while (offset < file.size);
+	return upload!;
 }
 
 /** A PDF chosen in the native open dialog (the one an issue was printed to), or null when cancelled. */
@@ -326,6 +379,16 @@ export function desktopRunFiles(): import('$lib/app/runFiles.svelte').DesktopRun
 		},
 		showFolder: (path) => core.invoke('show_folder', { path })
 	};
+}
+
+/**
+ * Whether a report's page is printed in the system's browser and not in place: in the desktop app,
+ * whose web view does not print a page that asks to be. There the report offers no Print (the saved
+ * HTML file is opened in a browser instead), and an issue's page is opened in the browser by the
+ * app's own analysis service, on the same machine (`report.issue` with `browser`).
+ */
+export function printsInBrowser(): boolean {
+	return Boolean(tauri()?.core?.invoke && tauri()?.dialog);
 }
 
 /** The files dragged out of the window this session, which a drop back on it leaves alone. */

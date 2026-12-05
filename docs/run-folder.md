@@ -7,7 +7,7 @@ service to be read. The analysis side converts it into an ordinary project file
 finished run reaches every analysis tool with its channel table, its setup, its
 log and its measurements. Every control module writes one for every run: the
 Random, MIMO Random, Sine, Mixed Mode, Classical Shock, SRS shock, MIMO Shock
-and TWR modules, Explorer and the Recorder.
+and TWR modules, Explorer, Playback and the Recorder.
 
 The exact form is the reader's, `hertzforge.io.run_folder`; the conversion is
 `hertzforge.io.run_convert`, described in `docs/hforge-format.md` ("Run Folders
@@ -18,7 +18,7 @@ written by.
 
 Under the service's data folder: the folder `HERTZFORGE_DATA_ROOT` names, or
 `Hertzforge_Data` in the home folder. The desktop app shows the folder in the
-Station panel and starts the control service with it; a folder chosen there
+Configure view and starts the control service with it; a folder chosen there
 takes effect at the services' next start (`docs/desktop-app.md`, "Run
 Folders"). A Random run's folder is named
 `<YYYYMMDD-HHMMSS>_random_<run id>`, a MIMO Random run's
@@ -29,11 +29,11 @@ Folders"). A Random run's folder is named
 `<YYYYMMDD-HHMMSS>_srs_<run id>`, a MIMO Shock run's
 `<YYYYMMDD-HHMMSS>_mimo_shock_<run id>` and a TWR run's
 `<YYYYMMDD-HHMMSS>_twr_<run id>`, the time it armed in UTC. A Recorder run's
-folder, and an Explorer run's, is the plain name its setup gives
-(`capture.run_name`). The run's state names the folder from arm on
+folder, an Explorer run's and a Playback run's, is the plain name its setup
+gives (`capture.run_name`). The run's state names the folder from arm on
 (`random.state`, `mimo_random.status`, `sine.state`, `mixed.state`, `shock.state`,
-`srs.state`, `mimo_shock.state`, `twr.state`, `explorer.state` and
-`recorder.state`, `record.folder`).
+`srs.state`, `mimo_shock.state`, `twr.state`, `explorer.state`,
+`playback.state` and `recorder.state`, `record.folder`).
 
 ## Layout
 
@@ -90,7 +90,9 @@ be told to be so.
 
 ### `setup.json`
 
-`config`, the configuration exactly as the service accepted it; `resolved`,
+`config`, the configuration exactly as the service accepted it (for Random,
+with `schedule.mode` the ladder mode in force at arm, when `random.mode` handed
+it over before arm, so `config` and `resolved` agree); `resolved`,
 what the service made of it (the profile as anchors in g²/Hz, each with the
 alarm and abort bands that hold from it to the next; the level schedule; the
 tolerances; every limit and every abort in force with its channel; the control
@@ -113,6 +115,16 @@ a trip's facts, an overload's channel, an acknowledgement's words, the action
 an operator took and who took it, what a `record` entry could not write. Every
 state change, level change, alarm, trip, overload, override and operator action
 is an entry.
+
+In a Random or Sine run's log, the entry that ends the run has the `outcome`
+and `by` in its `data`. `by` names who sent the end: for a stop or an abort, the
+client that sent it as the session names it (the controller by the name it
+claimed with, such as `Shell (controller)`, or an observer by its address); for
+a safe stop, the service (`the service (nobody held control)` or
+`the service (shutting down)`). An end nobody sent (the schedule completing, a
+protection, the control law's own end or a fault) has `by` null. The proceed
+from the review hold names the controller that sent it, in its `text` and in
+`data.by`.
 
 In a Recorder run's log, `frame` is the station frame when the run's thread
 passed the entry to the record (it does so ten times a second), not when the
@@ -254,7 +266,14 @@ and `kurtosis` over the whole run) and each recording's `complete`; its
   or the data folder itself, one reached through a link, one that is not a run
   folder (no `run.json` of the run folder schema), one with a link inside it, a
   run whose `run.json` does not say `complete: true` (still going, or did not
-  end cleanly), and a run whose project file is open.
+  end cleanly) unless the caller says it has established that the run is not
+  live (`not_live`), and a run whose project file is open. The shell
+  establishes it from the control service, asked just before the question and
+  again just before the delete: a run that did not end cleanly is not deleted
+  while its folder is the record of a run the control service reports as live,
+  while a live run has not said which folder it records into, or while the
+  control service cannot be asked. Its confirmation says that the run did not
+  end cleanly and that its record may be partial, beside the two paths.
 
 ## What a Classical Shock Run Saves
 
@@ -418,6 +437,134 @@ and each law call's measured duration normalized, and each shot of its streams
 cut to its first 80 frames (`cut_from_frames`, on the stream and on each shot);
 `scripts/make_golden_runs.sh` rewrites it.
 
+## What a MIMO Sine Run Saves
+
+From arm: `run.json` (with the simulator's structure by name in
+`sim.structure`; after the identification, its facts in `identification`: the
+level it was taken at by response, the drive-to-response lag, the frames the
+station held ahead of the first drive frame at the start that lag was measured
+on (`frames_ahead`; every start of the run must hold the same), the record
+length, the records averaged, the line spacing, how long it played, each
+drive's rms, each control's band-mean coherence, whether the gate passed, the
+resonances it found and the sweep-rate warning for each, and, once the law is
+built, the tracker delay factor and the transport delay the law was told),
+`table.json`, `setup.json` (the configuration as accepted; resolved, the test,
+the level schedule, whether the phases are specified, the controls with their
+units, profiles and phase rows, the drives with their ceilings and aborts, the
+limit channels with their bounds, the guards and the notch, the shaker ratings
+the kinematic monitor judges, the identification's settings, the tracking
+rule, the law and its parameters, the request switch and its bounds, the rates
+and the simulator's structure; the derived values; the feasibility inputs and
+verdict), `law/law.json` (the law's identity, its parameters as given and in
+force, the shapes, test types and references it accepts, its declared values
+and its guards) and `log.jsonl` (every state, the station, each start of the
+station with the frames it held ahead of its first drive frame, the
+identification's gate and each flagged resonance, the engage, every level change, hold and
+resume, manual frequency (where the tone was sent, `to_hz` in `data`), notch in and out, refused notched reference, alarm in
+and out, unusable law call, drive over its ceiling, each change of the law's
+request and its outcome, the stop or trip and the end, each with its tick, its
+station time, its frequency and its level in `data`), and these files, each
+checked against the golden run folder (`schema/golden/runs/mimo_sine/`) by
+`tests/test_run_folder_golden_mimo_sine.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order, from arm, the identification included (`kind` `inputs`) |
+| `streams/drives` | Every enabled drive as the device accepted it, in volts (`kind` `drives`) |
+| `results/reference` | Each control's reference amplitude and phase at full level, peak, and its alarm and abort bands, on the run's band: every control's breakpoints and the points between them; the phase NaN where the run's phases are not specified (`kind` `mimo_sine_reference`) |
+| `results/limit_ch<n>` | Each limit channel's bound and abort bound at full level on the run's band (`kind` `limit`), one result per limit channel |
+| `results/identification_frf` | The identification: every control's and limit channel's response to every drive on its grid, a delay lagging (`kind` `frf`) |
+| `results/identification_coherence` | Each control's and limit channel's multiple coherence with the drives (`kind` `coherence`) |
+| `results/identification_trust` | Whether each line of the identification is trusted (`kind` `mimo_sine_trust`, kept as arrays) |
+| `results/channel_levels` | Every control's, limit channel's and drive's tracked amplitude, peak, and phase against the tone, tick by tick, with the tone's frequency, the scheduled level, the sweep's direction and pass, whether a settle window was open, each control's reference (as judged, and its phase) and error, each limit channel's bound, the notch's scale (how far the whole drive vector was cut that tick) and depth (the share of the reference the controls were held to), whether a law's notched reference was taken, and the two readings (`kind` `sine_levels`, one record per 16 ticks) |
+| `results/control_trace` | Every tick of the control law: whether it was called and whether as its engage, the hold it was told, the drive in force it was told, the drive it asked for and the drive played after every guard (each drive's real and imaginary parts), the miss and its reason, the call's time, its own fault judgement, its request and what came of it, the ceiling and first-drive scales, the caps that bound, the largest rotation asked for and the law's declared values (`kind` `mimo_sine_control`, kept as arrays, one record per 16 ticks) |
+| `end.json` | The end, as the run's state reports it, with the records written and dropped and the run's report (per control its worst error and phase error and where, its time in alarm and its deepest notch; per limit channel its largest margin to its bound and where and the time the notch was in (the reference held down or the drive vector cut); per drive its largest amplitude and where and its ticks over its ceiling; the largest readings; the law's requests) |
+
+Every tick is kept; a record is handed to the record's writer when its 16 ticks
+are full, the last one, part full, at the end, and nothing is held to the end
+of the run. A run that ends before it engages has its identification (when it
+got that far) and no `channel_levels` or `control_trace`; one held by the
+coherence gate has its identification and no levels. A run killed part way
+leaves the records written so far and `run.json` with `complete` false, and
+converts with what it has. With `record.streams` false there is no `streams/`
+folder.
+
+On the analysis side the streams become time histories; the references a
+`SineSweepSpecification` of one tone with each control's own amplitude, phase
+and bands (a sweep's tone one pass across the band in the direction the run
+started, a dwell's its frequency held for its dwell; a stepped sine plays no
+one tone, so its references stay in the run record); the levels of the last
+one-way pass at the highest level a `SineLevelSet` of every control, limit
+channel and drive (a sweep or a stepped sine; a dwell's levels are against
+time and stay in the run record); the identification an `Frf` and its
+coherence a `MultipleCoherence`; all in SI, opened in the Sine Sweep
+workspace. The trust mask, every other point of the levels, the references as
+judged, the errors, the notch, the readings and the law's calls have no
+analysis class and stay in the run record as named arrays.
+
+## What a MIMO Mixed Mode Run Saves
+
+From arm: `run.json` (with the operator's words, `specification` when one is named,
+and `recording`), `table.json`, `setup.json` (the setup as sent in `config`, which
+holds an inline reference whole; `resolved.parts`, each part as the controller
+plays it; `resolved.reference`, where the floor's reference came from, its size and
+band; `resolved.controls`, `resolved.drives` with their ceilings, peaks and abort
+levels, `resolved.limits`; `resolved.tolerances`, each part's alarm and abort bands
+per control; `resolved.law` with both laws, `resolved.ceiling_rule` and
+`resolved.fill_rule`; `resolved.identification`, `resolved.gates`,
+`resolved.schedule`, `resolved.full_level_s`, `resolved.estimation` and
+`resolved.acquisition`; `resolved.controller`, the controller's own settings; and
+`derived`, the grid, the band, the reference's rms, its source and where each law
+came from), `law/law.json` (the floor's law and the tones' law, each with its
+identity, the world it comes from, whether it may drive hardware and its parameters
+as given; the band and ceiling rules; and `calls`, the format of the law-call record,
+`hertzforge.mimo_mixed.law_ticks.v1`, and the result that holds it; a law that is a
+file has its bytes beside it) and `log.jsonl` (the controller's events, its state
+changes, levels, each part coming in and going out, alarms, holds, the review's
+prediction, the operator's overrides with their words, level, mode, part, stop and
+abort, each as it is made), and these files, each checked
+against the golden run folder (`schema/golden/runs/mimo_mixed/`) by
+`tests/test_run_folder_golden_mimo_mixed.py`. Spectral results are on the floor's
+band lines, matrices in the file's convention (`conj(X) Y`); levels are at the level
+in force:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), the identification included |
+| `streams/drives` | Every drive as the device accepted it, in volts (`kind` `drives`), the identification's noise included |
+| `results/reference` | The floor's reference spectral density matrix at full level, with each control's alarm and abort lines as spectral densities from the floor part's bands (`kind` `sdm_reference`) |
+| `results/identification_frf` | The identification's transfer function matrix, each drive to each control and limit channel, the response taken the lag it measured later (`kind` `frf`) |
+| `results/identification_coherence` | Each control's multiple coherence with the drives (`kind` `coherence`) |
+| `results/identification_response` | The controls' spectral matrix while the drives played (`kind` `cpsd`) |
+| `results/identification_drive` | The drives' spectral matrix (`kind` `cpsd`) |
+| `results/identification` | The identification's facts: its level against the reference, the steps of its level search, its frames and lag, each control's band coherence and each drive's rms (`kind` `mimo_identification`) |
+| `results/control_spectra` | Per record, per control: the composite autospectrum with the tones in, the residual the floor law controls (the tones taken out) and the reference (`kind` `mimo_mixed_spectra`) |
+| `results/drive_spectra` | Per record, per drive: the floor law's drive autospectrum (`kind` `mimo_mixed_drive_spectra`) |
+| `results/tone_levels` | Each tone through the run: its frequency, part level, whether the shared ceiling held it and the scale it applied; per control its tracked amplitude, phase, target and error, and alarm; per drive the amplitude and phase it played (`kind` `mimo_mixed_tones`) |
+| `results/band_levels` | Each band through the run: its center, its ramp, whether it is folded into the floor's reference; per control its added level against the stated, and alarm (`kind` `mimo_mixed_bands`) |
+| `results/drive_levels` | The run's level and each control's floor error; per drive the random part's rms, the largest magnitude played, the peak held over the last second, the tones' summed amplitude and the headroom to its peak ceiling (`kind` `mimo_mixed_drives`) |
+| `results/control_trace` | Every call of the two laws in the order taken, the law-call record `law_ticks v1`: station time, the law (0 the floor's, once a loop; 1 a tone's, once a tick), the tone, the drive in force before the call and the drive taken from it, the call's time, a miss and its flags; 64 calls to a record (`kind` `mimo_mixed_control`) |
+| `end.json` | The end, as the run's state reports it (the outcome and why, the drops), every override with the operator's words, with what the record counted (the test time, the level, trace and spectra records) and the station's frames |
+
+A run that ends before identification has no identification, and none of the loop or
+level results; one that ends before it engages has no law calls. With
+`record.streams` false there is no `streams/` folder. A run killed in mid-test keeps
+what it wrote: no `end.json`, and `run.json` not marked complete.
+
+On the analysis side the floor's reference becomes a `Specification` with a record for
+each autospectrum and each cross term above the diagonal, each control's alarm and
+abort lines as the warning and abort limits of its autospectrum; the transfer function
+matrix an `Frf`; the multiple coherence a `MultipleCoherence`; the identification's
+spectral matrices a `Psd` with cross terms; all in SI, opened in the Random Vibration
+workspace, until the test has an analysis of its own. The tones', bands' and drives' histories, the loops' spectra and every law
+call stay in the run record as named arrays.
+
+The golden folder is written by `cargo test -p sds-control --test
+mimo_mixed_golden_run` from a short run on the simulator's linear 4 by 4 (a floor, a
+tone and a band, the automatic schedule to completion), with fixed seeds, its wall
+times, build fields and each law call's time normalized, and its streams cut to their
+first 128 frames (`cut_from_frames`); `scripts/make_golden_runs.sh` rewrites it.
+
 ## What a TWR Run Saves
 
 From arm: `run.json`, `table.json`, `setup.json` (the configuration as accepted;
@@ -467,6 +614,60 @@ shot of its streams cut to its first 128 frames (`cut_from_frames`, on the
 stream and on each shot): every shot carries the station's rest pad of 1024
 frames; `scripts/make_golden_runs.sh` rewrites it.
 
+## What a MIMO TWR Run Saves
+
+From arm: `run.json` (with the simulator's structure by name in
+`sim.structure` and, in `sim.parameters`, what the structure states: its rate,
+band, full level, measurement noise, responses, controls and drives, its level
+rule's design (null for a linear one) and the station's transport delay; the
+resonator bank's resonances and feedthrough are not there, as a structure does
+not play them), `table.json`, `setup.json` (the configuration as accepted,
+whole, in `config`: the channel uses with their weights, gates, ceilings and
+limit bounds, the reference set by SHA-256 with its column assignment, the
+conditioning, the identification with its level rule, the prediction, the
+ladder with its rung rule and repeats, the law and its parameters, the
+tolerances and the drive limits, the band; the derived grid, record and
+section in `derived`; the reference set's facts in `reference`; the structure),
+`law/law.json` (the law's identity and parameters, and its file as
+`law/<sha256>.wasm` when the run uses one) and `log.jsonl` (every state, the
+station, a law file's iterate as timed on the record at arm against its budget,
+identification and its outcome, the prediction's hold and the answer
+given, each play with its rung and verdict, each rung the operator steps to, alarms and trips
+with channel, frame and value, the operator's actions and the end, each with
+its facts in `data`), and these files, each checked against the golden run
+folder (`schema/golden/runs/mimo_twr/`) by
+`tests/test_run_folder_golden_mimo_twr.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order, a shot for each of the identification's records (`what` `identification`, `step` `probe`, then `check 1`, `check 2` and on for each step up it took, then `estimate`) and one for each play (`play`, counted from 0; `kind` `play` or `repeat`; its rung as `level_db`; `lag_frames`, the output lag it was aligned with; `outcome` `judged` or `tripped`, and `cancelled` for a play stopped before it was judged) (`kind` `inputs`) |
+| `streams/drives` | Every drive as the device accepted it, in volts, shot for shot with the inputs (`kind` `drives`) |
+| `results/reference` | Each control's reference as conditioned, then each monitor's that has a column, at full level, on the record's samples from its start (`kind` `transient_reference`) |
+| `results/identification_frf` | The identification's transfer function matrix, each drive to each control, on its grid (`kind` `frf`) |
+| `results/identification_coherence` | Each control's multiple coherence with the drives, and whether each line is trusted (`kind` `coherence`) |
+| `results/identification` | The model's condition number on each line, with the identification's grid, level, level rule and lag (`kind` `identification`, kept as arrays) |
+| `results/prediction` | Before the first play, each control's unreachable share on the trusted lines against its gate and whether it holds the run, the share on untrusted lines (`untrusted_pct`) and the two together (`unreachable_total_pct`), each drive's predicted peak and rms at full level against its ceiling, and the hold's answers (`hold_answers`), written once the hold is answered (`kind` `mimo_twr_prediction`, kept as arrays) |
+| `results/plays` | Each play as judged: its rung, kind and verdict; per control its rms, peak and spectral errors and whether it passed; its readings, law call, alarms and trip (an envelope trip with the play's worst excursion, `worst`), and the rms of its drive at full level (`full_level_drive_rms`) (`kind` `mimo_twr_plays`, kept as arrays, one record per play) |
+| `results/law_calls` | Every call of the control law: seed or iterate, the play it followed, whether it was used and why not, its time, its values and its model report (`kind` `law_calls`, one record per call) |
+| `results/drives` | The passing drive of each rung, with the rung and play (`kind` `mimo_twr_drives`, kept as arrays) |
+| `results/last_drive` | The last drive in force at full level (`kind` `mimo_twr_drives`, kept as arrays) |
+| `end.json` | The end, as the run's state reports it (an envelope trip with the play's worst excursion, `trip.worst`), its summary, and the engine's own record of the run (every play's report, the identification's facts, the prediction, the hold's answers, the law's calls and the trips). Two times: `end.at_s` is the time on the station (`station_frames` over the rate), and `summary.elapsed_s` the wall time from start to the end, which includes any hold or review and on the simulator is shorter |
+
+Each play's results are written when the play is judged, and each law call as
+the module makes it; the drives are written at the end. A run that ends before
+its identification has no identification and no plays; one held by its
+prediction has its identification and prediction and no plays until the hold
+is answered; a run killed in mid-test has no `end.json` and no drives, and
+converts with what it has. With `record.streams` false there is no `streams/`
+folder.
+
+On the analysis side the streams become time histories, one record per shot;
+the reference a `TransientSpecification` of every control; the transfer
+function matrix an `Frf` and the coherence a `MultipleCoherence`; all in SI,
+opened in the Transient workspace. The identification's facts, the
+prediction, the plays, the law's calls and the drives have no analysis class
+and stay in the run record as named arrays.
+
 ## What a Random Run Saves
 
 From arm: `run.json`, `table.json`, `setup.json`, `law/law.json` (the built-in
@@ -479,21 +680,38 @@ against the golden run folder (`schema/golden/runs/random/`) by
 | `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`) |
 | `streams/drives` | Every enabled drive as the device accepted it, in volts (`kind` `drives`) |
 | `results/reference` | The reference and its alarm and abort bands at 0 dB on the run's lines (`kind` `envelope`, kept as arrays) |
-| `results/identification_frf` | The system identification's complex transfer function, drive to control response (`kind` `frf`) |
+| `results/identification_frf` | The system identification's complex transfer function, drive to control response, the H1 estimate (cross spectrum over drive autospectrum), whose squared magnitude is the plant gain the control law starts from (`kind` `frf`) |
 | `results/identification_coherence` | Its ordinary coherence (`kind` `coherence`) |
-| `results/control_psd` | Each control channel's spectrum and the composite (`kind` `psd`, one record per keeping) |
+| `results/control_psd` | Each control channel's spectrum as that loop measured it (`values`), the loop's own composite of them (`loop_composite`), and the control estimate (`composite`), the composite averaged over loops that the control law and the envelope act on (`kind` `psd`, one record per keeping) |
 | `results/response_psd` | Every enabled input's spectrum (`kind` `psd`, one record per keeping) |
 | `results/drive_psd` | The drive's spectrum (`kind` `psd`, one record per keeping) |
 | `end.json` | The end, as the run's state reports it |
 
-The spectra are kept from the last control loop before each level change and
-from the last loop of the run; each record's line says which (`why`), the level
-the loop ran at, the loop and the station frame. A run with a limit adds
+The spectra are kept from the last control loop before each level change
+(`why` `level`), from the last loop at full level when a controlled stop starts
+there, however short its ramp (`full_level`), from the last loop of the run
+(`end`), and when a protection trips, from the loop it tripped on (`trip`; after
+an envelope abort its composite is the estimate the envelope judged, which can be
+a new level's own); each record's line says which (`why`), the level
+the loop ran at, the loop and the station frame. The control estimate averages
+the loops it has seen, as many as the run's control degrees of freedom need (at the
+default 120 and 4 averages a loop, about 15), carried to each loop's drive: it is the
+smoother of the two, and the loop's own `loop_composite` and channel spectra are
+what the control reached on that loop. On the analysis side each record
+is one record of its `Psd` per channel, labeled by its index (`record 1`), and a
+report compares the full-level record with the specification: the figure draws it,
+its caption names it and the bars judge it. A run with no full-level record (one
+written before it was kept, or one that stopped before full level) is compared from
+all its records, as any `Psd` of several records is. A run with a limit adds
 `results/limit_ch<n>` for each limited channel, its ceiling on the lines it
 covers (`kind` `limit`). With several control channels the identification is of
-their composite, written as `composite_frf` and `composite_coherence` and kept
+their composite, built by the run's composite rule and weights from each control's own
+transfer function, written as `composite_frf` and `composite_coherence` and kept
 as arrays. With `record.streams` false there is no `streams/` folder. A run that
-ends before its system identification has no identification or spectra.
+ends before its system identification has no identification or spectra. An armed
+run that `random.reset` or `random.clear` replaces is closed, not abandoned: its
+`end.json` has the outcome `reset` or `cleared`, its log an entry naming who sent
+it, and `run.json` is complete.
 
 The golden folder is written by `cargo test -p sds-control --test
 random_golden_run` from a short run on the simulator, with fixed seeds, its wall
@@ -744,6 +962,121 @@ it measured, and the values of the survey's levels and of the spectra (their
 shapes, channels and units are kept). Its streams are cut to their first 256
 frames, before the first steer (`cut_from_frames`);
 `scripts/make_golden_runs.sh` rewrites it.
+
+## What a Playback Run Saves
+
+From start, before the station is opened: `run.json` (with the run's
+`metadata`; its `grid` is the drive file's own rate, which the station must
+program or the start is refused), `table.json`, `setup.json` and `log.jsonl`.
+`setup.json` holds `config` as accepted; `resolved`: `control`, the words "open
+loop, no control law" (the file is played as it is, scaled by the level, and
+nothing is corrected from the response), the drive file (its folder, its
+SHA-256, its rate, samples and channels, each with the drive row it plays on,
+and its sidecar `drive.json` whole, with the source it was converted from and
+the fixes made to it), the map, the level and its gain, the ceiling, the
+pre-roll and post-roll, the stop (40 dB over 3 s, then zero), the inputs and
+the drives, every abort in force (the ceiling, each row's abort limits from the
+channel table, the input overload, the underrun and the reader's failure) and
+the folder's name; `check`, the check report the run was configured with (each
+channel's peak, start and end values, its velocity and displacement taken as an
+acceleration with their end values and peaks, pass or fail with the reason);
+and `derived`. Then these, each checked against the golden run folder
+(`schema/golden/runs/playback/`) by `tests/test_run_folder_golden_playback.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every enabled input as read from the station, in table order (`kind` `inputs`), from the station's first frame until past the drive's last recorded frame by the station's input delay |
+| `streams/drives` | Every drive as the device accepted it, in volts, in table order (`kind` `drives`), frame for frame with the inputs: the pre-roll's zeros (the station's lead-in first), the file at the level from the pre-roll's last frame, then the post-roll, or the stop ramp and one station block of zeros after it. A completed run's drives are the pre-roll, the file and the post-roll exactly; the zeros played after them, while the inputs come back, are not recorded |
+| `results/playback_check` | The check report (`kind` `drive_check`, the report whole in its description) and, per file channel, its peak, start, end, velocity and displacement end values and peaks, and the envelopes of the drive, the velocity and the displacement (each bucket's minimum and maximum), in V, V s and V s² |
+| `results/playback_outcome` | How the run ended (`kind` `playback_outcome`): `ended` (`completed`, `stopped` or `aborted`), the `outcome` and its reason in words, whether the emergency stop was issued and a response abort's trip; arrays `played` (file samples), `played_s` and `generated` (frames from the station's first, the rolls included) |
+| `end.json` | The end, as the run's state reports it, the samples played of the file's, and the state itself, with the loop's `health` (`engine_ticks`, `worst_tick_ms` against `budget_ms`, `health_faults`, `ring_overruns`) |
+
+The log has an entry for the check (`check`, `data.event` `check_passed`),
+the arm (`state`, `armed`), each phase as it begins with the generated frame
+it began at (`pre_roll`, `playing`, `post_roll`, `post_roll_done`, `stop`,
+`stopped`, `zeroed`), an operator's stop or abort and who asked
+(`operator`), a trip (`trip`), an underrun (`underrun`), an abort (`abort`),
+an overload (`overload`) and the outcome (`outcome`). A start refused (the
+file changed since its check, a rate the station does not run, the station or
+the record refusing) is a `state` entry, beside a `check` entry when the file or
+its rate refused it, and ends the run `arm_refused`. With `record.streams` false there is no `streams/` folder.
+Playback has no law.
+
+The golden folder is written by `cargo test -p sds-control --test
+playback_golden_run` from a short run on the simulator (one input, one drive,
+2048 Hz): a half-second burst at -6 dB with an eighth of a second of pre-roll
+and of post-roll, played to its end. What follows the wall clock is
+normalized: the wall times, the build fields, the folders' paths, the station
+frames and the read-ahead's fill. Its drive stream is whole, 1536 frames; its
+input stream is cut to the same 1536 frames (`cut_from_frames`);
+`scripts/make_golden_runs.sh` rewrites it.
+
+## What a Modal Test Run Saves
+
+From start, before the station is opened: `run.json` (`test` `modal_test`, with
+the run's `metadata` and, when the configuration names one, its
+`specification`; its `grid` adds `analysis_block`, the setup's block, and
+`df_hz`, the line spacing), `table.json`, `setup.json` and `log.jsonl`.
+`setup.json` holds `config` as accepted; `resolved`: `control` (impact mode:
+the words "no drive: impact mode writes no drive sample"; shaker mode: "open
+loop, no control law", each shaker playing its source at its level), the input
+rows and the drive rows (none in impact mode), `windows` (the analysis window,
+the force window's `pre_frames`, `width_frames` and `fall_frames`, and the
+exponential window's `tau_s`, `inv_tau_per_s`, `end` and `added_damping`, each
+null when off), `capture`, in shaker mode the `stop` (40 dB over 3 s, then
+zero) and the `aborts` in force (with `latency`: `bound_s`, the station's
+characterized time from an abort to the drive at zero, and `from`, where it comes
+from; null on a station with none, the words then saying what bounds it in the
+loop), and on the simulator the simulated `structure`
+(its modes, scale, shapes, the hammer's force and the impulse responses'
+length); `check`, the check report the run was configured with (the rate, the
+block, the band and its lines, the estimator, the averages, the references, the
+responses, every point's DOFs, and the mode's settings; in impact mode the
+trigger's signed `level`, its `polarity` and the words of what it `watches`). Then these, each checked
+against the golden run folders (`schema/golden/runs/modal_test/impact_roving/` and
+`schema/golden/runs/modal_test/shaker_burst_random/`) by
+`tests/test_run_folder_golden_modal_test.py`:
+
+| File | What |
+|---|---|
+| `streams/inputs` | Every measured row as read from the station, in table order (`kind` `inputs`), from the station's first frame |
+| `streams/drives` | Shaker mode only: every drive as the device accepted it, in volts (`kind` `drives`), frame for frame with the inputs. Impact mode opens no drive row and has no `drives` stream |
+| `results/modal_frames` | Repeating, a line per hit or frame taken (`event` `taken`) and per change of its status (`event` `status`): the tile (`n`, `seq`, `status`, `reason`, `overload`, `double_hit`, `start_frame`, `decay` (on a hit or a burst frame `{"row","ratio","warning"}`, the decay check of `schema/PROTOCOL.md`, after the windows; otherwise null); in impact mode `peak`, `tip_warning`, `force_window_cut` and the hit's whole `report`, whose `double_hit` is null or `{"frame","peak","ratio"}` and whose frames count from the block's start; with a target `target_verdict` and `target_diff_pct`) and its `point`; array `span` (`f8` `[2]`, unit `frame`), the first station input frame and the length |
+| `results/modal_frf` | Repeating, a record per measured point (`kind` `frf`, `layout` `["response","reference","line"]`, the abscissa in Hz from the band's first line, `windows` as in `setup.json`); array `frf`, `c16` `[responses, references, lines]`, unit response over reference (`g/lbf`). The line: `measurement` (from 1), `point` (from 0), `replaces` (the measurement it replaces, or null), `averages`, `estimator` (`H1`, `H2` or `Hv`; `matrix H1` with several references), the point's `rows` (each reference and response with its `index`, `node`, `direction` and `unit`) and `decay`, the largest decay check over the hits or frames averaged (null when none was checked) |
+| `results/modal_coherence` | Repeating, the same lines (`layout` `["response","line"]`): array `coherence` with one reference, `multiple_coherence` with several, `f8` `[responses, lines]` |
+| `results/modal_reference_spectra` | Repeating, the same lines (`layout` `["reference","line"]`): array `autospectra`, `f8` `[references, lines]`, unit the reference's squared per Hz (`lbf^2/Hz`); with several references also `condition_number`, `f8` `[lines]` |
+| `results/modal_outcome` | Once at the end (`kind` `modal_outcome`): the `mode`, the `outcome` and its `reason` in words, whether the emergency stop was issued, the `totals` (`accepted`, `taken`, `points_measured`, `points_planned`) and the per-point `counts`; arrays `accepted`, `taken`, `points_measured` and `points_planned`, each `f8` `[1]` |
+| `end.json` | The end, as the run's state reports it, the `totals`, each stream's frames, drops, gaps and fault, and the state itself |
+
+Every record is written as it is made, off the run's thread: a test cut off
+part way leaves every finished point's FRF, coherence and spectra, and every
+hit taken, on the disk, with `run.json` `complete` false and no `end.json`. A
+point measured again is a new record whose `replaces` names the earlier one; a
+reader takes each point's last record.
+
+The log has an entry for the configure and the start (`state`, `data.event`
+`started`), each state the run enters (`state`, `data.event` `state`; impact mode enters
+`arming` on every arm and re-arm, then `armed` once the pre-trigger is full), each
+point selected (`selected`), each hit or frame and its status (`hit`), each
+point measured (`result`, with its `measurement` and `replaces`), the first hit or
+frame of a measurement over the decay check's threshold (`warning`, `data.event`
+`response_not_decayed`, with the `point`, `seq`, `row` and `ratio`), a drive
+start (`drive_start`), an operator's verb and who asked (`operator`), a point cleared
+(`operator`, `clear_point`), a force
+target set from a hit (`operator`, `target_from_hit`), an abort (`abort`) and
+the outcome (`outcome`). With `record.streams` false there is no `streams/`
+folder. The Modal Test has no law.
+
+The golden folders are written by `cargo test -p sds-control --test
+modal_test_golden_run` on the simulator, at 1024 Hz with a band to 200 Hz:
+`impact_roving`, a roving hammer over three points, two hits a point, a
+512-frame block, the force and exponential windows on; and
+`shaker_burst_random`, two shakers playing burst random (seed 7, 40 percent of
+the frame) at one point, a 1024-frame block, matrix H1 over four frames.
+What follows the wall clock is normalized: the wall times, the run's unique
+identity, the build fields, the folders' paths and the station frames when
+the run ended. Each stream is cut to its first 1024 frames, 512 in the shaker
+folder (`cut_from_frames`); `scripts/make_golden_runs.sh` rewrites them.
 
 ## Reports and the Run Log
 

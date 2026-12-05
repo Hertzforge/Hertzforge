@@ -97,13 +97,14 @@ export type RowCell =
 const CELL: Partial<Record<ReportItem['reason'], RowCell>> = {
 	duplicate_index: 'index',
 	zero_sensitivity: 'sensitivity_mv_per_eu',
+	negative_sensitivity: 'sensitivity_mv_per_eu',
 	non_positive_range: 'range_max',
 	channel_unbound: 'physical',
 	physical_channel_unknown: 'physical',
 	physical_channel_wrong_direction: 'physical',
 	physical_channel_shared: 'physical',
 	mixed_timing_families: 'physical',
-	iepe_without_bias: 'iepe_bias_v',
+	range_over_input: 'range_max',
 	bias_on_single_ended: 'interface',
 	drive_channel_present: 'role',
 	control_group_gap: 'control_group'
@@ -348,7 +349,10 @@ export type RowEdit =
 	| { field: 'sensitivity_mv_per_eu' | 'range_max'; value: number }
 	| { field: 'iepe_bias_v' | 'control_group'; value: number | null }
 	| { field: 'polarity'; value: 'positive' | 'negative' }
-	| { field: 'abort_accel_g' | 'abort_velocity_ips' | 'abort_displacement_mil'; value: number | null };
+	| { field: 'abort_accel_g' | 'abort_velocity_ips' | 'abort_displacement_mil'; value: number | null }
+	| { field: 'node'; value: number | null }
+	| { field: 'direction'; value: string }
+	| { field: 'analysis_role'; value: NonNullable<ChannelRow['analysis_role']> };
 
 /** Whether a row can take an edit: a role its hardware allows, and no IEPE or abort limit on an output. */
 export function canTake(s: SizedRow, edit: RowEdit): boolean {

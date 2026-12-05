@@ -1,0 +1,802 @@
+{
+ "type": "event",
+ "topic": "mimo_twr.data",
+ "seq": 403,
+ "data": {
+  "run_id": "mimo-twr-0003",
+  "source": "SIM",
+  "state": "running",
+  "phase": "iterating",
+  "mode": "auto",
+  "t_s": 7.5,
+  "level_db": 0,
+  "rung": 1,
+  "plays": {
+   "done": 2,
+   "at_rung": 1,
+   "of_rung": 8,
+   "repeats": 0,
+   "of_repeats": 0
+  },
+  "play": {
+   "index": 2,
+   "kind": "play",
+   "frames_done": 2,
+   "frames": 4
+  },
+  "last": {
+   "passed": true,
+   "global_rms_error_pct": 12.5,
+   "controls": [
+    {
+     "channel": "1",
+     "passed": true,
+     "rms_error_pct": 12.5,
+     "peak_error_pct": 6.25,
+     "spectral_error_db": 1.5,
+     "short_time_rms_db": -0.25,
+     "correlation": 0.875
+    },
+    {
+     "channel": "2",
+     "passed": true,
+     "rms_error_pct": 12.5,
+     "peak_error_pct": 6.25,
+     "spectral_error_db": 1.5,
+     "short_time_rms_db": -0.25,
+     "correlation": 0.875
+    }
+   ]
+  },
+  "plots": [
+   {
+    "id": "ref",
+    "quantity": "reference",
+    "channel": "2",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Reference",
+      "x": {
+       "label": "Time",
+       "unit": "s",
+       "scale": "linear"
+      },
+      "y": {
+       "label": "Reference",
+       "unit": "g",
+       "scale": "linear"
+      },
+      "series": [
+       {
+        "name": "Reference",
+        "role": "reference",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          4
+         ],
+         "values": [
+          0.0,
+          0.25,
+          0.5,
+          0.75
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          4
+         ],
+         "values": [
+          0.0,
+          -0.5,
+          0.75,
+          0.0
+         ]
+        }
+       }
+      ],
+      "link": "time"
+     }
+    ]
+   },
+   {
+    "id": "drv",
+    "quantity": "drive",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Drive",
+      "x": {
+       "label": "Time",
+       "unit": "s",
+       "scale": "linear"
+      },
+      "y": {
+       "label": "Drive",
+       "unit": "V",
+       "scale": "linear"
+      },
+      "series": [
+       {
+        "name": "Drive",
+        "role": "drive",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          4
+         ],
+         "values": [
+          0.0,
+          0.25,
+          0.5,
+          0.75
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          4
+         ],
+         "values": [
+          0.0,
+          1.5,
+          -1.0,
+          0.0
+         ]
+        }
+       }
+      ],
+      "link": "time"
+     }
+    ]
+   },
+   {
+    "id": "frf",
+    "quantity": "frf",
+    "channel": "2",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Identification Gain",
+      "x": {
+       "label": "Frequency",
+       "unit": "Hz",
+       "scale": "log"
+      },
+      "y": {
+       "label": "Gain",
+       "unit": "g/V",
+       "scale": "log"
+      },
+      "series": [
+       {
+        "name": "To drive 3",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          0.5,
+          0.25
+         ]
+        }
+       },
+       {
+        "name": "To drive 4",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        }
+       }
+      ],
+      "link": "frequency"
+     },
+     {
+      "view": "spectrum",
+      "title": "Identification Phase",
+      "x": {
+       "label": "Frequency",
+       "unit": "Hz",
+       "scale": "log"
+      },
+      "y": {
+       "label": "Phase",
+       "unit": "deg",
+       "scale": "linear"
+      },
+      "series": [
+       {
+        "name": "To drive 3",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          -90.0,
+          45.0
+         ]
+        }
+       },
+       {
+        "name": "To drive 4",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          0.0,
+          -22.5
+         ]
+        }
+       }
+      ],
+      "link": "frequency"
+     }
+    ]
+   },
+   {
+    "id": "coh",
+    "quantity": "coherence",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Coherence",
+      "x": {
+       "label": "Frequency",
+       "unit": "Hz",
+       "scale": "log"
+      },
+      "y": {
+       "label": "Coherence",
+       "unit": null,
+       "scale": "linear"
+      },
+      "series": [
+       {
+        "name": "Coherence",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          0.875
+         ]
+        }
+       },
+       {
+        "name": "Coherence floor",
+        "role": "tolerance",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          0.5,
+          0.5
+         ]
+        }
+       }
+      ],
+      "link": "frequency"
+     }
+    ]
+   },
+   {
+    "id": "cond",
+    "quantity": "condition",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Conditioning",
+      "x": {
+       "label": "Frequency",
+       "unit": "Hz",
+       "scale": "log"
+      },
+      "y": {
+       "label": "Condition number",
+       "unit": null,
+       "scale": "log"
+      },
+      "series": [
+       {
+        "name": "Condition number",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          2.5,
+          1.5
+         ]
+        }
+       }
+      ],
+      "link": "frequency"
+     }
+    ]
+   },
+   {
+    "id": "pred",
+    "quantity": "prediction",
+    "views": [
+     {
+      "view": "table",
+      "title": "Prediction",
+      "columns": [
+       "Channel",
+       "Kind",
+       "Unreachable (%)",
+       "Gate (%)",
+       "Held",
+       "Peak (V)",
+       "Rms (V)",
+       "Ceiling (V)"
+      ],
+      "rows": [
+       [
+        "1",
+        "control",
+        "0.5",
+        "25",
+        "no",
+        "",
+        "",
+        ""
+       ],
+       [
+        "2",
+        "control",
+        "1.25",
+        "25",
+        "no",
+        "",
+        "",
+        ""
+       ],
+       [
+        "3",
+        "drive",
+        "",
+        "",
+        "",
+        "1.5",
+        "0.5",
+        "10"
+       ],
+       [
+        "4",
+        "drive",
+        "",
+        "",
+        "",
+        "2.25",
+        "0.75",
+        "10"
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "id": "conv",
+    "quantity": "error_by_play",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Convergence",
+      "x": {
+       "label": "Play",
+       "unit": null,
+       "scale": "linear"
+      },
+      "y": {
+       "label": "Error",
+       "unit": "%",
+       "scale": "log"
+      },
+      "series": [
+       {
+        "name": "Control 1",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          40.0,
+          12.5
+         ]
+        }
+       },
+       {
+        "name": "Control 2",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          35.0,
+          12.5
+         ]
+        }
+       },
+       {
+        "name": "Gate 1",
+        "role": "tolerance",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          25.0,
+          25.0
+         ]
+        }
+       },
+       {
+        "name": "Gate 2",
+        "role": "tolerance",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          1.0,
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          2
+         ],
+         "values": [
+          25.0,
+          25.0
+         ]
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "law",
+    "quantity": "law",
+    "views": [
+     {
+      "view": "spectrum",
+      "title": "Law",
+      "x": {
+       "label": "Play",
+       "unit": null,
+       "scale": "linear"
+      },
+      "y": {
+       "label": "Value",
+       "unit": null,
+       "scale": "linear"
+      },
+      "series": [
+       {
+        "name": "corrected_lines",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          1
+         ],
+         "values": [
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          1
+         ],
+         "values": [
+          2.0
+         ]
+        }
+       },
+       {
+        "name": "clamped_lines",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          1
+         ],
+         "values": [
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          1
+         ],
+         "values": [
+          0.0
+         ]
+        }
+       },
+       {
+        "name": "peak_scale",
+        "role": "measured",
+        "x": {
+         "dtype": "f64",
+         "shape": [
+          1
+         ],
+         "values": [
+          2.0
+         ]
+        },
+        "y": {
+         "dtype": "f64",
+         "shape": [
+          1
+         ],
+         "values": [
+          1.0
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "view": "reading",
+      "title": "Law Values",
+      "rows": [
+       {
+        "label": "corrected_lines",
+        "value": 2,
+        "unit": null,
+        "status": "info"
+       },
+       {
+        "label": "clamped_lines",
+        "value": 0,
+        "unit": null,
+        "status": "info"
+       },
+       {
+        "label": "peak_scale",
+        "value": 1,
+        "unit": null,
+        "status": "info"
+       },
+       {
+        "label": "Unusable calls in a row",
+        "value": 0,
+        "unit": null,
+        "status": "pass"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "run",
+    "quantity": "readings",
+    "views": [
+     {
+      "view": "reading",
+      "title": "Run",
+      "rows": [
+       {
+        "label": "Level",
+        "value": 0,
+        "unit": "dB",
+        "status": "info"
+       },
+       {
+        "label": "Plays",
+        "value": 2,
+        "unit": null,
+        "status": "info"
+       },
+       {
+        "label": "Last error",
+        "value": 12.5,
+        "unit": "%",
+        "status": "pass"
+       },
+       {
+        "label": "Gate",
+        "value": 25,
+        "unit": "%",
+        "status": "info"
+       },
+       {
+        "label": "Station time",
+        "value": 7.5,
+        "unit": "s",
+        "status": "info"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "plays",
+    "quantity": "plays",
+    "views": [
+     {
+      "view": "table",
+      "title": "Plays",
+      "columns": [
+       "Play",
+       "Kind",
+       "Rung (dB)",
+       "At rung",
+       "Global error (%)",
+       "Passed",
+       "Drive peak (V)",
+       "Limited",
+       "Trip"
+      ],
+      "rows": [
+       [
+        "1",
+        "play",
+        "-6",
+        "1",
+        "37.5",
+        "no",
+        "1.125",
+        "no",
+        ""
+       ],
+       [
+        "2",
+        "play",
+        "0",
+        "1",
+        "12.5",
+        "yes",
+        "2.25",
+        "no",
+        ""
+       ]
+      ]
+     }
+    ]
+   },
+   {
+    "id": "resp",
+    "quantity": "response",
+    "views": []
+   }
+  ]
+ }
+}

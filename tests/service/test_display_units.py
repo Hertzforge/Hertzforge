@@ -103,8 +103,10 @@ def _plate(unit):
     view = v.shape3d('Plate', unit, nodes, [v.mode(1, 10.0, None, shape)],
                      triangles=np.array([[0, 1, 2]]))
     view['pick'] = v.picking('project.add_node', {'geometry': 'Plate'}, 'point', 'place')
-    view['marks'] = {'nodes': np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0254]], dtype=np.float32),
-                     'lines': np.array([[0, 1]], dtype=np.uint32)}
+    view['arrows'] = {'tails': np.array([[0.0, 0.0, 0.0254]], dtype=np.float32),
+                      'directions': np.array([[0.0, 0.0, 1.0]], dtype=np.float32),
+                      'axes': np.array([2], dtype=np.uint8), 'length': 0.0508,
+                      'labels': ['1Z+'], 'inward': np.array([0], dtype=np.uint8)}
     return view
 
 
@@ -116,10 +118,11 @@ def test_a_geometry_is_drawn_in_the_systems_length_and_a_click_goes_back_to_si()
     assert np.asarray(out['modes'][0]['shape'])[2, 2] == 3.0, 'a shape is a picture'
     scale, offset = out['pick']['to_si']
     assert 1.0 * scale + offset == pytest.approx(0.0254), 'an inch clicked is 0.0254 m'
-    marks = out['marks']
-    assert marks['nodes'].dtype == np.float32 and marks['nodes'][1, 2] == pytest.approx(1.0), \
+    arrows = out['arrows']
+    assert arrows['tails'].dtype == np.float32 and arrows['tails'][0, 2] == pytest.approx(1.0), \
         'the arrows over the model move with it'
-    assert marks['lines'].dtype == np.uint32
+    assert arrows['length'] == pytest.approx(2.0), 'and are as long in its unit'
+    assert arrows['directions'][0, 2] == 1.0 and arrows['axes'].dtype == np.uint8
     (raw,) = display_units.convert([_plate('undefined')], US)
     assert raw['unit'] == 'undefined' and 'to_si' not in raw['pick']
     assert np.asarray(raw['nodes'])[1, 0] == pytest.approx(0.0254), 'a file\'s own numbers'
@@ -136,3 +139,26 @@ def test_measured_motion_plays_in_the_systems_units():
     assert motion['value_unit'] == 'g' and motion['peak'] == pytest.approx(2.0)
     assert np.asarray(motion['values']).ravel() == pytest.approx([1.0, -2.0], rel=1e-6)
     assert motion['unit'] == 's' and motion['step'] == 0.001
+
+
+def test_a_matrix_with_a_unit_in_its_label_is_converted_and_a_mac_is_not():
+    rows = {'label': 'Frequency', 'ticks': ['20 Hz', '10 Hz']}
+    columns = {'label': 'Time', 'ticks': ['0 s', '1 s']}
+    level = v.matrix('Scalogram', rows, columns, np.array([[G, 2 * G], [0.0, 4 * G]]),
+                     'Acceleration [m/s²]', (0.0, 4 * G))
+    mac = v.matrix('MAC', rows, columns, np.eye(2), 'MAC', (0.0, 1.0))
+    display_units.convert([level, mac], US)
+    assert level['value_label'] == 'Acceleration [g]'
+    assert level['values'] == pytest.approx(np.array([[1.0, 2.0], [0.0, 4.0]]), rel=1e-6)
+    assert level['value_range'] == pytest.approx([0.0, 4.0])
+    assert mac['value_label'] == 'MAC' and mac['value_range'] == [0.0, 1.0]
+    assert np.array_equal(mac['values'], np.eye(2))
+
+
+def test_arrows_of_their_own_lengths_are_as_long_in_the_systems_unit():
+    view = _plate('m')
+    view['arrows']['lengths'] = np.array([0.0254], dtype=np.float32)
+    (out,) = display_units.convert([view], US)
+    assert out['arrows']['lengths'].dtype == np.float32
+    assert out['arrows']['lengths'][0] == pytest.approx(1.0)
+

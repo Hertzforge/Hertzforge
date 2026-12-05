@@ -4,8 +4,9 @@
 	 * charts. Unknown kinds render a short note instead of failing the page.
 	 */
 	import type { ParamValues } from '$lib/forms/params';
-	import type { View, SpectrumHandle } from '$lib/protocol/types';
+	import type { Region, View, SpectrumHandle, TableEdit } from '$lib/protocol/types';
 	import BarsPane from './BarsPane.svelte';
+	import CoherenceMapPane from './CoherenceMapPane.svelte';
 	import ImagePane from './ImagePane.svelte';
 	import MatrixPane from './MatrixPane.svelte';
 	import ReadingPane from './ReadingPane.svelte';
@@ -37,23 +38,38 @@
 		scope?: string;
 		/** A Lin/Log choice on a flat plot's frequency axis, kept for the `scope`. */
 		scaleToggle?: boolean;
+		/** What a flat plot shows, as its choice of scales is kept: the kinds of the objects selected. */
+		scaleOf?: string;
 		/** A draggable region released at new edges. */
 		onspan?: (region: number, x0: number, x1: number) => void;
+		/** A draggable region on a flat plot moved, still held. */
+		onspanmove?: (region: number, x0: number, x1: number) => void;
+		/** Regions drawn on a spectrum or a stage in place of the view's own. */
+		regions?: Region[] | null;
 		/** An editable table's cell typed into; resolves to the refusal's words, or null. */
 		onedit?: (row: number, column: string, value: string) => Promise<string | null>;
+		/** A cell typed into the table under an opened row of a table, with that table's own `edit`. */
+		onnested?: (edit: TableEdit, row: number, column: string, value: string) => Promise<string | null>;
 		/** A table whose rows are entities: the selected rows' ids, removed; resolves to the refusal's words, or null. */
 		onremove?: (ids: string[]) => Promise<string | null>;
 		/** A table that sent its first rows: the rest, asked for as they scroll into view. */
 		onrows?: (start: number, count: number) => Promise<string[][]>;
+		/** A table with `select`: one row picked, by its id. */
+		onrowpick?: (id: string) => void;
 		/** A click in a 3-D view with `pick`: what it chose, to run the pick's operation with. */
 		onpick?: (patch: Record<string, unknown>) => void;
 		/** A spectrum's handle let go at `decibels`. */
 		onhandle?: (handle: SpectrumHandle, decibels: number) => void;
 		/** A gizmo let go: the operation to run, with what the drag adds. */
 		ongizmo?: (act: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>) => void;
+		/** A table drawn whole, as a page shows it: every row, no scrolling, each row one line of text. */
+		whole?: boolean;
+		/** A spectrum's frequency line, dragged or clicked to a new place: the line a stage beside it is drawn at. */
+		line?: number | null;
+		online?: (x: number) => void;
 	}
 
-	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, onedit, onremove, onrows, onspan, onpick, onhandle, ongizmo }: Props = $props();
+	let { view, live = false, layout = 'list', showTitle = true, minHeight = 180, mode = $bindable(0), onparams, selected = null, picks = [], onselect, bars = false, overlay = undefined, scope, scaleToggle = false, scaleOf, onedit, onnested, onremove, onrows, onrowpick, onspan, onspanmove, regions = null, onpick, onhandle, ongizmo, whole = false, line = null, online }: Props = $props();
 
 	// three.js is most of the bundle; load it only when a shape view first appears.
 	const shape3d = () => import('./Shape3DPane.svelte');
@@ -62,7 +78,10 @@
 </script>
 
 {#if view.view === 'spectrum'}
-	<SpectrumPane {view} {live} {showTitle} {minHeight} {scope} {scaleToggle} {onspan} {onhandle} />
+	<SpectrumPane {view} {live} {showTitle} {minHeight} {scope} {scaleToggle} {scaleOf} {onspan} {onspanmove} {onhandle} {regions}
+		marker={online ? line : null}
+		onMarkerDrag={online ? (x, _fraction, moved) => { if (moved.x) online(x); } : undefined}
+		onPick={online} />
 {:else if view.view === 'reading'}
 	<ReadingPane {view} {layout} {showTitle} />
 {:else if view.view === 'shape3d'}
@@ -80,7 +99,7 @@
 		<div class="loading">Loading the 3-D view.</div>
 	{:then { default: WaterfallPane }}
 		{#key view}
-			<WaterfallPane {view} {onparams} {onspan} {scope} />
+			<WaterfallPane {view} {onparams} {onspan} {scope} {scaleOf} {regions} />
 		{/key}
 	{:catch err}
 		<p class="unknown">The 3-D view failed to load: {err.message}</p>
@@ -96,11 +115,13 @@
 {:else if view.view === 'matrix'}
 	<MatrixPane {view} {showTitle} {selected} {picks} {onselect} />
 {:else if view.view === 'table'}
-	<TablePane {view} {showTitle} {onedit} {onremove} {onrows} />
+	<TablePane {view} {showTitle} {onedit} {onnested} {onremove} {onrows} {onrowpick} {whole} />
 {:else if view.view === 'image'}
 	<ImagePane {view} {showTitle} />
 {:else if view.view === 'bars'}
 	<BarsPane {view} {showTitle} />
+{:else if view.view === 'heatmap' && !view.row_bands.length}
+	<CoherenceMapPane {view} {showTitle} {minHeight} {scaleOf} />
 {:else}
 	<p class="unknown" data-testid="view-unknown">This shell has no renderer for the view "{(view as { view: string }).view}".</p>
 {/if}

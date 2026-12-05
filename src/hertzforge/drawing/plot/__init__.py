@@ -123,9 +123,14 @@ def pair_label(pair: tuple[str, str]) -> str:
 
 
 def cmif_curves(data: Any, records: Sequence[int] | None = None,
-                unit_system: UnitSystem | None = None
+                unit_system: UnitSystem | None = None, indicator: str = 'cmif'
                 ) -> tuple[np.ndarray, np.ndarray]:
-    """The CMIF's singular values (k, frequencies) and display abscissa.
+    """The CMIF's singular values (k, frequencies) and display abscissa,
+    or with `indicator` 'qmif' the QMIF's: those of the matrix's
+    quadrature part (`core.modal_fit.quadrature`), the imaginary part of
+    receptance and accelerance and the real part of mobility. Records of
+    more than one of those quantities have no one quadrature part, and
+    a ValueError says so.
 
     The records are assembled into the response-by-reference matrix they
     belong to, with a missing pair set to zero (the usual practical
@@ -138,7 +143,10 @@ def cmif_curves(data: Any, records: Sequence[int] | None = None,
     unjudged.
     """
     from ...core.matrix_checks import frf_matrix
+    from ...core.modal_fit import INDICATORS, measured_power, mixed_quantities, quadrature
 
+    if indicator not in INDICATORS:
+        raise ValueError(f'the indicator is one of {", ".join(INDICATORS)}; not {indicator!r}')
     us = unit_system or DEFAULT_SYSTEM
     wanted = (list(range(data.num_records)) if records is None
               else [int(i) for i in records])
@@ -146,6 +154,12 @@ def cmif_curves(data: Any, records: Sequence[int] | None = None,
     # missing pair stays zero here, where the reading refuses it
     _rows, _columns, matrix, _filled = frf_matrix(
         data, wanted, data.display_ordinate(us, wanted))
+    if indicator == 'qmif':
+        mixed = mixed_quantities(data, wanted)
+        if mixed:
+            raise ValueError(mixed.partition(':')[0] + ': the QMIF takes the quadrature part '
+                             'of one quantity, so pick the records of one')
+        matrix = quadrature(matrix, measured_power(data, wanted))
     # a record with one sample that is not a number makes every line of
     # its FRF one, and the decomposition of such a line does not converge
     finite = np.isfinite(matrix).all(axis=(-2, -1))

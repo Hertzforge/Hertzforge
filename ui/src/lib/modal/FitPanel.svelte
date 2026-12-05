@@ -1,10 +1,10 @@
 <script lang="ts">
 	/**
-	 * Fitting modes by hand: the bar reads left to right as
-	 * the loop does. Find Mode puts the cursor on the most prominent residual peak inside the
-	 * frequencies on screen (the zoom is the search band), Fit Mode previews the mode there so its
-	 * dashed synthesis can be judged against the measured CMIF, and Confirm Mode adds it. A click on
-	 * the plot moves the cursor; a drag zooms.
+	 * Fitting modes by hand: Find Mode puts the cursor on the most prominent residual peak inside
+	 * the frequencies on screen (the zoom is the search band), and Confirm Mode adds the mode there.
+	 * Wherever the cursor lands (Find Mode, a click on the plot, a drag of the cursor) the mode is
+	 * fitted there, its dashed synthesis to judge against the measured CMIF: there is no Fit Mode
+	 * to press, as the earlier toolset had none (Brandon, 2026-11-14).
 	 */
 	import type { FitState } from '$lib/app/state.svelte';
 	import { formatFixed } from '$lib/viz/format';
@@ -12,19 +12,84 @@
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 
+	/** The indicators the fit can be drawn on, as the toggle offers them. */
+	const INDICATORS: ['cmif' | 'qmif', string, string][] = [
+		['cmif', 'CMIF', 'The singular values of the FRF matrix at every line'],
+		['qmif', 'QMIF', "The singular values of the FRFs' quadrature part: the imaginary part of receptance and accelerance, the real part of mobility. Modes outside the band mostly fall in the other part, so close modes stand apart; it assumes nearly real modes"]
+	];
+	import { modeMarks } from './modeMarks';
+	/** The kinds of mode the fit can hold, as the toggle offers them. */
+	const KINDS: [boolean, string, string][] = [
+		[false, 'Real', 'Real normal modes: every point moves in phase or in antiphase, the shapes mass-normalized'],
+		[true, 'Complex', "Complex modes: each point has its own phase, as a structure with non-proportional damping moves, the shapes scaled by modal A. The MPC column shows how far a real fit's modes are from real"]
+	];
+	/** What the MPC column reads, and where it cannot be trusted. */
+	const MPC_TITLE =
+		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";
+
 	interface Props {
 		fit: FitState;
 	}
 	let { fit }: Props = $props();
 
-	const s = $derived(fit.state);
-	let description = $state('');
-	let heldPercent = $state('');
+	/**
+	 * The fit as last drawn: when the fit ends, the frame takes the panel away, and its plot reads
+	 * the state it drew until then rather than none (a null here stopped the page updating).
+	 */
+	let lastState: typeof fit.state = null;
+	const s = $derived.by(() => (lastState = fit.state ?? lastState));
+	/**
+	 * The modes picked in the table: a click picks a row, Shift picks to it, Cmd (Ctrl elsewhere)
+	 * adds or takes one away, and Delete takes the picked back (Brandon, 2026-11-14).
+	 */
+	let picked = $state<number[]>([]);
+	let anchor: number | null = null;
 
-	async function confirm() {
-		if (await fit.confirm(description.trim() || undefined)) description = '';
+	/** Find the next peak and fit the mode there. */
+	async function findMode() {
+		if (await fit.find()) await fit.fit();
 	}
 
+	/** Move the cursor where the plot was clicked and fit the mode there. */
+	async function moveTo(x: number) {
+		if (await fit.move(x)) await fit.fit();
+	}
+
+	async function confirm() {
+		await fit.confirm();
+	}
+
+	function pickRow(e: MouseEvent, i: number) {
+		if ((e.target as HTMLElement).closest('input, button')) return;
+		if (e.shiftKey && anchor !== null) {
+			const [a, b] = anchor < i ? [anchor, i] : [i, anchor];
+			picked = Array.from({ length: b - a + 1 }, (_, k) => a + k);
+			return;
+		}
+		if (e.metaKey || e.ctrlKey) picked = picked.includes(i) ? picked.filter((k) => k !== i) : [...picked, i].sort((x, y) => x - y);
+		else picked = [i];
+		anchor = i;
+	}
+
+	async function tableKey(e: KeyboardEvent) {
+		if ((e.target as HTMLElement).closest('input')) return;
+		if ((e.key === 'Delete' || e.key === 'Backspace') && picked.length && fit.busy === null) {
+			e.preventDefault();
+			const gone = picked;
+			picked = [];
+			anchor = null;
+			await fit.remove(gone);
+		} else if (e.key === 'Escape') picked = [];
+	}
+
+	// another set of modes (one confirmed, one taken back) is not the rows picked
+	$effect(() => {
+		void s?.modes.length;
+		picked = [];
+		anchor = null;
+	});
+
+	const modeLines = $derived(modeMarks(s?.modes ?? []));
 	/** Where the half-power reading crosses, drawn beside the cursor. */
 	const crossings = $derived([s?.half_power?.low, s?.half_power?.high].filter((x): x is number => x !== null && x !== undefined));
 
@@ -89,53 +154,80 @@
 		if (e.key === 'Enter') (e.currentTarget as HTMLInputElement).blur();
 	};
 
-	function hold(e: SubmitEvent) {
-		e.preventDefault();
-		const percent = Number(heldPercent);
-		if (Number.isFinite(percent) && percent > 0) void fit.holdDamping(percent / 100);
+	/** Where the cursor waits to be moved back into view, once the zoom or pan settles. */
+	let inView: ReturnType<typeof setTimeout> | undefined;
+
+	/**
+	 * The frequencies on screen are Find Mode's search band, and the cursor stays among them: a
+	 * zoom or pan that would leave it outside carries it to just inside the near edge, as the
+	 * earlier toolset's did, rather than suggesting a new place (Brandon, 2026-11-14).
+	 */
+	function keepCursorInView(low: number, high: number) {
+		fit.range = [low, high];
+		const at = s?.pending.frequency;
+		clearTimeout(inView);
+		if (at === undefined || at === null || !(high > low)) return;
+		const inset = (high - low) * 0.01;
+		const edge = at < low ? low + inset : at > high ? high - inset : null;
+		if (edge !== null) inView = setTimeout(() => void fit.move(edge), 120);
 	}
 </script>
 
 {#if s}
 	<section class="fit" aria-label="Fit modes on {s.frf}" data-testid="fit-panel">
 		<div class="bar" role="toolbar" aria-label="Fit">
-			<button class="btn sm" data-testid="fit-find" onclick={() => fit.find()} disabled={fit.busy !== null}>Find Mode</button>
-			<button class="btn sm" data-testid="fit-fit" onclick={() => fit.fit()} disabled={fit.busy !== null}>Fit Mode</button>
+			<button class="btn sm" data-testid="fit-find" onclick={findMode} disabled={fit.busy !== null}>Find Mode</button>
 			<button class="btn primary sm" data-testid="fit-confirm" onclick={confirm} disabled={fit.busy !== null}>Confirm Mode</button>
+			<div class="seg" role="radiogroup" aria-label="Mode indicator" data-testid="fit-indicator">
+				{#each INDICATORS as [value, label, title] (value)}
+					<button type="button" role="radio" data-testid="fit-indicator-{value}" {title}
+						aria-checked={(s.indicator ?? 'cmif') === value} class:on={(s.indicator ?? 'cmif') === value}
+						disabled={fit.busy !== null} onclick={() => fit.showIndicator(value)}>{label}</button>
+				{/each}
+			</div>
+			<!-- one set holds one kind of mode, so the kind is chosen before the first confirm -->
+			<div class="seg" role="radiogroup" aria-label="Mode kind" data-testid="fit-kind">
+				{#each KINDS as [value, label, title] (label)}
+					<button type="button" role="radio" data-testid="fit-kind-{label.toLowerCase()}"
+						title={s.modes.length ? `${title}. Take back the confirmed modes to change the kind: one set holds one kind` : title}
+						aria-checked={(s.complex ?? false) === value} class:on={(s.complex ?? false) === value}
+						disabled={fit.busy !== null || s.modes.length > 0} onclick={() => fit.fitComplex(value)}>{label}</button>
+				{/each}
+			</div>
 			<span class="sep"></span>
 			{#if s.modes.length}
 				<button class="btn ghost sm" data-testid="fit-refine" onclick={() => fit.refine()} disabled={fit.busy !== null}>Refine</button>
-				<button class="btn ghost sm" data-testid="fit-publish" onclick={() => fit.publish()} disabled={fit.busy !== null}>
-					{s.shapes ? `Publish to ${s.shapes}` : 'Publish'}
-				</button>
 			{/if}
 			{#if s.modes.length}
-				<label class="toggle" title="Draw the residual's own CMIF: what is left after the confirmed modes, the curve Find Mode hunts">
+				<label class="toggle" title="Draw the residual's own {(s.indicator ?? 'cmif').toUpperCase()}: what is left after the confirmed modes, the curve Find Mode hunts">
 					<input type="checkbox" data-testid="fit-residual" checked={s.residual ?? false} onchange={(e) => fit.showResidual(e.currentTarget.checked)} disabled={fit.busy !== null} />
 					Residual
 				</label>
 			{/if}
-			<button class="btn ghost sm" data-testid="fit-end" onclick={() => fit.end()}>End Fit</button>
+			{#if s.shapes}
+				<!-- kept in the project as modes are confirmed: nothing to publish, and leaving loses nothing -->
+				<span class="saved" data-testid="fit-saved" title="Saved in the project as each mode is confirmed, deleted or edited; select anything in the tree to leave the fit">Saved to {s.shapes}</span>
+			{/if}
 		</div>
 
 		<div class="readout" data-testid="fit-pending">
 			<span>Cursor <b class="num">{formatFixed(s.pending.frequency, 4)}</b> Hz</span>
 			<span>Damping <b class="num" data-testid="fit-damping">{formatFixed((dragged ?? s.pending.damping) * 100, 3)}</b> %{s.pending.held || dragged !== null ? ' (held)' : ''}</span>
-			{#if s.preview}<span class="preview">Previewing the mode at {formatFixed(s.preview.frequency, 4)} Hz</span>{/if}
+			{#if s.preview}<span class="preview">Previewing the mode at {formatFixed(s.preview.frequency, 4)} Hz{#if s.preview.mpc != null}, <span data-testid="fit-preview-mpc" title={MPC_TITLE}>MPC <b class="num">{formatFixed(s.preview.mpc, 3)}</b></span>{/if}</span>{/if}
+			{#if s.indicator === 'qmif'}<span data-testid="fit-qmif-note" title="The QMIF is the CMIF of the FRFs' quadrature part. A strongly complex mode, or a channel with a phase error, puts part of each mode in the part left out: where the two disagree, trust the CMIF">QMIF: assumes nearly real modes</span>{/if}
+			{#if s.coherence}<span data-testid="fit-weighted" title="Each channel at each line counts by its coherence, γ²/(1 − γ²): a noisy line pulls the fit less">Weighted by {s.coherence}</span>{/if}
 			{#if s.half_power}
 				{@const hp = s.half_power}
-				<span data-testid="fit-half-power" title={hp.notes.join('; ') || 'Q from the half-power width of the residual CMIF peak under the cursor'}>
+				<span data-testid="fit-half-power" title={hp.notes.join('; ') || (s.indicator === 'qmif' ? 'Q from the width of the residual QMIF peak under the cursor, read at half its height, where the quadrature part falls at the half-power frequencies' : 'Q from the half-power width of the residual CMIF peak under the cursor')}>
 					Half-power {#if hp.q !== null && hp.damping !== null}Q <b class="num">{formatFixed(hp.q, 1)}</b>, <b class="num">{formatFixed(hp.damping * 100, 3)}</b> %{:else}not read{/if}
 				</span>
 			{/if}
-			<form class="hold" onsubmit={hold}>
-				<label for="fit-hold">Hold damping</label>
-				<input id="fit-hold" class="field mono" bind:value={heldPercent} placeholder="%" inputmode="decimal" />
-			</form>
-			<input class="field desc" aria-label="Description of the next mode" bind:value={description} placeholder="Description (optional)" />
 		</div>
-		{#if fit.busy}<p class="muted" role="status">{fit.busy}.</p>{/if}
-		{#if fit.error}<p class="error" role="alert" data-testid="fit-error">{fit.error}</p>{/if}
+		<!-- one line that is always there, so what it says never moves the plot -->
+		<div class="status">
+			{#if fit.error}<p class="error" role="alert" data-testid="fit-error">{fit.error}</p>
+			{:else if fit.busy}<p class="muted" role="status">{fit.busy}.</p>{/if}
+		</div>
 
 		<div class="plot">
 			<SpectrumPane
@@ -143,28 +235,34 @@
 				minHeight={320}
 				marker={s.pending.frequency}
 				guides={crossings}
+				marks={modeLines}
 				onMarkerDrag={dragCursor}
-				onPick={(x) => fit.move(x)}
-				onRange={(low, high) => (fit.range = [low, high])}
+				onPick={moveTo}
+				onRange={keepCursorInView}
 				rangeOn={(series) => series.role === 'measured' && series.follows === undefined}
 			/>
 		</div>
 
-		{#if s.mac}
-			<div class="mac" data-testid="fit-mac"><ViewRenderer view={s.mac} /></div>
-		{/if}
+		<!-- the MAC and the modes each have their place under the plot from the start, so the plot keeps its size as modes are confirmed -->
+		<div class="under">
+		<div class="mac" data-testid="fit-mac">
+			{#if s.mac}<ViewRenderer view={s.mac} />{:else}<p class="muted empty">The MAC of the confirmed modes shows here once there are two.</p>{/if}
+		</div>
 
-		<table class="modes" data-testid="fit-modes" aria-label="Confirmed modes">
-			<thead><tr><th>Mode</th><th>Frequency (Hz)</th><th>Damping (%)</th><th>Description</th><th></th></tr></thead>
+		<div class="list">
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the table takes Delete for its picked rows) -->
+		<table class="modes" data-testid="fit-modes" aria-label="Confirmed modes" tabindex="0" onkeydown={tableKey}>
+			<thead><tr><th>Mode</th><th>Frequency (Hz)</th><th>Damping (%)</th><th title={MPC_TITLE}>MPC</th><th>Description</th><th></th></tr></thead>
 			<tbody>
 				{#each s.modes as md, i (`${i}:${md.frequency}:${md.damping}:${md.description}`)}
-					<tr data-testid="fit-mode-{i}">
+					<tr data-testid="fit-mode-{i}" class:on={picked.includes(i)} aria-selected={picked.includes(i)} onclick={(e) => pickRow(e, i)}>
 						<td class="num">{i + 1}</td>
 						<td class="num">{formatFixed(md.frequency, 5)}</td>
 						<td>
 							<input class="cell num" aria-label="Damping of mode {i + 1}, percent" data-testid="fit-mode-damping-{i}" value={formatFixed(md.damping * 100, 3)}
 								onchange={(e) => editDamping(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
 						</td>
+						<td class="num" data-testid="fit-mode-mpc-{i}" title={md.mpc == null ? 'Adopted from a set: the fit did not measure this mode' : MPC_TITLE}>{md.mpc == null ? '' : formatFixed(md.mpc, 3)}</td>
 						<td>
 							<input class="cell" aria-label="Description of mode {i + 1}" data-testid="fit-mode-description-{i}" value={md.description ?? ''}
 								onchange={(e) => editDescription(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
@@ -176,11 +274,13 @@
 						</td>
 					</tr>
 				{:else}
-					<tr><td colspan="5" class="muted">No mode confirmed yet. Find Mode, Fit Mode, then Confirm Mode.</td></tr>
+					<tr><td colspan="6" class="muted">No mode confirmed yet. Find Mode, then Confirm Mode.</td></tr>
 				{/each}
 			</tbody>
 		</table>
-		<p class="hint">Click the plot to move the cursor; drag to zoom, and Find Mode searches what is on screen.</p>
+		</div>
+		</div>
+		<p class="hint">Click the plot to move the cursor. Drag to pan; right-drag or the wheel zooms, over an axis that axis alone; double-click or A views all. Find Mode searches what is on screen.</p>
 	</section>
 {/if}
 
@@ -207,6 +307,30 @@
 		flex: 1;
 	}
 
+	.seg {
+		display: flex;
+		padding: 2px;
+		background: var(--bg-2);
+		border: 1px solid var(--line-2);
+		border-radius: var(--radius-md);
+	}
+
+	.seg button {
+		height: 22px;
+		padding: 0 var(--sp-2);
+		font-size: var(--text-xs);
+		color: var(--text-2);
+		background: transparent;
+		border: 0;
+		border-radius: 4px;
+	}
+
+	.seg button.on {
+		color: var(--text-1);
+		background: var(--bg-4);
+		box-shadow: inset 0 0 0 1px var(--line-3);
+	}
+
 	.readout {
 		font-size: var(--text-xs);
 		color: var(--text-3);
@@ -217,23 +341,14 @@
 		font-weight: normal;
 	}
 
+	.saved {
+		margin-left: auto;
+		font-size: var(--text-xs);
+		color: var(--text-3);
+	}
+
 	.preview {
 		color: var(--text-2);
-	}
-
-	.hold {
-		display: flex;
-		align-items: center;
-		gap: 4px;
-	}
-
-	.hold input {
-		width: 5em;
-	}
-
-	.desc {
-		flex: 1;
-		min-width: 10em;
 	}
 
 	/* a scrolling column: each part keeps its own height rather than shrinking under the next */
@@ -242,9 +357,63 @@
 	}
 
 	/* the pane fills its box: the rotated mode labels need room under the cells */
+	.status {
+		flex: none;
+		height: 1.5em;
+		overflow: hidden;
+	}
+
+	.status p {
+		margin: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* the plot has the top three fifths of what the bar and the readout leave, and what is under it the rest: neither changes size as modes are confirmed. Two thirds left the MAC a strip too low to read */
+	.plot {
+		display: flex;
+		flex: 3 1 0;
+		flex-direction: column;
+		min-height: 300px;
+	}
+
+	.plot > :global(*) {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+
+	.under {
+		display: grid;
+		flex: 2 1 0;
+		grid-template-columns: minmax(240px, 1fr) minmax(0, 2fr);
+		gap: var(--sp-4);
+		min-height: 260px;
+	}
+
+	.mac,
+	.list {
+		min-width: 0;
+		min-height: 0;
+	}
+
 	.mac {
-		max-width: 460px;
-		height: 360px;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.mac > :global(*) {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+
+	.empty {
+		padding: var(--sp-2);
+	}
+
+	/* the modes scroll in their place */
+	.list {
+		overflow-y: auto;
 	}
 
 	.modes {
@@ -262,6 +431,22 @@
 
 	.modes td {
 		padding: 2px 6px 2px 0;
+	}
+
+	.modes:focus {
+		outline: none;
+	}
+
+	.modes tbody tr {
+		cursor: default;
+	}
+
+	.modes tbody tr.on {
+		background: var(--select-bg, var(--bg-3));
+	}
+
+	.modes:focus-within tbody tr.on {
+		box-shadow: inset 2px 0 0 var(--accent);
 	}
 
 	/* a row's damping and description are typed in place */

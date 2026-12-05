@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 fn law_bytes(name: &str) -> Vec<u8> {
     let file = format!("{name}.wasm");
     let exe = std::env::current_exe().expect("the test binary knows its own path");
-    for dir in exe.ancestors().skip(1).take(4) {
+    for dir in exe.ancestors().skip(1) {
         let p: PathBuf = dir.join("wasm32-wasip2").join("release").join(&file);
         if p.is_file() {
             return std::fs::read(&p).unwrap();
@@ -128,6 +128,11 @@ fn mimo_shock_law_files_load_as_their_world_and_state_their_targets() {
         ("hertzforge_law_mimo_shock_paired", both.clone()),
         ("hertzforge_law_mimo_shock_inverse", both.clone()),
         ("hertzforge_law_mimo_shock_shape", vec![TargetKind::Srs]),
+        ("hertzforge_law_mimo_shock_followed", vec![TargetKind::Srs]),
+        (
+            "hertzforge_law_mimo_shock_followed_hold",
+            vec![TargetKind::Srs],
+        ),
         ("law_fixture_shock_mimo_minimal", both.clone()),
     ] {
         match host.load_any(&law_bytes(name)) {

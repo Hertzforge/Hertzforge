@@ -76,7 +76,12 @@ def test_every_row_has_a_glyph():
 
 
 def test_verbs_are_short():
-    assert not [v for v in verbs.VERBS.values() if len(v.split()) > 2]
+    # two words, but for Auto Compute, which names its kind of test now that the one
+    # analysis module offers all six together; under its row they read by the test alone
+    long = [v for v in verbs.VERBS.values() if len(v.split()) > 2]
+    assert all(v.startswith('Auto Compute ') for v in long)
+    work_ups = [v for k, v in verbs.VERBS.items() if 'work_up_' in k]
+    assert len(set(work_ups)) == len(work_ups) == 6
 
 
 def test_every_core_verb_an_operation_takes_has_its_types():
@@ -117,7 +122,10 @@ def test_each_object_goes_on_the_param_that_takes_it_whichever_was_picked_first(
     project.add('Spec', Specification(**_psd()))
     try:
         first = table(plate, 'Spec', 'Measured')[0]
-        assert row(first, 'RMS Error')['fill'] == {'spectrum': 'Measured', 'specification': 'Spec'}
+        # nothing picked under either: every record of each
+        assert row(first, 'RMS Error')['fill'] == {'spectrum': 'Measured', 'specification': 'Spec',
+                                                   'spectrum_records': '',
+                                                   'specification_records': ''}
         assert first['rows'][0]['verb'] == 'Compare' and first['rows'][0]['kind'] == 'default'
     finally:
         project.remove('Measured')
@@ -126,9 +134,11 @@ def test_each_object_goes_on_the_param_that_takes_it_whichever_was_picked_first(
 
 def test_the_stage_rule_makes_no_false_combinations(plate):
     """A geometry stands by beside data as the stage, so Averaging fills from a
-    time history alone; it is not something the two do together."""
+    time history alone; it is not something the two do together. Infer Geometry is:
+    the geometry holds the nodes already placed. So is Rigid Check: the geometry is
+    what the history is checked against."""
     col = column(table(plate, named(plate, 'geometry')), 'geometry', 'time_history')
-    assert verbs_in(col) == ['Animate']
+    assert verbs_in(col) == ['Animate', 'Infer Geometry', 'Rigid Check']
 
 
 def test_two_geometries_default_to_the_overlay(plate):
@@ -151,6 +161,57 @@ def test_a_merge_only_pairs_objects_of_one_type(plate):
     assert 'Merge' not in verbs_in(column(columns, 'geometry', 'time_history'))
 
 
+def test_three_frfs_picked_merge_in_one_row(plate):
+    """Merge takes every object of one type picked in the tree and runs at once: the
+    first two fill First and Second, the rest its And, and nothing is asked."""
+    project = plate.project
+    frf = project[named(plate, 'frf')]
+    for i, name in enumerate(('A', 'B', 'C')):
+        project.add(name, frf.kept([i]))
+    try:
+        first = table(plate, 'A', 'B', 'C')[0]
+        merge = row(first, 'Merge')
+        assert merge['ready'], merge.get('reason')
+        assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': 'C', 'name': ''}
+        assert {'first', 'second', 'more', 'name'} <= set(merge['omit'])
+        assert merge['instant'] is True
+        next(op for op in OPERATIONS if op.id == 'project.merge').run(project, merge['fill'])
+        assert project['A'].num_records == 3 and 'C' not in project
+    finally:
+        for name in ('A', 'B', 'C'):
+            if name in project:
+                project.remove(name)
+
+
+def test_three_picked_that_do_not_merge_say_why(plate):
+    project = plate.project
+    frf = project[named(plate, 'frf')]
+    for name in ('A', 'B', 'C'):
+        project.add(name, frf.kept([0]))
+    try:
+        merge = row(table(plate, 'A', 'B', 'C')[0], 'Merge')
+        assert not merge['ready'] and merge['reason'] == (
+            'The same response/reference pair appears more than once')
+    finally:
+        for name in ('A', 'B', 'C'):
+            project.remove(name)
+
+
+def test_two_picked_merge_at_once(plate):
+    project = plate.project
+    frf = project[named(plate, 'frf')]
+    project.add('A', frf.kept([0]))
+    project.add('B', frf.kept([1]))
+    try:
+        merge = row(table(plate, 'A', 'B')[0], 'Merge')
+        assert merge['fill'] == {'first': 'A', 'second': 'B', 'more': '', 'name': ''}
+        assert {'first', 'second', 'more', 'name'} <= set(merge['omit'])
+        assert merge['instant'] is True
+    finally:
+        project.remove('A')
+        project.remove('B')
+
+
 def test_a_verb_that_cannot_run_says_why(plate):
     first = table(plate, named(plate, 'geometry'))[0]
     solve = row(first, 'Solve')
@@ -171,7 +232,7 @@ def test_an_frf_starts_a_fit_in_modal_only(plate):
 def test_picks_fill_the_records(plate):
     frf = named(plate, 'frf')
     first = table(plate, frf, records={frf: [0, 1, 2, 6]})[0]
-    assert frf in row(first, 'CMIF')['fill'].values()
+    assert frf in row(first, 'Mode Indicators')['fill'].values()
     assert row(first, 'Export')['fill'].get('records', '1-3, 7') == '1-3, 7'
 
 
@@ -182,7 +243,10 @@ def test_a_part_of_a_geometry_brings_its_own_verbs(plate):
     assert row(with_part, 'Add Node')['part'] is True
     assert 'Rotate' not in verbs_in(with_part)
     systems = table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'coordinate_systems'})[0]
-    assert 'Rotate' in verbs_in(systems)
+    # a system is slid and turned in its Edit, by its row or its arrows and rings
+    assert verbs_in(systems) == ['Plot', 'Edit', 'Add System']
+    edit = row(systems, 'Edit')
+    assert edit['fill']['cs'] == 0 and 'cs' in edit['omit']
 
 
 SHAPES = ['Add Block', 'Add Cylinder', 'Add Cone', 'Add Sphere', 'Add Section', 'Add Plate',
@@ -207,18 +271,20 @@ def test_a_part_offers_its_own_verbs_alone(plate):
     solids = verbs_in(table(plate, geometry, part={'name': geometry, 'kind': 'solids', 'id': 0})[0])
     assert set(SHAPES) <= set(solids)
     assert 'Mesh' not in solids, 'Mesh meshes the solids picked'
-    assert not {'Add Hole', 'Export', 'Add Node', 'Rename', 'Duplicate', 'Combine'} & set(solids)
+    assert not {'Add Hole', 'Export', 'Add Node', 'Rename', 'Duplicate', 'Boolean'} & set(solids)
     assert 'Reorder' not in solids, 'a solid is reordered by dragging it in the tree'
     assert 'Show Solids' not in solids, 'picking the row shows them'
     nodes = verbs_in(table(plate, geometry, part={'name': geometry, 'kind': 'part', 'id': 'nodes'})[0])
     assert 'Add Node' in nodes and 'Add Block' not in nodes and 'Merge Nodes' not in nodes
 
 
-def test_a_family_fills_the_element_it_adds(plate):
+def test_a_family_opens_its_edit_which_adds_its_elements(plate):
     geometry = named(plate, 'geometry')
     family = table(plate, geometry, part={'name': geometry, 'kind': 'family', 'id': 'hexes'})[0]
-    assert row(family, 'Add Element')['fill']['family'] == 'hexes'
-    assert row(family, 'Add Element')['part'] is True and 'Add Group' in verbs_in(family)
+    # an element is added in Edit's Add mode, which the family fills
+    assert row(family, 'Edit')['fill']['family'] == 'hexes'
+    assert row(family, 'Edit')['part'] is True and 'Add Group' in verbs_in(family)
+    assert 'Add Element' not in verbs_in(family)
 
 
 def test_element_groups_picked_together_fill_what_ties_them(plate):
@@ -249,17 +315,17 @@ def test_solids_picked_together_combine(validate):
             {'geometry': 'Part'}, objects={'Part': 'geometry'}, verbs={'Part': []}))
     one, together = table(state, 'Part', part={'name': 'Part', 'kind': 'solid', 'id': 1},
                           validate=validate)
-    assert one['parts'] == ['solid'] and 'Combine' not in verbs_in(one)
+    assert one['parts'] == ['solid'] and 'Boolean' not in verbs_in(one)
     # a block is edited in its own Add form, which takes the place of Edit Solid
     assert row(one, 'Edit')['fill']['solid'] == '1' and 'Edit Solid' not in verbs_in(one)
     # Mesh on the Solids row meshes every part; on solids picked, those
     assert row(one, 'Mesh')['fill']['solids'] == '1' and 'geometry' in row(one, 'Mesh')['modules']
-    assert row(together, 'Combine')['candidates'] == ['2', '3']
+    assert row(together, 'Boolean')['candidates'] == ['2', '3']
     picked = {'name': 'Part', 'kind': 'solid', 'id': 1, 'ids': [1, 3]}
     columns = table(state, 'Part', part=picked, validate=validate)
     both = columns[0]
     assert both['parts'] == ['solid', 'solid']
-    for verb in ('Combine', 'Move Part', 'Pattern', 'Delete Solids'):
+    for verb in ('Boolean', 'Move Part', 'Pattern', 'Delete Solids'):
         assert row(both, verb)['fill']['solids'] == '1, 3' and row(both, verb)['ready'], verb
     assert row(both, 'Edit Solid')['reason'] == 'Pick one solid in the tree'
     assert len(columns) == 1
@@ -344,7 +410,7 @@ def test_export_lists_the_formats_of_the_object_it_was_reached_from(plate, valid
     name = named(plate, 'geometry')
     first = table(plate, name, validate=validate)[0]
     row = next(r for r in first['rows'] if r['id'] == 'project.save_as')
-    assert row['fill'] == {'object': name}
+    assert row['fill'] == {'object': name, 'object_records': ''}
     values = [f['value'] for f in row['formats']]
     assert values == ['hforge', *(e.name for e in exporters(plate.project[name]))]
     assert 'unv' in values and 'delimited' not in values and 'sdynpy_shapes' not in values
@@ -527,13 +593,57 @@ def test_sensors_says_a_table_names_no_sensor_model(rich):
     assert 'no sensor model' in _refusal(rich.project, found['id'], {'table': name})
 
 
-def test_apply_truncation_names_the_row_that_sets_a_span(rich):
+def test_the_filter_form_opens_on_a_filter_the_history_can_take(rich):
+    """Its form previews as it opens, so what it opens on has to be a filter: the history's
+    own, or the one suggested for its sample rate, never a default above half the rate. The
+    edge a filter does not have is filled a decade inside the other, for a change of kind."""
+    from hertzforge.core.filters import Filtering
+
     history = named(rich, 'time_history')
-    found = _offered(rich, history, 'Apply Truncation', 'project.truncate_data')
-    assert not found['ready'] and 'Set Truncation' in found['reason']
-    assert 'Set Truncation' in _refusal(rich.project, found['id'], {'source': history})
-    rich.project[history].truncation = (0.0, 0.01)
-    assert _offered(rich, history, 'Apply Truncation', 'project.truncate_data')['ready']
+    held = rich.project[history]
+    rate = held.sample_rate
+    rows = {r['id']: r for r in table(rich, history)[0]['rows']}
+    assert 'project.filter_response' not in rows, 'drawn under a drag, never an action'
+    fill = rows['project.set_filter']['fill']
+    assert (fill['kind'], float(fill['high']), float(fill['low']), fill['order']) == (
+        'low-pass', rate / 10, rate / 100, '4')
+    typed = {'source': history, 'kind': fill['kind'], 'low': float(fill['low']),
+             'high': float(fill['high']), 'order': int(fill['order'])}
+    assert _refusal(rich.project, 'project.set_filter', typed) is None
+    # every kind it can be switched to is a filter this history takes
+    for kind in ('high-pass', 'band-pass'):
+        assert _refusal(rich.project, 'project.set_filter', {**typed, 'kind': kind}) is None
+    held.filtering = Filtering(low=30.0, order=6)
+    fill = _offered(rich, history, 'Filter', 'project.set_filter')['fill']
+    assert (fill['kind'], float(fill['low']), float(fill['high']), fill['order']) == (
+        'high-pass', 30.0, 300.0, '6')
+    # a high edge a decade above the low one would pass half the rate: it stops short of it
+    held.filtering = Filtering(low=rate / 4)
+    fill = _offered(rich, history, 'Filter', 'project.set_filter')['fill']
+    assert float(fill['high']) == rate / 2.5 and float(fill['high']) > float(fill['low'])
+    held.filtering = None
+
+
+def test_truncation_is_one_action_that_opens_on_the_historys_own_span(rich):
+    """Set and applied in its one form, as a filter is: Apply Truncation is not a row. The
+    form opens on the span the history holds, or on its whole record when it has none, to the
+    last digit, so the span drawn on the plot starts at the record's ends and can be applied."""
+    history = named(rich, 'time_history')
+    rows = {r['id']: r for r in table(rich, history)[0]['rows']}
+    assert 'project.truncate_data' not in rows
+    found = rows['project.set_truncation']
+    assert found['ready'] and found['live'] and 'under' not in found
+    held = rich.project[history]
+    first, last = float(held.abscissa[0]), float(held.abscissa[-1])
+    assert (float(found['fill']['start']), float(found['fill']['stop'])) == (first, last)
+    # what the row fills is a span the operation stores as it stands
+    typed = {'source': history, 'start': float(found['fill']['start']),
+             'stop': float(found['fill']['stop'])}
+    assert _refusal(rich.project, found['id'], typed) is None
+    held.truncation = type(held.suggest_truncation())(first + 0.25, last - 0.125)
+    found = _offered(rich, history, 'Truncation', 'project.set_truncation')
+    assert (float(found['fill']['start']), float(found['fill']['stop'])) \
+        == (first + 0.25, last - 0.125)
 
 
 def test_a_set_with_no_mass_unit_says_so_for_a_state_space_model(rich):
@@ -644,3 +754,172 @@ def test_cmif_plots_the_whole_frf_with_no_form(plate):
     frf = named(plate, 'frf')
     cmif = next(r for r in table(plate, frf)[0]['rows'] if r['id'] == 'project.cmif')
     assert cmif['ready'] and cmif['fill']['records'] == '' and cmif['fill']['frf'] == frf
+    # drawn as it opens and again as its CMIF/QMIF toggle changes, the toggle in its form
+    assert cmif['live'] and cmif['shows'] and 'indicator' not in cmif.get('omit', [])
+
+
+def test_actions_are_listed_under_the_setting_they_work_from(plate, validate):
+    from hertzforge.service.action_table import NESTS, OBJECT_GROUP, OBJECT_ROWS, nested
+
+    history = named(plate, 'time_history')
+    rows = {r['id']: r for r in table(plate, history)[0]['rows']}
+    # what is computed from the averaging is under it, and it opens showing them
+    for child in ('project.compute_psds', 'project.compute_cpsds', 'project.compute_frfs'):
+        assert rows[child]['under'] == 'project.set_averaging'
+    assert rows['project.set_averaging'].get('open') is True
+    assert 'under' not in rows['project.set_averaging']
+    # a filter is one action, set and applied in its form; Integrate and Differentiate
+    # are under a row that is not an action
+    assert 'project.filter_data' not in rows and rows['project.set_filter']['verb'] == 'Filter'
+    assert 'under' not in rows['project.set_filter']
+    assert rows['group.calculus']['kind'] == 'group'
+    assert rows['project.integrate']['under'] == rows['project.differentiate']['under'] \
+        == 'group.calculus'
+    # so is a truncation
+    assert 'project.truncate_data' not in rows and 'under' not in rows['project.set_truncation']
+    # the object's own acts are under a row that is not an action
+    assert rows[OBJECT_GROUP]['kind'] == 'group'
+    assert rows['self.rename']['under'] == OBJECT_GROUP
+    assert all(rows[r]['under'] == OBJECT_GROUP for r in OBJECT_ROWS if r in rows)
+    # nothing is under two rows, and nothing holds and is held
+    children = [child for held in NESTS.values() for child in held]
+    assert len(children) == len(set(children)) and not set(children) & set(NESTS)
+    assert not set(children) & set(OBJECT_ROWS)
+    # a row whose setting cannot run stays where it was
+    assert NESTS['project.resample_reading'] == ('project.resample',)
+    loose = nested([{'id': 'project.resample_reading', 'verb': 'Resample View', 'kind': 'run',
+                     'ready': False, 'reason': 'no'},
+                    {'id': 'project.resample', 'verb': 'Resample', 'kind': 'run',
+                     'ready': True}])
+    assert all('under' not in row for row in loose)
+
+
+def test_the_averaging_form_opens_on_each_historys_own_frames(plate):
+    """Picking another history fills the form with the frames that history's spectra
+    would be computed with, not the last history's values: its own averaging, or the
+    detector's for one capture with none set."""
+    from hertzforge.core.averaging import Averaging
+    from hertzforge.core.data import TimeHistory
+
+    project = plate.project
+    rate = 1024.0
+    t = np.arange(int(rate * 24)) / rate
+    rng = np.random.default_rng(8)
+    for name in ('Held', 'Unset'):
+        project.add(name, TimeHistory(t, rng.standard_normal((2, t.size)),
+                                      response_dof=['1Z+', '2Z+'], ordinate_dim='acceleration',
+                                      ordinate_unit='m/s**2'))
+    try:
+        project['Held'].averaging = Averaging(frame_length=512, overlap=0.25, window='hamming',
+                                              frames=30, start=1.5, start_set=True)
+        fills = {name: next(r for r in table(plate, name)[0]['rows']
+                            if r['id'] == 'project.set_averaging')['fill']
+                 for name in ('Held', 'Unset')}
+        assert fills['Held'] == {'source': 'Held', 'frame_length': '512', 'overlap': '0.25',
+                                 'window': 'hamming', 'frames': '30', 'start': '1.5',
+                                 'detrend': 'none'}
+        found = project['Unset'].suggest_averaging()
+        assert fills['Unset']['frame_length'] == str(found.frame_length) != '512'
+        assert fills['Unset']['frames'] == str(found.frames)
+        assert fills['Unset']['start'] == f'{found.start:.12g}'
+        assert project['Unset'].averaging is None, 'opening the form stores nothing'
+    finally:
+        project.remove('Held')
+        project.remove('Unset')
+
+
+def test_the_projects_own_actions_are_grouped(validate):
+    from hertzforge.service.action_table import HEADS
+
+    held = projects.new({'title': 'Empty'})
+    rows = table(held, validate=validate)[0]['rows']
+    by_id = {r['id']: r for r in rows}
+    order = [r['id'] for r in rows]
+    # the six computations by kind of test are under one row, which stands where they did
+    six = HEADS['group.auto_compute'][1]
+    assert len(six) == 6 and all(by_id[op]['under'] == 'group.auto_compute' for op in six)
+    assert by_id['group.auto_compute'] == {'id': 'group.auto_compute', 'verb': 'Auto Compute',
+                                           'kind': 'group', 'ready': True}
+    assert order.index('group.auto_compute') == order.index(six[0]) - 1
+    assert all(by_id[op]['verb'].startswith('Auto Compute ') for op in six)
+    # the ways a file comes in are under Import, and the rest under rows of their own
+    assert by_id['project.import_text']['under'] == 'self.import'
+    for head, (_words, ops) in HEADS.items():
+        for op in ops:
+            if op in by_id:
+                assert by_id[op]['under'] == head
+    assert {'group.index', 'group.reports', 'group.new'} <= set(by_id)
+    assert 'group.object' not in by_id, 'nothing is selected'
+
+
+def test_an_action_runs_on_what_is_picked_in_the_tree_and_asks_for_no_channel(plate):
+    history = named(plate, 'time_history')
+    whole = {r['id']: r for r in table(plate, history)[0]['rows']}
+    picked = {r['id']: r for r in table(plate, history, records={history: [1, 2]})[0]['rows']}
+    # an action on one channel takes every channel picked, or every channel of the object
+    role = picked['project.set_channel_role']
+    assert role['fill']['picked'] == '2-3' and {'record', 'picked'} <= set(role['omit'])
+    assert whole['project.set_channel_role']['fill']['picked'] == 'all'
+    # a reading of one record reads the first one picked, and a list takes them all
+    assert picked['project.amplitude_spectrum']['fill']['record'] == '2'
+    assert 'record' in whole['project.amplitude_spectrum']['omit']
+    assert 'record' not in whole['project.amplitude_spectrum']['fill']
+    assert picked['project.rescale']['fill']['records'] == '2-3'
+    assert whole['project.rescale']['fill']['records'] == ''
+    assert 'records' in whole['project.rescale']['omit']
+    # no row of an object asks for its channels, records or rows by number; one that asks which
+    # record asks by name, among those its row labels (Wavelet)
+    by_id = {op.id: op for op in OPERATIONS}
+    for row in whole.values():
+        op = by_id.get(row['id'])
+        if op is None or not row['ready']:
+            continue
+        asked = {p.name for p in op.params} - set(row.get('omit', ())) - set(row.get('labels', ()))
+        assert not asked & {'records', 'channels', 'rows', 'record', 'drawn', 'picked'}, row['id']
+    assert set(whole['project.wavelet']['labels']) == {'record'}
+
+
+def test_a_channels_role_is_set_on_every_channel_picked(plate):
+    history = named(plate, 'time_history')
+    op = next(o for o in OPERATIONS if o.id == 'project.set_channel_role')
+    kinds = {name: projects.kind_of(obj) for name, obj in plate.project.items()}
+
+    def run(**given):
+        return op.run(plate.project, op.resolve({'source': history, **given}, objects=kinds))
+
+    run(role='monitor', picked='2-3')
+    roles = list(plate.project[history].channel_roles().values())
+    assert roles[1] == roles[2] == 'monitor' and roles[0] != 'monitor'
+    # called with a channel and no picks, as a script calls it, it is the one channel
+    run(role='response', record=2)
+    roles = list(plate.project[history].channel_roles().values())
+    assert roles[1] == 'response' and roles[2] == 'monitor'
+    with pytest.raises(ProtocolError, match='outside'):
+        run(role='monitor', picked='999')
+
+
+def test_modal_test_estimate_again_is_ready_only_on_a_modal_test_runs_frames(rich, tmp_path):
+    """Estimate Again is offered on every time history by its type; it is ready only on a
+    Modal Test run's measurement frames with a reference and a response, and says why not
+    on anything else, as the operation itself would refuse it."""
+    import run_folders as rf
+
+    from hertzforge.io import run_convert
+
+    history = named(rich, 'time_history')
+    found = _offered(rich, history, 'Estimate Again', 'project.reprocess_modal_test')
+    assert not found['ready']
+    assert found['reason'] == "It is not a Modal Test run's measurement frames"
+    assert _refusal(rich.project, found['id'], {'source': history})
+    folder = rf.modal_test_run(str(tmp_path / 'run'), 'fixed_hammer', hits=3)
+    state = projects.open_file({'path': run_convert.convert(folder).path})
+    frames = 'Measurement 1 frames (point 1)'
+    found = _offered(state, frames, 'Estimate Again', 'project.reprocess_modal_test')
+    assert found['ready'] and not found.get('reason')
+    assert _refusal(state.project, found['id'], {'source': frames}) is None
+    held = state.project[frames]
+    held.roles = {key: 'response' for key in held.channel_roles()}
+    found = _offered(state, frames, 'Estimate Again', 'project.reprocess_modal_test')
+    assert not found['ready']
+    assert found['reason'] == 'It needs a reference and a response channel'
+    assert _refusal(state.project, found['id'], {'source': frames})

@@ -142,10 +142,38 @@ impl LoopConfig {
 
     /// The half-open interior band `[lo,hi)` in COLA/Welch bins, strictly inside
     /// `(0, Nyquist)` (the documented COLA edge-bin limitation).
+    ///
+    /// Every line of the band lies within `[band_lo_hz, band_hi_hz]`: the first
+    /// line at or above the low edge and the last at or below the high edge,
+    /// each within the breakpoint interpolation's rounding tolerance
+    /// ([`hertzforge_breakpoints::LINE_REL_TOLERANCE`]), so the band and the
+    /// reference agree on the end lines. Rounding the edges to the NEAREST line
+    /// put a line outside the profile with a zero reference (18.75 Hz on a 20 Hz
+    /// profile at 3.125 Hz lines). A grid whose lines land on the edges is
+    /// unchanged.
     pub fn band_bins(&self) -> (usize, usize) {
-        let lo = self.bin_of(self.band_lo_hz).max(1);
-        let hi = self.bin_of(self.band_hi_hz).min(self.nfft / 2 - 1) + 1;
+        let lo = self.first_bin_at_or_above(self.band_lo_hz).max(1);
+        let hi = self
+            .last_bin_at_or_below(self.band_hi_hz)
+            .min(self.nfft / 2 - 1)
+            + 1;
         (lo, hi.max(lo + 1))
+    }
+
+    /// The first line at or above `hz` (a line a rounding hair under it counts).
+    fn first_bin_at_or_above(&self, hz: f64) -> usize {
+        let x = hz / self.df();
+        (x - x.abs() * hertzforge_breakpoints::LINE_REL_TOLERANCE)
+            .ceil()
+            .max(0.0) as usize
+    }
+
+    /// The last line at or below `hz` (a line a rounding hair over it counts).
+    fn last_bin_at_or_below(&self, hz: f64) -> usize {
+        let x = hz / self.df();
+        (x + x.abs() * hertzforge_breakpoints::LINE_REL_TOLERANCE)
+            .floor()
+            .max(0.0) as usize
     }
 
     /// Samples in one analysis segment (a whole number of COLA hops).
@@ -270,7 +298,7 @@ impl LoopConfig {
             });
         }
         let top_usable = self.nfft / 2 - 1;
-        let hi_unclamped = (self.band_hi_hz / df).round() as usize;
+        let hi_unclamped = self.last_bin_at_or_below(self.band_hi_hz);
         if hi_unclamped > top_usable {
             return Err(GridRefusal::BandAboveGrid {
                 band_hi_hz: self.band_hi_hz,
@@ -294,6 +322,15 @@ impl LoopConfig {
         }
         Ok(())
     }
+}
+
+/// Whether the station's stderr diagnostics are asked for
+/// (`HERTZFORGE_NI_DIAG`, the switch the NI backend and the shock and TWR
+/// players read), read once. Off, a run prints nothing to stderr on its
+/// healthy path.
+pub(crate) fn station_diag_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HERTZFORGE_NI_DIAG").is_some())
 }
 
 /// The fewest control lines a Random loop will run a profile on.
@@ -712,6 +749,10 @@ pub struct PlantLoop {
     /// The previous segment's undelivered drive frames, carried across the
     /// boundary so the next segment does not start on primed ZEROS.
     carry_queue: Vec<Vec<f32>>,
+    /// The previous segment's abort integrators, carried across a warm seam
+    /// with the drive: the acquisition is one gapless stream, and a fresh
+    /// integrator seeded mid-noise reads its first sample as a step.
+    carry_watchdog: Option<Vec<hertzforge_engine::ChannelLimiter>>,
     backend: Box<dyn Backend>,
     table: ChannelTable,
     ecfg: EngineConfig,
@@ -969,6 +1010,7 @@ impl PlantLoop {
             last_boundary: None,
             output_primed: false,
             carry_queue: Vec::new(),
+            carry_watchdog: None,
             backend,
             window_len: cfg.window_len() as u64,
             table,
@@ -998,6 +1040,7 @@ impl PlantLoop {
     pub fn mark_drive_discontinuity(&mut self) {
         self.output_primed = false;
         self.carry_queue.clear();
+        self.carry_watchdog = None;
     }
 
     /// How many frames of synthesized LEAD-IN the next segment should bring if
@@ -1205,9 +1248,10 @@ impl PlantLoop {
             }
             let start_r = self.backend.start();
             let space_before = self.backend.output_space();
-            if cold {
-                // TEMP-DIAG (temporary cold-start diagnostic): the one number that
-                // discriminates "prefill landed" from "prefill refused".
+            if cold && station_diag_enabled() {
+                // Cold-start diagnostic, behind the station diagnostics switch:
+                // the one number that discriminates "prefill landed" from
+                // "prefill refused".
                 eprintln!(
                     "cold prologue: leadin={} prefilled={prefilled_frames} arm_ok={} \
                      start_ok={} space_after_start={space_before:?} drive_len={}",
@@ -1236,6 +1280,16 @@ impl PlantLoop {
             // zeros, which also carries the real drive across the seam instead
             // of merely not-zeroing it.
             let mut engine = Engine::new(clone_cfg(&self.ecfg), &self.table, &self.backend);
+            // A warm seam continues the previous segment's integrators; a cold
+            // start (after a suspend: a real gap) starts fresh, as integration
+            // must never span a discontinuity.
+            if self.output_primed {
+                if let Some(state) = self.carry_watchdog.take() {
+                    engine.adopt_watchdog_integrators(state);
+                }
+            } else {
+                self.carry_watchdog = None;
+            }
             if self.output_primed {
                 engine.mark_output_prefilled();
                 engine.adopt_output_queue(std::mem::take(&mut self.carry_queue));
@@ -1310,6 +1364,7 @@ impl PlantLoop {
             // Carry whatever real drive the engine had not yet delivered into
             // the next segment.
             self.carry_queue = engine.take_output_queue();
+            self.carry_watchdog = Some(engine.watchdog_integrators());
             let faulted = fault_message(&report.reason).map(|f| {
                 // A fault message that does not say what the boundary did is a
                 // fault nobody can attribute (2026-08-03: three deploy cycles

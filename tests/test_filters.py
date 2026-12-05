@@ -94,6 +94,15 @@ def test_a_corner_at_or_above_nyquist_is_refused():
         filtered(_history([_sine(50.0)]), Filtering(high=RATE / 2))
 
 
+@pytest.mark.parametrize('bad', [np.nan, np.inf])
+def test_a_sample_that_is_not_a_number_is_refused_with_its_channel_named(bad):
+    rows = np.vstack([_sine(50.0), _sine(60.0)])
+    rows[1, 100] = bad
+    with pytest.raises(ValueError, match=r'^record 2 \(102Z\+\) has a sample that is not a '
+                                         r'number'):
+        filtered(_history(rows), Filtering(high=400.0))
+
+
 def test_the_settings_validate_at_entry():
     with pytest.raises(ValueError, match='the high edge must be above zero'):
         Filtering(high=0.0)
@@ -392,6 +401,35 @@ def test_a_long_record_is_filtered_a_channel_per_core(monkeypatch):
     short = rng.standard_normal((4, 1000))
     threaded_sosfiltfilt(sos, short)
     assert calls == [2], 'a short record in one call'
+
+
+def test_a_long_record_is_filtered_into_the_array_given_with_little_beside_it():
+    """`out` takes the result, `rows` itself among them, to the same bits as one serial call,
+    and the rows go through the threads a few at a time: a record of 40 channels holds a few
+    filtered rows beside its input and output, not a second copy of every row."""
+    import tracemalloc
+
+    import scipy.signal
+
+    from hertzforge.core.filters import threaded_sosfiltfilt
+
+    sos = scipy.signal.butter(4, 0.1, output='sos')
+    rows = np.random.default_rng(7).standard_normal((40, 50_000))
+    truth = scipy.signal.sosfiltfilt(sos, rows, axis=-1)
+    given = np.empty_like(rows)
+    assert threaded_sosfiltfilt(sos, rows, out=given) is given
+    assert np.array_equal(given, truth)
+    threaded_sosfiltfilt(sos, rows[:3, :1000], out=given[:3, :1000])
+    assert np.array_equal(given[:3, :1000], scipy.signal.sosfiltfilt(sos, rows[:3, :1000]))
+    threaded_sosfiltfilt(sos, rows)                # every worker born before it is measured
+    tracemalloc.start()
+    try:
+        threaded_sosfiltfilt(sos, rows, out=rows)
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert np.array_equal(rows, truth)
+    assert peak < rows.nbytes, f'{peak / rows.nbytes:.2f} x the record beside it'
 
 
 def test_a_redraw_of_the_filter_starts_no_threads(monkeypatch):

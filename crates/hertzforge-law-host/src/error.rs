@@ -125,6 +125,32 @@ pub enum LawError {
         /// What was wrong, in words.
         detail: String,
     },
+    /// A MIMO TWR law returned a result that breaks the output rules: not one
+    /// record per drive, a record that is not the call's length, a value that
+    /// is not a finite number, too many values, a value the manifest does not
+    /// declare or one reported twice, or a model report naming a line off the
+    /// grid or twice or a change under 0. Each is a miss with the drive in
+    /// force held. Each drive's ceiling, the growth caps, the first-drive
+    /// bound and every other protection of the drive belong to the controller.
+    BadTwrMimoOutput {
+        /// Which rule (the first broken, in the order the rules are listed).
+        rule: TwrMimoOutputRule,
+        /// What was wrong, in words.
+        detail: String,
+    },
+    /// A MIMO Sine law returned a result that breaks the output rules: not one
+    /// drive per drive, a value that is not a finite number, a slow request
+    /// whose factor is not above 0 and at most 1, a notched reference that is
+    /// not one value per control, too many values, or a value the manifest
+    /// does not declare (or reported twice). The change, rise and rotation
+    /// caps, the drive ceilings and every other protection belong to the
+    /// controller.
+    BadSineMimoOutput {
+        /// Which rule (the first broken, in the order the rules are listed).
+        rule: SineMimoOutputRule,
+        /// What was wrong, in words.
+        detail: String,
+    },
     /// An earlier trap, deadline or memory error left this instance
     /// unusable. Carries that first error.
     Poisoned(String),
@@ -262,6 +288,81 @@ impl ShockMimoOutputRule {
     }
 }
 
+/// The output rules a MIMO TWR law's result is checked against, in the order
+/// they are checked ([`LawError::BadTwrMimoOutput`]). The names are the
+/// controller's own for the same rules, `wrong_drive_count` aside: the
+/// controller counts it as `wrong_length`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TwrMimoOutputRule {
+    /// Whole records of the call's length, but not one per drive.
+    WrongDriveCount,
+    /// Not a whole number of records of the call's length.
+    WrongLength,
+    /// A drive sample, a value or a model change that is not a finite number.
+    NonFinite,
+    /// More than [`crate::twr_mimo::MAX_TWR_MIMO_VALUES`] values.
+    TooManyValues,
+    /// A value the manifest does not declare.
+    UndeclaredValue,
+    /// A value reported twice on one call.
+    RepeatedValue,
+    /// A model report naming a line off the grid or twice, or a change under 0.
+    BadModelReport,
+}
+
+impl TwrMimoOutputRule {
+    /// The stable wire and record name: `wrong_drive_count`, `wrong_length`,
+    /// `non_finite`, `too_many_values`, `undeclared_value`, `repeated_value`,
+    /// `bad_model_report`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TwrMimoOutputRule::WrongDriveCount => "wrong_drive_count",
+            TwrMimoOutputRule::WrongLength => "wrong_length",
+            TwrMimoOutputRule::NonFinite => "non_finite",
+            TwrMimoOutputRule::TooManyValues => "too_many_values",
+            TwrMimoOutputRule::UndeclaredValue => "undeclared_value",
+            TwrMimoOutputRule::RepeatedValue => "repeated_value",
+            TwrMimoOutputRule::BadModelReport => "bad_model_report",
+        }
+    }
+}
+
+/// The output rules a MIMO Sine law's result is checked against, in the
+/// order they are checked ([`LawError::BadSineMimoOutput`]). The names are the
+/// controller's own for the same rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SineMimoOutputRule {
+    /// Not one complex amplitude per drive.
+    WrongDriveCount,
+    /// A drive, a value, a request's factor or a notched reference value
+    /// that is not a finite number.
+    NonFinite,
+    /// A slow request whose factor is not above 0 and at most 1.
+    BadRequest,
+    /// A notched reference that is not one value per control.
+    WrongReferenceCount,
+    /// More than [`crate::sine_mimo::MAX_SINE_MIMO_VALUES`] values.
+    TooManyValues,
+    /// A value the manifest does not declare, or one reported twice.
+    UndeclaredValue,
+}
+
+impl SineMimoOutputRule {
+    /// The stable wire and record name: `wrong_drive_count`, `non_finite`,
+    /// `bad_request`, `wrong_reference_count`, `too_many_values`,
+    /// `undeclared_value`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SineMimoOutputRule::WrongDriveCount => "wrong_drive_count",
+            SineMimoOutputRule::NonFinite => "non_finite",
+            SineMimoOutputRule::BadRequest => "bad_request",
+            SineMimoOutputRule::WrongReferenceCount => "wrong_reference_count",
+            SineMimoOutputRule::TooManyValues => "too_many_values",
+            SineMimoOutputRule::UndeclaredValue => "undeclared_value",
+        }
+    }
+}
+
 /// The output rules a Sine law's result is checked against, in the order
 /// they are checked ([`LawError::BadSineOutput`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -362,7 +463,9 @@ impl fmt::Display for LawError {
             | LawError::BadSrsOutput { detail, .. }
             | LawError::BadSineOutput { detail, .. }
             | LawError::BadTwrOutput { detail, .. }
-            | LawError::BadShockMimoOutput { detail, .. } => {
+            | LawError::BadShockMimoOutput { detail, .. }
+            | LawError::BadTwrMimoOutput { detail, .. }
+            | LawError::BadSineMimoOutput { detail, .. } => {
                 write!(f, "the law's output was refused: {detail}")
             }
             LawError::Poisoned(s) => write!(

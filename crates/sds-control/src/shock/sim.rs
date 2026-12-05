@@ -236,7 +236,12 @@ impl SimulatedEngine {
 impl ShockEngine for SimulatedEngine {
     fn arm(&mut self, plan: ArmPlan) -> Result<ArmOutcome, MethodError> {
         let cfg = plan.cfg.clone();
-        let reference = preview::reference(&cfg.pulse(), cfg.standard, cfg.fs_hz);
+        let reference = preview::reference(
+            &cfg.pulse(),
+            cfg.standard,
+            cfg.fs_hz,
+            Some((cfg.band_hz.0, cfg.sysid_nfft as usize)),
+        );
         let feasibility = match &cfg.feasibility {
             None => (
                 "not_evaluated",

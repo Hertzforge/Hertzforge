@@ -262,6 +262,8 @@ pub fn control_json(cfg: &WireConfig) -> Value {
         "drive_ceiling_vrms": num(c.drive_ceiling_vrms),
         "drive_abort_vrms": c.drive_abort_vrms.map(num),
         "coherence_floor": num(c.coherence_floor),
+        "trust_coherence": num(c.trust_coherence),
+        "trust_h_floor_frac": num(c.trust_h_floor_frac),
         "review_after_sysid": c.review_after_sysid,
         "pretest": {
             "averages": c.pretest_averages,
@@ -578,10 +580,12 @@ pub fn limit_result(limit: &LimitLines, table: &ChannelTable) -> Described {
 /// A cross term from the controller's estimate to the file's convention,
 /// `conj(X) Y` (Bendat and Piersol; `docs/hforge-format.md`, "Conventions").
 ///
-/// The identification's FRF comes from `hertzforge_dsp::frf::h_estimate_hv`,
-/// whose forward transform has the positive exponent and whose cross spectrum
-/// is `X conj(Y)` on those spectra: the two flips cancel, so its values ARE
-/// `conj(X) Y / |X|^2` in standard terms already, and a delay lags. This is the
+/// The identification's FRF comes from `hertzforge_dsp::frf` (the H1 estimate
+/// `h_estimate_h1_with_coherence` for single-output Random, magnitude
+/// `|Gxy|/Gxx`; `h_estimate_hv` and its coherence variant elsewhere, magnitude
+/// `sqrt(Gyy/Gxx)`). Each has the positive-exponent forward transform and the
+/// cross spectrum `X conj(Y)` on those spectra: the two flips cancel, so its
+/// phase IS that of `conj(X) Y` in standard terms already, and a delay lags. This is the
 /// one place that says so; a change of either flip in the estimator must change
 /// it, and `a_delay_lags_in_the_recorded_frf` fails until it does.
 pub fn frf_to_file(h: &[(f64, f64)]) -> Vec<(f64, f64)> {
@@ -680,8 +684,12 @@ pub struct Spectra {
     pub df_hz: f64,
     /// The control channels and each one's spectrum on the band's lines.
     pub controls: Vec<(u32, Vec<f64>)>,
-    /// The composite control spectrum.
+    /// The control estimate: the composite averaged over loops, which the
+    /// control law and the envelope act on.
     pub composite: Vec<f64>,
+    /// The loop's own composite, from its channel spectra alone (empty when
+    /// not measured).
+    pub loop_composite: Vec<f64>,
     /// Every enabled input and its spectrum (`None`: not measured this loop).
     pub inputs: Vec<(u32, Option<Vec<f64>>)>,
     /// The drive channel and its spectrum.
@@ -706,7 +714,9 @@ pub fn spectra_results(s: &Spectra, table: &ChannelTable) -> Vec<Described> {
     };
     let axis = frequency_axis(s.first_hz, s.df_hz);
     let records = json!({"index": "record", "why": "level (the last loop before a level \
-                         change) or end (the last loop)", "level_db": "the level the loop ran at",
+                         change), full_level (the last loop at full level, before a controlled \
+                         stop ramps down), trip (the loop a protection tripped on; after an envelope abort the \
+                         composite is the estimate the envelope judged) or end (the last loop)", "level_db": "the level the loop ran at",
                          "loop": "the control loop", "frame": "the station frame when it was kept"});
     let mut out = Vec::new();
     let n = s.composite.len();
@@ -717,18 +727,33 @@ pub fn spectra_results(s: &Spectra, table: &ChannelTable) -> Vec<Described> {
             json!({"responses": s.controls.iter().map(|(i, _)| i).collect::<Vec<_>>()}),
         );
         d.insert("records".into(), records.clone());
+        d.insert(
+            "description".into(),
+            Value::from(
+                "values: each control channel's spectrum from the loop alone; \
+                 loop_composite: the loop's own composite of them; composite: the \
+                 control estimate, the composite averaged over loops that the control \
+                 law and the envelope act on",
+            ),
+        );
         let unit = common(s.controls.iter().map(|(i, _)| unit_of(*i)).collect());
         let values: Vec<f64> = s
             .controls
             .iter()
             .flat_map(|(_, p)| p.iter().copied())
             .collect();
+        let loop_composite = if s.loop_composite.len() == n {
+            s.loop_composite.clone()
+        } else {
+            vec![f64::NAN; n]
+        };
         out.push((
             "control_psd".to_owned(),
             d,
             vec![
                 f64s("values", vec![s.controls.len(), n], &unit, values),
                 f64s("composite", vec![n], &unit, s.composite.clone()),
+                f64s("loop_composite", vec![n], &unit, loop_composite),
             ],
         ));
     }

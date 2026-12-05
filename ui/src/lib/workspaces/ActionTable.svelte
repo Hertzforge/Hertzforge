@@ -11,7 +11,7 @@
 	import { workspaceInfo } from '$lib/app/workspaces';
 	import ParamForm from '$lib/forms/ParamForm.svelte';
 	import type { ActionColumn, ActionRow, SolidRow, Workspace } from '$lib/protocol/types';
-	import { columnsFor, kindWords, moreIn } from '$lib/project/actionTable';
+	import { columnsFor, kindWords, moreIn, nestedRows, type ShownRow } from '$lib/project/actionTable';
 	import Glyph from '$lib/project/Glyph.svelte';
 	import { solidIcon } from '$lib/project/icons';
 	import UnitsEditor from '$lib/project/UnitsEditor.svelte';
@@ -28,14 +28,35 @@
 	const a = $derived(app.analyze);
 	const p = $derived(app.project);
 	const table = $derived(a.actions?.table ?? null);
-	const columns = $derived(table ? columnsFor(table, only) : []);
+	/** The groups of actions opened or closed by hand, by the id of the row that holds them; kept across launches. */
+	const OPEN_KEY = 'hertzforge.actions.open';
+	let openChoice = $state<Record<string, boolean>>(readOpen());
+	function readOpen(): Record<string, boolean> {
+		try {
+			const kept = JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}');
+			return kept && typeof kept === 'object' ? kept : {};
+		} catch {
+			return {};
+		}
+	}
+	function toggleOpen(row: ShownRow) {
+		openChoice = { ...openChoice, [row.id]: !row.opened };
+		try {
+			localStorage.setItem(OPEN_KEY, JSON.stringify(openChoice));
+		} catch {
+			// no storage: the choice lasts as long as the window
+		}
+	}
+	/** Each column's rows as they are drawn: a group's rows under it while it is open. */
+	const columns = $derived(
+		(table ? columnsFor(table, only) : []).map((column) => ({ ...column, rows: nestedRows(column.rows, (id, atFirst) => openChoice[id] ?? atFirst) }))
+	);
 	const current = $derived(columns.find((c) => c.current) ?? null);
 	const others = $derived(columns.filter((c) => !c.current));
 	const rowCount = $derived(Math.max(0, ...columns.map((c) => c.rows.length)));
 	const more = $derived(table ? moreIn(table, only) : []);
 	const picked = $derived(p.selection.objects);
 	const one = $derived(picked.length === 1 ? picked[0] : null);
-	const coherences = $derived((p.summary?.objects ?? []).filter((o) => o.kind === 'coherence' || o.kind === 'multiple_coherence').map((o) => o.name));
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 	const part = $derived(p.selection.part);
@@ -88,7 +109,6 @@
 		return kind === 'group' ? 'element group' : kind.replace(/^part:/, '').replace(/_/g, ' ');
 	}
 
-	let weight = $state('');
 	let groupName = $state('');
 	$effect(() => {
 		if (p.namingGroup) {
@@ -108,13 +128,6 @@
 		return !(row.kind === 'default' && column.current && !a.reading && !a.shapeView);
 	}
 
-	function beginFit() {
-		const kinds = picked.map((n) => p.summary?.objects.find((o) => o.name === n)?.kind);
-		const frf = picked[kinds.indexOf('frf')];
-		const shapes = kinds.includes('shape_set') ? picked[kinds.indexOf('shape_set')] : undefined;
-		a.fitWeighing = false;
-		void app.fit.start(frf, shapes, weight || undefined);
-	}
 
 	function onKey(e: KeyboardEvent) {
 		if (e.key === 'Escape' && a.picking) {
@@ -156,23 +169,6 @@
 			<button class="link" onclick={() => (a.picking = null)}>Cancel</button>
 		</p>
 	{/if}
-	{#if p.confirming && picked.length}
-		{@const parts = Object.entries(p.pickedParts)}
-		{@const gone = p.partDeletion}
-		<div class="banner" data-testid="action-confirm">
-			{#if gone}
-				<span>Delete {gone.ids.length === 1 ? `${gone.words} ${gone.ids[0]}` : `${gone.ids.length} ${gone.words}s`} of {gone.name}?</span>
-				<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => p.removeSelected()}>Delete</button>
-			{:else if parts.length}
-				<span>Delete {p.partsSaid(p.pickedParts)}?</span>
-				<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => p.removeSelected()}>Delete</button>
-			{:else}
-				<span>Remove {one ?? `${picked.length} objects`}?</span>
-				<button class="btn ghost sm danger" data-testid="remove-confirm" onclick={() => p.removeSelected()}>Remove</button>
-			{/if}
-			<button class="btn ghost sm" onclick={() => (p.confirming = false)}>Keep</button>
-		</div>
-	{/if}
 	{#if p.namingGroup && one}
 		<form class="banner" onsubmit={(e) => { e.preventDefault(); const text = groupName; p.namingGroup = null; void p.nameGroup(one, text); }}>
 			<input class="field" aria-label="Name for the group of {one}" data-testid="group-name" bind:value={groupName} use:focusField placeholder="Group name; blank removes it" onkeydown={(e) => e.key === 'Escape' && (p.namingGroup = null)} />
@@ -186,22 +182,6 @@
 			<h2>Units of {p.units.name}</h2>
 		</div>
 		<div class="pane"><UnitsEditor project={p} tables={p.units} /></div>
-	{:else if a.fitWeighing}
-		<div class="phead">
-			<button class="btn ghost icon sm" aria-label="Back to the table" title="Back to the table" onclick={() => (a.fitWeighing = false)}><Icon name="chevron" size={13} /></button>
-			<h2>Fit by hand</h2>
-		</div>
-		<div class="pane">
-			<label class="weigh">
-				Weight each residual by
-				<select class="field sm" data-testid="fit-weight" bind:value={weight}>
-					<option value="">No weighting</option>
-					{#each coherences as name (name)}<option value={name}>{name}</option>{/each}
-				</select>
-			</label>
-			<button class="btn primary run" data-testid="fit-begin" onclick={beginFit}>Begin</button>
-			{#if app.fit.error && !app.fit.state}<p class="error" role="alert">{app.fit.error}</p>{/if}
-		</div>
 	{:else if a.formOpen && a.op}
 		<section class="pane form" aria-labelledby="op-title">
 			<div class="phead">
@@ -212,10 +192,19 @@
 			{#if a.op.summary}<p class="psum">{a.op.summary}</p>{/if}
 			<ParamForm params={a.formParams} bind:values={a.values[a.op.id]} showAllErrors={a.triedRun} idPrefix={a.op.id.replace('.', '-')} oncommit={liveForm ? () => a.applyLive() : undefined} onsuggest={(p) => a.suggest(p)} />
 			{#if liveForm}
-				<p class="muted live" data-testid="form-live">Each change applies when you leave its field, or let go of the gimbal.</p>
-			{:else}
+				{#if a.formRow?.shows}
+					<!-- a reading that asks nothing has no field to leave: its summary says what is dragged on it -->
+					{#if a.formParams.length}<p class="muted live" data-testid="form-live">Drawn again after each change, when you leave its field.</p>{/if}
+				{:else if a.op.commits}
+					<p class="muted live" data-testid="form-live">Drag the span on the plot, or type it here. Each change is stored when you leave its field or let go on the plot.</p>
+				{:else}
+					<p class="muted live" data-testid="form-live">Each change applies when you leave its field{a.formRow?.part ? ', or let go of the gimbal' : ', or let go of a handle on the plot'}.</p>
+				{/if}
+			{/if}
+			<!-- a live form that also makes something keeps its Apply, for that alone -->
+			{#if !liveForm || a.op.commits}
 			<div class="runrow">
-				{#if a.op.commits}
+				{#if a.previewButton && !liveForm}
 					<button class="btn run" data-testid="preview-op" onclick={() => a.run(true)} disabled={a.running || !app.analysis.isOpen} title="Show what Apply would do, without changing the project">Preview</button>
 				{/if}
 				<button class="btn primary run" data-testid="run-op" onclick={() => a.run()} disabled={a.running || !app.analysis.isOpen}>
@@ -278,9 +267,22 @@
 										{#if row}
 											{@const clickable = live(row, column)}
 											{#if clickable}
-												<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? undefined : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.verb}</button>
+												<div class="line" class:nested={row.depth > 0}>
+													{#if row.holds}
+														<button class="twist" class:open={row.opened} aria-expanded={row.opened} aria-label="{row.opened ? 'Close' : 'Open'} the actions under {row.verb}" data-testid="action-twist-{row.id}" onclick={() => toggleOpen(row)}>
+															<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M3 1.5l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" /></svg>
+														</button>
+													{:else}
+														<span class="twist blank"></span>
+													{/if}
+													{#if row.kind === 'group'}
+														<button class="verb grouphead" aria-expanded={row.opened} data-testid="action-{row.id}" onclick={() => toggleOpen(row)}>{row.label}</button>
+													{:else}
+														<button class="verb" class:default={row.kind === 'default'} class:on={a.readingId === row.id || (column.current && row.id === `show.${a.shapeView}`)} data-testid="action-{row.id}" title={column.current ? undefined : column.parts ? `Adds another ${partWords(column.parts[column.parts.length - 1])}` : `Adds a ${kindWords(column.kinds[column.kinds.length - 1])}`} onclick={() => a.perform(row, column)}>{@render glyph(row)}{row.label}</button>
+													{/if}
+												</div>
 											{:else}
-												<span class="verb default still" data-testid="action-{row.id}" title="Drawn by itself when this is selected">{@render glyph(row)}{row.verb}</span>
+												<div class="line" class:nested={row.depth > 0}><span class="twist blank"></span><span class="verb default still" data-testid="action-{row.id}" title="Drawn by itself when this is selected">{@render glyph(row)}{row.verb}</span></div>
 											{/if}
 										{/if}
 									</td>
@@ -423,13 +425,6 @@
 		color: var(--text-4);
 		font-size: var(--text-2xs);
 	}
-	.weigh {
-		display: flex;
-		flex-direction: column;
-		gap: var(--sp-1);
-		margin-bottom: var(--sp-3);
-		color: var(--text-2);
-	}
 	.wrap {
 		position: relative;
 		flex: 1;
@@ -517,6 +512,43 @@
 	}
 	.verb.default {
 		color: var(--action-default);
+	}
+	/* a row and the arrow that opens the actions under it; a nested row sits in from its holder */
+	.line {
+		display: flex;
+		align-items: center;
+	}
+	.line.nested {
+		padding-left: 14px;
+	}
+	.line .verb {
+		flex: 1;
+		min-width: 0;
+	}
+	.twist {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 14px;
+		height: 14px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: var(--text-4);
+		cursor: pointer;
+	}
+	.twist.open svg {
+		transform: rotate(90deg);
+	}
+	.twist:hover {
+		color: var(--text-1);
+	}
+	.twist.blank {
+		cursor: default;
+	}
+	.verb.grouphead {
+		color: var(--text-2);
 	}
 	button.verb.default {
 		text-decoration: underline;

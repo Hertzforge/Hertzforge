@@ -540,3 +540,61 @@ fn grms_of_empty_spectrum_is_zero() {
     };
     assert_eq!(grms(&s), 0.0);
 }
+
+// --- line grids that land a rounding hair off a breakpoint ------------------------
+
+/// 4.1667 Hz lines (8533.33 Hz over 2048 points): the 480th line is
+/// 2000.0000000000002 Hz, a rounding hair over the profile's last breakpoint. It
+/// is the profile's last line and takes the breakpoint's level, and its
+/// envelope takes that segment's own bands.
+#[test]
+fn a_line_a_rounding_hair_past_the_last_breakpoint_takes_its_level() {
+    let df = 25.0 / 6.0;
+    let k = 480;
+    assert!(k as f64 * df > 2000.0, "the grid lands past 2000 Hz");
+    let mut t = BreakpointTable::new("flat");
+    t.push(BreakpointRow::psd(20.0, 0.01));
+    let mut top = BreakpointRow::psd(200.0, 0.01);
+    top.alarm_db = Some((1.0, 2.0));
+    t.push(top);
+    t.push(BreakpointRow::psd(2000.0, 0.01));
+    let s = t.interpolate(df, 4000.0).unwrap();
+    assert!((s.psd[k] - 0.01).abs() < 1e-12, "{}", s.psd[k]);
+    assert_eq!(s.psd[k + 1], 0.0, "the next line is out of the profile");
+    let env = Envelope::from_table_on_grid(&t, df, 4000.0, (3.0, 3.0), (6.0, 6.0)).unwrap();
+    let want = 0.01 * 10f64.powf(2.0 / 10.0);
+    assert!(
+        (env.alarm_hi[k] - want).abs() < 1e-12,
+        "the top line takes its segment's own alarm band: {} vs {want}",
+        env.alarm_hi[k]
+    );
+}
+
+/// The same at the bottom: a line a rounding hair under the first breakpoint
+/// takes its level; a line a whole line under it stays out.
+#[test]
+fn a_line_a_rounding_hair_under_the_first_breakpoint_takes_its_level() {
+    let df = 0.1;
+    let k = 3; // the first breakpoint sits a rounding hair over line 3
+    let mut t = BreakpointTable::new("flat");
+    t.push(BreakpointRow::psd(k as f64 * df * (1.0 + 1e-15), 0.02));
+    t.push(BreakpointRow::psd(1.0, 0.02));
+    let s = t.interpolate(df, 2.0).unwrap();
+    assert!((s.psd[k] - 0.02).abs() < 1e-12, "{}", s.psd[k]);
+    assert_eq!(s.psd[k - 1], 0.0);
+}
+
+/// A grid that lands exactly is unchanged: the lines outside the profile are
+/// zero and the end lines are the breakpoints' levels.
+#[test]
+fn a_grid_that_lands_exactly_is_unchanged() {
+    let df = 2.5;
+    let mut t = BreakpointTable::new("flat");
+    t.push(BreakpointRow::psd(20.0, 0.01));
+    t.push(BreakpointRow::psd(2000.0, 0.03));
+    let s = t.interpolate(df, 2500.0).unwrap();
+    assert_eq!(s.psd[7], 0.0);
+    assert!((s.psd[8] - 0.01).abs() < 1e-15);
+    assert!((s.psd[800] - 0.03).abs() < 1e-15);
+    assert_eq!(s.psd[801], 0.0);
+}

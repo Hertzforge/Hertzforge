@@ -624,7 +624,7 @@ function mixedDraftOf(c: MixedConfig): MixedDraft {
 export type MixedSection = 'station' | 'floor' | 'parts' | 'schedule' | 'control' | 'limits' | 'record';
 
 export const MIXED_SECTIONS: { id: MixedSection; label: string }[] = [
-	{ id: 'station', label: 'Station & Channels' },
+	{ id: 'station', label: 'Channels' },
 	{ id: 'floor', label: 'Floor' },
 	{ id: 'parts', label: 'Tones & Bands' },
 	{ id: 'schedule', label: 'Schedule' },
@@ -649,6 +649,8 @@ const FLOOR_COLUMN: Record<string, string> = {
 	frequency_not_positive: 'freq_hz',
 	frequency_not_ascending: 'freq_hz',
 	psd_negative: 'value',
+	psd_zero: 'value',
+	band_zero: 'bands',
 	alarm_wider_than_abort: 'bands'
 };
 

@@ -5,9 +5,11 @@
  */
 
 import { DisplayState } from '$lib/acquire/display/display.svelte';
-import { pairsText, togglePick } from '$lib/viz/macBars';
-import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, pastedFiles, startDragOut } from '$lib/project/files';
-import { EMPTY, clickObject, clickPart, clickRecord, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
+import { bestCell, pairsText, togglePick } from '$lib/viz/macBars';
+import { setSpanAsker } from '$lib/viz/spanSource';
+import { askToReplace, chooseFiles, chooseObjectFile, chooseSavePath, discardUnsaved, hasNativeFiles, openingOrder, opensOnDrop, pastedFiles, sendFile, startDragOut } from '$lib/project/files';
+import { labelsToPaste, pasteParams, pickedDofs } from '$lib/project/dofLabels';
+import { EMPTY, clickGroup, clickObject, clickPart, clickRecord, clickRecords, partForService, pruned, renamed, type Modifiers, type Selection } from '$lib/project/selection';
 import { AcquireState } from '$lib/acquire/store.svelte';
 import { RunOpen } from '$lib/acquire/runOpen.svelte';
 import { RunFiles } from './runFiles.svelte';
@@ -17,6 +19,12 @@ import { ShockStore } from '$lib/acquire/shock/shockStore.svelte';
 import { ShockViewsState } from '$lib/acquire/shock/shockViews.svelte';
 import { MimoShockStore } from '$lib/acquire/mimoshock/msStore.svelte';
 import { MsViewsState } from '$lib/acquire/mimoshock/msViews.svelte';
+import { MimoSineStore } from '$lib/acquire/mimosine/msineStore.svelte';
+import { MsineViewsState } from '$lib/acquire/mimosine/msineViews.svelte';
+import { MimoMixedStore } from '$lib/acquire/mimomixed/mmixStore.svelte';
+import { MmixViewsState } from '$lib/acquire/mimomixed/mmixViews.svelte';
+import { MimoTwrStore } from '$lib/acquire/mimotwr/mtwrStore.svelte';
+import { MtwrViewsState } from '$lib/acquire/mimotwr/mtwrViews.svelte';
 import { SrsStore } from '$lib/acquire/srs/srsStore.svelte';
 import { SrsViewsState } from '$lib/acquire/srs/srsViews.svelte';
 import { SineStore } from '$lib/acquire/sine/sineStore.svelte';
@@ -30,41 +38,64 @@ import { ExplorerStore } from '$lib/acquire/explorer/explorerStore.svelte';
 import { ExplorerViewsState } from '$lib/acquire/explorer/explorerViews.svelte';
 import { RecorderStore } from '$lib/acquire/recorder/recorderStore.svelte';
 import { RecorderViewsState } from '$lib/acquire/recorder/recorderViews.svelte';
+import { PlaybackStore } from '$lib/acquire/playback/playbackStore.svelte';
+import { PlaybackViewsState } from '$lib/acquire/playback/playbackViews.svelte';
+import { ModalTestStore } from '$lib/acquire/modal_test/modalTestStore.svelte';
+import { draggedEdges, gridFigures } from '$lib/viz/keptSpan';
 import { liveTestOf, TestTypeView, type LiveTest, type TestTypeId } from '$lib/acquire/testTypes.svelte';
 import { RequestError, ServiceClient } from '$lib/protocol/client.svelte';
 import { createAnalysisServer } from '$lib/protocol/mock/analysis';
 import { createControlServer } from '$lib/protocol/mock/control';
 import { openerMock, shareMock } from '$lib/protocol/mock/shared';
 import { mockSocketFactory } from '$lib/protocol/mock/socket';
-import type { ActionColumn, ActionRow, Actions, ExportFormat, ShapeView, ProjectChildren, ShowPrefs, Shown,
+import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView, ProjectChildren, ShowPrefs, Shown,
 	Catalog,
 	DisplayEvent,
 	OperationDescriptor,
 	OpResult,
 	ParamDescriptor,
+	ParamOption,
 	FitStateView,
 	ProjectProgress,
 	UnitsTables,
 	ProjectSummary,
+	ImportAnswer,
+	ImportQuestion,
 	ReportEditor,
 	ReportPageData,
 	RunState,
 	SimProfile,
 	SimStateResult,
 	TableEdit,
+	TableView,
 	View,
 	Workspace, MatrixView } from '$lib/protocol/types';
 import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
-import { baseName, confirmFirst, desktopRunFiles, isProjectFile } from '$lib/project/files';
+import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { theme } from '$lib/theme/theme.svelte';
 import { readConfig, type ShellConfig } from './config';
-import { isWorkspace, STUDIES } from './workspaces';
+import { ANALYSIS, canOpen, isWorkspace, moduleOf, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+
+/** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
+export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
+	const numeric = param.type === 'integer' || param.type === 'number';
+	return Object.entries(words).map(([value, label]) => ({ value: numeric ? Number(value) : value, label }));
+}
 
 function message(err: unknown): string {
 	if (err instanceof RequestError) return err.message;
 	if (err instanceof Error) return err.message;
 	return String(err);
+}
+
+/**
+ * Whether a row holds a param so that its form does not ask it: an object the tree's selection
+ * names, a field the row leaves out, the solid a form that applies as it goes is editing.
+ */
+function heldByRow(row: ActionRow | null, p: ParamDescriptor): boolean {
+	if (!row) return false;
+	return (!!p.options_from && !!row.fill && p.name in row.fill) || (!!row.live && p.name === 'solid') || !!row.omit?.includes(p.name);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -111,8 +142,6 @@ class AnalyzeState {
 	picking = $state<{ verb: string; kind: string; row: ActionRow; part?: string } | null>(null);
 	/** The row to run once the object it needed has joined the selection. */
 	private joined: string | null = null;
-	/** The fit about to begin by hand, when a coherence could weight it. */
-	fitWeighing = $state(false);
 	private showSeq = 0;
 	private actionSeq = 0;
 
@@ -147,15 +176,29 @@ class AnalyzeState {
 		return withDisplayLengths(params, this.undefinedGeometry(op) ? null : length.unit);
 	}
 
-	/** Whether the geometry an operation's form names has no units, its numbers its own. */
+	/**
+	 * Whether the geometry an operation's lengths are typed on has no units, its numbers its own: the
+	 * form's geometry, or else the one the first object it names is drawn on, as the service takes them.
+	 */
 	private undefinedGeometry(op: OperationDescriptor): boolean {
-		const name = this.values[op.id]?.geometry;
-		return this.app.project.summary?.objects.find((o) => o.name === name)?.units_defined === false;
+		const summary = this.app.project.summary;
+		const objects = summary?.objects ?? [];
+		const values = this.values[op.id] ?? {};
+		const named = 'geometry' in values ? [values.geometry] : op.params.filter((p) => p.options_from).map((p) => values[p.name]);
+		for (const name of named) {
+			const obj = objects.find((o) => o.name === name);
+			if (!obj) continue;
+			const geometry =
+				obj.kind === 'geometry' ? obj : (objects.find((o) => o.kind === 'geometry' && o.groups.some((g) => obj.groups.includes(g))) ?? objects.find((o) => o.name === summary?.active_geometry));
+			if (geometry) return geometry.units_defined === false;
+		}
+		return false;
 	}
 
 	/**
 	 * The display system changed: each form holds the same lengths, and the same amount of each
-	 * quantity, in the new units (`ratio` and `ratios`: the old unit in the new).
+	 * quantity, in the new units (`ratio` and `ratios`: the old unit in the new), and what is
+	 * drawn is drawn again in them.
 	 */
 	unitsChanged(ratio: number | null, ratios: Record<string, number>): void {
 		const next = { ...this.values };
@@ -165,6 +208,14 @@ class AnalyzeState {
 			if (op.params.some((p) => p.quantity)) next[op.id] = rescaledQuantities(op.params, next[op.id], ratios);
 		}
 		this.values = next;
+		// the same selection is read again, so its line, picks and Projection stay; a reading that
+		// was applied stays as it was answered, since running it again could change the project,
+		// but a preview only reads a copy and is asked for again
+		void this.showSelection(true, true);
+		if (this.reading && this.reading === this.previewDrawn) {
+			this.forgetPreview();
+			this.followPreview();
+		}
 	}
 
 	get params(): ParamDescriptor[] {
@@ -178,14 +229,30 @@ class AnalyzeState {
 		return this.formRow?.live ? title.replace(/^Add /, 'Edit ') : title;
 	}
 
+	/**
+	 * Whether the form has a Preview button: an operation that waits to be told to go ahead,
+	 * unless it opened on its preview and asks nothing that could change it.
+	 */
+	get previewButton(): boolean {
+		const op = this.op;
+		return !!op?.commits && (!op.opens_previewed || this.formParams.length > 0);
+	}
+
 	get formParams(): ParamDescriptor[] {
 		const row = this.formRow;
 		const values = this.currentValues;
 		return this.params
 			.filter((p) => !p.shown_with || values[p.shown_with[0]] === p.shown_with[1])
 			.filter((p) => p.name !== this.op?.commits)
-			.filter((p) => !p.in_view && !(p.options_from && row?.fill && p.name in row.fill) && !(row?.live && p.name === 'solid') && !row?.omit?.includes(p.name))
-			.map((p) => (p.name === 'format' && row?.formats ? { ...p, options: row.formats.map(({ value, label }) => ({ value, label })) } : p));
+			.filter((p) => !p.in_view && !heldByRow(row, p))
+			.map((p) => (p.name === 'format' && row?.formats ? { ...p, options: row.formats.map(({ value, label }) => ({ value, label })) } : p))
+			.map((p) => {
+				// the row's own words for a param's options, and the options it offers: DOF Mapping's
+				// ways name the two objects, and a geometry is never the one moved
+				const words = row?.labels?.[p.name];
+				if (words && !p.options) return { ...p, type: 'enum' as const, options: offered(p, words) };
+				return words && p.options ? { ...p, options: p.options.filter((o) => String(o.value) in words).map((o) => ({ ...o, label: words[String(o.value)] })) } : p;
+			});
 	}
 
 	get currentValues(): ParamValues {
@@ -230,20 +297,32 @@ class AnalyzeState {
 		this.values = next;
 	}
 
-	/** The tree's selection changed: ask the service what it shows, dropping answers overtaken by later picks. */
-	async showSelection(): Promise<void> {
+	/**
+	 * The tree's selection changed: ask the service what it shows, dropping answers overtaken by
+	 * later picks. `keepReading` redraws the selection under a reading without ending it.
+	 */
+	async showSelection(redraw = false, keepReading = false): Promise<void> {
 		const selection = this.app.project.selection;
 		const seq = ++this.showSeq;
-		this.reading = null;
-		this.readingId = null;
+		// an open form that previews follows the selection itself (Expand, as modes are picked):
+		// its preview stays until the next one is drawn, or the form closes when the selection
+		// can no longer take it
+		const following = this.formOpen && this.reading !== null && this.reading === this.previewDrawn;
+		if (!keepReading && !following) {
+			this.reading = null;
+			this.readingId = null;
+		}
 		if (this.lineFor !== selection.objects.join('\u0000')) {
 			this.lineFor = selection.objects.join('\u0000');
 			this.line = null;
 			this.pair = null;
 			this.picks = [];
 			this.shapeView = null;
+			// each selection opens as it is: Projection is asked for again, not carried over
+			if (this.prefs.projection) this.prefs = { ...this.prefs, projection: false };
 		}
-		void this.loadActions();
+		// a redraw of the same selection (the Averaging form typed into) offers what it did
+		if (!redraw) void this.loadActions();
 		if (!selection.objects.length || !this.app.project.summary) {
 			this.shown = null;
 			this.showError = null;
@@ -261,27 +340,153 @@ class AnalyzeState {
 						component: this.prefs.component,
 						line: this.line,
 						projection: this.prefs.projection,
+						limits: this.prefs.limits,
 						shape_view: this.shapeView,
 						values_dofs: this.prefs.values_dofs,
 						values_form: this.prefs.values_form,
 						arrows: this.prefs.arrows,
+						arrow_role: this.prefs.arrow_role,
+						drive: this.prefs.drive,
 						sensors: this.prefs.sensors,
 						environment: this.prefs.environment,
 						table_view: this.prefs.table_view,
 						tone: this.prefs.tone,
-						sine_reading: this.prefs.sine_reading
+						sine_reading: this.prefs.sine_reading,
+						coherence_reading: this.prefs.coherence_reading,
+						quantity: this.prefs.quantity,
+						averaging: this.draftFor('averaging'),
+						truncation: this.draftFor('truncation')
 					}
 				},
 				{ timeoutMs: RUN_TIMEOUT_MS }
 			);
 			if (seq !== this.showSeq) return;
 			this.shown = res;
+			// two sets on two geometries: both are seen moving from the start, on the best pair;
+			// it is shown, not picked, so Add Matches keeps only what was clicked
+			const apart = res.views.some((v) => v.view === 'shape3d' && (v.overlay_triangles !== undefined || v.overlay_lines !== undefined));
+			const compared = res.views.find((v): v is MatrixView => v.view === 'matrix' && v.selects === 'shape3d');
+			if (apart && compared && !this.pair) this.pair = bestCell(compared.values, compared.columns.ticks.length);
+			// the views bring the setting's regions themselves
+			this.settingRegions = null;
 			this.showError = null;
 		} catch (err) {
 			if (seq !== this.showSeq) return;
 			this.shown = null;
 			this.showError = message(err);
 		}
+	}
+
+	/**
+	 * What the form of a setting the history's own plot draws (`ON_PLOT`: Averaging, Truncation)
+	 * holds while it is open on the one time history selected, which the service draws on that
+	 * history's plot (`prefs.averaging`, `prefs.truncation`); null otherwise.
+	 */
+	get settingDraft(): { pref: PlotSetting; values: Record<string, unknown> } | null {
+		const drawn = this.opId ? ON_PLOT[this.opId] : undefined;
+		const objects = this.app.project.selection.objects;
+		const values = this.currentValues;
+		if (!drawn || !this.formOpen || objects.length !== 1 || values.source !== objects[0]) return null;
+		const draft: Record<string, unknown> = {};
+		for (const key of drawn.fields) {
+			const value = values[key];
+			// a field cleared, or holding no number, is left out: the service draws the history's own
+			if (value === undefined || value === null || value === '' || (typeof value === 'number' && !Number.isFinite(value))) continue;
+			draft[key] = value;
+		}
+		return { pref: drawn.pref, values: draft };
+	}
+
+	/** What `project.show` is sent for one of those settings: the open form's fields, or null when it is not the one open. */
+	private draftFor(pref: PlotSetting): Record<string, unknown> | null {
+		const draft = this.settingDraft;
+		return draft?.pref === pref ? draft.values : null;
+	}
+
+	/**
+	 * The open setting's regions drawn over the views the selection already shows, in place of the
+	 * views' own regions: asked for alone as the form is typed into (`project.averaging`,
+	 * `project.truncation`), so the plot is not sent or built again. Null while the views' own
+	 * regions stand.
+	 */
+	settingRegions = $state.raw<Region[] | null>(null);
+	private settingKey = 'null';
+	/** The form's values as last stored on the history, so a field left unchanged stores nothing. */
+	private settingStored = '';
+	private settingSeq = 0;
+	private settingTimer: ReturnType<typeof setTimeout> | null = null;
+
+	/** Such a form opened, closed or typed into: once the typing rests, its regions are drawn again on the plot that is there. */
+	followSetting(): void {
+		const draft = this.settingDraft;
+		const key = JSON.stringify(draft);
+		if (key === this.settingKey) return;
+		const opening = this.settingKey === 'null';
+		// the form opens on what the history holds
+		if (opening) this.settingStored = JSON.stringify(this.currentValues);
+		this.settingKey = key;
+		if (this.settingTimer) clearTimeout(this.settingTimer);
+		if (draft === null) {
+			// the form closed: its regions go
+			this.settingSeq++;
+			if (this.shown) {
+				this.settingRegions = [];
+				this.shown = { ...this.shown, note: '' };
+			}
+			return;
+		}
+		this.settingTimer = setTimeout(() => void this.drawSetting(), opening ? 0 : 250);
+	}
+
+	/** The regions of what the open setting's form holds, drawn over the plot that is there; the whole selection read when nothing is shown yet. */
+	async drawSetting(): Promise<void> {
+		const draft = this.settingDraft;
+		const name = this.app.project.selection.objects[0];
+		if (!draft || !name) return;
+		if (!this.shown) return this.showSelection(true);
+		const seq = ++this.settingSeq;
+		try {
+			const res = await this.app.analysis.request<{ regions: Region[]; note: string }>(`project.${draft.pref}`, { name, [draft.pref]: draft.values });
+			if (seq !== this.settingSeq || !this.shown) return;
+			this.settingRegions = res.regions;
+			this.shown = { ...this.shown, note: res.note };
+		} catch (err) {
+			if (seq === this.settingSeq) this.runError = message(err);
+		}
+	}
+
+	/** A draggable span on what the selection shows let go at new edges: its operation runs with them, and what it stored is drawn. */
+	async spanOnSelection(drag: NonNullable<Region['drag']>, x0: number, x1: number): Promise<void> {
+		this.runError = null;
+		// a field being typed in keeps its own text; let go of it, so it shows what the drag stores
+		if (typeof document !== 'undefined' && document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.op, params: { ...drag.params, ...draggedEdges(drag, x0, x1) } }, { timeoutMs: RUN_TIMEOUT_MS });
+			// the plot is the same records: only the regions over it are drawn again, below
+			if (res.project) this.app.project.apply(res.project, !this.settingDraft);
+		} catch (err) {
+			this.runError = message(err);
+		}
+		// the form takes up what the drag stored, and its regions are drawn once: a drag that was
+		// refused goes back to where it was
+		this.followSource();
+		if (this.settingDraft) {
+			this.settingKey = JSON.stringify(this.settingDraft);
+			if (!this.runError) this.settingStored = JSON.stringify(this.currentValues);
+			if (this.settingTimer) clearTimeout(this.settingTimer);
+			const refused = this.runError;
+			await this.drawSetting();
+			if (refused) this.runError = refused;
+		}
+	}
+
+	/** The row of the action table that runs the operation `id` on the selection, when it offers one. */
+	private rowOf(id: string): ActionRow | null {
+		for (const column of this.actions?.table.columns ?? []) {
+			const row = column.current ? column.rows.find((r) => r.id === id) : undefined;
+			if (row) return row;
+		}
+		return null;
 	}
 
 	/** What the selection can take; the current tool stays when it still applies, else the first reading. */
@@ -315,7 +520,6 @@ class AnalyzeState {
 				if (row) this.followRow(row);
 				else this.closeForm();
 			}
-			this.fitWeighing = false;
 		} catch (err) {
 			if (seq === this.actionSeq) this.actions = null;
 			void err;
@@ -378,29 +582,63 @@ class AnalyzeState {
 		this.openRow(row);
 		const op = this.op;
 		if (!op) return;
-		const filled = new Set(Object.keys(row.fill ?? {}));
-		const asks = this.paramsOf(op).filter((p) => !p.in_view && !filled.has(p.name));
+		// a field the row fills is asked for nothing only when the form hides it: an object, or
+		// one the row omits. A value it opens on, such as a projection's distance, is still asked
+		const fill = row.fill ?? {};
+		const asks = this.paramsOf(op).filter((p) => !p.in_view && !(p.name in fill && (p.options_from || row.omit?.includes(p.name))));
 		// a form that applies as it goes is filled in full and opens all the same
 		if (asks.length || row.live) this.formOpen = true;
 		else await this.run();
+		// a reading with no Apply is drawn as its form opens
+		if (this.formOpen && row.shows) await this.run();
+		// a preview that is quick and asks nothing is shown as the form opens
+		if (this.formOpen && op.commits && op.opens_previewed) await this.run(true);
 	}
 
 	/** A row's operation, filled from the selection, with a format the object can be written in. */
 	private openRow(row: ActionRow): void {
-		this.pickAction({ id: row.id, fill: row.fill ?? {} });
+		this.fillFrom(row, row.fill ?? {});
 		this.formRow = row;
+	}
+
+	/** A row's operation takes `fill`, and holds a format the row's object can be written in. */
+	private fillFrom(row: ActionRow, fill: Record<string, string>): void {
+		this.pickAction({ id: row.id, fill });
 		const formats = row.formats;
 		if (formats && !formats.some((f) => f.value === this.currentValues.format)) {
 			this.pickAction({ id: row.id, fill: { format: formats[0].value } });
 		}
 	}
 
-	/** The open form's row as the actions now give it: the fields it fills differently from before are filled. */
+	/**
+	 * A choice the row offers by name holds one of them: where the form holds none of them, `fill`
+	 * takes the one the row fills, or else the first it offers.
+	 */
+	private keepOffered(row: ActionRow, fill: Record<string, string>): void {
+		for (const [key, words] of Object.entries(row.labels ?? {})) {
+			const param = this.op?.params.find((p) => p.name === key);
+			if (param && !param.options && !(String(this.currentValues[key]) in words) && !(key in fill)) fill[key] = row.fill?.[key] ?? Object.keys(words)[0];
+		}
+	}
+
+	/**
+	 * The open form's row as the actions now give it: the fields it fills differently from before
+	 * are filled, so a value typed stays; and every field it fills when it reads another object,
+	 * so the Averaging form shows the frames of the history now picked and not a value typed for
+	 * the last one.
+	 */
 	private followRow(row: ActionRow): void {
 		const was = this.formRow?.id === row.id ? (this.formRow.fill ?? {}) : {};
-		const fill = Object.fromEntries(Object.entries(row.fill ?? {}).filter(([key, text]) => was[key] !== text));
+		const given = row.fill ?? {};
+		const moved = (this.op?.params ?? []).some((p) => p.options_from?.startsWith('objects:') && p.name in given && was[p.name] !== given[p.name]);
+		const fill = moved ? { ...given } : Object.fromEntries(Object.entries(given).filter(([key, text]) => was[key] !== text));
+		// a record no longer picked gives way to the first that is
+		this.keepOffered(row, fill);
+		const before = JSON.stringify(this.currentValues);
 		this.pickAction({ id: row.id, fill });
 		this.formRow = row;
+		// a reading with no Apply follows the picks: drawn again when they change what it reads
+		if (row.shows && JSON.stringify(this.currentValues) !== before) void this.run();
 	}
 
 	/** Export in the desktop app: the native save window says where and in which format. */
@@ -446,6 +684,15 @@ class AnalyzeState {
 
 	/** A form that applies as it goes (`live`): what it holds now is run, and it is filled again from what the change left. */
 	async applyLive(): Promise<void> {
+		if (this.opId && this.opId in ON_PLOT) {
+			// the setting is stored as it stands, and drawn on the plot that is there. An operation
+			// that also makes something (Truncation) stores it when run without its go-ahead
+			const now = JSON.stringify(this.currentValues);
+			if (now === this.settingStored) return;
+			await this.run(!!this.op?.commits);
+			if (!this.runError && !Object.keys(this.errors).length) this.settingStored = JSON.stringify(this.currentValues);
+			return;
+		}
 		await this.run();
 		await this.loadActions();
 	}
@@ -493,28 +740,48 @@ class AnalyzeState {
 		if (changed) this.values = { ...this.values, [op.id]: values };
 	}
 
-	/** The plot's cursor moved on a stage that reads at a line: the line follows, once the cursor rests. */
-	moveLine(frequency: number | null): void {
-		if (frequency === null) return;
+	/**
+	 * The frequency line on the plot beside a stage that reads at a line, dragged or clicked to
+	 * `frequency`: the line moves at once and the stage follows once it rests. It stays where it
+	 * was put when the pointer leaves the plot; following the hover moved it on the way out.
+	 */
+	moveLine(frequency: number): void {
+		if (this.line === frequency) return;
+		this.line = frequency;
 		if (this.lineTimer) clearTimeout(this.lineTimer);
 		this.lineTimer = setTimeout(() => {
 			this.lineTimer = null;
-			if (this.line === frequency) return;
-			this.line = frequency;
 			void this.showSelection();
 		}, 150);
 	}
 
+	/** Where the frequency line beside a stage that reads at a line stands: where it was put, or the line the stage was drawn at. */
+	get stageLine(): number | null {
+		return this.line ?? this.shownLine();
+	}
+
+	/** The frequency the stage that reads at the cursor's line is drawn at; null with no such stage. */
+	private shownLine(): number | null {
+		for (const view of this.shown?.views ?? []) {
+			if (view.view === 'shape3d' && view.cursor === 'frequency') return view.modes[0]?.frequency_hz ?? null;
+		}
+		return null;
+	}
+
 	/** One of the bar's choices changed: kept, and the selection read again. */
 	setPref<K extends keyof ShowPrefs>(key: K, value: ShowPrefs[K]): void {
+		// moving the force is the same question asked of another point: the line shown is kept,
+		// where a cursor never moved would leave each force at its own strongest line
+		if (key === 'drive' && this.line === null) this.line = this.shownLine();
 		this.prefs = { ...this.prefs, [key]: value };
 		try {
 			localStorage.setItem(PREFS_KEY, JSON.stringify(this.prefs));
 		} catch {
 			// kept for this session only
 		}
-		// the shell's own choices redraw what is already here; the rest are the service's to answer
-		if (key !== 'bars' && key !== 'overlay') void this.showSelection();
+		// the shell's own choices redraw what is already here; the rest are the service's to answer.
+		// A reading on show stays: its own 3D/2D toggle sets `flat` too
+		if (key !== 'bars') void this.showSelection(false, this.reading !== null);
 	}
 
 	/** A MAC square clicked: picked alone, or toggled among the picks with the modifier; the last picked animates. */
@@ -537,7 +804,7 @@ class AnalyzeState {
 		const done = await this.app.project.act('Adding matches', 'project.add_matches', {
 			first: m.rows.label,
 			second: m.columns.label.replace(/, projected$/, ''),
-			pairs: pairsText(this.picks)
+			pairs: pairsText(this.picks, m.rows.indices, m.columns.indices)
 		});
 		if (done) void this.showSelection();
 	}
@@ -554,6 +821,82 @@ class AnalyzeState {
 		if (!op || !this.reading) return;
 		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
 		await this.run();
+	}
+
+	/**
+	 * A span on a reading's plot let go at new edges (a band dragged on a preview): the form's fields
+	 * the span names take them, and the reading is drawn again from them. An operation that commits
+	 * is previewed, never applied, by a drag. A span of another operation than the one open (a shock
+	 * window on the Shocks reading, moved by Shock Window) has no fields here to take the edges: that
+	 * operation is run with them, and the views it answers with take the reading's place. It is left
+	 * on the reading of an operation that waits to be told, which may be a preview: what a preview
+	 * shows is not stored, and a span run from it would be.
+	 */
+	async spanOnReading(drag: NonNullable<Region['drag']>, x0: number, x1: number, grid?: Region['grid']): Promise<void> {
+		const op = this.op;
+		if (!this.reading) return;
+		if (drag.op !== op?.id) {
+			if (!op?.commits) await this.pickInReading({ op: drag.op, params: drag.params }, draggedEdges(drag, x0, x1));
+			return;
+		}
+		// the span is let go: what was asked for while it moved is not drawn over the answer
+		this.liveSeq++;
+		this.liveNext = null;
+		// four figures: an edge let go on a plot is not known closer, and the field shows what was
+		// sent; an edge on a grid of lines keeps as many more as stay between the same two lines
+		const edge = (x: number) => (grid ? gridFigures(grid, x) : Number(x.toPrecision(4)));
+		const patch = { ...drag.params, ...draggedEdges(drag, edge(x0), edge(x1)) } as ParamValues;
+		this.values = { ...this.values, [op.id]: { ...this.currentValues, ...patch } };
+		await this.run(!!op.commits);
+		// a form that previews as it is typed has now drawn what it holds: the same preview is not
+		// asked for again, and Back takes it off the stage as it does any preview
+		if (op.previews && this.reading && !this.runError) {
+			this.stopPreview();
+			this.previewKey = `${op.id}\u0000${JSON.stringify(this.currentValues)}`;
+			this.previewDrawn = this.reading;
+		}
+	}
+
+	/** The span last reported moving, while the reading asked for it is still out. */
+	private liveNext: { view: number; drag: NonNullable<Region['drag']>; x0: number; x1: number } | null = null;
+	private liveBusy = false;
+	private liveSeq = 0;
+
+	/**
+	 * A span on a reading's plot moved, still held, over the view at `view` in the reading: when
+	 * the span names a reading to draw while it moves (`drag.live`), that reading is run with the
+	 * edges as they stand and its curves are drawn in place of the view's, whose axes and regions
+	 * stay. One request is out at a time, and the newest edges go next, so the curves keep up
+	 * with the pointer however fast it moves.
+	 */
+	spanMovingOnReading(view: number, drag: NonNullable<Region['drag']>, x0: number, x1: number): void {
+		if (!drag.live || !this.reading) return;
+		this.liveNext = { view, drag, x0, x1 };
+		if (!this.liveBusy) void this.drawLive();
+	}
+
+	private async drawLive(): Promise<void> {
+		this.liveBusy = true;
+		try {
+			while (this.liveNext) {
+				const { view, drag, x0, x1 } = this.liveNext;
+				this.liveNext = null;
+				const seq = this.liveSeq;
+				try {
+					const res = await this.app.analysis.request<OpResult>('op.run', { op: drag.live!.op, params: { ...drag.live!.params, ...draggedEdges(drag, x0, x1) } });
+					const got = res.views.find((v) => v.view === 'spectrum');
+					const was = this.reading;
+					const at = was?.views[view];
+					if (seq !== this.liveSeq || !got || got.view !== 'spectrum' || !was || at?.view !== 'spectrum') continue;
+					this.reading = { ...was, views: was.views.map((v, i) => (i === view ? { ...at, series: got.series } : v)) };
+					if (was === this.previewDrawn) this.previewDrawn = this.reading;
+				} catch {
+					// an edge passing through a place the reading refuses: the curves stay until it moves on
+				}
+			}
+		} finally {
+			this.liveBusy = false;
+		}
 	}
 
 	private previewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -580,11 +923,12 @@ class AnalyzeState {
 		this.previewDrawn = null;
 	}
 
-	/** Every field the form asks, but for what its row filled in, still holds its default. */
+	/** Every field the form asks still holds what it opened on: what its row filled in, or else its default. */
 	private untouched(op: OperationDescriptor, values: ParamValues): boolean {
 		const defaults = defaultValues(this.paramsOf(op));
 		const filled = this.formRow?.fill ?? {};
-		return this.formParams.every((p) => p.name in filled || values[p.name] === defaults[p.name]);
+		// a filled field changed is typed into, as any other: Project's direction turned the way that cannot be made says why
+		return this.formParams.every((p) => (p.name in filled ? String(values[p.name]) === filled[p.name] : values[p.name] === defaults[p.name]));
 	}
 
 	/** A form that previews, typed into: once the typing rests, what it would do is drawn, on a copy. */
@@ -690,10 +1034,23 @@ class AnalyzeState {
 		if (op && !this.values[op.id]) this.values[op.id] = defaultValues(this.paramsOf(op));
 	}
 
+	/**
+	 * Defaults: every field the form asks goes back to the operation's default. What its row holds
+	 * without asking stays as the tree's selection filled it (the objects, records and parts
+	 * picked), so the form is still on what is picked and not on the first object of the kind; a
+	 * choice the row offers by name holds one it offers, and a format one the object can be written in.
+	 */
 	resetParams(): void {
 		const op = this.op;
-		if (op) this.values[op.id] = defaultValues(this.paramsOf(op));
+		if (!op) return;
+		const params = this.paramsOf(op);
+		this.values[op.id] = defaultValues(params);
 		this.triedRun = false;
+		const row = this.formRow;
+		if (!row) return;
+		const fill = Object.fromEntries(Object.entries(row.fill ?? {}).filter(([key]) => params.some((p) => p.name === key && heldByRow(row, p))));
+		this.keepOffered(row, fill);
+		this.fillFrom(row, fill);
 	}
 
 	/**
@@ -717,14 +1074,30 @@ class AnalyzeState {
 		try {
 			const before = new Set(this.app.project.summary?.objects.map((o) => o.name) ?? []);
 			const res = await this.app.analysis.request<OpResult>('op.run', { op: op.id, params }, { timeoutMs: RUN_TIMEOUT_MS });
-			if (res.project) this.app.project.apply(res.project);
+			// a setting stored from the history's own plot leaves the plot as it is: only its regions are drawn again
+			const stores = op.id in ON_PLOT && (op.commits ? preview : !preview);
+			const sameplot = stores && !!this.shown && this.app.project.selection.objects.length === 1 && params.source === this.app.project.selection.objects[0];
+			if (res.project) this.app.project.apply(res.project, !sameplot);
 			// an act's result joins the tree and is selected; a reading
 			// takes the view until Back
 			const added = (res.project?.objects ?? []).map((o) => o.name).filter((n) => !before.has(n));
+			const selected = this.app.project.selection.objects;
+			const onPlot = selected.length === 1 && params.source === selected[0] && !!this.shown;
 			if (added.length) {
 				const order = (res.project?.objects ?? []).map((o) => o.name);
-				this.app.project.clickObject(added[0], order);
+				// the form closes first: what selecting the result shows is not drawn with a form's span on it
 				this.closeForm();
+				this.app.project.clickObject(added[0], order);
+			} else if (stores && onPlot) {
+				// the setting is on the history's own plot: it stays, with the form, and draws what was stored
+				this.followSource();
+				this.settingKey = JSON.stringify(this.settingDraft);
+				await this.drawSetting();
+			} else if (!preview && onPlot && op.id === 'project.detect_averaging' && this.rowOf('project.set_averaging')) {
+				// what was found is shown where it can be seen and changed: the Averaging form, on the plot
+				this.openRow(this.rowOf('project.set_averaging')!);
+				this.formOpen = true;
+				this.followSource();
 			} else if (res.views.length) {
 				this.reading = { title: preview ? `${this.formTitle}, preview` : this.formTitle, views: res.views };
 				this.readingId = op.id;
@@ -796,6 +1169,83 @@ class AnalyzeState {
 		}
 	}
 
+	/**
+	 * A cell typed into in an action's table (a part's Edit): the edit runs, and the views it answers
+	 * with take the reading's place, so the model drawn beside the table follows what was typed.
+	 */
+	async editReadingCell(edit: TableEdit, row: number, column: string, value: string): Promise<string | null> {
+		const title = this.reading?.title ?? '';
+		// a preview typed into is still the preview: closing its form takes it away
+		const previewed = this.reading !== null && this.reading === this.previewDrawn;
+		try {
+			const res = await this.app.analysis.request<OpResult>(
+				'op.run',
+				{ op: edit.op, params: { ...edit.params, row: edit.rows ? edit.rows[row] : row + 1, column, value: inSi(edit, column, value) } },
+				{ timeoutMs: RUN_TIMEOUT_MS }
+			);
+			if (res.project) this.app.project.apply(res.project);
+			this.reading = { title, views: res.views };
+			if (previewed) this.previewDrawn = this.reading;
+			const geometry = edit.params.geometry;
+			if (typeof geometry === 'string') void this.app.project.loadChildren(geometry);
+			return null;
+		} catch (err) {
+			return message(err);
+		}
+	}
+
+	/** Rows of an action's table of entities deleted: the views answered take the reading's place. */
+	async removeReadingRows(remove: NonNullable<TableEdit['remove']>, ids: string[]): Promise<string | null> {
+		const title = this.reading?.title ?? '';
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: remove.op, params: { ...remove.params, ids: ids.join(', ') } }, { timeoutMs: RUN_TIMEOUT_MS });
+			if (res.project) this.app.project.apply(res.project);
+			// a deletion may answer with a reading of what it kept: the drawn views and the table are what is edited
+			this.reading = { title, views: res.views.filter((v) => v.view !== 'reading') };
+			const geometry = remove.params.geometry;
+			if (typeof geometry === 'string') void this.app.project.loadChildren(geometry);
+			return null;
+		} catch (err) {
+			return message(err);
+		}
+	}
+
+	/**
+	 * One row picked in an action's table that says what a row picked does (`select`): its operation
+	 * runs with the row's id, and the views answered that are not tables take the places of the ones
+	 * beside the table, which stays as it is with its selection.
+	 */
+	async pickReadingRow(select: NonNullable<TableView['select']>, id: string): Promise<void> {
+		const was = this.reading;
+		if (!was) return;
+		const number = Number(id);
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			if (this.reading !== was) return;
+			const others = res.views.filter((v) => v.view !== 'table');
+			let k = 0;
+			this.reading = { title: was.title, views: was.views.map((v) => (v.view === 'table' ? v : (others[k++] ?? v))) };
+		} catch (err) {
+			this.runError = message(err);
+		}
+	}
+
+	/** A row picked in a table the selection shows (a time comparison's scores): its `select` runs, and the views answered that are not tables take the places of the ones beside the table. */
+	async pickShownRow(select: NonNullable<TableView['select']>, id: string): Promise<void> {
+		const was = this.shown;
+		if (!was) return;
+		const number = Number(id);
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			if (this.shown !== was) return;
+			const others = res.views.filter((v) => v.view !== 'table');
+			let k = 0;
+			this.shown = { ...was, views: was.views.map((v) => (v.view === 'table' ? v : (others[k++] ?? v))) };
+		} catch (err) {
+			this.runError = message(err);
+		}
+	}
+
 	/** A cell typed into in what the selection shows: the edit runs, and the table it answers with takes the view's place. */
 	async editShownCell(viewIndex: number, edit: TableEdit, row: number, column: string, value: string): Promise<string | null> {
 		try {
@@ -849,6 +1299,16 @@ const PART_DELETES: Record<string, { op: string; param: string; words: string }>
 
 /** How long an operation may take: fitting or computing on a large project is not quick. */
 const RUN_TIMEOUT_MS = 120_000;
+
+/** A setting of a time history that its own plot draws: `project.show`'s pref for it, and the request that answers its regions alone (`project.<pref>`). */
+type PlotSetting = 'averaging' | 'truncation';
+/** The operations that set one, each with the fields of its form the plot draws. */
+const ON_PLOT: Record<string, { pref: PlotSetting; fields: string[] }> = {
+	'project.set_averaging': { pref: 'averaging', fields: ['frame_length', 'overlap', 'window', 'frames', 'start', 'detrend'] },
+	'project.set_truncation': { pref: 'truncation', fields: ['start', 'stop'] }
+};
+/** How long a file dialog the service shows may stay open: it waits on the person, not on work. */
+const DIALOG_TIMEOUT_MS = 3_600_000;
 
 // ---------------------------------------------------------------------------------------------
 
@@ -1054,6 +1514,16 @@ export class FitState {
 		return this.step(show ? 'Drawing the residual' : 'Hiding the residual', 'fit.residual', { show });
 	}
 
+	/** Draw, search and read Q on the CMIF or the QMIF (`fit.indicator`). */
+	showIndicator(indicator: 'cmif' | 'qmif'): Promise<boolean> {
+		return this.step(`Drawing the ${indicator.toUpperCase()}`, 'fit.indicator', { indicator });
+	}
+
+	/** Fit complex modes or real normal modes (`fit.complex`); refused while modes are confirmed. */
+	fitComplex(complex: boolean): Promise<boolean> {
+		return this.step(complex ? 'Fitting complex modes' : 'Fitting real modes', 'fit.complex', { complex });
+	}
+
 	async publish(name?: string): Promise<boolean> {
 		this.busy = 'Publishing';
 		this.error = null;
@@ -1088,8 +1558,10 @@ export class FitState {
 		if (!quiet) this.busy = doing;
 		this.error = null;
 		try {
-			const res = await this.app.analysis.request<{ fit: FitStateView }>(method, params, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<{ fit: FitStateView; project?: ProjectSummary }>(method, params, { timeoutMs: RUN_TIMEOUT_MS });
 			this.state = res.fit;
+			// the fit is kept in the project as it goes: the tree shows the set as modes are confirmed
+			if (res.project) this.app.project.apply(res.project);
 			return true;
 		} catch (err) {
 			this.error = message(err);
@@ -1179,10 +1651,19 @@ export class ReportState {
 	/** The last issue recorded. */
 	issued = $state<Record<string, string> | null>(null);
 
+	/**
+	 * Whether Print is offered: in a browser, which prints the page in place and saves it as a PDF
+	 * from its dialog. The desktop app's web view does not print, so there the page would only be
+	 * opened in the browser to be printed; the saved HTML file does the same, opened there by hand.
+	 */
+	get canPrint(): boolean {
+		return !printsInBrowser();
+	}
+
 	/** Print the reader's page; the print dialog saves it as a PDF. */
 	async print(anyway = false): Promise<void> {
 		const name = this.name;
-		if (!name) return;
+		if (!name || !this.canPrint) return;
 		this.held = null;
 		await this.act('Preparing the page to print', async () => {
 			const res = await this.app.analysis.request<{ html: string | null; owed: string[]; index: { name: string; status: string }[] }>(
@@ -1202,9 +1683,9 @@ export class ReportState {
 		this.held = null;
 		const doing = { begin: 'Preparing the page to issue', record: 'Recording the issue', cancel: 'Cancelling the issue' }[step];
 		await this.act(doing, async () => {
-			const res = await this.app.analysis.request<{ html?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
+			const res = await this.app.analysis.request<{ html?: string; opened?: string; status?: string; entry?: Record<string, string>; index?: { name: string; status: string }[]; project: ProjectSummary }>(
 				'report.issue',
-				{ name, step, ...(path ? { path } : {}), ...(anyway ? { anyway } : {}) },
+				{ name, step, ...(path ? { path } : {}), ...(anyway ? { anyway } : {}), ...(step === 'begin' && printsInBrowser() ? { browser: true } : {}) },
 				{ timeoutMs: RUN_TIMEOUT_MS }
 			);
 			this.app.project.apply(res.project);
@@ -1213,7 +1694,7 @@ export class ReportState {
 			} else if (step === 'begin') {
 				this.issuing = res.status ?? 'issued';
 				this.issued = null;
-				this.printing = res.html ?? null;
+				this.printing = res.opened ? null : (res.html ?? null);
 			} else {
 				this.issuing = null;
 				if (res.entry) this.issued = res.entry;
@@ -1367,30 +1848,47 @@ function readPrefs(): ShowPrefs {
 		flat: false,
 		component: 'magnitude',
 		projection: false,
+		limits: true,
 		bars: true,
-		overlay: true,
 		values_dofs: 'all',
 		values_form: 'shapes',
 		arrows: false,
+		arrow_role: 'all',
+		drive: null,
 		sensors: true,
 		environment: null,
 		table_view: 'channels',
 		tone: null,
-		sine_reading: 'curves'
+		sine_reading: 'curves',
+		coherence_reading: 'curves',
+		quantity: null
 	};
 	try {
 		const kept = JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') as Partial<ShowPrefs>;
 		if (typeof kept.flat === 'boolean') prefs.flat = kept.flat;
-		for (const key of ['projection', 'bars', 'overlay', 'arrows', 'sensors'] as const) {
+		// Projection is not kept: left on, two sets on two geometries open drawn on one of them
+		for (const key of ['bars', 'arrows', 'sensors'] as const) {
 			if (typeof kept[key] === 'boolean') prefs[key] = kept[key];
 		}
 		if (kept.values_form && ['shapes', 'response', 'reference'].includes(kept.values_form)) prefs.values_form = kept.values_form;
+		if (kept.arrow_role && ['all', 'control', 'reference', 'response', 'monitor'].includes(kept.arrow_role)) prefs.arrow_role = kept.arrow_role;
 		if (kept.component && ['magnitude', 'real', 'imag', 'phase'].includes(kept.component)) prefs.component = kept.component;
+		if (kept.coherence_reading && ['curves', 'map'].includes(kept.coherence_reading)) prefs.coherence_reading = kept.coherence_reading;
 	} catch {
 		// nothing kept, or no storage
 	}
 	return prefs;
 }
+
+/** What is renamed on its own row under an object in the tree. */
+export type SubName = 'group' | 'solid' | 'mate' | 'mode' | 'channel';
+const SUB_WORDS = { group: 'element group', solid: 'solid', mate: 'mated surfaces', mode: 'mode' } as const;
+
+/** This page's name to the analysis service, the same across its reconnects (`ProjectState.connected`). */
+export const PAGE_SESSION: string =
+	typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+		? crypto.randomUUID()
+		: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 export class ProjectState {
 	summary = $state.raw<ProjectSummary | null>(null);
@@ -1402,6 +1900,8 @@ export class ProjectState {
 	units = $state.raw<UnitsTables | null>(null);
 	/** What the tree has selected: objects, records within them, a part of a geometry. */
 	selection = $state.raw<Selection>(EMPTY);
+	/** The connection (`Client.opens`) the page last named itself on (`connected`). */
+	private claimedOn = -1;
 	/** The objects whose rows are open in the tree. */
 	expanded = $state.raw<Set<string>>(new Set());
 	/** What each open object holds, as the service last answered. */
@@ -1410,12 +1910,17 @@ export class ProjectState {
 	renaming = $state<string | null>(null);
 	/** The photo being renamed in place: its object and index, or null. */
 	renamingPart = $state<{ name: string; index: number } | null>(null);
-	/** The selection whose removal waits on a second click or Enter (Delete arms it from the tree). */
-	confirming = $state(false);
+	/** The sub-item being renamed in place: its object, what it is and its id (a mode's number, a channel's row), or null. */
+	renamingSub = $state<{ name: string; kind: SubName; id: number } | null>(null);
 	/** The group being named from the action table: the member it is reached by, or null. */
 	namingGroup = $state<string | null>(null);
 	/** The path a browser is asking for in the top bar, and what it is for. */
 	asking = $state<'open' | 'import' | 'save' | null>(null);
+	/** What an import asks before it reads a file (`project.import`'s `ask`), and the file it is about; the project panel shows it. */
+	question = $state.raw<{ ask: ImportQuestion; file: string } | null>(null);
+	private answered: ((value: number | null) => void) | null = null;
+	/** The analysis service said it shows no file dialogs (`files.choose`): the top bar asks for a path. */
+	private noDialogs = false;
 	/** The last record clicked in each object's grid, where a Shift extension starts. */
 	private anchorRecord: Record<string, number> = {};
 	private childSeq = 0;
@@ -1427,7 +1932,7 @@ export class ProjectState {
 	}
 
 	/** A new summary from the service: the tree and Analyze's object choices follow. */
-	apply(summary: ProjectSummary): void {
+	apply(summary: ProjectSummary, show = true): void {
 		this.summary = summary;
 		if (this.units && !summary.objects.some((o) => o.name === this.units?.name)) this.units = null;
 		const names = summary.objects.map((o) => o.name);
@@ -1441,7 +1946,8 @@ export class ProjectState {
 		this.children = children;
 		for (const name of kept) void this.loadChildren(name);
 		this.app.analyze.projectChanged();
-		void this.app.analyze.showSelection();
+		// a change that leaves what is shown as it was (an averaging stored) does not read it again
+		if (show) void this.app.analyze.showSelection();
 		void this.app.console.sync();
 	}
 
@@ -1471,7 +1977,7 @@ export class ProjectState {
 		this.selection = next;
 		this.renaming = null;
 		this.renamingPart = null;
-		this.confirming = false;
+		this.renamingSub = null;
 		this.namingGroup = null;
 		this.units = null;
 		if (next.objects.length === 1) this.app.analyze.followSelection(next.objects[0]);
@@ -1483,12 +1989,24 @@ export class ProjectState {
 		this.selected(clickObject(this.selection, name, order, mods));
 	}
 
+	/** A group's row clicked in the tree: its members, with the modifiers held. */
+	clickGroup(members: string[], mods: Modifiers = {}): void {
+		this.selected(clickGroup(this.selection, members, mods));
+	}
+
 	/** A cell of `name`'s grid clicked: its record; Shift takes the block from the last cell clicked. */
 	clickRecord(name: string, index: number, mods: Modifiers = {}, grid?: number[][]): void {
 		const from = this.anchorRecord[name];
 		const block = mods.extend && grid && from !== undefined ? { from, to: index, grid } : undefined;
 		if (!mods.extend) this.anchorRecord[name] = index;
 		this.selected(clickRecord(this.selection, name, index, mods, block));
+	}
+
+	/** A row or column header of `name`'s grid clicked: every record under it. */
+	clickRecords(name: string, indices: number[], mods: Modifiers = {}): void {
+		const first = indices.find((i) => i >= 0);
+		if (!mods.extend && first !== undefined) this.anchorRecord[name] = first;
+		this.selected(clickRecords(this.selection, name, indices, mods));
 	}
 
 	clickPart(name: string, kind: string, id: string | number, mods: Modifiers = {}, order: (string | number)[] = []): void {
@@ -1505,14 +2023,71 @@ export class ProjectState {
 	}
 
 	/**
-	 * Open or import each path, as a drop, a paste or File > Open gives them: the first project file
-	 * opens (replacing the project, after asking when that loses work), and everything else is
+	 * Open or import each path, as File > Open or the operating system gives them: the first project
+	 * file opens (replacing the project, after asking when that loses work), and everything else is
 	 * imported into it. Stops at the first refusal and says why.
 	 */
 	async openPaths(paths: string[]): Promise<void> {
-		const { opens, imports } = openingOrder(paths);
+		await this.openInOrder(openingOrder(paths));
+	}
+
+	/**
+	 * Open or import each path dropped on the window or pasted, as `openPaths` does, except that only
+	 * what `opensOnDrop` names opens: a data file is added to the project already open.
+	 */
+	async dropPaths(paths: string[]): Promise<void> {
+		const empty = this.empty;
+		await this.openInOrder(openingOrder(paths, (path) => opensOnDrop(path, empty)));
+	}
+
+	private async openInOrder({ opens, imports }: { opens: string | null; imports: string[] }): Promise<void> {
 		if (opens && !(await this.open(opens))) return;
 		await this.importPaths(imports);
+	}
+
+	/** Whether the project holds nothing yet: no file and no objects, so a file can open in its place. */
+	get empty(): boolean {
+		const s = this.summary;
+		return !s || (!s.file && s.objects.length === 0);
+	}
+
+	/**
+	 * Open or import each file a browser dropped, as `dropPaths` takes paths: each is sent by its
+	 * contents (`sendFile`) and the service reads its copy. Stops at the first refusal and says why.
+	 */
+	async dropFiles(files: File[]): Promise<void> {
+		const empty = this.empty;
+		const opens = files.find((file) => opensOnDrop(file.name, empty)) ?? null;
+		if (opens) {
+			if (this.summary?.modified && !(await askToReplace(this.summary.title, opens.name))) return;
+			if (!(await this.received(opens, 'Opening', 'project.open'))) return;
+		}
+		for (const file of files) {
+			if (file !== opens && !(await this.received(file, 'Importing', 'project.import'))) return;
+		}
+	}
+
+	/** One dropped file sent by its contents, then opened or imported by its upload. */
+	private async received(file: File, doing: string, method: string): Promise<boolean> {
+		this.busy = `Sending ${file.name}`;
+		this.progress = null;
+		this.error = null;
+		let upload: string;
+		try {
+			upload = await sendFile(
+				file,
+				(piece) =>
+					this.app.analysis.request<{ upload: string; received: number }>('project.upload', piece, { timeoutMs: FILE_TIMEOUT_MS }),
+				(done, total) => (this.progress = { done, total, path: file.name })
+			);
+		} catch (err) {
+			this.error = message(err);
+			this.busy = null;
+			this.progress = null;
+			return false;
+		}
+		const what = `${doing} ${file.name}`;
+		return method === 'project.import' ? this.imported(what, file.name, { upload }) : this.call(what, method, { upload });
 	}
 
 	/** Import each path into the open project, a project file's objects among them. */
@@ -1534,8 +2109,7 @@ export class ProjectState {
 	 * brought are selected in the tree. Resolves with their names; a refusal is passed on.
 	 */
 	async takeRun(path: string): Promise<string[]> {
-		const s = this.summary;
-		const fresh = !s || (!s.file && s.objects.length === 0);
+		const fresh = this.empty;
 		this.busy = `Opening ${baseName(path)}`;
 		this.progress = null;
 		this.error = null;
@@ -1560,7 +2134,41 @@ export class ProjectState {
 	}
 
 	importFile(path: string, units?: Record<string, string>): Promise<boolean> {
-		return this.call(`Importing ${baseName(path)}`, 'project.import', units ? { path, units } : { path });
+		return this.imported(`Importing ${baseName(path)}`, baseName(path), units ? { path, units } : { path });
+	}
+
+	/**
+	 * `project.import`, answering what it asks first: the question is shown, and the import sent again
+	 * with the number typed. Cancelled, the file is skipped and true is returned, so the files after it
+	 * still come in; false only for a refusal, which is shown.
+	 */
+	private async imported(doing: string, file: string, params: Record<string, unknown>): Promise<boolean> {
+		let res = await this.send<ImportAnswer>(doing, 'project.import', params);
+		while (res?.ask) {
+			const answer = await this.ask(res.ask, file);
+			if (answer === null) return true;
+			params = { ...params, [res.ask.param]: answer };
+			res = await this.send<ImportAnswer>(doing, 'project.import', params);
+		}
+		return res !== null;
+	}
+
+	/** Show an import's question in the project panel; the number given, or null when cancelled. */
+	private ask(ask: ImportQuestion, file: string): Promise<number | null> {
+		this.answered?.(null);
+		if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
+		// the path typed has been taken; its box would cover the question
+		this.asking = null;
+		this.question = { ask, file };
+		return new Promise((resolve) => (this.answered = resolve));
+	}
+
+	/** The import's question answered: the number typed, or null for Cancel. */
+	answer(value: number | null): void {
+		const resolve = this.answered;
+		this.answered = null;
+		this.question = null;
+		resolve?.(value);
 	}
 
 	save(path?: string): Promise<boolean> {
@@ -1574,7 +2182,32 @@ export class ProjectState {
 	}
 
 	/** The service connected: every connection starts with an empty project, which the shell takes up. */
+	/**
+	 * The analysis service connected: the page names itself (`project.claim`), and takes back the
+	 * project the service kept when the connection before broke off. A project the tree shows that
+	 * the service no longer holds (it was restarted, or the page was away too long) is said to be
+	 * gone, and the connection's empty project takes its place.
+	 */
 	async connected(): Promise<void> {
+		// once a connection: the effect that calls this runs again whenever the project changes
+		const opened = this.app.analysis.opens;
+		if (opened === this.claimedOn) return;
+		this.claimedOn = opened;
+		const had = this.summary;
+		try {
+			const res = await this.app.analysis.request<{ project: ProjectSummary | null }>('project.claim', { session: PAGE_SESSION });
+			if (res.project && this.summary === had) {
+				this.apply(res.project);
+				return;
+			}
+		} catch {
+			// the first open or import says what is wrong
+		}
+		if (had && this.summary === had) {
+			this.selection = EMPTY;
+			this.summary = null;
+			this.error = `The analysis service no longer holds ${had.title}: it was restarted, or the connection was away too long. Open it again from its file.`;
+		}
 		if (this.summary) return;
 		try {
 			const res = await this.app.analysis.request<{ project: ProjectSummary }>('project.new', {});
@@ -1586,6 +2219,11 @@ export class ProjectState {
 
 	private async mayDiscard(): Promise<boolean> {
 		return !this.summary?.modified || (await discardUnsaved(this.summary.title));
+	}
+
+	/** The project's own name typed over on its row. */
+	async retitle(title: string): Promise<boolean> {
+		return this.call('Renaming the project', 'project.retitle', { title }, false);
 	}
 
 	async rename(name: string, to: string): Promise<boolean> {
@@ -1609,7 +2247,8 @@ export class ProjectState {
 
 	/**
 	 * Open, Import, Save or Save As. In the desktop app these are the native dialogs; in a browser,
-	 * which never gives the shell a file's path, the top bar asks for one (files.ts).
+	 * which never gives the shell a file's path, the analysis service shows the system's dialog on its
+	 * own machine (`hertzforge` with no command), and where it shows none the top bar asks for a path.
 	 */
 	async fileAct(what: 'new' | 'open' | 'import' | 'save' | 'save-as'): Promise<void> {
 		if (what === 'new') {
@@ -1631,7 +2270,32 @@ export class ProjectState {
 			if (paths) await (asked === 'import' ? this.importPaths(paths) : this.openPaths(paths));
 			return;
 		}
+		// a browser never gives the shell a file's path: the service on this machine shows the
+		// system's dialog instead, and where it shows none the top bar asks for a typed path
+		const chosen = await this.dialogPaths(asked, asked === 'save' ? `${this.summary?.title ?? 'Project'}.hforge` : '');
+		if (chosen !== null) {
+			if (!chosen.length) return;
+			if (asked === 'save') await this.save(chosen[0]);
+			else await (asked === 'import' ? this.importPaths(chosen) : this.openPaths(chosen));
+			return;
+		}
 		this.asking = this.asking === asked ? null : asked;
+	}
+
+	/**
+	 * The paths chosen in the system's dialog the analysis service shows (`files.choose`): none when
+	 * cancelled, null when the service shows none, which is remembered so the next act goes straight
+	 * to the typed path.
+	 */
+	private async dialogPaths(purpose: 'open' | 'import' | 'save', name: string): Promise<string[] | null> {
+		if (this.noDialogs) return null;
+		try {
+			const res = await this.app.analysis.request<{ paths: string[] }>('files.choose', name ? { purpose, name } : { purpose }, { timeoutMs: DIALOG_TIMEOUT_MS });
+			return res.paths;
+		} catch (err) {
+			if (err instanceof RequestError && (err.code === 'refused' || err.code === 'unknown_method')) this.noDialogs = true;
+			return null;
+		}
 	}
 
 	/** An act of the action table's on the selection itself, by its row's id. */
@@ -1648,7 +2312,6 @@ export class ProjectState {
 		const one = picked.length === 1 ? picked[0] : null;
 		const stale = picked.filter((n) => this.summary?.objects.find((o) => o.name === n)?.stale);
 		const kinds = picked.map((n) => this.summary?.objects.find((o) => o.name === n)?.kind);
-		const coherent = (this.summary?.objects ?? []).some((o) => o.kind === 'coherence' || o.kind === 'multiple_coherence');
 		if (id === 'self.activate' && one) await this.activate(one);
 		else if (id === 'self.units' && one) await this.toggleUnits(one);
 		else if (id === 'self.recompute') await this.refresh(stale);
@@ -1659,10 +2322,7 @@ export class ProjectState {
 		else if (id === 'self.copy') await this.duplicate(picked);
 		else if (id === 'self.rename' && one) this.renaming = one;
 		else if (id === 'self.fit' || id === 'self.edit_fit') {
-			if (coherent) {
-				this.app.analyze.fitWeighing = true;
-				return;
-			}
+			// weighted by the coherence the service chooses, with nothing asked (Brandon, 2026-11-14)
 			await this.app.fit.start(picked[kinds.indexOf('frf')], id === 'self.edit_fit' ? picked[kinds.indexOf('shape_set')] : undefined);
 		}
 	}
@@ -1692,33 +2352,72 @@ export class ProjectState {
 
 	/** The objects copied from the tree (Cmd-C), pasted as copies (Cmd-V). */
 	copied = $state.raw<string[]>([]);
+	/** The DOF labels of the channels copied from the tree (Cmd-C), pasted onto other channels (Cmd-V). */
+	copiedDofs = $state.raw<string[] | null>(null);
 
+	/**
+	 * Cmd-C: with channels picked under an object, their DOF labels, top to bottom; otherwise the
+	 * objects picked. Either goes on the clipboard as text, a label or a name a line, so the labels
+	 * paste into a spreadsheet as a column.
+	 */
 	copySelection(): boolean {
+		const withPicks = Object.keys(this.pickedParts);
+		const dofs = withPicks.length === 1 ? pickedDofs(this.children[withPicks[0]], this.selection.records[withPicks[0]]) : null;
+		if (withPicks.length > 1 && withPicks.some((name) => pickedDofs(this.children[name], this.selection.records[name]))) {
+			this.error = 'Copy the DOF labels of the channels picked under one object';
+			return true;
+		}
 		const names = [...this.selection.objects];
-		if (!names.length) return false;
-		this.copied = names;
+		if (!dofs && !names.length) return false;
+		this.copied = dofs ? [] : names;
+		this.copiedDofs = dofs;
 		this.error = null;
 		try {
-			void navigator.clipboard?.writeText(names.join('\n')).catch(() => {});
+			void navigator.clipboard?.writeText((dofs ?? names).join('\n')).catch(() => {});
 		} catch {
 			// no clipboard here; the copy still lives in the shell
 		}
 		return true;
 	}
 
-	async paste(): Promise<boolean> {
+	/**
+	 * Cmd-V: files copied elsewhere are imported; DOF labels go onto the channels picked, or onto
+	 * every channel of the objects picked whole (`project.rename_dofs`); objects copied in the
+	 * tree are pasted as copies. `text` is what the clipboard held as text, when the paste brought
+	 * it: a column of DOFs copied from a spreadsheet is pasted as labels.
+	 */
+	async paste(text = ''): Promise<boolean> {
 		// files copied elsewhere since: a copy here puts text on it and no file
 		const paths = await pastedFiles();
 		if (paths.length) {
-			await this.openPaths(paths);
+			await this.dropPaths(paths);
 			return true;
 		}
-		const ours = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));
-		if (!ours.length) {
+		const labels = labelsToPaste(text, this.copiedDofs, this.copied);
+		const ours = this.copiedDofs?.join('\n') ?? null;
+		const channels = Object.keys(this.pickedParts).some((name) => pickedDofs(this.children[name], this.selection.records[name]));
+		if (labels && (channels || ours !== null || !this.copied.length)) {
+			if (!this.selection.objects.length) {
+				this.error = 'Pick the channels to paste the DOF labels onto';
+				return false;
+			}
+			return this.pasteDofs(labels);
+		}
+		const objects = this.copied.filter((n) => this.summary?.objects.some((o) => o.name === n));
+		if (!objects.length) {
 			this.error = this.copied.length ? 'The copied objects are not in this project' : 'Nothing copied to paste';
 			return false;
 		}
-		return this.duplicate(ours);
+		return this.duplicate(objects);
+	}
+
+	/** DOF labels pasted onto the channels picked under each object picked, or all of an object picked whole. */
+	async pasteDofs(dofs: string): Promise<boolean> {
+		const names = [...this.selection.objects];
+		const count = dofs.split(/[,;\s]+/).filter(Boolean).length;
+		const ok = await this.act(`Pasting ${count} DOF label${count === 1 ? '' : 's'}`, 'project.rename_dofs', pasteParams(names, this.selection.records, dofs));
+		if (ok) for (const name of names) void this.loadChildren(name);
+		return ok;
 	}
 
 	/**
@@ -1787,6 +2486,13 @@ export class ProjectState {
 	}
 
 	/** A solid dragged among its siblings: the parts, or one boolean's solids, in their new order. */
+	/** Elements dragged onto an element group in the tree: they move into it (`project.move_elements`). */
+	async moveElements(name: string, ids: number[], group: number): Promise<boolean> {
+		const ok = await this.act(`Moving elements into element group ${group}`, 'project.move_elements', { geometry: name, elements: ids.join(', '), group });
+		if (ok) void this.loadChildren(name);
+		return ok;
+	}
+
 	async reorderSolids(name: string, ids: number[], within: number | null): Promise<boolean> {
 		const ok = await this.act(`Reordering ${name}'s solids`, 'project.reorder_solids', { geometry: name, solids: ids.join(', '), within: within ?? 0 });
 		if (ok) void this.loadChildren(name);
@@ -1843,13 +2549,13 @@ export class ProjectState {
 	}
 
 	/**
-	 * Remove what is selected, once confirmed: the picked sub-items when any are picked (a
-	 * co-selected object is context, not a target), else the objects.
+	 * Delete in the tree, on an object's row or a sub-item's: what is selected goes at once, with
+	 * nothing asked first, since the journal keeps what went. The picked sub-items go when any are
+	 * picked (a co-selected object is context, not a target), else the objects.
 	 */
 	async removeSelected(): Promise<boolean> {
 		const names = [...this.selection.objects];
 		const parts = this.pickedParts;
-		this.confirming = false;
 		if (this.selection.part) {
 			const gone = this.partDeletion;
 			if (!gone) return false;
@@ -1884,6 +2590,16 @@ export class ProjectState {
 	/** Rename one photo in place (`project.rename` with `index`). */
 	async renamePart(name: string, index: number, to: string): Promise<boolean> {
 		const ok = await this.call(`Renaming photo ${index + 1} of ${name}`, 'project.rename', { name, to, index }, false);
+		if (ok) {
+			if (this.expanded.has(name)) void this.loadChildren(name);
+			void this.app.analyze.showSelection();
+		}
+		return ok;
+	}
+
+	/** Rename one element group, solid or set of mated surfaces of a geometry, or describe one mode of a shape set, in place (`project.rename` with its kind). */
+	async renameSub(name: string, kind: Exclude<SubName, 'channel'>, id: number, to: string): Promise<boolean> {
+		const ok = await this.call(`Renaming ${SUB_WORDS[kind]} ${id} of ${name}`, 'project.rename', { name, to, [kind]: id }, false);
 		if (ok) {
 			if (this.expanded.has(name)) void this.loadChildren(name);
 			void this.app.analyze.showSelection();
@@ -1929,21 +2645,26 @@ export class ProjectState {
 	}
 
 	private async call(doing: string, method: string, params: Record<string, unknown>, show = true): Promise<boolean> {
+		return (await this.send(doing, method, params, show)) !== null;
+	}
+
+	/** `call`, with the answer: null when it was refused, the refusal shown. */
+	private async send<T extends { project: ProjectSummary }>(doing: string, method: string, params: Record<string, unknown>, show = true): Promise<T | null> {
 		this.busy = doing;
 		this.progress = null;
 		this.error = null;
 		try {
-			const res = await this.app.analysis.request<{ project: ProjectSummary }>(method, params, { timeoutMs: FILE_TIMEOUT_MS });
+			const res = await this.app.analysis.request<T>(method, params, { timeoutMs: FILE_TIMEOUT_MS });
 			this.apply(res.project);
 			if (show) {
-				// a study keeps the window; any other workspace goes to Signal Processing, the recordings' module
-				if (!STUDIES.has(this.app.workspace)) this.app.workspace = 'signals';
+				// any other workspace goes to the analysis
+				if (!STUDIES.has(this.app.workspace)) this.app.workspace = ANALYSIS;
 				this.app.analyze.selectProject();
 			}
-			return true;
+			return res;
 		} catch (err) {
 			this.error = message(err);
-			return false;
+			return null;
 		} finally {
 			this.busy = null;
 			this.progress = null;
@@ -2036,6 +2757,11 @@ export class AppState {
 	readonly srsRunOpen: RunOpen;
 	/** A finished MIMO Shock run's way to its data: the Shock workspace. */
 	readonly mimoShockRunOpen: RunOpen;
+	/** A finished MIMO Sine run's way to its data: the Sine workspace. */
+	readonly mimoSineRunOpen: RunOpen;
+	/** A finished MIMO Mixed Mode run's way to its data on the analysis side. */
+	readonly mimoMixedRunOpen: RunOpen;
+	readonly mimoTwrRunOpen: RunOpen;
 	/** A finished Sine run's way to its data on the analysis side. */
 	readonly sineRunOpen: RunOpen;
 	/** A finished Mixed Mode run's way to its data on the analysis side. */
@@ -2047,6 +2773,10 @@ export class AppState {
 	/** A finished TWR run's way to its data: the Transient Analysis workspace. */
 	readonly twrRunOpen: RunOpen;
 	readonly recorderRunOpen: RunOpen;
+	/** A finished Playback run's way to its data: its inputs and drives, in the Signals workspace. */
+	readonly playbackRunOpen: RunOpen;
+	/** A finished Modal Test's way to its FRFs: the modal fit, in the Modal workspace. */
+	readonly modalTestRunOpen: RunOpen;
 	/** MIMO Random's setup and run; the station and table are the Acquire store's. */
 	readonly mimo: MimoState;
 	/** Acquire & Control's test types and which screen it shows. */
@@ -2063,6 +2793,18 @@ export class AppState {
 	readonly mimoShock: MimoShockStore;
 	/** The MIMO Shock run's pages and this window's subscription. */
 	readonly mimoShockViews: MsViewsState;
+	/** MIMO Sine's setup and run; the station and table are the Acquire store's. */
+	readonly mimoSine: MimoSineStore;
+	/** The MIMO Sine run's pages and this window's subscription. */
+	readonly mimoSineViews: MsineViewsState;
+	/** MIMO Mixed Mode's setup and run; the station and table are the Acquire store's. */
+	readonly mimoMixed: MimoMixedStore;
+	/** The MIMO Mixed Mode run's pages and this window's subscription. */
+	readonly mimoMixedViews: MmixViewsState;
+	/** MIMO TWR's setup and run; the station and table are the Acquire store's. */
+	readonly mimoTwr: MimoTwrStore;
+	/** The MIMO TWR run's pages and this window's subscription. */
+	readonly mimoTwrViews: MtwrViewsState;
 	/** SRS shock's setup and run; the station and table are the Acquire store's. */
 	readonly srs: SrsStore;
 	/** The SRS shock run's pages and this window's subscription. */
@@ -2087,6 +2829,12 @@ export class AppState {
 	readonly recorder: RecorderStore;
 	/** The Recorder run's pages and this window's subscription. */
 	readonly recorderViews: RecorderViewsState;
+	/** Playback's setup, drive file and run; the station and table are the Acquire store's. */
+	readonly playback: PlaybackStore;
+	/** The Playback run's pages, drawn from its live frames. */
+	readonly playbackViews: PlaybackViewsState;
+	/** The Modal Test's setup, its points, its hits and its live frame; the station and table (with each row's DOF) are the Acquire store's. */
+	readonly modalTest: ModalTestStore;
 	/** The workspace rail is minimized, for the plots to have the screen (kept for the session). */
 	railCollapsed = $state(false);
 	private windows = 0;
@@ -2094,8 +2842,16 @@ export class AppState {
 	constructor(config: ShellConfig) {
 		this.config = config;
 		const analysisFactory = config.mock ? mockSocketFactory(createAnalysisServer(), 80) : undefined;
-		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory });
+		// an operation says it is still running (`op.progress`, at least every 10 s), and every request
+		// queued behind it waits for as long as it does: a modal solve of a large mesh runs for minutes
+		this.analysis = new ServiceClient({ service: 'analysis', url: config.analysisUrl, socketFactory: analysisFactory, busyOn: 'op.progress' });
 		this.control = new ServiceClient({ service: 'control', url: config.controlUrl, socketFactory: this.controlFactory(config) });
+		// a zoomed plot asks the analysis service again for the request that drew it
+		setSpanAsker(async (source, span) => {
+			const res = await this.analysis.request<{ views?: View[] }>(source.method, { ...source.params, span }, { timeoutMs: RUN_TIMEOUT_MS });
+			const view = res.views?.[source.view];
+			return view?.view === 'spectrum' ? view : null;
+		});
 		this.analyze = new AnalyzeState(this);
 		this.project = new ProjectState(this);
 		this.fit = new FitState(this);
@@ -2116,27 +2872,38 @@ export class AppState {
 		this.runOpen = new RunOpen(runHost);
 		this.runFiles = new RunFiles({
 			request: <R,>(method: string, params: Record<string, unknown>) => this.analysis.request<R>(method, params),
+			control: (method: string, params: Record<string, unknown>) => this.control.request(method, params),
 			desktop: config.mock ? null : desktopRunFiles(),
 			confirm: confirmFirst
 		});
 		this.shockRunOpen = new RunOpen(runHost, 'classical_shock');
 		this.srsRunOpen = new RunOpen(runHost, 'srs');
 		this.mimoShockRunOpen = new RunOpen(runHost, 'mimo_shock');
+		this.mimoSineRunOpen = new RunOpen(runHost, 'mimo_sine');
+		this.mimoMixedRunOpen = new RunOpen(runHost, 'mimo_mixed');
+		this.mimoTwrRunOpen = new RunOpen(runHost, 'mimo_twr');
 		this.sineRunOpen = new RunOpen(runHost, 'sine');
 		this.mixedRunOpen = new RunOpen(runHost, 'mixed');
 		this.explorerRunOpen = new RunOpen(runHost, 'explorer');
 		this.mimoRunOpen = new RunOpen(runHost, 'mimo_random');
 		this.twrRunOpen = new RunOpen(runHost, 'twr');
 		this.recorderRunOpen = new RunOpen(runHost, 'recorder');
+		this.playbackRunOpen = new RunOpen(runHost, 'playback');
+		this.modalTestRunOpen = new RunOpen(runHost, 'modal_test');
 		this.mimo = new MimoState(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.shock = new ShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mimoShock = new MimoShockStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimoSine = new MimoSineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimoMixed = new MimoMixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.mimoTwr = new MimoTwrStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.srs = new SrsStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.sine = new SineStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.mixed = new MixedStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.twr = new TwrStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.explorer = new ExplorerStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
 		this.recorder = new RecorderStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.modalTest = new ModalTestStore(this.acquire, config.popout ? { local: null, drafts: false } : {});
+		this.playback = new PlaybackStore(this.acquire, config.popout ? { local: null, drafts: false } : { analysis: this.analysis, objects: () => this.project.summary?.objects ?? [] });
 		this.tests = new TestTypeView(() => this.liveTest);
 		this.display = new DisplayState(this.control, {
 			// The layout belongs to the setup the service holds, else to the one being edited here.
@@ -2171,6 +2938,24 @@ export class AppState {
 			},
 			this.mimoShock
 		);
+		const mimoSinePopout = config.popout && config.popoutTest === 'mimo_sine';
+		this.mimoSineViews = new MsineViewsState(this.control, {
+			setupTitle: () => this.mimoSine.status?.title ?? (config.popout ? null : this.mimoSine.setup.title),
+			showing: () => mimoSinePopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_sine' && this.mimoSine.step === 'run'),
+			page: mimoSinePopout ? config.page : null
+		});
+		const mimoMixedPopout = config.popout && config.popoutTest === 'mimo_mixed';
+		this.mimoMixedViews = new MmixViewsState(this.control, {
+			setupTitle: () => this.mimoMixed.status?.title ?? (config.popout ? null : this.mimoMixed.setup.title),
+			showing: () => mimoMixedPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_mixed' && this.mimoMixed.step === 'run'),
+			page: mimoMixedPopout ? config.page : null
+		});
+		const mimoTwrPopout = config.popout && config.popoutTest === 'mimo_twr';
+		this.mimoTwrViews = new MtwrViewsState(this.control, {
+			setupTitle: () => this.mimoTwr.status?.title ?? (config.popout ? null : this.mimoTwr.setup.title),
+			showing: () => mimoTwrPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'mimo_twr' && this.mimoTwr.step === 'run'),
+			page: mimoTwrPopout ? config.page : null
+		});
 		const srsPopout = config.popout && config.popoutTest === 'srs';
 		this.srsViews = new SrsViewsState(
 			this.control,
@@ -2213,6 +2998,11 @@ export class AppState {
 			showing: () => recorderPopout || (!config.popout && this.workspace === 'acquire' && this.tests.screen === 'recorder' && this.recorder.step === 'run'),
 			page: recorderPopout ? config.page : null
 		});
+		this.playbackViews = new PlaybackViewsState(this.control, {
+			setupTitle: () => this.playback.now?.title ?? (config.popout ? null : this.playback.setup.title),
+			showing: () => !config.popout && this.workspace === 'acquire' && this.tests.screen === 'playback' && this.playback.step === 'run',
+			runId: () => this.playback.now?.run_id ?? null
+		});
 		this.railCollapsed = readSession(RAIL_KEY) === '1';
 	}
 
@@ -2238,7 +3028,7 @@ export class AppState {
 	 * page, observing the run with a subscription of its own. Every window shows the run's state and
 	 * keeps Stop and Abort. False when the browser refused to open it.
 	 */
-	openDisplayWindow(pageId: string, test: 'random' | 'mimo_random' | 'shock' | 'srs' | 'sine' | 'mixed' | 'twr' | 'explorer' | 'recorder' | 'mimo_shock' = 'random'): boolean {
+	openDisplayWindow(pageId: string, test: 'random' | 'mimo_random' | 'shock' | 'srs' | 'sine' | 'mixed' | 'twr' | 'explorer' | 'recorder' | 'mimo_shock' | 'mimo_sine' | 'mimo_mixed' | 'mimo_twr' = 'random'): boolean {
 		const q = new URLSearchParams(location.search);
 		q.set('popout', '1');
 		q.set('page', pageId);
@@ -2261,6 +3051,9 @@ export class AppState {
 		const explorer = this.config.popoutTest === 'explorer';
 		const recorder = this.config.popoutTest === 'recorder';
 		const mimoShock = this.config.popoutTest === 'mimo_shock';
+		const mimoSine = this.config.popoutTest === 'mimo_sine';
+		const mimoMixed = this.config.popoutTest === 'mimo_mixed';
+		const mimoTwr = this.config.popoutTest === 'mimo_twr';
 		$effect.root(() => {
 			$effect(() => {
 				if (this.control.status === 'open') void this.acquire.sync();
@@ -2310,6 +3103,21 @@ export class AppState {
 					if (this.control.status === 'open') void this.mimoShock.sync();
 				});
 			}
+			if (mimoSine) {
+				$effect(() => {
+					if (this.control.status === 'open') void this.mimoSine.sync();
+				});
+			}
+			if (mimoMixed) {
+				$effect(() => {
+					if (this.control.status === 'open') void this.mimoMixed.sync();
+				});
+			}
+			if (mimoTwr) {
+				$effect(() => {
+					if (this.control.status === 'open') void this.mimoTwr.sync();
+				});
+			}
 		});
 		if (mimo) this.mimoViews.watch();
 		else if (shock) this.shockViews.watch();
@@ -2320,13 +3128,16 @@ export class AppState {
 		else if (explorer) this.explorerViews.watch();
 		else if (recorder) this.recorderViews.watch();
 		else if (mimoShock) this.mimoShockViews.watch();
+		else if (mimoSine) this.mimoSineViews.watch();
+		else if (mimoMixed) this.mimoMixedViews.watch();
+		else if (mimoTwr) this.mimoTwrViews.watch();
 		else this.display.watch();
-		this.control.connect();
+		if (this.config.control) this.control.connect();
 	}
 
 	/** The test type whose run is live; null when none is; undefined until the control service has said. */
 	get liveTest(): LiveTest {
-		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock);
+		return liveTestOf(this.acquire, this.control.status, this.mimo, this.shock, this.srs, this.sine, this.twr, this.explorer, this.recorder, this.mixed, this.mimoShock, this.playback, this.mimoSine, this.modalTest, this.mimoMixed, this.mimoTwr);
 	}
 
 	/** The live run is the screen on show, so the top bar need not offer it. */
@@ -2335,42 +3146,8 @@ export class AppState {
 		return live !== null && this.workspace === 'acquire' && this.tests.screen === live;
 	}
 
-	/** The SIM badge rule: simulated control data is on screen. */
-	get simOnScreen(): boolean {
-		return this.workspace === 'simulate' && this.sim.display?.source === 'SIM';
-	}
-
-	/** Where the control data on screen comes from, for the top bar's badge, or null. */
-	get provenance(): { source: 'SIM' | 'HARDWARE'; cls: 'sim' | 'ni_simulated' | 'ni_real' } | null {
-		if (this.workspace === 'simulate') return this.simOnScreen ? { source: 'SIM', cls: 'sim' } : null;
-		// A live run is shown from every workspace (the top bar's run pill), so its source is too.
-		// The test-type chooser shows no control data of its own.
-		const onRandom = this.workspace === 'acquire' && this.tests.screen === 'random';
-		if (onRandom || this.acquire.isLive) return this.acquire.source;
-		const onMimo = this.workspace === 'acquire' && this.tests.screen === 'mimo_random';
-		if (onMimo || this.mimo.isLive) return this.mimo.source;
-		const onShock = this.workspace === 'acquire' && this.tests.screen === 'shock';
-		if (onShock || this.shock.isLive) return this.shock.source;
-		const onSrs = this.workspace === 'acquire' && this.tests.screen === 'srs';
-		if (onSrs || this.srs.isLive) return this.srs.source;
-		const onSine = this.workspace === 'acquire' && this.tests.screen === 'sine';
-		if (onSine || this.sine.isLive) return this.sine.source;
-		const onMixed = this.workspace === 'acquire' && this.tests.screen === 'mixed';
-		if (onMixed || this.mixed.isLive) return this.mixed.source;
-		const onTwr = this.workspace === 'acquire' && this.tests.screen === 'twr';
-		if (onTwr || this.twr.isLive) return this.twr.source;
-		const onExplorer = this.workspace === 'acquire' && this.tests.screen === 'explorer';
-		if (onExplorer || this.explorer.isLive) return this.explorer.source;
-		const onRecorder = this.workspace === 'acquire' && this.tests.screen === 'recorder';
-		if (onRecorder || this.recorder.isLive) return this.recorder.source;
-		const onMimoShock = this.workspace === 'acquire' && this.tests.screen === 'mimo_shock';
-		if (onMimoShock || this.mimoShock.isLive) return this.mimoShock.source;
-		return null;
-	}
-
 	start(): void {
-		// an address from before the split (#analyze) opens the recordings' module, and #model
-		// opens the module shown as Model, whose id is geometry (Brandon, 2026-11-10)
+		// #analyze and #model are addresses the analysis had; any of its earlier ids opens it (`go`)
 		const named = (hash: string) => {
 			const h = hash.replace(/^#\/?/, '');
 			return h === 'analyze' ? 'signals' : h === 'model' ? 'geometry' : h;
@@ -2421,6 +3198,21 @@ export class AppState {
 				if (this.control.status === 'open') void this.mimoShock.sync();
 			});
 			$effect(() => {
+				if (this.control.status === 'open') void this.mimoSine.sync();
+			});
+			$effect(() => {
+				if (this.control.status === 'open') void this.mimoMixed.sync();
+			});
+			$effect(() => {
+				if (this.control.status === 'open') void this.mimoTwr.sync();
+			});
+			$effect(() => {
+				if (this.control.status === 'open') void this.playback.sync();
+			});
+			$effect(() => {
+				if (this.control.status === 'open') void this.modalTest.sync();
+			});
+			$effect(() => {
 				const ws = this.workspace;
 				if (location.hash !== `#${ws}`) history.replaceState(null, '', `#${ws}`);
 			});
@@ -2436,6 +3228,11 @@ export class AppState {
 		this.explorer.watch();
 		this.recorder.watch();
 		this.mimoShock.watch();
+		this.mimoSine.watch();
+		this.mimoMixed.watch();
+		this.mimoTwr.watch();
+		this.playback.watch();
+		this.modalTest.watch();
 		this.tests.watch();
 		this.display.watch();
 		this.mimoViews.watch();
@@ -2447,13 +3244,23 @@ export class AppState {
 		this.explorerViews.watch();
 		this.recorderViews.watch();
 		this.mimoShockViews.watch();
+		this.mimoSineViews.watch();
+		this.mimoMixedViews.watch();
+		this.mimoTwrViews.watch();
+		this.playbackViews.watch();
 		this.analysis.connect();
-		this.control.connect();
+		if (this.config.control) this.control.connect();
+	}
+
+	/** The rail's workspaces: without a control service, the analysis and the report alone. */
+	get workspaces(): WorkspaceInfo[] {
+		return shownWorkspaces(this.config.control);
 	}
 
 	go(workspace: Workspace): void {
+		if (!canOpen(workspace, this.config.control)) workspace = ANALYSIS;
 		const entering = workspace === 'acquire' && this.workspace !== 'acquire';
-		this.workspace = workspace;
+		this.workspace = moduleOf(workspace);
 		if (entering) this.tests.open();
 	}
 

@@ -4,18 +4,20 @@
 	 * what the selection shows. A module (`only`) differs in which verbs the table offers. An act's
 	 * result joins the tree; a reading takes the view until its default row is clicked.
 	 */
+	import type { Snippet } from 'svelte';
 	import { foldKey, type AppState } from '$lib/app/state.svelte';
 	import type { View, Workspace } from '$lib/protocol/types';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import ActionTable from './ActionTable.svelte';
+	import { lonePlot, shownForms, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
-	import { cursors } from '$lib/viz/cursor';
 
 	/** A channel table's views. */
 	const TABLE_VIEWS: Record<string, string> = { channels: 'Channels', response: 'Response transformation', reference: 'Reference transformation' };
 
 	/** Where a shape set's values are read. */
+	const ARROW_CHOICES: Record<string, string> = { all: 'All channels', control: 'Control channels', reference: 'References', response: 'Responses', monitor: 'Monitors' };
 	const VALUES_CHOICES: Record<string, string> = {
 		all: 'All DOFs',
 		control: 'Control channels',
@@ -28,10 +30,17 @@
 		app: AppState;
 		/** The module shown: its operations, and those every module offers. */
 		only: Workspace;
+		/** Shown in place of the action table and the reading, beside the tree: the fitting screen. */
+		replacing?: Snippet;
 	}
-	let { app, only }: Props = $props();
+	let { app, only, replacing }: Props = $props();
 
 	const a = $derived(app.analyze);
+	/** What the selection plots, as a plot's choice of scales is kept: the kinds of its objects. */
+	const scaleOf = $derived.by(() => {
+		const kinds = new Map((app.project.summary?.objects ?? []).map((o) => [o.name, o.kind]));
+		return [...new Set(app.project.selection.objects.map((name) => kinds.get(name) ?? 'object'))].sort().join('+');
+	});
 
 	// the action column's width, dragged by its edge and remembered; put away, it waits in the frame's header
 	const TABLE_KEY = 'hertzforge.actionTable';
@@ -70,13 +79,12 @@
 	// a settings form opens on what its source object holds, and follows it when the source changes
 	$effect(() => a.followSource());
 	$effect(() => a.followPreview());
+	// the Averaging form's frames, and the Truncation form's span, are drawn on the history it is open on
+	$effect(() => a.followSetting());
 
-	// a stage that reads at a line follows the frequency cursor of the plot beside it
-	$effect(() => {
-		const follows = a.shown?.views.some((v) => v.view === 'shape3d' && v.cursor === 'frequency');
-		if (!follows) return;
-		return cursors.subscribe('frequency', (state) => a.moveLine(state.x));
-	});
+	// a stage that reads at a line is drawn at the frequency line of the plot beside it, which is
+	// dragged or clicked to a new place
+	const readsAtLine = $derived(a.shown?.views.some((v) => v.view === 'shape3d' && v.cursor === 'frequency') ?? false);
 
 	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
@@ -91,7 +99,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<div class="analyze" style="--table-width: {tableAway || !a.onProject ? 0 : tableWidth}px">
+<div class="analyze" style="--table-width: {replacing || tableAway || !a.onProject ? 0 : tableWidth}px">
 	<aside class="side" aria-label="The project">
 		<ProjectPanel {app} />
 		{#if !app.catalog}
@@ -104,6 +112,9 @@
 		{/if}
 	</aside>
 
+	{#if replacing}
+		<main class="shown replacing">{@render replacing()}</main>
+	{:else}
 	{#if a.onProject && !tableAway}
 		<aside class="actions" aria-label="What the selection can do">
 			<div class="tablehead">
@@ -120,15 +131,30 @@
 			<button class="btn ghost sm chip tablechip" data-testid="action-table-back" title="Bring the action table back" onclick={() => { tableAway = false; keepTable(); }}><Icon name="chevron" size={12} /> Actions</button>
 		{/if}
 		{#if a.reading}
+			{@const readViews = shownForms(a.reading.views, a.prefs.flat)}
 			<section class="selected" data-testid="reading-view" aria-label="The reading">
 				<header>
 					<h3>{a.reading.title}</h3>
 					<p class="meta">{a.shown?.title ?? ''}</p>
+					{#if twoForms(a.reading.views)}
+						<div class="bar" role="toolbar" aria-label="How the reading is drawn">
+							<div class="seg" role="radiogroup" aria-label="Surface or flat">
+								<button role="radio" aria-checked={!a.prefs.flat} class:on={!a.prefs.flat} data-testid="reading-3d" title="The surface, in 3-D" onclick={() => a.prefs.flat && a.setPref('flat', false)}>3D</button>
+								<button role="radio" aria-checked={a.prefs.flat} class:on={a.prefs.flat} data-testid="reading-flat" title="The same values flat, colored by level" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>2D</button>
+							</div>
+						</div>
+					{/if}
 				</header>
-				<div class="svviews" class:several={a.reading.views.length > 1}>
-					{#each a.reading.views as v, i (i)}
+				<div class="svviews" class:several={readViews.length > 1} class:lone={lonePlot(readViews)} style:--beside={Math.max(readViews.length - 1, 1)}>
+					{#each readViews as v, i (i)}
 						<div class="view {v.view}">
-							<ViewRenderer view={v} layout="strip" showTitle={v.view === 'spectrum' || v.view === 'table'} minHeight={240} scope="reading" onparams={(patch) => a.rerunReading(patch)} onpick={v.view === 'shape3d' && v.pick ? (patch) => a.pickInReading(v.pick!, patch) : undefined} onhandle={(h, decibels) => a.pickInReading(h, { decibels })} ongizmo={(act, patch) => a.pickInReading(act, patch)} />
+							<ViewRenderer view={v} layout="strip" showTitle={v.view === 'spectrum' || v.view === 'table'} minHeight={v.view === 'spectrum' && readViews[i - 1]?.view === 'shape3d' && i + 1 < readViews.length ? 360 : 240} scope="reading" onparams={(patch) => a.rerunReading(patch)} onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const region = v.regions?.[k]; if (region?.drag) void a.spanOnReading(region.drag, x0, x1, region.grid); } : undefined}
+								onspanmove={v.view === 'spectrum' && v.regions?.some((r) => r.drag?.live) ? (k, x0, x1) => { const drag = v.regions?.[k]?.drag; if (drag && a.reading) a.spanMovingOnReading(a.reading.views.indexOf(v), drag, x0, x1); } : undefined} onpick={v.view === 'shape3d' && v.pick ? (patch) => a.pickInReading(v.pick!, patch) : undefined} onhandle={(h, decibels) => a.pickInReading(h, { decibels })} ongizmo={(act, patch) => a.pickInReading(act, patch)}
+								onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editReadingCell(v.edit!, row, column, value) : undefined}
+								onnested={(edit, row, column, value) => a.editReadingCell(edit, row, column, value)}
+								onremove={v.view === 'table' && v.edit?.remove ? (ids) => a.removeReadingRows(v.edit!.remove!, ids) : undefined}
+								onrows={v.view === 'table' && v.more ? (start, count) => a.moreRows(v.more!, start, count) : undefined}
+								onrowpick={v.view === 'table' && v.select ? (id) => a.pickReadingRow(v.select!, id) : undefined} />
 						</div>
 					{/each}
 				</div>
@@ -145,8 +171,11 @@
 							{#if offers.flat}
 								<div class="seg" role="radiogroup" aria-label="Stage or plot">
 									<button role="radio" aria-checked={!a.prefs.flat} class:on={!a.prefs.flat} data-testid="read-3d" title="The 3-D stage, every record at its own depth" onclick={() => a.prefs.flat && a.setPref('flat', false)}>3D</button>
-									<button role="radio" aria-checked={a.prefs.flat} class:on={a.prefs.flat} data-testid="read-flat" title="The flat plot, every record as a curve" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>Flat</button>
+									<button role="radio" aria-checked={a.prefs.flat} class:on={a.prefs.flat} data-testid="read-flat" title="The 2-D plot, every record as a curve" onclick={() => !a.prefs.flat && a.setPref('flat', true)}>2D</button>
 								</div>
+							{/if}
+							{#if offers.limits && a.prefs.flat}
+								<button class="btn ghost sm" class:on={a.prefs.limits} aria-pressed={a.prefs.limits} data-testid="read-limits" title="Draw the specification's warning and abort limits on the plot" onclick={() => a.setPref('limits', !a.prefs.limits)}>Limits</button>
 							{/if}
 							{#if offers.complex}
 								<select class="field sm" aria-label="Component" data-testid="read-component" value={a.prefs.component} onchange={(e) => a.setPref('component', (e.currentTarget as HTMLSelectElement).value as typeof a.prefs.component)}>
@@ -155,9 +184,6 @@
 									<option value="imag">Imaginary part</option>
 									<option value="phase">Phase</option>
 								</select>
-							{/if}
-							{#if a.shown?.views.some((v) => v.view === 'shape3d' && v.overlays?.length)}
-								<button class="btn ghost sm" class:on={a.prefs.overlay} aria-pressed={a.prefs.overlay} data-testid="read-overlay" title="Animate the picked pair of modes over each other, the second phase-aligned to the first" onclick={() => a.setPref('overlay', !a.prefs.overlay)}>Overlay</button>
 							{/if}
 							{#if offers.projection}
 								<button class="btn ghost sm" class:on={a.prefs.projection} aria-pressed={a.prefs.projection} data-testid="read-projection" title="Animate the other set projected onto the basis geometry, instead of both by DOF name" onclick={() => a.setPref('projection', !a.prefs.projection)}>Projection</button>
@@ -183,6 +209,12 @@
 									<button role="radio" aria-checked={a.prefs.sine_reading === 'bars'} class:on={a.prefs.sine_reading === 'bars'} data-testid="read-sine-bars" title="Each channel's signed RMS deviation from its tone across the sweep, in dB" onclick={() => a.prefs.sine_reading !== 'bars' && a.setPref('sine_reading', 'bars')}>Level Error</button>
 								</div>
 							{/if}
+							{#if offers.coherence_map && a.prefs.flat}
+								<div class="seg" role="radiogroup" aria-label="Curves or map">
+									<button role="radio" aria-checked={a.prefs.coherence_reading === 'curves'} class:on={a.prefs.coherence_reading === 'curves'} data-testid="read-coherence-curves" title="A curve per channel" onclick={() => a.prefs.coherence_reading !== 'curves' && a.setPref('coherence_reading', 'curves')}>Curves</button>
+									<button role="radio" aria-checked={a.prefs.coherence_reading === 'map'} class:on={a.prefs.coherence_reading === 'map'} data-testid="read-coherence-map" title="Frequency across, a row per channel, the coherence as color from 0 to 1" onclick={() => a.prefs.coherence_reading !== 'map' && a.setPref('coherence_reading', 'map')}>Map</button>
+								</div>
+							{/if}
 							{#if a.comparison && a.picks.length}
 								<button class="btn sm" data-testid="add-matches" title="Add the picked MAC squares to the matched modes for this pair of sets; created on first use" onclick={() => void a.addMatches()}>Add Matches</button>
 							{/if}
@@ -203,14 +235,14 @@
 					<!-- the auto-MAC's stage waits for a square to be picked -->
 					{@const views = a.shown.views.filter((v) => !(shapes && a.shapeView === 'mac' && v.view === 'shape3d' && !a.pair))}
 					{@const beside = views.filter((v) => v.view !== 'shape3d')}
-					<!-- every view is a pane that fills the frame, unless it is a table, which takes its rows; stacked on a narrow frame each keeps a working height and the frame scrolls -->
+					<!-- every view is a pane that fills the frame, unless it is a table, which takes its rows; stacked on a narrow frame each keeps a working height and the frame scrolls. A stacked table's row is its content's height: an auto row was left what the panes above and below did not take, which beside two plots was nothing -->
 					{@const isFolded = (v: View) => v.view === 'table' && views.length > 1 && a.folded.includes(foldKey(v.title))}
 					<div class="svviews panes" class:several={views.length > 1} class:folded={beside.length > 0 && views.some((v) => v.view === 'shape3d') && beside.every(isFolded)}
 						style:--rows={Math.max(1, beside.length)}
 						style:--rows-wide={beside.length ? beside.map((v) => (v.view === 'table' ? 'auto' : 'minmax(0, 1fr)')).join(' ') : 'minmax(0, 1fr)'}
-						style:--rows-stacked={views.map((v) => (v.view === 'table' ? 'auto' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : 'minmax(360px, 1fr)')).join(' ')}>
+						style:--rows-stacked={views.map((v) => (v.view === 'table' ? 'max-content' : v.view === 'shape3d' ? 'minmax(440px, 1fr)' : 'minmax(360px, 1fr)')).join(' ')}>
 						{#each views as v, i (i)}
-							{@const headed = views.length > 1 || shapes || v.view === 'matrix' || (v.view === 'shape3d' && !!(offers?.arrows || offers?.sensors))}
+							{@const headed = views.length > 1 || shapes || v.view === 'matrix' || (v.view === 'shape3d' && !!(offers?.arrows || offers?.sensors || (offers?.arrow_roles.length ?? 0) > 1 || (offers?.drives.length ?? 0) > 1))}
 							<div class="view pane {v.view}" data-testid="pane-{v.view}">
 								{#if headed && offers}
 									<!-- the pane's own header: its title and the controls that read this view; a lone view with nothing to set leaves its title to the frame -->
@@ -222,6 +254,21 @@
 										{#if v.view === 'shape3d'}
 											{#if offers.arrows}
 												<button class="btn ghost sm" class:on={a.prefs.arrows} aria-pressed={a.prefs.arrows} data-testid="read-arrows" title="Mark the measurement DOFs with arrows over the stage; a force points in" onclick={() => a.setPref('arrows', !a.prefs.arrows)}>DOF Arrows</button>
+											{/if}
+											<!-- a table picked with its geometry always has its arrows drawn, so only the choice shows -->
+											{#if offers.arrow_roles.length > 1 && (a.prefs.arrows || !offers.arrows)}
+												<select class="field sm" aria-label="Arrows drawn" data-testid="read-arrow-role" value={offers.arrow_roles.includes(a.prefs.arrow_role) ? a.prefs.arrow_role : 'all'} onchange={(e) => a.setPref('arrow_role', (e.currentTarget as HTMLSelectElement).value)} title="The channels whose DOF arrows are drawn: every channel of the table, its control channels, or the channels in one role">
+													{#each offers.arrow_roles as choice (choice)}
+														<option value={choice}>{ARROW_CHOICES[choice] ?? choice}</option>
+													{/each}
+												</select>
+											{/if}
+											{#if offers.drives.length > 1}
+												<select class="field sm" aria-label="Force at" data-testid="read-drive" value={a.prefs.drive && offers.drives.includes(a.prefs.drive) ? a.prefs.drive : offers.drives[0]} onchange={(e) => a.setPref('drive', (e.currentTarget as HTMLSelectElement).value)} title="Which of the channel table's force references the geometry is driven at">
+													{#each offers.drives as dof (dof)}
+														<option value={dof}>Force at {dof}</option>
+													{/each}
+												</select>
 											{/if}
 											{#if offers.sensors}
 												<button class="btn ghost sm" class:on={a.prefs.sensors} aria-pressed={a.prefs.sensors} data-testid="read-sensors" title="Draw the accelerometers and force transducers the channel table names, centered on their nodes" onclick={() => a.setPref('sensors', !a.prefs.sensors)}>Sensors</button>
@@ -256,16 +303,23 @@
 										minHeight={240}
 										scope="selection"
 										scaleToggle
+										scaleOf={scaleOf}
 										selected={v.view === 'matrix' && v.selects ? a.pair : null}
 										picks={v.view === 'matrix' && v.selects ? a.picks : []}
 										onselect={v.view === 'matrix' && v.selects ? (cell, extend) => a.pickCell(cell, extend) : undefined}
 										bars={v.view === 'matrix' && a.prefs.bars}
 										mode={v.view === 'shape3d' && linked && a.pair ? a.pair.row : 0}
-										overlay={v.view === 'shape3d' && v.paired ? (a.prefs.overlay ? undefined : null) : v.view === 'shape3d' && linked && a.prefs.overlay && a.pair && !(selfMac && a.pair.row === a.pair.column) ? a.pair.column : null}
+										overlay={v.view === 'shape3d' && v.paired ? undefined : v.view === 'shape3d' && linked && a.pair && !(selfMac && a.pair.row === a.pair.column) ? a.pair.column : null}
 										onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editShownCell(i, v.edit!, row, column, value) : undefined}
 										onremove={v.view === 'table' && v.edit?.remove ? (ids) => a.removeShownRows(v.edit!.remove!, ids) : undefined}
 										onrows={v.view === 'table' && v.more ? (start, count) => a.moreRows(v.more!, start, count) : undefined}
+										onrowpick={v.view === 'table' && v.select ? (id) => a.pickShownRow(v.select!, id) : undefined}
 										ongizmo={v.view === 'shape3d' && v.gizmo ? (act, patch) => a.dragOnSelection(act, patch) : undefined}
+										onparams={v.view === 'waterfall' && v.quantities ? (patch) => { if (typeof patch.quantity === 'string') a.setPref('quantity', patch.quantity); } : undefined}
+										line={v.view === 'spectrum' && readsAtLine ? a.stageLine : null}
+										online={v.view === 'spectrum' && readsAtLine ? (x) => a.moveLine(x) : undefined}
+										regions={v.view === 'spectrum' || v.view === 'waterfall' ? a.settingRegions : null}
+										onspan={v.view === 'spectrum' || v.view === 'waterfall' ? (k, x0, x1) => { const drag = (a.settingRegions ?? v.regions)?.[k]?.drag; if (drag) void a.spanOnSelection(drag, x0, x1); } : undefined}
 									/>
 								</div>
 								{/if}
@@ -286,11 +340,12 @@
 				</div>
 				<h3>Nothing Selected</h3>
 				<p>
-					{#if !a.onProject}Open a project or import a file; in the desktop app, drop it on the window. Example projects are on hertzforge.com.{:else}Select something in the project tree to see it here, or run a tool.{/if}
+					{#if !a.onProject}Open a project or import a file, or drop it on the window. Example projects are on hertzforge.com.{:else}Select something in the project tree to see it here, or run a tool.{/if}
 				</p>
 			</div>
 		{/if}
 	</main>
+	{/if}
 </div>
 
 <style>
@@ -442,9 +497,12 @@
 		white-space: nowrap;
 	}
 
+	/* a note says what the plot is read with, such as the averaging's line spacing: it wraps in a
+	   narrow pane instead of losing its end */
 	.selected header .meta {
 		flex: 1;
 		min-width: 0;
+		white-space: normal;
 	}
 
 	.selected header .error {
@@ -505,6 +563,24 @@
 		grid-column: 1 / -1;
 	}
 
+	/* a reading's views each take their own height and the reading scrolls: auto rows in a frame of
+	   fixed height shrank every table to a sliver, and its rows ran over the next table's */
+	.svviews.several:not(.panes) {
+		grid-auto-rows: max-content;
+		overflow-y: auto;
+	}
+
+	.svviews.several:not(.panes) .view.shape3d {
+		min-height: 440px;
+	}
+
+	/* the plot under the 3-D view is given a taller plot than one in a column keeps (minHeight 360),
+	   so its box takes the height of what it holds: at a plot's 340px its plot and title ran 56px
+	   over the reading under it, and covered the titles of its boxes */
+	.svviews.several:not(.panes) .view.shape3d + .view.spectrum:has(+ .view) {
+		height: auto;
+	}
+
 	@container (min-width: 900px) {
 		.svviews.several:has(.view.shape3d) {
 			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -515,6 +591,38 @@
 			grid-column: 1;
 			grid-row: 1 / span 2;
 			min-height: 520px;
+		}
+
+		/* an operation's views beside its 3-D view: each at its own height down the right, the 3-D view down the left beside all of them. Two rows shared between three tables laid them over each other */
+		.svviews.several:not(.panes):has(.view.shape3d) {
+			grid-auto-rows: max-content;
+		}
+
+		.svviews.several:not(.panes) .view.shape3d {
+			grid-row: 1 / span var(--beside, 2);
+			min-height: 520px;
+		}
+
+		/* a plot the 3-D view was read from, with tables after it (the singular values under the sensors they placed): under the 3-D view at its width, where there is room to read it and drag on it, the tables down the right. In the narrow column it was a third legend */
+		.svviews.several:not(.panes) .view.shape3d:has(+ .view.spectrum + .view) {
+			grid-row: 1;
+			/* a set height: left to its content, the canvas keeps whatever height it was last drawn at */
+			height: 540px;
+		}
+
+		.svviews.several:not(.panes) .view.shape3d + .view.spectrum:has(+ .view) {
+			grid-column: 1;
+			grid-row: 2;
+		}
+
+		/* the table after the plot runs down the right beside both, so its length does not stretch the 3-D view and push the plot off the screen; what follows it takes the whole width under them */
+		.svviews.several:not(.panes) .view.shape3d + .view.spectrum + .view {
+			grid-column: 2;
+			grid-row: 1 / span 2;
+		}
+
+		.svviews.several:not(.panes) .view.shape3d + .view.spectrum + .view ~ .view {
+			grid-column: 1 / -1;
 		}
 
 		/* the panes share the frame's height instead of growing past it: the 3-D pane down the left, the rest in rows beside it; without one, the rows share the height */
@@ -595,6 +703,8 @@
 	/* the view fills what its pane leaves; a basis of auto keeps a pane with no set height at its content's */
 	.pbody {
 		display: grid;
+		/* no wider than the pane, so a wide table scrolls sideways inside it instead of being cut off */
+		grid-template-columns: minmax(0, 1fr);
 		flex: 1 1 auto;
 		min-height: 0;
 	}
@@ -625,6 +735,12 @@
 		white-space: nowrap;
 	}
 
+	/* a choice in the header is as wide as its words, so the title keeps its room */
+	.phead select.field {
+		flex: none;
+		width: auto;
+	}
+
 	.phead .btn.on {
 		color: var(--text-1);
 		background: var(--bg-3);
@@ -648,6 +764,17 @@
 
 	.view.spectrum {
 		height: 340px;
+	}
+
+	/* a reading's one plot fills its frame: the height a plot keeps in a column of them squeezed a
+	   lone CMIF into the top of an empty frame. A lone table still takes its rows */
+	.svviews.lone:not(.panes) {
+		grid-template-rows: minmax(0, 1fr);
+	}
+
+	.svviews.lone:not(.panes) .view {
+		height: auto;
+		min-height: 240px;
 	}
 
 	/* the 3-D views grow with the window; a plot keeps its height, which suits a column of them */

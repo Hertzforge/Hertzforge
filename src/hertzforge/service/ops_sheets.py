@@ -26,9 +26,9 @@ from hertzforge.core.channel_table import ChannelTable, title_of
 from hertzforge.core.sensor_catalog import CATALOG
 
 from . import views as v
-from .descriptors import Operation, Option, Param
+from .descriptors import TREE_PICKS, Operation, Option, Param
 from .ops_project import chosen_records
-from .parsing import parse_id_runs, parse_numbers
+from .parsing import each_picked, parse_id_runs, parse_numbers, parse_optional_picks
 from .protocol import refused
 from .spec_lines import FREQUENCY, NAMES, ROLES, sig, spec_line
 from .waterfalls import unit_text
@@ -36,6 +36,7 @@ from .waterfalls import unit_text
 # ---- channel tables ------------------------------------------------------------------
 
 TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_table')
+CHANNEL_IDS = Param('ids', 'Channels, as 1-3, 7', 'string', default='')
 ROW = Param('row', 'Row', 'integer', default=1, min=1, step=1)
 # every column, the controller's among them: a table converted to carry them
 # edits them as it does the others
@@ -92,9 +93,12 @@ def channel_table(project: Any, name: str, title: str | None = None,
                               for key in table.column_names]
     keys += [None] * (len(headers) - len(keys))
     kinds, choices = cell_widgets()
-    return v.table(title or name, headers, rows,
-                   edit=v.editing('project.set_channel_cell', {'table': name}, keys,
-                                  choices=choices, kinds=kinds))
+    edit = v.editing('project.set_channel_cell', {'table': name}, keys,
+                     choices=choices, kinds=kinds)
+    # the rows are the channels, so Delete takes rows, not cells: each by its number
+    edit['remove'] = {'op': 'project.delete_channels', 'params': {'table': name},
+                      'column': table.column_names.index('channel')}
+    return v.table(title or name, headers, rows, edit=edit)
 
 
 def add_controller_settings(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -198,6 +202,25 @@ def add_channels(project: Any, params: dict[str, Any]) -> list[dict]:
                       [v.row('Added', said, None, 'pass'), _rows_of(table)])]
 
 
+def delete_channels(project: Any, params: dict[str, Any]) -> list[dict]:
+    """`project.delete_channels`: channels deleted from a channel table by
+    number (`Project.delete_channels`), as Delete does on the table's rows.
+    A number the table does not have is refused by name, and so is every
+    channel at once, since a table keeps one."""
+    name = params['table']
+    numbers = parse_id_runs(params['ids'], 'a channel number')
+    if not numbers:
+        raise refused('name the channels to delete, such as 1-3, 7')
+    try:
+        gone = project.delete_channels(name, numbers)
+    except (ValueError, TypeError) as error:
+        raise refused(str(error)) from None
+    said = f'channel{"" if len(gone) == 1 else "s"} {", ".join(str(n) for n in gone)}'
+    return [channel_table(project, name),
+            v.reading(f'{name}: deleted {said}',
+                      [v.row('Deleted', said, None, 'pass'), _rows_of(project[name])])]
+
+
 def _set_cell(project: Any, name: str, number: int, key: str, text: str) -> list[dict]:
     table = project[name]
     if not 1 <= number <= table.num_channels:
@@ -271,7 +294,9 @@ def calibration_check(project: Any, params: dict[str, Any]) -> list[dict]:
         span = span_of(params['start'].strip() or None, params['end'].strip() or None)
         if span is None:
             raise ValueError('enter the first test day, YYYY-MM-DD')
-        result = check(project[name], span)
+        # the rows picked under the table, every row when none is
+        rows = parse_optional_picks(params.get('rows', ''), project[name].num_channels, 'row')
+        result = check(project[name], span, rows)
     except (ValueError, TypeError) as error:
         raise refused(str(error)) from None
     status = {IN_DATE: 'pass', EXPIRED: 'fail', LAPSES: 'warn'}
@@ -900,6 +925,12 @@ OPERATIONS = (
                 'highest, to type into.',
         params=(TABLE, COUNT), outputs=('table', 'reading'), run=add_channels, edits=True),
     Operation(
+        id='project.delete_channels', title='Delete Channels', workspace='geometry',
+        summary='Channels deleted from a channel table by number, as Delete does on its '
+                'rows; a channel table keeps one channel.',
+        params=(TABLE, CHANNEL_IDS), outputs=('table', 'reading'), run=delete_channels,
+        edits=True),
+    Operation(
         id='project.set_channel_cell', title='Set Channel Cell', workspace='geometry', everywhere=True,
         summary='One cell of a channel table typed over, by row and column; a value the '
                 'column cannot hold is refused and the cell is unchanged. The tables edit '
@@ -925,13 +956,14 @@ OPERATIONS = (
         id='project.set_sensor_model', title='Sensor Model', workspace='geometry',
         summary='A channel\'s model picked from the sensor catalog: its maker fills a blank '
                 'Make, and a triax fills its other legs at the node.',
-        params=(TABLE, ROW, MODEL), outputs=('table', 'reading'), run=set_sensor_model,
-        edits=True),
+        params=(TABLE, ROW, MODEL, TREE_PICKS), outputs=('table', 'reading'),
+        run=each_picked(set_sensor_model, key='row', source='table'), edits=True),
     Operation(
         id='project.calibration_check', title='Calibration Dates', workspace='geometry',
         summary='Each sensor\'s calibration expiration against the test\'s first and last '
                 'day: in date, expired, lapsing during the test, or no date given.',
-        params=(TABLE, START, END), outputs=('table', 'reading'), run=calibration_check),
+        params=(TABLE, START, END, Param('rows', 'Rows (blank: all)', 'string', default='')),
+        outputs=('table', 'reading'), run=calibration_check),
     Operation(
         id='project.create_specification', title='Create Specification', workspace='specify',
         summary='A specification sheet at a channel table\'s control channels or picked rows, '

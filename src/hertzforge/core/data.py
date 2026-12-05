@@ -79,7 +79,7 @@ from ..units import (
 #: the gather, the scaling, the decimator's padding — are bounded by
 #: it whatever the object weighs
 DISPLAY_BLOCK_BYTES = 256 * 2 ** 20
-from .validate import DIRECTION_CODES
+from .validate import DIRECTION_CODES, channel_name
 from .validate import dofs as _dofs
 
 # direction code (UFF convention) <-> string. Built from the one list in
@@ -154,9 +154,13 @@ def parse_dof(text: str) -> tuple[int | None, str]:
     tuple of (int or None, str)
         The node number and the rest of the string. The node is None
         when the string does not start with a digit, so a caller can
-        report the problem instead of failing.
+        report the problem instead of failing. A channel's name
+        (`validate.channel_name`, `'Current'`) has neither a node nor a
+        direction: (None, '').
     """
     text = str(text).strip()
+    if channel_name(text):
+        return None, ''
     digits = 0
     while digits < len(text) and text[digits].isdigit():
         digits += 1
@@ -797,38 +801,158 @@ class DataArray:
         # 2026-09-06). Two records given one identity would have made two
         # rows of the grid into one and hidden a record, so that is
         # refused.
-        old = str(old).strip()
-        (new,) = _dofs([str(new)], 'DOF')
-        if new == old:
+        (normal,) = _dofs([str(new)], 'DOF')
+        if normal == str(old).strip():
             return 0
-        factors = [channel_quantities(self.known_dim(i))
-                   for i in range(self.num_records)]
-        rows = [i for i, dof in enumerate(self.response_dof)
-                if dof == old and quantity in (None, factors[i][0])]
-        columns = [i for i, dof in enumerate(self.reference_dof or [])
-                   if dof == old and quantity in (None, factors[i][1])]
-        if not rows and not columns:
-            raise ValueError(f'no {quantity + " " if quantity else ""}record '
-                             f'at {old!r}')
-        moving = {factors[i][0] for i in rows}
-        for i, dof in enumerate(self.response_dof):
-            if dof == new and factors[i][0] in moving:
+        return self.rename_dofs([(old, new, quantity)])
+
+    def rename_dofs(self, changes: Sequence[tuple[str, str, str | None]], *,
+                    partial: bool = False, check: bool = False) -> int:
+        """Give several channels new coordinates at once, in place.
+
+        Each change is (old, new, quantity) as `rename_dof` takes them,
+        and all of them are made together: the channels are told apart by
+        the coordinates they had, and only the result is checked. So two
+        channels can swap coordinates, or a run of them shift by one,
+        which one rename at a time cannot do without putting two channels
+        at one coordinate on the way. A channel is renamed wherever it
+        appears, as a response and as a reference.
+
+        Parameters
+        ----------
+        changes : sequence of (str, str, str or None)
+            The coordinate a channel has, the coordinate to give it, and
+            which quantity at the old one (every quantity when None).
+        partial : bool
+            Leave out a change no channel matches, instead of refusing it:
+            for an object derived from the one corrected, which may carry
+            only some of its channels.
+        check : bool
+            Check the changes and count them without making them.
+
+        Returns
+        -------
+        int
+            How many DOFs changed, counting a response and a reference on
+            one record separately.
+
+        Raises
+        ------
+        ValueError
+            If a new coordinate is not a DOF, a change matches no channel
+            (unless `partial`), one channel is given two coordinates, or
+            the result puts two channels of one quantity at one coordinate.
+        """
+        count = int(self.num_records)
+        factors = [channel_quantities(self.known_dim(i)) for i in range(count)]
+        references = self.reference_dof
+        present = {(str(dof), factors[i][0]) for i, dof in enumerate(self.response_dof)}
+        if references is not None:
+            present |= {(str(dof), factors[i][1]) for i, dof in enumerate(references)}
+        moved: dict[tuple[str, Any], str] = {}
+        for old, new, quantity in changes:
+            old = str(old).strip()
+            (new,) = _dofs([str(new)], 'DOF')
+            matched = sorted((key for key in present
+                              if key[0] == old and quantity in (None, key[1])), key=str)
+            if not matched:
+                if partial:
+                    continue
+                raise ValueError(f'no {quantity + " " if quantity else ""}record '
+                                 f'at {old!r}')
+            for key in matched:
+                if moved.get(key, new) != new:
+                    raise ValueError(f'{old} ({key[1]}) is given two DOFs, '
+                                     f'{moved[key]} and {new}')
+                moved[key] = new
+        moved = {key: new for key, new in moved.items() if new != key[0]}
+        if not moved:
+            return 0
+        # only the result is checked: a channel that leaves a coordinate
+        # frees it for another in the same batch
+        after: dict[tuple[str, Any], tuple[str, Any]] = {}
+        for key in sorted(present, key=lambda k: (k not in moved, str(k))):
+            to = (moved.get(key, key[0]), key[1])
+            if to in after:
+                other = after[to]
+                if key not in moved or other not in moved:
+                    raise ValueError(
+                        f'{to[0]} already has a {to[1]} record — two '
+                        'channels cannot share a coordinate and a quantity')
                 raise ValueError(
-                    f'{new} already has a {factors[i][0]} record — two '
-                    'channels cannot share a coordinate and a quantity')
-        # a time history's stated roles name the channel by this pair
+                    f'{other[0]} and {key[0]} would both be {to[1]} at {to[0]} — '
+                    'two channels cannot share a coordinate and a quantity')
+            after[to] = key
+        rows = [i for i, dof in enumerate(self.response_dof)
+                if (str(dof), factors[i][0]) in moved]
+        columns = ([i for i, dof in enumerate(references)
+                    if (str(dof), factors[i][1]) in moved]
+                   if references is not None else [])
+        if check:
+            return len(rows) + len(columns)
+        # a time history's stated roles name the channel by its DOF and dimension
         roles = getattr(self, 'roles', None)
         if roles:
-            moved = {(old, self.ordinate_dim[i]) for i in rows}
-            renamed = {((new, identity[1]) if tuple(identity) in moved
-                        else identity): role for identity, role in roles.items()}
+            renamed_roles = {(str(self.response_dof[i]), self.ordinate_dim[i]):
+                             moved[(str(self.response_dof[i]), factors[i][0])] for i in rows}
+            renamed = {((renamed_roles[tuple(identity)], identity[1])
+                        if tuple(identity) in renamed_roles else identity): role
+                       for identity, role in roles.items()}
             roles.clear()
             roles.update(renamed)
-        for i in rows:
-            self.response_dof[i] = new
-        for i in columns:
-            self.reference_dof[i] = new
+        new_rows = {i: moved[(str(self.response_dof[i]), factors[i][0])] for i in rows}
+        new_columns = {i: moved[(str(references[i]), factors[i][1])] for i in columns}
+        for i, dof in new_rows.items():
+            self.response_dof[i] = dof
+        for i, dof in new_columns.items():
+            self.reference_dof[i] = dof
         return len(rows) + len(columns)
+
+    def kept(self, records: Sequence[int] | None) -> DataArray:
+        """A copy holding only `records`, in the object's order and once
+        each, with everything each record has (`delete_records` on the
+        copy); the object itself when `records` is None. The records
+        picked in the tree are what an action reads.
+
+        Only the rows kept are copied: the ordinate is sliced, and the
+        object itself is not changed.
+
+        Parameters
+        ----------
+        records : sequence of int or None
+            Which records to keep, by zero-based index.
+
+        Returns
+        -------
+        DataArray
+            The copy, of the object's own type, or the object itself
+            for None.
+
+        Raises
+        ------
+        ValueError
+            For an empty `records`.
+        IndexError
+            For a record the object does not have.
+        """
+        import copy
+
+        if records is None:
+            return self
+        chosen = {int(i) for i in records}
+        if not chosen:
+            raise ValueError('no record is picked')
+        bad = sorted(i for i in chosen if not 0 <= i < self.num_records)
+        if bad:
+            raise IndexError(f'{type(self).__name__} has {self.num_records} records; '
+                             f'no record {bad[0] + 1}')
+        held = copy.copy(self)
+        if hasattr(self, 'limits'):
+            # the limits are replaced name by name, and the original's must stay whole
+            held.limits = dict(self.limits)
+        if len(chosen) < self.num_records:
+            held.delete_records([i for i in range(self.num_records) if i not in chosen])
+        return held
 
     def delete_records(self, indices: Sequence[int] | None = None, *,
                        dof: str | Sequence[str] | None = None,
@@ -1725,8 +1849,9 @@ class TimeHistory(DataArray):
     segments = None
 
     #: the stretch this history would be cut to, when something
-    #: knows. Set in the truncate view; Truncate Data cuts with
-    #: whatever is here at the time.
+    #: knows. Set on the Truncation form or by dragging the span on the
+    #: history's plot; `Project.truncate_data` cuts with whatever is
+    #: here at the time.
     truncation = None
 
     #: what each channel is to an FRF — {(DOF, quantity): role}, with
@@ -1754,9 +1879,10 @@ class TimeHistory(DataArray):
     def suggest_truncation(self) -> Any:
         """A truncation that spans the whole record.
 
-        This is the starting position of the truncate view's handles,
-        not a default that `truncate` uses: keeping everything changes
-        nothing, so Truncate Data is refused until a span is set.
+        This is where the span on the history's plot starts before it
+        is dragged, not a default that `truncate` uses: keeping
+        everything changes nothing, so `Project.truncate_data` is
+        refused until a span is set.
 
         Returns
         -------
@@ -5374,6 +5500,51 @@ class TransientSpecification(TimeHistory):
         return ShockSpecification
 
 
+class TimeComparison(DataArray):
+    """Two sets of time responses put on one clock, station by station,
+    to be scored against each other (`core.time_compare`).
+
+    The records come in pairs: record 2k is pair k's first trace (the
+    test, by convention) and record 2k + 1 its second (the model), both
+    on the shared clock `core.time_compare.compare` chose. `pairs` says
+    where each came from, as [first name, record, second name, record];
+    `sources` names the time histories compared; `start` and `stop` are
+    the scoring window, in seconds, inside the clock.
+
+    It is not a `TimeHistory`, on purpose. A time history's records at
+    one DOF and quantity are repeats of one channel, and its spectra
+    average them; here the two records at a DOF are two different
+    signals, and averaging a test with its model would give a number
+    that means nothing. The comparison is read by its scores.
+    """
+
+    function_type = 1
+    abscissa_dim = 'time'
+    complex_ordinate = False
+
+    def __init__(self, abscissa: ArrayLike, ordinate: ArrayLike,
+                 response_dof: str | Sequence[str], *,
+                 pairs: Sequence[Sequence[Any]],
+                 sources: Sequence[str],
+                 start: float, stop: float, **kwargs: Any) -> None:
+        super().__init__(abscissa, ordinate, response_dof, **kwargs)
+        self.pairs: list[list[Any]] = [
+            [str(a), int(i), str(b), int(j)] for a, i, b, j in pairs]
+        if 2 * len(self.pairs) != self.num_records:
+            raise ValueError(f'{len(self.pairs)} pairs need '
+                             f'{2 * len(self.pairs)} records, not '
+                             f'{self.num_records}')
+        self.sources: list[str] = [str(name) for name in sources]
+        self.start: float = float(start)
+        self.stop: float = float(stop)
+
+    def rename_source(self, old: str, new: str) -> None:
+        """Follow a source that was renamed, in `sources` and `pairs`."""
+        self.sources = [new if name == old else name for name in self.sources]
+        self.pairs = [[new if a == old else a, i, new if b == old else b, j]
+                      for a, i, b, j in self.pairs]
+
+
 DATA_CLASSES = {cls.function_type: cls
                 for cls in (TimeHistory, Spectrum, Frf, Psd, Srs,
                             Coherence, MultipleCoherence)}
@@ -5386,7 +5557,7 @@ NAMED_CLASSES = {cls.__name__: cls
                  for cls in (TimeHistory, Spectrum, Frf, Psd, Srs,
                              Coherence, MultipleCoherence,
                              Specification, ShockSpecification,
-                             TransientSpecification)}
+                             TransientSpecification, TimeComparison)}
 
 
 def class_for_function_type(code: int) -> type[DataArray]:

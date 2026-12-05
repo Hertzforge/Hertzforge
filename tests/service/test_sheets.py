@@ -274,3 +274,53 @@ def test_a_prediction_is_entered_and_replaced(project, validate):
     assert project['Predictions'].predictions[0].peaks[0].frequency == 400.0
     with pytest.raises(ProtocolError, match='no band'):
         run(project, 'project.predict', dof='104Z+', unit='g', peaks='385, 0.5')
+
+
+@pytest.fixture
+def numbered(project):
+    """A table whose channel numbers are not its row numbers."""
+    from hertzforge.core.channel_table import ChannelTable
+
+    return project.add('Numbered', ChannelTable({
+        'channel': [3, 7, 9, 12], 'node': [101, 102, 103, 104],
+        'direction': ['X+', 'Y+', 'Z+', 'X+'], 'unit': ['g', 'g', 'g', 'g']}))
+
+
+def test_the_channel_tables_rows_are_deleted_by_their_channel_numbers(project, numbered, validate):
+    """Delete on the table's picked rows sends their Channel column, which
+    names channels by number: 7 and 12 are the second and fourth rows."""
+    (table,) = [view for view in run(project, 'project.add_channels', table=numbered, count=1)
+                if view['view'] == 'table']
+    run(project, 'project.delete_channels', table=numbered, ids='13')
+    remove = table['edit']['remove']
+    assert remove == {'op': 'project.delete_channels', 'params': {'table': numbered},
+                      'column': project[numbered].column_names.index('channel')}
+    assert table['columns'][remove['column']] == 'Channel'
+    views = run(project, remove['op'], **remove['params'], ids='12, 7')
+    check(views, validate)
+    after, reading = views
+    assert [row[remove['column']] for row in after['rows']] == ['3', '9']
+    assert [str(n) for n in project[numbered].frame['node']] == ['101', '103']
+    assert rows(reading)['Deleted']['value'] == 'channels 7, 12'
+    assert rows(reading)['Channels']['value'] == '2'
+    assert project.journal[-1] == "project.delete_channels('Numbered', [12, 7])", 'as asked'
+
+
+@pytest.mark.parametrize('ids, said', [
+    ('8', 'has no channel 8'),
+    ('3, 7, 9, 12', 'cannot delete every channel'),
+    ('', 'name the channels'),
+    ('3 x', "'x' is not a channel number"),
+])
+def test_a_channel_delete_that_cannot_be_made_is_refused_and_changes_nothing(
+        project, numbered, ids, said):
+    with pytest.raises(ProtocolError, match=said):
+        run(project, 'project.delete_channels', table=numbered, ids=ids)
+    assert list(project[numbered].frame['channel']) == [3, 7, 9, 12]
+
+
+def test_the_project_deletes_channels_by_number_and_only_from_a_channel_table(project, numbered):
+    assert project.delete_channels(numbered, 9) == [9]
+    assert list(project[numbered].frame['channel']) == [3, 7, 12]
+    with pytest.raises(TypeError, match='not a channel table'):
+        project.delete_channels('Specification', [1])

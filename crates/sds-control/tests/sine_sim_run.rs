@@ -330,7 +330,6 @@ fn law_file(name: &str) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     exe.ancestors()
         .skip(1)
-        .take(4)
         .map(|d| d.join("wasm32-wasip2").join("release").join(&file))
         .find(|p| p.is_file())
         .unwrap_or_else(|| panic!("{file} is not built; run scripts/build_laws.sh"))
@@ -446,4 +445,44 @@ async fn sim_8_a_live_sine_run_excludes_the_others_and_the_shutdown_refuses_its_
     }
     let said = shut.await.unwrap();
     assert!(said.is_some_and(|s| s.contains("safe_stop")));
+}
+
+/// Sine's overload indicator is the control row's tracked amplitude at 95 % of the
+/// abort band's top, held for the run; its log entry says so. The bench (2026-12-02)
+/// logged "channel 1 overloaded its input range" for a 1.3 g peak on a 450 g row.
+/// Here a 0.4 dB abort band puts the converged control point inside 95 % of its top.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sim_overload_log_names_the_abort_band_not_the_input_range() {
+    let addr = serve(service(10.0, Duration::from_secs(30))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config(
+        json!({"kind": "sweep", "band_hz": [100, 200], "rate": {"law": "log", "oct_per_min": 8},
+               "start_hz": 100, "direction": "up", "end": {"sweeps": 2}}),
+        json!({"mode": "auto", "levels_db": [0], "per_level": {"sweeps": 1},
+               "full_level": {"sweeps": 2}}),
+    );
+    cfg["profile"]["alarm_db"] = json!([0.2, 0.2]);
+    cfg["profile"]["abort_db"] = json!([0.4, 0.4]);
+    c.ok("sine.configure", json!({"config": cfg})).await;
+    c.ok("sine.start", json!({})).await;
+    let _ = finished(&mut c).await;
+    let log = c.ok("sine.log", json!({})).await;
+    let entries = log["entries"]
+        .as_array()
+        .cloned()
+        .or_else(|| log.as_array().cloned())
+        .unwrap_or_default();
+    let overloads: Vec<String> = entries
+        .iter()
+        .filter(|e| e["kind"] == "overload")
+        .filter_map(|e| e["text"].as_str().map(str::to_string))
+        .collect();
+    assert!(!overloads.is_empty(), "the indicator latched: {entries:?}");
+    for t in &overloads {
+        assert!(
+            !t.contains("input range") && t.contains("abort band"),
+            "the overload entry names what it measures: {t}"
+        );
+    }
 }

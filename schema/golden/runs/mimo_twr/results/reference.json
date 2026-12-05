@@ -1,0 +1,33 @@
+{
+  "name": "reference",
+  "kind": "transient_reference",
+  "abscissa": {
+    "kind": "time",
+    "unit": "s",
+    "start": 0.0,
+    "step": 0.0001220703125
+  },
+  "channels": {
+    "responses": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  "description": "each control's reference as conditioned (mean removed, filtered, ends fixed, the quiet lead-in and lead-out added), at full level, time from the record's start",
+  "level_db": 0,
+  "arrays": [
+    {
+      "name": "reference",
+      "dtype": "f8",
+      "shape": [
+        4,
+        48
+      ],
+      "unit": "g",
+      "offset": 0
+    }
+  ],
+  "cut_from_frames": 4096
+}

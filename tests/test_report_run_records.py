@@ -26,7 +26,7 @@ from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
 from hertzforge.core.run_record import RunRecord
 from hertzforge.io import run_convert
-from hertzforge.report import render_html
+from hertzforge.report import block_caption, render_html
 from hertzforge.report import run_records as rec
 from hertzforge.report import runs as rr
 
@@ -36,8 +36,8 @@ GOLDEN = os.path.join(ROOT, 'schema', 'golden', 'runs')
 #: what each golden run's record holds, as the report must say it
 EXPECTED = {
     'random': {'clause': 'clause 3.1', 'level': 0.0,
-               'levels': '-3 dB at 15.0 s, 0 dB at 17.0 s',
-               'counts': ('11 control loops', '2 spectra kept'),
+               'levels': '-3 dB at 19.0 s, 0 dB at 21.0 s',
+               'counts': ('11 control loops', '3 spectra kept'),
                'outcome': 'completed: Test complete: 0.5 s held at full level'},
     'mimo_random': {'clause': 'clause 4.1', 'level': None,
                     'levels': 'no level change in the run record',
@@ -189,9 +189,9 @@ def test_each_template_carries_the_record_facts(projects, name):
 
 def test_the_mixed_template_shows_each_part_with_its_unit(projects):
     _html, blocks, text = _page(projects['mixed'], _report(projects['mixed']))
-    assert 'narrowband 1 at 419.375 Hz: 0.002134 g^2/Hz measured, 0.0025 g^2/Hz its ' \
-        'reference, error -0.86 dB (at 5.75 s from engage, 0 dB)' in text
-    assert 'the floor: 0.3147 g rms measured, 0.4472 g rms its reference' in text
+    assert 'narrowband 1 at 419.375 Hz: 0.002125 g^2/Hz measured, 0.0025 g^2/Hz its ' \
+        'reference, error -0.90 dB (at 5.75 s from engage, 0 dB)' in text
+    assert 'the floor: 0.3142 g rms measured, 0.4472 g rms its reference' in text
     assert 'tone 1: no point recorded' in text
     captions = [b.get('caption', '') for b in blocks]
     assert any(c.startswith('Floor with the tones taken out') for c in captions)
@@ -222,7 +222,7 @@ def test_the_mimo_template_binds_its_owed_blocks_to_the_run(projects):
         'passed' in text
     assert "the control law's seed, before the loop engaged, asked for Shaker 1 0.4847 V " \
         'rms (ceiling 5 V rms)' in text
-    assert 'over the run the drives played Shaker 1 0.5049 V rms' in text
+    assert 'over the run the drives played Shaker 1 0.5195 V rms' in text
     assert 'Control 1 2.736 g rms against its reference 2.401 g rms, +1.33 dB' in text
     assert any(b.get('caption', '').startswith('Drive spectra') for b in blocks)
     owed = [b['text'] for b in report.blocks if b['kind'] == 'text'
@@ -315,7 +315,7 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
                            'data': {'level_db': -6.0}})
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
-    assert 'hold at 23.0 s: running to held; trip at 24.0 s: drive over its abort' in text
+    assert 'hold at 27.0 s: running to held; trip at 28.0 s: drive over its abort' in text
 
 
 def test_a_record_with_no_identification_leaves_the_conditioning_owed(projects):
@@ -382,3 +382,70 @@ def test_the_mimo_comparison_draws_the_controlled_spectra(projects):
     _html, blocks, _text = _page(project, report)
     assert any(b.get('caption', '').startswith('Control against specification')
                for b in blocks)
+
+
+# ---- which kept spectrum the comparison reads ----------------------------------
+
+def _comparison(blocks, caption):
+    return next(b for b in blocks if b.get('caption', '').startswith(caption))
+
+
+def _kept(project, why):
+    """The block label of the control spectrum the run kept for `why`."""
+    lines = project['Run Record'].results['control_psd']['records']
+    return [f'record {line["index"]}' for line in lines if line['why'] == why]
+
+
+def test_the_random_comparison_reads_the_full_level_spectrum(projects):
+    """A completed Random run keeps a spectrum before each level change,
+    one at full level before the controlled stop ramps down, and one at
+    its end. The report compares the full-level one with the
+    specification: the figure draws it, its caption names it and the
+    bars judge it. The first record kept is the -3 dB step, and the
+    last is taken after the ramp down."""
+    from hertzforge.core.compliance import compare
+
+    project = projects['random']
+    psd, spec = project['control_psd'], project['Specification']
+    assert _kept(project, 'full_level') == ['record 1']
+    full = psd.block.index('record 1')
+    _html, blocks, _text = _page(project, _report(project))
+    figure = _comparison(blocks, 'Control against specification')
+    assert dict(figure['facts'])['Run'] == 'record 1'
+    measured = next(c for c in figure['curves'] if c['label'].startswith('measured'))
+    assert np.allclose(measured['y'], np.log10(psd.ordinate[full].real), atol=1e-5)
+    # the caption the report editor reads out beside the block says so too
+    block = next(b for b in _report(project).blocks
+                 if b.get('caption', '').startswith('Control against specification'))
+    caption = block_caption(block, project, project.object_groups, hertzforge.SI)
+    assert dict(caption.rows())['Run'] == 'record 1'
+    bars = _comparison(blocks, 'RMS error by control channel')
+    wanted = compare(spec, psd, 0, full, scale_db=0)['difference_db']
+    first = compare(spec, psd, 0, 0, scale_db=0)['difference_db']
+    assert abs(wanted - first) > 0.5
+    assert bars['values'] == [pytest.approx(wanted, abs=1e-3)]
+
+
+def test_a_run_with_no_full_level_spectrum_compares_as_before(projects):
+    """An older or aborted run kept no full-level spectrum: the
+    comparison reads the records as it always has, the first kept for
+    the judgment and its caption."""
+    from hertzforge.core.compliance import compare
+
+    def change(record):
+        for line in record.results['control_psd']['records']:
+            if line['why'] == 'full_level':
+                line['why'] = 'level'
+    project = _changed(projects['random'], change)
+    assert _kept(project, 'full_level') == []
+    psd, spec = project['control_psd'], project['Specification']
+    _html, blocks, _text = _page(project, _report(project))
+    figure = _comparison(blocks, 'Control against specification')
+    assert dict(figure['facts'])['Run'] == 'record 0'
+    block = next(b for b in _report(project).blocks
+                 if b.get('caption', '').startswith('Control against specification'))
+    caption = block_caption(block, project, project.object_groups, hertzforge.SI)
+    assert dict(caption.rows())['Run'] == 'record 0'
+    bars = _comparison(blocks, 'RMS error by control channel')
+    first = compare(spec, psd, 0, 0, scale_db=0)['difference_db']
+    assert bars['values'] == [pytest.approx(first, abs=1e-3)]

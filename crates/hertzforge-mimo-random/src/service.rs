@@ -209,6 +209,10 @@ pub struct MimoRandomService {
     law_clock: Arc<dyn LawClock>,
     law: Option<Box<dyn MimoControlLaw + Send>>,
     law_needs: Vec<MimoInput>,
+    /// The bands the run's law declared (`MimoControlLaw::control_bands`), kept to
+    /// the controlled band: the core's divergence judgement reads each control's
+    /// band error over them. `None` for a law that controls every line.
+    law_bands: Option<Vec<(usize, usize)>>,
     law_line: Option<LawLine>,
     law_stats: LawStats,
     law_misses: u32,
@@ -225,6 +229,10 @@ pub struct MimoRandomService {
     /// The FRF the law sees (control space by law drives), held or updated.
     frf_law: Option<MatrixStack>,
     frf_law_ident: Option<MatrixStack>,
+    /// The physical FRF of the controls in force (the update mode's; the
+    /// identification's until a loop updates it): `frf_law` before the
+    /// transformations, kept so a drive direction a loop did not excite keeps it.
+    frf_c_in_force: Option<MatrixStack>,
     coherence: Vec<f64>,
     /// The multiple coherence the law sees while the FRF is updated: that of the
     /// loop's own estimate, the one the updated FRF's H1 comes from. `None` holds
@@ -473,6 +481,7 @@ impl MimoRandomService {
             law_clock: Arc::new(MonotonicClock::new()),
             law: None,
             law_needs: Vec::new(),
+            law_bands: None,
             law_line: None,
             law_stats: LawStats::default(),
             law_misses: 0,
@@ -486,6 +495,7 @@ impl MimoRandomService {
             frf_l: None,
             frf_law: None,
             frf_law_ident: None,
+            frf_c_in_force: None,
             coherence: Vec::new(),
             coherence_law: None,
             condition: Vec::new(),
@@ -580,6 +590,16 @@ impl MimoRandomService {
     /// True when the identification set in use was loaded rather than measured.
     pub fn identification_loaded(&self) -> bool {
         self.ident_loaded
+    }
+    /// The frequency response the law is handed now, in the law's space (controls by
+    /// drives when no response or drive transformation is set). Read only.
+    pub fn frf_law(&self) -> Option<&MatrixStack> {
+        self.frf_law.as_ref()
+    }
+    /// True when the law's space is the physical controls by drives (no response or
+    /// drive transformation), so [`Self::frf_law`] is in the identification's layout.
+    pub fn law_space_is_physical(&self) -> bool {
+        self.t_resp.is_none() && self.t_drive.is_none()
     }
     pub fn level_db(&self) -> f64 {
         self.schedule_level_db
@@ -1558,6 +1578,7 @@ impl MimoRandomService {
         self.coherence = set.coherence.clone();
         self.coherence_law = None;
         self.condition = set.condition.clone();
+        self.frf_c_in_force = Some(h_c.clone());
         self.frf_c = Some(h_c);
         self.frf_l = Some(h_l);
         self.frf_law_ident = Some(frf_law.clone());
@@ -1782,6 +1803,49 @@ impl MimoRandomService {
         self.adopt_identification(set, true)
     }
 
+    /// Research: at the gate, after the identification was measured, replace the
+    /// identification's frequency response with `frf` (physical, responses by drives,
+    /// every line) and adopt the set again, so the gate is judged afresh on it and the
+    /// law's first solve uses it. Everything else the identification measured (its
+    /// response, coherence, noise floor, level and lag) is kept; the condition numbers
+    /// are recomputed from `frf`. The same checks as [`Self::load_identification`]
+    /// apply (setup and size); the set is then marked loaded.
+    pub fn replace_identification_frf(
+        &mut self,
+        frf: MatrixStack,
+        source: &str,
+    ) -> Result<(), MimoError> {
+        if self.state != MimoState::Gate {
+            return Err(MimoError::BadState(format!(
+                "a frequency response replaces the identification's at the gate; the run is {:?}",
+                self.state
+            )));
+        }
+        let mut set = self.ident.clone().ok_or_else(|| {
+            MimoError::BadState("there is no identification set to replace".into())
+        })?;
+        let want = self.setup_hash();
+        if set.setup_hash != want {
+            return Err(MimoError::Blocked(format!(
+                "the identification set was measured on another setup (hash {}, this setup {})",
+                set.setup_hash, want
+            )));
+        }
+        if frf.dims() != (self.lines, self.n_c + self.n_l, self.n_d) {
+            return Err(MimoError::Blocked(
+                "the frequency response does not fit this test's grid or channels".into(),
+            ));
+        }
+        let h_c = crate::estimate::rows(&frf, 0..self.n_c);
+        let frf_law = self.frf_to_law(&h_c)?;
+        set.condition = la(pool::condition_numbers(&frf_law, self.band))?;
+        set.frf = frf;
+        self.note(format!(
+            "Identification frequency response replaced from {source}."
+        ));
+        self.adopt_identification(set, true)
+    }
+
     /// The setup hash: FNV-1a over the channel roles and sensitivities, the
     /// transformations, the drives and the grid. A loaded identification set must
     /// carry the same.
@@ -1904,6 +1968,9 @@ impl MimoRandomService {
             )));
         }
         self.law_needs = law.needs().to_vec();
+        self.law_bands = law
+            .control_bands()
+            .and_then(|bands| checked_bands(&bands, self.band));
         let id = factory.identity();
         self.law_line = Some(LawLine {
             id: self.cfg.law.id.clone(),
@@ -2517,6 +2584,52 @@ impl MimoRandomService {
         (rms, worst, lines)
     }
 
+    /// Per-control band error of a control-space response at full level, for a
+    /// law that declares its bands: for each band, the dB of the response summed
+    /// over the band's lines against the target summed over the same lines, then
+    /// the rms over the bands. Power is summed before the dB, as a band law treats
+    /// a band. `achievable` is as in [`Self::errors_of`].
+    fn band_errors_of(
+        &self,
+        resp: &HermitianStack,
+        achievable: bool,
+        bands: &[(usize, usize)],
+    ) -> Vec<f64> {
+        let n = self.n_r;
+        let target = if achievable {
+            &self.achievable_diag
+        } else {
+            &self.ref_diag
+        };
+        let mut rms = vec![0.0; n];
+        let mut count = vec![0usize; n];
+        for &(first, end) in bands {
+            for i in 0..n {
+                let (mut r, mut m) = (0.0, 0.0);
+                for line in first..end {
+                    let (t, v) = (target[line * n + i], resp.get(line, i, i).re);
+                    if t > 0.0 && v > 0.0 {
+                        r += t;
+                        m += v;
+                    }
+                }
+                if r > 0.0 && m > 0.0 {
+                    let e = 10.0 * (m / r).log10();
+                    rms[i] += e * e;
+                    count[i] += 1;
+                }
+            }
+        }
+        for i in 0..n {
+            rms[i] = if count[i] > 0 {
+                (rms[i] / count[i] as f64).sqrt()
+            } else {
+                f64::NAN
+            };
+        }
+        rms
+    }
+
     /// The envelope on each control's PSD (D11). Returns `false` when it aborted.
     fn check_envelope(&mut self, resp: &HermitianStack, dof: f64) -> bool {
         if dof < MIN_ENVELOPE_DOF {
@@ -2570,9 +2683,9 @@ impl MimoRandomService {
 
     /// The core's own divergence judgement (design 8.4): a control whose error
     /// against what the plant can reach stays at or above the floor without
-    /// improving for `divergence_loops` judged loops. Returns `false` when it
-    /// aborted.
-    fn check_divergence(&mut self, err_ach: &[f64]) -> bool {
+    /// improving for `divergence_loops` judged loops. `measure` says which error
+    /// `err_ach` holds. Returns `false` when it aborted.
+    fn check_divergence(&mut self, err_ach: &[f64], measure: DivergenceMeasure) -> bool {
         let p = self.cfg.protections;
         for (i, &e) in err_ach.iter().enumerate() {
             if !e.is_finite() || e < p.divergence_floor_db {
@@ -2591,6 +2704,7 @@ impl MimoRandomService {
                     control: i,
                     consecutive_loops: self.ls.div_streak[i],
                     error_db: e,
+                    measure,
                 });
                 return false;
             }
@@ -2729,8 +2843,21 @@ impl MimoRandomService {
             .to_control(&raw.g_cc)
             .map_err(|e| MimoError::Law(e.to_string()))?;
         let _ = raw_resp.scale_lines(&vec![to_full; self.lines]);
-        let (err_ach, _, _) = self.errors_of(&raw_resp, self.n_r > self.n_u);
-        if !self.check_divergence(&err_ach) {
+        // A law that sets band levels is judged on band error: its line error
+        // holds the structure's peaks and valleys inside each band, which it does
+        // not try to remove. The envelope above judged every line.
+        let achievable = self.n_r > self.n_u;
+        let (err_ach, measure) = match self.law_bands.as_deref() {
+            Some(bands) => (
+                self.band_errors_of(&raw_resp, achievable, bands),
+                DivergenceMeasure::Bands,
+            ),
+            None => (
+                self.errors_of(&raw_resp, achievable).0,
+                DivergenceMeasure::Lines,
+            ),
+        };
+        if !self.check_divergence(&err_ach, measure) {
             return Ok(false);
         }
         // 6. The FRF the law sees.
@@ -2750,13 +2877,7 @@ impl MimoRandomService {
                 Regularization::Truncated { rcond: 1e-3 },
                 self.band,
             ) {
-                if let (Ok(h_law), Some(base)) = (self.frf_to_law(&h), self.frf_law_ident.clone()) {
-                    let mut m = base;
-                    for (a, b) in m.data_mut().iter_mut().zip(h_law.data()) {
-                        *a = *a * (1.0 - blend) + *b * blend;
-                    }
-                    self.frf_law = Some(m);
-                }
+                self.update_frf(&h, &g_dd, blend);
             }
             // The coherence of the same estimate, so a law that weighs the updated
             // FRF by it reads the two from one measurement. Every term is at full
@@ -2795,6 +2916,72 @@ impl MimoRandomService {
         }
         self.after_loop();
         Ok(self.state.is_running())
+    }
+
+    /// The update mode's FRF from the loop's H1 `h` (physical, at full level) and
+    /// the drive SDM it came from: `(1 - blend) H_id + blend H1` in the drive
+    /// directions the loop excited, and the FRF in force kept as it is in the
+    /// directions the H1's truncation dropped.
+    ///
+    /// The truncated H1 is exactly zero in a dropped direction: the loop's drive
+    /// did not excite it, so the estimate says nothing there. Blending that zero
+    /// in would halve the response in that direction every loop at a blend of
+    /// 0.5, and at a blend of 1 hand the law a singular FRF wherever the drive is
+    /// nearly coherent. So per line `H = (1 - blend) H_id + blend H1 + (H_prev -
+    /// (1 - blend) H_id)(I - P)`, `P` the projector onto the excited directions,
+    /// which is `H_prev` on each dropped direction and the blend on the others. It
+    /// is built on the physical FRF in force and carried to the law's space by
+    /// the transformations, as the identification is; a line with no direction
+    /// dropped is the blend alone.
+    fn update_frf(&mut self, h: &MatrixStack, g_dd: &HermitianStack, blend: f64) {
+        let (Some(h_id), Some(h_prev), Some(base)) = (
+            self.frf_c.as_ref(),
+            self.frf_c_in_force.as_ref(),
+            self.frf_law_ident.clone(),
+        ) else {
+            return;
+        };
+        let Ok(h_law) = self.frf_to_law(h) else {
+            return;
+        };
+        let mut held = h_prev.clone();
+        for (a, b) in held.data_mut().iter_mut().zip(h_id.data()) {
+            *a -= *b * (1.0 - blend);
+        }
+        let Ok((held, lines_dropped)) = pool::h1_unexcited_part(
+            g_dd,
+            Regularization::Truncated { rcond: 1e-3 },
+            &held,
+            self.band,
+        ) else {
+            return;
+        };
+        let held_law = if lines_dropped > 0 {
+            match self.frf_to_law(&held) {
+                Ok(x) => Some(x),
+                Err(_) => return,
+            }
+        } else {
+            None
+        };
+        let mut m = base;
+        for (a, b) in m.data_mut().iter_mut().zip(h_law.data()) {
+            *a = *a * (1.0 - blend) + *b * blend;
+        }
+        let mut phys = h_id.clone();
+        for (a, b) in phys.data_mut().iter_mut().zip(h.data()) {
+            *a = *a * (1.0 - blend) + *b * blend;
+        }
+        if let Some(k) = held_law {
+            for (a, b) in m.data_mut().iter_mut().zip(k.data()) {
+                *a += *b;
+            }
+            for (a, b) in phys.data_mut().iter_mut().zip(held.data()) {
+                *a += *b;
+            }
+        }
+        self.frf_law = Some(m);
+        self.frf_c_in_force = Some(phys);
     }
 
     fn after_loop(&mut self) {
@@ -3023,6 +3210,7 @@ impl MimoRandomService {
                 FrfMode::Update { blend } => serde_json::json!({"mode": "update", "blend": blend}),
             },
             "estimation": c.estimation,
+            "identification": c.identification,
             "caps": c.caps,
             "law_budget": c.law_guards.budget_fraction,
             "soft_start_db": c.soft_start_db,
@@ -3132,5 +3320,66 @@ fn cap_window(loops: u32) -> u32 {
         u32::MAX
     } else {
         (1u32 << bits) - 1
+    }
+}
+
+/// A law's declared bands as the divergence judgement uses them: kept to the
+/// controlled band, a band left with no line dropped. A declaration that is not
+/// half-open ranges in line order, none overlapping, is not used, and neither is
+/// one with no line in the band: the law is then judged line by line, the
+/// stricter measure for a law that leaves lines inside a band alone.
+fn checked_bands(bands: &[(usize, usize)], band: (usize, usize)) -> Option<Vec<(usize, usize)>> {
+    let ordered =
+        bands.iter().all(|&(first, end)| first < end) && bands.windows(2).all(|w| w[0].1 <= w[1].0);
+    if !ordered {
+        return None;
+    }
+    let kept: Vec<(usize, usize)> = bands
+        .iter()
+        .map(|&(first, end)| (first.max(band.0), end.min(band.1)))
+        .filter(|&(first, end)| first < end)
+        .collect();
+    (!kept.is_empty()).then_some(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::checked_bands;
+
+    #[test]
+    fn declared_bands_are_kept_to_the_controlled_band() {
+        let band = (10, 40);
+        assert_eq!(
+            checked_bands(&[(0, 8), (8, 16), (16, 32), (32, 64)], band),
+            Some(vec![(10, 16), (16, 32), (32, 40)])
+        );
+        // A gap between bands is allowed; its lines are in no band.
+        assert_eq!(
+            checked_bands(&[(12, 14), (20, 30)], band),
+            Some(vec![(12, 14), (20, 30)])
+        );
+    }
+
+    #[test]
+    fn a_malformed_declaration_is_not_used() {
+        let band = (10, 40);
+        assert_eq!(checked_bands(&[(16, 16)], band), None, "an empty band");
+        assert_eq!(checked_bands(&[(20, 12)], band), None, "a reversed band");
+        assert_eq!(
+            checked_bands(&[(10, 20), (18, 30)], band),
+            None,
+            "overlapping"
+        );
+        assert_eq!(
+            checked_bands(&[(20, 30), (10, 20)], band),
+            None,
+            "out of order"
+        );
+        assert_eq!(
+            checked_bands(&[(0, 10), (40, 50)], band),
+            None,
+            "none in the band"
+        );
+        assert_eq!(checked_bands(&[], band), None);
     }
 }

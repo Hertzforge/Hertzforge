@@ -112,28 +112,81 @@ def spectrum(title: str, x: dict, y: dict, lines: Sequence[dict],
     return out
 
 
-def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span'],
-           label: str | None = None, drag: dict[str, Any] | None = None) -> dict[str, Any]:
+def region(x0: float, x1: float, kind: Literal['frame', 'cut', 'span', 'over', 'under'],
+           label: str | None = None, drag: dict[str, Any] | None = None,
+           window: Sequence[float] | None = None, level: int = 0, rows: int = 1,
+           snap: dict[str, float] | None = None,
+           within: tuple[float, float] | None = None,
+           between: tuple[float, float] | None = None,
+           figures: int | None = None,
+           grid: tuple[float, float] | None = None) -> dict[str, Any]:
     """A span of x behind a spectrum's curves: a `frame` averaged from, a
-    `cut` left out, or a `span` (its edges drawn, nothing shaded). With
+    `cut` left out, a `span` (its edges drawn, nothing shaded), or lines `over` or
+    `under` an abort limit, shaded in the limit's color. With
     `drag` (`dragging`) it is moved on the plot: its middle slides it and
-    an edge moves that edge."""
+    an edge moves that edge. A frame with `window` (its weights from 0 to 1,
+    evenly spaced from x0 to x1) has that window drawn on a rail above the
+    curves and its shading follow it; `level` is its row on the rail, of
+    `rows`, since frames that overlap cannot share one. A dragged span of frames
+    carries `snap`: a frame's length (`frame`) and the step from one frame to the
+    next (`hop`), in x, and the record's ends (`low`, `high`), so the plot can
+    draw the whole frames a drag would leave while it is still being dragged.
+    A dragged span that is what is kept of a record carries `within`, the
+    record's ends: the span stays between them while it is dragged, and the
+    `cut` regions drawn with it follow its edges, one from the low end to its
+    x0 and one from its x1 to the high end. A dragged span that only has to
+    stay clear of what is beside it carries `between`, the ends of the gap it
+    may be dragged in (a shock window, from where the window before it closes
+    to where the next one opens): it stays between them while it is dragged,
+    and nothing else on the plot moves with it. With `figures` an edge let go is
+    sent rounded to that many significant figures: a pointer is let go at a
+    pixel, and a frequency read off one to twelve figures is not a setting
+    anyone chose. With `grid`, (origin, step), a dragged edge stops only at
+    origin + k step, k = 0, 1, ...: the points midway between spectral lines,
+    for a band read on whole lines. A point is reached from the side of it
+    a line lies on: x goes to the grid point just below the first line at or
+    above it, the lines being the points midway between grid points."""
     out: dict[str, Any] = {'x0': float(x0), 'x1': float(x1), 'kind': kind}
     if label:
         out['label'] = label
     if drag is not None:
         out['drag'] = drag
+    if window is not None:
+        out['window'] = [float(w) for w in window]
+        out['level'] = int(level)
+        out['rows'] = int(rows)
+    if snap is not None:
+        out['snap'] = {key: float(value) for key, value in snap.items()}
+    if within is not None:
+        out['within'] = {'low': float(within[0]), 'high': float(within[1])}
+    if between is not None:
+        out['between'] = {'low': float(between[0]), 'high': float(between[1])}
+    if figures is not None:
+        out['figures'] = int(figures)
+    if grid is not None:
+        out['grid'] = {'origin': float(grid[0]), 'step': float(grid[1])}
     return out
 
 
-def dragging(op: str, params: dict[str, Any], low: str, high: str | None = None
-             ) -> dict[str, Any]:
+def dragging(op: str, params: dict[str, Any], low: str, high: str | None = None,
+             only: Literal['low', 'high'] | None = None,
+             live: dict[str, Any] | None = None) -> dict[str, Any]:
     """What makes a region draggable: the operation that sets the span,
     run with `params` and the new x0 as `low` and, when `high` is given,
-    the new x1 as `high`. Without `high` only the whole span slides."""
+    the new x1 as `high`. Without `high` only the whole span slides. With
+    `only` that edge alone is dragged, and only its param is sent: the
+    other edge is not a setting (a low-pass has no low edge). `live`
+    ({'op', 'params'}) is a reading that changes nothing, run with the
+    edges as they stand while the span is still being dragged: its
+    `spectrum` view's curves take the place of the curves on the plot
+    dragged on, so what the edge does is seen before it is let go."""
     out: dict[str, Any] = {'op': op, 'params': dict(params), 'low': low}
     if high is not None:
         out['high'] = high
+    if only is not None:
+        out['only'] = only
+    if live is not None:
+        out['live'] = {'op': live['op'], 'params': dict(live['params'])}
     return out
 
 
@@ -177,13 +230,17 @@ def reading(title: str, rows: Sequence[dict]) -> dict[str, Any]:
 
 
 def gizmo(origin: Sequence[float], axes: Sequence[Sequence[float]], slide: dict[str, Any],
-          turn: dict[str, Any]) -> dict[str, Any]:
+          turn: dict[str, Any] | None = None) -> dict[str, Any]:
     """Arrows and rings at `origin`, along the three `axes`, to drag in a `shape3d` view:
     letting go runs `slide` or `turn`, each {'op', 'params', 'values', 'adds'}: `values` names
     the param a drag along an axis goes in, in meters or degrees, and `adds` (optional) the
-    other params that axis adds."""
-    return {'origin': [float(v) for v in origin], 'axes': [[float(v) for v in row] for row in axes],
-            'slide': slide, 'turn': turn}
+    other params that axis adds. An axis `values` does not name has no arrow or ring, and with
+    no `turn` there are arrows alone."""
+    out = {'origin': [float(v) for v in origin], 'axes': [[float(v) for v in row] for row in axes],
+           'slide': slide}
+    if turn is not None:
+        out['turn'] = turn
+    return out
 
 
 def shape3d(title: str, unit: str, nodes: np.ndarray,
@@ -198,6 +255,12 @@ def shape3d(title: str, unit: str, nodes: np.ndarray,
                            'nodes': np.ascontiguousarray(nodes, np.float32)}
     if extra.get('node_ids') is not None:
         extra['node_ids'] = np.ascontiguousarray(extra['node_ids'], np.uint32)
+    if extra.get('overlay_triangles') is not None:
+        extra['overlay_triangles'] = np.ascontiguousarray(extra['overlay_triangles'],
+                                                          np.uint32).reshape(-1, 3)
+    if extra.get('overlay_lines') is not None:
+        extra['overlay_lines'] = np.ascontiguousarray(extra['overlay_lines'],
+                                                      np.uint32).reshape(-1, 2)
     if lines is not None and len(lines):
         out['lines'] = np.ascontiguousarray(lines, np.uint32).reshape(-1, 2)
     if triangles is not None and len(triangles):
@@ -323,18 +386,43 @@ def mode(index: int, frequency_hz: float, damping: float | None,
     return out
 
 
+def heatmap(title: str, row_label: str, ticks: Sequence[str], x: dict, x_values: Any,
+            values: Any, value_label: str, value_unit: str | None,
+            row_bands: Sequence[dict] = ()) -> dict[str, Any]:
+    """A `heatmap` view: rows of values against frequency, f32 [R, C], one
+    tick per row and `x_values` the frequency of each column. `row_bands`
+    are each row's alarm and abort bands where the values are errors; with
+    none the values run 0 to 1, as a coherence does."""
+    values = np.ascontiguousarray(values, np.float32)
+    x_values = np.ascontiguousarray(x_values, np.float64)
+    if values.ndim != 2 or values.shape != (len(ticks), x_values.size):
+        raise ValueError(f'heatmap {title!r}: values {values.shape} must be one row per tick '
+                         f'({len(ticks)}) and one column per x value ({x_values.size})')
+    return {'view': 'heatmap', 'title': title,
+            'rows': {'label': row_label, 'ticks': [str(t) for t in ticks]},
+            'x': x, 'x_values': x_values, 'values': values,
+            'value': {'label': value_label, 'unit': value_unit},
+            'row_bands': list(row_bands)}
+
+
 def matrix(title: str, rows: dict[str, Any], columns: dict[str, Any],
            values: np.ndarray, value_label: str,
            value_range: tuple[float, float]) -> dict[str, Any]:
     """A `matrix` view: one value per (row, column) cell, f32 [R, C], drawn
     as a colored grid. `rows` and `columns` are each `{"label", "ticks"}`,
-    one tick per row or column. `value_range` pins the color scale, so two
+    one tick per row or column, and `"indices"` when the axis shows some of
+    an object's items: each row's or column's index in the object, which a
+    pick on the grid names it by. `value_range` pins the color scale, so two
     matrices of the same quantity read alike."""
     values = np.ascontiguousarray(values, np.float32)
-    return {'view': 'matrix', 'title': title,
-            'rows': {'label': rows['label'], 'ticks': list(rows['ticks'])},
-            'columns': {'label': columns['label'],
-                        'ticks': list(columns['ticks'])},
+
+    def axis(given: dict[str, Any]) -> dict[str, Any]:
+        out = {'label': given['label'], 'ticks': list(given['ticks'])}
+        if given.get('indices') is not None:
+            out['indices'] = [int(i) for i in given['indices']]
+        return out
+
+    return {'view': 'matrix', 'title': title, 'rows': axis(rows), 'columns': axis(columns),
             'values': values.reshape(len(rows['ticks']), len(columns['ticks'])),
             'value_label': value_label,
             'value_range': [float(value_range[0]), float(value_range[1])]}

@@ -8,7 +8,7 @@ resolver = "2"
 members = ["crates/*", "modules/*", "laws/*", "crates/hertzforge-law-host/guests/*"]
 
 [workspace.package]
-version = "0.1.9"
+version = "0.1.41"
 edition = "2021"
 license = "MIT"
 
@@ -22,15 +22,18 @@ hertzforge-capture = { path = "crates/hertzforge-capture" }
 hertzforge-channel-table = { path = "crates/hertzforge-channel-table" }
 hertzforge-dsp = { path = "crates/hertzforge-dsp" }
 hertzforge-explorer-host = { path = "crates/hertzforge-explorer-host" }
+hertzforge-modal-test = { path = "crates/hertzforge-modal-test" }
+hertzforge-playback = { path = "crates/hertzforge-playback" }
 hertzforge-hal = { path = "crates/hertzforge-hal" }
 hertzforge-hal-sim = { path = "crates/hertzforge-hal-sim" }
 hertzforge-mixed = { path = "crates/hertzforge-mixed" }
 hertzforge-mixed-laws = { path = "crates/hertzforge-mixed-laws" }
+hertzforge-mimo-mixed = { path = "crates/hertzforge-mimo-mixed" }
+hertzforge-mimo-mixed-laws = { path = "crates/hertzforge-mimo-mixed-laws" }
 hertzforge-module-abi = { path = "crates/hertzforge-module-abi" }
 hertzforge-random = { path = "crates/hertzforge-random" }
 hertzforge-random-laws = { path = "crates/hertzforge-random-laws" }
 hertzforge-recorder = { path = "crates/hertzforge-recorder" }
-hertzforge-reference = { path = "crates/hertzforge-reference" }
 hertzforge-sdm = { path = "crates/hertzforge-sdm" }
 hertzforge-law-host = { path = "crates/hertzforge-law-host" }
 hertzforge-shaker-db = { path = "crates/hertzforge-shaker-db" }
@@ -99,7 +102,36 @@ opt-level = 3
 [profile.dev.package.hertzforge-mimo-shock-law-math]
 opt-level = 3
 
+# The MIMO Sine law math: its modal fit fits up to eight candidate modes jointly by finite
+# differences; the parity tests took over 60 s unoptimized on the ten-core Mac and 2.5 s optimized.
+[profile.dev.package.hertzforge-mimo-sine-law-math]
+opt-level = 3
+
+# The MIMO TWR law math: its segmented-against-whole test runs the three laws for eight plays on
+# a 65 536-frame record of a 4 x 4 structure, and its memory test one call at 24 x 12.
+[profile.dev.package.hertzforge-mimo-twr-law-math]
+opt-level = 3
+
 # The Sine core: its law check's seven cases took 24.2 s unoptimized on the ten-core Mac and
 # 14.6 s with this.
 [profile.dev.package.hertzforge-sine]
+opt-level = 3
+
+# The MIMO Sine engine: its identification and tracking filters run every case of the MIMO Sine
+# law check.
+[profile.dev.package.hertzforge-mimo-sine]
+opt-level = 3
+
+# MIMO Mixed Mode: its step runs the tone bank's oscillators and trackers on every channel per
+# frame and its floor loop transforms and averages every channel's frames between chunks; the
+# closed-loop simulator runs drive both for tens of seconds of station time.
+[profile.dev.package.hertzforge-mimo-mixed]
+opt-level = 3
+
+# The MIMO floor laws: unoptimized, `min_drive`'s seed on the 4 x 4 simulator's 2049 lines took
+# 453 ms against the floor loop's 250 ms budget in a MIMO Mixed Mode run, and the run ended.
+[profile.dev.package.hertzforge-mimo-laws]
+opt-level = 3
+
+[profile.dev.package.hertzforge-law-band-average-math]
 opt-level = 3

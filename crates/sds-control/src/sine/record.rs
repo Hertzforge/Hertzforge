@@ -775,7 +775,7 @@ pub fn trace_result(
         ),
     );
     d.insert("diagnostics".into(), json!(diagnostics));
-    d.insert("hold".into(), json!(["free", "notch", "probe"]));
+    d.insert("hold".into(), json!(["free", "notch", "probe", "jump"]));
     d.insert(
         "miss".into(),
         json!(hertzforge_sine::service::law_records::MISS_NAMES),

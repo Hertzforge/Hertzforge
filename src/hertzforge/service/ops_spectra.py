@@ -17,7 +17,7 @@ from . import display_units
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
-from .ops_project import COMPONENT
+from .ops_project import COMPONENT, picked_records, picks_param
 from .ops_sine_shock import _record
 from .ops_specify import (
     BREAKPOINTS,
@@ -565,10 +565,19 @@ def sine_profile(project: Any, params: dict[str, Any]) -> list[dict]:
     crossover and maximum read out."""
     from hertzforge.core.sine_profile import convert, interpolated, read_profile
 
+    from .ops_sine_shock import picked_dofs, sine_dofs
+
     name = params['specification']
     spec = project[name]
     tone = params['tone'].strip() or None
     control = params['control'].strip() or None
+    dofs = picked_dofs(spec, params.get('specification_records', ''))
+    if dofs is not None:
+        # the control channel picked under the specification is the one read
+        if len(dofs) > 1:
+            raise refused('a profile is read at one control channel: pick one under '
+                          f'{name}')
+        control = next(dof for dof in sine_dofs(spec) if dof in dofs)
     try:
         profile = read_profile(spec, tone, control,
                                slope_tolerance=params['slope_tolerance'])
@@ -621,8 +630,9 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     outside a fit: the singular values of the response-by-reference
     matrix at every line, a missing pair taken as zero
     (`drawing.plot.cmif_curves`, the matrix of
-    `core.matrix_checks.frf_matrix`), one curve per singular value. Values numerically zero are
-    left out. Records "1-8"; blank for every record."""
+    `core.matrix_checks.frf_matrix`), one curve per singular value; or with `indicator` "qmif"
+    those of its quadrature part, the QMIF, whose peaks stand sharper where modes are nearly
+    real. Values numerically zero are left out. Records "1-8"; blank for every record."""
     import hertzforge as hz
     from hertzforge.drawing.plot import cmif_curves
 
@@ -632,19 +642,21 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     frf = project[name]
     records = (chosen_records(params['records'], frf.num_records)
                if params['records'].strip() else None)
+    indicator = params.get('indicator', 'cmif')
+    label = indicator.upper()
     try:
-        singular, x = cmif_curves(frf, records, hz.SI)
+        singular, x = cmif_curves(frf, records, hz.SI, indicator)
     except ValueError as error:
         raise refused(str(error)) from None
     if not np.isfinite(singular).any():
         raise refused(f'no line of {name} is a finite matrix to decompose')
     floor = np.nanmax(singular) * 1e-10
-    lines = [v.drawable(f'CMIF {k + 1}', 'measured', x, singular[k], True)
+    lines = [v.drawable(f'{label} {k + 1}', 'measured', x, singular[k], True)
              for k in range(singular.shape[0]) if np.nanmax(singular[k]) > floor]
     unit = unit_text(str(frf.ordinate_dim[0]))
-    return [v.spectrum(f'CMIF of {name}: {len(lines)} singular value '
+    return [v.spectrum(f'{label} of {name}: {len(lines)} singular value '
                        f'curve{"s" * (len(lines) != 1)}', FREQUENCY,
-                       v.axis('CMIF', unit, 'log'), lines, link='frequency')]
+                       v.axis(label, unit, 'log'), lines, link='frequency')]
 
 
 def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -665,7 +677,9 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
     # a drive point of an FRF is a ratio of two quantities at one node and
     # axis, the accelerometer often mounted opposite the force (206X- over
     # 206X+); in a density, the same two are a cross term
-    records = [i for i in range(data.num_records)
+    # among the records picked, every record when none is
+    picked = picked_records(project, name, params.get('records', ''))
+    records = [i for i in (range(data.num_records) if picked is None else picked)
                if (autospectrum(data, i) if isinstance(data, Psd)
                    else same_axis(data.response_dof[i], data.reference_dof[i]))]
     if not records:
@@ -683,6 +697,10 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
         title += f' ({left} of another quantity left out)'
     return [v.spectrum(title, *axes(data, arrays['drawn'][0], params['component'], arrays),
                        lines, link='frequency')]
+
+
+INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
+                  options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
 
 
 OPERATIONS = (
@@ -733,16 +751,18 @@ OPERATIONS = (
         summary='A sine tone read back as segments of constant displacement, velocity and '
                 'acceleration, every crossover checked. Blank tone and channel take the '
                 'first.',
-        params=(SINE, TONE, CONTROL, SLOPE, OWN_LEVEL), outputs=('spectrum', 'reading'),
+        params=(SINE, TONE, CONTROL, SLOPE, OWN_LEVEL, picks_param('specification')),
+        outputs=('spectrum', 'reading'),
         run=sine_profile),
     Operation(
-        id='project.cmif', title='CMIF', workspace='modal',
+        id='project.cmif', title='Mode Indicators', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
-                'modes. Records "1-8"; blank for every record.',
-        params=(FRF, RECORDS), outputs=('spectrum',), run=cmif),
+                'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
+                'where modes are nearly real. Records "1-8"; blank for every record.',
+        params=(FRF, RECORDS, INDICATOR), outputs=('spectrum',), run=cmif),
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '
                 'axis, either sign, or the autospectra of a cross-spectral matrix.',
-        params=(DIAGONAL, COMPONENT), outputs=('spectrum',), run=drive_points),
+        params=(DIAGONAL, COMPONENT, RECORDS), outputs=('spectrum',), run=drive_points),
 )

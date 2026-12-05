@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { BarsView } from '$lib/protocol/types';
-import { barSpan, barsAxis, barText, place } from './bars';
+import { barSpan, barsAxis, barsSummary, barText, place } from './bars';
 
 function view(over: Partial<BarsView> = {}): BarsView {
 	return {
@@ -49,5 +49,18 @@ describe('the bars', () => {
 	it('are said in words, state and note included', () => {
 		expect(barText(view(), 0)).toBe('101X+: -4.00 dB, under its limit');
 		expect(barText(view({ notes: [null, null, 'not scored: no units'] }), 2)).toBe('103X+: no reading, not scored: no units');
+	});
+});
+
+describe('the line over the bars', () => {
+	it('counts a row with no number as not judged, never as within limits', () => {
+		expect(barsSummary(view())).toBe('1 of 2 outside limits, 1 not judged');
+		expect(barsSummary(view({ values: [1, 0.5, null], states: [null, null, null] }))).toBe('All 2 within limits, 1 not judged');
+		expect(barsSummary(view({ values: [1, 0.5, 2], states: [null, null, null] }))).toBe('All 3 within limits');
+	});
+
+	it('counts a row with no number that was judged all the same', () => {
+		// a signal-to-noise with no signal above its noise: no bar, and outside
+		expect(barsSummary(view({ values: [1, 0.5, null], states: [null, null, 'under'] }))).toBe('1 of 3 outside limits');
 	});
 });

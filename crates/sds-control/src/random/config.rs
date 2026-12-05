@@ -69,6 +69,15 @@ pub struct Control {
     pub drive_ceiling_vrms: f64,
     pub drive_abort_vrms: Option<f64>,
     pub coherence_floor: f64,
+    /// The law's trust gate: a line whose coherence is under this holds its shape
+    /// until the control loop measures it coherent at test level.
+    pub trust_coherence: f64,
+    /// The law's trust gate, optional gain criterion: a line whose gain is under
+    /// this fraction of the in-band peak holds its shape for the whole run. 0, the
+    /// default, is off:
+    /// the gate holds a line for low coherence only. The same field name as
+    /// Mixed Mode's.
+    pub trust_h_floor_frac: f64,
     pub review_after_sysid: bool,
     pub pretest_averages: i64,
     /// The identification level, dB relative to the reference (the control
@@ -97,6 +106,8 @@ impl Default for Control {
             drive_ceiling_vrms: 10.0,
             drive_abort_vrms: None,
             coherence_floor: 0.5,
+            trust_coherence: 0.5,
+            trust_h_floor_frac: 0.0,
             review_after_sysid: true,
             pretest_averages: 4,
             pretest_level_db: -20.0,
@@ -464,6 +475,8 @@ pub fn parse(config: &Value) -> Result<WireConfig, MethodError> {
         set(&mut control.damping, "damping")?;
         set(&mut control.drive_ceiling_vrms, "drive_ceiling_vrms")?;
         set(&mut control.coherence_floor, "coherence_floor")?;
+        set(&mut control.trust_coherence, "trust_coherence")?;
+        set(&mut control.trust_h_floor_frac, "trust_h_floor_frac")?;
         set(&mut control.soft_start_db, "soft_start_db")?;
         set(&mut control.soft_start_relax_db, "soft_start_relax_db")?;
         set(&mut control.level_ramp_s, "level_ramp_s")?;
@@ -673,11 +686,24 @@ impl WireConfig {
     /// Check against `table`. Returns the report and, when it has no errors, the
     /// derived values.
     pub fn check(&self, table: &ChannelTable) -> (Report, Option<Derived>) {
+        self.check_with(table, true)
+    }
+
+    /// [`Self::check`] for Mixed Mode's floor, whose limits may name a control row.
+    pub fn check_allowing_control_limits(&self, table: &ChannelTable) -> (Report, Option<Derived>) {
+        self.check_with(table, false)
+    }
+
+    fn check_with(
+        &self,
+        table: &ChannelTable,
+        refuse_control_limits: bool,
+    ) -> (Report, Option<Derived>) {
         let mut r = Report::default();
         self.check_profile(&mut r);
         self.check_schedule(&mut r);
         self.check_control(&mut r, table);
-        self.check_limits(&mut r, table);
+        self.check_limits(&mut r, table, refuse_control_limits);
         let n_pts_ok = self.check_acquisition(&mut r);
         if !r.errors.is_empty() || !n_pts_ok {
             return (r, None);
@@ -738,6 +764,44 @@ impl WireConfig {
                 }
             });
         }
+        // A zero anchor makes the reference zero there (and over every slope from
+        // it): nothing to control to, and the run ends in a divergence abort.
+        for (i, row) in self.rows.iter().enumerate() {
+            if row.psd_g2_hz == Some(0.0) {
+                r.errors.push(Item::row(
+                    "psd_zero",
+                    i,
+                    format!("row {i}: an anchor of 0 g2/Hz gives the loop nothing to control to"),
+                ));
+            }
+        }
+        // A band of [0, 0] puts every line outside it on every loop.
+        let zero = |b: (f64, f64)| b.0 == 0.0 && b.1 == 0.0;
+        for (field, band) in [
+            ("profile.alarm_db", self.alarm_db),
+            ("profile.abort_db", self.abort_db),
+        ] {
+            if zero(band) {
+                r.errors.push(Item::field(
+                    "band_zero",
+                    field,
+                    format!("{field} is [0, 0]: every line is outside it on every loop"),
+                ));
+            }
+        }
+        for (i, row) in self.rows.iter().enumerate() {
+            for (name, band) in [("alarm_db", row.alarm_db), ("abort_db", row.abort_db)] {
+                if band.is_some_and(zero) {
+                    r.errors.push(Item::row(
+                        "band_zero",
+                        i,
+                        format!(
+                            "row {i}: {name} is [0, 0]: every line is outside it on every loop"
+                        ),
+                    ));
+                }
+            }
+        }
         for w in report.warnings {
             if let BreakpointWarning::AlarmWiderThanAbort(row) = w {
                 r.warnings
@@ -795,14 +859,47 @@ impl WireConfig {
                 |v| v >= 0.0,
                 "it must not be negative",
             );
+            if i == last && i > 0 && dwell.is_some() {
+                r.warnings.push(Item::field(
+                    "last_dwell_ignored",
+                    format!("schedule.levels.{i}.dwell_s"),
+                    format!(
+                        "level {i} ({db} dB) is full level, which is held for full_level_s; its \
+                         dwell_s is not used"
+                    ),
+                ));
+            }
         }
-        range(
-            r,
-            "schedule.full_level_s",
-            Some(self.full_level_s),
-            |v| (0.0..=MAX_FULL_LEVEL_S).contains(&v),
-            &format!("it runs from 0 to {MAX_FULL_LEVEL_S} s"),
-        );
+        // An automatic schedule ends once it has held full level for full_level_s:
+        // with none, it would end as it arrives, having never run at full level.
+        if self.mode == RunMode::Auto {
+            range(
+                r,
+                "schedule.full_level_s",
+                Some(self.full_level_s),
+                |v| v > 0.0 && v <= MAX_FULL_LEVEL_S,
+                &format!(
+                    "an auto schedule holds full level for some time: it runs from above 0 to \
+                     {MAX_FULL_LEVEL_S} s"
+                ),
+            );
+        } else {
+            range(
+                r,
+                "schedule.full_level_s",
+                Some(self.full_level_s),
+                |v| (0.0..=MAX_FULL_LEVEL_S).contains(&v),
+                &format!("it runs from 0 to {MAX_FULL_LEVEL_S} s"),
+            );
+            if self.full_level_s == 0.0 {
+                r.warnings.push(Item::field(
+                    "no_time_at_full_level",
+                    "schedule.full_level_s",
+                    "full_level_s is 0: if the ladder is handed to auto, the run ends as soon as \
+                     it is at full level",
+                ));
+            }
+        }
     }
 
     fn check_control(&self, r: &mut Report, table: &ChannelTable) {
@@ -837,6 +934,37 @@ impl WireConfig {
         );
         range(
             r,
+            "control.trust_coherence",
+            Some(c.trust_coherence),
+            |v| (0.0..=1.0).contains(&v),
+            "it must be from 0 to 1",
+        );
+        range(
+            r,
+            "control.trust_h_floor_frac",
+            Some(c.trust_h_floor_frac),
+            |v| (0.0..1.0).contains(&v),
+            "it must be from 0 up to (not including) 1",
+        );
+        // The gain floor is off by default (0). One the operator sets near the
+        // peak holds most of a resonant article's band at its starting drive's
+        // shape: the run is then mostly open loop. The run's log says how many
+        // lines it held once the identification has run.
+        if (TRUST_FLOOR_WARNING..1.0).contains(&c.trust_h_floor_frac) {
+            r.warnings.push(Item::field(
+                "trust_floor_holds_band",
+                "control.trust_h_floor_frac",
+                format!(
+                    "control.trust_h_floor_frac is {}: the trust gate leaves uncorrected every \
+                     line whose identified gain is under that fraction of the in-band peak, \
+                     which on a resonant article is most of the band, and those lines can drift \
+                     over the reference as well as under it",
+                    num(c.trust_h_floor_frac)
+                ),
+            ));
+        }
+        range(
+            r,
             "control.max_loops_out",
             Some(c.max_loops_out as f64),
             |v| v >= 1.0,
@@ -849,6 +977,28 @@ impl WireConfig {
             |v| v >= 0.0,
             "it must be a whole number of at least 0",
         );
+        if c.max_lines_out == 0 {
+            r.warnings.push(Item::field(
+                "max_lines_out_zero",
+                "control.max_lines_out",
+                "max_lines_out is 0: the envelope abort trips at 1 line outside the abort band, as \
+                 if it were 1",
+            ));
+        }
+        if let Some(abort) = c.drive_abort_vrms.filter(|a| *a > 0.0) {
+            if c.drive_ceiling_vrms > 0.0 && abort > c.drive_ceiling_vrms {
+                r.warnings.push(Item::field(
+                    "abort_above_ceiling",
+                    "control.drive_abort_vrms",
+                    format!(
+                        "the drive abort, {} V rms, is above the drive ceiling, {} V rms, which \
+                         holds the drive at or below it: the drive abort can never fire",
+                        num(abort),
+                        num(c.drive_ceiling_vrms)
+                    ),
+                ));
+            }
+        }
         range(
             r,
             "control.control_dof",
@@ -892,16 +1042,48 @@ impl WireConfig {
             "it must be above 0",
         );
         if let Some(mx) = c.pretest_max_vrms.filter(|m| *m > 0.0) {
+            // A start the operator did not give is the default: say so, or the
+            // refusal reads as if they had set it.
+            let given = self
+                .raw
+                .pointer("/control/pretest/start_vrms")
+                .is_some_and(|v| !v.is_null());
             range(
                 r,
                 "control.pretest.start_vrms",
                 Some(c.pretest_start_vrms),
                 |v| v <= 0.0 || v <= mx,
-                &format!(
-                    "it must not exceed the largest identification drive, {} V rms",
-                    num(mx)
-                ),
+                &if given {
+                    format!(
+                        "it must not exceed the largest identification drive, {} V rms",
+                        num(mx)
+                    )
+                } else {
+                    format!(
+                        "that is the default start, as start_vrms was not given, and it must not \
+                         exceed the largest identification drive, {} V rms (max_vrms): give a \
+                         start_vrms at or below it",
+                        num(mx)
+                    )
+                },
             );
+        }
+        // The identification steps its drive up toward the start drive; an abort
+        // at or under it may end the identification before its level.
+        if let Some(abort) = c.drive_abort_vrms.filter(|a| *a > 0.0) {
+            if c.pretest_start_vrms > 0.0 && abort <= c.pretest_start_vrms {
+                r.warnings.push(Item::field(
+                    "drive_abort_under_start",
+                    "control.drive_abort_vrms",
+                    format!(
+                        "control.drive_abort_vrms, {} rms, is at or under the identification's \
+                         start drive, control.pretest.start_vrms, {} rms: the identification \
+                         aborts if its level search reaches the abort",
+                        hertzforge_random::service::vrms_words(abort),
+                        hertzforge_random::service::vrms_words(c.pretest_start_vrms)
+                    ),
+                ));
+            }
         }
         for (k, v) in [
             ("soft_start_db", c.soft_start_db),
@@ -934,6 +1116,15 @@ impl WireConfig {
                 ));
             }
         }
+        for (i, (ch, w)) in c.weights.iter().enumerate() {
+            if *w < 0.0 {
+                r.errors.push(Item::field(
+                    "weight_negative",
+                    format!("control.weights[{i}].weight"),
+                    format!("the weight of channel {ch} is {w}; a weight is 0 or above"),
+                ));
+            }
+        }
         let sum: f64 = controls.iter().map(|i| self.weight_of(*i)).sum();
         if !controls.is_empty() && sum.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
             r.errors.push(Item::field(
@@ -944,13 +1135,24 @@ impl WireConfig {
         }
     }
 
-    fn check_limits(&self, r: &mut Report, table: &ChannelTable) {
+    fn check_limits(&self, r: &mut Report, table: &ChannelTable, refuse_control_limits: bool) {
+        let controls = Self::control_channels(table);
         for (i, l) in self.limits.iter().enumerate() {
             let known = table
                 .channels
                 .iter()
                 .any(|c| c.enabled && c.role != ChannelRole::Drive && c.index == l.channel);
-            if !known {
+            if refuse_control_limits && controls.contains(&l.channel) {
+                r.errors.push(Item::channel(
+                    "limit_on_control_channel",
+                    Some(l.channel),
+                    format!(
+                        "limit {i} names channel {}, which is a control channel; a limit \
+                         channel is another enabled input",
+                        l.channel
+                    ),
+                ));
+            } else if !known {
                 r.errors.push(Item::channel(
                     "limit_unknown_channel",
                     Some(l.channel),
@@ -1072,6 +1274,8 @@ impl WireConfig {
         t.drive_ceiling_vrms = c.drive_ceiling_vrms;
         t.drive_abort_vrms = c.drive_abort_vrms;
         t.hinv.damping = c.damping;
+        t.hinv.trust_coherence_floor = c.trust_coherence;
+        t.hinv.trust_h_floor_frac = c.trust_h_floor_frac;
         t.divergence_loops = c.max_loops_out.max(1) as u32;
         t.max_lines_out = c.max_lines_out.max(0) as usize;
         t.coherence_floor = c.coherence_floor;
@@ -1144,6 +1348,11 @@ impl WireConfig {
     }
 }
 
+/// The trust gate's gain floor (`trust_h_floor_frac`) from which configure
+/// warns that it may hold most of the band: a line 6 dB under the in-band peak
+/// is held.
+const TRUST_FLOOR_WARNING: f64 = 0.5;
+
 /// The grid checks, at the requested rate (configure) or the rate the station
 /// programmed (arm).
 pub fn check_grid(r: &mut Report, band: (f64, f64), grid: &Grid) {
@@ -1204,6 +1413,8 @@ pub fn field_words(field: &str) -> String {
         "db" => "The level",
         "damping" => "Damping",
         "coherence_floor" => "The coherence floor",
+        "trust_coherence" => "The trust gate's coherence floor",
+        "trust_h_floor_frac" => "The trust gate's gain floor",
         "drive_ceiling_vrms" => "The drive ceiling",
         "drive_abort_vrms" => "The drive abort",
         "max_loops_out" => "The diverging loops before an abort",
@@ -1477,6 +1688,66 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_weight_is_refused_even_when_the_sum_stays_positive() {
+        let mut t = table_with_monitor();
+        t.channels[1].role = ChannelRole::Control;
+        let mut v = golden_config();
+        v["limits"] = json!([]);
+        v["control"]["weights"] =
+            json!([{"channel": 1, "weight": 1}, {"channel": 2, "weight": -0.5}]);
+        let (r, d) = parse(&v).unwrap().check(&t);
+        assert!(d.is_none());
+        let neg = r
+            .errors
+            .iter()
+            .find(|i| i.reason == "weight_negative")
+            .unwrap_or_else(|| panic!("weight_negative missing from {:?}", reasons(&r.errors)));
+        assert_eq!(
+            neg.at,
+            crate::table::At::Field("control.weights[1].weight".into())
+        );
+        // A zero weight is not negative: it leaves that control out of the composite.
+        v["control"]["weights"] = json!([{"channel": 1, "weight": 1}, {"channel": 2, "weight": 0}]);
+        let (r, _) = parse(&v).unwrap().check(&t);
+        assert!(r.errors.is_empty(), "{:?}", reasons(&r.errors));
+    }
+
+    #[test]
+    fn a_weight_on_a_monitor_row_is_refused_and_does_not_make_it_a_control() {
+        let mut v = golden_config();
+        v["control"]["weights"] = json!([{"channel": 1, "weight": 1}, {"channel": 2, "weight": 1}]);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_none());
+        assert!(reasons(&r.errors).contains(&"weight_unknown_channel"));
+        assert_eq!(WireConfig::control_channels(&table_with_monitor()), vec![1]);
+    }
+
+    #[test]
+    fn a_limit_on_a_control_channel_is_refused() {
+        let mut v = golden_config();
+        v["limits"][0]["channel"] = json!(1);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_none());
+        let item = r
+            .errors
+            .iter()
+            .find(|i| i.reason == "limit_on_control_channel")
+            .unwrap_or_else(|| {
+                panic!(
+                    "limit_on_control_channel missing from {:?}",
+                    reasons(&r.errors)
+                )
+            });
+        assert_eq!(item.at, crate::table::At::Channel(Some(1)));
+        assert!(!reasons(&r.errors).contains(&"limit_unknown_channel"));
+        // The monitor the golden configuration limits is still accepted.
+        let (r, _) = parse(&golden_config())
+            .unwrap()
+            .check(&table_with_monitor());
+        assert!(r.errors.is_empty(), "{:?}", reasons(&r.errors));
+    }
+
+    #[test]
     fn a_wrong_type_is_bad_params_naming_the_parameter() {
         let mut v = golden_config();
         v["acquisition"]["n_pts"] = json!("2048");
@@ -1521,6 +1792,54 @@ mod tests {
     /// The identification is relative to the reference: the build hands the
     /// controller `pretest.level_db` and `start_vrms` (2026-11-01, bench finding
     /// 1), and a start above the ceiling is a named item.
+    /// The law's trust gate is set from the configuration, with Mixed Mode's names, and
+    /// out-of-range values are named items. Before, Random had no way to set it, so a
+    /// line under 5 percent of the in-band peak gain could never be corrected.
+    #[test]
+    fn the_trust_gate_is_configurable_and_checked() {
+        let t = parse(&golden_config())
+            .unwrap()
+            .build(&table_with_monitor())
+            .unwrap()
+            .test;
+        assert_eq!(
+            t.hinv.trust_h_floor_frac, 0.0,
+            "the gain floor is off by default"
+        );
+        assert_eq!(
+            t.hinv.trust_coherence_floor, 0.5,
+            "the default is unchanged"
+        );
+
+        let mut v = golden_config();
+        v["control"]["trust_h_floor_frac"] = json!(0.01);
+        v["control"]["trust_coherence"] = json!(0.3);
+        let t = parse(&v)
+            .unwrap()
+            .build(&table_with_monitor())
+            .unwrap()
+            .test;
+        assert_eq!(t.hinv.trust_h_floor_frac, 0.01);
+        assert_eq!(t.hinv.trust_coherence_floor, 0.3);
+
+        let mut v = golden_config();
+        v["control"]["trust_h_floor_frac"] = json!(1.0);
+        v["control"]["trust_coherence"] = json!(-0.1);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let at: Vec<&crate::table::At> = r
+            .errors
+            .iter()
+            .filter(|i| i.reason == "out_of_range")
+            .map(|i| &i.at)
+            .collect();
+        for field in ["control.trust_h_floor_frac", "control.trust_coherence"] {
+            assert!(
+                at.contains(&&crate::table::At::Field(field.into())),
+                "{field} missing from {at:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_identification_level_is_relative_to_the_reference() {
         let cfg = parse(&golden_config()).unwrap();
@@ -1568,6 +1887,181 @@ mod tests {
             .errors
             .iter()
             .any(|i| i.at == crate::table::At::Field("control.pretest.level_db".into())));
+    }
+
+    fn field_item<'a>(items: &'a [Item], field: &str) -> Option<&'a Item> {
+        items
+            .iter()
+            .find(|i| i.at == crate::table::At::Field(field.into()))
+    }
+
+    /// An automatic schedule with no time at full level never runs at full level:
+    /// it reached full level, took the shutdown ramp at once and read completed.
+    /// Red before: accepted.
+    #[test]
+    fn an_auto_schedule_with_no_time_at_full_level_is_refused() {
+        let mut v = golden_config();
+        v["schedule"]["full_level_s"] = json!(0);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_none());
+        let item = field_item(&r.errors, "schedule.full_level_s").expect("refused by field");
+        assert_eq!(item.reason, "out_of_range");
+        assert!(item.message.contains("above 0"), "{}", item.message);
+
+        // In manual it is legal, and said: handed to auto at full level, the run
+        // would end at once.
+        v["schedule"]["mode"] = json!("manual");
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_some(), "{:?}", r.errors);
+        assert_eq!(reasons(&r.warnings), ["no_time_at_full_level"]);
+    }
+
+    /// Settings that can never work as meant are refused: a 0 g2/Hz anchor (the
+    /// run ends in a divergence abort) and a band of [0, 0]. Red before: accepted.
+    #[test]
+    fn a_zero_anchor_and_a_zero_band_are_refused() {
+        let mut v = golden_config();
+        v["profile"]["breakpoints"][2]["psd_g2_hz"] = json!(0);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let item = r
+            .errors
+            .iter()
+            .find(|i| i.reason == "psd_zero")
+            .expect("a zero anchor is refused");
+        assert_eq!(item.at, crate::table::At::Row(2));
+
+        let mut v = golden_config();
+        v["profile"]["abort_db"] = json!([0, 0]);
+        v["profile"]["breakpoints"][2]["alarm_db"] = json!([0, 0]);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let zero: Vec<&Item> = r
+            .errors
+            .iter()
+            .filter(|i| i.reason == "band_zero")
+            .collect();
+        assert_eq!(zero.len(), 2, "{:?}", r.errors);
+        assert!(zero
+            .iter()
+            .any(|i| i.at == crate::table::At::Field("profile.abort_db".into())));
+        assert!(zero.iter().any(|i| i.at == crate::table::At::Row(2)));
+    }
+
+    /// Settings that are legal but do not do what they say are warned: zero lines
+    /// out (it trips at one), a drive abort above the ceiling (the ceiling holds
+    /// the drive under it, so it never fires) and a dwell on the last level (full
+    /// level is held for full_level_s). Red before: no warnings.
+    #[test]
+    fn settings_that_do_not_do_what_they_say_are_warned() {
+        let mut v = golden_config();
+        v["control"]["max_lines_out"] = json!(0);
+        v["control"]["drive_abort_vrms"] = json!(3);
+        v["schedule"]["levels"][2]["dwell_s"] = json!(10);
+        let (r, d) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(d.is_some(), "{:?}", r.errors);
+        let mut got = reasons(&r.warnings);
+        got.sort_unstable();
+        assert_eq!(
+            got,
+            [
+                "abort_above_ceiling",
+                "last_dwell_ignored",
+                "max_lines_out_zero"
+            ]
+        );
+        assert!(field_item(&r.warnings, "control.max_lines_out").is_some());
+        assert!(field_item(&r.warnings, "control.drive_abort_vrms").is_some());
+        assert!(field_item(&r.warnings, "schedule.levels.2.dwell_s").is_some());
+
+        // An abort at or under the ceiling can fire: no warning.
+        v["control"]["drive_abort_vrms"] = json!(2.5);
+        v["control"]["max_lines_out"] = json!(1);
+        v["schedule"]["levels"][2]["dwell_s"] = Value::Null;
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+    }
+
+    /// A start above the identification ceiling the operator never gave: the
+    /// message says 0.01 V rms is the default start. Red before: it read as if
+    /// the operator had set 0.01.
+    #[test]
+    fn the_start_refusal_names_the_default_start() {
+        let mut v = golden_config();
+        v["control"]["pretest"] = json!({"max_vrms": 0.005});
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let item = field_item(&r.errors, "control.pretest.start_vrms").expect("refused");
+        assert!(
+            item.message.contains("default") && item.message.contains("0.01"),
+            "{}",
+            item.message
+        );
+        // Given, it says nothing of a default.
+        v["control"]["pretest"]["start_vrms"] = json!(0.01);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        let item = field_item(&r.errors, "control.pretest.start_vrms").expect("refused");
+        assert!(!item.message.contains("default"), "{}", item.message);
+    }
+
+    #[test]
+    fn a_drive_abort_at_or_under_the_identification_start_is_a_warning() {
+        let field = |r: &Report| {
+            r.warnings
+                .iter()
+                .find(|i| i.reason == "drive_abort_under_start")
+                .cloned()
+        };
+        let mut v = golden_config();
+        v["control"]["pretest"]["start_vrms"] = json!(0.05);
+        v["control"]["drive_abort_vrms"] = json!(0.02);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(
+            r.errors.is_empty(),
+            "a warning, not an error: {:?}",
+            r.errors
+        );
+        let item = field(&r).expect("the drive abort under the start drive is named");
+        assert_eq!(
+            item.at,
+            crate::table::At::Field("control.drive_abort_vrms".into())
+        );
+        assert!(
+            item.message.contains("control.drive_abort_vrms")
+                && item.message.contains("control.pretest.start_vrms")
+                && item.message.contains("20.0 mV")
+                && item.message.contains("50.0 mV"),
+            "{}",
+            item.message
+        );
+
+        v["control"]["drive_abort_vrms"] = json!(0.5);
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(field(&r).is_none(), "an abort over the start is quiet");
+        v["control"]["drive_abort_vrms"] = Value::Null;
+        let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+        assert!(field(&r).is_none(), "no abort, nothing to warn");
+    }
+
+    #[test]
+    fn a_high_trust_gate_gain_floor_is_a_warning() {
+        let held = |frac: f64| {
+            let mut v = golden_config();
+            v["control"]["trust_h_floor_frac"] = json!(frac);
+            let (r, _) = parse(&v).unwrap().check(&table_with_monitor());
+            assert!(r.errors.is_empty(), "{:?}", r.errors);
+            r.warnings
+                .iter()
+                .find(|i| i.reason == "trust_floor_holds_band")
+                .cloned()
+        };
+        let item = held(0.9).expect("a 0.9 gain floor is named");
+        assert_eq!(
+            item.at,
+            crate::table::At::Field("control.trust_h_floor_frac".into())
+        );
+        assert!(item.message.contains("0.9"), "{}", item.message);
+        assert!(held(0.5).is_some(), "the warning starts at 0.5");
+        assert!(held(0.0).is_none(), "the default is quiet");
+        assert!(held(0.05).is_none(), "a low floor is quiet");
+        assert!(held(0.49).is_none());
     }
 
     #[test]

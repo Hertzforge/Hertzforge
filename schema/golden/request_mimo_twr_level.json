@@ -1,0 +1,8 @@
+{
+ "type": "request",
+ "id": 42,
+ "method": "mimo_twr.level",
+ "params": {
+  "rung": 0
+ }
+}

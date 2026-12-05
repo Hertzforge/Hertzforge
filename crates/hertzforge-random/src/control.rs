@@ -37,7 +37,7 @@
 //!   are EXCLUDED from the mean-preserving renormalization set, so the shape loop may
 //!   not re-inflate a bin the notch is holding down or a bin it does not trust.
 
-use hertzforge_dsp::frf::{h_inverse_regularized, suggest_epsilon};
+use hertzforge_dsp::frf::h_inverse_regularized;
 use hertzforge_dsp::sine::AmplitudeServo;
 use serde::{Deserialize, Serialize};
 
@@ -95,10 +95,11 @@ pub struct LoopInputs<'a> {
     pub target_psd: &'a [f64],
     /// Measured composite control PSD (post-[`composite_psd`]), same grid, `g^2/Hz`.
     pub measured_psd: &'a [f64],
-    /// Per-bin plant gain magnitude-squared `|H|^2` estimate (drive->response).
+    /// Per-bin plant gain magnitude-squared `|H|^2` estimate (drive->response):
+    /// the H1 estimate `|Gxy|^2/Gxx^2`, which response noise does not bias.
     pub h_mag2: &'a [f64],
     /// Per-bin ordinary coherence `gamma^2` in `[0,1]` from
-    /// [`hertzforge_dsp::frf::h_estimate_hv_with_coherence`].
+    /// [`hertzforge_dsp::frf::h_estimate_h1_with_coherence`].
     pub coherence: &'a [f64],
     /// The controller's current overall level in dB (0 dB = full shaped target).
     pub current_level_db: f64,
@@ -343,24 +344,27 @@ pub trait ControlLaw {
 // =============================================================================
 
 /// How multiple control channels combine into the single composite PSD the law
-/// controls to. Weights are normalized to sum 1 before use, so
-/// they express RELATIVE emphasis, not absolute scale.
+/// controls to. Weights express RELATIVE emphasis, not absolute scale: the
+/// weighted average normalizes them to sum 1, and min/max scale them relative to
+/// the largest weight (so equal weights leave the channel PSDs unscaled).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CompositeMode {
     /// Weighted average per bin: `sum_i w_i * psd_i[k]` (weights normalized). The
     /// standard multi-point average control: the loop drives the weighted MEAN of the
     /// control points to target.
     WeightedAvg,
-    /// Per-bin MIN of the weighted channel PSDs: `min_i (w_i * psd_i[k])`. Controls
-    /// so the QUIETEST (weighted) point reaches target - the loop keeps pushing until
-    /// the weakest control point is satisfied (drives everything else higher). The
-    /// weighting is applied to each channel's PSD BEFORE the min so a de-emphasized
-    /// (small weight) channel is less likely to be the binding minimum.
+    /// Per-bin MIN of the weighted channel PSDs: `min_i (w_i / w_max * psd_i[k])`.
+    /// Controls so the QUIETEST (weighted) point reaches target - the loop keeps
+    /// pushing until the weakest control point is satisfied (drives everything else
+    /// higher). The weighting is applied to each channel's PSD BEFORE the min so a
+    /// de-emphasized (small weight) channel is less likely to be the binding minimum;
+    /// equally weighted channels are compared unscaled.
     Min,
-    /// Per-bin MAX of the weighted channel PSDs: `max_i (w_i * psd_i[k])`. Controls so
-    /// the LOUDEST (weighted) point does not exceed target - the protective mode that
-    /// backs off as soon as any control point is at target. Weighting applied before
-    /// the max, so an up-weighted channel dominates the max sooner.
+    /// Per-bin MAX of the weighted channel PSDs: `max_i (w_i / w_max * psd_i[k])`.
+    /// Controls so the LOUDEST (weighted) point does not exceed target - the
+    /// protective mode that backs off as soon as any control point is at target.
+    /// Weighting applied before the max, so an up-weighted channel dominates the max
+    /// sooner; equally weighted channels are compared unscaled.
     Max,
 }
 
@@ -369,16 +373,17 @@ pub enum CompositeMode {
 ///
 /// # Semantics (precise)
 ///
-/// Weights are normalized so `sum w_i == 1` (a zero-sum or all-negative weight set is
-/// rejected). Let `p_i[k]` be channel `i`'s PSD at bin `k`.
+/// A zero-sum or all-negative weight set is rejected. Let `p_i[k]` be channel `i`'s
+/// PSD at bin `k`, `W = sum_i w_i` and `w_max = max_i w_i`.
 ///
-/// - [`CompositeMode::WeightedAvg`]: `composite[k] = sum_i w_i * p_i[k]`.
-/// - [`CompositeMode::Min`]: `composite[k] = min_i (w_i * p_i[k])`.
-/// - [`CompositeMode::Max`]: `composite[k] = max_i (w_i * p_i[k])`.
+/// - [`CompositeMode::WeightedAvg`]: `composite[k] = sum_i (w_i / W) * p_i[k]`.
+/// - [`CompositeMode::Min`]: `composite[k] = min_i ((w_i / w_max) * p_i[k])`.
+/// - [`CompositeMode::Max`]: `composite[k] = max_i ((w_i / w_max) * p_i[k])`.
 ///
-/// Min/Max operate on the WEIGHTED channel PSDs (`w_i * p_i[k]`), not the raw ones,
-/// so the weighting still expresses emphasis in those modes: down-weighting a channel
-/// makes it a less likely binding min and a less likely dominating max.
+/// Min/Max operate on the WEIGHTED channel PSDs, scaled relative to the LARGEST
+/// weight: equal weights leave every PSD unscaled, so `max` is the loudest control
+/// and `min` the quietest, whatever the number of controls. Down-weighting a channel
+/// still makes it a less likely binding min and a less likely dominating max.
 ///
 /// Returns [`ControlError::BadComposite`] on zero channels, a channel/weight count
 /// mismatch, a ragged grid, or a non-positive normalizer.
@@ -418,6 +423,9 @@ pub fn composite_psd(
         )));
     }
     let wnorm: Vec<f64> = weights.iter().map(|&w| w / wsum).collect();
+    // Min/max scale relative to the largest weight (positive, since the sum is).
+    let wmax = weights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let wrel: Vec<f64> = weights.iter().map(|&w| w / wmax).collect();
 
     let mut out = vec![0.0f64; n];
     match mode {
@@ -431,7 +439,7 @@ pub fn composite_psd(
         CompositeMode::Min => {
             for (k, o) in out.iter_mut().enumerate() {
                 let mut m = f64::INFINITY;
-                for (ch, &w) in channels.iter().zip(wnorm.iter()) {
+                for (ch, &w) in channels.iter().zip(wrel.iter()) {
                     m = m.min(w * ch[k]);
                 }
                 *o = m;
@@ -440,7 +448,7 @@ pub fn composite_psd(
         CompositeMode::Max => {
             for (k, o) in out.iter_mut().enumerate() {
                 let mut m = f64::NEG_INFINITY;
-                for (ch, &w) in channels.iter().zip(wnorm.iter()) {
+                for (ch, &w) in channels.iter().zip(wrel.iter()) {
                     m = m.max(w * ch[k]);
                 }
                 *o = m;
@@ -615,22 +623,25 @@ impl NotchSet {
 /// converged `hertzforge-demo` trim, with the trust/clamp/divergence gates active.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HinvConfig {
-    /// Tikhonov epsilon for the H-inverse seed. `None` = use the
-    /// [`hertzforge_dsp::frf::suggest_epsilon`] `(beta*Hmax)^2` policy with
-    /// [`Self::suggest_beta`]. `Some(eps)` uses `eps` directly (Tikhonov
-    /// owns inversion softening).
+    /// Tikhonov epsilon for the H-inverse seed, in `|H|^2` units. `None` (the
+    /// default) seeds from the exact inverse on every line with a measured gain
+    /// (`|H|^2` finite and above 0). When the operator sets a trust gain floor
+    /// ([`Self::trust_h_floor_frac`] above 0), the exact inverse stops at the
+    /// floor and the lines below it are seeded from the floor's gain.
+    /// `Some(eps)` uses `conj(H)/(|H|^2 + eps)` on every line, as the operator
+    /// chose.
     pub lambda: Option<f64>,
-    /// The `beta` fed to [`hertzforge_dsp::frf::suggest_epsilon`] when `lambda` is `None`
-    /// (the fraction of peak `|H|` below which the plant is treated as un-driveable).
-    pub suggest_beta: f64,
     /// Measurement TRUST gate: coherence floor. A bin with coherence
     /// below this SKIPS its shape-trim update this iteration (drive shape held).
     /// Default 0.5.
     pub trust_coherence_floor: f64,
-    /// Measurement TRUST gate: `|H|` floor as a fraction of the peak in-band `|H|`.
-    /// A bin whose `|H|` is below `trust_h_floor_frac * max|H|` SKIPS
-    /// its trim update (untrusted low-gain bin). Default 0.05. A bin failing EITHER
-    /// floor is untrusted.
+    /// Measurement TRUST gate: optional `|H|` floor as a fraction of the peak
+    /// in-band `|H|`. Default 0, which is off: a line is held for low coherence
+    /// only, so a coherent line of low plant gain is seeded from its exact
+    /// inverse and trimmed like any other. Above 0, a bin whose `|H|` is below
+    /// `trust_h_floor_frac * max|H|` also SKIPS its trim update, and a bin
+    /// failing EITHER floor is untrusted. A bin with no measured gain (`|H|^2`
+    /// zero or not finite) is always untrusted.
     pub trust_h_floor_frac: f64,
     /// Maximum per-bin shape-trim step magnitude, dB per iteration.
     /// Every trim step is clamped to `+/- this`. Default 2.0.
@@ -674,9 +685,8 @@ impl Default for HinvConfig {
     fn default() -> Self {
         HinvConfig {
             lambda: None,
-            suggest_beta: 0.05,
             trust_coherence_floor: 0.5,
-            trust_h_floor_frac: 0.05,
+            trust_h_floor_frac: 0.0,
             max_correction_db_per_iter: 2.0,
             svd_keep: None,
             damping: 4.0,
@@ -704,12 +714,6 @@ impl HinvConfig {
             }
         }
         let in_open01 = |x: f64| x > 0.0 && x < 1.0;
-        if !in_open01(self.suggest_beta) {
-            return Err(ControlError::BadConfig(format!(
-                "suggest_beta must be in (0,1) (got {})",
-                self.suggest_beta
-            )));
-        }
         if self.trust_coherence_floor.is_nan() || !(0.0..=1.0).contains(&self.trust_coherence_floor)
         {
             return Err(ControlError::BadConfig(format!(
@@ -799,10 +803,10 @@ pub struct HinvKnob {
 
 impl HinvConfig {
     /// The operator knobs, in form order: the [`HinvConfig`] fields an operator
-    /// sets today. The rest (`suggest_beta`, the `servo_*` settings) are not
+    /// sets today. The rest (the `servo_*` settings) are not
     /// operator knobs, and `svd_keep` has no effect on a single-output law.
     ///
-    /// `lambda` is `None` (the suggest policy) when its knob is 0.
+    /// `lambda` is `None` (the floored exact inverse) when its knob is 0.
     pub const KNOBS: &'static [HinvKnob] = &[
         HinvKnob {
             key: "damping",
@@ -840,8 +844,9 @@ impl HinvConfig {
         HinvKnob {
             key: "trust_h_floor_frac",
             label: "Trust gain floor",
-            help: "A line whose plant gain is below this fraction of the in-band peak holds \
-                   its shape this loop.",
+            help: "Off at 0, the default: a line is held for low coherence only. Above 0, a \
+                   line whose plant gain is below this fraction of the in-band peak also \
+                   holds its shape.",
             unit: "",
             kind: KnobKind::Number,
             min: 0.0,
@@ -852,8 +857,10 @@ impl HinvConfig {
             key: "lambda",
             label: "Inversion regularization",
             help: "Regularization of the plant inverse the starting drive is shaped from, in \
-                   the plant's power-gain units. 0 chooses it from the plant: the square of a \
-                   twentieth of the peak gain.",
+                   the plant's power-gain units. 0 inverts the plant exactly on every line \
+                   with a measured gain. With a trust gain floor set, the exact inverse stops \
+                   at the floor and the lines below it are shaped as if their gain were the \
+                   floor.",
             unit: "",
             kind: KnobKind::Number,
             min: 0.0,
@@ -890,7 +897,7 @@ impl HinvConfig {
 
     /// Set the knob `key` to `value`. Rejects a key that is not a knob, a value
     /// outside the knob's range, and a fractional value for a whole-number knob,
-    /// leaving the config unchanged. `lambda` 0 is the suggest policy (`None`).
+    /// leaving the config unchanged. `lambda` 0 is the floored exact inverse (`None`).
     pub fn set_knob(&mut self, key: &str, value: f64) -> Result<(), ControlError> {
         let Some(k) = Self::KNOBS.iter().find(|k| k.key == key) else {
             return Err(ControlError::BadConfig(format!("`{key}` is not a knob")));
@@ -925,9 +932,11 @@ impl HinvConfig {
 /// # Structure (the demo trim, hardened)
 ///
 /// - **Seed** ([`Self::init`]): from the low-level system-ID measurement, seed the
-///   per-bin drive shape from the Tikhonov-regularized plant inverse so the RESPONSE
-///   matches the target: `shape[k] = target[k] / |H|^2[k]` (Tikhonov softens the
-///   divide at anti-resonances). Only in-band bins are ever driven.
+///   per-bin drive shape from the plant inverse so the RESPONSE matches the
+///   target: `shape[k] = target[k] / |H|^2[k]`, exact on every line with a
+///   measured gain (down to the trust gate's gain floor when the operator sets
+///   one, with `|H|^2` held at the floor below it), or Tikhonov-regularized when
+///   the operator sets `lambda`. Only in-band bins are ever driven.
 /// - **Level** ([`Self::iterate`]): a scalar [`hertzforge_dsp::sine::AmplitudeServo`]
 ///   holds the in-band RMS on target - velocity-form dB PI, rate-clamped, with the
 ///   fault-hold on a dead measurement and an absolute drive ceiling. It owns the
@@ -939,16 +948,43 @@ impl HinvConfig {
 ///   renormalization set, with every step clamped to `max_correction_db_per_iter`
 ///   and divergence tracked per bin.
 ///
-/// # Trust gate vs Tikhonov (the reconciliation)
+/// # Seed floor vs trust gate
 ///
-/// These are DIFFERENT mechanisms and both are active:
+/// These are DIFFERENT mechanisms that share one optional gain floor,
+/// `trust_h_floor_frac`, which is off (0) by default:
 ///
-/// - **Tikhonov** (`lambda`) softens the INVERSION: at a low-`|H|` bin it attenuates
-///   the seed drive toward zero (never "holds"). This is the one-shot seed policy.
-/// - **The trust gate** (`trust_coherence_floor`, `trust_h_floor_frac`) decides each
-///   ITERATION whether a bin's shape-trim UPDATE applies: an untrusted bin's drive
-///   shape is HELD (not chased into noise). The scalar servo still owns level with
-///   its own fault-hold, so a globally dead measurement still freezes the level.
+/// - **The seed** is the one-shot INVERSION: every line with a measured gain is
+///   seeded exactly, so the starting drive is not short of `target / |H|^2`
+///   where the plant gain rolls off. With a gain floor set, a line whose `|H|`
+///   is below `trust_h_floor_frac * max|H|` is seeded at the floor's inverse
+///   gain instead of its own. An explicit `lambda` replaces this with Tikhonov
+///   softening, which attenuates the seed toward zero at a low-`|H|` line.
+/// - **The trust gate** (`trust_coherence_floor`, and `trust_h_floor_frac` when
+///   set) decides each ITERATION whether a bin's shape-trim UPDATE applies: an
+///   untrusted bin's drive shape is HELD (not chased into noise). The scalar
+///   servo still owns level with its own fault-hold, so a globally dead
+///   measurement still freezes the level.
+///
+/// # A new gain for a line
+///
+/// The caller may hand the law a new `|H|^2` for a line during the run: the
+/// run service does so when a line the trust gate held at the identification
+/// is measured coherent at test level and released. A trusted line whose
+/// `|H|^2` differs from the one its shape was last seeded from is seeded
+/// again: its shape moves toward the seed rule's inverse of the new gain at
+/// the present level, `target * (level / drive scale)^2 / |H|^2`, by at most
+/// `max_correction_db_per_iter` a loop (undamped, so a line several dB off
+/// arrives in a few loops). While it moves it is outside the mean-preserving
+/// set, as a held or notched line is: a low-gain line's shape is many times
+/// the others', and its rise shared out would pull the rest of the band down.
+/// Once there the trim corrects it like any other line, and the level servo
+/// holds the in-band rms throughout. A line whose gain never changes is
+/// never seeded again.
+///
+/// What bounds the drive a coherent low-gain line takes is the run's overall
+/// drive rms ceiling, which scales the whole drive down uniformly, and the
+/// trim's per-loop step clamp with its divergence accounting; no per-line
+/// bound applies.
 pub struct HinvLaw {
     cfg: HinvConfig,
     target: Vec<f64>,
@@ -982,6 +1018,12 @@ pub struct HinvLaw {
     /// The damped per-bin trim gain, `1 / (1 + cfg.damping)`, precomputed at
     /// construction (see `HinvConfig::damping`).
     trim_gain: f64,
+    /// Per line, the `|H|^2` its shape was last seeded from (see "A new gain
+    /// for a line" above). Set at [`ControlLaw::init`].
+    seeded_h2: Vec<f64>,
+    /// Per line, the shape a line seeded again is moving to, at most
+    /// `max_correction_db_per_iter` a loop; 0 when none is pending.
+    reseed_goal: Vec<f64>,
 }
 
 impl HinvLaw {
@@ -996,8 +1038,8 @@ impl HinvLaw {
         regularized inverse of the identified plant, so the response starts on the target \
         shape. Each loop a level servo holds the in-band RMS on target and a per-line trim \
         flattens the remaining error while keeping the in-band mean, a damped step at a time \
-        and never more than the largest step. Lines with low coherence or low plant gain hold \
-        their shape instead of chasing noise, and lines the limiter holds down are left alone.";
+        and never more than the largest step. Lines with low coherence hold their shape \
+        instead of chasing noise, and lines the limiter holds down are left alone.";
 
     /// Build the law for a `target` PSD line grid and in-band window `band = [lo,hi)`.
     /// Validates the config; returns [`ControlError`] on a bad knob or band.
@@ -1044,6 +1086,8 @@ impl HinvLaw {
             band,
             initialized: false,
             trim_gain,
+            seeded_h2: vec![0.0; n],
+            reseed_goal: vec![0.0; n],
         })
     }
 
@@ -1128,8 +1172,11 @@ impl HinvLaw {
     }
 
     /// Compute the untrusted-bin set for this measurement: a bin is
-    /// untrusted if coherence < floor OR `|H| < h_floor_frac * max_inband|H|`.
-    /// `|H|` is `sqrt(h_mag2)`; the peak is taken over the in-band window only.
+    /// untrusted if coherence < floor, OR (with a gain floor set,
+    /// `h_floor_frac > 0`) `|H| < h_floor_frac * max_inband|H|`, OR it has no
+    /// measured gain (`|H|^2` zero or not finite: the trim cannot move a line
+    /// the seed gave no drive). `|H|` is `sqrt(h_mag2)`; the peak is taken over
+    /// the in-band window only.
     fn untrusted_mask(&self, inputs: &LoopInputs) -> Vec<bool> {
         let (lo, hi) = self.band;
         let hi = hi.min(inputs.h_mag2.len());
@@ -1138,40 +1185,127 @@ impl HinvLaw {
         let n = inputs.nbins();
         let mut mask = vec![false; n];
         for (k, m) in mask.iter_mut().enumerate().take(hi).skip(lo) {
+            let h2 = inputs.h_mag2[k];
             let low_coh = inputs.coherence[k] < self.cfg.trust_coherence_floor;
-            let low_h = inputs.h_mag2[k] < h_floor2;
-            *m = low_coh || low_h;
+            let no_gain = !(h2.is_finite() && h2 > 0.0);
+            let low_h = h_floor2 > 0.0 && h2 < h_floor2;
+            *m = low_coh || no_gain || low_h;
         }
         mask
     }
 
-    /// Seed the drive shape from the Tikhonov-regularized plant inverse over the
-    /// in-band window (Tikhonov owns the inversion softening).
+    /// Seed the drive shape from the plant inverse over the in-band window:
+    /// `shape[k] = target[k] / |H|^2[k]`.
+    ///
+    /// With no `lambda` the inverse is exact on every line whose `|H|^2` is finite
+    /// and above 0. When the operator sets a trust gain floor, it is exact only at
+    /// or above `(trust_h_floor_frac * Hmax)^2`, with `Hmax` the in-band peak (the
+    /// floor [`Self::untrusted_mask`] uses), and a line below the floor is seeded
+    /// as if its gain were the floor. A line whose `|H|^2` is zero or not finite
+    /// gets no drive, and so does a line whose inverse overflows.
+    ///
+    /// An explicit `lambda` is the operator's Tikhonov regularization and is
+    /// honored as given: `|Hinv|^2 = |H|^2 / (|H|^2 + lambda)^2`.
     fn seed_shape(&mut self, inputs: &LoopInputs) {
         let (lo, hi) = self.band;
         let hi = hi.min(inputs.h_mag2.len());
-        // Build a complex H with zero phase from |H|^2 (phase is irrelevant to the
-        // magnitude-only SISO seed; h_inverse_regularized only uses |H|^2 in its
-        // denominator, and for a real (re,0) input returns a real inverse).
-        let h: Vec<(f64, f64)> = inputs.h_mag2[lo..hi]
-            .iter()
-            .map(|&h2| (h2.max(0.0).sqrt(), 0.0))
-            .collect();
-        // Epsilon: explicit lambda, else the suggest_epsilon (beta*Hmax)^2 policy on
-        // the IN-BAND H only (out-of-band bins carry no drive so their |H| is noise-
-        // dominated and would blow up a whole-spectrum epsilon - hertzforge-demo lesson).
-        let eps = match self.cfg.lambda {
-            Some(l) => l.max(1e-30),
-            None => suggest_epsilon(&h, self.cfg.suggest_beta).max(1e-30),
-        };
-        let hinv = h_inverse_regularized(&h, eps);
         for s in self.shape.iter_mut() {
             *s = 0.0;
         }
-        // shape[k] = target[k] * |Hinv[k]|^2  (=> response = |H|^2 * drive ~ target).
-        for (i, k) in (lo..hi).enumerate() {
-            let (re, im) = hinv[i];
-            self.shape[k] = (self.target[k] * (re * re + im * im)).max(0.0);
+        match self.cfg.lambda {
+            Some(l) => {
+                // Build a complex H with zero phase from |H|^2 (phase is irrelevant
+                // to the magnitude-only SISO seed; h_inverse_regularized only uses
+                // |H|^2 in its denominator, and for a real (re,0) input returns a
+                // real inverse).
+                let h: Vec<(f64, f64)> = inputs.h_mag2[lo..hi]
+                    .iter()
+                    .map(|&h2| (h2.max(0.0).sqrt(), 0.0))
+                    .collect();
+                let hinv = h_inverse_regularized(&h, l.max(1e-30));
+                // shape[k] = target[k] * |Hinv[k]|^2  (=> response = |H|^2 * drive ~ target).
+                for (i, k) in (lo..hi).enumerate() {
+                    let (re, im) = hinv[i];
+                    self.shape[k] = (self.target[k] * (re * re + im * im)).max(0.0);
+                }
+            }
+            None => {
+                let floor2 = self.seed_floor2(inputs);
+                for k in lo..hi {
+                    if let Some(s) = self.seed_line(k, inputs.h_mag2[k], floor2) {
+                        self.shape[k] = s;
+                    }
+                }
+            }
+        }
+        self.seeded_h2 = inputs.h_mag2.to_vec();
+        for g in self.reseed_goal.iter_mut() {
+            *g = 0.0;
+        }
+    }
+
+    /// The seed's gain floor, `(trust_h_floor_frac * Hmax)^2` with `Hmax` the
+    /// in-band peak; 0 (off) by default. The floor is taken over the IN-BAND
+    /// window only: out-of-band lines carry no drive, so their `|H|` is
+    /// noise-dominated.
+    fn seed_floor2(&self, inputs: &LoopInputs) -> f64 {
+        let (lo, hi) = self.band;
+        let hi = hi.min(inputs.h_mag2.len());
+        if lo >= hi {
+            return 0.0;
+        }
+        let peak_h2 = inputs.h_mag2[lo..hi].iter().copied().fold(0.0f64, f64::max);
+        self.cfg.trust_h_floor_frac.powi(2) * peak_h2
+    }
+
+    /// One line's seed shape from its gain `h2` with no `lambda`: `target /
+    /// |H|^2`, with `|H|^2` raised to `floor2` when a floor is set. `None` for
+    /// a line with no measured gain or whose inverse overflows.
+    fn seed_line(&self, k: usize, h2: f64, floor2: f64) -> Option<f64> {
+        if !(h2.is_finite() && h2 > 0.0) {
+            return None;
+        }
+        // A floor of 0 (the default, or no in-band peak) is off.
+        let den = if floor2 > 0.0 { h2.max(floor2) } else { h2 };
+        let s = self.target[k] / den;
+        s.is_finite().then_some(s.max(0.0))
+    }
+
+    /// The shape a trusted line handed a new gain moves to: the seed rule's
+    /// inverse of that gain (Tikhonov when the operator set `lambda`), carried
+    /// to the present level so the response it asks for is the scheduled
+    /// target, `target * level_scale^2`, at the servo's present drive scale.
+    /// Lines whose gain is unchanged keep no goal. Records the new gains.
+    fn reseed_changed_gains(&mut self, inputs: &LoopInputs, untrusted: &[bool]) {
+        let (lo, hi) = self.band;
+        let hi = hi.min(inputs.h_mag2.len()).min(self.seeded_h2.len());
+        let floor2 = self.seed_floor2(inputs);
+        let scale = self.servo.drive_scale();
+        let carry = if scale > 0.0 {
+            (self.level_scale / scale).powi(2)
+        } else {
+            0.0
+        };
+        for k in lo..hi {
+            let h2 = inputs.h_mag2[k];
+            if untrusted[k] || h2.to_bits() == self.seeded_h2[k].to_bits() {
+                continue;
+            }
+            self.seeded_h2[k] = h2;
+            let inverse = match self.cfg.lambda {
+                Some(l) if h2.is_finite() && h2 > 0.0 => {
+                    let l = l.max(1e-30);
+                    Some((self.target[k] * h2 / ((h2 + l) * (h2 + l))).max(0.0))
+                }
+                Some(_) => None,
+                None => self.seed_line(k, h2, floor2),
+            };
+            let goal = inverse.map(|s| s * carry).unwrap_or(0.0);
+            self.reseed_goal[k] = if goal.is_finite() && goal > 0.0 {
+                goal
+            } else {
+                0.0
+            };
         }
     }
 
@@ -1199,8 +1333,16 @@ impl HinvLaw {
         let mut divergent_bins = Vec::new();
 
         // The renormalization SET is the trusted, non-notched in-band bins (the
-        // notch exclusion contract). Capture its mean BEFORE trimming.
-        let in_set = |k: usize| -> bool { !untrusted[k] && !inputs.is_notched(k) };
+        // notch exclusion contract), less the lines moving to a new seed this
+        // loop: a planned move, like a held or notched line's hold, is not a
+        // shape correction to share out. A low-gain line's shape is many times
+        // the others', so a re-seeded line in the set would pull every other
+        // line down by most of its own rise. Capture the set's mean BEFORE
+        // trimming.
+        let moving: Vec<bool> = (0..self.shape.len())
+            .map(|k| self.reseed_goal[k] > 0.0 && self.shape[k] > 0.0)
+            .collect();
+        let in_set = |k: usize| -> bool { !untrusted[k] && !inputs.is_notched(k) && !moving[k] };
         let mut set_sum_before = 0.0;
         let mut set_count = 0usize;
         for (k, &s) in self.shape.iter().enumerate().take(hi).skip(lo) {
@@ -1227,6 +1369,22 @@ impl HinvLaw {
                 self.clamp_streak[k] = 0;
                 continue;
             }
+            // A line handed a new gain moves to its new seed at the clamp rate,
+            // undamped; a planned move, so it does not count toward divergence.
+            let goal = self.reseed_goal[k];
+            if goal > 0.0 && self.shape[k] > 0.0 {
+                let raw = goal / self.shape[k];
+                let step = raw.clamp(ratio_lo, ratio_hi);
+                if step == raw {
+                    self.reseed_goal[k] = 0.0;
+                } else {
+                    clamped_bins.push(k);
+                }
+                self.clamp_streak[k] = 0;
+                self.shape[k] = (self.shape[k] * step).max(0.0);
+                continue;
+            }
+            self.reseed_goal[k] = 0.0;
             let meas = inputs.measured_psd[k].max(1e-30);
             // The SCHEDULED per-bin target: the stored line is full-level, the
             // measurement is at the rung - see `level_scale`.
@@ -1271,16 +1429,16 @@ impl HinvLaw {
         // level stays the servo's). A held/notched bin is NOT touched.
         if set_count > 0 {
             let mut set_sum_after = 0.0;
-            for k in lo..hi {
+            for (k, &s) in self.shape.iter().enumerate().take(hi).skip(lo) {
                 if in_set(k) {
-                    set_sum_after += self.shape[k];
+                    set_sum_after += s;
                 }
             }
             if set_sum_after > 0.0 && set_sum_before > 0.0 {
                 let renorm = set_sum_before / set_sum_after;
-                for k in lo..hi {
+                for (k, s) in self.shape.iter_mut().enumerate().take(hi).skip(lo) {
                     if in_set(k) {
-                        self.shape[k] *= renorm;
+                        *s *= renorm;
                     }
                 }
             }
@@ -1346,6 +1504,9 @@ impl ControlLaw for HinvLaw {
         self.servo.update(inband_rms_g, dt);
         let servo_faulted = self.servo.faulted();
 
+        // A trusted line handed a new gain is seeded again from it.
+        self.reseed_changed_gains(inputs, &untrusted);
+
         // Shape trim over trusted, non-notched bins.
         let (untrusted_bins, clamped_bins, divergent_bins) = self.trim_shape(inputs, &untrusted);
 
@@ -1393,9 +1554,9 @@ impl HinvLaw {
         }
         let mut sum = 0.0;
         let mut any_trusted = false;
-        for k in lo..hi {
+        for (k, &p) in inputs.measured_psd.iter().enumerate().take(hi).skip(lo) {
             if !untrusted.get(k).copied().unwrap_or(false) {
-                sum += inputs.measured_psd[k];
+                sum += p;
                 any_trusted = true;
             }
         }

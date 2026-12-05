@@ -66,6 +66,23 @@ sds-control             tests/twr_sim_run.rs                   sim_4_a_ceiling_u
 sds-control             tests/shock_protocol.rs                wrong_mode_and_the_drive_ceiling_on_a_level_move          drive-ceiling  the shock drive ceiling holds on a level move through the protocol
 sds-control             tests/srs_protocol.rs                  wrong_mode_and_the_drive_ceiling_on_a_level_move          drive-ceiling  the SRS drive ceiling holds on a level move through the protocol
 sds-control             tests/mimo_setup_fields.rs             a_prediction_over_a_ceiling_engages_only_on_its_own_acknowledgement  drive-ceiling  a multiple-output run predicted over a ceiling waits for its acknowledgement
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_drive_over_its_ceiling_scales_the_whole_vector  drive-ceiling  a multiple-drive sine drive over its ceiling scales the whole vector
+hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_every_drive_stays_under_its_ceiling_whatever_the_law_asks  drive-ceiling  every multiple-drive sine drive sample stays under its ceiling
+hertzforge-mimo-sine    tests/limit_channel.rs                 mimo_sine_the_backstop_notch_holds_the_article_at_its_bound_and_releases  drive-ceiling  the multiple-drive sine backstop notch holds a limit channel at its bound
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_first_drive_over_its_bound_is_scaled_to_it    drive-ceiling  the first multiple-drive sine drive is bounded
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_over_its_ceiling_is_refused_and_never_played  drive-ceiling  a MIMO TWR drive over its ceiling is refused and never played
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_that_rises_too_far_from_one_play_to_the_next_is_held_to_its_rise  drive-ceiling  a MIMO TWR drive is held to its rise from one play to the next
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_no_line_of_a_played_drive_rises_over_the_line_cap_and_its_ends_stay_at_rest  drive-ceiling  no line of a played MIMO TWR drive rises over the line cap, its ends at rest
+hertzforge-mimo-twr     src/rest.rs                            a_line_left_over_its_cap_after_the_rounds_is_scaled_off_and_nothing_over_it_remains  drive-ceiling  what the MIMO TWR line cap leaves over the cap once its change is tapered is scaled off, never played
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_neither_level_rule_plays_the_structure_over_the_first_rung_before_the_run  drive-ceiling  MIMO TWR identification never plays the structure over the first rung
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_step_up_is_refused_when_the_drive_carried_up_is_over_a_ceiling  drive-ceiling  a MIMO TWR step up over a drive ceiling is refused
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_drive_sample_that_is_not_finite_is_over_every_ceiling  drive-ceiling  a MIMO TWR drive sample that is not finite is over every ceiling
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_drive_over_its_ceiling_or_not_finite_never_reaches_the_station  drive-ceiling  a MIMO TWR drive over its ceiling or not finite never reaches the station
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_non_finite_drive_sample_is_refused_by_the_engine_whatever_the_call_path  drive-ceiling  a MIMO TWR drive sample that is not finite is refused by the engine
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_an_identification_level_over_the_first_rung_is_refused_by_name  drive-ceiling  a MIMO TWR identification level over the first rung is refused
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_a_drive_ceiling_near_the_identification_level_still_identifies_under_it  drive-ceiling  MIMO TWR identification holds each excitation's measured peak under its ceiling
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_identification_rises_from_the_probe_in_bounded_checked_steps  drive-ceiling  MIMO TWR identification rises from the probe in bounded, checked steps
+hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_manual_ladder_goes_down_to_any_rung_and_up_only_as_the_automatic_step_does  drive-ceiling  a MIMO TWR operator jump up goes only where the automatic step would
 
 # ------------------------------------------------------------------ drive abort
 hertzforge-random       tests/service_acceptance.rs            acceptance_i_drive_vrms_abort                             drive-abort    a Random drive past its RMS abort ends the run
@@ -85,6 +102,22 @@ hertzforge-mimo-shock   tests/engine_audit.rs                  mimo_shock_engine
 hertzforge-explorer-host tests/explorer_guards.rs              explorer_a_sample_over_the_ceiling_aborts_drive_vpk       drive-abort    an Explorer drive sample over the ceiling aborts
 sds-control             tests/shock_sim_run.rs                 the_drive_abort_under_the_prediction_ends_the_run_before_a_pulse  drive-abort  the shock drive abort through the control service
 sds-control             tests/srs_sim_run.rs                   the_drive_abort_under_the_prediction_ends_the_run_before_a_pulse  drive-abort  the SRS drive abort through the control service
+hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_a_drive_at_its_abort_ends_the_run_even_past_the_ceiling  drive-abort  a multiple-drive sine drive at its abort ends the run
+hertzforge-mimo-sine    src/guards.rs                          mimo_sine_guard_drive_abort_names_the_drive               drive-abort    the multiple-drive sine drive abort names its drive
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_first_drive_predicted_far_over_the_first_rung_is_refused_before_it_plays  drive-abort  a MIMO TWR first drive predicted far over the first rung never plays
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_the_first_drive_bound_reads_the_model_interpolated_as_the_law_does  drive-abort  the MIMO TWR first-drive bound predicts with the model as the law interpolates it
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_the_probe_s_unseen_drive_is_stopped_before_it_is_sent_and_the_run_holds  drive-abort  a MIMO TWR drive the controls do not see, over its stop, is not sent and the manual run holds
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_the_probe_on_the_automatic_ladder_ends_the_run_safe_at_its_rung  drive-abort  a MIMO TWR drive the controls do not see, over its stop, is not sent and the automatic run ends safe
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_a_narrow_band_of_unseen_drive_trips_the_peak_stop_under_the_share_stop  drive-abort  a MIMO TWR narrow band of unseen drive is stopped by its peak where its share is under the stop
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_drive_at_dc_and_just_above_the_band_is_stopped_before_it_is_sent  drive-abort  a MIMO TWR drive outside the band, DC included, counts as unseen and over its stop is not sent
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_the_unseen_drive_judges_drive_outside_the_band_on_every_setup_and_in_band_only_when_wide  drive-abort  the MIMO TWR unseen drive guard judges drive outside the band on every setup, and in band only with more drives than controls
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_the_unseen_drive_guard_reads_a_known_tone_outside_the_band_at_its_computed_share_and_peak  drive-abort  the MIMO TWR unseen drive guard reads and judges a known drive outside the band at its computed share and peak, within 2 %, on a square, a tall and a wide setup
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_drive_outside_the_band_is_stopped_before_it_is_sent_on_square_and_tall_setups  drive-abort  a MIMO TWR drive outside the band, DC included, on a square or tall setup, over its stop, is not sent
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_square_setup_judges_drive_outside_the_band_and_not_a_rank_deficient_band  drive-abort  a MIMO TWR square setup reads drive outside the band for the guard, and not a rank-deficient band
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_unseen_drive_limit_is_reached_at_its_value_not_only_over_it  drive-abort  a MIMO TWR unseen drive reading at a stop's value stops the play
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_unseen_drive_reading_that_is_not_a_number_or_cannot_be_made_reaches_any_stop  drive-abort  a MIMO TWR unseen drive reading that is not a number, or cannot be made, stops the play at any stop that is on
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_unseen_drive_stop_at_100_or_off_is_not_stated  arm-gate  a MIMO TWR unseen drive stop at 100 percent or more counts as off for the hardware arm gate
+hertzforge-mimo-twr     tests/mimo_twr_unseen_drive.rs         mimo_twr_a_choice_the_unseen_drive_hold_does_not_offer_is_refused_and_changes_nothing  drive-abort  a MIMO TWR unseen drive hold refuses a choice it does not offer and changes nothing
 
 # -------------------------------------------------------------------- stop ramp
 hertzforge-engine       src/output.rs                          ramp_never_steps_or_cliffs                                stop-ramp      the engine's ramp down never steps
@@ -107,6 +140,10 @@ sds-control             tests/sine_sim_run.rs                  sim_1_a_sweep_com
 sds-control             src/sine/run.rs                        a_stop_ramps_down_and_ends_operator_stop_at_the_level_it_was_asked  stop-ramp  a Sine stop ramps from the level it was asked at
 sds-control             tests/mixed_sim_run.rs                 a_stop_ramps_every_part_down_and_ends_operator_stop       stop-ramp      a Mixed stop ramps every part down
 sds-control             tests/mimo_service.rs                  a_real_run_goes_from_setup_to_full_level_and_a_ramped_stop  stop-ramp    a multiple-output run's ramped stop through the control service
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_an_operator_stop_walks_every_drive_down_and_stops_the_station  stop-ramp  a multiple-drive sine stop walks every drive down
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_stop_mid_play_lets_the_record_end_at_rest_then_parks  stop-ramp  a MIMO TWR operator stop lets the record end at rest, then parks
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_operator_cancel_on_a_watched_play_is_the_unwatched_cancel  stop-ramp  an operator cancel on a watched play is the unwatched park
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_an_operator_cancel_ends_the_wait_for_answers_after_a_whole_play  stop-ramp  an operator cancel ends the wait for watch answers at once
 
 # ---------------------------------------------------------------- abort to zero
 hertzforge-hal-sim      src/lib.rs                             emergency_stop_drives_output_toward_zero                  abort-to-zero  the simulator's emergency stop takes the output to zero
@@ -130,6 +167,19 @@ sds-control             tests/mixed_sim_run.rs                 an_abort_ends_ope
 sds-control             tests/mimo_service.rs                  an_abort_on_the_ladder_takes_the_drive_down_at_once       abort-to-zero  a multiple-output abort takes the drive down at once
 sds-control             tests/sim_run.rs                       an_abort_ends_the_run_as_stopped_and_says_why             abort-to-zero  a simulated Random abort ends the run
 sds-control             tests/mimo_shock_sim_run.rs            mimo_shock_stop_and_abort_mid_ladder_fire_nothing_after   abort-to-zero  nothing fires after a multiple-drive shock stop or abort
+hertzforge-mimo-sine    src/core.rs                            mimo_sine_core_an_abort_walks_the_drive_to_zero_on_the_ramp  abort-to-zero  a multiple-drive sine abort takes every drive to zero
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_control_outside_its_abort_band_ends_the_run_and_ramps_out  abort-to-zero  a multiple-drive sine control abort ends at zero drive
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_envelope_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames  abort-to-zero  a MIMO TWR envelope abort takes every drive to zero inside the stated frames
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_stated_frames  abort-to-zero  a MIMO TWR operator abort takes every drive to zero inside the stated frames
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_trip_in_the_last_blocks_of_a_play_gets_its_one_emergency_stop  abort-to-zero  a MIMO TWR trip on a play's last blocks gets its one emergency stop
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_abort_seen_by_the_watch_alone_stops_hard_first  abort-to-zero  a MIMO TWR operator abort through the watch alone stops hard
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_operator_abort_seen_by_the_cancel_alone_parks_then_stops_hard  abort-to-zero  a MIMO TWR operator abort through the cancel alone ends in an emergency stop
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_stop_mid_play_ends_two_drives_at_zero_within_the_stated_frames  abort-to-zero  a watch stop mid-play ends two drives at zero within the stated frames
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_stop_mid_play_ends_twelve_drives_at_zero_within_the_stated_frames  abort-to-zero  a watch stop mid-play ends twelve drives at zero within the stated frames
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_stop_in_the_committed_part_before_streaming_still_ends_at_zero  abort-to-zero  a watch stop before streaming still ends every drive at zero
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_stop_bound_holds_with_the_effective_budget_on_a_small_cover  abort-to-zero  the watch stop bound holds on a small output cover
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_an_emergency_stop_that_fails_falls_back_to_the_stop_and_returns_its_error  abort-to-zero  a failed emergency stop after a watch stop falls back to the stop
+sds-control             tests/mimo_service.rs                  mimo_random_an_abort_while_the_station_is_built_ends_the_run_before_anything_drives  abort-to-zero  a MIMO Random abort reaches a run whose station is still being built, and nothing drives
 
 # ------------------------------------------------------- run-thread failure
 hertzforge-engine       tests/delivery.rs                      an_output_that_never_accepts_is_a_faulted_stop            run-thread-failure  an output that never accepts ends the run as a fault
@@ -142,6 +192,13 @@ hertzforge-random       tests/service_acceptance.rs            t_loop_fault_publ
 hertzforge-sine         tests/oscillator_range.rs              an_out_of_domain_sweep_faults_instead_of_panicking        run-thread-failure  an out-of-range sweep faults instead of panicking
 hertzforge-shock-host   src/service/mod.rs                     a_missing_ladder_is_a_typed_error_not_a_panic             run-thread-failure  a missing shock ladder is an error, not a panic
 sds-control             src/pulse/rails.rs                     a_panic_is_caught_with_its_words                          run-thread-failure  a panic on a pulse run's thread is caught
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_run_thread_failure_stops_the_station_at_once  run-thread-failure  a failed multiple-drive sine run thread stops the station
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_that_panics_ends_the_play_through_the_emergency_stop  run-thread-failure  a watch that panics ends the play through the emergency stop
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_thread_gone_without_an_answer_ends_the_play_through_the_emergency_stop  run-thread-failure  a watch thread gone without an answer ends the play at zero
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_fault_after_a_watch_stop_keeps_the_watch_end_and_the_emergency_stop  run-thread-failure  a station fault after a watch stop keeps the emergency stop
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_is_not_called_after_a_fire_its_station_failed_has_returned  run-thread-failure  a watch is not called after its station failed the fire
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_late_or_failed_watch_mid_play_ends_the_run_on_a_station_fault  run-thread-failure  a MIMO TWR play whose watch answers late or fails ends the run on a station fault
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_station_that_fails_mid_play_ends_the_run_on_a_station_fault  run-thread-failure  a MIMO TWR station whose read fails mid-play ends the run on a station fault
 
 # -------------------------------------------------------------------- law guards
 hertzforge-random       tests/law_guards.rs                    a_law_returning_nan_is_held_and_the_run_stops_under_control  law-guard  a NaN drive from a Random law is held and the run stops
@@ -183,6 +240,10 @@ hertzforge-shock-host   tests/closed_loop_guards.rs            a_slow_law_on_the
 hertzforge-shock-host   tests/closed_loop_guards.rs            a_panic_is_contained_and_counted                          law-guard      a panicking shock law is contained
 hertzforge-shock-host   tests/closed_loop_guards.rs            a_first_drive_three_times_the_reference_fires_nothing     law-guard      an outsized first shock drive fires nothing
 hertzforge-shock-host   tests/closed_loop_guards.rs            every_drive_starts_and_ends_at_rest_whatever_the_law_returns  law-guard  every shock drive starts and ends at rest
+hertzforge-mimo-twr     tests/mimo_twr_drive_rest.rs           mimo_twr_every_play_starts_and_ends_at_rest_and_the_law_is_handed_back_the_drive_played  law-guard  every MIMO TWR play starts and ends at rest, and the law is handed back the drive played
+hertzforge-mimo-twr     tests/mimo_twr_drive_rest.rs           mimo_twr_a_law_file_s_drive_with_loud_ends_is_played_and_recorded_tapered  law-guard  a MIMO TWR law file's drive is played and recorded at rest whatever its ends
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_segmented_drive_carries_nothing_outside_the_band_but_its_rest_taper_over_a_full_ladder  law-guard  a MIMO TWR segmented drive keeps the band at its joins and ends at rest
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_every_built_in_law_s_drive_on_every_check_row_starts_and_ends_at_rest  law-guard  every built-in MIMO TWR law's drive on every check row starts and ends at rest
 hertzforge-srs          tests/closed_loop_guards.rs            a_nan_gain_is_refused_and_three_in_a_row_end_the_run      law-guard      a NaN SRS gain is refused; three end the run
 hertzforge-srs          tests/closed_loop_guards.rs            a_zero_gain_is_refused                                    law-guard      a zero SRS gain is refused
 hertzforge-srs          tests/closed_loop_guards.rs            a_negative_gain_is_refused                                law-guard      a negative SRS gain is refused
@@ -234,6 +295,16 @@ sds-control             tests/twr_sim_run.rs                   sim_6_a_law_past_
 sds-control             tests/shock_sim_run.rs                 a_slow_law_ends_the_run_after_three_misses                law-guard      a slow shock law ends the run
 sds-control             tests/srs_sim_run.rs                   a_slow_law_ends_the_run_after_three_misses                law-guard      a slow SRS law ends the run
 sds-control             tests/mimo_shock_sim_run.rs            mimo_shock_a_law_that_panics_ends_the_run_by_name         law-guard      a panicking multiple-drive shock law ends the run
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_wrong_drive_count_is_refused_three_times_then_the_run_stops  law-guard  a wrong multiple-drive sine drive count is refused; three stop the run
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_non_finite_drive_is_refused_three_times_then_the_run_stops  law-guard  a non-finite multiple-drive sine drive is refused
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_panicking_law_is_caught_per_call_and_the_run_stops  law-guard  a panicking multiple-drive sine law is caught
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_law_over_its_budget_three_times_ends_the_run  law-guard     a slow multiple-drive sine law ends the run
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_law_is_refused_for_a_test_type_its_manifest_does_not_accept  law-guard  a multiple-drive sine law is refused a test type it does not accept
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_the_rotation_cap_is_off_by_default_records_the_turn_and_binds_when_set  law-guard  the multiple-drive sine rotation cap
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_law_over_its_budget_misses_and_the_first_solve_has_its_own  law-guard  a MIMO TWR law over its budget misses, and three misses end the run
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_law_that_traps_or_answers_wrongly_misses_by_name_and_ends_the_run  law-guard  a MIMO TWR law that traps or answers non-finite misses and ends the run
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_wrong_drive_count_is_refused_by_its_own_name  law-guard  a MIMO TWR answer with the wrong drive count is refused
+hertzforge-mimo-twr     tests/mimo_twr_identification.rs       mimo_twr_a_drive_limit_not_finite_or_not_positive_is_refused_by_name  law-guard  a MIMO TWR drive limit that would turn a law guard off is refused
 
 # --------------------------------------------------------------------- envelope
 hertzforge-breakpoints  src/tests.rs                           envelope_low_breach_detected                              envelope       a response under its envelope is caught
@@ -262,6 +333,23 @@ hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine
 hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine_a_limit_predicted_over_its_abort_fires_nothing  envelope  a limit channel predicted over its abort fires nothing
 sds-control             tests/mimo_setup_fields.rs             a_limit_channel_aborts_the_run_past_its_ceiling           envelope       a multiple-output limit channel aborts past its ceiling
 sds-control             tests/mixed_sim_run.rs                 the_random_parts_rms_abort_trips_and_names_no_part        envelope       the Mixed random RMS abort through the control service
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_limit_channel_on_the_article_trips_the_run_and_names_itself  envelope  a MIMO TWR limit channel past its bound ends the run
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_that_stops_responding_mid_play_stops_the_run_by_name  envelope  a MIMO TWR control that stops responding ends the run
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_trips_the_envelope_after_its_points_out_and_names_the_control  envelope  the MIMO TWR watch trips the envelope after its points out
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_trips_a_limit_channel_on_its_peak_and_its_running_rms  envelope  the MIMO TWR watch trips a limit channel on its peak and running rms
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_trips_a_control_whose_response_is_lost  envelope  the MIMO TWR watch trips a control whose response is lost
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_reachable_target_never_widens_the_envelope_past_its_reference  envelope  a MIMO TWR reachable target never widens the envelope past its reference's
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_tripped_plays_report_keeps_its_alarms  envelope  a tripped MIMO TWR play's report keeps its alarms
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_limit_channels_running_rms_trips_the_run_by_name  envelope  a MIMO TWR limit channel past its running rms ends the run
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_grows_a_widened_controls_bands_sample_by_sample  envelope  the MIMO TWR watch grows a widened control's bands frame by frame and trips past them
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_widened_controls_bands_grow_by_its_unreachable_part_about_the_mean  envelope  a widened MIMO TWR control's bands grow by its unreachable part and no more
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_widened_tall_run_is_not_aborted_by_the_envelope_on_a_widened_control  envelope  a widened MIMO TWR control is watched about its full reference with its unreachable part allowed
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_past_its_grown_band  envelope  a MIMO TWR control not widened keeps its band, and a widened one still aborts past its grown band
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_band_over_its_widest_or_an_alarm_over_the_abort_is_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, or an alarm over the abort, is refused
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_an_envelope_count_of_points_out_over_its_most_is_refused_by_name  envelope  a MIMO TWR envelope count of points allowed out over 64 is refused
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_a_mid_band_tone_at_twice_the_abort_band_trips_the_envelope_at_the_default  envelope  the MIMO TWR watch at its default points out trips on a mid-band tone at twice the abort band
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_widened_control_s_envelope_grows_by_its_unreachable_part_alone  envelope  a widened MIMO TWR control's envelope grows by its unreachable part and no more
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_sees_frame_k_of_each_input_as_drive_frame_k_on_a_pure_delay  envelope  the play watch judges each input frame against its own drive frame
 
 # ------------------------------------------------------------ kinematic limits
 hertzforge-breakpoints  src/tests.rs                           kinematics_positive_and_consistent_units                  kinematic      reference kinematics are positive and in consistent units
@@ -284,6 +372,7 @@ sds-control             tests/shock_sim_run.rs                 a_displacement_li
 sds-control             tests/srs_sim_run.rs                   a_displacement_ceiling_under_the_prediction_aborts_predicted  kinematic  the SRS displacement limit through the control service
 sds-control             tests/random_protocol.rs               a_kinematic_abort_trips_during_system_identification      kinematic      the kinematic abort through the protocol
 sds-control             tests/mimo_setup_fields.rs             the_article_and_moving_mass_decide_whether_the_shaker_can_carry_the_test  kinematic  the multiple-output shaker rating check
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_control_past_its_shakers_rating_ends_the_run  kinematic  a multiple-drive sine control past its shaker's rating ends the run
 
 # ------------------------------------------------------------------ divergence
 hertzforge-dsp          tests/control.rs                       servo_never_diverges_on_noisy_plant                       divergence     the level servo does not diverge on noise
@@ -292,6 +381,9 @@ hertzforge-random       tests/law_guards.rs                    a_runaway_law_is_
 hertzforge-random       tests/law_guards.rs                    an_oscillating_law_is_capped_and_aborted_for_divergence   divergence     an oscillating Random law is aborted for divergence
 hertzforge-random       tests/service_acceptance.rs            acceptance_j_divergence_abort_caller_contract             divergence     the Random divergence abort
 hertzforge-mimo-random  tests/guards_adversarial.rs            an_oscillating_law_trips_the_divergence_abort             divergence     an oscillating multiple-output law trips divergence
+hertzforge-mimo-random  tests/band_divergence.rs               a_band_law_whose_band_levels_drift_is_stopped_for_divergence  divergence  a band law whose band levels drift is stopped on band error
+hertzforge-mimo-random  tests/band_divergence.rs               a_band_law_holding_its_band_levels_is_not_stopped_for_divergence  divergence  a band law holding its band levels is judged on band error, not stopped on line error
+hertzforge-mimo-random  src/service.rs                         a_malformed_declaration_is_not_used                       divergence     a law's malformed band declaration leaves it judged line by line
 hertzforge-sine         tests/law_guards.rs                    twenty_db_a_tick_is_capped_to_one_and_trips_divergence_after_a_second  divergence  a Sine law stepping 20 dB a tick trips divergence
 hertzforge-mixed        tests/drive_ceiling.rs                 a_law_pushing_against_its_rate_cap_with_nothing_holding_it_still_trips_divergence  divergence  a Mixed law against its rate cap trips divergence
 hertzforge-shock-host   tests/closed_loop_guards.rs            a_law_that_diverges_trips_divergence                      divergence     a diverging shock law is stopped
@@ -303,6 +395,19 @@ hertzforge-mimo-shock   tests/engine_guards.rs                 mimo_shock_engine
 hertzforge-mimo-shock   tests/engine_audit.rs                  mimo_shock_engine_a6_a_slow_divergence_is_stopped_by_the_tenth_pulse_at_its_level  divergence  a slow multiple-drive divergence is stopped
 hertzforge-mimo-shock   tests/engine_runs.rs                   mimo_shock_engine_r4_a_diverging_law_is_stopped_before_its_drive_doubles  divergence  a diverging law is stopped before its drive doubles
 hertzforge-mimo-shock-law-math tests/requirements.rs          mimo_shock_r2b_watchdog_bounds_the_divergence             divergence     the shock watchdog bounds a frozen-inverse divergence
+hertzforge-mimo-sine    tests/guards_run.rs                    mimo_sine_a_drive_growing_past_the_caps_is_capped_and_trips_divergence  divergence  a multiple-drive sine drive growing past its caps trips divergence
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_run_whose_error_keeps_growing_is_stopped_for_divergence  divergence  a MIMO TWR run whose error keeps growing is stopped
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_response_that_no_longer_lines_up_with_the_model_stops_the_run  divergence  a MIMO TWR response that no longer lines up with the model stops the run
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_lower_rung_is_left_only_on_a_plateau_and_growth_ends_the_run  divergence  a MIMO TWR lower rung is left only on a plateau, and growth ends the run
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_flat_error_with_noise_sized_wobble_is_a_plateau_not_divergence  divergence  noise on a flat MIMO TWR error does not end the run as diverged
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_drive_rising_2_db_a_play_ends_as_diverged_at_the_rung_where_growth_starts  divergence  a MIMO TWR drive rising every play ends as diverged where the growth starts
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_plateau_below_the_gate_steps_up_from_the_rungs_best_drive  divergence  a MIMO TWR rung is left on a plateau from its best play's drive
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_one_bad_play_followed_by_a_recovery_does_not_end_the_run  divergence  one bad MIMO TWR play then a recovery does not end the run
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_a_flat_error_at_full_level_uses_its_plays_and_keeps_the_best_drive  divergence  a flat MIMO TWR error at full level plays to its limit and keeps its best drive
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rungs_first_play_is_not_compared_with_the_rung_before  divergence  MIMO TWR divergence is judged inside a rung, from the rung's own first play
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_rung_is_left_only_from_a_best_play_within_five_tolerances  divergence  a MIMO TWR rung is left only from a best play within five tolerances
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_an_error_doubling_at_each_rung_stops_at_the_first_rung_over_the_leave_bound  divergence  a MIMO TWR error that grows only at rung changes stops at the first rung over the bound
+hertzforge-mimo-twr     tests/mimo_twr_drive_guards.rs         mimo_twr_an_error_growing_1_3_times_a_rung_bypasses_no_guard  divergence  a MIMO TWR error growing at each rung under the bound bypasses no guard
 
 # -------------------------------------------------------------------- overload
 hertzforge-hal          src/lib.rs                             an_input_overloads_at_98_percent_of_its_own_range         overload       an input overloads at 98 percent of its range
@@ -310,6 +415,8 @@ hertzforge-hal-sim      src/lib.rs                             an_input_driven_t
 hertzforge-random       tests/station_overload.rs              a_station_overload_report_latches_that_channel            overload       Random latches a station's overload report
 hertzforge-mixed        tests/guards_more.rs                   a_control_channel_overload_ends_the_run_naming_the_channel  overload    a Mixed control-channel overload ends the run
 hertzforge-mixed        tests/guards_more.rs                   a_monitor_channel_overload_latches_and_the_run_goes_on    overload       a Mixed monitor overload latches
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_an_input_overload_mid_play_stops_the_run_and_names_the_input  overload  a MIMO TWR input at the end of its range stops the run
+hertzforge-mimo-twr     src/watch.rs                           mimo_twr_the_watch_raises_an_overload_alarm_then_stops_at_the_range  overload  the MIMO TWR watch alarms near an input range, then stops at it
 
 # -------------------------------------------------------------------- underrun
 hertzforge-engine       src/output.rs                          ramp_down_on_low_water_reaches_zero_then_aborts           underrun       a starving output ramps to zero, then aborts
@@ -349,6 +456,8 @@ sds-control             tests/shock_protocol.rs                firing_holds_when
 sds-control             tests/srs_protocol.rs                  firing_holds_when_the_controller_goes_resumes_on_a_reclaim_and_safe_stops_after  dropped-controller  SRS firing holds while the controller is gone
 sds-control             tests/twr_protocol.rs                  plays_hold_when_the_controller_goes_resume_on_a_reclaim_and_safe_stop_after  dropped-controller  waveform plays hold while the controller is gone
 sds-control             tests/recorder_sim_run.rs              recorder_sim_a_lost_controller_and_a_shutdown_end_safely  dropped-controller  a lost recorder controller ends safely
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_dropped_controller_takes_every_drive_to_zero  dropped-controller  a dropped MIMO TWR engine takes every drive to zero
+sds-control             tests/mimo_service.rs                  mimo_random_no_connection_is_dropped_while_the_station_is_built  dropped-controller  a slow MIMO Random station build does not drop the controller or another screen as gone
 
 # -------------------------------------------------------------------- late tick
 hertzforge-engine       src/health.rs                          period_jitter_flagged_when_starved                        late-tick      a starved loop's period jitter is flagged
@@ -359,11 +468,18 @@ hertzforge-random       tests/scheduling_fault_rule.rs         a_hardware_statio
 hertzforge-random       tests/scheduling_fault_rule.rs         the_plant_loop_carries_the_station_it_armed_against       late-tick      the scheduling rule follows the station armed against
 hertzforge-sine         tests/rate_honesty.rs                  a_control_tick_longer_than_a_batch_refuses_arm            late-tick      a Sine control tick longer than a batch is refused
 hertzforge-explorer-host tests/arm_gate_consulted.rs           a_hardware_station_with_no_abort_latency_bound_is_refused  late-tick     a hardware station with no abort latency bound is refused
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_slow_watch_ends_the_play_late_holding_the_output_no_longer_than_its_budget  late-tick  a slow watch ends the play late, holding the output no longer than its budget
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_watch_late_after_the_record_has_played_is_reported_and_not_waited_out  late-tick  a watch late after the record is reported, not waited out
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_late_watch_is_not_called_again_once_the_fire_has_returned  late-tick  a late watch is not called after the fire returns
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_slow_answer_on_a_small_cover_ends_late_and_at_zero_without_starving_the_output  late-tick  a slow watch on a small cover ends late, at zero, without starving the output
 
 # --------------------------------------------------------------------- watchdog
 hertzforge-engine       src/watchdog.rs                        accel_over_limit_trips_and_calls_estop                    watchdog       an acceleration over its limit trips the emergency stop
 hertzforge-engine       src/watchdog.rs                        velocity_limit_trips_on_integrated_signal                 watchdog       the velocity limit trips on the integrated signal
 hertzforge-engine       src/limits.rs                          accel_trips_on_sustained_over_limit                       watchdog       a sustained over-limit acceleration trips
+hertzforge-engine       src/watchdog.rs                        integrators_carried_across_a_gapless_seam_see_only_the_motion  watchdog  a seam between engines is not a step to the displacement abort
+hertzforge-engine       src/watchdog.rs                        integrator_state_for_other_channels_is_not_adopted        watchdog       carried integrators are adopted only for the same channels
+hertzforge-random       tests/seam_watchdog.rs                 a_tone_across_warm_seams_does_not_trip_the_displacement_abort  watchdog  Random's segment seams do not trip the displacement abort
 hertzforge-engine       tests/engine.rs                        over_limit_spike_trips_watchdog_and_estops                watchdog       an over-limit spike trips the watchdog and emergency stops
 hertzforge-engine       tests/engine.rs                        multichannel_tail_breach_still_reaches_the_watchdog       watchdog       a breach on the last channel still reaches the watchdog
 hertzforge-engine       tests/safety_gates.rs                  a_dropped_raw_frame_fails_a_limits_armed_run              watchdog       a dropped raw frame fails a limits-armed run
@@ -410,6 +526,15 @@ hertzforge-station      src/lib.rs                             a_set_spanning_tw
 hertzforge-station      src/lock.rs                            a_second_holder_is_refused_and_the_refusal_names_the_first  arm-gate     a second holder of the station is refused
 hertzforge-hal-ni       src/config.rs                          a_row_asking_more_volts_than_its_module_measures_is_refused_by_name  arm-gate  a row asking more volts than its module has is refused
 hertzforge-hal-ni       src/timing.rs                          drive_on_a_different_family_than_the_inputs_is_refused    arm-gate       a drive on another clock than its inputs is refused
+hertzforge-hal-ni       src/iepe_settle.rs                     a_block_at_the_rail_is_not_quiet                          arm-gate  an IEPE input at its rail is never ready to run
+hertzforge-hal-ni       src/iepe_settle.rs                     a_ten_volt_bias_rails_then_settles_once_its_offset_stops_moving  arm-gate  an IEPE input is ready only once its bias offset stops moving
+hertzforge-hal-ni       src/iepe_settle.rs                     what_the_settle_leaves_moves_the_displacement_abort_by_less_than_a_quarter_of_its_limit  arm-gate  the offset left at ready cannot trip the displacement abort
+hertzforge-hal-ni       src/iepe_settle.rs                     a_constant_offset_is_settled_at_the_second_window         arm-gate  a steady offset is ready without waiting for it to reach zero
+hertzforge-hal-ni       src/iepe_settle.rs                     a_channel_that_stays_railed_refuses_and_says_what_it_reads  arm-gate  an IEPE input that never settles refuses the arm and names the channel
+hertzforge-hal-ni       src/iepe_settle.rs                     a_knock_spoils_its_window_and_the_next                    arm-gate  a knock during the settle delays ready past it
+hertzforge-hal-ni       src/backend.rs                         the_iepe_settle_watches_each_iepe_input_at_its_own_column  arm-gate  the settle watches every IEPE input at its own column
+hertzforge-hal-ni       src/backend.rs                         a_stop_between_shots_keeps_the_iepe_current_on_and_the_settle_standing  arm-gate  the IEPE current stays on across stops for the whole test
+hertzforge-hal-ni       src/backend.rs                         the_first_block_after_a_start_names_an_iepe_input_at_its_rail  overload  an IEPE input whose current went off is named at the next start
 hertzforge-backendd     src/core.rs                            every_drive_producing_module_precedes_the_recorder        arm-gate       every drive-producing module is stopped before the recorder
 sds-control             tests/random_protocol.rs               ni_selection_binding_and_arm_are_refused_by_name_and_never_simulated  arm-gate  a hardware selection never silently becomes the simulator
 sds-control             tests/random_protocol.rs               driver_simulated_ni_is_never_hardware                     arm-gate       a driver-simulated device is never reported as hardware
@@ -427,6 +552,18 @@ sds-control             tests/table_restored.rs                recorder_start_re
 sds-control             src/table.rs                           channel_table_gate_refuses_a_restored_table_until_it_is_applied  arm-gate  the shared table gate refuses until applied
 sds-control             tests/table_restored.rs                kept_table_a_damaged_file_is_refused_and_named  checked-input  a damaged kept channel table is not used
 sds-control             src/table.rs                           channel_table_arm_numbers_are_unchanged_by_the_optional_members  checked-input  a kept and applied table arms with the same numbers
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_the_engine_refuses_a_setup_it_cannot_run_by_name  arm-gate  a MIMO TWR setup the engine cannot run is refused by name
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_tall_6x3_is_held_before_the_first_play_then_runs_under_each_way_on  arm-gate  a MIMO TWR run whose controls cannot all be reached is held before the first play
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_reference_the_identification_cannot_see_holds_the_run_with_its_share  arm-gate  a MIMO TWR run whose identification cannot see enough of a reference is held before the first play
+hertzforge-mimo-twr     src/tests.rs                           mimo_twr_a_line_with_no_inverse_is_counted_in_the_untrusted_share_and_can_hold_the_run  arm-gate  a MIMO TWR prediction line with no inverse counts as untrusted and holds the run before the first play when it takes the share over the gate
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_a_station_with_no_declared_output_cover_is_refused_before_anything_plays  arm-gate  a MIMO TWR station with no declared output cover is refused before anything plays
+hertzforge-mimo-twr     tests/mimo_twr_service_seams.rs        mimo_twr_a_run_changed_for_the_law_check_is_refused_on_a_hardware_station  arm-gate  a MIMO TWR run changed for the law check never arms on a hardware station
+hertzforge-mimo-twr     tests/mimo_twr_runs.rs                 mimo_twr_a_refused_hold_answer_changes_no_gate  arm-gate  a refused MIMO TWR hold answer changes no gate
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_lag_that_leaves_record_frames_unjudged_is_refused_by_name  arm-gate  a play watch lag that leaves frames unjudged is refused
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_the_watch_budget_is_clamped_to_the_station_cover_and_refused_without_one  arm-gate  a watched fire on a station with no output cover is refused
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_station_with_no_output_cover_is_refused_by_the_firer_and_plays_nothing  arm-gate  the firer refuses a watched fire on a station that declares no output cover
+hertzforge-shock-host   tests/mimo_twr_play_watch.rs           mimo_twr_a_fire_after_a_watch_stop_is_refused_until_the_firer_is_armed_again  arm-gate  a fire after a watch stop is refused until the firer is armed again
+sds-control             tests/mimo_service.rs                  mimo_random_a_start_not_answered_in_time_is_withdrawn_and_never_arms  arm-gate  a MIMO Random start whose answer timed out never arms later by itself
 
 # -------------------------------------------------------------- checked input
 hertzforge-channel-table src/lib.rs                            a_future_schema_is_refused_rather_than_truncated          checked-input  a channel table from a newer schema is refused
@@ -471,3 +608,142 @@ sds-control             tests/shock_protocol.rs                shutdown_refuses_
 sds-control             tests/srs_protocol.rs                  shutdown_refuses_the_drive_verbs_and_safe_stops_the_run   shutdown       a shutting-down SRS run safe stops
 sds-control             tests/twr_protocol.rs                  shutdown_refuses_the_twr_verbs_and_safe_stops_the_run     shutdown       a shutting-down waveform run safe stops
 sds-control             tests/mimo_shock_protocol.rs           mimo_shock_auto_refuses_the_manual_fire_and_shutdown_refuses_the_drive  shutdown  a shutting-down multiple-drive shock run refuses drive commands
+hertzforge-mimo-twr     tests/mimo_twr_guards.rs               mimo_twr_the_station_is_released_before_the_run_says_it_is_finished  shutdown  a MIMO TWR run releases its station before it says it is finished
+
+# ---------------------------------------------------------------- Playback
+hertzforge-playback     tests/check.rs                         refuses_an_unchecked_or_changed_file                      checked-input  Playback refuses a file not checked as it is, a pin that is not its hash, and samples changed under the sidecar
+hertzforge-playback     tests/check.rs                         refuses_a_malformed_file                                  checked-input  Playback refuses a drive file of the wrong size, unit or with a value that is not a number
+hertzforge-playback     tests/check.rs                         refuses_ends_not_at_zero                                  checked-input  Playback refuses a drive whose acceleration, velocity or displacement does not end at zero
+hertzforge-playback     tests/check.rs                         the_zero_ends_check_agrees_with_the_shock_gates_integrator  checked-input  the zero-ends check integrates exactly as the shock compensation gate
+hertzforge-playback     tests/check.rs                         refuses_a_map_to_a_missing_or_repeated_drive_row          checked-input  Playback refuses a file channel mapped to a missing or repeated drive row
+hertzforge-playback     tests/check.rs                         refuses_a_rate_mismatch_naming_both_rates                 checked-input  Playback refuses a file at another rate than the station's, naming both
+hertzforge-playback     tests/check.rs                         refuses_a_peak_over_the_ceiling                           drive-ceiling  Playback refuses a file whose peak at the level is over the ceiling
+hertzforge-playback     tests/run.rs                           the_drive_ceiling_holds_on_every_sample                   drive-ceiling  a Playback sample over the ceiling zeroes the drive and ends in the emergency stop
+hertzforge-playback     tests/run.rs                           refuses_a_rate_the_station_does_not_run_the_file_at       arm-gate       a station that programs another rate is refused before anything is driven
+hertzforge-playback     tests/run.rs                           a_response_abort_zeroes_the_drive_at_once                 watchdog       a Playback response past its table abort limit takes the drive to zero at once
+hertzforge-playback     tests/run.rs                           an_underrun_aborts_to_zero                                underrun       the Playback read-ahead running dry takes the drive to zero and ends in the emergency stop
+hertzforge-playback     tests/run.rs                           a_reader_stalled_inside_a_read_does_not_hold_up_the_end   underrun       a Playback reader held inside one read does not hold up the end of the run; the drive is already zero
+hertzforge-playback     tests/run.rs                           a_stop_ramps_the_streamed_drive_down                      stop-ramp      a Playback stop ramps the streamed drive down, never a step
+hertzforge-playback     tests/run.rs                           a_reader_thread_failure_ends_in_the_emergency_stop        run-thread-failure  a failure of the Playback reader thread ends in the emergency stop
+hertzforge-playback     tests/run.rs                           a_panic_on_the_loop_thread_ends_in_the_emergency_stop     run-thread-failure  a panic on the Playback loop thread ends in the emergency stop
+sds-control             tests/playback_sim_run.rs              the_service_refuses_what_its_checks_refuse                checked-input  the control service refuses an unchecked, failing or changed drive file before anything is driven
+sds-control             tests/playback_sim_run.rs              a_stop_ramps_and_an_abort_zeroes                          abort-to-zero  a Playback abort through the service zeroes the drive with the emergency stop; a stop ramps
+sds-control             tests/mimo_sine_sim_run.rs             mimo_sine_a_stop_ramps_every_drive_down_and_an_abort_ends_at_once  stop-ramp  a multiple-drive sine stop ramps every drive down through the control service
+sds-control             tests/mimo_sine_protocol.rs            mimo_sine_the_shutdown_ends_a_driving_run_with_its_ramp   stop-ramp      the shutdown ends a multiple-drive sine run with its ramp
+sds-control             tests/mimo_sine_protocol.rs            mimo_sine_a_run_nobody_holds_control_of_ends_in_the_safe_stop  dropped-controller  a multiple-drive sine run nobody holds ends in the safe stop
+sds-control             tests/mimo_sine_law_check.rs           mimo_sine_an_unchecked_law_file_is_refused_on_hardware_and_taken_on_the_simulator  arm-gate  an unchecked multiple-drive sine law file never arms on hardware
+sds-control             tests/mimo_sine_law_check.rs           mimo_sine_a_simulator_only_built_in_is_refused_on_hardware  arm-gate  a multiple-drive sine built-in law that fails its check never arms on hardware
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_a_misbehaving_law_fails_and_the_hardware_gate_follows_each_law_file_s_record  law-guard  a MIMO TWR law that fails its check, or has none, cannot arm on hardware
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_matrix_arms_on_hardware_as_a_built_in_and_gradient_and_paired_never  arm-gate  the MIMO TWR built-ins gradient and paired, on the simulator-only list, never arm on hardware
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_the_arming_gate_refuses_a_missing_failing_or_old_record_and_takes_a_passed_one  arm-gate  a MIMO TWR law file without a passed record at the check in force never arms on hardware
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_the_unseen_drive_probe_row_is_stopped_by_the_guard_natively_and_as_a_law_file  drive-abort  the MIMO TWR check's unseen drive row is ended by the guard, never a drive's ceiling
+sds-control             tests/mimo_twr_law_check.rs            mimo_twr_a_wide_band_probe_through_the_check_ends_on_the_unseen_peak_stop  drive-abort  a MIMO TWR wide band of unseen drive through the check is ended by the guard's peak stop
+sds-control             tests/mimo_sine_protocol.rs            mimo_sine_a_run_never_arms_on_the_default_one_drive_simulator  arm-gate  a multiple-drive sine run never arms on a station of another size
+sds-control             tests/mimo_sine_record.rs              mimo_sine_a_record_that_cannot_be_written_refuses_the_arm  arm-gate      a multiple-drive sine run whose record cannot be written does not arm
+sds-control             tests/mimo_sine_protocol.rs            mimo_sine_every_refusal_of_a_configuration_is_named       checked-input  every multiple-drive sine configuration error is refused by name
+sds-control             tests/mimo_sine_protocol.rs            mimo_sine_refuses_an_arm_after_the_stations_structure_changed  arm-gate  a MIMO Sine run configured on other station models than it arms on is refused
+sds-control             tests/mimo_shock_protocol.rs           mimo_shock_refuses_an_arm_after_the_stations_plant_changed     arm-gate  a MIMO Shock run configured on other station models than it arms on is refused
+sds-control             src/station.rs                         a_model_the_simulator_does_not_have_is_refused_by_its_param    checked-input  a simulator model the station is given is checked by name
+
+# ---------------------------------------------------------------- Modal Test
+hertzforge-modal-test   src/setup.rs                           modal_test_level_over_ceiling_is_refused_by_the_bounded_crest  drive-ceiling  a Modal Test drive level whose bounded crest is over the ceiling is refused
+hertzforge-modal-test   src/plan.rs                            modal_test_a_ceiling_over_a_drive_rows_range_is_refused_by_row  drive-ceiling  a Modal Test ceiling over a drive row's range is refused, naming the row
+hertzforge-modal-test   src/setup.rs                           modal_test_sources_refused_for_several_shakers  checked-input  a Modal Test source that cannot play on several shakers is refused for several
+hertzforge-modal-test   src/setup.rs                           modal_test_too_few_averages_for_the_references_is_refused  checked-input  a Modal Test with fewer averages than references is refused
+hertzforge-modal-test   src/setup.rs                           modal_test_force_window_past_the_block_or_without_width_is_refused  checked-input  a Modal Test force window past the block or without width is refused, never clamped
+sds-control             tests/modal_test_safety.rs             modal_test_start_refuses_a_restored_table_until_it_is_applied  arm-gate  the Modal Test refuses a restored table until it is applied
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_ceiling_trips_the_emergency_stop  drive-ceiling  a Modal Test drive sample over the ceiling zeroes the drive and ends in the emergency stop
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_response_abort_zeroes_at_once  watchdog  a Modal Test response past its table abort limit takes the drive to zero at once
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_ramps_on_a_frame_start_and_stops_by_the_shared_ramp  stop-ramp  a Modal Test stop ramps every drive down by the shared ramp, never a step
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_abort_zeroes_at_once  abort-to-zero  a Modal Test abort zeroes the drive at once with the emergency stop
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_source_underrun_zeroes_at_once  underrun  a Modal Test source that runs dry takes the drive to zero and ends in the emergency stop
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_source_thread_failure_ends_in_the_emergency_stop  run-thread-failure  a failure of the Modal Test source thread ends in the emergency stop
+hertzforge-modal-test   src/source.rs                          modal_test_a_source_that_fails_is_caught_before_and_after_the_feeder_starts  run-thread-failure  a Modal Test source that fails is caught before the start and on its thread
+hertzforge-modal-test   tests/host.rs                          modal_test_impact_host_writes_no_drive_sample  arm-gate  a Modal Test in impact mode opens no drive row and writes no drive sample
+sds-control             tests/modal_test_sim_run.rs            modal_test_impact_mode_writes_no_drive_sample  arm-gate  an impact Modal Test through the control service writes no drive sample
+sds-control             tests/modal_test_sim_run.rs            modal_test_shaker_stop_ramps_down_and_abort_zeroes_at_once  abort-to-zero  a shaker Modal Test through the control service ramps on a stop and zeroes on an abort
+sds-control             tests/modal_test_sim_run.rs            modal_test_refusals_are_named  checked-input  every Modal Test configuration and verb refusal through the control service is named
+hertzforge-modal-test   tests/step.rs                          modal_test_step_ramps_up_and_stops_by_the_shared_ramp  stop-ramp  a Modal Test stop falls by the shared ramp's ratio every sample over its length, never a step
+hertzforge-modal-test   tests/step.rs                          modal_test_step_zeroes_the_very_next_block_after_an_abort  abort-to-zero  a Modal Test abort zeroes the very next block the step writes
+hertzforge-modal-test   tests/step.rs                          modal_test_step_zeroes_the_very_next_block_after_a_source_failure  run-thread-failure  a failed Modal Test source zeroes the very next block, not a batch later
+hertzforge-modal-test   tests/step.rs                          modal_test_step_takes_no_drive_start_once_ended_or_aborted  arm-gate  a Modal Test step takes no drive start once an end or an abort is asked
+hertzforge-modal-test   tests/step.rs                          modal_test_step_never_hands_over_an_f32_past_the_ceiling  drive-ceiling  a Modal Test drive sample is judged as the f32 the station is handed
+hertzforge-modal-test   tests/step.rs                          modal_test_no_source_at_an_accepted_level_trips_or_passes_the_ceiling_in_f32  drive-ceiling  no Modal Test source at a level the setup accepts trips or passes the ceiling by rounding
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_takes_no_drive_start_after_the_end  arm-gate  a Modal Test host drives nothing after an end, even if a start reaches the step
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_loop_panic_outside_the_ticks_ends_in_the_emergency_stop  run-thread-failure  a panic anywhere in the Modal Test loop ends in the emergency stop
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_run_thread_panic_ends_in_the_emergency_stop  run-thread-failure  a panic on the Modal Test run's own thread takes the drive to zero with the emergency stop
+hertzforge-modal-test   tests/host.rs                          modal_test_shaker_host_that_cannot_start_its_loop_closes_the_station  run-thread-failure  a Modal Test whose loop thread cannot start stops and closes the station
+sds-control             tests/modal_test_safety.rs             modal_test_no_drive_starts_after_an_end_or_an_abort  arm-gate  no Modal Test drive start is taken through the control service after an end or an abort
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_drive_vpk_trips_and_ramps_to_zero  drive-abort  a MIMO Mixed drive past its drive_vpk abort ends the run and ramps to zero
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_holds_each_drive_at_its_own_peak  drive-ceiling  each MIMO Mixed drive is clamped at its own peak ceiling
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_tone_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed tone outside its abort band ends the run, named, to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_floor_envelope_names_the_floor_and_ramps_to_zero  envelope  a MIMO Mixed floor outside its abort lines ends the run, named, to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_floor_not_equalized_names_the_floor_and_ramps_to_zero  envelope  a MIMO Mixed floor that never equalizes ends the run, named, to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_band_abort_names_its_part_and_ramps_to_zero  envelope  a MIMO Mixed band outside its abort band ends the run, named, to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_input_overload_names_the_control_and_ramps_to_zero  overload  a MIMO Mixed control at the end of its range ends the run, named, to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_stop_ramps_the_drive_down  stop-ramp  a MIMO Mixed stop ramps every drive down
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_abort_takes_the_drive_to_zero  abort-to-zero  a MIMO Mixed abort takes every drive to zero at once
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_law_faults_in_either_role_give_the_controlled_stop  law-guard  a MIMO Mixed floor or tone law that fails, panics or runs late gives the controlled stop
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_real_time_start_is_refused_short_of_the_lookahead  arm-gate  a MIMO Mixed real-time start that cannot fill its lookahead is refused
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_a_tone_the_law_refuses_is_refused_before_the_station_opens  arm-gate  a MIMO Mixed tone its law refuses is refused before the station opens
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_a_budget_that_cannot_fit_is_refused_at_proceed  arm-gate  a MIMO Mixed run whose drives cannot fit their ceilings is refused at proceed
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_each_drive_reaches_its_own_shaker_in_any_order_or_subset  arm-gate  each MIMO Mixed drive plays on its own table row whatever the order or subset of drives
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_an_abort_during_a_stop_takes_over_at_the_abort_ramp  abort-to-zero  a MIMO Mixed abort during a stop replaces the stop and takes every drive to zero at once
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_a_trip_during_a_stop_is_the_end_and_ramps_at_once  abort-to-zero  a MIMO Mixed trip during a stop is the run's end and takes every drive to zero at once
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_clamp_is_a_backstop_under_the_peak_abort  drive-ceiling  a MIMO Mixed drive past its peak but under its abort is clamped at the peak, not aborted
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_level_step_between_ticks_stays_inside_the_budget  drive-ceiling  a MIMO Mixed level step asked between control ticks plays nothing past any drive's peak
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_tone_switched_on_under_a_bound_rule_stays_inside_the_budget  drive-ceiling  a MIMO Mixed tone switched on while the ceiling rule binds plays nothing past any drive's peak
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_each_drive_aborts_above_its_peak_ceiling  drive-abort  each MIMO Mixed drive's peak abort sits above its peak ceiling, so the clamp is a backstop
+hertzforge-mimo-mixed   tests/mimo_mixed_config.rs             mimo_mixed_refuses_a_peak_abort_at_its_ceiling_and_short_ramps  arm-gate  a MIMO Mixed peak abort at its ceiling, or a level or part ramp under two control ticks, is refused
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_a_tone_over_a_limit_ceiling_ends_the_run  envelope  a MIMO Mixed limit channel is judged on what it carries, so a tone over its ceiling ends the run
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_a_drive_at_its_rms_abort_ends_the_run  drive-abort  a MIMO Mixed drive whose random part reaches its rms abort ends the run
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_the_identification_aborts_on_drive_rms_and_limits  drive-abort  the MIMO Mixed identification ends on a drive at its rms abort or a limit over its ceiling
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_a_band_is_held_by_the_drive_ceilings_and_the_change_cap  drive-ceiling  a MIMO Mixed servoed band is held under the drive rms ceilings and the change cap, and shown limiting
+hertzforge-mimo-mixed   tests/mimo_mixed_cases.rs              mimo_mixed_the_scalar_band_servo_holds_its_gain_bound  law-guard  the MIMO Mixed scalar band servo holds its gain within its bound
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_tone_held_at_zero_by_the_ceiling_rises_no_faster_than_its_cap  law-guard  a MIMO Mixed tone the ceiling holds at zero has its law's ask capped against its last ask
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_tone_unread_is_carried_for_a_bounded_time_then_held_then_ends  law-guard  a MIMO Mixed tone with no usable reading is carried a bounded time, then held, then ends the run
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_law_running_away_behind_the_ceiling_ends_in_divergence  divergence  a MIMO Mixed tone law running away behind the shared ceiling ends the run in divergence
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_an_error_mid_run_stops_the_station_and_names_the_end  abort-to-zero  a MIMO Mixed error inside the run's loop stops the station at once and ends the run run_error with the drive at zero
+hertzforge-mimo-mixed   tests/mimo_mixed_safety.rs             mimo_mixed_the_identification_level_steps_ramp_out_and_in  stop-ramp  a MIMO Mixed identification level step ramps the drive out to zero and the new level in over the ramp, never splicing the drive
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_drive_frame_not_finite_trips_and_plays_zero  drive-abort  a MIMO Mixed drive frame that is not a number plays 0, trips drive_not_finite naming the drive and ramps to zero
+hertzforge-mimo-mixed   tests/mimo_mixed_config.rs             mimo_mixed_forecast_refuses_a_tone_the_model_cannot_drive  arm-gate  a MIMO Mixed tone the model gives no finite drive for is refused tone_model_not_finite before the run
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_dry_ring_is_recorded_at_gain_zero_then_trips  underrun  a MIMO Mixed frame with no random drive is recorded at gain 0, and a tick of such frames trips random_underrun
+hertzforge-mimo-mixed   tests/mimo_mixed_service.rs            mimo_mixed_a_band_servo_does_not_wind_up_while_it_ramps_in  law-guard  a MIMO Mixed servoed band is held while it ramps in, so a 5 s ramp comes to level as a 0.5 s ramp does
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_the_kinematic_monitor_judges_a_block_past_its_scratch  kinematic  a MIMO Mixed block longer than the kinematic scratch is judged to its last frame
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_band_drive_that_cannot_play_is_named  law-guard  a MIMO Mixed band law drive of the wrong shape, not finite or not semi-definite is named and stops the run
+hertzforge-mimo-mixed   src/service/tests.rs                   mimo_mixed_a_tone_is_judged_at_the_line_it_is_at  envelope  a MIMO Mixed tone's alarm and abort are judged against the floor at the line it is at
+hertzforge-mimo-mixed   src/service/records.rs                 mimo_mixed_a_record_writer_that_cannot_start_says_so  run-thread-failure  a MIMO Mixed law record writer that cannot start says no records are written
+hertzforge-mimo-mixed-laws  tests/mimo_mixed_arm.rs                mimo_mixed_a_law_arms_in_a_role_only_on_both_checks  arm-gate  a MIMO Mixed law arms on hardware only in its world's role with both checks passed
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_a_stop_ramps_every_part_down_and_ends_operator_stop  stop-ramp  a MIMO Mixed stop over the wire ramps every part down
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_the_shutdown_ends_a_driving_run_with_its_ramp  stop-ramp  the shutdown ends a MIMO Mixed run with its ramp
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_an_abort_ends_operator_abort_without_the_ramp  abort-to-zero  a MIMO Mixed abort over the wire ends at zero drive
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_a_dropped_controller_ends_in_the_safe_stop  dropped-controller  a MIMO Mixed run nobody holds ends in the safe stop
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_shutdown_refuses_the_drive_verbs_and_leaves_hold_stop_and_abort  arm-gate  a shutting-down service refuses every MIMO Mixed verb that would drive
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_an_unchecked_imported_law_is_refused_on_a_hardware_station  arm-gate  an unchecked MIMO Mixed law never arms on hardware, in either role
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_the_hardware_rule_holds_per_role_at_the_library  arm-gate  a MIMO Mixed law clears hardware only in its own role with both checks
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_the_check_in_each_role_clears_that_role_on_a_hardware_station  arm-gate  a failed MIMO Mixed check record clears nothing; a passed one its role alone
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_a_running_test_refuses_the_floor_switched_off_and_the_level_in_auto  checked-input  a MIMO Mixed run refuses the floor switched off and a level move in auto
+sds-control             tests/mimo_mixed_protocol.rs           mimo_mixed_refuses_by_name_before_a_configuration_and_for_what_it_does_not_build  checked-input  every MIMO Mixed verb the service cannot do is refused by name
+hertzforge-mimo-mixed   tests/mimo_mixed_operator.rs           mimo_mixed_a_failed_gate_holds_until_overridden  arm-gate  a MIMO Mixed identification that fails its gate holds the run until the operator overrides it
+hertzforge-mimo-mixed   tests/mimo_mixed_operator.rs           mimo_mixed_a_prediction_over_a_ceiling_holds_until_overridden  drive-ceiling  a MIMO Mixed run predicted over a drive ceiling holds until the operator overrides it
+hertzforge-mimo-mixed   tests/mimo_mixed_operator.rs           mimo_mixed_an_override_does_not_pass_the_budget_forecast  arm-gate  a MIMO Mixed override never passes a budget that cannot fit
+hertzforge-mimo-mixed   tests/mimo_mixed_operator.rs           mimo_mixed_a_hold_stops_the_dwell_and_the_time_at_full_level  drive-ceiling  a held MIMO Mixed run climbs no rung toward full level
+hertzforge-mimo-mixed-laws  tests/mimo_mixed_check.rs          mimo_mixed_a_floor_held_high_trips_the_envelope_only_past_its_abort_band  envelope  a MIMO Mixed floor held high past its abort band ends the run floor_envelope
+sds-control             tests/mimo_mixed_sim_run.rs            mimo_mixed_a_prediction_over_a_ceiling_holds_until_the_operator_overrides_it  drive-ceiling  a MIMO Mixed run predicted over a ceiling waits at review for the operator's words
+sds-control             tests/mimo_mixed_sim_run.rs            mimo_mixed_a_failed_gate_holds_until_the_operator_overrides_it  arm-gate  a MIMO Mixed failed gate waits at review for the operator's words
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_stop_and_an_abort_end_the_run_under_their_own_outcomes  abort-to-zero  a MIMO TWR stop and an abort over the wire each end the run under their own outcome, and nothing plays after
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_dropped_controller_ends_in_the_safe_stop  dropped-controller  a MIMO TWR run nobody holds ends in the safe stop
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_an_envelope_abort_mid_play_names_its_control_and_frame  envelope  a MIMO TWR control out of its envelope ends the run, naming the control and the frame
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_limit_channel_trips_the_run_and_names_itself  envelope  a MIMO TWR limit channel past its bound ends the run, naming itself
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_the_envelopes_bounds_are_refused_by_name  envelope  a MIMO TWR envelope abort band over its widest, an alarm over the abort or a count of points out outside 1 to 64 is refused over the wire by name
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_the_tall_6x3_is_held_then_runs_under_either_answer  arm-gate  a MIMO TWR run predicted out of reach holds until the operator answers for every held control
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_run_on_the_default_simulator_is_refused_until_a_structure_is_chosen  arm-gate  a MIMO TWR run on the simulator is refused until a structure is chosen
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_the_unseen_drive_limits_are_recorded_and_a_wide_hardware_run_needs_both_stops  arm-gate  a MIMO TWR run with more drives than controls never arms on hardware with an unseen drive stop off
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_square_or_tall_hardware_run_needs_both_unseen_drive_stops  arm-gate  a MIMO TWR square or tall run never arms on hardware with an unseen drive stop off or at 100 percent
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_an_unchecked_law_file_cannot_arm_on_hardware_and_a_built_in_meets_the_station  arm-gate  an unchecked MIMO TWR law file never arms on hardware
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_panic_on_the_run_thread_ends_the_run_by_name_and_the_next_run_completes  run-thread-failure  a panic on the MIMO TWR run thread ends the run by name with its outputs let go
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_law_fault_a_station_fault_and_an_engine_error_each_end_the_run_by_name  run-thread-failure  a MIMO TWR law fault, station fault or engine error ends the run by name with its outputs let go
+sds-control             tests/mimo_twr_sim_run.rs              mimo_twr_a_drive_with_no_ceiling_is_refused_at_arm_on_a_hardware_station_only  arm-gate  a MIMO TWR drive with no ceiling never arms on a hardware station
+sds-control             src/mimo_twr/run.rs                    mimo_twr_a_station_class_changed_between_the_law_gate_and_arm_refuses_the_arm  arm-gate  a MIMO TWR station whose class changed after the law gate read it is refused at arm
+sds-control             src/mimo_twr/reference.rs              mimo_twr_a_reference_set_is_refused_by_its_rule  checked-input  a MIMO TWR reference set is refused by the rule it breaks before it reaches a run
+sds-control             src/mimo_twr/config.rs                 mimo_twr_a_configuration_key_is_refused_by_its_name  checked-input  a MIMO TWR configuration key the service does not know is refused by its name

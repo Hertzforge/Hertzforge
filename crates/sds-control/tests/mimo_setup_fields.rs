@@ -786,7 +786,13 @@ async fn a_control_excluded_at_a_failed_gate_is_kept_as_a_monitor_and_the_run_go
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_loop_soft_starts_below_the_first_rung_and_climbs_to_it() {
-    let svc = Service::with_options(real_options());
+    // Paced: the status follower samples the level on a wall-clock tick, and an
+    // unpaced simulator finishes the 20 s climb before the first sample, so the
+    // first status read was already at the rung. At 20 times real time the climb
+    // lasts a second of wall time.
+    let mut o = real_options();
+    o.sim_speed = 20.0;
+    let svc = Service::with_options(o);
     let addr = serve(svc).await;
     let mut c = Client::connect(addr).await;
     controller(&mut c, table(4, 0, 4)).await;
@@ -834,4 +840,53 @@ async fn the_loop_soft_starts_below_the_first_rung_and_climbs_to_it() {
     assert!((after[0] + 6.0).abs() < 0.01, "{after:?}");
     c.ok("mimo_random.abort", json!({})).await;
     wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+}
+
+/// `identification.start_vrms` is where identification's level search starts. Before it
+/// was read, a setup could not set it: the search always started at 0.01 V rms, so a
+/// drive ceiling under 0.1 V rms (identification limit 0.005 V rms) refused every arm
+/// with "lower the start" and nothing on the wire could lower it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_identification_start_on_the_wire_is_the_start_the_run_holds() {
+    let o = real_options();
+    let root = o.data_root.clone();
+    let svc = Service::with_options(o);
+    let addr = serve(svc).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c, table(4, 0, 4)).await;
+
+    // Refused by name: not above 0, not finite, above a drive's identification limit
+    // (ceiling 5 V rms: limit 0.5 V rms).
+    for bad in [json!(0.0), json!(-0.001), json!(0.6)] {
+        let mut s = setup(true);
+        s["identification"]["start_vrms"] = bad.clone();
+        let r = c
+            .call("mimo_random.setup", json!({"setup": s, "dry_run": true}))
+            .await;
+        let v = &r["result"]["validation"];
+        assert_eq!(v["ok"], false, "start_vrms {bad} was accepted: {r}");
+        assert!(
+            v["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["field"] == "setup.identification.start_vrms"
+                    && e["reason"] == "out_of_range"),
+            "start_vrms {bad} not refused by name: {r}"
+        );
+    }
+
+    // Given: the run's identification starts there.
+    let mut s = setup(true);
+    s["identification"]["start_vrms"] = json!(0.002);
+    let set = c.ok("mimo_random.setup", json!({"setup": s})).await;
+    assert_eq!(set["validation"]["ok"], true, "{set}");
+    c.ok("mimo_random.start", json!({})).await;
+    wait_mimo(&mut c, "the review hold", |d| {
+        d["phase"] == "awaiting_review"
+    })
+    .await;
+    let cfg = recorded_config(&root);
+    assert_eq!(cfg["identification"]["start_vrms"], 0.002, "{cfg}");
+    c.ok("mimo_random.abort", json!({})).await;
 }

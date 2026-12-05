@@ -58,6 +58,8 @@ pub fn law_fault(e: &LawError) -> LawFault {
         | LawError::BadSineOutput { .. }
         | LawError::BadTwrOutput { .. }
         | LawError::BadShockMimoOutput { .. }
+        | LawError::BadSineMimoOutput { .. }
+        | LawError::BadTwrMimoOutput { .. }
         | LawError::Compile(_)
         | LawError::NotALaw(_)
         | LawError::ManifestInvalid(_)

@@ -698,6 +698,9 @@ pub fn validate(table: &ChannelTable, ctx: &StationContext<'_>) -> Report {
             TableError::DuplicateIndex(i) => Item::channel("duplicate_index", Some(i), message),
             TableError::EmptyEnabled => Item::channel("no_channel_enabled", None, message),
             TableError::ZeroSensitivity(i) => Item::channel("zero_sensitivity", Some(i), message),
+            TableError::NegativeSensitivity { index, .. } => {
+                Item::channel("negative_sensitivity", Some(index), message)
+            }
             TableError::NonPositiveRange(i) => {
                 Item::channel("non_positive_range", Some(i), message)
             }
@@ -715,9 +718,6 @@ pub fn validate(table: &ChannelTable, ctx: &StationContext<'_>) -> Report {
     for w in r.warnings {
         let message = w.to_string();
         report.warnings.push(match w {
-            TableWarning::IepeMissingBias(i) => {
-                Item::channel("iepe_without_bias", Some(i), message)
-            }
             TableWarning::BiasOnSingleEnded(i) => {
                 Item::channel("bias_on_single_ended", Some(i), message)
             }
@@ -800,6 +800,8 @@ pub fn ni_binding_errors(
                     if is_output { "an output" } else { "an input" }
                 ),
             ));
+        } else if let Some(item) = device.and_then(|d| range_over_input(c, d)) {
+            errors.push(item);
         }
         if let Some((_, other)) = used.iter().find(|(k, _)| k == &key) {
             errors.push(Item::channel(
@@ -832,6 +834,44 @@ pub fn ni_binding_errors(
         ));
     }
     errors
+}
+
+/// An input row whose Range x Sensitivity asks for more volts than its device
+/// measures, when the scan read the device's limit. The same check refuses the
+/// arm; making it here lets the table be fixed before anything is armed.
+fn range_over_input(c: &Channel, d: &DiscoveredDevice) -> Option<Item> {
+    let max_volts = f64::from(d.ai_max_mv?) / 1000.0;
+    let asked = c.range_max * c.sensitivity_mv_per_eu / 1000.0;
+    if asked <= max_volts * (1.0 + 1e-9) {
+        return None;
+    }
+    let fits = (max_volts * 1000.0 / c.sensitivity_mv_per_eu * 1000.0).floor() / 1000.0;
+    let product = if d.product.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", d.product)
+    };
+    Some(Item::channel(
+        "range_over_input",
+        Some(c.index),
+        format!(
+            "Input channel {} needs +/-{} V (Range {} x Sensitivity {} mV per unit), but {}{product} \
+             measures at most +/-{} V. Set the Range to {} or less.",
+            c.index,
+            short(asked),
+            short(c.range_max),
+            short(c.sensitivity_mv_per_eu),
+            d.id,
+            short(max_volts),
+            short(fits),
+        ),
+    ))
+}
+
+/// A number with at most three decimals and no trailing zeros.
+fn short(x: f64) -> String {
+    let s = format!("{x:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 #[cfg(test)]
@@ -1303,6 +1343,53 @@ mod tests {
         t.channels.push(monitor);
         let r = validate(&t, &ni_ctx(&sel, &scan));
         assert_eq!(reasons(&r.errors), ["physical_channel_shared"]);
+    }
+
+    #[test]
+    fn an_input_row_the_module_cannot_measure_is_refused() {
+        let mut scan = rig(false);
+        let sel = Selection::Ni {
+            devices: vec!["cDAQ2Mod1".into(), "cDAQ2Mod2".into()],
+        };
+        let mut t = Table::new().table;
+        bound(&mut t, 1, "cDAQ2Mod1", "ai0");
+        bound(&mut t, 2, "cDAQ2Mod2", "ao0");
+        // Range 100 x 100 mV per unit asks for +/-10 V.
+        let row = t.channels.iter_mut().find(|c| c.index == 1).unwrap();
+        row.range_max = 100.0;
+        row.sensitivity_mv_per_eu = 100.0;
+
+        // A module whose input limit the scan did not read is not checked here.
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+
+        // A +/-5 V module cannot measure it.
+        scan[1].ai_max_mv = Some(5000);
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert_eq!(reasons(&r.errors), ["range_over_input"]);
+        assert_eq!(r.errors[0].at, At::Channel(Some(1)));
+        assert_eq!(
+            r.errors[0].message,
+            "Input channel 1 needs +/-10 V (Range 100 x Sensitivity 100 mV per unit), but \
+             cDAQ2Mod1 (NI 9234) measures at most +/-5 V. Set the Range to 50 or less."
+        );
+
+        // At the limit it fits.
+        let row = t.channels.iter_mut().find(|c| c.index == 1).unwrap();
+        row.range_max = 50.0;
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert!(r.errors.is_empty(), "{:?}", r.errors);
+
+        // A disabled row is not measured, so it is not checked.
+        let row = t.channels.iter_mut().find(|c| c.index == 1).unwrap();
+        row.range_max = 500.0;
+        row.enabled = false;
+        let r = validate(&t, &ni_ctx(&sel, &scan));
+        assert!(
+            !reasons(&r.errors).contains(&"range_over_input"),
+            "{:?}",
+            r.errors
+        );
     }
 
     #[test]

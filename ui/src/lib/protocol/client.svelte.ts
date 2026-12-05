@@ -74,6 +74,36 @@ export interface ClientOptions {
 	helloTimeoutMs?: number;
 	backoffInitialMs?: number;
 	backoffMaxMs?: number;
+	/**
+	 * The event topic that says the service is still at work on something, such as an operation's
+	 * `op.progress`. Each one starts every pending request's wait again (at least `BUSY_WAIT_MS`),
+	 * since a request may be queued behind that work for as long as it runs.
+	 */
+	busyOn?: string;
+	/** The least a request waits after a `busyOn` event; `BUSY_WAIT_MS` unless a test shortens it. */
+	busyWaitMs?: number;
+}
+
+/**
+ * The least a pending request is given after word that the service is busy: three of the analysis
+ * service's heartbeats (one every 10 s while an operation runs), so a request whose own timeout is
+ * shorter than the gap between two of them does not expire between them.
+ */
+export const BUSY_WAIT_MS = 30_000;
+
+/**
+ * How long a request that arms the station may take to answer. Every module's `<module>.arm`
+ * and `<module>.start` answers only once the station's arm has returned, and on hardware the
+ * arm settles each IEPE input first, with nothing driving: until its offset stops moving, about
+ * 8 s for a 10 mV/g accelerometer on the NI 9234, and up to the settle's limit (45 s, plus 5 s
+ * of margin) before it refuses and names the channel. The ordinary request
+ * timeout would report that refusal, or a slow settle, as "no response".
+ */
+export const ARM_REQUEST_TIMEOUT_MS = 60_000;
+
+/** The timeout a request gets when its caller states none. */
+export function requestTimeoutFor(method: string, ordinaryMs: number): number {
+	return /\.(arm|start)$/.test(method) ? Math.max(ordinaryMs, ARM_REQUEST_TIMEOUT_MS) : ordinaryMs;
 }
 
 type EventHandler = (data: Record<string, unknown>, event: Event) => void;
@@ -83,6 +113,8 @@ interface Pending {
 	resolve: (result: unknown) => void;
 	reject: (err: RequestError) => void;
 	timer: ReturnType<typeof setTimeout>;
+	/** Start the wait again from now, for at least `BUSY_WAIT_MS`. */
+	rearm: () => void;
 }
 
 export class ServiceClient {
@@ -103,6 +135,8 @@ export class ServiceClient {
 	private readonly helloTimeoutMs: number;
 	private readonly backoffInitialMs: number;
 	private readonly backoffMaxMs: number;
+	private readonly busyOn: string | undefined;
+	private readonly busyWaitMs: number;
 
 	private socket: SocketLike | null = null;
 	private nextId = 1;
@@ -115,6 +149,8 @@ export class ServiceClient {
 	private backoffMs: number;
 	private wanted = false;
 	private everOpened = false;
+	/** How many connections have opened (said hello) so far: each one is a new connection's, whose state on the service starts afresh. */
+	opens = 0;
 
 	constructor(options: ClientOptions) {
 		this.service = options.service;
@@ -124,6 +160,8 @@ export class ServiceClient {
 		this.helloTimeoutMs = options.helloTimeoutMs ?? 3_000;
 		this.backoffInitialMs = options.backoffInitialMs ?? 500;
 		this.backoffMaxMs = options.backoffMaxMs ?? 8_000;
+		this.busyOn = options.busyOn;
+		this.busyWaitMs = options.busyWaitMs ?? BUSY_WAIT_MS;
 		this.backoffMs = this.backoffInitialMs;
 	}
 
@@ -163,14 +201,16 @@ export class ServiceClient {
 
 	/**
 	 * Send a request and wait for its response. If the service is not connected yet the request
-	 * waits for the connection, within the same timeout.
+	 * waits for the connection, within the same timeout. While the service says it is busy (the
+	 * client's `busyOn` events) the wait starts again with each word, so a request queued behind a
+	 * long operation times out only after that long with no word, however long the work takes.
 	 */
 	async request<R = Record<string, unknown>>(
 		method: string,
 		params: Record<string, unknown> = {},
 		options: { timeoutMs?: number } = {}
 	): Promise<R> {
-		const timeoutMs = options.timeoutMs ?? this.requestTimeoutMs;
+		const timeoutMs = options.timeoutMs ?? requestTimeoutFor(method, this.requestTimeoutMs);
 		const deadline = Date.now() + timeoutMs;
 		if (!this.isOpen) {
 			if (!this.wanted) throw new RequestError('offline', `The ${this.service} service is not connected.`, method);
@@ -196,15 +236,36 @@ export class ServiceClient {
 		const remaining = Math.max(1, deadline - Date.now());
 		const id = this.nextId++;
 		return new Promise<R>((resolve, reject) => {
-			const timer = setTimeout(() => {
+			const busyMs = Math.max(timeoutMs, this.busyWaitMs);
+			let heard = false;
+			const expire = () => {
 				this.pending.delete(id);
-				reject(new RequestError('timeout', `${method} got no response within ${Math.round(timeoutMs / 1000)} s.`, method));
-			}, remaining);
-			this.pending.set(id, { method, resolve: resolve as (r: unknown) => void, reject, timer });
+				reject(
+					new RequestError(
+						'timeout',
+						heard
+							? `${method} heard nothing from the ${this.service} service for ${Math.round(busyMs / 1000)} s.`
+							: `${method} got no response within ${Math.round(timeoutMs / 1000)} s.`,
+						method
+					)
+				);
+			};
+			const entry: Pending = {
+				method,
+				resolve: resolve as (r: unknown) => void,
+				reject,
+				timer: setTimeout(expire, remaining),
+				rearm: () => {
+					heard = true;
+					clearTimeout(entry.timer);
+					entry.timer = setTimeout(expire, busyMs);
+				}
+			};
+			this.pending.set(id, entry);
 			try {
 				this.socket!.send(encodeFrame({ type: 'request', id, method, params }) as string);
 			} catch (err) {
-				clearTimeout(timer);
+				clearTimeout(entry.timer);
 				this.pending.delete(id);
 				reject(new RequestError('disconnected', `Could not send ${method}: ${(err as Error).message}`, method));
 			}
@@ -288,6 +349,7 @@ export class ServiceClient {
 			this.detail = null;
 			this.retryInMs = 0;
 			this.everOpened = true;
+			this.opens += 1;
 			this.backoffMs = this.backoffInitialMs;
 			const waiters = [...this.openWaiters];
 			this.openWaiters.clear();
@@ -311,6 +373,7 @@ export class ServiceClient {
 		}
 
 		if (message.type === 'event') {
+			if (message.topic === this.busyOn) for (const p of this.pending.values()) p.rearm();
 			const set = this.handlers.get(message.topic);
 			if (!set) return;
 			for (const handler of [...set]) {

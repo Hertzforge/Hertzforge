@@ -3,6 +3,11 @@
 #![allow(dead_code)]
 
 pub mod golden_runs;
+pub mod mmix;
+pub mod mmix_golden;
+pub mod modal;
+pub mod msine;
+pub mod msine_golden;
 pub mod schema;
 
 use futures_util::{SinkExt, StreamExt};
@@ -35,6 +40,32 @@ impl Event {
     }
     pub fn data(&self) -> &Value {
         &self.msg["data"]
+    }
+}
+
+/// The clock the MIMO Mixed check's law calls are timed on in the wire tests. The
+/// check runs on the simulator, whose time stands still while a law computes, so
+/// a call's budget has nothing to judge there; on the wall clock one late reading
+/// from a loaded machine at a tone law's engage ended a case with nothing wrong in it.
+pub struct StoppedClock;
+
+impl hertzforge_random::LawClock for StoppedClock {
+    fn now_s(&self) -> f64 {
+        0.0
+    }
+}
+
+impl hertzforge_sine::law::LawClock for StoppedClock {
+    fn now_s(&self) -> f64 {
+        0.0
+    }
+}
+
+/// The MIMO Mixed check's law calls on the [`StoppedClock`].
+pub fn stopped_check_clocks() -> hertzforge_mimo_mixed_laws::MimoMixedCheckClocks {
+    hertzforge_mimo_mixed_laws::MimoMixedCheckClocks {
+        floor: Arc::new(StoppedClock),
+        tones: Arc::new(StoppedClock),
     }
 }
 
@@ -81,6 +112,8 @@ pub fn options(
         twr_engine: Some(server::simulated_twr_engine()),
         record: Default::default(),
         keep_table: false,
+        mimo_sine_law_budget: Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET),
+        mimo_mixed_check_clocks: Some(stopped_check_clocks()),
     }
 }
 
@@ -152,7 +185,43 @@ impl Client {
         }
     }
 
-    pub async fn call(&mut self, method: &str, params: Value) -> Value {
+    /// Send a request and wait for its response.
+    ///
+    /// The tests describe a MIMO Shock, Sine or Mixed run's simulator model with
+    /// the configuration (`"simulator": {"plant"}` or `{"structure"}`), as the
+    /// protocol once took it. The service now takes the model from the station
+    /// (`station.select` with `simulator`), so a configure that carries one has it
+    /// moved onto the station first, and the configuration is sent without it.
+    /// [`Client::call_raw`] sends a request as it is.
+    pub async fn call(&mut self, method: &str, mut params: Value) -> Value {
+        let model = match method {
+            "mimo_shock.configure" => Some(("plant", "shock_plant")),
+            "mimo_sine.configure" | "mimo_mixed.configure" => Some(("structure", "sine_structure")),
+            _ => None,
+        };
+        if let Some((key, station_key)) = model {
+            let sim = params
+                .get_mut("config")
+                .and_then(Value::as_object_mut)
+                .and_then(|c| c.remove("simulator"));
+            if let Some(sim) = sim {
+                let name = sim.get(key).cloned().unwrap_or(Value::Null);
+                let r = self
+                    .call_raw(
+                        "station.select",
+                        json!({"kind": "sim", "simulator": {station_key: name}}),
+                    )
+                    .await;
+                if r.get("error").is_some() {
+                    return r;
+                }
+            }
+        }
+        self.call_raw(method, params).await
+    }
+
+    /// Send a request as it is and wait for its response.
+    pub async fn call_raw(&mut self, method: &str, params: Value) -> Value {
         let id = self.next_id;
         self.last_id = id;
         self.next_id += 1;
@@ -171,8 +240,8 @@ impl Client {
         }
     }
 
-    /// Send a request without waiting for its answer; returns its id for
-    /// [`Self::answer`]. For requests that must reach the server together.
+    /// Send a request without waiting for its response; its id ([`Client::answer`]
+    /// reads the response).
     pub async fn send(&mut self, method: &str, params: Value) -> i64 {
         let id = self.next_id;
         self.last_id = id;
@@ -182,18 +251,20 @@ impl Client {
         id
     }
 
-    /// The answer to the request `id` sent with [`Self::send`]. Read it before
-    /// any later call's: a call skips the answers it is not waiting for.
-    pub async fn answer(&mut self, id: i64) -> Value {
-        let deadline = Instant::now() + Duration::from_secs(60);
+    /// Read until the response to request `id`. `None` when it has not come within
+    /// `wait`, or the service closed the connection.
+    pub async fn answer(&mut self, id: i64, wait: Duration) -> Option<Value> {
+        let deadline = Instant::now() + wait;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let m = self
-                .read(left)
-                .await
-                .unwrap_or_else(|| panic!("no answer to request {id} within 60 s"));
-            if m["type"] == "response" && m["id"] == id {
-                return m;
+            if left.is_zero() {
+                return None;
+            }
+            match self.read(left).await {
+                Some(m) if m["type"] == "response" && m["id"] == id => return Some(m),
+                Some(_) => {}
+                None if Instant::now() < deadline => return None, // closed
+                None => {}
             }
         }
     }

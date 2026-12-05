@@ -243,6 +243,7 @@ export interface MimoOverride {
 
 export type MimoPhase =
 	| 'idle'
+	| 'starting'
 	| 'armed'
 	| 'sysid_noise'
 	| 'sysid'
@@ -336,8 +337,8 @@ export interface MimoReportResult {
 
 // --- the law catalog -----------------------------------------------------------------------
 
-/** Which test a law is for: single-output Random, MIMO Random, classical shock, SRS shock, Sine or TWR. */
-export type LawWorld = 'single' | 'mimo' | 'shock_classical' | 'shock_srs' | 'sine' | 'twr' | 'shock_mimo';
+/** Which test a law is for: single-output Random, MIMO Random, classical shock, SRS shock, Sine, TWR, MIMO Shock or MIMO Sine. */
+export type LawWorld = 'single' | 'mimo' | 'shock_classical' | 'shock_srs' | 'sine' | 'twr' | 'shock_mimo' | 'sine_mimo' | 'twr_mimo';
 
 export type LawParam = { key: string; label: string; help: string } & (
 	| { kind: 'number' | 'per_channel'; unit: string; min: number; max: number; step: number; default: number }

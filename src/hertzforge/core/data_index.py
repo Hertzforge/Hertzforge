@@ -58,6 +58,9 @@ TEXT_LIMIT = 64 * 1024
 
 _HEX = re.compile(r'[0-9a-f]{64}')
 
+#: the fields every entry has, written whatever their value
+_ALWAYS = ('name', 'path', 'size', 'sha256', 'holds')
+
 
 def now() -> str:
     """The time, in UTC, to the second, as an index records it."""
@@ -177,8 +180,10 @@ class IndexEntry:
                            tuple(str(name) for name in self.objects))
 
     def record(self) -> dict[str, Any]:
-        """The entry as plain values, for the project file; an empty
-        field is left out."""
+        """The entry as plain values, for the project file. The fields
+        every entry has are always written, `path` too when it is ''
+        (the location of a file sent by its contents is not known); an
+        empty optional field is left out."""
         out: dict[str, Any] = {}
         for key in ('name', 'path', 'size', 'sha256', 'holds', 'format',
                     'role', 'source', 'objects', 'indexed', 'text',
@@ -186,7 +191,7 @@ class IndexEntry:
             value = getattr(self, key)
             if key == 'objects':
                 value = list(value)
-            if value or key in ('size',):
+            if value or key in _ALWAYS:
                 out[key] = value
         return out
 
@@ -201,8 +206,10 @@ class IndexEntry:
                              f'{type(record).__name__}')
         known = {key: record[key] for key in cls.__dataclass_fields__
                  if key in record}
-        missing = [key for key in ('name', 'path', 'size', 'sha256', 'holds')
-                   if key not in known]
+        # an entry whose location was not known was written with no "path"
+        # until 0.1.35, and the projects that hold one still open
+        known.setdefault('path', '')
+        missing = [key for key in _ALWAYS if key not in known]
         if missing:
             raise ValueError(f'a data index entry is missing '
                              f'{", ".join(missing)}')
@@ -244,8 +251,15 @@ class DataIndex:
             role: str = 'referenced', source: str = 'import',
             objects: Iterable[str] = (),
             checksum: tuple[int, str] | None = None,
-            progress: Callable[[int, int], None] | None = None) -> IndexEntry:
+            progress: Callable[[int, int], None] | None = None,
+            location: str | None = None) -> IndexEntry:
         """Index the file at `path` and return its entry.
+
+        `location` is where the entry says the file is: `path` itself
+        when None, or '' when that is not known, as for a file a browser
+        sent by its contents (`Project.import_file`'s `received`). An entry
+        with no location is found again by its name in the folders
+        `verify` is given.
 
         The file is hashed (`digest`, with `progress`) unless `checksum`
         gives (size, SHA-256) already computed, for example on a worker
@@ -291,10 +305,13 @@ class DataIndex:
             size, sha = int(checksum[0]), str(checksum[1])
         if role == 'attached' and size <= TEXT_LIMIT:
             text = _text_of(path, sha)
-        made = IndexEntry(name, path, size, sha, holds.strip(), str(format),
+        recorded = path if location is None else location
+        made = IndexEntry(name, recorded, size, sha, holds.strip(), str(format),
                           role, source, tuple(objects), now(), text)
         for at, entry in enumerate(self.entries):
-            if entry.sha256 == sha and _same_file(entry.path, path):
+            same = (_same_file(entry.path, path) if location is None
+                    else (entry.path, entry.name) == (recorded, name))
+            if entry.sha256 == sha and same:
                 merged = tuple(dict.fromkeys((*entry.objects,
                                               *made.objects)))
                 self.entries[at] = replace(entry, objects=merged)

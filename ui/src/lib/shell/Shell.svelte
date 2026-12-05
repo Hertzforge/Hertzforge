@@ -4,14 +4,14 @@
 	import { onMount } from 'svelte';
 	import { getApp } from '$lib/app/state.svelte';
 	import { hasFileMenu, listenForDrops, listenForFileMenu, listenForOpenedFiles } from '$lib/project/files';
-	import { WORKSPACES, workspaceInfo } from '$lib/app/workspaces';
+	import { workspaceInfo } from '$lib/app/workspaces';
 	import { theme } from '$lib/theme/theme.svelte';
 	import Acquire from '$lib/workspaces/Acquire.svelte';
-	import Analyze from '$lib/workspaces/Analyze.svelte';
-	import Modal from '$lib/workspaces/Modal.svelte';
+	import Analysis from '$lib/workspaces/Analysis.svelte';
 	import Simulate from '$lib/workspaces/Simulate.svelte';
 	import CommandPalette from './CommandPalette.svelte';
 	import { listenForUpdateMenu } from './updates';
+	import UpdateProgress from './UpdateProgress.svelte';
 	import DisplayWindow from './DisplayWindow.svelte';
 	import Report from '$lib/workspaces/Report.svelte';
 	import Console from './Console.svelte';
@@ -31,12 +31,13 @@
 		app.start();
 		const stopMenu = listenForFileMenu((act) => void app.project.fileAct(act as 'new' | 'open' | 'import' | 'save' | 'save-as'));
 		const stopUpdates = listenForUpdateMenu();
-		// files dropped anywhere on the window open or import by their paths (the desktop app)
-		const stopDrops = listenForDrops((paths) => {
-			if (paths) return void app.project.openPaths(paths);
-			app.go('signals');
-			app.project.error = 'A browser gives the shell a dropped file\'s contents but not its path. Drop files on the desktop app, or give the path under Project.';
-		});
+		// files dropped anywhere on the window are imported into the project, or open when
+		// `opensOnDrop` says so: by their paths in the desktop app, by their contents in a browser,
+		// which gives no path
+		const stopDrops = listenForDrops(
+			(paths) => void app.project.dropPaths(paths),
+			(files) => void app.project.dropFiles(files)
+		);
 		// files the app was asked to open (a double-clicked project, a run's run.json): opened
 		// once the analysis service has the project, as a drop opens them
 		const stopOpened = listenForOpenedFiles((paths) => (opening = [...opening, ...paths]));
@@ -124,6 +125,9 @@
 			} else if (app.recorder.actions.abort.enabled) {
 				e.preventDefault();
 				void app.recorder.abort();
+			} else if (app.modalTest.actions.abort.enabled) {
+				e.preventDefault();
+				void app.modalTest.abort();
 			}
 			return;
 		}
@@ -144,7 +148,8 @@
 		}
 		if (e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) {
 			e.preventDefault();
-			app.go(WORKSPACES[Number(e.code.slice(5)) - 1].id);
+			const w = app.workspaces[Number(e.code.slice(5)) - 1];
+			if (w) app.go(w.id);
 		}
 	}
 
@@ -160,19 +165,17 @@
 <div class="shell">
 	<TopBar {app} />
 	<div class="body" class:collapsed={app.railCollapsed} class:logged={app.runLog.shown && !app.runLog.windowed} class:alone={app.runLog.shown && !app.runLog.windowed && app.runLog.alone} style:--runlog-width="{app.runLog.width}px">
-		{#if !app.railCollapsed}<Rail current={app.workspace} onselect={(ws) => app.go(ws)} />{/if}
+		{#if !app.railCollapsed}<Rail workspaces={app.workspaces} current={app.workspace} onselect={(ws) => app.go(ws)} />{/if}
 		<div class="workspace" hidden={app.runLog.shown && !app.runLog.windowed && app.runLog.alone}>
 			<div class="ws">
 			{#if app.workspace === 'acquire'}
 				<Acquire {app} />
 			{:else if app.workspace === 'simulate'}
 				<Simulate {app} />
-			{:else if app.workspace === 'modal'}
-				<Modal {app} />
 			{:else if app.workspace === 'report'}
 				<Report {app} />
 			{:else}
-				<Analyze {app} only={app.workspace} />
+				<Analysis {app} />
 			{/if}
 			</div>
 			{#if app.project.summary}<Console console={app.console} />{/if}
@@ -188,6 +191,7 @@
 		{/if}
 	</div>
 	<CommandPalette {app} />
+	<UpdateProgress />
 </div>
 {/if}
 

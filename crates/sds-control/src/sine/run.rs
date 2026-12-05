@@ -258,7 +258,10 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Level {
@@ -557,8 +560,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
-                let r = self.proceed_cmd();
+            Cmd::Proceed { by, reply } => {
+                let r = self.proceed_cmd(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -1158,14 +1161,14 @@ impl Actor {
 
     // ---- review and engage --------------------------------------------------------
 
-    fn proceed_cmd(&mut self) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
         self.shared.add_log_data(
             "note",
-            "the operator reviewed the identification and proceeded",
-            Some(json!({"action": "proceed"})),
+            format!("{by} reviewed the identification and proceeded"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.proceed()
     }
@@ -1461,7 +1464,14 @@ impl Actor {
         for ch in overloaded.iter().filter(|c| !self.overloaded.contains(c)) {
             self.shared.add_log_data(
                 "overload",
-                format!("channel {ch} overloaded its input range"),
+                // Sine's overload is the tracked amplitude at 95 % of the abort band's
+                // top, held for the run (`PROTOCOL.md`), not the input's range: the
+                // bench (2026-12-02) logged "overloaded its input range" for a 1.3 g
+                // peak on a 450 g row.
+                format!(
+                    "channel {ch} reached 95 % of its abort band's top (the overload indicator \
+                     stays on for the rest of the run)"
+                ),
                 Some(json!({"channel": ch, "at_hz": st.freq_hz, "level_db": st.level_db})),
             );
         }
@@ -2063,8 +2073,15 @@ impl Actor {
         });
         self.set(State::Finished, phase);
         self.view.held = false;
-        self.shared
-            .add_log_data("note", message, Some(json!({"outcome": outcome, "by": by})));
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let sent_by =
+            matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then_some(by);
+        self.shared.add_log_data(
+            "note",
+            message,
+            Some(json!({"outcome": outcome, "by": sent_by})),
+        );
         self.finish_record();
         self.publish();
     }
@@ -2794,7 +2811,11 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(e.reason, Some("wrong_state"));
-        ask(&r, |reply| Cmd::Proceed { reply }).unwrap();
+        ask(&r, |reply| Cmd::Proceed {
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         wait_until(&r, 30, |v| v.phase == "engaged");
         ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
         assert!(r.shared.view().held);

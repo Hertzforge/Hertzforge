@@ -399,7 +399,10 @@ async fn a_part_switched_off_and_straight_back_on_stays_on() {
         for _ in 0..TRAIN {
             c.send("mixed.mode", json!({"mode": "manual"})).await;
         }
-        let r = c.answer(off).await;
+        let r = c
+            .answer(off, Duration::from_secs(60))
+            .await
+            .expect("the switch-off is answered");
         assert_eq!(r["result"]["on"], false, "{r}");
         // Strictly after the "off" was answered.
         let r = c.ok("mixed.part", json!({"id": "b1", "on": true})).await;

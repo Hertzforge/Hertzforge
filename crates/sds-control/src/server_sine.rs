@@ -440,7 +440,11 @@ impl Service {
                 || inner.twr_live()
                 || inner.explorer_live()
                 || inner.recorder_live()
+                || inner.playback_live()
+                || inner.modal_test_live()
+                || inner.mimo_twr_live()
                 || inner.mimo_shock_live()
+                || inner.mimo_sine_live()
             {
                 inner.run_active()?;
             }
@@ -473,7 +477,11 @@ impl Service {
         if v.state != State::Review {
             return Err(srun::wrong_state(&v, "Proceeding"));
         }
-        run.ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+        let by = {
+            let inner = self.inner.lock().await;
+            inner.session.client_name(conn.id, &conn.peer)
+        };
+        run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }

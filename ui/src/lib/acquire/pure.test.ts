@@ -59,11 +59,26 @@ describe('setup', () => {
 		expect(toConfig(fromConfig(c))).toEqual(c);
 	});
 
+	it('keeps the law\'s trust gate through a load and a save', () => {
+		const c = toConfig(defaultSetup());
+		expect(c.control?.trust_coherence).toBe(0.5);
+		expect(c.control?.trust_h_floor_frac).toBe(0);
+		c.control = { ...c.control, trust_coherence: 0.3, trust_h_floor_frac: 0.01 };
+		const back = toConfig(fromConfig(c));
+		expect(back.control?.trust_coherence).toBe(0.3);
+		expect(back.control?.trust_h_floor_frac).toBe(0.01);
+		const d = defaultSetup();
+		d.control.trust_h_floor_frac = NaN;
+		expect(localErrors(d)['control.trust_h_floor_frac']).toEqual(['Enter a number.']);
+	});
+
 	it('locates every finding the way the editor keys its fields', () => {
 		expect(itemKey({ reason: 'frequency_not_ascending', message: '', row: 2 })).toBe('profile.breakpoints.2.freq_hz');
 		expect(itemKey({ reason: 'first_row_not_anchor', message: '', row: 0 })).toBe('profile.breakpoints.0.kind');
 		expect(itemKey({ reason: 'out_of_range', message: '', field: 'control.damping' })).toBe('control.damping');
 		expect(itemKey({ reason: 'zero_sensitivity', message: '', channel: 3 })).toBeNull();
+		expect(itemKey({ reason: 'weight_negative', message: '', field: 'control.weights[1].weight' })).toBe('control.weights');
+		expect(itemKey({ reason: 'limit_on_control_channel', message: '', channel: 1 })).toBe('limits');
 		expect(byField([{ reason: 'dwell_missing', message: 'm', field: 'schedule.levels.0' }])).toEqual({ 'schedule.levels.0': ['m'] });
 	});
 
@@ -141,11 +156,11 @@ describe('channel table', () => {
 	it('puts each finding on its row and cell, and says what changed between revisions', () => {
 		const f = rowFindings({
 			errors: [{ reason: 'channel_unbound', message: 'unbound', channel: 1 }, { reason: 'no_channel_enabled', message: 'none', channel: null }],
-			warnings: [{ reason: 'iepe_without_bias', message: 'bias', channel: 1 }]
+			warnings: [{ reason: 'bias_on_single_ended', message: 'bias', channel: 1 }]
 		});
 		expect(f.rows.get(1)?.map((x) => [x.level, x.cell])).toEqual([
 			['error', 'physical'],
-			['warning', 'iepe_bias_v']
+			['warning', 'interface']
 		]);
 		expect(f.table.map((x) => x.reason)).toEqual(['no_channel_enabled']);
 
@@ -204,6 +219,8 @@ describe('words', () => {
 		]);
 		expect(outcomeTone('completed')).toBe('pass');
 		expect(outcomeTone('operator_stop')).toBe('info');
+		expect(outcomeTone('reset')).toBe('info');
+		expect(outcomeTone('cleared')).toBe('info');
 		for (const o of ['operator_abort', 'safe_stop', 'aborted', 'held', 'fault', 'law_fault'] as const) expect(outcomeTone(o)).toBe('fail');
 		expect(db(-6)).toBe('-6.0 dB');
 		expect(db(0)).toBe('0.0 dB');

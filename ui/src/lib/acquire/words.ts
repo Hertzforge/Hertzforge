@@ -91,13 +91,20 @@ export const OUTCOME_WORDS: Record<RandomOutcome, string> = {
 	held: 'Held at the Coherence Check',
 	sysid_level_unreachable: 'Stopped: Identification Level Not Reached',
 	fault: 'Stopped on a Fault',
-	law_fault: 'Stopped: No Usable Drive From the Control Law'
+	law_fault: 'Stopped: No Usable Drive From the Control Law',
+	reset: 'Reset Before Start',
+	cleared: 'Cleared Before Start',
+	start_withdrawn: 'Start Withdrawn: Station Not Ready'
 };
 
-/** Every outcome but a completed schedule and the operator's own stop is shown as an abort. */
-export function outcomeTone(outcome: RandomOutcome): Status {
+/** Every outcome but a completed schedule, the operator's own stop and a reset or clear before start is shown as an abort. */
+export function outcomeTone(outcome: RandomOutcome | (string & {})): Status {
 	if (outcome === 'completed') return 'pass';
-	if (outcome === 'operator_stop') return 'info';
+	// Playback's controlled stop is the operator's, as `operator_stop` is everywhere else
+	// a Modal Test's End Test is the operator's too
+	if (outcome === 'operator_stop' || outcome === 'stopped' || outcome === 'ended') return 'info';
+	// an armed Random run reset or cleared before it drove
+	if (outcome === 'reset' || outcome === 'cleared') return 'info';
 	return 'fail';
 }
 
@@ -292,7 +299,8 @@ const REFUSAL_TITLES: Record<RefusalReason, string> = {
 	law_check_not_recorded: 'The Check Was Not Recorded',
 	law_not_checked: 'The Law Has Not Passed Its Check',
 	shutting_down: 'The Control Service Is Shutting Down',
-	record_unwritable: "The Run's Record Cannot Be Written"
+	record_unwritable: "The Run's Record Cannot Be Written",
+	start_withdrawn: 'The Station Was Not Ready in Time'
 };
 
 /** Refusals of one test type's own methods (classical shock's, Sine's, TWR's, Explorer's), beside the shared ones. */

@@ -2,9 +2,13 @@
 //! [`export_law!`]), multiple-output Random ([`RandomMimoLaw`],
 //! [`export_mimo_law!`], the [`mimo`] module), classical and SRS shock
 //! ([`shock`], [`srs`]), MIMO Shock ([`ShockMimoLaw`],
-//! [`export_shock_mimo_law!`], the [`shock_mimo`] module), single-output Sine ([`SineSingleLaw`],
-//! [`export_sine_law!`], the [`sine`] module) or time waveform replication
-//! ([`TwrSingleLaw`], [`export_twr_law!`], the [`twr`] module).
+//! [`export_shock_mimo_law!`], the [`shock_mimo`] module), MIMO Sine
+//! ([`SineMimoLaw`], [`export_sine_mimo_law!`], the [`sine_mimo`] module),
+//! single-output Sine ([`SineSingleLaw`],
+//! [`export_sine_law!`], the [`sine`] module), time waveform replication
+//! ([`TwrSingleLaw`], [`export_twr_law!`], the [`twr`] module) or MIMO time
+//! waveform replication ([`TwrMimoLaw`], [`export_twr_mimo_law!`], the
+//! [`twr_mimo`] module).
 //!
 //! A law is a Rust library crate built to a WebAssembly component:
 //!
@@ -192,19 +196,61 @@ pub mod __shock_mimo_bindings {
     });
 }
 
+/// The generated bindings of the `sine-mimo` world. Not a stable API: use
+/// [`sine_mimo`]. The shared `types` interface is the one [`__bindings`]
+/// generated.
+#[doc(hidden)]
+#[allow(missing_docs)]
+pub mod __sine_mimo_bindings {
+    wit_bindgen::generate!({
+        path: "../../wit/control-law",
+        world: "sine-mimo",
+        pub_export_macro: true,
+        export_macro_name: "__export_sine_mimo",
+        default_bindings_module: "hertzforge_law_sdk::__sine_mimo_bindings",
+        additional_derives: [PartialEq],
+        with: {
+            "hertzforge:control-law/types@0.1.0": hertzforge_law_sdk::__bindings::hertzforge::control_law::types,
+        },
+    });
+}
+
+/// The generated bindings of the `twr-mimo` world. Not a stable API: use
+/// [`twr_mimo`]. The shared `types` interface is the one [`__bindings`]
+/// generated.
+#[doc(hidden)]
+#[allow(missing_docs)]
+pub mod __twr_mimo_bindings {
+    wit_bindgen::generate!({
+        path: "../../wit/control-law",
+        world: "twr-mimo",
+        pub_export_macro: true,
+        export_macro_name: "__export_twr_mimo",
+        default_bindings_module: "hertzforge_law_sdk::__twr_mimo_bindings",
+        additional_derives: [PartialEq],
+        with: {
+            "hertzforge:control-law/types@0.1.0": hertzforge_law_sdk::__bindings::hertzforge::control_law::types,
+        },
+    });
+}
+
 pub mod mimo;
 pub mod shock;
 pub mod shock_mimo;
 pub mod sine;
+pub mod sine_mimo;
 pub mod srs;
 pub mod twr;
+pub mod twr_mimo;
 
 pub use mimo::{MimoLawResource, RandomMimoLaw};
 pub use shock::{ClassicalLawResource, ShockClassicalLaw};
 pub use shock_mimo::{ShockMimoLaw, ShockMimoLawResource};
 pub use sine::{SineLawResource, SineSingleLaw};
+pub use sine_mimo::{SineMimoLaw, SineMimoLawResource};
 pub use srs::{ShockSrsLaw, SrsLawResource};
 pub use twr::{TwrLawResource, TwrSingleLaw};
+pub use twr_mimo::{TwrMimoLaw, TwrMimoLawResource};
 
 use __bindings::exports::hertzforge::control_law::random_single_law as wit_law;
 
@@ -559,6 +605,58 @@ macro_rules! export_shock_mimo_law {
 
         $crate::__shock_mimo_bindings::__export_shock_mimo!(
             __HertzforgeShockMimoLawExport with_types_in $crate::__shock_mimo_bindings
+        );
+    };
+}
+
+/// Export a [`SineMimoLaw`] as this crate's law. Use it once, at the crate
+/// root of a `cdylib` law crate. A law crate exports one law.
+#[macro_export]
+macro_rules! export_sine_mimo_law {
+    ($law:ty) => {
+        #[doc(hidden)]
+        pub struct __HertzforgeSineMimoLawExport;
+
+        impl $crate::__sine_mimo_bindings::Guest for __HertzforgeSineMimoLawExport {
+            fn describe() -> $crate::sine_mimo::SineMimoManifest {
+                <$law as $crate::SineMimoLaw>::describe()
+            }
+        }
+
+        impl $crate::__sine_mimo_bindings::exports::hertzforge::control_law::sine_mimo_law::Guest
+            for __HertzforgeSineMimoLawExport
+        {
+            type Law = $crate::SineMimoLawResource<$law>;
+        }
+
+        $crate::__sine_mimo_bindings::__export_sine_mimo!(
+            __HertzforgeSineMimoLawExport with_types_in $crate::__sine_mimo_bindings
+        );
+    };
+}
+
+/// Export a [`TwrMimoLaw`] as this crate's law. Use it once, at the crate
+/// root of a `cdylib` law crate. A law crate exports one law.
+#[macro_export]
+macro_rules! export_twr_mimo_law {
+    ($law:ty) => {
+        #[doc(hidden)]
+        pub struct __HertzforgeTwrMimoLawExport;
+
+        impl $crate::__twr_mimo_bindings::Guest for __HertzforgeTwrMimoLawExport {
+            fn describe() -> $crate::twr_mimo::MimoTwrManifest {
+                <$law as $crate::TwrMimoLaw>::describe()
+            }
+        }
+
+        impl $crate::__twr_mimo_bindings::exports::hertzforge::control_law::twr_mimo_law::Guest
+            for __HertzforgeTwrMimoLawExport
+        {
+            type Law = $crate::TwrMimoLawResource<$law>;
+        }
+
+        $crate::__twr_mimo_bindings::__export_twr_mimo!(
+            __HertzforgeTwrMimoLawExport with_types_in $crate::__twr_mimo_bindings
         );
     };
 }

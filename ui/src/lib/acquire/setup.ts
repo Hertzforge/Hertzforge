@@ -49,6 +49,8 @@ export interface ControlDraft {
 	/** null: no drive abort. */
 	drive_abort_vrms: number | null;
 	coherence_floor: number;
+	trust_coherence: number;
+	trust_h_floor_frac: number;
 	review_after_sysid: boolean;
 	/** level_db: the control response identification steps up to, dB relative to the reference. */
 	pretest: { averages: number; level_db: number; max_vrms: number | null; start_vrms: number; shaped: boolean };
@@ -135,6 +137,8 @@ export function defaultControl(): ControlDraft {
 		drive_ceiling_vrms: 10,
 		drive_abort_vrms: null,
 		coherence_floor: 0.5,
+		trust_coherence: 0.5,
+		trust_h_floor_frac: 0,
 		review_after_sysid: true,
 		pretest: { averages: 4, level_db: -20, max_vrms: 1, start_vrms: 0.01, shaped: false },
 		soft_start_db: 9,
@@ -223,6 +227,8 @@ export function toConfig(d: SetupDraft): RandomConfig {
 		drive_ceiling_vrms: c.drive_ceiling_vrms,
 		drive_abort_vrms: finiteOrNull(c.drive_abort_vrms),
 		coherence_floor: c.coherence_floor,
+		trust_coherence: c.trust_coherence,
+		trust_h_floor_frac: c.trust_h_floor_frac,
 		review_after_sysid: c.review_after_sysid,
 		pretest: { averages: c.pretest.averages, level_db: c.pretest.level_db, max_vrms: finiteOrNull(c.pretest.max_vrms), start_vrms: c.pretest.start_vrms, shaped: c.pretest.shaped },
 		soft_start_db: c.soft_start_db,
@@ -349,6 +355,8 @@ const BREAKPOINT_COLUMN: Partial<Record<ReportItem['reason'], string>> = {
 	frequency_not_positive: 'freq_hz',
 	frequency_not_ascending: 'freq_hz',
 	psd_negative: 'value',
+	psd_zero: 'value',
+	band_zero: 'bands',
 	alarm_wider_than_abort: 'bands'
 };
 
@@ -357,11 +365,13 @@ export function itemKey(item: ReportItem): FieldKey | null {
 	if (item.row !== undefined && item.row !== null) {
 		return `profile.breakpoints.${item.row}.${BREAKPOINT_COLUMN[item.reason] ?? 'row'}`;
 	}
+	// A negative weight names its entry; the weights are edited as one field.
+	if (item.reason === 'weight_negative') return 'control.weights';
 	if (item.field) return item.field;
 	if (item.channel !== undefined && item.channel !== null) {
 		// Weights and limits name the channel they refer to.
 		if (item.reason === 'weight_unknown_channel') return 'control.weights';
-		if (item.reason === 'limit_unknown_channel') return 'limits';
+		if (item.reason === 'limit_unknown_channel' || item.reason === 'limit_on_control_channel') return 'limits';
 		return null;
 	}
 	return null;
@@ -430,7 +440,7 @@ export function localErrors(d: SetupDraft): FieldErrors {
 	});
 	needNumber(out, 'schedule.full_level_s', d.schedule.full_level_s);
 	const c = d.control;
-	for (const key of ['control_dof', 'damping', 'drive_ceiling_vrms', 'coherence_floor', 'soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
+	for (const key of ['control_dof', 'damping', 'drive_ceiling_vrms', 'coherence_floor', 'trust_coherence', 'trust_h_floor_frac', 'soft_start_db', 'soft_start_relax_db', 'level_ramp_s', 'shutdown_ramp_s'] as const) {
 		needNumber(out, `control.${key}`, c[key]);
 	}
 	needNumber(out, 'control.max_lines_out', c.max_lines_out, true);

@@ -159,7 +159,12 @@ impl Service {
             let mut arrays = Arrays::new();
             let views = match &derived {
                 Some(_) => {
-                    let r = preview::reference(&w.pulse(), w.standard, w.fs_hz);
+                    let r = preview::reference(
+                        &w.pulse(),
+                        w.standard,
+                        w.fs_hz,
+                        Some((w.band_hz.0, w.sysid_nfft as usize)),
+                    );
                     preview::preview_json(&r, Some(subscribe::DEFAULT_POINTS), &mut arrays)["views"]
                         .clone()
                 }
@@ -214,7 +219,12 @@ impl Service {
         let initial = view::configured_view(&run_id, &w, derived, station, law_ref(facts));
         let shared = Arc::new(Shared::new(initial.clone(), self.shock_notify.clone()));
         let data = Arc::new(RunData::default());
-        let reference = Arc::new(preview::reference(&w.pulse(), w.standard, w.fs_hz));
+        let reference = Arc::new(preview::reference(
+            &w.pulse(),
+            w.standard,
+            w.fs_hz,
+            Some((w.band_hz.0, w.sysid_nfft as usize)),
+        ));
         let raw = w.raw.clone();
         let wire = Arc::new(w);
         let plan = RunPlan {
@@ -322,9 +332,10 @@ impl Service {
             };
             return Err(MethodError::bad_params(&field, first.message.clone()));
         }
-        let r = tokio::task::spawn_blocking(move || preview::reference(&pulse, standard, fs_hz))
-            .await
-            .map_err(|e| MethodError::internal(format!("the preview failed: {e}")))?;
+        let r =
+            tokio::task::spawn_blocking(move || preview::reference(&pulse, standard, fs_hz, None))
+                .await
+                .map_err(|e| MethodError::internal(format!("the preview failed: {e}")))?;
         let mut arrays = Arrays::new();
         let result = preview::preview_json(&r, Some(subscribe::DEFAULT_POINTS), &mut arrays);
         Ok((result, arrays))
@@ -474,7 +485,11 @@ impl Service {
                 || inner.twr_live()
                 || inner.explorer_live()
                 || inner.recorder_live()
+                || inner.playback_live()
+                || inner.modal_test_live()
+                || inner.mimo_twr_live()
                 || inner.mimo_shock_live()
+                || inner.mimo_sine_live()
             {
                 inner.run_active()?;
             }

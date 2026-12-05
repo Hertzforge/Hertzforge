@@ -118,6 +118,23 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // service is handed a finished `Box<dyn Backend>` by the station factory, and the
     // Sim is a dev-dependency only. It runs no control law.
     "hertzforge-explorer-host",
+    // Playback behind the wire's `playback.*` methods, reviewed 2026-11-15: the drive
+    // file, its checks before arming and the run host that plays it
+    // (`hertzforge-playback`, MIT, written here). Its `[dependencies]` are
+    // `hertzforge-channel-table`, `hertzforge-engine`, `hertzforge-hal`,
+    // `hertzforge-module-abi`, `serde_json` and `sha2`, and it names no backend: the
+    // run host is handed a finished `Box<dyn Backend>` by the station factory, and the
+    // Sim is a dev-dependency only. It runs no control law.
+    "hertzforge-playback",
+    // The Modal Test behind the wire's `modal_test.*` methods, reviewed 2026-11-20: the
+    // setup, plan, windows, hit checks, averages and run host of impact and shaker FRF
+    // measurement (`hertzforge-modal-test`, MIT, written here). Its `[dependencies]`
+    // are `hertzforge-channel-table`, `hertzforge-dsp`, `hertzforge-engine`,
+    // `hertzforge-hal`, `hertzforge-module-abi`, `hertzforge-sdm` and `serde_json`, the
+    // controller crates all already on this list, and it names no backend: the run host
+    // is handed a finished `Box<dyn Backend>` by the station factory, and the Sim is a
+    // dev-dependency only. It runs no control law.
+    "hertzforge-modal-test",
     // The Recorder behind the wire's `recorder.*` methods: the acquisition and recording
     // core (`hertzforge-recorder`, MIT, imported): its trigger, recording writer and
     // reader, analysis pass and run service. Its `[dependencies]` are
@@ -153,6 +170,46 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
     // and `hertzforge-sdm` alone, built for WebAssembly as the classical shock math is),
     // reviewed 2026-11-11 with the laws it serves. Written here, so on LAW_CRATES.
     "hertzforge-mimo-shock-law-math",
+    // MIMO Sine, reviewed 2026-11-17 with its contracts, before the wire reaches it:
+    // the run contracts (`hertzforge-mimo-sine`, MIT, written here), whose
+    // `[dependencies]` are `hertzforge-dsp`, `hertzforge-sdm`, `hertzforge-sine` (its
+    // pure core, without the service), `serde` and `serde_json`; it names no backend.
+    // The choice of its laws (`hertzforge-mimo-sine-laws`) depends on it, the law
+    // catalog, the law host and the law SDK (the built-in laws' declarations), as
+    // MIMO Shock's choice does, and its laws' math (`hertzforge-mimo-sine-law-math`,
+    // on `hertzforge-sdm` alone, built for WebAssembly). Both are on LAW_CRATES.
+    "hertzforge-mimo-sine",
+    "hertzforge-mimo-sine-laws",
+    "hertzforge-mimo-sine-law-math",
+    // MIMO Mixed Mode, reviewed 2026-11-21 with its contracts as the wire reaches it:
+    // the parts, the run service and its law seam (`hertzforge-mimo-mixed`, MIT,
+    // written here), whose `[dependencies]` are `hertzforge-mixed` (its parts model,
+    // without the service), `hertzforge-mimo-random`, `hertzforge-random`,
+    // `hertzforge-sdm`, `hertzforge-dsp`, `hertzforge-reference`,
+    // `hertzforge-breakpoints`, `hertzforge-shaker-db`, `serde` and `serde_json`, and
+    // behind its `service` feature `hertzforge-engine`, `hertzforge-hal`,
+    // `hertzforge-channel-table`, `hertzforge-module-abi`, `hertzforge-mimo-sine`
+    // and `hertzforge-sine` (their pure cores), `hertzforge-random-laws` and
+    // `hertzforge-law-host`, all on this list. It names no backend: the run service
+    // is handed a finished `Box<dyn Backend>` by the station factory, and the Sim is
+    // a dev-dependency only. The laws' roles, the hardware rule per role and the
+    // check's cases (`hertzforge-mimo-mixed-laws`, MIT, written here) run a case on
+    // the backend they are handed and name none; that crate is on LAW_CRATES.
+    "hertzforge-mimo-mixed",
+    "hertzforge-mimo-mixed-laws",
+    // MIMO TWR, reviewed 2026-11-29 with its contracts, before the wire reaches it:
+    // the run contracts (`hertzforge-mimo-twr`, MIT, written here), whose
+    // `[dependencies]` are `hertzforge-sdm`, `hertzforge-shock-common` (the law
+    // seam's value and descriptor), `hertzforge-mimo-twr-law-math` (the segment
+    // split, below), `serde` and `serde_json`; it names no backend.
+    // The choice of its laws (`hertzforge-mimo-twr-laws`) depends on it and the law
+    // catalog only, and is on LAW_CRATES.
+    "hertzforge-mimo-twr",
+    "hertzforge-mimo-twr-laws",
+    // The MIMO TWR laws' math (`hertzforge-mimo-twr-law-math`, on `hertzforge-dsp`
+    // and `hertzforge-sdm` alone, built for WebAssembly as the other law math is),
+    // reviewed 2026-11-29 with the laws it serves. Written here, so on LAW_CRATES.
+    "hertzforge-mimo-twr-law-math",
 ];
 
 /// Every controller crate the repository holds (`crates/hertzforge-*`), each reviewed for
@@ -179,9 +236,31 @@ const REVIEWED_CONTROLLER_CRATES: &[&str] = &[
 /// their validation) and the run engine's surface. It names no backend; the run
 /// service hands it a finished station, and the Sim is at most a dev-dependency.
 ///
+/// `hertzforge-mimo-sine` was written here as well (2026-11-17): the MIMO Sine
+/// contracts (the run's setup, the per-update law inputs and outputs, the law traits
+/// and their validation) and the run engine's surface. It names no backend.
+///
+/// `hertzforge-mimo-twr` was written here as well (2026-11-29): the MIMO TWR
+/// contracts (the law's setup, the per-call inputs and outputs, the law traits and
+/// their validation, the stored reference set) and the run engine's surface. It
+/// names no backend.
+///
+/// `hertzforge-mimo-mixed` was written here as well (2026-11-21): the MIMO Mixed Mode
+/// parts, run service and law seam, composed from the MIMO Random and MIMO Sine
+/// cores. It names no backend; the run service hands it a finished station, and the
+/// Sim is a dev-dependency only.
+///
 /// `hertzforge-sdm` was written here, not imported: spectral density matrix stacks,
 /// the multiple-output law boundary and per-line linear algebra (faer, MIT). It
 /// names no backend and reaches no hardware; it builds for WebAssembly.
+///
+/// `hertzforge-playback` was written here as well (2026-11-15): the drive file, its
+/// checks before arming and the run host that plays it. It names no backend; the run
+/// service hands it a finished station, and the Sim is a dev-dependency only.
+///
+/// `hertzforge-modal-test` was written here as well (2026-11-20): the Modal Test's
+/// setup, plan, windows, hit checks, averages and run host. It names no backend; the
+/// run service hands it a finished station, and the Sim is a dev-dependency only.
 const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-automation",
     "hertzforge-backendd",
@@ -203,8 +282,13 @@ const IMPORTED_CONTROLLER_CRATES: &[&str] = &[
     "hertzforge-ipc",
     "hertzforge-mimo-random",
     "hertzforge-mimo-shock",
+    "hertzforge-mimo-mixed",
+    "hertzforge-mimo-sine",
+    "hertzforge-mimo-twr",
     "hertzforge-mixed",
+    "hertzforge-modal-test",
     "hertzforge-module-abi",
+    "hertzforge-playback",
     "hertzforge-protocol",
     "hertzforge-random",
     "hertzforge-recorder",
@@ -259,20 +343,53 @@ const OWN_PACKAGES: &[&str] = &["sds-control"];
 /// world, written against the world's own bindings. Its law files followed
 /// (2026-11-11): `mimo-shock-inverse`, `mimo-shock-shape` and `mimo-shock-paired`
 /// (the SDK over the same law mathematics) and the `shock-mimo-misbehave` host
-/// fixture.
+/// fixture. So was the MIMO Sine set (2026-11-17), named with its contracts before
+/// most of it exists: the choice of a law (`hertzforge-mimo-sine-laws`), its laws'
+/// math (`hertzforge-mimo-sine-law-math`), the law files `mimo-sine-matrix`,
+/// `mimo-sine-paired`, `mimo-sine-steepest-descent`, `mimo-sine-secant` and
+/// `mimo-sine-ratio` (the SDK over the same math), and the `sine-mimo-misbehave` host
+/// fixture; the `sine-mimo-template` host fixture (the SDK template's law, compiled as
+/// a law file) joined them with the law plumbing. So was the MIMO Mixed Mode set
+/// (2026-11-21): the laws' roles, the hardware rule per role and the check's cases
+/// (`hertzforge-mimo-mixed-laws`); it adds no world (its floor law is a MIMO Random
+/// law and its tone law a MIMO Sine law), so no law file or fixture. The MIMO
+/// Shock law files `mimo-shock-followed` and `mimo-shock-followed-hold` followed
+/// (2026-11-25), the SDK over the law mathematics' `followed` module, as the
+/// other three, and the MIMO Sine law file `mimo-sine-followed-poles`
+/// (2026-11-26), the SDK over the MIMO Sine law math's `followed` module. So was
+/// the MIMO TWR set (2026-11-29), with its contracts: the choice of a law
+/// (`hertzforge-mimo-twr-laws`) and the `twr-mimo-minimal` host fixture, the
+/// smallest law file of the `twr-mimo` world, written against the world's own
+/// bindings, and its laws' math (`hertzforge-mimo-twr-law-math`): the model on its
+/// grid, the per-line inverse, the laws' steps, the growth clamps and the segment
+/// split. Its law files followed with the law plumbing (2026-11-29):
+/// `twr-mimo-matrix`, `twr-mimo-gradient` and `twr-mimo-paired` (the SDK over the
+/// same math; `paired` is the SDK template's own source) and the
+/// `twr-mimo-misbehave` host fixture.
 const LAW_CRATES: &[&str] = &[
     "hertzforge-law-band-average-math",
     "hertzforge-law-hinv",
     "hertzforge-law-host",
     "hertzforge-law-mimo-band-average",
+    "hertzforge-law-mimo-broyden-congruence",
     "hertzforge-law-mimo-buzz",
+    "hertzforge-law-mimo-independent",
     "hertzforge-law-mimo-min-drive",
+    "hertzforge-law-mimo-nearly-independent",
     "hertzforge-law-mimo-open-loop",
     "hertzforge-law-mimo-pinv",
+    "hertzforge-law-mimo-shock-followed",
+    "hertzforge-law-mimo-shock-followed-hold",
     "hertzforge-law-mimo-shock-inverse",
     "hertzforge-law-mimo-shock-paired",
     "hertzforge-law-mimo-shock-shape",
     "hertzforge-law-mimo-shape",
+    "hertzforge-law-mimo-sine-followed-poles",
+    "hertzforge-law-mimo-sine-matrix",
+    "hertzforge-law-mimo-sine-paired",
+    "hertzforge-law-mimo-sine-ratio",
+    "hertzforge-law-mimo-sine-secant",
+    "hertzforge-law-mimo-sine-steepest-descent",
     "hertzforge-law-mimo-zero",
     "hertzforge-law-ratio",
     "hertzforge-law-ratio-math",
@@ -281,9 +398,19 @@ const LAW_CRATES: &[&str] = &[
     "hertzforge-law-shock-srs-ratio",
     "hertzforge-law-sine-servo",
     "hertzforge-law-twr-correct",
+    "hertzforge-law-twr-mimo-followed",
+    "hertzforge-law-twr-mimo-gradient",
+    "hertzforge-law-twr-mimo-matrix",
+    "hertzforge-law-twr-mimo-paired",
+    "hertzforge-law-twr-mimo-tempered",
     "hertzforge-mimo-laws",
     "hertzforge-mimo-shock-law-math",
+    "hertzforge-mimo-mixed-laws",
     "hertzforge-mimo-shock-laws",
+    "hertzforge-mimo-sine-law-math",
+    "hertzforge-mimo-sine-laws",
+    "hertzforge-mimo-twr-law-math",
+    "hertzforge-mimo-twr-laws",
     "hertzforge-mixed-laws",
     "hertzforge-random-laws",
     "hertzforge-shock-law-math",
@@ -297,10 +424,14 @@ const LAW_CRATES: &[&str] = &[
     "law-fixture-shock-mimo-misbehave",
     "law-fixture-shock-misbehave",
     "law-fixture-shock-template",
+    "law-fixture-sine-mimo-misbehave",
+    "law-fixture-sine-mimo-template",
     "law-fixture-sine-misbehave",
     "law-fixture-sine-template",
     "law-fixture-srs-misbehave",
     "law-fixture-srs-template",
+    "law-fixture-twr-mimo-minimal",
+    "law-fixture-twr-mimo-misbehave",
     "law-fixture-twr-misbehave",
     "law-fixture-twr-template",
 ];

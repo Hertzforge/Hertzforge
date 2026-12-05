@@ -27,8 +27,8 @@
 use super::check::Validation;
 use super::driver::{
     Curve, DriveVerdict, Fault, Gates, IdentificationInfo, LawRef, MimoReport, MimoRunDriver,
-    MimoStatus, OverrideAck, OverrideReason, PackedBlock, Prediction, QuantitySelector, Series,
-    StartContext, StopOutcome,
+    MimoRunHandle, MimoStatus, OverrideAck, OverrideReason, PackedBlock, Prediction,
+    QuantitySelector, Series, StartContext, StartWait, StopOutcome,
 };
 use super::record::{self as mrec, Names};
 use super::setup::{ControlSpace, MimoSetup, RealMatrix, Reference};
@@ -72,7 +72,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a driver call waits for the run thread to answer a command.
-const ANSWER_WAIT: Duration = Duration::from_secs(60);
+pub const ANSWER_WAIT: Duration = Duration::from_secs(60);
 
 /// The law catalog the control service keeps, shared with the driver so a law file
 /// chosen in the setup is resolved through the law host.
@@ -97,6 +97,12 @@ pub struct AdapterOptions {
     pub law_factory: Option<Arc<dyn MimoLawFactory>>,
     /// How the run's record is written (`docs/run-folder.md`).
     pub record: RecordOptions,
+    /// How long a driver call waits for the run thread to answer. [`ANSWER_WAIT`] in
+    /// service; a test of a start that is not answered in time sets a shorter one.
+    pub answer_wait: Duration,
+    /// Called on the run thread once the station is built, before it is locked or
+    /// armed. Tests stand in for a slow hardware build with it; `None` in service.
+    pub station_built: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl AdapterOptions {
@@ -111,6 +117,8 @@ impl AdapterOptions {
             catalog: None,
             law_factory: None,
             record: RecordOptions::default(),
+            answer_wait: ANSWER_WAIT,
+            station_built: None,
         }
     }
 }
@@ -508,6 +516,7 @@ pub fn config_of(
     cfg.identification.below_reference_db = -setup.identification.level_db;
     cfg.identification.frames = setup.identification.frames.max(2 * n_d);
     cfg.identification.noise_frames = setup.identification.noise_frames.max(1);
+    cfg.identification.start_vrms = setup.identification.start_vrms;
     cfg.gates.coherence_threshold = setup.identification.coherence_floor;
     cfg.gates.condition_threshold = setup.identification.condition_limit;
     let levels: Vec<f64> = setup.schedule.levels.iter().map(|l| l.0).collect();
@@ -725,9 +734,44 @@ struct Shared {
     record_seq: AtomicU64,
     /// Input frames the station has read since it started (the station frame).
     station_frame: Arc<AtomicU64>,
+    /// Where the start stands ([`START_PENDING`] and the rest): decided once between
+    /// the run thread, going on to arm, and the start's caller, giving up on it.
+    start_gate: AtomicU8,
 }
 
+/// No start asked yet.
+const START_NONE: u8 = 0;
+/// The start is handed to the run thread, which is building the station.
+const START_PENDING: u8 = 1;
+/// The station is built and the run thread goes on to arm: the answer follows.
+const START_COMMITTED: u8 = 2;
+/// Nobody waits for the start any more (its answer timed out): the run thread ends
+/// the run without arming.
+const START_WITHDRAWN: u8 = 3;
+
 impl Shared {
+    /// The run thread, with the station built: go on to arm, unless the start was
+    /// withdrawn meanwhile.
+    fn commit_start(&self) -> bool {
+        match self.start_gate.compare_exchange(
+            START_PENDING,
+            START_COMMITTED,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => true,
+            Err(now) => now != START_WITHDRAWN,
+        }
+    }
+
+    fn start_pending(&self) -> bool {
+        self.start_gate.load(Ordering::SeqCst) == START_PENDING
+    }
+
+    fn start_withdrawn(&self) -> bool {
+        self.start_gate.load(Ordering::SeqCst) == START_WITHDRAWN
+    }
+
     /// One line of the run's operator log, also appended to the record as `kind`.
     fn log_line(&self, kind: &str, text: String) {
         self.record_entry(kind, text.clone(), None);
@@ -806,12 +850,161 @@ pub struct ServiceDriver {
     setup: Option<Arc<MimoSetup>>,
     law: LawRef,
     shared: Arc<Shared>,
-    tx: Option<Sender<Cmd>>,
+    /// The run thread's channel (set when the run starts) and the published state.
+    handle: Arc<Handle>,
     /// An identification set to load when the run starts.
     pending_ident: Option<PathBuf>,
     /// On the simulator, the size its table asks, `(inputs, drives)`, for the
     /// setup's check; `None` on hardware.
     sim_size: Option<(usize, usize)>,
+}
+
+/// The run's [`MimoRunHandle`]: the published state and a sender on the run thread's
+/// channel, with no lock on the driver. A stop or an abort sets the end request and
+/// the station signal and queues its command, so it reaches a run whose start is
+/// still waiting on the station.
+struct Handle {
+    shared: Arc<Shared>,
+    tx: Mutex<Option<Sender<Cmd>>>,
+}
+
+impl Handle {
+    fn sender(&self) -> Option<Sender<Cmd>> {
+        lock(&self.tx).clone()
+    }
+
+    fn request_end(&self, outcome: &'static str, by: &str) {
+        let level = {
+            let p = lock(&self.shared.published);
+            p.status.level_db
+        };
+        let mut r = lock(&self.shared.end_request);
+        if r.is_none() {
+            *r = Some(EndRequest {
+                outcome,
+                by: by.to_owned(),
+                level_db: level,
+            });
+        }
+    }
+}
+
+impl MimoRunHandle for Handle {
+    fn status(&self) -> MimoStatus {
+        let mut s = lock(&self.shared.published).status.clone();
+        if let Some(t0) = *lock(&self.shared.started) {
+            if s.end.is_none() {
+                s.elapsed_s = Some(t0.elapsed().as_secs_f64());
+            }
+        }
+        if let Some((r, status)) = lock(&self.shared.record).as_ref() {
+            let mut r = r.clone();
+            r.problem = status.problem();
+            s.record = Some(r);
+        }
+        let asked = lock(&self.shared.end_request).is_some();
+        if s.state.is_live() && asked && matches!(s.phase, "engaged" | "full_level") {
+            s.state = State::Stopping;
+            s.phase = "ramping_down";
+        }
+        if matches!(s.phase, "engaged" | "full_level" | "ramping_down") {
+            if let Some(r) = lock(&self.shared.ramp).as_ref() {
+                let now = r.level_db();
+                if now.is_finite() {
+                    s.level_db = Some(now.max(-60.0));
+                }
+            }
+        }
+        s
+    }
+
+    fn state(&self) -> State {
+        lock(&self.shared.published).status.state
+    }
+
+    fn stop(&self, outcome: StopOutcome, by: &str) {
+        self.request_end(outcome.name(), by);
+        self.shared
+            .log_line("operator", format!("{} by {by}", outcome.name()));
+        let phase = lock(&self.shared.published).status.phase;
+        let ramp = lock(&self.shared.ramp).clone();
+        let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
+            && ramp.is_some_and(|r| r.request_stop().is_some());
+        if !ramped && matches!(phase, "sysid_noise" | "sysid" | "engaged" | "full_level") {
+            // Inside a blocking call: end it at the next engine block with the
+            // station's controlled stop.
+            let _ = self.shared.signal.fetch_max(STOP, Ordering::SeqCst);
+        }
+        if let Some(tx) = self.sender() {
+            let _ = tx.send(Cmd::Stop);
+        }
+    }
+
+    fn abort(&self, by: &str) {
+        self.request_end("operator_abort", by);
+        self.shared
+            .log_line("operator", format!("operator_abort by {by}"));
+        if let Some(tx) = self.sender() {
+            let _ = self.shared.signal.fetch_max(ABORT, Ordering::SeqCst);
+            let _ = tx.send(Cmd::Abort { by: by.to_owned() });
+        }
+    }
+
+    fn controller_lost(&self, name: &str) {
+        self.shared
+            .log_line("operator", format!("controller lost: {name}"));
+    }
+
+    fn controller_back(&self, name: &str) {
+        self.shared
+            .log_line("operator", format!("controller back: {name}"));
+    }
+}
+
+/// Wait up to `wait` for the run thread's answer to the start. When it does not
+/// come in time the start is withdrawn, so the run never arms with nobody behind
+/// it: the run thread ends the run as soon as the station is built. If the thread
+/// has already gone on to arm, its answer is moments away and is waited for.
+fn wait_for_start(
+    shared: &Shared,
+    answer: &Receiver<Result<(), MethodError>>,
+    wait: Duration,
+) -> Result<(), MethodError> {
+    let ended = || MethodError::internal("the MIMO run ended before it answered");
+    match answer.recv_timeout(wait) {
+        Ok(r) => r,
+        Err(RecvTimeoutError::Timeout) => {
+            let withdrawn = shared
+                .start_gate
+                .compare_exchange(
+                    START_PENDING,
+                    START_WITHDRAWN,
+                    Ordering::SeqCst,
+                    Ordering::SeqCst,
+                )
+                .is_ok();
+            if !withdrawn {
+                return answer.recv().unwrap_or_else(|_| Err(ended()));
+            }
+            shared.log_line(
+                "operator",
+                format!(
+                    "start withdrawn: the station was not ready within {} s",
+                    wait.as_secs()
+                ),
+            );
+            Err(refused(
+                "start_withdrawn",
+                format!(
+                    "The station was not ready within {} s, so the start was withdrawn and \
+                     nothing was driven. The run ends once the station is released; send the \
+                     setup again to run.",
+                    wait.as_secs()
+                ),
+            ))
+        }
+        Err(RecvTimeoutError::Disconnected) => Err(ended()),
+    }
 }
 
 fn idle_status(law: LawRef) -> MimoStatus {
@@ -847,29 +1040,34 @@ impl ServiceDriver {
             version: String::new(),
             sha256: String::new(),
         };
+        let shared = Arc::new(Shared {
+            published: Mutex::new(Published {
+                status: idle_status(law.clone()),
+                snapshot: None,
+                kept: None,
+                report: None,
+                ident: None,
+            }),
+            signal: Arc::new(AtomicU8::new(0)),
+            ramp: Mutex::new(None),
+            started: Mutex::new(None),
+            end_request: Mutex::new(None),
+            log: Mutex::new(Vec::new()),
+            record_log: Mutex::new(None),
+            record: Mutex::new(None),
+            record_seq: AtomicU64::new(0),
+            station_frame: Arc::new(AtomicU64::new(0)),
+            start_gate: AtomicU8::new(START_NONE),
+        });
         ServiceDriver {
             opts,
             setup: None,
-            shared: Arc::new(Shared {
-                published: Mutex::new(Published {
-                    status: idle_status(law.clone()),
-                    snapshot: None,
-                    kept: None,
-                    report: None,
-                    ident: None,
-                }),
-                signal: Arc::new(AtomicU8::new(0)),
-                ramp: Mutex::new(None),
-                started: Mutex::new(None),
-                end_request: Mutex::new(None),
-                log: Mutex::new(Vec::new()),
-                record_log: Mutex::new(None),
-                record: Mutex::new(None),
-                record_seq: AtomicU64::new(0),
-                station_frame: Arc::new(AtomicU64::new(0)),
+            handle: Arc::new(Handle {
+                shared: shared.clone(),
+                tx: Mutex::new(None),
             }),
+            shared,
             law,
-            tx: None,
             pending_ident: None,
             sim_size: None,
         }
@@ -896,37 +1094,28 @@ impl ServiceDriver {
     }
 
     fn ask<T>(&self, make: impl FnOnce(Reply<T>) -> Cmd, verb: &str) -> Result<T, MethodError> {
-        let Some(tx) = self.tx.as_ref() else {
+        // While the station is built the run thread answers nothing else, and a
+        // request queued behind the start would hold the lock on the driver.
+        let tx = self
+            .handle
+            .sender()
+            .filter(|_| !self.shared.start_pending());
+        let Some(tx) = tx else {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state(verb, phase));
         };
         let (rtx, rrx) = mpsc::channel();
         tx.send(make(rtx))
             .map_err(|_| MethodError::internal("the MIMO run thread has ended"))?;
-        match rrx.recv_timeout(ANSWER_WAIT) {
+        match rrx.recv_timeout(self.opts.answer_wait) {
             Ok(r) => r,
             Err(RecvTimeoutError::Timeout) => Err(MethodError::internal(format!(
                 "the MIMO run did not answer within {} s; the request stands",
-                ANSWER_WAIT.as_secs()
+                self.opts.answer_wait.as_secs()
             ))),
             Err(RecvTimeoutError::Disconnected) => Err(MethodError::internal(
                 "the MIMO run ended before it answered",
             )),
-        }
-    }
-
-    fn request_end(&self, outcome: &'static str, by: &str) {
-        let level = {
-            let p = lock(&self.shared.published);
-            p.status.level_db
-        };
-        let mut r = lock(&self.shared.end_request);
-        if r.is_none() {
-            *r = Some(EndRequest {
-                outcome,
-                by: by.to_owned(),
-                level_db: level,
-            });
         }
     }
 }
@@ -973,13 +1162,17 @@ impl MimoRunDriver for ServiceDriver {
     }
 
     fn start(&mut self, ctx: &StartContext) -> Result<(), MethodError> {
+        self.begin_start(ctx)?()
+    }
+
+    fn begin_start(&mut self, ctx: &StartContext) -> Result<StartWait, MethodError> {
         let Some(setup) = self.setup.clone() else {
             return Err(refused(
                 "not_configured",
                 "MIMO Random is not set up; send a setup first.",
             ));
         };
-        if self.tx.is_some() {
+        if self.handle.sender().is_some() {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state("Starting", phase));
         }
@@ -1007,9 +1200,28 @@ impl MimoRunDriver for ServiceDriver {
             .map_err(|e| {
                 MethodError::internal(format!("the MIMO run thread did not start: {e}"))
             })?;
-        self.tx = Some(tx);
+        // Starting until the run thread publishes what the start came to: the
+        // station is being built, which can take a minute on NI hardware.
+        self.shared
+            .start_gate
+            .store(START_PENDING, Ordering::SeqCst);
+        {
+            let mut p = lock(&self.shared.published);
+            p.status.state = State::Armed;
+            p.status.phase = "starting";
+        }
+        let (reply, answer) = mpsc::channel();
         let ctx = Box::new(ctx.clone());
-        self.ask(|reply| Cmd::Start { ctx, reply }, "Starting")
+        tx.send(Cmd::Start { ctx, reply })
+            .map_err(|_| MethodError::internal("the MIMO run thread has ended"))?;
+        *lock(&self.handle.tx) = Some(tx);
+        let shared = self.shared.clone();
+        let wait = self.opts.answer_wait;
+        Ok(Box::new(move || wait_for_start(&shared, &answer, wait)))
+    }
+
+    fn handle(&self) -> Option<Arc<dyn MimoRunHandle>> {
+        Some(self.handle.clone())
     }
 
     fn proceed(&mut self) -> Result<(), MethodError> {
@@ -1062,65 +1274,19 @@ impl MimoRunDriver for ServiceDriver {
     }
 
     fn stop(&mut self, outcome: StopOutcome, by: &str) {
-        self.request_end(outcome.name(), by);
-        self.shared
-            .log_line("operator", format!("{} by {by}", outcome.name()));
-        let phase = lock(&self.shared.published).status.phase;
-        let ramp = lock(&self.shared.ramp).clone();
-        let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
-            && ramp.is_some_and(|r| r.request_stop().is_some());
-        if !ramped && matches!(phase, "sysid_noise" | "sysid" | "engaged" | "full_level") {
-            // Inside a blocking call: end it at the next engine block with the
-            // station's controlled stop.
-            let _ = self.shared.signal.fetch_max(STOP, Ordering::SeqCst);
-        }
-        if let Some(tx) = self.tx.as_ref() {
-            let _ = tx.send(Cmd::Stop);
-        }
+        self.handle.stop(outcome, by);
     }
 
     fn abort(&mut self, by: &str) {
-        self.request_end("operator_abort", by);
-        self.shared
-            .log_line("operator", format!("operator_abort by {by}"));
-        if self.tx.is_some() {
-            let _ = self.shared.signal.fetch_max(ABORT, Ordering::SeqCst);
-        }
-        if let Some(tx) = self.tx.as_ref() {
-            let _ = tx.send(Cmd::Abort { by: by.to_owned() });
-        }
+        self.handle.abort(by);
     }
 
     fn status(&mut self) -> MimoStatus {
-        let mut s = lock(&self.shared.published).status.clone();
-        if let Some(t0) = *lock(&self.shared.started) {
-            if s.end.is_none() {
-                s.elapsed_s = Some(t0.elapsed().as_secs_f64());
-            }
-        }
-        if let Some((r, status)) = lock(&self.shared.record).as_ref() {
-            let mut r = r.clone();
-            r.problem = status.problem();
-            s.record = Some(r);
-        }
-        let asked = lock(&self.shared.end_request).is_some();
-        if s.state.is_live() && asked && matches!(s.phase, "engaged" | "full_level") {
-            s.state = State::Stopping;
-            s.phase = "ramping_down";
-        }
-        if matches!(s.phase, "engaged" | "full_level" | "ramping_down") {
-            if let Some(r) = lock(&self.shared.ramp).as_ref() {
-                let now = r.level_db();
-                if now.is_finite() {
-                    s.level_db = Some(now.max(-60.0));
-                }
-            }
-        }
-        s
+        self.handle.status()
     }
 
     fn state(&mut self) -> State {
-        lock(&self.shared.published).status.state
+        self.handle.state()
     }
 
     fn quantity(&mut self, q: &QuantitySelector) -> Option<Series> {
@@ -1140,13 +1306,11 @@ impl MimoRunDriver for ServiceDriver {
     }
 
     fn controller_lost(&mut self, name: &str) {
-        self.shared
-            .log_line("operator", format!("controller lost: {name}"));
+        self.handle.controller_lost(name);
     }
 
     fn controller_back(&mut self, name: &str) {
-        self.shared
-            .log_line("operator", format!("controller back: {name}"));
+        self.handle.controller_back(name);
     }
 
     fn load_identification(
@@ -1160,7 +1324,7 @@ impl MimoRunDriver for ServiceDriver {
                 "MIMO Random is not set up; send a setup first.",
             ));
         };
-        if self.tx.is_some() {
+        if self.handle.sender().is_some() {
             let phase = lock(&self.shared.published).status.phase;
             return Err(wrong_state(
                 "Loading an identification set (it is loaded before the run starts)",
@@ -1246,8 +1410,9 @@ fn info_of(path: &Path, set: &hertzforge_mimo_random::IdentificationSet) -> Iden
 impl Drop for ServiceDriver {
     fn drop(&mut self) {
         // The service dropped the run: anything still driving goes to zero at the
-        // next engine block, and the thread ends when the channel closes.
-        if self.tx.is_some()
+        // next engine block, and the thread ends when the channel closes (the
+        // handle's sender is let go here, so it closes).
+        if lock(&self.handle.tx).take().is_some()
             && !matches!(
                 lock(&self.shared.published).status.state,
                 State::Finished | State::Configured
@@ -1765,7 +1930,27 @@ impl Actor {
         match cmd {
             Cmd::Start { ctx, reply } => {
                 let r = self.start(&ctx);
+                if self.shared.start_withdrawn() && !self.ended {
+                    // Nobody waits for this start any more: whatever it came to, the
+                    // run ends here, the station released and nothing driven.
+                    self.finish_now(
+                        "start_withdrawn",
+                        format!(
+                            "The station was not ready within {} s, so the start was \
+                             withdrawn; the run ended without driving and the station was \
+                             released.",
+                            self.opts.answer_wait.as_secs()
+                        ),
+                        None,
+                    );
+                }
                 self.publish();
+                if self.svc.is_none() && !self.ended {
+                    // Refused: set up as before, no longer starting.
+                    let mut p = lock(&self.shared.published);
+                    p.status.state = State::Configured;
+                    p.status.phase = "idle";
+                }
                 let _ = reply.send(r);
             }
             Cmd::Proceed { reply } => {
@@ -1894,6 +2079,9 @@ impl Actor {
             };
             station::build(&plan, &*self.opts.scanner)?
         };
+        if let Some(f) = &self.opts.station_built {
+            f();
+        }
         let hardware = built.station.is_hardware();
         if hardware {
             self.lock = Some(
@@ -1912,6 +2100,23 @@ impl Actor {
                     }
                 })?,
             );
+        }
+        // The station is built and locked, and nothing is armed. A start withdrawn
+        // while it was built (its answer timed out), or a stop or an abort asked
+        // meanwhile, ends the run here: the station released, nothing driven.
+        if !self.shared.commit_start() {
+            self.lock = None;
+            return Err(refused(
+                "start_withdrawn",
+                "The start was withdrawn while the station was built.",
+            ));
+        }
+        let request = lock(&self.shared.end_request).clone();
+        if let Some(r) = request {
+            drop(built);
+            self.lock = None;
+            self.finish_now(r.outcome, request_words(&r), None);
+            return Ok(());
         }
         let pace = (!hardware && self.opts.sim_speed > 0.0).then_some((fs, self.opts.sim_speed));
         // The streams are taken where the station's blocks pass (record::tap): every
@@ -2852,18 +3057,7 @@ impl Actor {
                 Some(trip_json(t, &self.setup)),
                 Some(t.at_level_db).filter(|x| x.is_finite()),
             ),
-            (_, Some(r)) => (
-                r.outcome,
-                match r.outcome {
-                    "operator_abort" => format!("Aborted by {}.", r.by),
-                    "safe_stop" => "Nobody held control for the timeout, so the service stopped \
-                                    the run."
-                        .to_owned(),
-                    _ => format!("Stopped by {}.", r.by),
-                },
-                None,
-                r.level_db,
-            ),
+            (_, Some(r)) => (r.outcome, request_words(r), None, r.level_db),
             (Some(t), None) => match &t.kind {
                 MimoTripKind::Plant { message } => (
                     "fault",
@@ -2999,6 +3193,17 @@ impl Actor {
             .log_line("operator", format!("finished: {outcome}"));
         let report = self.report.clone();
         self.finish_record(end_json, report.as_ref());
+    }
+}
+
+/// How the operator's (or the service's) request ended the run, in words.
+fn request_words(r: &EndRequest) -> String {
+    match r.outcome {
+        "operator_abort" => format!("Aborted by {}.", r.by),
+        "safe_stop" => {
+            "Nobody held control for the timeout, so the service stopped the run.".to_owned()
+        }
+        _ => format!("Stopped by {}.", r.by),
     }
 }
 

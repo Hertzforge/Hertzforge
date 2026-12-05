@@ -455,21 +455,32 @@ fn acceptance_c_response_limit_notch_holds_no_oscillation() {
 // (d) Envelope abort
 // ===========================================================================
 
+/// The drive ceiling the unfillable-null tests (d, d2) run under, V rms.
+///
+/// The null's deepest line identifies at about 0.027 of the peak gain, at
+/// coherence about 0.9: the trust gate does not hold it, and the seed inverts it
+/// exactly, as it does every coherent line. Filled, the band takes about 3.3 V
+/// rms of drive, against about 1.1 V without the lines under 0.1 of the peak
+/// gain. So what leaves this null unfillable is the drive the run may use: at
+/// this ceiling the run's drive rms clamp scales the whole drive down about 7
+/// dB, and the band sits past the 6 dB abort floor.
+const UNFILLABLE_NULL_CEILING_VRMS: f64 = 1.5;
+
 #[test]
 fn acceptance_d_envelope_abort_on_unfillable_antiresonance() {
     // A plant with a deep anti-resonance the flat target cannot reach: the measured PSD
-    // is stuck FAR below the reference in the null, breaching the abort LOW band -> the
-    // envelope engine aborts with a trip recorded. (This is the "drop the plant gain"
+    // is stuck FAR below the reference, breaching the abort LOW band -> the envelope
+    // engine aborts with a trip recorded. (This is the "drop the plant gain"
     // scenario: a band the drive physically cannot fill.)
     let mut plant = demo_plant();
     plant.resonances = vec![(200.0, 8.0), (550.0, 8.0)];
-    plant.feedthrough = 5e-3; // deep inter-mode null around ~375 Hz
+    plant.feedthrough = 5e-3; // deep inter-mode null around ~340 Hz
     plant.cfg.band_lo_hz = 120.0;
     plant.cfg.band_hi_hz = 640.0;
     let table = siso_table(500.0);
     let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
     cfg.schedule = LevelSchedule::manual_default();
-    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.drive_ceiling_vrms = UNFILLABLE_NULL_CEILING_VRMS;
     // A tight LOW abort band so the un-fillable null breaches abort_lo.
     cfg.alarm_db = (3.0, 12.0);
     cfg.abort_db = (6.0, 24.0);
@@ -512,6 +523,86 @@ fn acceptance_d_envelope_abort_on_unfillable_antiresonance() {
         matches!(trip.kind, hertzforge_random::TripKind::Envelope { .. }),
         "expected an envelope trip, got {:?}",
         trip.kind
+    );
+}
+
+#[test]
+fn acceptance_d2_lines_past_abort_under_the_budget_show_in_the_alarm() {
+    // The same unfillable null as (d), with a line budget the null cannot reach: the
+    // run continues, and the lines held past the abort band must show in the alarm.
+    // (The null is unfillable through the drive ceiling, which holds the band down
+    // with it; see UNFILLABLE_NULL_CEILING_VRMS.)
+    // The envelope files a line past the abort band under its abort lines only; the
+    // alarm once counted only the lines between the alarm and abort bands, so a run
+    // could hold lines far below the abort band, under the budget, with the alarm
+    // naming a smaller worst value or showing nothing (a shaker bench run held five
+    // lines 7 to 17 dB low for 15 minutes while the log reported one line at -6 dB).
+    let mut plant = demo_plant();
+    plant.resonances = vec![(200.0, 8.0), (550.0, 8.0)];
+    plant.feedthrough = 5e-3;
+    plant.cfg.band_lo_hz = 120.0;
+    plant.cfg.band_hi_hz = 640.0;
+    let table = siso_table(500.0);
+    let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
+    cfg.schedule = LevelSchedule::manual_default();
+    cfg.drive_ceiling_vrms = UNFILLABLE_NULL_CEILING_VRMS;
+    cfg.alarm_db = (3.0, 12.0);
+    cfg.abort_db = (6.0, 24.0);
+    cfg.divergence_loops = 1_000;
+    cfg.max_lines_out = 10_000; // never reached: the run carries on with lines past abort
+
+    let mut svc = build_service(
+        cfg,
+        table,
+        plant,
+        Some(std::env::temp_dir().join("hertzforge-r4-d2")),
+    )
+    .expect("service builds");
+    svc.assess_feasibility().expect("feasibility");
+    svc.arm().expect("arm");
+    svc.run_sysid(3).expect("sysid");
+    assert!(svc.coherence_gate().expect("gate"));
+    svc.jump_to_table_level(4).expect("jump to full");
+    for _ in 0..40 {
+        assert!(
+            svc.loop_tick().expect("tick"),
+            "the budget is never reached: no abort"
+        );
+    }
+    let rep = svc.report_data();
+    println!(
+        "(d2) alarm lines {}, abort lines {}",
+        rep.final_alarm_lines, rep.final_abort_lines
+    );
+    assert!(
+        rep.final_abort_lines > 0,
+        "the null holds lines past the abort band"
+    );
+    assert!(
+        rep.final_alarm_lines >= rep.final_abort_lines,
+        "every line past the abort band is outside the alarm band too: alarm {} < abort {}",
+        rep.final_alarm_lines,
+        rep.final_abort_lines
+    );
+    assert!(
+        svc.status().alarm_active,
+        "lines past abort must raise the alarm"
+    );
+    let worst = svc
+        .log()
+        .events()
+        .iter()
+        .rev()
+        .find_map(|e| match e.kind {
+            hertzforge_random::service::report::EventKind::EnvelopeAlarm { worst_db, .. } => {
+                Some(worst_db)
+            }
+            _ => None,
+        })
+        .expect("an alarm entry in the log");
+    assert!(
+        worst <= -6.0,
+        "the alarm's worst value must be the worst line, past the -6 dB abort band; got {worst}"
     );
 }
 
@@ -1378,4 +1469,183 @@ fn the_commanded_level_leads_the_walking_level_through_a_ramp() {
     }
     assert!((svc.schedule_level_db() - (-6.0)).abs() < 1e-9);
     assert!((svc.commanded_level_db() - (-6.0)).abs() < 1e-9);
+}
+
+// ===========================================================================
+// The trust gate is named before anything drives
+// ===========================================================================
+
+/// The lines the law's trust gate will hold are named in the log at the coherence
+/// gate, before the loop engages. A shaker bench run held five control lines 7 to 17
+/// dB low for 15 minutes because their gain was under 5 percent of the in-band peak,
+/// and nothing in the run said so.
+#[test]
+fn the_trust_gate_names_the_lines_it_will_hold() {
+    let note_after = |frac: f64| -> (Vec<usize>, Option<String>) {
+        let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
+        cfg.schedule = LevelSchedule::manual_default();
+        cfg.drive_ceiling_vrms = 1_000.0;
+        cfg.hinv.trust_h_floor_frac = frac;
+        let mut svc =
+            build_service(cfg, siso_table(500.0), demo_plant(), None).expect("service builds");
+        svc.assess_feasibility().expect("feasibility");
+        svc.arm().expect("arm");
+        svc.run_sysid(3).expect("sysid");
+        assert!(svc.coherence_gate().expect("gate"));
+        let held = svc.untrusted_lines();
+        let note = svc.log().events().iter().find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("trust gate:") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        });
+        (held, note)
+    };
+    // A gain floor at most lines' gain holds many of them, and the log says so.
+    let (held, note) = note_after(0.6);
+    assert!(
+        !held.is_empty(),
+        "a 0.6 gain floor holds lines on the demo plant"
+    );
+    let note = note.expect("a note naming the held lines");
+    println!("{note}");
+    assert!(note.contains(&format!("{} of ", held.len())), "{note}");
+    assert!(note.contains(" Hz"), "the note names frequencies: {note}");
+    assert!(
+        note.contains("(gain under 0.600 of the in-band peak, or coherence under 0.50)"),
+        "the note names the criteria in force: {note}"
+    );
+    // No floor: nothing held, and no note.
+    let (held, note) = note_after(0.0);
+    assert!(
+        held.is_empty() || note.is_some(),
+        "a held line is always named"
+    );
+}
+
+/// The trust gate's note counts and names only lines the loop controls. A band-edge
+/// line whose reference is zero (below the profile's first breakpoint) is not
+/// one: on the bench (2026-12-02) the note named 18.8 Hz on a 20 Hz profile. With a
+/// coherence floor of 1 every line is held, so the note's first frequency is the
+/// first controlled line.
+#[test]
+fn the_trust_gate_counts_only_lines_with_a_reference() {
+    // A profile that starts above the loop's band edge: the lines below 200 Hz are in
+    // the band but carry no reference.
+    let mut profile = BreakpointTable::new("flat-from-200");
+    profile.push(BreakpointRow::psd(200.0, 1.0e-2));
+    profile.push(BreakpointRow::psd(2000.0, 1.0e-2));
+    let mut cfg = RandomTestConfig::siso(profile, 1);
+    cfg.schedule = LevelSchedule::manual_default();
+    cfg.drive_ceiling_vrms = 1_000.0;
+    cfg.hinv.trust_coherence_floor = 1.0;
+    let mut svc =
+        build_service(cfg, siso_table(500.0), demo_plant(), None).expect("service builds");
+    svc.assess_feasibility().expect("feasibility");
+    svc.arm().expect("arm");
+    svc.run_sysid(3).expect("sysid");
+    let _ = svc.coherence_gate().expect("gate");
+    let note = svc
+        .log()
+        .events()
+        .iter()
+        .find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("trust gate:") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("every line is held, so the gate names them");
+    println!("{note}");
+    let first_hz: f64 = note
+        .rsplit(": ")
+        .next()
+        .and_then(|r| r.split(' ').next())
+        .and_then(|x| x.parse().ok())
+        .expect("the note ends with frequency ranges");
+    assert!(
+        first_hz >= 200.0 - 1e-9,
+        "the first held line is below the profile's 200 Hz start: {note}"
+    );
+    // The gain floor is off by default, and the note names only the coherence.
+    assert!(
+        note.contains("will not be corrected (coherence under 1.00);"),
+        "the note names only the criterion in force: {note}"
+    );
+    let warning = svc
+        .log()
+        .events()
+        .iter()
+        .find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("warning: the trust gate") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        })
+        .expect("every line is held, so the gate warns");
+    assert!(
+        warning.contains("Lower trust_coherence (now 1.00)")
+            && !warning.contains("trust_h_floor_frac"),
+        "the warning names only the knob in force: {warning}"
+    );
+    let (held, total) = {
+        let t = note.trim_start_matches("trust gate: ");
+        let mut w = t.split(' ');
+        let held: usize = w.next().and_then(|x| x.parse().ok()).expect("count");
+        let _ = w.next();
+        let total: usize = w.next().and_then(|x| x.parse().ok()).expect("total");
+        (held, total)
+    };
+    assert_eq!(
+        held, total,
+        "a coherence floor of 1 holds every controlled line: {note}"
+    );
+}
+
+/// When the trust gate will hold most of the band, the run is mostly open loop,
+/// and the log warns before anything drives. On the bench a gain floor of 0.9
+/// held 462 of 475 lines, nothing warned, and the run drifted 6.9 dB high at
+/// full level until the envelope tripped. Under half the band held, the note
+/// names the lines and there is no warning.
+#[test]
+fn the_trust_gate_warns_when_it_will_hold_most_of_the_band() {
+    let warning_after = |frac: f64| -> (usize, usize, Option<String>) {
+        let mut cfg = RandomTestConfig::siso(flat_profile(1.0e-2), 1);
+        cfg.schedule = LevelSchedule::manual_default();
+        cfg.drive_ceiling_vrms = 1_000.0;
+        cfg.hinv.trust_h_floor_frac = frac;
+        let mut svc =
+            build_service(cfg, siso_table(500.0), demo_plant(), None).expect("service builds");
+        svc.assess_feasibility().expect("feasibility");
+        svc.arm().expect("arm");
+        svc.run_sysid(3).expect("sysid");
+        assert!(svc.coherence_gate().expect("gate"));
+        let (lo, hi) = svc.loop_config().band_bins();
+        let warning = svc.log().events().iter().find_map(|e| match &e.kind {
+            hertzforge_random::service::report::EventKind::Note { text }
+                if text.starts_with("warning: the trust gate") =>
+            {
+                Some(text.clone())
+            }
+            _ => None,
+        });
+        (svc.untrusted_lines().len(), hi - lo, warning)
+    };
+    let (held, total, warning) = warning_after(0.9);
+    assert!(
+        2 * held > total,
+        "a 0.9 gain floor holds most of the demo plant's band: {held} of {total}"
+    );
+    let warning = warning.expect("a warning that most of the band is held");
+    println!("{warning}");
+    assert!(warning.contains(&format!("{held} of {total}")), "{warning}");
+    let (held, total, warning) = warning_after(0.05);
+    assert!(2 * held <= total, "{held} of {total}");
+    assert!(warning.is_none(), "{warning:?}");
 }

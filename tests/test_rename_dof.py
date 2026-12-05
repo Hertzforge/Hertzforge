@@ -177,3 +177,104 @@ def test_a_runs_channel_table_and_data_are_linked_and_independent():
     alone = hertzforge.Project()
     alone.import_file(fixture_path('plate', 'shapes.npy'))
     assert alone.object_groups == []
+
+
+# ---- several at once: copied labels pasted onto channels ------------------------
+
+
+def test_two_channels_swap_at_once_where_one_at_a_time_cannot():
+    """A swap puts two channels at one coordinate halfway through, so one rename at a time
+    is refused; made together, only the result is checked."""
+    history = _history()
+    with pytest.raises(ValueError, match='102Z\\+ already has a acceleration record'):
+        history.rename_dof('101Z+', '102Z+')
+    assert history.rename_dofs([('101Z+', '102Z+', 'acceleration'),
+                                ('102Z+', '101Z+', 'acceleration')]) == 2
+    assert history.response_dof == ['102Z+', '101Z+', '103Z+']
+
+
+def test_a_run_of_channels_shifts_by_one():
+    history = _history()
+    history.rename_dofs([('101Z+', '102Z+', None), ('102Z+', '103Z+', None),
+                         ('103Z+', '104Z+', None)])
+    assert history.response_dof == ['102Z+', '103Z+', '104Z+']
+
+
+def test_only_the_result_is_refused_and_nothing_is_changed():
+    history = _history()
+    # one moved onto one that stays
+    with pytest.raises(ValueError, match='103Z\\+ already has a acceleration record'):
+        history.rename_dofs([('101Z+', '103Z+', None)])
+    # two moved onto one coordinate
+    with pytest.raises(ValueError, match='101Z\\+ and 102Z\\+ would both be acceleration at '
+                                         '104Z\\+'):
+        history.rename_dofs([('101Z+', '104Z+', None), ('102Z+', '104Z+', None)])
+    # a change that names no channel, and a label that is not a DOF
+    with pytest.raises(ValueError, match="no record at '999Z\\+'"):
+        history.rename_dofs([('101Z+', '201Z+', None), ('999Z+', '202Z+', None)])
+    with pytest.raises(ValueError, match='does not start with a node id'):
+        history.rename_dofs([('101Z+', 'not a dof', None)])
+    assert history.response_dof == ['101Z+', '102Z+', '103Z+']
+    # checked without being made
+    assert history.rename_dofs([('101Z+', '201Z+', None)], check=True) == 1
+    assert history.response_dof == ['101Z+', '102Z+', '103Z+']
+
+
+def test_a_channel_given_two_coordinates_is_refused():
+    """An FRF's accelerometer is in a record for each reference: it is one channel, and two
+    labels for it cannot both be right."""
+    with pytest.raises(ValueError, match='101Z\\+ \\(acceleration\\) is given two DOFs'):
+        _frf().rename_dofs([('101Z+', '201Z+', 'acceleration'),
+                            ('101Z+', '202Z+', 'acceleration')])
+
+
+def test_the_channel_moves_on_both_sides_of_a_cross_spectrum_and_not_the_point():
+    """A force and an accelerometer at one DOF are two channels: swapping the accelerometers
+    leaves the load cell, and an accelerometer in a cross spectrum is renamed as a response
+    and as a reference."""
+    frf = _frf()
+    frf.rename_dofs([('101Z+', '102Z+', 'acceleration'), ('102Z+', '101Z+', 'acceleration')])
+    assert frf.response_dof == ['102Z+', '101Z+', '102Z+', '101Z+']
+    assert frf.reference_dof == ['101Z+', '101Z+', '105X+', '105X+']
+    f = np.arange(0.0, 10.0)
+    pairs = [(a, b) for a in ('1X+', '2X+') for b in ('1X+', '2X+')]
+    cpsd = Psd(f, np.ones((4, 10), dtype=complex), response_dof=[a for a, _b in pairs],
+               reference_dof=[b for _a, b in pairs], ordinate_dim=['acceleration**2/frequency'] * 4)
+    cpsd.rename_dofs([('1X+', '2X+', None), ('2X+', '1X+', None)])
+    assert list(zip(cpsd.response_dof, cpsd.reference_dof, strict=True)) == [
+        ('2X+', '2X+'), ('2X+', '1X+'), ('1X+', '2X+'), ('1X+', '1X+')]
+
+
+def test_the_project_pastes_onto_the_source_and_what_derives_from_it():
+    project = hertzforge.Project()
+    project.add('Run', _history())
+    psds = project.compute_psds('Run')
+    changed = project.rename_dofs('Run', [('101Z+', '102Z+', 'acceleration'),
+                                          ('102Z+', '101Z+', 'acceleration')])
+    assert changed == ['Run', psds]
+    assert project['Run'].response_dof == ['102Z+', '101Z+', '103Z+']
+    assert list(project[psds].response_dof)[:2] == ['102Z+', '101Z+']
+    # the single rename is the same verb with one change
+    assert project.rename_dof('Run', '103Z+', '203Z+') == ['Run', psds]
+
+
+def test_a_derived_object_that_would_refuse_leaves_every_object_as_it_was():
+    project = hertzforge.Project()
+    project.add('Run', _history())
+    psds = project.compute_psds('Run')
+    # the spectra were relabeled on their own, so a coordinate free on the history is taken
+    # on them: moving 103Z+ there is refused, on the spectra and so on the history
+    project[psds].rename_dof('102Z+', '109Z+')
+    with pytest.raises(ValueError, match=f'{psds}, derived from Run: 109Z\\+ already has'):
+        project.rename_dofs('Run', [('103Z+', '109Z+', None)])
+    assert project['Run'].response_dof == ['101Z+', '102Z+', '103Z+']
+
+
+def test_a_channel_tables_rows_swap_at_once():
+    table = ChannelTable({'channel': [1, 2, 3], 'node': [101, 102, 102],
+                          'direction': ['Z+', 'Z+', 'Z+'], 'unit': ['g', 'g', 'lbf']})
+    assert table.rename_dofs([('101Z+', '102Z+', 'acceleration'),
+                              ('102Z+', '101Z+', 'acceleration')]) == 2
+    assert table.dof_strings() == ['102Z+', '101Z+', '102Z+']
+    with pytest.raises(ValueError, match='102Z\\+ already has a acceleration channel'):
+        table.rename_dofs([('101Z+', '102Z+', 'acceleration')])

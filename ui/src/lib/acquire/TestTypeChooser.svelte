@@ -1,10 +1,11 @@
 <script lang="ts">
 	/**
 	 * The test-type chooser, where Acquire & Control opens: one card per test type, with what the
-	 * test is in a line, under three sections: Single Output, MIMO and Data Acquisition. A type still to come says so in words, keeps its place in the keyboard
+	 * test is in a line, under three sections: Single Output, MIMO and Specialized. A type still to come says so in words, keeps its place in the keyboard
 	 * order, and cannot be opened. While a run is live, its card says so and returns to it.
 	 */
 	import { onMount } from 'svelte';
+	import ConfigureButton from './ConfigureButton.svelte';
 	import { TEST_GROUPS, typesIn, type TestTypeId, type TestTypeView } from './testTypes.svelte';
 
 	interface Props {
@@ -41,7 +42,10 @@
 </script>
 
 <section class="chooser" data-testid="test-type-chooser" aria-labelledby="tt-title">
-	<h1 id="tt-title">Choose a Test Type</h1>
+	<div class="top">
+		<h1 id="tt-title">Choose a Test Type</h1>
+		<ConfigureButton onclick={() => tests.toConfigure()} />
+	</div>
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="groups" bind:this={list} onkeydown={onKey}>
@@ -87,6 +91,13 @@
 											{:else if t.id === 'recorder'}
 												<circle cx="8" cy="14" r="5" class="fill" />
 												<path d="M17 14l2.5-3 2.5 5 2.5-4 2.5 3 2.5-2 2.5 1h7" />
+											{:else if t.id === 'playback'}
+												<path d="M3 5v18l9-9z" class="fill" />
+												<path d="M16 14h2l2-6 3 12 3-9 2 5 2-4 2 2h7" />
+											{:else if t.id === 'modal_test'}
+												<path d="M2 4h9v5H2z" class="fill" />
+												<path d="M6.5 9v15" />
+												<path d="M15 14q1.5-11 3 0t3 0q1.5-7 3 0t3 0q1.5-4 3 0t3 0q1.5-2 3 0t3 0h4" />
 											{:else if t.id === 'mimo_random'}
 												<path d="M2 8l2.5-3 2.5 5 2.5-6 2.5 7 2.5-5 2.5 3 2.5-6 2.5 8 2.5-6 2.5 4 2.5-5 2.5 4 2.5-2 2.5 3 2.5-3 2.5 1" />
 												<path d="M2 21l2.5-4 2.5 6 2.5-7 2.5 8 2.5-5 2.5 3 2.5-7 2.5 9 2.5-6 2.5 4 2.5-5 2.5 4 2.5-2 2.5 3 2.5-3 2.5 1" class="faint" />
@@ -100,9 +111,10 @@
 												<path d="M2 8q2-2 4 0t4 0q2-5 4 0t4 0q2-6 4 0t4 0q2-4 4 0t4 0q2-2 4 0t4 0" />
 												<path d="M2 20q2-3 4 0t4 0q2-4 4 0t4 0q2-7 4 0t4 0q2-3 4 0t4 0q2-2 4 0t4 0" class="faint" />
 											{:else if t.id === 'mimo_mixed'}
-												<path d="M2 8c2.2-5 4.4-5 6.6 0s4.4 5 6.6 0" />
-												<path d="M17 8l2-3 2 5 2-6 2 7 2-5 2 3" />
-												<path d="M2 22h14c2 0 3-8 6-8s4 8 6 8h14" class="faint" />
+												<path d="M2 10l2.5-2 2.5 3 2.5-3 2.5 3 2.5-2 2.5 2 2.5-3 2.5 3 2.5-2 2.5 2 2.5-3 2.5 2 2.5-2 2.5 3 2.5-2 2.5 1" class="faint" />
+												<path d="M2 7c2.7-5 5.3-5 8 0s5.3 5 8 0 5.3-5 8 0 5.3 5 8 0 5.3-5 8 0" />
+												<path d="M2 23l2.5-2 2.5 3 2.5-3 2.5 3 2.5-2 2.5 2 2.5-3 2.5 3 2.5-2 2.5 2 2.5-3 2.5 2 2.5-2 2.5 3 2.5-2 2.5 1" class="faint" />
+												<path d="M2 20c2.7-5 5.3-5 8 0s5.3 5 8 0 5.3-5 8 0 5.3 5 8 0 5.3-5 8 0" />
 											{:else}
 												<path d="M2 14c2.7-10.7 5.3-10.7 8 0s5.3 10.7 8 0 5.3-10.7 8 0 5.3 10.7 8 0 5.3-10.7 8 0" class="faint" />
 												<path d="M30 2v24" />
@@ -144,6 +156,14 @@
 		height: 100%;
 		overflow-y: auto;
 		padding: var(--sp-5) var(--sp-5) var(--sp-6);
+	}
+
+	.top {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--sp-3);
+		max-width: 1180px;
 	}
 
 	h1 {

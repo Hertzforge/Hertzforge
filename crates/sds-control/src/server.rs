@@ -50,6 +50,14 @@ mod srs_methods;
 #[path = "server_mimo_shock.rs"]
 mod mimo_shock_methods;
 
+#[path = "server_mimo_mixed.rs"]
+mod mimo_mixed_methods;
+#[path = "server_mimo_sine.rs"]
+mod mimo_sine_methods;
+#[path = "server_mimo_twr_check.rs"]
+mod mimo_twr_check_methods;
+#[path = "server_mimo_twr.rs"]
+mod mimo_twr_methods;
 #[path = "server_mixed.rs"]
 mod mixed_methods;
 #[path = "server_sine.rs"]
@@ -57,6 +65,10 @@ mod sine_methods;
 
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_modal_test.rs"]
+mod modal_test_methods;
+#[path = "server_playback.rs"]
+mod playback_methods;
 #[path = "server_recorder.rs"]
 mod recorder_methods;
 #[path = "server_twr.rs"]
@@ -83,7 +95,7 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-const DRIVE_METHODS: [&str; 56] = [
+const DRIVE_METHODS: [&str; 83] = [
     "random.arm",
     "random.start",
     "random.proceed",
@@ -133,6 +145,10 @@ const DRIVE_METHODS: [&str; 56] = [
     "explorer.start",
     "explorer.steer",
     "explorer.sweep",
+    "playback.start",
+    "modal_test.start",
+    "modal_test.arm",
+    "modal_test.drive_start",
     "recorder.start",
     "recorder.arm",
     "recorder.record",
@@ -140,6 +156,29 @@ const DRIVE_METHODS: [&str; 56] = [
     "mimo_shock.start",
     "mimo_shock.proceed",
     "mimo_shock.fire",
+    "mimo_sine.arm",
+    "mimo_sine.start",
+    "mimo_sine.proceed",
+    "mimo_sine.level",
+    "mimo_sine.mode",
+    "mimo_sine.resume",
+    "mimo_sine.jog",
+    "mimo_sine.goto",
+    "mimo_twr.arm",
+    "mimo_twr.start",
+    "mimo_twr.resolve_hold",
+    "mimo_twr.proceed",
+    "mimo_twr.iterate",
+    "mimo_twr.play",
+    "mimo_twr.level",
+    "mimo_mixed.arm",
+    "mimo_mixed.start",
+    "mimo_mixed.proceed",
+    "mimo_mixed.override",
+    "mimo_mixed.level",
+    "mimo_mixed.mode",
+    "mimo_mixed.resume",
+    "mimo_mixed.part",
 ];
 
 /// The methods this service serves, for the unknown-method message.
@@ -162,6 +201,22 @@ const METHODS: &str = "session.state, session.claim, session.release, station.li
     mimo_shock.proceed, mimo_shock.fire, mimo_shock.stop, mimo_shock.abort, mimo_shock.reset, \
     mimo_shock.clear, mimo_shock.state, mimo_shock.log, mimo_shock.subscribe, \
     mimo_shock.pulses, mimo_shock.pulse, \
+    mimo_sine.configure, mimo_sine.config, mimo_sine.arm, mimo_sine.start, mimo_sine.proceed, \
+    mimo_sine.level, mimo_sine.mode, mimo_sine.hold, mimo_sine.resume, mimo_sine.reverse, \
+    mimo_sine.jog, mimo_sine.goto, mimo_sine.stop, mimo_sine.abort, mimo_sine.reset, \
+    mimo_sine.clear, mimo_sine.state, mimo_sine.log, mimo_sine.report, mimo_sine.subscribe, \
+    mimo_twr.configure, mimo_twr.config, mimo_twr.reference.import, mimo_twr.arm, \
+    mimo_twr.start, mimo_twr.resolve_hold, mimo_twr.proceed, mimo_twr.iterate, mimo_twr.play, \
+    mimo_twr.level, mimo_twr.stop, mimo_twr.abort, mimo_twr.reset, mimo_twr.clear, \
+    mimo_twr.state, mimo_twr.log, mimo_twr.plays, mimo_twr.record, mimo_twr.report, \
+    mimo_twr.subscribe, \
+    mimo_mixed.configure, mimo_mixed.config, mimo_mixed.arm, mimo_mixed.start, \
+    mimo_mixed.proceed, mimo_mixed.override, mimo_mixed.level, mimo_mixed.mode, \
+    mimo_mixed.hold, mimo_mixed.resume, mimo_mixed.part, mimo_mixed.stop, mimo_mixed.abort, \
+    mimo_mixed.reset, mimo_mixed.clear, mimo_mixed.state, \
+    mimo_mixed.log, mimo_mixed.subscribe, mimo_mixed.reference.build_breakpoints, \
+    mimo_mixed.reference.build_rigid_body, mimo_mixed.reference.validate, \
+    mimo_mixed.reference.import, \
     sine.configure, sine.config, sine.profile.import, sine.profile.validate, sine.arm, \
     sine.start, sine.proceed, sine.level, sine.mode, sine.hold, sine.resume, sine.reverse, \
     sine.jog, sine.goto, sine.adjust, sine.stop, sine.abort, sine.reset, sine.clear, \
@@ -177,7 +232,14 @@ const METHODS: &str = "session.state, session.claim, session.release, station.li
     explorer.subscribe, recorder.configure, recorder.config, recorder.start, recorder.arm, \
     recorder.disarm, recorder.record, recorder.cut, recorder.stop, recorder.abort, \
     recorder.recordings, recorder.marks, recorder.reset, recorder.clear, recorder.state, \
-    recorder.log, recorder.subscribe, laws.list, laws.import, laws.check, sim.profiles, \
+    recorder.log, recorder.subscribe, playback.configure, playback.config, \
+    playback.start, playback.stop, playback.abort, playback.reset, playback.clear, \
+    playback.state, playback.log, modal_test.configure, modal_test.config, \
+    modal_test.start, modal_test.select, modal_test.next, modal_test.previous, \
+    modal_test.arm, modal_test.disarm, modal_test.accept, modal_test.reject, \
+    modal_test.undo, modal_test.clear_point, modal_test.target_from_hit, modal_test.drive_start, \
+    modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
+    modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
     sim.start, sim.stop and sim.state";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
@@ -236,6 +298,25 @@ pub struct ServiceOptions {
     /// (`crate::table_keep`). The service itself does; the default is off, so a
     /// service made in a test reads no table it did not write.
     pub keep_table: bool,
+    /// The deadline of every MIMO Sine law call on the simulator, in place of the
+    /// setup's `guards.law_budget` (`None`: the setup's): a run's on the simulator
+    /// and every case of `laws.check`, which runs on the simulator. A hardware
+    /// station ignores it and keeps the setup's
+    /// (`hertzforge_mimo_sine::service::law_budget_s`). The setup's deadline is a
+    /// quarter of a 10 ms tick on the wall clock, and a loaded machine can hold a
+    /// thread longer than that; at engage, where one miss stops the run, that
+    /// stopped a run, and failed a check case, with nothing wrong in it. So the
+    /// wire tests pass `hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET` by name, as
+    /// the MIMO Sine engine's and the laws crate's own tests do. The service
+    /// leaves it `None`, so a user's check holds every call to the setup's budget.
+    pub mimo_sine_law_budget: Option<Duration>,
+    /// The clocks the MIMO Mixed check's law calls are timed on, in place of the
+    /// wall clock (`None`: the wall clock, against the run's own budget, as a user's
+    /// check runs). The check runs on the simulator, whose time stands still while a
+    /// law computes; a loaded machine reading the wall clock late once at a tone
+    /// law's engage, where one late call stops the run, failed a case with nothing
+    /// wrong in it. So the wire tests pass a stopped clock.
+    pub mimo_mixed_check_clocks: Option<hertzforge_mimo_mixed_laws::MimoMixedCheckClocks>,
 }
 
 /// The simulated MIMO driver ([`crate::mimo::sim::SimulatedMimoDriver`]) at `speed`
@@ -297,6 +378,8 @@ impl Default for ServiceOptions {
             twr_engine: None,
             record: crate::record::RecordOptions::default(),
             keep_table: false,
+            mimo_sine_law_budget: None,
+            mimo_mixed_check_clocks: None,
         }
     }
 }
@@ -310,9 +393,12 @@ pub enum Feed {
     Shock,
     Srs,
     MimoShock,
+    MimoSine,
     Sine,
     Mixed,
+    MimoMixed,
     Twr,
+    MimoTwr,
     Explorer,
     Recorder,
 }
@@ -424,6 +510,21 @@ struct Inner {
     mimo_shock_log_sent: (String, u64),
     mimo_shock_rows_sent: u64,
     mimo_shock_ident_sent: bool,
+    /// The MIMO Sine configuration and its run, beside the others, and what of
+    /// it has been sent.
+    mimo_sine: Option<Arc<crate::mimo_sine::MsineRun>>,
+    mimo_sine_runs: u64,
+    mimo_sine_state_key: String,
+    mimo_sine_log_sent: (String, u64),
+    mimo_sine_pass_sent: (String, u64),
+    mimo_sine_report_sent: String,
+    mimo_twr: Option<Arc<crate::mimo_twr::MtRun>>,
+    mimo_twr_runs: u64,
+    mimo_twr_state_key: String,
+    mimo_twr_log_sent: (String, u64),
+    mimo_twr_rows_sent: u64,
+    mimo_twr_ident_sent: bool,
+    mimo_twr_end_sent: bool,
     /// The Sine configuration and its run, beside the others, and what of it has
     /// been sent.
     sine: Option<Arc<crate::sine::SineRun>>,
@@ -435,6 +536,11 @@ struct Inner {
     mixed_runs: u64,
     mixed_state_key: String,
     mixed_log_sent: (String, u64),
+    /// The MIMO Mixed Mode configuration and its run, and what of it has been sent.
+    mimo_mixed: Option<Arc<crate::mimo_mixed::MimoMixedRun>>,
+    mimo_mixed_runs: u64,
+    mimo_mixed_state_key: String,
+    mimo_mixed_log_sent: (String, u64),
     /// The TWR configuration and its run, beside the others, and what of it has
     /// been sent.
     twr: Option<Arc<crate::twr::TwrRun>>,
@@ -455,6 +561,17 @@ struct Inner {
     recorder_runs: u64,
     recorder_state_key: String,
     recorder_log_sent: (String, u64),
+    /// The Playback configuration and its run, beside the others, and what of it has
+    /// been sent.
+    playback: Option<Arc<crate::playback::run::PlaybackRun>>,
+    playback_runs: u64,
+    playback_state_key: String,
+    playback_log_sent: (String, u64),
+    /// The Modal Test's configuration and its run, and what of it has been sent.
+    modal_test: Option<Arc<crate::modal_test::run::ModalRun>>,
+    modal_test_runs: u64,
+    modal_test_state_key: String,
+    modal_test_log_sent: (String, u64),
     sim: SimSlot,
     /// The last `random.state` sent, and how much of the current run's log.
     state_key: String,
@@ -492,8 +609,26 @@ impl Inner {
         self.sine.as_ref().is_some_and(|s| s.view().state.is_live())
     }
 
+    fn mimo_sine_live(&self) -> bool {
+        self.mimo_sine
+            .as_ref()
+            .is_some_and(|s| s.view().state.is_live())
+    }
+
+    fn mimo_twr_live(&self) -> bool {
+        self.mimo_twr
+            .as_ref()
+            .is_some_and(|s| s.view().state.is_live())
+    }
+
     fn mixed_live(&self) -> bool {
         self.mixed
+            .as_ref()
+            .is_some_and(|s| s.view().state.is_live())
+    }
+
+    fn mimo_mixed_live(&self) -> bool {
+        self.mimo_mixed
             .as_ref()
             .is_some_and(|s| s.view().state.is_live())
     }
@@ -514,6 +649,16 @@ impl Inner {
             .is_some_and(|s| s.view().state.is_live())
     }
 
+    fn playback_live(&self) -> bool {
+        self.playback
+            .as_ref()
+            .is_some_and(|s| s.view().state.is_live())
+    }
+
+    fn modal_test_live(&self) -> bool {
+        self.modal_test.as_ref().is_some_and(|s| s.view().is_live())
+    }
+
     /// Any run live, Random, MIMO, classical shock, SRS shock, Sine or TWR: what
     /// the session's orphan clock guards.
     fn any_live(&self) -> bool {
@@ -522,11 +667,16 @@ impl Inner {
             || self.shock_live()
             || self.srs_live()
             || self.mimo_shock_live()
+            || self.mimo_sine_live()
+            || self.mimo_twr_live()
             || self.sine_live()
             || self.mixed_live()
+            || self.mimo_mixed_live()
             || self.twr_live()
             || self.explorer_live()
             || self.recorder_live()
+            || self.playback_live()
+            || self.modal_test_live()
     }
 
     fn sim_running(&self) -> bool {
@@ -553,7 +703,7 @@ impl Inner {
             }
         }
         if let Some(m) = &self.mimo {
-            let state = m.with(|d| d.state());
+            let state = m.state();
             if state.is_live() {
                 return Err(MethodError::named(
                     ErrorCode::Refused,
@@ -608,6 +758,36 @@ impl Inner {
                 .with_detail(json!({"run_id": s.id})));
             }
         }
+        if let Some(s) = &self.mimo_sine {
+            let v = s.view();
+            if v.state.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!(
+                        "MIMO Sine run {} is {}; stop it first.",
+                        s.id,
+                        v.state.name()
+                    ),
+                )
+                .with_detail(json!({"run_id": s.id})));
+            }
+        }
+        if let Some(s) = &self.mimo_twr {
+            let v = s.view();
+            if v.state.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!(
+                        "MIMO TWR run {} is {}; stop it first.",
+                        s.id,
+                        v.state.name()
+                    ),
+                )
+                .with_detail(json!({"run_id": s.id})));
+            }
+        }
         if let Some(s) = &self.sine {
             let v = s.view();
             if v.state.is_live() {
@@ -615,6 +795,21 @@ impl Inner {
                     ErrorCode::Refused,
                     "run_active",
                     format!("Sine run {} is {}; stop it first.", s.id, v.state.name()),
+                )
+                .with_detail(json!({"run_id": s.id})));
+            }
+        }
+        if let Some(s) = &self.mimo_mixed {
+            let v = s.view();
+            if v.state.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!(
+                        "MIMO Mixed Mode run {} is {}; stop it first.",
+                        s.id,
+                        v.state.name()
+                    ),
                 )
                 .with_detail(json!({"run_id": s.id})));
             }
@@ -656,6 +851,32 @@ impl Inner {
                         s.id,
                         v.state.name()
                     ),
+                )
+                .with_detail(json!({"run_id": s.id})));
+            }
+        }
+        if let Some(s) = &self.playback {
+            let v = s.view();
+            if v.state.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!(
+                        "Playback run {} is {}; stop it first.",
+                        s.id,
+                        v.state.name()
+                    ),
+                )
+                .with_detail(json!({"run_id": s.id})));
+            }
+        }
+        if let Some(s) = &self.modal_test {
+            let v = s.view();
+            if v.is_live() {
+                return Err(MethodError::named(
+                    ErrorCode::Refused,
+                    "run_active",
+                    format!("Modal Test {} is {}; end it first.", s.id, v.state),
                 )
                 .with_detail(json!({"run_id": s.id})));
             }
@@ -728,6 +949,18 @@ pub struct Service {
             mpsc::UnboundedReceiver<crate::pulse::rails::Notice<crate::mimo_shock::view::MsView>>,
         >,
     >,
+    /// The connections with a MIMO Sine display subscription.
+    mimo_sine_displays: std::sync::Mutex<HashMap<ConnId, mimo_sine_methods::MsineDisplay>>,
+    /// MIMO Sine runs' publishes, in order.
+    mimo_sine_notify: mpsc::UnboundedSender<crate::mimo_sine::run::Notice>,
+    mimo_sine_notices:
+        std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::mimo_sine::run::Notice>>>,
+    /// MIMO TWR runs' publishes, in order.
+    mimo_twr_notify:
+        mpsc::UnboundedSender<crate::pulse::rails::Notice<crate::mimo_twr::view::MtView>>,
+    mimo_twr_notices: std::sync::Mutex<
+        Option<mpsc::UnboundedReceiver<crate::pulse::rails::Notice<crate::mimo_twr::view::MtView>>>,
+    >,
     /// The connections with a Sine display subscription.
     sine_displays: std::sync::Mutex<HashMap<ConnId, sine_methods::SineDisplay>>,
     /// Sine runs' publishes, in order.
@@ -738,8 +971,16 @@ pub struct Service {
     /// Mixed Mode runs' publishes, in order.
     mixed_notify: mpsc::UnboundedSender<crate::mixed::Notice>,
     mixed_notices: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::mixed::Notice>>>,
+    /// The connections with a MIMO Mixed Mode display subscription.
+    mimo_mixed_displays: std::sync::Mutex<HashMap<ConnId, mimo_mixed_methods::MimoMixedDisplay>>,
+    /// MIMO Mixed Mode runs' publishes, in order.
+    mimo_mixed_notify: mpsc::UnboundedSender<crate::mimo_mixed::Notice>,
+    mimo_mixed_notices:
+        std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::mimo_mixed::Notice>>>,
     /// The connections with a TWR display subscription.
     twr_displays: std::sync::Mutex<HashMap<ConnId, twr_methods::TwrDisplay>>,
+    /// The connections with a MIMO TWR display subscription.
+    mimo_twr_displays: std::sync::Mutex<HashMap<ConnId, mimo_twr_methods::MtDisplay>>,
     /// TWR runs' publishes, in order.
     twr_notify: mpsc::UnboundedSender<crate::twr::run::Notice>,
     twr_notices: std::sync::Mutex<Option<mpsc::UnboundedReceiver<crate::twr::run::Notice>>>,
@@ -764,6 +1005,24 @@ pub struct Service {
         Option<
             mpsc::UnboundedReceiver<
                 crate::pulse::rails::Notice<crate::recorder::view::RecorderView>,
+            >,
+        >,
+    >,
+    /// Modal Test runs' publishes, in order.
+    modal_test_notify:
+        mpsc::UnboundedSender<crate::pulse::rails::Notice<crate::modal_test::run::ModalView>>,
+    modal_test_notices: std::sync::Mutex<
+        Option<
+            mpsc::UnboundedReceiver<crate::pulse::rails::Notice<crate::modal_test::run::ModalView>>,
+        >,
+    >,
+    /// Playback runs' publishes, in order.
+    playback_notify:
+        mpsc::UnboundedSender<crate::pulse::rails::Notice<crate::playback::run::PlaybackView>>,
+    playback_notices: std::sync::Mutex<
+        Option<
+            mpsc::UnboundedReceiver<
+                crate::pulse::rails::Notice<crate::playback::run::PlaybackView>,
             >,
         >,
     >,
@@ -850,10 +1109,15 @@ impl Service {
         let (srs_notify, srs_notices) = mpsc::unbounded_channel();
         let (mimo_shock_notify, mimo_shock_notices) = mpsc::unbounded_channel();
         let (sine_notify, sine_notices) = mpsc::unbounded_channel();
+        let (mimo_sine_notify, mimo_sine_notices) = mpsc::unbounded_channel();
+        let (mimo_twr_notify, mimo_twr_notices) = mpsc::unbounded_channel();
         let (mixed_notify, mixed_notices) = mpsc::unbounded_channel();
+        let (mimo_mixed_notify, mimo_mixed_notices) = mpsc::unbounded_channel();
         let (twr_notify, twr_notices) = mpsc::unbounded_channel();
         let (explorer_notify, explorer_notices) = mpsc::unbounded_channel();
         let (recorder_notify, recorder_notices) = mpsc::unbounded_channel();
+        let (playback_notify, playback_notices) = mpsc::unbounded_channel();
+        let (modal_test_notify, modal_test_notices) = mpsc::unbounded_channel();
         let stations = Stations::new(opts.scanner.clone());
         let table = Self::starting_table(&opts, &stations);
         Arc::new(Service {
@@ -883,6 +1147,19 @@ impl Service {
                 mimo_shock_log_sent: (String::new(), 0),
                 mimo_shock_rows_sent: 0,
                 mimo_shock_ident_sent: false,
+                mimo_sine: None,
+                mimo_sine_runs: 0,
+                mimo_sine_state_key: String::new(),
+                mimo_sine_log_sent: (String::new(), 0),
+                mimo_sine_pass_sent: (String::new(), 0),
+                mimo_sine_report_sent: String::new(),
+                mimo_twr: None,
+                mimo_twr_runs: 0,
+                mimo_twr_state_key: String::new(),
+                mimo_twr_log_sent: (String::new(), 0),
+                mimo_twr_rows_sent: 0,
+                mimo_twr_ident_sent: false,
+                mimo_twr_end_sent: false,
                 sine: None,
                 sine_runs: 0,
                 sine_state_key: String::new(),
@@ -891,6 +1168,10 @@ impl Service {
                 mixed_runs: 0,
                 mixed_state_key: String::new(),
                 mixed_log_sent: (String::new(), 0),
+                mimo_mixed: None,
+                mimo_mixed_runs: 0,
+                mimo_mixed_state_key: String::new(),
+                mimo_mixed_log_sent: (String::new(), 0),
                 twr: None,
                 twr_runs: 0,
                 twr_state_key: String::new(),
@@ -905,6 +1186,14 @@ impl Service {
                 recorder_runs: 0,
                 recorder_state_key: String::new(),
                 recorder_log_sent: (String::new(), 0),
+                playback: None,
+                playback_runs: 0,
+                playback_state_key: String::new(),
+                playback_log_sent: (String::new(), 0),
+                modal_test: None,
+                modal_test_runs: 0,
+                modal_test_state_key: String::new(),
+                modal_test_log_sent: (String::new(), 0),
                 sim: SimSlot::default(),
                 state_key: String::new(),
                 log_sent: (String::new(), 0),
@@ -927,13 +1216,22 @@ impl Service {
             mimo_shock_displays: std::sync::Mutex::new(HashMap::new()),
             mimo_shock_notify,
             mimo_shock_notices: std::sync::Mutex::new(Some(mimo_shock_notices)),
+            mimo_sine_displays: std::sync::Mutex::new(HashMap::new()),
+            mimo_sine_notify,
+            mimo_sine_notices: std::sync::Mutex::new(Some(mimo_sine_notices)),
+            mimo_twr_notify,
+            mimo_twr_notices: std::sync::Mutex::new(Some(mimo_twr_notices)),
             sine_displays: std::sync::Mutex::new(HashMap::new()),
             sine_notify,
             sine_notices: std::sync::Mutex::new(Some(sine_notices)),
             mixed_displays: std::sync::Mutex::new(HashMap::new()),
             mixed_notify,
             mixed_notices: std::sync::Mutex::new(Some(mixed_notices)),
+            mimo_mixed_displays: std::sync::Mutex::new(HashMap::new()),
+            mimo_mixed_notify,
+            mimo_mixed_notices: std::sync::Mutex::new(Some(mimo_mixed_notices)),
             twr_displays: std::sync::Mutex::new(HashMap::new()),
+            mimo_twr_displays: std::sync::Mutex::new(HashMap::new()),
             twr_notify,
             twr_notices: std::sync::Mutex::new(Some(twr_notices)),
             explorer_displays: std::sync::Mutex::new(HashMap::new()),
@@ -943,6 +1241,10 @@ impl Service {
             recorder_notify,
             recorder_notices: std::sync::Mutex::new(Some(recorder_notices)),
             recorder_signal: std::sync::Mutex::new(None),
+            playback_notify,
+            playback_notices: std::sync::Mutex::new(Some(playback_notices)),
+            modal_test_notify,
+            modal_test_notices: std::sync::Mutex::new(Some(modal_test_notices)),
             catalog: Arc::new(std::sync::Mutex::new(None)),
             closing: AtomicBool::new(false),
             drive_gate: tokio::sync::RwLock::new(()),
@@ -1006,8 +1308,11 @@ impl Service {
             Feed::Srs => self.srs_displays().contains_key(&conn),
             Feed::MimoShock => self.mimo_shock_displays().contains_key(&conn),
             Feed::Sine => self.sine_displays().contains_key(&conn),
+            Feed::MimoSine => self.mimo_sine_displays().contains_key(&conn),
             Feed::Mixed => self.mixed_displays().contains_key(&conn),
+            Feed::MimoMixed => self.mimo_mixed_displays().contains_key(&conn),
             Feed::Twr => self.twr_displays().contains_key(&conn),
+            Feed::MimoTwr => self.mimo_twr_displays().contains_key(&conn),
             Feed::Explorer => self.explorer_displays().contains_key(&conn),
             Feed::Recorder => self.recorder_displays().contains_key(&conn),
         }
@@ -1091,7 +1396,7 @@ impl Service {
             let svc = self.clone();
             tokio::spawn(async move {
                 while let Some((run_id, view)) = notices.recv().await {
-                    svc.run_changed(&run_id, &view).await;
+                    svc.run_changed(&run_id, view).await;
                 }
             });
         }
@@ -1126,6 +1431,28 @@ impl Service {
                 }
             });
         }
+        let mtwr_notices = self.mimo_twr_notices.lock().ok().and_then(|mut n| n.take());
+        if let Some(mut notices) = mtwr_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some((run_id, view)) = notices.recv().await {
+                    svc.mimo_twr_changed(&run_id, &view).await;
+                }
+            });
+        }
+        let msine_notices = self
+            .mimo_sine_notices
+            .lock()
+            .ok()
+            .and_then(|mut n| n.take());
+        if let Some(mut notices) = msine_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some((run_id, _view)) = notices.recv().await {
+                    svc.mimo_sine_changed(&run_id).await;
+                }
+            });
+        }
         let sine_notices = self.sine_notices.lock().ok().and_then(|mut n| n.take());
         if let Some(mut notices) = sine_notices {
             let svc = self.clone();
@@ -1144,6 +1471,19 @@ impl Service {
                 }
             });
         }
+        let mimo_mixed_notices = self
+            .mimo_mixed_notices
+            .lock()
+            .ok()
+            .and_then(|mut n| n.take());
+        if let Some(mut notices) = mimo_mixed_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some((run_id, _view)) = notices.recv().await {
+                    svc.mimo_mixed_changed(&run_id).await;
+                }
+            });
+        }
         let twr_notices = self.twr_notices.lock().ok().and_then(|mut n| n.take());
         if let Some(mut notices) = twr_notices {
             let svc = self.clone();
@@ -1159,6 +1499,28 @@ impl Service {
             tokio::spawn(async move {
                 while let Some((run_id, view)) = notices.recv().await {
                     svc.explorer_changed(&run_id, &view).await;
+                }
+            });
+        }
+        let playback_notices = self.playback_notices.lock().ok().and_then(|mut n| n.take());
+        if let Some(mut notices) = playback_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some((run_id, view)) = notices.recv().await {
+                    svc.playback_changed(&run_id, &view).await;
+                }
+            });
+        }
+        let modal_test_notices = self
+            .modal_test_notices
+            .lock()
+            .ok()
+            .and_then(|mut n| n.take());
+        if let Some(mut notices) = modal_test_notices {
+            let svc = self.clone();
+            tokio::spawn(async move {
+                while let Some((run_id, view)) = notices.recv().await {
+                    svc.modal_test_changed(&run_id, &view).await;
                 }
             });
         }
@@ -1184,7 +1546,7 @@ impl Service {
 
     /// A run published `v`: send `random.state` if what it shows changed, and the
     /// run's new log entries.
-    async fn run_changed(&self, run_id: &str, v: &RunView) {
+    async fn run_changed(&self, run_id: &str, v: Arc<RunView>) {
         let mut inner = self.inner.lock().await;
         let Some(run) = inner.random.clone() else {
             return;
@@ -1192,10 +1554,11 @@ impl Service {
         if run.id != run_id {
             return;
         }
-        let key = view::state_key(Some(v));
+        let v = run.shown(v);
+        let key = view::state_key(Some(&v));
         if key != inner.state_key {
             inner.state_key = key;
-            self.emit("random.state", view::state_json(Some(v)));
+            self.emit("random.state", view::state_json(Some(&v)));
         }
         let since = if inner.log_sent.0 == run.id {
             inner.log_sent.1
@@ -1226,12 +1589,10 @@ impl Service {
         if e.safe_stop {
             if let Some(m) = inner.mimo.clone() {
                 if m.is_live() {
-                    m.with(|d| {
-                        d.stop(
-                            crate::mimo::driver::StopOutcome::SafeStop,
-                            "the service (nobody held control)",
-                        )
-                    });
+                    m.stop(
+                        crate::mimo::driver::StopOutcome::SafeStop,
+                        "the service (nobody held control)",
+                    );
                 }
             }
             let shock = inner.shock.clone().filter(|s| s.view().state.is_live());
@@ -1241,12 +1602,44 @@ impl Service {
                 .clone()
                 .filter(|s| s.view().state.is_live());
             let sine = inner.sine.clone().filter(|s| s.view().state.is_live());
+            let msine = inner.mimo_sine.clone().filter(|s| s.view().state.is_live());
+            let mtwr = inner.mimo_twr.clone().filter(|s| s.view().state.is_live());
             let mixed = inner.mixed.clone().filter(|s| s.view().state.is_live());
+            let mmixed = inner
+                .mimo_mixed
+                .clone()
+                .filter(|s| s.view().state.is_live());
             let twr = inner.twr.clone().filter(|s| s.view().state.is_live());
             let explorer = inner.explorer.clone().filter(|s| s.view().state.is_live());
             let recorder = inner.recorder.clone().filter(|s| s.view().state.is_live());
+            let playback = inner.playback.clone().filter(|s| s.view().state.is_live());
+            let modal = inner.modal_test.clone().filter(|s| s.view().is_live());
             let random = inner.random.clone();
             drop(inner);
+            if let Some(s) = msine {
+                mimo_sine_methods::stop_mimo_sine(
+                    &s,
+                    Some("safe_stop"),
+                    "the service (nobody held control)".into(),
+                    false,
+                )
+                .await;
+            }
+            if let Some(s) = mtwr {
+                mimo_twr_methods::stop_mimo_twr(
+                    &s,
+                    Some("safe_stop"),
+                    "the service (nobody held control)".into(),
+                    false,
+                )
+                .await;
+            }
+            if let Some(s) = playback {
+                playback_methods::stop_playback(&s, "the service (nobody held control)".into());
+            }
+            if let Some(s) = modal {
+                modal_test_methods::end_modal_test(&s, "the service (nobody held control)".into());
+            }
             if let Some(s) = recorder {
                 recorder_methods::stop_recorder(
                     &s,
@@ -1264,6 +1657,15 @@ impl Service {
             }
             if let Some(s) = twr {
                 twr_methods::stop_twr(
+                    &s,
+                    Some("safe_stop"),
+                    "the service (nobody held control)".into(),
+                    false,
+                )
+                .await;
+            }
+            if let Some(s) = mmixed {
+                mimo_mixed_methods::stop_mimo_mixed(
                     &s,
                     Some("safe_stop"),
                     "the service (nobody held control)".into(),
@@ -1352,6 +1754,93 @@ impl Service {
                 while s.view().state.is_live() {
                     if asked.elapsed() > patience {
                         mixed_methods::stop_mixed(&s, None, rrun::SHUTDOWN_BY.into(), true).await;
+                        break;
+                    }
+                    tokio::time::sleep(SHUTDOWN_POLL).await;
+                }
+                let v = s.view();
+                Some(match &v.end {
+                    Some(end) => format!("run {} ended ({}): {}", s.id, end.outcome, end.message),
+                    None => format!("run {} ended", s.id),
+                })
+            }
+        };
+        let mmixed = self.inner.lock().await.mimo_mixed.clone();
+        let mmixed_said = match mmixed.filter(|s| s.view().state.is_live()) {
+            None => None,
+            Some(s) => {
+                mimo_mixed_methods::stop_mimo_mixed(
+                    &s,
+                    Some("safe_stop"),
+                    rrun::SHUTDOWN_BY.into(),
+                    true,
+                )
+                .await;
+                let asked = Instant::now();
+                let patience = mimo_mixed_methods::shutdown_patience(&s);
+                while s.view().state.is_live() {
+                    if asked.elapsed() > patience {
+                        mimo_mixed_methods::stop_mimo_mixed(
+                            &s,
+                            None,
+                            rrun::SHUTDOWN_BY.into(),
+                            true,
+                        )
+                        .await;
+                        break;
+                    }
+                    tokio::time::sleep(SHUTDOWN_POLL).await;
+                }
+                let v = s.view();
+                Some(match &v.end {
+                    Some(end) => format!("run {} ended ({}): {}", s.id, end.outcome, end.message),
+                    None => format!("run {} ended", s.id),
+                })
+            }
+        };
+        let playback = self.inner.lock().await.playback.clone();
+        // A Playback run takes its controlled stop, the shared ramp. Should it still be
+        // live well after, it is aborted.
+        let playback_said = match playback.filter(|s| s.view().state.is_live()) {
+            None => None,
+            Some(s) => {
+                playback_methods::stop_playback(&s, rrun::SHUTDOWN_BY.into());
+                let asked = Instant::now();
+                let patience = playback_methods::wait_for(&s);
+                let mut aborted = false;
+                while s.view().state.is_live() {
+                    if !aborted && asked.elapsed() > patience {
+                        aborted = true;
+                        playback_methods::abort_playback(&s, rrun::SHUTDOWN_BY.into());
+                    }
+                    if asked.elapsed() > patience + Duration::from_secs(5) {
+                        break;
+                    }
+                    tokio::time::sleep(SHUTDOWN_POLL).await;
+                }
+                let v = s.view();
+                Some(match &v.end {
+                    Some(end) => format!("run {} ended ({}): {}", s.id, end.outcome, end.message),
+                    None => format!("run {} ended", s.id),
+                })
+            }
+        };
+        let modal = self.inner.lock().await.modal_test.clone();
+        // A Modal Test takes its controlled end (in shaker mode the shared stop ramp).
+        // Should it still be live well after, it is aborted.
+        let modal_said = match modal.filter(|s| s.view().is_live()) {
+            None => None,
+            Some(s) => {
+                modal_test_methods::end_modal_test(&s, rrun::SHUTDOWN_BY.into());
+                let asked = Instant::now();
+                let patience = modal_test_methods::wait_for(&s);
+                let mut aborted = false;
+                while s.view().is_live() {
+                    if !aborted && asked.elapsed() > patience {
+                        aborted = true;
+                        modal_test_methods::abort_modal_test(&s, rrun::SHUTDOWN_BY.into());
+                    }
+                    if asked.elapsed() > patience + Duration::from_secs(5) {
                         break;
                     }
                     tokio::time::sleep(SHUTDOWN_POLL).await;
@@ -1487,6 +1976,68 @@ impl Service {
                 })
             }
         };
+        // A MIMO Sine run takes its controlled stop, the 120 dB/s ramp on every
+        // drive at once. Should it still be live well after the ramp, it is
+        // aborted.
+        let msine = self.inner.lock().await.mimo_sine.clone();
+        let msine_said = match msine.filter(|s| s.view().state.is_live()) {
+            None => None,
+            Some(s) => {
+                mimo_sine_methods::stop_mimo_sine(
+                    &s,
+                    Some("safe_stop"),
+                    rrun::SHUTDOWN_BY.into(),
+                    true,
+                )
+                .await;
+                let asked = Instant::now();
+                let patience = mimo_sine_methods::shutdown_patience(&s);
+                while s.view().state.is_live() {
+                    if asked.elapsed() > patience {
+                        mimo_sine_methods::stop_mimo_sine(&s, None, rrun::SHUTDOWN_BY.into(), true)
+                            .await;
+                        break;
+                    }
+                    tokio::time::sleep(SHUTDOWN_POLL).await;
+                }
+                let v = s.view();
+                Some(match &v.end {
+                    Some(end) => format!("run {} ended ({}): {}", s.id, end.outcome, end.message),
+                    None => format!("run {} ended", s.id),
+                })
+            }
+        };
+        // A MIMO TWR run takes its controlled stop: the play in flight plays to
+        // its end, then the station is parked. Should it still be live well
+        // after that, it is aborted.
+        let mtwr = self.inner.lock().await.mimo_twr.clone();
+        let mtwr_said = match mtwr.filter(|s| s.view().state.is_live()) {
+            None => None,
+            Some(s) => {
+                mimo_twr_methods::stop_mimo_twr(
+                    &s,
+                    Some("safe_stop"),
+                    rrun::SHUTDOWN_BY.into(),
+                    true,
+                )
+                .await;
+                let asked = Instant::now();
+                let patience = mimo_twr_methods::shutdown_patience(&s);
+                while s.view().state.is_live() {
+                    if asked.elapsed() > patience {
+                        mimo_twr_methods::stop_mimo_twr(&s, None, rrun::SHUTDOWN_BY.into(), true)
+                            .await;
+                        break;
+                    }
+                    tokio::time::sleep(SHUTDOWN_POLL).await;
+                }
+                let v = s.view();
+                Some(match &v.end {
+                    Some(end) => format!("run {} ended ({}): {}", s.id, end.outcome, end.message),
+                    None => format!("run {} ended", s.id),
+                })
+            }
+        };
         // A MIMO Shock run takes its controlled stop the same way.
         let mshock = self.inner.lock().await.mimo_shock.clone();
         let mshock_said = match mshock.filter(|s| s.view().state.is_live()) {
@@ -1572,11 +2123,16 @@ impl Service {
             return shock_said
                 .or(srs_said)
                 .or(mshock_said)
+                .or(msine_said)
+                .or(mtwr_said)
                 .or(sine_said)
                 .or(mixed_said)
+                .or(mmixed_said)
                 .or(twr_said)
                 .or(explorer_said)
-                .or(recorder_said);
+                .or(recorder_said)
+                .or(playback_said)
+                .or(modal_said);
         };
         let ramp_s = rconfig::parse(&run.config)
             .map_or(rconfig::Control::default().shutdown_ramp_s, |c| {
@@ -1627,9 +2183,12 @@ impl Service {
         self.shock_displays().remove(&conn.id);
         self.srs_displays().remove(&conn.id);
         self.mimo_shock_displays().remove(&conn.id);
+        self.mimo_sine_displays().remove(&conn.id);
         self.sine_displays().remove(&conn.id);
         self.mixed_displays().remove(&conn.id);
+        self.mimo_mixed_displays().remove(&conn.id);
         self.twr_displays().remove(&conn.id);
+        self.mimo_twr_displays().remove(&conn.id);
         self.explorer_displays().remove(&conn.id);
         self.recorder_displays().remove(&conn.id);
         let mut inner = self.inner.lock().await;
@@ -1666,6 +2225,16 @@ impl Service {
                         .add_log("note", format!("{name} left control; firing is held"));
                 }
             }
+            if let Some(s) = &inner.mimo_twr {
+                if s.view().state.is_live() {
+                    s.hold(true);
+                    let name = inner.session.client_name(conn.id, &conn.peer);
+                    s.shared.add_log(
+                        "note",
+                        format!("{name} left control; the next play is held"),
+                    );
+                }
+            }
             // Nobody holds control now: a classical shock run fires nothing more
             // until control is claimed again (or the orphan clock stops it).
             if let Some(s) = &inner.shock {
@@ -1686,7 +2255,7 @@ impl Service {
                 } else {
                     "went without a goodbye"
                 };
-                m.with(|d| d.controller_lost(&format!("{name} {how}")));
+                m.controller_lost(&format!("{name} {how}"));
             }
         }
         let now = Instant::now();
@@ -1704,7 +2273,7 @@ impl Service {
     /// The `random.state` object now.
     async fn state_now(&self) -> Value {
         let inner = self.inner.lock().await;
-        let v = inner.random.as_ref().map(|r| r.view());
+        let v = inner.random.as_ref().map(|r| r.shown(r.view()));
         view::state_json(v.as_deref())
     }
 
@@ -1742,16 +2311,26 @@ impl Service {
             "mimo_shock.configure" => self.mimo_shock_configure(conn, params).await,
             "mimo_shock.config" => Ok(self.mimo_shock_config().await),
             "mimo_shock.pulse" => self.mimo_shock_pulse(params).await,
+            "mimo_sine.configure" => self.mimo_sine_configure(conn, params).await,
+            "mimo_twr.configure" => self.mimo_twr_configure(conn, params).await,
+            "mimo_sine.config" => Ok(self.mimo_sine_config().await),
             "sine.configure" => self.sine_configure(conn, params).await,
             "sine.config" => Ok(self.sine_config().await),
             "sine.profile.validate" => self.sine_profile_validate(params).await,
             "mixed.configure" => self.mixed_configure(conn, params).await,
             "mixed.config" => Ok(self.mixed_config().await),
+            "mimo_mixed.configure" => self.mimo_mixed_configure(conn, params).await,
+            "mimo_mixed.config" => Ok(self.mimo_mixed_config().await),
+            "mimo_mixed.reference.build_breakpoints"
+            | "mimo_mixed.reference.build_rigid_body"
+            | "mimo_mixed.reference.validate"
+            | "mimo_mixed.reference.import" => self.mimo_mixed_reference(method, params).await,
             "twr.configure" => self.twr_configure(conn, params).await,
             "twr.config" => Ok(self.twr_config().await),
             "twr.reference.import" => self.twr_reference_import(params).await,
             "twr.reference.preview" => self.twr_reference_preview(params).await,
             "twr.record" => self.twr_record(params).await,
+            "mimo_twr.record" => self.mimo_twr_record(params).await,
             _ => self
                 .call_plain(conn, method, params)
                 .await
@@ -1800,6 +2379,11 @@ impl Service {
                     }
                 }
                 if let Some(s) = inner.mimo_shock.as_ref().filter(|_| held) {
+                    if s.view().state.is_live() {
+                        s.hold(true);
+                    }
+                }
+                if let Some(s) = inner.mimo_twr.as_ref().filter(|_| held) {
                     if s.view().state.is_live() {
                         s.hold(true);
                     }
@@ -1895,6 +2479,42 @@ impl Service {
             "mimo_shock.log" => self.mimo_shock_log(params).await,
             "mimo_shock.subscribe" => self.mimo_shock_subscribe(conn, params).await,
             "mimo_shock.pulses" => self.mimo_shock_pulses(params).await,
+            "mimo_sine.arm" => self.mimo_sine_arm(conn, params, false).await,
+            "mimo_sine.start" => self.mimo_sine_arm(conn, params, true).await,
+            "mimo_sine.proceed" => self.mimo_sine_proceed(conn, params).await,
+            "mimo_sine.level" => self.mimo_sine_level(conn, params).await,
+            "mimo_sine.mode" => self.mimo_sine_mode(conn, params).await,
+            "mimo_sine.hold" => self.mimo_sine_hold(conn, true).await,
+            "mimo_sine.resume" => self.mimo_sine_hold(conn, false).await,
+            "mimo_sine.reverse" => self.mimo_sine_reverse(conn).await,
+            "mimo_sine.jog" => self.mimo_sine_goto(conn, params, true).await,
+            "mimo_sine.goto" => self.mimo_sine_goto(conn, params, false).await,
+            "mimo_sine.stop" => self.mimo_sine_end(conn, false).await,
+            "mimo_sine.abort" => self.mimo_sine_end(conn, true).await,
+            "mimo_sine.reset" => self.mimo_sine_reset(conn).await,
+            "mimo_sine.clear" => self.mimo_sine_clear(conn).await,
+            "mimo_sine.state" => Ok(self.mimo_sine_state_now().await),
+            "mimo_sine.log" => self.mimo_sine_log(params).await,
+            "mimo_sine.report" => Ok(self.mimo_sine_report().await),
+            "mimo_sine.subscribe" => self.mimo_sine_subscribe(conn, params).await,
+            "mimo_twr.config" => Ok(self.mimo_twr_config().await),
+            "mimo_twr.reference.import" => self.mimo_twr_reference_import(params).await,
+            "mimo_twr.subscribe" => self.mimo_twr_subscribe(conn, params).await,
+            "mimo_twr.arm" => self.mimo_twr_arm(conn, false).await,
+            "mimo_twr.start" => self.mimo_twr_arm(conn, true).await,
+            "mimo_twr.resolve_hold" => self.mimo_twr_resolve_hold(conn, params).await,
+            "mimo_twr.proceed" => self.mimo_twr_proceed(conn).await,
+            "mimo_twr.iterate" => self.mimo_twr_play(conn, false).await,
+            "mimo_twr.play" => self.mimo_twr_play(conn, true).await,
+            "mimo_twr.level" => self.mimo_twr_level(conn, params).await,
+            "mimo_twr.stop" => self.mimo_twr_end(conn, false).await,
+            "mimo_twr.abort" => self.mimo_twr_end(conn, true).await,
+            "mimo_twr.reset" => self.mimo_twr_reset(conn).await,
+            "mimo_twr.clear" => self.mimo_twr_clear(conn).await,
+            "mimo_twr.state" => Ok(self.mimo_twr_state_now().await),
+            "mimo_twr.log" => self.mimo_twr_log(params).await,
+            "mimo_twr.plays" => self.mimo_twr_plays(params).await,
+            "mimo_twr.report" => Ok(self.mimo_twr_report().await),
             "sine.profile.import" => self.sine_profile_import(params).await,
             "sine.arm" => self.sine_arm(conn, params, false).await,
             "sine.start" => self.sine_arm(conn, params, true).await,
@@ -1925,6 +2545,25 @@ impl Service {
             "mixed.state" => Ok(self.mixed_state_now().await),
             "mixed.log" => self.mixed_log(params).await,
             "mixed.subscribe" => self.mixed_subscribe(conn, params).await,
+            "mimo_mixed.arm" => self.mimo_mixed_arm(conn, false).await,
+            "mimo_mixed.start" => self.mimo_mixed_arm(conn, true).await,
+            "mimo_mixed.proceed"
+            | "mimo_mixed.override"
+            | "mimo_mixed.level"
+            | "mimo_mixed.mode"
+            | "mimo_mixed.hold"
+            | "mimo_mixed.resume"
+            | "mimo_mixed.part" => self.mimo_mixed_running_verb(conn, method, params).await,
+            "mimo_mixed.stop" => Ok(self.mimo_mixed_end(conn, false).await),
+            "mimo_mixed.abort" => Ok(self.mimo_mixed_end(conn, true).await),
+            "mimo_mixed.reset" => self.mimo_mixed_reset(conn).await,
+            "mimo_mixed.clear" => self.mimo_mixed_clear(conn).await,
+            "mimo_mixed.state" => Ok(self.mimo_mixed_state_now().await),
+            "mimo_mixed.log" => self.mimo_mixed_log(params).await,
+            "mimo_mixed.subscribe" => self.mimo_mixed_subscribe(conn, params).await,
+            m if crate::mimo_mixed::not_built(m).is_some() => {
+                Err(crate::mimo_mixed::not_built(m).expect("listed"))
+            }
             "twr.arm" => self.twr_arm(conn, params, false).await,
             "twr.start" => self.twr_arm(conn, params, true).await,
             "twr.proceed" => self.twr_proceed(conn).await,
@@ -1947,6 +2586,39 @@ impl Service {
             "explorer.state" => Ok(self.explorer_state_now().await),
             "explorer.log" => self.explorer_log(params).await,
             "explorer.subscribe" => self.explorer_subscribe(conn, params).await,
+            "playback.configure" => self.playback_configure(conn, params).await,
+            "playback.config" => Ok(self.playback_config().await),
+            "playback.start" => self.playback_start(conn).await,
+            "playback.stop" => self.playback_end(conn, false).await,
+            "playback.abort" => self.playback_end(conn, true).await,
+            "playback.reset" => self.playback_reset(conn).await,
+            "playback.clear" => self.playback_clear(conn).await,
+            "playback.state" => Ok(self.playback_state_now().await),
+            "playback.log" => self.playback_log(params).await,
+            "modal_test.configure" => self.modal_test_configure(conn, params).await,
+            "modal_test.config" => Ok(self.modal_test_config().await),
+            "modal_test.start" => self.modal_test_start(conn).await,
+            "modal_test.select" => self.modal_test_call(conn, "select", params).await,
+            "modal_test.next" => self.modal_test_call(conn, "next", params).await,
+            "modal_test.previous" => self.modal_test_call(conn, "previous", params).await,
+            "modal_test.arm" => self.modal_test_call(conn, "arm", params).await,
+            "modal_test.disarm" => self.modal_test_call(conn, "disarm", params).await,
+            "modal_test.accept" => self.modal_test_call(conn, "accept", params).await,
+            "modal_test.reject" => self.modal_test_call(conn, "reject", params).await,
+            "modal_test.undo" => self.modal_test_call(conn, "undo", params).await,
+            "modal_test.clear_point" => self.modal_test_call(conn, "clear_point", params).await,
+            "modal_test.target_from_hit" => {
+                self.modal_test_call(conn, "target_from_hit", params).await
+            }
+            "modal_test.drive_start" => self.modal_test_call(conn, "drive_start", params).await,
+            "modal_test.drive_stop" => self.modal_test_call(conn, "drive_stop", params).await,
+            "modal_test.sim_hit" => self.modal_test_call(conn, "sim_hit", params).await,
+            "modal_test.end" => self.modal_test_end(conn, false).await,
+            "modal_test.abort" => self.modal_test_end(conn, true).await,
+            "modal_test.reset" => self.modal_test_reset(conn).await,
+            "modal_test.clear" => self.modal_test_clear(conn).await,
+            "modal_test.state" => Ok(self.modal_test_state_now().await),
+            "modal_test.log" => self.modal_test_log(params).await,
             "recorder.configure" => self.recorder_configure(conn, params).await,
             "recorder.config" => Ok(self.recorder_config().await),
             "recorder.start" => self.recorder_start(conn, params).await,
@@ -1973,8 +2645,31 @@ impl Service {
             "twr.plays" => self.twr_plays(params).await,
             "laws.list" => self.laws_list(params).await,
             "laws.import" => self.laws_import(conn, params).await,
+            "laws.check" if params.get("mimo_mixed").is_some_and(|m| !m.is_null()) => {
+                self.mimo_mixed_laws_check(conn, params).await
+            }
             "laws.check" if params.get("mixed").is_some_and(|m| !m.is_null()) => {
                 self.mixed_laws_check(conn, params).await
+            }
+            // Before the MIMO Sine and MIMO Shock arms: built-in names are
+            // shared across worlds, and this arm takes a built-in only when
+            // `"world": "twr_mimo"` names it.
+            "laws.check" if self.mimo_twr_law_id(conn, params).await.is_some() => {
+                let id = self.mimo_twr_law_id(conn, params).await.unwrap_or_default();
+                let mut p = params.clone();
+                p.remove("path");
+                p.insert("id".into(), Value::from(id));
+                self.mimo_twr_laws_check(conn, &p).await
+            }
+            "laws.check" if self.mimo_sine_law_id(conn, params).await.is_some() => {
+                let id = self
+                    .mimo_sine_law_id(conn, params)
+                    .await
+                    .unwrap_or_default();
+                let mut p = params.clone();
+                p.remove("path");
+                p.insert("id".into(), Value::from(id));
+                self.mimo_sine_laws_check(conn, &p).await
             }
             "laws.check" if self.mimo_shock_law_id(conn, params).await.is_some() => {
                 let id = self
@@ -2048,7 +2743,7 @@ impl Service {
         if c.resumed {
             if let Some(m) = &inner.mimo {
                 let who = inner.session.client_name(conn.id, &conn.peer);
-                m.with(|d| d.controller_back(&who));
+                m.controller_back(&who);
             }
         }
         if let Some(s) = &inner.shock {
@@ -2079,6 +2774,14 @@ impl Service {
                 let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared
                     .add_log("note", format!("{who} holds control; firing resumes"));
+            }
+        }
+        if let Some(s) = &inner.mimo_twr {
+            if s.shared.signals.held() {
+                s.hold(false);
+                let who = inner.session.client_name(conn.id, &conn.peer);
+                s.shared
+                    .add_log("note", format!("{who} holds control; the plays resume"));
             }
         }
         if let Some(s) = &inner.twr {
@@ -2140,14 +2843,21 @@ impl Service {
         }
         match protocol::named_str(params, "kind")? {
             Some("sim") => {
+                let models = station::SimModels::from_params(params.get("simulator"))?;
                 let mut inner = self.inner.lock().await;
                 inner.session.require_controller(conn.id)?;
                 inner.run_active()?;
-                inner.stations.select_sim();
+                inner.stations.select_sim(models);
                 self.station_changed(&inner);
                 Ok(json!({"selected": inner.stations.selected_json()}))
             }
             Some("ni") => {
+                if !matches!(params.get("simulator"), None | Some(Value::Null)) {
+                    return Err(MethodError::bad_params(
+                        "simulator",
+                        "The simulator's models are set with the simulator, not with NI.",
+                    ));
+                }
                 let devices: Vec<String> = match params.get("devices") {
                     Some(Value::Array(a))
                         if !a.is_empty()
@@ -2540,10 +3250,15 @@ impl Service {
                 || inner.srs_live()
                 || inner.sine_live()
                 || inner.mixed_live()
+                || inner.mimo_mixed_live()
                 || inner.twr_live()
                 || inner.explorer_live()
                 || inner.recorder_live()
+                || inner.playback_live()
+                || inner.modal_test_live()
                 || inner.mimo_shock_live()
+                || inner.mimo_sine_live()
+                || inner.mimo_twr_live()
             {
                 inner.run_active()?;
             }
@@ -2644,7 +3359,11 @@ impl Service {
         if v.state != State::Review {
             return Err(wrong_state(&v, "Proceeding"));
         }
-        run.ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+        let by = {
+            let inner = self.inner.lock().await;
+            inner.session.client_name(conn.id, &conn.peer)
+        };
+        run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -2732,7 +3451,7 @@ impl Service {
         } else {
             stop_run(&run, "operator_stop", by, true).await;
         }
-        Ok(view::state_json(Some(&run.view())))
+        Ok(view::state_json(Some(&run.shown(run.view()))))
     }
 
     async fn random_reset(&self, conn: &Conn) -> Result<Value, MethodError> {
@@ -2742,6 +3461,8 @@ impl Service {
         if run.view().state.is_busy() {
             inner.run_active()?;
         }
+        let by = inner.session.client_name(conn.id, &conn.peer);
+        close_armed(&run, "reset", by).await;
         let cfg = rconfig::parse(&run.config)?;
         let table_report = table::validate(&inner.table.table, &inner.ctx());
         if !table_report.errors.is_empty() {
@@ -2763,6 +3484,10 @@ impl Service {
             if run.view().state.is_busy() {
                 inner.run_active()?;
             }
+        }
+        if let Some(run) = inner.random.clone() {
+            let by = inner.session.client_name(conn.id, &conn.peer);
+            close_armed(&run, "cleared", by).await;
         }
         inner.random = None;
         let state = view::state_json(None);
@@ -2822,10 +3547,15 @@ impl Service {
             || inner.srs_live()
             || inner.sine_live()
             || inner.mixed_live()
+            || inner.mimo_mixed_live()
             || inner.twr_live()
             || inner.explorer_live()
             || inner.recorder_live()
+            || inner.playback_live()
+            || inner.modal_test_live()
             || inner.mimo_shock_live()
+            || inner.mimo_sine_live()
+            || inner.mimo_twr_live()
         {
             inner.run_active()?;
         }
@@ -2983,6 +3713,25 @@ async fn stop_run(run: &RandomRun, outcome: &'static str, by: String, wait: bool
     }
 }
 
+/// End an armed run that `random.reset` or `random.clear` replaces, as `outcome`:
+/// its record closes with that end and a log entry naming who, rather than being
+/// left as a run that did not end. Nothing else is live when these are allowed.
+async fn close_armed(run: &RandomRun, outcome: &'static str, by: String) {
+    if run.view().state != State::Armed {
+        return;
+    }
+    let _ = run
+        .ask(
+            |reply| Cmd::Stop {
+                outcome,
+                by,
+                reply: Some(reply),
+            },
+            wait_for(run),
+        )
+        .await;
+}
+
 /// The refusal of a method that could start or raise a drive once shutdown has begun.
 fn shutting_down() -> MethodError {
     MethodError::named(
@@ -3036,7 +3785,7 @@ async fn connection(
     stream: TcpStream,
     peer: String,
     service: Arc<Service>,
-) -> Result<(), tokio_tungstenite::tungstenite::Error> {
+) -> Result<(), Box<tokio_tungstenite::tungstenite::Error>> {
     let ws = tokio_tungstenite::accept_async(stream).await?;
     let (mut sink, mut source) = ws.split();
     sink.send(Message::Text(protocol::hello().to_string()))

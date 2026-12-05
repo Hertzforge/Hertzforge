@@ -10,7 +10,7 @@ abort that the operator gives.
 This guide is for a test engineer who has run single-shaker shock. It covers what a MIMO shock test
 holds and does not hold, how to set one up, the control laws and when to pick each, what the judge
 checks, the level ladder, what stops a run and why, and the limits of this version. It shares its
-station panel, channel table, run bar and control-law panel with the other test types, and its run
+channel table, run bar and control-law panel with the other test types, and its run
 screen with Classical Shock and SRS (see [shock.md](shock.md) and [srs.md](srs.md)).
 
 ## What a MIMO Shock Test Holds
@@ -66,9 +66,11 @@ nothing). **Proceed to Run** applies the setup and shows the run.
 
 ## Setting One Up
 
-### Station and Channels
+### Channels
 
-The channel table is the one every test type shares. MIMO Shock reads its enabled rows:
+The station, the simulator or the NI hardware, is set for every test type in the Configure view,
+opened from **Configure** at the upper right of Acquire & Control. The channel table is the one
+every test type shares. MIMO Shock reads its enabled rows:
 
 - **Controls.** Every enabled control row is a control, in the table's order, each with its own
   target. A control row can be taken out of the controls, and then it can be a limit.
@@ -79,8 +81,10 @@ The channel table is the one every test type shares. MIMO Shock reads its enable
 - **Limits.** An enabled monitor row, or a control row taken out of the controls, can be a limit
   with the peak, in its own unit, that ends the run. A limit is watched, not controlled.
 
-On the simulator you may name the simulated structure the run is played on; its size must match
-the controls and drives.
+On the simulator, the simulated structure the run is played on is chosen in Configure, under
+**Simulator Models**; its size must match the controls and drives. By default it is "Sized to the
+Channel Table", which takes the standard model of the table's size. A run set up and then given
+other simulator models in Configure is refused at arm until it is set up again.
 
 The **Run Record** panel below the channels is the one every test type shares: who runs the test,
 on what, the document and clause it is run to, and notes, all optional, and whether the run's
@@ -164,7 +168,7 @@ earned. Better laws are an active area of work. A new law is written as a law fi
 interface the built-in laws use, and is added without changing anything else in the test; the
 law-writing guide ([control-laws.md](control-laws.md)) starts from `paired`, the simplest of them.
 
-The catalog names the laws; the three built in at present are below.
+The catalog names the laws; the five built in at present are below.
 
 **`inverse`** builds the first drives by passing each control's target through the regularized
 inverse of the identified structure, line by line, and after each pulse corrects the drives by a
@@ -187,6 +191,50 @@ control. It uses no model of how one drive moves the other controls. It accepts 
 target. Pick it when the drives barely affect each other's control points, or to see what a law
 without a coupling model does on your structure. On a coupled structure the pairs work against
 each other. It is also the template for a new law.
+
+**`followed`** works as `shape` does, but through a model that follows a structure that softens as
+it is driven harder: the identification and copies of it shifted down in frequency, octave band by
+octave band, by a softening fitted from the run's own pulses and carried up the ladder. The first
+two levels of the ladder are its probes, played on the identification; the study below began its
+ladder with two low levels, -40 and -34 dB, ahead of -12 dB. Its one setting, the softening
+ceiling (12 % unless you change it), is the most the model assumes the structure softens in any
+band. It accepts SRS targets only. Its known limits:
+
+- On the simulator, over 380 structures and 1,140 runs, it ended at full level inside the SRS
+  tolerance in about three runs in four (76.1 %; 77.4 % on 230 structures held back from the study),
+  and kept every pulse within 3 dB of the full-level target in about nine in ten (90.4 %).
+- It struggles on strongly nonlinear structures, where about three runs in ten ended in tolerance
+  (28.3 to 30.0 % on the hardest frames), and on SRS targets, about one run in two (53.4 %). Almost
+  every miss is a run that stopped below full level.
+- 109 runs of the 1,140 over-tested by more than 3 dB at some pulse, 14 by more than 6 dB.
+- The ceiling is a number for your structure. Without one, a strongly softening structure was
+  played 8 to 11 dB over at full level. Under measurement noise near the probes' own level, its
+  first pulse after the probes can be several dB over that level's target.
+
+**`followed-hold`** is `followed` with no ceiling and three protections, each on unless you turn it
+off: a probe check (before each probe it predicts the probe's SRS through the identification and
+scales the probe down when the prediction, with a margin from the errors measured so far, is more
+than the probe limit, 3 dB, over its target); a power bound on how fast the assumed softening may
+grow with level; and a hold (on a repeat pulse at one level, once every SRS point of every control
+is within the hold tolerance, 3 dB, it plays the same drive again). It accepts SRS targets only. It
+is cautious, and often stops below full level. Its known limits:
+
+- On the simulator, over the same 1,140 runs, it kept every pulse within 3 dB of the full-level
+  target in 98 runs in 100 (98.1 %), the most of the laws studied, and over-tested by more than
+  6 dB in 2 runs. But it ended at full level in tolerance in only about half the runs (53.0 %; 54.3 %
+  held back), and on SRS targets in about one run in seven (14.7 %).
+- Nearly every miss is a run that never reached full level: 534 of 536, and 428 of those never got
+  past its probes. On structures with linear joints it ended in tolerance in 48.3 to 93.3 % of runs,
+  where `followed` ended in tolerance in nearly all of them; on strongly nonlinear frames, in 6.7
+  to 13.3 %.
+- Once it holds it stops correcting, so a held pulse can drift on a structure that changes during
+  the run (+2.6 to +3.1 dB on a drifting structure), and it does nothing for a full-level pulse
+  that is outside the tolerance.
+- Under measurement noise the probe check can stall a structure that does not soften; turn it off
+  there.
+
+Neither has run on a shaker. Every number above was measured on the simulator, with one level of
+measurement noise.
 
 **How a law's model follows the structure.** `inverse` and `shape` build every drive through a
 model of the structure, and both have a `model` option for how that model is kept current as the

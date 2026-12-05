@@ -15,6 +15,8 @@ all.
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 from conftest import fixture_path
@@ -275,7 +277,7 @@ def test_the_spectra_arrive_unit_aware(spectra):
     """The channel table is what carries the units, and rattlesnake's own
     save drops it — the generator puts it back for exactly this reason."""
     out, _path = spectra
-    environment = 'Random' if 'random' in _path else 'Modal'
+    environment = 'Random' if 'random' in os.path.basename(_path) else 'Modal'
     frf = out[f'{environment}_frf']
     assert frf.units_defined
     assert 'acceleration/force' in set(frf.ordinate_dim)
@@ -290,7 +292,7 @@ def test_coherence_comes_across_as_its_own_type(spectra):
     from hertzforge.core.data import Coherence, MultipleCoherence
 
     out, path = spectra
-    environment = 'Random' if 'random' in path else 'Modal'
+    environment = 'Random' if 'random' in os.path.basename(path) else 'Modal'
     coherence = out[f'{environment}_coherence']
     assert isinstance(coherence, MultipleCoherence)
     assert not isinstance(coherence, Coherence)
@@ -303,7 +305,7 @@ def test_the_coherence_is_a_measurement_and_not_noise(spectra):
     """Two shakers on a clean virtual plant: coherence should sit near one
     across the band, dipping only at anti-resonances."""
     out, path = spectra
-    environment = 'Random' if 'random' in path else 'Modal'
+    environment = 'Random' if 'random' in os.path.basename(path) else 'Modal'
     values = out[f'{environment}_coherence'].ordinate.real
     assert values.min() >= 0.0 and values.max() <= 1.0 + 1e-9
     frequency = out[f'{environment}_coherence'].abscissa

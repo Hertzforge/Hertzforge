@@ -200,9 +200,10 @@ def test_the_summary_lists_each_objects_verbs_from_the_cores_table(plate):
     state = projects.OpenProject(plate)
     listed = {o['name']: o['verbs'] for o in projects.summary(state)['objects']}
     # the plate's channel table is linked with its record, so it can be read
-    # against the table's ranges as well
+    # against the table's ranges as well, and Infer Geometry reads it, so it can be
+    # checked against a geometry
     assert listed['Time History'] == [verb for verb, _ in plate.verbs('Time History')] + [
-        'overload_check']
+        'overload_check', 'rigid_body_check']
     assert 'compute_frfs' in listed['Time History']
     assert 'compute_frfs' not in listed['Channel Table']
 
@@ -333,12 +334,13 @@ def test_a_set_is_projected_onto_another_sets_dofs(plate):
     run(plate, 'project.generate_rigid_body_modes')
     fitted = next(n for n in plate if projects.kind_of(plate[n]) == 'shape_set'
                   and 'Rigid' not in n)
-    (view,) = run(plate, 'project.project_onto_basis', source='Geometry Rigid Body Modes',
-                  onto=fitted)
+    stage, reading, *drawn = run(plate, 'project.project_onto_basis',
+                                 source='Geometry Rigid Body Modes', onto=fitted)
     added = [n for n in plate if n.startswith('Geometry Rigid Body Modes') and
              n != 'Geometry Rigid Body Modes']
     assert added and plate[added[0]].num_shapes == 6
-    assert view['view'] in ('shape3d', 'reading')
+    assert stage['title'] == f'Node matches: Geometry Rigid Body Modes onto {fitted}'
+    assert reading['view'] == 'reading' and [view['view'] for view in drawn] == ['shape3d']
 
 
 def test_mac_of_a_set_against_itself_and_another_on_the_geometry(plate, validate):

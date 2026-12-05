@@ -82,6 +82,11 @@ def test_an_frf_on_a_geometry_is_its_operating_shape_at_the_loudest_line(plate, 
     assert mode['label'].startswith('ODS at') and 'shape_imag' in mode
     assert mode['frequency_hz'] > 0 and np.abs(mode['shape']).max() > 0
     assert curves['view'] == 'spectrum'
+    # a line is drawn at full scale with its fullest deflection at phase zero: the real
+    # part is the larger one, and the two together reach 1 at the DOF that moves most
+    real, imag = np.asarray(mode['shape']), np.asarray(mode['shape_imag'])
+    assert np.abs(real).max() > np.abs(imag).max()
+    assert np.hypot(real, imag).max() == pytest.approx(1.0, abs=1e-5)
 
 
 def test_a_shape_set_shows_on_its_geometry_or_as_its_table_and_mac(plate, validate):
@@ -294,8 +299,16 @@ def test_several_data_objects_of_one_type_share_a_stage(plate, validate):
     finally:
         project.remove(twin)
     others = [n for n, o in project.items() if projects.kind_of(o) == 'time_history' and n != history]
+    # on other sample times, still one abscissa quantity: drawn together, each on its own times
     apart = shown(plate, history, others[0], validate=validate)
-    assert [v['view'] for v in apart['views']] == ['waterfall', 'waterfall'], 'abscissas differ: each alone'
+    (stage,) = apart['views']
+    assert stage['title'] == f'{history} + {others[0]}'
+    # one quantity, as each draws alone; the force records are left out and said to be
+    count = sum(len(shown(plate, name)['views'][0]['records']) for name in (history, others[0]))
+    assert len(stage['records']) == count, apart['note']
+    assert 'records of another quantity left out' in apart['note']
+    assert stage['records'][0].startswith(f'{history}: ')
+    assert stage['records'][-1].startswith(f'{others[0]}: ')
     mixed = shown(plate, history, named(plate, 'frf'), validate=validate)
     assert len(mixed['views']) == 2, 'not one type: each alone'
 
@@ -459,7 +472,7 @@ def test_an_frf_beside_a_shape_set_shows_its_resynthesis(plate, validate):
     project.add('Fit', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
                                 shape_matrix=rng.normal(size=(2, len(dofs))), coordinate=dofs))
     try:
-        out = shown(plate, named(plate, 'frf'), 'Fit', validate=validate)
+        out = shown(plate, named(plate, 'frf'), 'Fit', prefs={'flat': True}, validate=validate)
         (plot,) = out['views']
         assert plot['view'] == 'spectrum' and 'resynthesized' in plot['title']
         followers = [s for s in plot['series'] if 'follows' in s]
@@ -472,17 +485,319 @@ def test_an_frf_beside_a_shape_set_shows_its_resynthesis(plate, validate):
         project.remove('Fit')
 
 
+def test_resynthesis_on_the_stage_puts_each_synthesis_at_its_records_station(plate, validate):
+    # the bar's 3D is the stage, not the flat plot under another name: one station a record,
+    # the measurement colored by level and its synthesis in the reference gray at its depth,
+    # and a record at a DOF the set has no shape for alone at its station
+    project = plate.project
+    name = named(plate, 'frf')
+    frf = project[name]
+    references = set(frf.reference_dof)
+    alone = next(r for r in range(int(frf.num_records))
+                 if frf.response_dof[r] not in references
+                 and frf.response_dof[r] not in frf.response_dof[:3])
+    picked = [0, 1, 2, alone]
+    covered = list(dict.fromkeys([*(frf.response_dof[r] for r in picked[:3]), *references]))
+    assert frf.response_dof[alone] not in covered
+    rng = np.random.default_rng(11)
+    project.add('Fit', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
+                                shape_matrix=rng.normal(size=(2, len(covered))),
+                                coordinate=covered))
+    try:
+        out = shown(plate, name, 'Fit', records={name: picked}, validate=validate)
+        (stage,) = out['views']
+        assert stage['view'] == 'waterfall' and 'resynthesized' in stage['title']
+        labels = [frf.record_label(r) for r in picked]
+        assert stage['stations'] == labels
+        assert stage['roles'] == ['reference', 'measured'] * 3 + ['measured']
+        assert stage['depths'] == [0, 0, 1, 1, 2, 2, 3]
+        assert stage['records'] == [part for label in labels[:3]
+                                    for part in (f'{label}, synthesized', label)] + [labels[3]]
+        assert out['note'] == ('3 of 4 records resynthesized from 2 modes; '
+                               'the others are at a DOF Fit has no shape for')
+        flat = shown(plate, name, 'Fit', records={name: picked}, prefs={'flat': True})
+        assert [view['view'] for view in flat['views']] == ['spectrum']
+        assert flat['note'] == out['note']
+        assert out['offers']['flat'] is True, 'the bar offers 3D and 2D, and both are drawn'
+    finally:
+        project.remove('Fit')
+
+
+def test_an_frf_picked_whole_resynthesizes_every_record(plate):
+    # an FRF picked whole stands for all of it: every record is drawn with its synthesis, not
+    # the first eight, and a record at a DOF with no shape is named as left out
+    project = plate.project
+    name = named(plate, 'frf')
+    frf = project[name]
+    count = int(frf.num_records)
+    assert count > 8
+    dofs = list(dict.fromkeys([*frf.response_dof, *frf.reference_dof]))
+    rng = np.random.default_rng(7)
+    project.add('Every', ShapeSet(frequency=[300.0, 900.0], damping=[0.02, 0.02],
+                                  shape_matrix=rng.normal(size=(2, len(dofs))), coordinate=dofs))
+    try:
+        out = shown(plate, name, 'Every', prefs={'flat': True})
+        series = out['views'][0]['series']
+        followers = [s for s in series if 'follows' in s]
+        assert len(series) - len(followers) == count and len(followers) == count
+        assert out['note'] == f'{count} of {count} records resynthesized from 2 modes'
+        picked = shown(plate, name, 'Every', records={name: [0, count - 1]},
+                       prefs={'flat': True})
+        assert len(picked['views'][0]['series']) == 4, 'records picked are drawn alone'
+        stage = shown(plate, name, 'Every')
+        assert len(stage['views'][0]['stations']) == count, 'every record a station'
+        assert stage['note'] == out['note']
+    finally:
+        project.remove('Every')
+    covered = [d for d in dofs if d != frf.response_dof[count - 1]]
+    project.add('Some', ShapeSet(frequency=[300.0], damping=[0.02],
+                                 shape_matrix=rng.normal(size=(1, len(covered))),
+                                 coordinate=covered))
+    try:
+        kept = sum(frf.response_dof[r] in covered and frf.reference_dof[r] in covered
+                   for r in range(count))
+        assert 0 < kept < count
+        note = shown(plate, name, 'Some', prefs={'flat': True})['note']
+        assert note.startswith(f'{kept} of {count} records resynthesized from 1 mode;')
+        assert 'the others are at a DOF Some has no shape for' in note
+    finally:
+        project.remove('Some')
+
+
+def test_a_channel_table_on_a_geometry_is_the_geometry_with_arrows_by_role(plate, validate):
+    project = plate.project
+    geometry, table = named(plate, 'geometry'), named(plate, 'channel_table')
+    both = shown(plate, geometry, table, prefs={'sensors': False}, validate=validate)
+    (stage,) = both['views']
+    assert stage['view'] == 'shape3d', 'the stage alone, no table beside it'
+    assert len(stage['nodes']) == project[geometry].num_nodes
+    offers = both['offers']
+    assert offers['arrows'] is False, 'always drawn, so nothing to switch'
+    assert offers['arrow_roles'] == project[table].choices()
+    everything = len(stage['arrows']['axes'])
+    assert everything > 0 and f'{everything} DOF arrows' in both['note']
+    for role in offers['arrow_roles'][1:]:
+        some = shown(plate, table, geometry, prefs={'sensors': False, 'arrow_role': role},
+                     validate=validate)
+        count = len(some['views'][0]['arrows']['axes'])
+        assert 0 < count <= len(project[table].chosen(role)) and count < everything
+    with pytest.raises(ProtocolError, match='arrow_role'):
+        shown(plate, geometry, table, prefs={'arrow_role': 'loud'})
+
+
+def test_a_histories_live_forms_are_averaging_truncation_and_the_readings_it_draws(plate):
+    # Averaging and Truncation store each change as it is made; Wavelet and Shocks change
+    # nothing and are drawn as they open
+    history = named(plate, 'time_history')
+    table = projects.actions(plate, {'objects': [history]})['table']
+    rows = [row for column in table['columns'] for row in column['rows']]
+    live = {row['id'] for row in rows if row.get('live')}
+    assert live == {'project.set_averaging', 'project.set_truncation', 'project.wavelet',
+                    'project.shocks'}
+    assert {row['id'] for row in rows if row.get('shows')} == {'project.wavelet',
+                                                               'project.shocks'}
+
+
+def test_a_coherence_reads_as_a_map_on_the_flat_plot(plate, validate):
+    """A coherence alone offers the map; on the flat plot with the map chosen it is a heatmap
+    with a row per record (the picked ones, or every one) and every line, on 0 to 1, as the
+    report's coherence figure reads (Brandon, 2026-11-29)."""
+    from hertzforge.core.data import MultipleCoherence
+
+    project = plate.project
+    lines = np.arange(0.0, 200.5, 0.5)
+    gamma = np.vstack([np.linspace(0.0, 1.0, lines.size),
+                       np.full(lines.size, 0.5), np.full(lines.size, 0.9)])
+    gamma[1, 3] = 1.02          # estimation scatter above one
+    gamma[2, 7] = np.nan
+    project.add('Coherence', MultipleCoherence(lines, gamma, response_dof=['1X+', '2Y+', '3Z+']))
+    try:
+        curves = shown(plate, 'Coherence', prefs={'flat': True}, validate=validate)
+        assert curves['offers']['coherence_map'] is True
+        assert [view['view'] for view in curves['views']] == ['spectrum'], 'curves by default'
+        mapped = shown(plate, 'Coherence', prefs={'flat': True, 'coherence_reading': 'map'},
+                       validate=validate)
+        (view,) = mapped['views']
+        assert view['view'] == 'heatmap' and view['row_bands'] == []
+        assert view['rows'] == {'label': 'Channel',
+                                'ticks': [project['Coherence'].record_label(i) for i in range(3)]}
+        assert view['value'] == {'label': 'Coherence', 'unit': None}
+        assert view['x']['label'] == 'Frequency' and view['x']['unit'] == 'Hz'
+        assert view['x']['scale'] == curves['views'][0]['x']['scale'], 'opens as its curves do'
+        assert np.array_equal(view['x_values'], lines), 'every line, not thinned'
+        assert view['values'].shape == (3, lines.size) and view['values'].dtype == np.float32
+        assert view['values'][1, 3] == 1.0, 'held to the top of the scale'
+        assert np.isnan(view['values'][2, 7]), 'left blank'
+        picked = shown(plate, 'Coherence', records={'Coherence': [2, 0]},
+                       prefs={'flat': True, 'coherence_reading': 'map'}, validate=validate)
+        assert picked['views'][0]['rows']['ticks'] == [
+            project['Coherence'].record_label(i) for i in (0, 2)]
+        # the stage is still the stage, and anything else offers no map
+        stage = shown(plate, 'Coherence', prefs={'coherence_reading': 'map'})
+        assert stage['views'][0]['view'] == 'waterfall'
+        frf = named(plate, 'frf')
+        assert shown(plate, frf, prefs={'flat': True, 'coherence_reading': 'map'}
+                     )['views'][0]['view'] == 'spectrum'
+        assert shown(plate, frf)['offers']['coherence_map'] is False
+        with pytest.raises(ProtocolError, match='"coherence_reading" is curves or map'):
+            shown(plate, 'Coherence', prefs={'coherence_reading': 'grid'})
+    finally:
+        project.remove('Coherence')
+
+
+def test_the_averaging_form_draws_its_frames_on_the_history(plate, validate):
+    project = plate.project
+    history = named(plate, 'time_history')
+    rate = project[history].sample_rate
+    plain = shown(plate, history, validate=validate)
+    assert 'regions' not in plain['views'][0], 'nothing drawn while the form is closed'
+    draft = {'frame_length': 2048, 'overlap': 0.75, 'window': 'hann', 'frames': 5, 'start': 0.25}
+    for flat, kind in ((False, 'waterfall'), (True, 'spectrum')):
+        out = shown(plate, history, prefs={'averaging': draft, 'flat': flat}, validate=validate)
+        (view,) = out['views']
+        assert view['view'] == kind
+        *frames, span = view['regions']
+        assert [r['kind'] for r in frames] == ['frame'] * 5 and span['kind'] == 'span'
+        # at three quarters overlap four frames are up at once, each on a row of its own
+        assert [r['level'] for r in frames] == [0, 1, 2, 3, 0] and frames[0]['rows'] == 4
+        assert frames[1]['x0'] - frames[0]['x0'] == pytest.approx(512 / rate)
+        assert span['x0'] == frames[0]['x0'] and span['x1'] == frames[-1]['x1']
+        assert span['drag']['op'] == 'project.drag_averaging' and span['drag']['high'] == 'stop'
+        assert f'5 frames of {2048 / rate:g} s, lines {rate / 2048:.4g} Hz apart' in out['note']
+    # what was typed is drawn, not stored
+    held = project[history].averaging
+    assert held is None or (held.frame_length, held.frames) != (2048, 5)
+    many = shown(plate, history, prefs={'averaging': {'frame_length': 2048, 'frames': 10 ** 6}})
+    assert 'fit from' in many['note']
+    bad = shown(plate, history, prefs={'averaging': {'overlap': 2.0}})
+    assert 'averaging not drawn' in bad['note'] and 'regions' not in bad['views'][0]
+    with pytest.raises(ProtocolError, match='"averaging"'):
+        shown(plate, history, prefs={'averaging': {'span': [0, 1]}})
+def test_channels_picked_in_a_table_are_the_only_arrows_on_its_geometry(plate, validate):
+    project = plate.project
+    geometry, table = named(plate, 'geometry'), named(plate, 'channel_table')
+    dofs = project[table].dof_strings()
+    whole = shown(plate, geometry, table, prefs={'sensors': False}, validate=validate)
+    drawn = whole['views'][0]['arrows']
+    assert drawn['labels'] == [dof for dof in dofs if dof in drawn['labels']], 'in table order'
+    assert len(drawn['labels']) == len(drawn['axes']) == len(drawn['inward'])
+    assert drawn['inward'].dtype == np.uint8
+    rows = [project[table].chosen('reference')[0], project[table].chosen('response')[0]]
+    some = shown(plate, table, geometry, records={table: rows},
+                 prefs={'sensors': False, 'arrow_role': 'response'}, validate=validate)
+    picked = some['views'][0]['arrows']
+    assert picked['labels'] == [dofs[i] for i in sorted(rows)], 'the picked ones, whatever the role'
+    assert sorted(picked['inward'].tolist()) == [0, 1], 'the reference points in'
+    assert '2 DOF arrows (2 channels picked)' in some['note']
+    assert some['offers']['arrow_roles'] == [], 'the pick is the choice'
+    assert len(some['views']) == 1
+
+
+def test_the_truncation_form_draws_its_span_on_the_history(plate, validate):
+    project = plate.project
+    history = named(plate, 'time_history')
+    held = project[history]
+    first, last = float(held.abscissa[0]), float(held.abscissa[-1])
+    total = len(held.abscissa)
+    for flat, kind in ((False, 'waterfall'), (True, 'spectrum')):
+        # the form as it opens on a history with no span: the whole record, to drag in from
+        whole = shown(plate, history, prefs={'truncation': {}, 'flat': flat}, validate=validate)
+        (view,) = whole['views']
+        (span,) = view['regions']
+        assert view['view'] == kind and (span['kind'], span['x0'], span['x1']) == ('span', first, last)
+        assert whole['note'].startswith(f'the whole record, {first:g} to {last:g} s')
+        out = shown(plate, history, prefs={'truncation': {'start': 0.5, 'stop': 1.5}, 'flat': flat},
+                    validate=validate)
+        (view,) = out['views']
+        before, after, span = view['regions']
+        assert [(r['kind'], r['x0'], r['x1']) for r in (before, after, span)] == [
+            ('cut', first, 0.5), ('cut', 1.5, last), ('span', 0.5, 1.5)]
+        assert span['drag']['op'] == 'project.set_truncation'
+        assert span['drag']['params'] == {'source': history, 'record': 1, 'dragged': True}
+        assert (span['drag']['low'], span['drag']['high']) == ('start', 'stop')
+        assert span['within'] == {'low': first, 'high': last}
+        kept = round(held.sample_rate) + 1
+        assert out['note'] == (f'keeping 0.5 to 1.5 s: 1 s of {last - first:g} s, '
+                               f'{kept:,} of {total:,} samples')
+    # what was typed is drawn, not stored
+    assert held.truncation is None
+    # one field typed: the other is the record's end, or the span the history holds
+    assert [r['x0'] for r in shown(plate, history, prefs={'truncation': {'start': 2.0}})
+            ['views'][0]['regions']] == [first, 2.0]
+    from hertzforge.core.truncate import Truncation
+    held.truncation = Truncation(1.0, 3.0)
+    try:
+        regions = shown(plate, history, prefs={'truncation': {'start': 2.0}})['views'][0]['regions']
+        assert [(r['x0'], r['x1']) for r in regions] == [(first, 2.0), (3.0, last), (2.0, 3.0)]
+        # a span that cannot be: said, and nothing drawn
+        backward = shown(plate, history, prefs={'truncation': {'start': 5.0}})
+        assert 'truncation not drawn' in backward['note'] and 'runs forward' in backward['note']
+        assert 'regions' not in backward['views'][0]
+        outside = shown(plate, history, prefs={'truncation': {'stop': last + 1.0}})
+        assert 'truncation not drawn' in outside['note'] and 'not inside it' in outside['note']
+        assert 'regions' not in outside['views'][0]
+    finally:
+        held.truncation = None
+    # closed, the form draws nothing
+    assert 'regions' not in shown(plate, history)['views'][0]
+    for bad in ({'span': [0, 1]}, {'start': 'early'}, {'start': True}, [0.5, 1.5]):
+        with pytest.raises(ProtocolError, match='"truncation"'):
+            shown(plate, history, prefs={'truncation': bad})
+
+
+def test_the_span_alone_is_asked_for_without_the_plot(plate, validate):
+    history, geometry = named(plate, 'time_history'), named(plate, 'geometry')
+    draft = {'start': 0.5, 'stop': 1.5}
+    drawn = projects.truncation(plate, {'name': history, 'truncation': draft})
+    validate(drawn, 'truncationDrawn')
+    whole = shown(plate, history, prefs={'truncation': draft})
+    assert drawn['regions'] == whole['views'][0]['regions'], 'as the whole view draws them'
+    assert drawn['note'] == whole['note']
+    # with nothing typed, the whole record
+    (span,) = projects.truncation(plate, {'name': history})['regions']
+    assert span['kind'] == 'span' and span['x0'] == float(plate.project[history].abscissa[0])
+    refused = projects.truncation(plate, {'name': history, 'truncation': {'start': 9e9}})
+    assert refused['regions'] == [] and 'truncation not drawn' in refused['note']
+    with pytest.raises(ProtocolError, match='not a time history'):
+        projects.truncation(plate, {'name': geometry})
+    with pytest.raises(ProtocolError, match='"truncation" holds start and stop'):
+        projects.truncation(plate, {'name': history, 'truncation': {'span': 1}})
+
+
+def test_the_frames_alone_are_asked_for_without_the_plot(plate, validate):
+    history, geometry = named(plate, 'time_history'), named(plate, 'geometry')
+    draft = {'frame_length': 2048, 'overlap': 0.5, 'window': 'hann', 'frames': 3, 'start': 0.25}
+    drawn = projects.averaging(plate, {'name': history, 'averaging': draft})
+    validate(drawn, 'averagingDrawn')
+    whole = shown(plate, history, prefs={'averaging': draft})
+    assert drawn['regions'] == whole['views'][0]['regions'], 'as the whole view draws them'
+    assert drawn['note'] == whole['note']
+    refused = projects.averaging(plate, {'name': history, 'averaging': {'overlap': 2.0}})
+    assert refused['regions'] == [] and 'averaging not drawn' in refused['note']
+    with pytest.raises(ProtocolError, match='not a time history'):
+        projects.averaging(plate, {'name': geometry})
+    with pytest.raises(ProtocolError, match='"averaging" holds'):
+        projects.averaging(plate, {'name': history, 'averaging': {'span': 1}})
+
+
 def test_dof_arrows_and_sensors_mark_every_stage(plate, validate):
     project = plate.project
     geometry, history = named(plate, 'geometry'), named(plate, 'time_history')
     plain = shown(plate, geometry, history, validate=validate)
     assert plain['offers']['arrows'] is True and plain['offers']['sensors'] is False
-    assert 'marks' not in plain['views'][0]
+    assert 'arrows' not in plain['views'][0]
     marked = shown(plate, geometry, history, prefs={'arrows': True}, validate=validate)
     stage = marked['views'][0]
-    assert stage['view'] == 'shape3d' and stage['marks']['nodes'].shape[1] == 3
-    assert stage['marks']['lines'].dtype == np.uint32 and len(stage['marks']['lines']) > 0
+    assert stage['view'] == 'shape3d' and stage['arrows']['tails'].shape[1] == 3
+    assert stage['arrows']['axes'].dtype == np.uint8 and len(stage['arrows']['axes']) > 0
+    assert set(stage['arrows']['axes'].tolist()) <= {0, 1, 2} and stage['arrows']['length'] > 0
     assert 'DOF arrows' in marked['note']
+    roles = marked['offers']['arrow_roles']
+    assert roles[0] == 'all' and 'reference' in roles
+    some = shown(plate, geometry, history, prefs={'arrows': True, 'arrow_role': 'reference'},
+                 validate=validate)
+    assert 0 < len(some['views'][0]['arrows']['axes']) < len(stage['arrows']['axes'])
+    assert '(references)' in some['note']
     table_name = next(n for n, o in project.items() if projects.kind_of(o) == 'channel_table')
     table = project[table_name]
     was = table['model'][0]
@@ -492,7 +807,7 @@ def test_dof_arrows_and_sensors_mark_every_stage(plate, validate):
         assert offered['offers']['sensors'] is True
         with_sensors = shown(plate, geometry, history, prefs={'sensors': True, 'arrows': False},
                              validate=validate)
-        assert '1 sensors' in with_sensors['note'] and 'marks' not in with_sensors['views'][0]
+        assert '1 sensors' in with_sensors['note'] and 'arrows' not in with_sensors['views'][0]
         stage = with_sensors['views'][0]
         bodies = stage['bodies']
         assert bodies['triangles'].dtype == np.uint32 and len(bodies['triangles']) > 0
@@ -727,3 +1042,187 @@ def test_modal_responses_with_no_set_to_name_say_what_to_select():
     three = projects.show(state, {'objects': ['Geometry', 'Responses', shapes], 'records': {},
                                   'prefs': {}})
     assert 'motion' in three['views'][0]
+
+
+def test_a_specifications_limits_are_drawn_on_its_plot_and_turned_off(validate):
+    f = np.array([20.0, 80.0, 350.0, 2000.0])
+    level = np.array([[0.01, 0.04, 0.04, 0.007], [0.02, 0.02, 0.02, 0.02]])
+    nothing = np.full(4, np.nan)
+    limits = {'warning_lower': np.array([level[0] * 0.7, nothing]),
+              'warning_upper': np.array([level[0] * 1.4, nothing]),
+              'abort_lower': np.array([level[0] * 0.5, nothing]),
+              'abort_upper': np.array([level[0] * 2.0, nothing])}
+    held = projects.new({'title': 'Limits'})
+    held.project.add('Spec', Specification(f, level, ['1X+', '2Y+'], ordinate_dim='acceleration',
+                                           ordinate_unit='g', **limits))
+    held.project.add('Plain', Psd(f, level, ['1X+', '2Y+'], ordinate_dim='acceleration',
+                                  ordinate_unit='g'))
+
+    def drawn(name, **prefs):
+        out = projects.show(held, {'objects': [name], 'records': {}, 'part': None,
+                                   'prefs': {'flat': True, **prefs}})
+        wire_views(out['views'], validate)
+        validate({**out, 'views': []}, 'shown')
+        return out, [(line['name'], line['role']) for line in out['views'][0]['series']]
+
+    out, lines = drawn('Spec')
+    assert out['offers']['limits'] is True
+    # the control channel's four limits after the records; the other record has none
+    assert lines == [('1X+', 'measured'), ('2Y+', 'measured'),
+                     ('1X+: Warning, lower', 'tolerance'), ('1X+: Warning, upper', 'tolerance'),
+                     ('1X+: Abort, lower', 'abort'), ('1X+: Abort, upper', 'abort')]
+    spec, upper = out['views'][0]['series'][0], out['views'][0]['series'][5]
+    # drawn as the specification is: the same points along the power law, twice as high
+    assert np.allclose(upper['x'], spec['x']) and np.allclose(upper['y'], 2.0 * spec['y'])
+    _out, off = drawn('Spec', limits=False)
+    assert off == [('1X+', 'measured'), ('2Y+', 'measured')]
+    plain, lines = drawn('Plain')
+    assert plain['offers']['limits'] is False and len(lines) == 2
+    with pytest.raises(ProtocolError, match='"limits"'):
+        drawn('Spec', limits='yes')
+
+
+def test_a_psd_is_drawn_flat_across_its_bins_on_the_2d_plot_too(validate):
+    f = np.arange(10.0, 210.0, 10.0)
+    level = np.vstack([np.linspace(0.01, 0.02, f.size), np.full(f.size, 0.03)])
+    held = projects.new({'title': 'Steps'})
+    held.project.add('Measured', Psd(f, level, ['1X+', '2Y+'], ordinate_dim='acceleration',
+                                     ordinate_unit='g'))
+    held.project.add('Response', Frf(f, level + 0j, ['1X+', '2Y+'], ['9Z+', '9Z+']))
+    out = projects.show(held, {'objects': ['Measured'], 'records': {}, 'part': None,
+                               'prefs': {'flat': True}})
+    wire_views(out['views'], validate)
+    plot = out['views'][0]
+    first = plot['series'][0]
+    # a value a bin and the bins' edges: the area drawn is the area the values stand for
+    assert first['shape'] == 'steps' and len(first['x']) == f.size
+    assert np.allclose(first['edges'], np.arange(5.0, 210.0, 10.0))
+    assert np.allclose(first['y'], level[0])
+    # and it opens on log frequency and log level
+    assert plot['x']['scale'] == 'log' and plot['y']['scale'] == 'log'
+    # a value at a frequency stays a line
+    other = projects.show(held, {'objects': ['Response'], 'records': {}, 'part': None,
+                                 'prefs': {'flat': True}})
+    assert all(line.get('shape', 'line') == 'line' for line in other['views'][0]['series'])
+
+
+def _runs():
+    """Two acceleration densities on different lines, a force density and a silent one."""
+    held = projects.new({'title': 'Together'})
+    coarse, fine = np.arange(10.0, 210.0, 10.0), np.arange(5.0, 205.0, 5.0)
+    held.project.add('Run 1', Psd(coarse, np.vstack([np.full(coarse.size, 0.01),
+                                                     np.full(coarse.size, 0.02)]),
+                                  ['1X+', '2Y+'], ordinate_dim='acceleration', ordinate_unit='g'))
+    held.project.add('Run 2', Psd(fine, np.vstack([np.full(fine.size, 0.03),
+                                                   np.full(fine.size, 0.04)]),
+                                  ['1X+', '2Y+'], ordinate_dim='acceleration', ordinate_unit='g'))
+    held.project.add('Force', Psd(coarse, np.full((1, coarse.size), 5.0), ['9Z+'],
+                                  ordinate_dim='force', ordinate_unit='N'))
+    held.project.add('Silent', Psd(coarse, np.zeros((1, coarse.size)), ['1X+'],
+                                   ordinate_dim='acceleration', ordinate_unit='g'))
+    return held
+
+
+def test_records_picked_in_two_data_objects_are_drawn_together(validate):
+    held = _runs()
+    picks = {'Run 1': [0], 'Run 2': [1]}
+    out = shown(held, 'Run 1', 'Run 2', records=picks, validate=validate)
+    (stage,) = out['views']
+    assert stage['view'] == 'waterfall' and stage['title'] == 'Run 1 + Run 2'
+    assert stage['records'] == ['Run 1: 1X+', 'Run 2: 2Y+'], 'the records picked, named by object'
+    assert '2 objects on one stage' in out['note']
+    flat = shown(held, 'Run 1', 'Run 2', records=picks, prefs={'flat': True}, validate=validate)
+    (plot,) = flat['views']
+    assert [line['name'] for line in plot['series']] == ['Run 1: 1X+', 'Run 2: 2Y+']
+    # each on its own lines: nothing is interpolated onto the other's
+    assert len(plot['series'][0]['y']) == 20 and len(plot['series'][1]['y']) == 40
+    assert np.allclose(plot['series'][1]['y'], 0.04)
+    assert plot['y']['label'] == 'PSD' and '2 objects on one plot' in flat['note']
+
+
+def test_whole_densities_the_overlay_cannot_pair_are_drawn_together(validate):
+    held = _runs()
+    out = shown(held, 'Run 1', 'Run 2', validate=validate)
+    (stage,) = out['views']
+    assert stage['view'] == 'waterfall' and len(stage['records']) == 4, 'different lines'
+
+
+def test_records_that_share_no_axis_are_each_drawn_alone(validate):
+    held = _runs()
+    out = shown(held, 'Run 1', 'Force', records={'Run 1': [0], 'Force': [0]}, validate=validate)
+    assert [len(view['records']) for view in out['views']] == [1, 1]
+    assert 'each object on its own' in out['note']
+    three = shown(held, 'Run 1', 'Run 2', 'Force', records={'Run 1': [1]}, validate=validate)
+    (stage,) = three['views']
+    assert stage['records'] == ['Run 1: 2Y+', 'Run 2: 1X+', 'Run 2: 2Y+']
+    assert 'Force left out: not on the axis of Run 1' in three['note']
+
+
+def test_a_silent_record_still_draws_beside_the_other(validate):
+    held = _runs()
+    out = shown(held, 'Run 1', 'Silent', records={'Run 1': [0], 'Silent': [0]}, validate=validate)
+    (stage,) = out['views']
+    assert stage['records'] == ['Run 1: 1X+', 'Silent: 1X+']
+
+
+def test_the_action_table_names_the_view_picks_make(validate):
+    from hertzforge.service import action_table
+
+    held = _runs()
+    project = held.project
+    assert action_table.defaults(project, ['psd', 'psd'], ['Run 1', 'Run 2']) == ['Overlay']
+    assert action_table.defaults(project, ['psd', 'psd'], ['Run 1', 'Run 2'],
+                                 {'Run 1': [0]}) == ['Stack']
+    assert action_table.defaults(project, ['psd', 'psd'], ['Run 1', 'Force'],
+                                 {'Run 1': [0]}) == []
+
+
+def _mixed_history():
+    """Four accelerations, a voltage and a current in one time history, as a shaker run
+    records them."""
+    from hertzforge import Project
+
+    rng = np.random.default_rng(7)
+    values = rng.standard_normal((6, 512))
+    data = TimeHistory(np.arange(512) / 1024.0, values,
+                       response_dof=['1Z+', '2Z+', '3Z+', '4Z+', '5X+', '5X+'],
+                       ordinate_dim=['acceleration'] * 4 + ['voltage', 'current'])
+    project = Project()
+    project.add('Run', data)
+    return projects.OpenProject(project=project)
+
+
+def test_a_history_of_several_quantities_draws_the_one_chosen_and_names_the_rest(validate):
+    state = _mixed_history()
+    whole = shown(state, 'Run', validate=validate)
+    view = whole['views'][0]
+    assert view['view'] == 'waterfall' and len(view['records']) == 4
+    assert [q['label'] for q in view['quantities']] == ['Acceleration', 'Voltage', 'Current']
+    assert view['note'] == ('Not drawn: voltage (1 record) and current (1 record). '
+                             'Choose one under Quantity.')
+    voltage = shown(state, 'Run', prefs={'quantity': 'voltage|'}, validate=validate)
+    drawn = voltage['views'][0]
+    assert drawn['quantity'] == 'voltage|' and len(drawn['records']) == 1
+    assert drawn['z']['unit'] == 'V', 'the level axis is the voltage\'s'
+    assert 'acceleration (4 records) and current (1 record)' in drawn['note']
+    # a choice kept from another object, which this one does not hold, draws the largest
+    other = shown(state, 'Run', prefs={'quantity': 'force|'})
+    assert other['views'][0]['quantity'] == 'acceleration|'
+
+
+def test_picked_records_offer_only_their_own_quantities(validate):
+    state = _mixed_history()
+    picked = shown(state, 'Run', records={'Run': [0, 1, 4]}, prefs={'quantity': 'voltage|'},
+                   validate=validate)
+    view = picked['views'][0]
+    assert view['quantity'] == 'voltage|' and len(view['records']) == 1
+    assert [q['label'] for q in view['quantities']] == ['Acceleration', 'Voltage']
+    assert view['note'] == 'Not drawn: acceleration (2 records). Choose it under Quantity.'
+    one = shown(state, 'Run', records={'Run': [0, 1]})
+    assert 'quantities' not in one['views'][0] and 'note' not in one['views'][0]
+
+
+@pytest.mark.parametrize('records', [None, {'Run': [0, 4]}])
+def test_the_quantity_pref_is_a_text_or_null(records):
+    with pytest.raises(ProtocolError, match='"quantity" is a quantity the view lists'):
+        shown(_mixed_history(), 'Run', records=records, prefs={'quantity': 3})

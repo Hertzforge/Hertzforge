@@ -209,7 +209,7 @@ fn a_choice_resolves_to_a_factory_or_says_why_not() {
     let mut zero = cfg.clone();
     cat.resolve(&LawChoice::new("hinv", vec![num("lambda", 0.0)]), &mut zero)
         .unwrap();
-    assert_eq!(zero.hinv.lambda, None, "0 is the suggest policy");
+    assert_eq!(zero.hinv.lambda, None, "0 is the floored exact inverse");
     assert_eq!(
         zero.hinv.damping, 4.0,
         "a value left out is the declared default"
@@ -709,6 +709,59 @@ fn a_further_check_record_lives_beside_the_law_and_leaves_its_own_check_alone() 
     ));
 }
 
+/// Requirement: a check's informational cases are recorded with it and
+/// read back, take no part in the verdict, and a record written before the
+/// field existed reads as having none.
+#[test]
+fn informational_cases_are_recorded_outside_the_verdict() {
+    let scratch = Scratch::new("catalog-informational");
+    let mut cat = open(scratch.path());
+    let law = cat.import(&law_file(RATIO)).unwrap();
+    let case = |name: &str, passed| CheckCase {
+        name: name.into(),
+        passed,
+        detail: String::new(),
+    };
+    let record = CheckRecord::new(
+        law.id.clone(),
+        "role-check 2",
+        "2026-11-21T10:00:00Z",
+        vec![case("floor only", true)],
+    )
+    .with_informational(vec![case("swept tone", false)]);
+    assert!(
+        record.passed,
+        "an informational case is outside the verdict"
+    );
+    assert_eq!(record.validate(), Ok(()));
+    cat.record_named_check("mixed-floor", &record).unwrap();
+    assert_eq!(
+        cat.named_check(&law.id, "mixed-floor"),
+        CheckStatus::Checked(record.clone())
+    );
+    let path = scratch
+        .path()
+        .join(LAWS_DIR)
+        .join(format!("{}.mixed-floor.check.json", law.id));
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("\"informational\""), "{text}");
+    // Written without the field: none.
+    let plain = CheckRecord::new(
+        law.id.clone(),
+        "role-check 2",
+        "2026-11-21T10:00:00Z",
+        vec![case("floor only", true)],
+    );
+    std::fs::write(&path, serde_json_text(&plain)).unwrap();
+    assert_eq!(
+        cat.named_check(&law.id, "mixed-floor"),
+        CheckStatus::Checked(plain.clone())
+    );
+    assert!(!serde_json::to_string(&plain)
+        .unwrap()
+        .contains("informational"));
+}
+
 #[test]
 fn mimo_shock_the_world_is_named_and_its_law_files_are_listed_under_it() {
     assert_eq!(LawWorld::ShockMimo.as_str(), "shock_mimo");
@@ -734,4 +787,134 @@ fn mimo_shock_the_world_is_named_and_its_law_files_are_listed_under_it() {
         .all(|e| e.id != id));
     assert!(cat.srs_law(&id).is_none());
     assert_eq!(wasm_files(cat.laws_dir()).len(), 1);
+}
+
+#[test]
+fn mimo_sine_the_world_is_named_and_lists_no_law_without_a_file() {
+    assert_eq!(LawWorld::SineMimo.as_str(), "sine_mimo");
+    assert_eq!(LawWorld::SineMimo.test_type(), "MIMO Sine");
+    let scratch = Scratch::new("catalog-sine-mimo");
+    let mut cat = open(scratch.path());
+    assert!(cat.entries_for(LawWorld::SineMimo).is_empty());
+    // A law file of another world is not listed under MIMO Sine.
+    let id = cat
+        .import(&law_file("hertzforge_law_mimo_shock_paired"))
+        .unwrap()
+        .id;
+    assert!(cat.entries_for(LawWorld::SineMimo).is_empty());
+    assert!(cat.sine_mimo_law(&id).is_none());
+}
+
+#[test]
+fn mimo_twr_the_world_is_named_and_its_law_files_are_imported_by_path() {
+    assert_eq!(LawWorld::TwrMimo.as_str(), "twr_mimo");
+    assert_eq!(LawWorld::TwrMimo.test_type(), "MIMO TWR");
+    let scratch = Scratch::new("catalog-twr-mimo");
+    let mut cat = open(scratch.path());
+    assert!(cat.entries_for(LawWorld::TwrMimo).is_empty());
+    // A MIMO TWR law file is imported by path, listed in its own world and
+    // found by its hash, unchecked.
+    let e = cat
+        .import(&law_file("law_fixture_twr_mimo_minimal"))
+        .unwrap();
+    assert_eq!(e.world, LawWorld::TwrMimo);
+    assert!(!e.builtin);
+    assert_eq!(e.check, CheckStatus::Unchecked);
+    assert_eq!(wasm_files(cat.laws_dir()).len(), 1);
+    let listed = cat.entries_for(LawWorld::TwrMimo);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, e.id);
+    assert_eq!(
+        cat.twr_mimo_law(&e.id).unwrap().manifest().law.name,
+        "silence"
+    );
+    // No other world lists it, and it is no other world's law.
+    assert!(cat.entries_for(LawWorld::SineMimo).is_empty());
+    assert!(cat.sine_mimo_law(&e.id).is_none());
+    // The built-in ids of this world are not the single-output catalog's.
+    for id in ["matrix", "gradient", "paired"] {
+        assert!(
+            cat.entry(id).is_none_or(|e| e.world != LawWorld::TwrMimo),
+            "{id}"
+        );
+    }
+    // A catalog opened again finds the stored file.
+    drop(cat);
+    let cat = open(scratch.path());
+    assert_eq!(cat.entries_for(LawWorld::TwrMimo).len(), 1);
+}
+
+/// A MIMO TWR file is cleared for hardware only by a passing record of its own
+/// check in force, from the world's first day: a record of another world's
+/// check does not clear it.
+#[test]
+fn mimo_twr_a_record_clears_a_file_only_at_its_check_in_force() {
+    assert_eq!(
+        hertzforge_random_laws::TWR_MIMO_CHECK_VERSION,
+        "mimo-twr-check 8"
+    );
+    assert_eq!(
+        hertzforge_random_laws::check_version_in_force(LawWorld::TwrMimo),
+        Some("mimo-twr-check 8")
+    );
+    assert_eq!(
+        hertzforge_random_laws::check_version_in_force(LawWorld::SineMimo),
+        None
+    );
+    let scratch = Scratch::new("catalog-twr-mimo-check");
+    let mut cat = open(scratch.path());
+    // No MIMO TWR file loads yet, so the gate is shown an entry of this world
+    // made from a file that does.
+    let file = cat.import(&law_file("law_fixture_twr_template")).unwrap();
+    let as_twr_mimo = |cat: &LawCatalog| {
+        let mut e = cat.entry(&file.id).unwrap();
+        e.world = LawWorld::TwrMimo;
+        e
+    };
+    assert_eq!(
+        may_arm_on_hardware(&as_twr_mimo(&cat)),
+        Err(ArmRefusal::Unchecked)
+    );
+    let case = CheckCase {
+        name: "square".into(),
+        passed: true,
+        detail: String::new(),
+    };
+    for old in [
+        hertzforge_random_laws::TWR_CHECK_VERSION,
+        "mimo-twr-check 0",
+        "mimo-twr-check 1",
+        "mimo-twr-check 2",
+        "mimo-twr-check 3",
+        "mimo-twr-check 4",
+        "mimo-twr-check 5",
+        "mimo-twr-check 6",
+        "mimo-twr-check 7",
+    ] {
+        let rec = CheckRecord::new(
+            file.id.clone(),
+            old,
+            "2026-11-29T17:00:00Z",
+            vec![case.clone()],
+        );
+        cat.record_check(&rec).unwrap();
+        match may_arm_on_hardware(&as_twr_mimo(&cat)) {
+            Err(ArmRefusal::CheckOutdated {
+                tool_version,
+                current,
+            }) => {
+                assert_eq!(tool_version, old);
+                assert_eq!(current, "mimo-twr-check 8");
+            }
+            other => panic!("{old}: {other:?}"),
+        }
+    }
+    let now = CheckRecord::new(
+        file.id.clone(),
+        hertzforge_random_laws::TWR_MIMO_CHECK_VERSION,
+        "2026-11-29T18:00:00Z",
+        vec![case],
+    );
+    cat.record_check(&now).unwrap();
+    assert_eq!(may_arm_on_hardware(&as_twr_mimo(&cat)), Ok(()));
 }

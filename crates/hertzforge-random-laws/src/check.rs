@@ -45,6 +45,10 @@ pub struct CheckRecord {
     pub passed: bool,
     /// Each case's result.
     pub cases: Vec<CheckCase>,
+    /// Cases run and recorded for information only: they are not part of
+    /// the verdict (a check states which of its cases these are).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub informational: Vec<CheckCase>,
 }
 
 impl CheckRecord {
@@ -63,7 +67,15 @@ impl CheckRecord {
             date: date.into(),
             passed,
             cases,
+            informational: Vec::new(),
         }
+    }
+
+    /// The record with `cases` recorded for information only, outside the
+    /// verdict.
+    pub fn with_informational(mut self, cases: Vec<CheckCase>) -> Self {
+        self.informational = cases;
+        self
     }
 
     /// Where the record for `law_sha256` lives in `laws_dir`.
@@ -218,6 +230,42 @@ pub enum ArmRefusal {
 /// rules changes this, and a file checked before must be checked again.
 pub const TWR_CHECK_VERSION: &str = "twr-check 1";
 
+/// The version of the MIMO TWR law check in force, held from the world's
+/// first day: a MIMO TWR law file is cleared for hardware only by a record of
+/// this check. Version 2 (2026-11-30): the one-frame delay as two cases, band
+/// limited and full band, and the light mode judged on its own third-octave
+/// bands. Version 3 (2026-11-30): the full-band one-frame delay for the
+/// record only. Version 4 (2026-11-30): the tall case judged against the
+/// reachable reference as the engine now gives it on lines where the control
+/// is untrusted, the near-singular case split into a scored case at lines and
+/// one for the record across the band, and a case the prediction holds
+/// failing on `ran`. Version 5 (2026-11-30): version 4's cases, raised over
+/// both 3 and 4 because each was built on its own line of work and a record
+/// of either could exist. Version 6 (2026-11-30): the band-limited one-frame
+/// delay case identifies on a grid of half the default spacing. Version 7
+/// (2026-11-30): every case's envelope aborts on the first sample out (the
+/// module's default back to 1, ruling A-20), where it allowed 8 in a row.
+/// Version 8 (2026-12-02): a scored case on the wide structure with drive
+/// the controls do not see added to the law's and growing every play, which
+/// the controller's guard must stop before it is sent and never the ceiling.
+pub const TWR_MIMO_CHECK_VERSION: &str = "mimo-twr-check 8";
+
+/// The check version a world's records are held to, or `None` for a world
+/// whose records are not held to their version yet.
+pub fn check_version_in_force(world: LawWorld) -> Option<&'static str> {
+    match world {
+        LawWorld::Twr => Some(TWR_CHECK_VERSION),
+        LawWorld::TwrMimo => Some(TWR_MIMO_CHECK_VERSION),
+        LawWorld::Single
+        | LawWorld::Mimo
+        | LawWorld::ShockClassical
+        | LawWorld::ShockSrs
+        | LawWorld::Sine
+        | LawWorld::ShockMimo
+        | LawWorld::SineMimo => None,
+    }
+}
+
 impl fmt::Display for ArmRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -278,13 +326,16 @@ pub fn may_arm_on_hardware(entry: &CatalogEntry) -> Result<(), ArmRefusal> {
                     record.law_sha256
                 )));
             }
-            // A TWR record clears a file only at the check in force. The
-            // other worlds' records are not held to their version yet.
-            if entry.world == LawWorld::Twr && record.tool_version != TWR_CHECK_VERSION {
-                return Err(ArmRefusal::CheckOutdated {
-                    tool_version: record.tool_version.clone(),
-                    current: TWR_CHECK_VERSION.into(),
-                });
+            // A TWR or MIMO TWR record clears a file only at the check in
+            // force. The other worlds' records are not held to their version
+            // yet.
+            if let Some(current) = check_version_in_force(entry.world) {
+                if record.tool_version != current {
+                    return Err(ArmRefusal::CheckOutdated {
+                        tool_version: record.tool_version.clone(),
+                        current: current.into(),
+                    });
+                }
             }
             if record.passed {
                 Ok(())

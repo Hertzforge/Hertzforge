@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hertzforge"
-version = "0.1.9"
+version = "0.1.41"
 description = "Data acquisition and structural dynamics in one toolset."
 readme = "README.md"
 license = "MIT"
@@ -46,6 +46,10 @@ dependencies = [
     "cadquery-ocp-novtk",
     # BSD-3-Clause: the analysis service's WebSocket server
     "websockets",
+    # MIT: smoothed-aggregation algebraic multigrid, the preconditioner of
+    # the iterative modal solve for a model whose factor will not fit in
+    # memory (`core.iterative_modes`)
+    "pyamg",
 ]
 authors = [{ name = "Brandon Zwink" }, { name = "Kevin Cross" }]
 classifiers = [
@@ -64,7 +68,7 @@ hertzforge = "hertzforge.__main__:main"
 
 [tool.setuptools.package-data]
 hertzforge = ["py.typed", "io/escdf_specifications/*.txt", "io/escdf_specifications/LICENSE",
-              "report/viewer.html"]
+              "report/viewer.html", "shell/**/*", "demo/*.json"]
 
 [tool.ruff]
 # Ruff's own rule set, 100 columns.

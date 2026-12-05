@@ -23,9 +23,10 @@ import numpy as np
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .mesh import drawn_mesh
-from .mode_pairs import paired, translations
+from .mode_pairs import FIRST_MODES, SECOND_MODES, mode_axis, modes_param, paired, translations
 from .op_progress import hook
 from .ops_model import _family, _groups
+from .ops_project import MATCH as TOLERANCE
 from .ops_project import _shape_view
 from .parsing import parse_id_runs, parse_optional_picks
 from .protocol import refused
@@ -139,7 +140,7 @@ def _sensor_view(title: str, geometry: Any, shapes: Any, modes: list[int],
     nodes = np.vstack([points, xyz[seat_rows], tips])
     shown = [v.mode(m + 1, float(shapes.frequency[m]),
                     float(shapes.damping[m]) if shapes.damping[m] > 0 else None,
-                    np.real(translations(geometry, shapes.coordinate,
+                    np.real(translations(geometry, shapes,
                                           shapes.shape_matrix[m], rows)))
              for m in modes]
     extra: dict[str, Any] = {}
@@ -325,6 +326,8 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
 # ---- Export State-Space Model -----------------------------------------------------
 
 STATE_SHAPES = Param('shapes', 'Shape set', 'enum', options_from='objects:shape_set')
+#: filled from the modes picked under the set (`action_table.PICKED`)
+STATE_MODES = Param('modes', 'Modes (blank: all)', 'string', default='')
 TABLE = Param('table', 'Channel table', 'enum', options_from='objects:channel_table')
 MAXIMUM = Param('maximum', 'Maximum (0 keeps every mode)', 'number', default=0.0, unit='Hz',
                 min=0.0, step=100.0)
@@ -344,12 +347,17 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
     drive point's FRF from the model's own matrices, beside the whole
     set's synthesized FRF dashed (`ShapeSet.synthesize_frf`), and the
     pane's rows. Given a file, the model is written there
-    (`Project.export_state_space`); a blank unit cell takes SI's unit."""
+    (`Project.export_state_space`); a blank unit cell takes SI's unit. The
+    model holds the modes picked under the set, every mode of a set picked
+    whole; the table is taken whole, since the file matches it row for
+    row."""
     from hertzforge.core.state_space import OUTPUT_POWER, state_space_model
     from hertzforge.units import si_factor
 
     set_name, table_name = params['shapes'], params['table']
-    shapes, table = project[set_name], project[table_name]
+    whole, table = project[set_name], project[table_name]
+    modes = parse_optional_picks(params.get('modes', ''), whole.num_shapes, 'mode')
+    shapes = whole.kept(modes)
     maximum = float(params['maximum']) or None
     rigid = float(params['rigid'])
     path = os.path.expanduser(params['path'].strip())
@@ -363,10 +371,10 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
         if path:
             model = project.export_state_space(set_name, table_name, path,
                                                maximum_frequency=maximum,
-                                               rigid_frequency=rigid)
+                                               rigid_frequency=rigid, modes=modes)
     except (ValueError, TypeError, OSError) as error:
         raise refused(str(error)) from None
-    rows = [v.row('Modes', f'{len(model.mode_frequency)} of {shapes.num_shapes}', None, 'info'),
+    rows = [v.row('Modes', f'{len(model.mode_frequency)} of {whole.num_shapes}', None, 'info'),
             v.row('Moved up', float(model.lifted), '', 'info'),
             v.row('Left out', float(model.dropped), '', 'info'),
             v.row('Inputs', float(len(model.input_dof)), '', 'info'),
@@ -400,7 +408,8 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
         series.append(v.series(f'{label}, model', 'measured', lines, np.abs(h[:, row, k]) * si))
         full = shapes.synthesize_frf(lines, [dofs[row]], [model.input_dof[k]],
                                      power=OUTPUT_POWER[kinds[row]])[0]
-        series.append(v.series(f'{label}, every mode', 'reference', lines, np.abs(full),
+        series.append(v.series(f'{label}, every mode' if modes is None else
+                               f'{label}, every mode picked', 'reference', lines, np.abs(full),
                                follows=len(series) - 1))
     units = {unit_text(f'{kinds[row]}/force') for row, _k in pairs}
     view = v.spectrum(f'{set_name} model at the drive points', v.axis('Frequency', 'Hz', 'linear'),
@@ -413,8 +422,6 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
 
 PROJECTED = Param('source', 'Shape set', 'enum', options_from='objects:shape_set')
 ROWS = Param('rows', 'Channels (rows, blank: all)', 'string', default='')
-TOLERANCE = Param('tolerance', 'Node match tolerance', 'number', default=2.0, unit='%',
-                  min=0.01, max=100.0, step=0.5)
 BASIS = Param('first', 'Basis', 'enum', options_from='objects:shape_set')
 OTHER = Param('second', 'Projected', 'enum', options_from='objects:shape_set')
 
@@ -429,6 +436,11 @@ def _report_rows(report: dict, units_defined: bool) -> list[dict]:
     dropped = report['dropped']
     rows.append(v.row('Dropped', f'{len(dropped)}: {", ".join(map(str, dropped))}'
                       if dropped else 'none', None, 'warn' if dropped else 'pass'))
+    strained = report.get('strain') or []
+    if strained:
+        rows.append(v.row('Strain channels',
+                          f'{len(strained)} left out, a shape set holding displacements: '
+                          'Expand at the table reads each as a gauge', None, 'info'))
     return rows
 
 
@@ -437,13 +449,16 @@ def project_onto_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     of a channel table, by the nearest node and its direction
     (`Project.project_onto_basis` with `channels`), with the node match
     tolerance its dialog asks for. The set is added, drawn on the
-    table's geometry, beside what the projection matched."""
+    table's geometry, beside what the projection matched. The rows are the
+    ones picked under the table and the modes the ones picked under the set,
+    every one of an object picked whole."""
     source, table = params['source'], params['table']
     count = len(project[table].dof_strings())
     rows = parse_optional_picks(params['rows'], count, 'row')
+    modes = parse_optional_picks(params.get('modes', ''), project[source].num_shapes, 'mode')
     try:
-        added = project.project_onto_basis(source, onto=table, channels=rows,
-                                           tolerance=params['tolerance'] / 100.0)
+        added = project.project_onto_basis(source, onto=table, channels=rows, modes=modes,
+                                           distance=params['distance'] or None)
     except (ValueError, TypeError) as error:
         raise refused(str(error)) from None
     found = project.geometry_for(added)
@@ -457,13 +472,12 @@ def project_onto_channels(project: Any, params: dict[str, Any]) -> list[dict]:
 
 def projection_overlay(project: Any, params: dict[str, Any]) -> list[dict]:
     """`project.projection_overlay`: two shape sets on two geometries,
-    the second projected onto the basis set's DOFs
-    (`core.correlate.project_shapes`), their MAC after projection
-    (`core.shapes.cross_mac`, as `Project.comparison_mac` reads it), and
-    the pair a cell picks drawn on the basis geometry, the projected
-    mode over the basis mode: Animate the Projection.
+    one projected onto the other's DOFs the way the pair's projection
+    says (`Project.compared_sets`, as Project sets it), their MAC after
+    projection (`core.shapes.cross_mac`, as `Project.comparison_mac`
+    reads it), and the pair a cell picks drawn on the geometry projected
+    onto, the projected mode over the other: Animate the Projection.
     Nothing is added."""
-    from hertzforge.core.correlate import project_shapes
     from hertzforge.core.shapes import cross_mac
 
     first, second = params['first'], params['second']
@@ -475,23 +489,27 @@ def projection_overlay(project: Any, params: dict[str, Any]) -> list[dict]:
     if home[1] is theirs[1]:
         raise refused(f'{first} and {second} are both on {home[0]}, so there is nothing to '
                       'project; MAC overlays them there')
-    rows = project[first]
     try:
-        projected, report = project_shapes(project[second], theirs[1], rows, home[1],
-                                           tolerance=params['tolerance'] / 100.0)
-        values = cross_mac(rows, projected)
+        rows, columns, said, report = project.compared_sets(first, second)
+        values = cross_mac(rows, columns)
     except ValueError as error:
-        raise refused(str(error)) from None
-
-    def axis(name: str, shapes: Any) -> dict:
-        return {'label': name, 'ticks': [f'{f:.1f} Hz' for f in shapes.frequency]}
-
-    matrix = v.matrix(f'MAC of {first} Against {second} on {home[0]}', axis(first, rows),
-                      axis(f'{second}, projected', projected), values, 'MAC', (0.0, 1.0))
-    views = paired(home[1], matrix, rows, range(rows.num_shapes), projected,
-                   range(projected.num_shapes))
-    return [*views, v.reading(f'{second} projected onto {first}',
-                              _report_rows(report, home[1].units_defined))]
+        # the cause is kept: the comparison tells no node matched from another refusal
+        raise refused(str(error)) from error
+    flipped = project.projection_of(first, second)[0] == first
+    basis = theirs if flipped else home
+    moved = 'reduced'
+    # the modes picked under each set: read from the whole matrix, since a pair's MAC does not
+    # depend on which other modes are compared
+    row_modes = modes_param(rows, params.get('first_modes', ''))
+    column_modes = modes_param(columns, params.get('second_modes', ''))
+    values = np.asarray(values)[np.ix_(row_modes, column_modes)]
+    matrix = v.matrix(f'MAC of {first} Against {second} on {basis[0]}',
+                      mode_axis(f'{first}, {moved}' if flipped else first, rows, row_modes),
+                      mode_axis(second if flipped else f'{second}, {moved}', columns,
+                                column_modes),
+                      values, 'MAC', (0.0, 1.0))
+    views = paired(basis[1], matrix, rows, row_modes, columns, column_modes)
+    return [*views, v.reading(said, _report_rows(report, basis[1].units_defined))]
 
 
 OPERATIONS = (
@@ -510,20 +528,20 @@ OPERATIONS = (
         summary='A shape set at a channel table\'s channels as the modal state-space model '
                 'Rattlesnake\'s state-space hardware loads, previewed at the drive points and '
                 'written to a .npz when a file is named.',
-        params=(STATE_SHAPES, TABLE, MAXIMUM, RIGID, PATH), outputs=('spectrum', 'reading'),
-        run=export_state_space),
+        params=(STATE_SHAPES, TABLE, MAXIMUM, RIGID, PATH, STATE_MODES),
+        outputs=('spectrum', 'reading'), run=export_state_space),
     Operation(
         id='project.project_onto_channels', title='Project onto Picked Channels',
         workspace='modal',
         summary='A shape set sampled at some rows of a channel table, numbered from 1 as its '
                 'table shows them, by the nearest node and its direction; added to the project.',
-        params=(PROJECTED, TABLE, ROWS, TOLERANCE), outputs=('shape3d', 'reading'),
+        params=(PROJECTED, TABLE, ROWS, TOLERANCE, STATE_MODES), outputs=('shape3d', 'reading'),
         run=project_onto_channels),
     Operation(
         id='project.projection_overlay', title='Animate the Projection', workspace='modal',
-        summary='A shape set on another geometry projected onto the basis set\'s DOFs, their '
-                'MAC, and a pair drawn on the basis geometry, the projected mode over the basis '
-                'mode.',
-        params=(BASIS, OTHER, TOLERANCE), outputs=('matrix', 'shape3d', 'reading'),
-        run=projection_overlay),
+        summary='Two shape sets on two geometries, one projected onto the other\'s DOFs as '
+                'Project sets it, their MAC, and a pair drawn on the geometry projected onto, '
+                'the projected mode over the other.',
+        params=(BASIS, OTHER, FIRST_MODES, SECOND_MODES),
+        outputs=('matrix', 'shape3d', 'reading'), run=projection_overlay),
 )

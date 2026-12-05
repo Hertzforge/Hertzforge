@@ -42,13 +42,21 @@ def test_an_operation_that_waits_to_be_told_says_which_param_tells_it(catalog):
     assert committing == dict.fromkeys(
         ('project.mate_surfaces', 'project.merge_coincident_nodes',
          'project.tie_elements', 'project.align_meshes', 'project.plan_instrumentation',
-         'project.generate_rigid_body_modes', 'project.rescale'), 'keep')
+         'project.generate_rigid_body_modes', 'project.rescale',
+         'project.create_sensors', 'project.set_filter', 'project.set_truncation',
+         'project.expand_modes',
+         'project.compare_time_histories', 'project.geometry_from_motion'), 'keep')
     for op in catalog['operations']:
         named = {param['name']: param for param in op['params']}
         if 'commits' in op:
             assert named[op['commits']]['type'] == 'boolean', op['id']
         else:
             assert 'keep' not in named, f'{op["id"]} has a keep tickbox and no Preview'
+    # Fit Sensors, Expand, TRAC Overlay and Infer Geometry open on their previews, which
+    # need nothing asked, and have only Apply
+    opening = sorted(op['id'] for op in catalog['operations'] if op.get('opens_previewed'))
+    assert opening == ['project.compare_time_histories', 'project.create_sensors',
+                       'project.expand_modes', 'project.geometry_from_motion']
 
 
 def test_an_object_param_lists_no_options_of_its_own(catalog):
@@ -108,7 +116,7 @@ def test_resolve_fills_defaults_and_the_first_object():
     assert values == {'data': 'Noise', 'component': 'magnitude', 'page': 1, 'quantity': ''}
     values = OPS['project.compute_srs'].resolve({}, objects=OBJECTS, verbs=VERBS)
     assert values['source'] == 'Noise'
-    assert set(values) == {'source', 'per_octave', 'q', 'kind', 'low', 'high'}
+    assert set(values) == {'source', 'per_octave', 'q', 'kind', 'low', 'high', 'records'}
 
 
 @pytest.mark.parametrize('op, params, words', [

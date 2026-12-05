@@ -17,7 +17,8 @@
   "hold": [
     "free",
     "notch",
-    "probe"
+    "probe",
+    "jump"
   ],
   "miss": [
     "used",

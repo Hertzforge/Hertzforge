@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,13 +51,17 @@ def verbs_of(project: Any, name: str) -> list[str]:
     `verb:` param lists the object under. A time history that a linked
     channel table describes also lists `overload_check`, which reads it
     against that table's ranges: the Overload reading is offered there
-    and nowhere else. A shock specification does not list
+    and nowhere else. A time history Infer Geometry reads also lists
+    `rigid_body_check`, the reading of the same channels against a
+    geometry. A shock specification does not list
     `generate_signal`: the one signal it makes is a synthesis, and that
     has an operation of its own, `project.srs_synthesis`."""
     verbs = [verb for verb, _summary in project.verbs(name)]
     kind = kind_of(project[name])
     if kind == 'time_history' and project.channel_table_for(name):
         verbs.append('overload_check')
+    if 'geometry_from_motion' in verbs:
+        verbs.append('rigid_body_check')
     if kind == 'shock_specification':
         verbs.remove('generate_signal')
     return verbs
@@ -99,6 +103,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
         if between:
             entry['between'] = between
         entry['holds'] = describe(obj)
+        entry['opens'] = tree.opens(obj)
         settings = settings_of(obj)
         if settings:
             entry['settings'] = settings
@@ -198,12 +203,14 @@ def new(params: Mapping[str, Any]) -> OpenProject:
     return OpenProject(hz.Project(title.strip()))
 
 
-def open_file(params: Mapping[str, Any]) -> OpenProject:
+def open_file(params: Mapping[str, Any], received: bool = False) -> OpenProject:
     """`project.open`: the project a `.hforge`, `.vdyn`, `.mat` or ESCDF
     file holds, or a new project holding the object when the file holds
     one (Save As writes those formats for one object), or the project a
     control run's folder converts to (`Project.open`). Any other file is
-    refused with a pointer to import it."""
+    refused with a pointer to import it. A `received` file, one a browser
+    sent by its contents (`uploads`), is a copy: the project has no file
+    of its own until it is saved."""
     import hertzforge as hz
     from hertzforge.io.run_folder import folder_of
     from hertzforge.project import SingleObjectFile
@@ -216,12 +223,19 @@ def open_file(params: Mapping[str, Any]) -> OpenProject:
                       'project instead')
     if not os.path.exists(path):
         raise not_found(f'no file at {path}')
+    if received and folder_of(path) is not None:
+        raise refused(f'{os.path.basename(path)} is a control run\'s; a run folder is opened '
+                      'by its path')
     try:
         try:
-            return OpenProject(hz.Project.open(path))
+            project = hz.Project.open(path)
+            if received:
+                # saved, it is written where the person says, never over the copy
+                project.file = None
+            return OpenProject(project)
         except SingleObjectFile:
             project = hz.Project(os.path.splitext(os.path.basename(path))[0])
-            project.import_file(path)
+            project.import_file(path, received=received)
             return OpenProject(project, modified=True)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
@@ -232,17 +246,23 @@ PHOTO_FORMATS = ('.png', '.jpg', '.jpeg')
 
 
 def import_file(state: OpenProject | None, params: Mapping[str, Any],
-                progress: Callable[[int, int], None] | None = None
-                ) -> tuple[OpenProject, list[str]]:
+                progress: Callable[[int, int], None] | None = None,
+                received: bool = False) -> tuple[OpenProject, list[str]]:
     """`project.import`: the file's objects added to the open project, or
     to a new one when none is open; the project and the names added.
     `units` declares what the file does not state, as `import_file`'s
-    options (`length_unit`, `ordinate_unit` and the rest)."""
+    options (`length_unit`, `ordinate_unit` and the rest). A `received`
+    file is a copy a browser sent by its contents (`uploads`), indexed
+    with no location (`Project.import_file`)."""
     import hertzforge as hz
 
     path = _path(params, 'project.import')
+    # the journal names a received file as the person had it, to be imported from beside the
+    # script; the copy's own path is this service's and goes with the connection
+    named = os.path.basename(path) if received else path
     if os.path.splitext(path)[1].lower() in PHOTO_FORMATS:
-        return _import_photo(state, path)
+        return _import_photo(state, path, named)
+    options = _import_options(params, path)
     units = params.get('units', {})
     if not isinstance(units, Mapping) or not all(
             isinstance(key, str) and isinstance(value, str)
@@ -252,20 +272,81 @@ def import_file(state: OpenProject | None, params: Mapping[str, Any],
     if state is None:
         state = OpenProject(hz.Project())
     project = state.project
-    call = ', '.join([repr(path)] + [f'{key}={value!r}'
-                                     for key, value in units.items()])
+    options.update(units)
+    call = ', '.join([repr(named)] + [f'{key}={value!r}'
+                                      for key, value in options.items()])
     try:
         # journaled as the one call a script makes, without the progress
         # callable the service passes
         with project.journal_as(f'project.import_file({call})'):
-            added = project.import_file(path, progress=progress, **units)
+            added = project.import_file(path, progress=progress, received=received,
+                                        **options)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
     state.modified = True
     return state, added
 
 
-def _import_photo(state: OpenProject | None, path: str) -> tuple[OpenProject, list[str]]:
+def _import_options(params: Mapping[str, Any], path: str) -> dict[str, Any]:
+    """The reader options `project.import` takes besides `units`: the
+    `reference_node` the answer to its question gives, which only a UNV
+    file takes."""
+    from hertzforge.io import unv
+
+    if 'reference_node' not in params:
+        return {}
+    node = params['reference_node']
+    if isinstance(node, bool) or not isinstance(node, int) or node <= 0:
+        raise bad_request('project.import "reference_node" is the node the reference '
+                          'was measured at, a positive whole number')
+    if not path.lower().endswith(unv.EXTENSIONS):
+        raise refused(f'{os.path.basename(path)} is not a UNV file, and only a UNV '
+                      "file's time-trace pairs take a reference_node")
+    return {'reference_node': node}
+
+
+def import_question(params: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What `project.import` asks before it reads the file, or None when it
+    asks nothing: the question, the param its answer goes back in, and the
+    value that keeps the file as it is.
+
+    A UNV file's labeled time-trace pairs name the node their reference was
+    measured at, and some exporters write a channel number there instead.
+    The person is shown the reference the file names and asked for the
+    node; the direction stays the file's. A file with no labeled pairs, or
+    one whose pairs name references at more than one node, asks nothing,
+    and neither does an import that already gives `reference_node`."""
+    from hertzforge.core.data import parse_dof
+    from hertzforge.io import unv
+
+    path = _path(params, 'project.import')
+    if 'reference_node' in params or not path.lower().endswith(unv.EXTENSIONS):
+        return None
+    try:
+        references = unv.trace_pair_references(path)
+    except OSError:
+        # the import itself says what is wrong with the file
+        return None
+    nodes = list(dict.fromkeys(parse_dof(dof)[0] for dof in references))
+    if len(nodes) != 1:
+        return None
+    name = os.path.basename(path)
+    named = references[0] if len(references) == 1 else ', '.join(references)
+    return {
+        'param': 'reference_node',
+        'title': 'Reference node',
+        'question': (f'{name} pairs each response with a reference trace at {named}. '
+                     'Some exporters write a channel number in place of the reference '
+                     'node. Which node was the reference measured at? The direction '
+                     'stays as the file gives it.'),
+        'label': 'Reference node',
+        'value': nodes[0],
+        'answer': 'Import',
+    }
+
+
+def _import_photo(state: OpenProject | None, path: str,
+                  named: str | None = None) -> tuple[OpenProject, list[str]]:
     """A png or jpeg added to the project's Photos object, created on
     first use (`Photos()` is the replayable line; a photo is its bytes, so
     the file is added by its path). The Photos object is what was added."""
@@ -284,7 +365,7 @@ def _import_photo(state: OpenProject | None, path: str) -> tuple[OpenProject, li
         project[name].add_file(path)
     except (ValueError, OSError) as error:
         raise _refusal(error) from None
-    project.journal.append(f'project[{name!r}].add_file({path!r})')
+    project.journal.append(f'project[{name!r}].add_file({named or path!r})')
     state.modified = True
     return state, [name]
 
@@ -392,11 +473,27 @@ def _name(params: Mapping[str, Any], key: str, method: str) -> str:
     return value
 
 
+def retitle(state: OpenProject | None, params: Mapping[str, Any]) -> None:
+    """`project.retitle`: the project called `title`. Its file, if it has one, keeps its
+    name until it is saved somewhere else."""
+    state = _open(state, 'project.retitle')
+    title = _name(params, 'title', 'project.retitle').strip()
+    if not title:
+        raise bad_request('project.retitle "title" must be a name, not empty')
+    if title == state.project.name:
+        return
+    state.project.name = title
+    state.modified = True
+
+
 def rename(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     """`project.rename`: the object `name` called `to`, and every group,
     provenance record and report block that names it following
     (`Project.rename`); with `index`, one photo of a Photos object
-    renamed instead, the report blocks that show it following."""
+    renamed instead, the report blocks that show it following; with
+    `group`, `solid` or `mate`, one element group, solid or set of mated
+    surfaces of a geometry, by its id; with `mode`, the description of
+    one mode of a shape set, numbered from 1."""
     state = _open(state, 'project.rename')
     old = _name(params, 'name', 'project.rename')
     new = _name(params, 'to', 'project.rename').strip()
@@ -404,10 +501,70 @@ def rename(state: OpenProject | None, params: Mapping[str, Any]) -> None:
         raise not_found(f'the project has no object named {old!r}')
     if params.get('index') is not None:
         return _rename_photo(state, old, params['index'], new)
+    for kind in SUB_ITEMS:
+        if params.get(kind) is not None:
+            return _rename_sub(state, old, kind, params[kind], new)
     if new == old:
         return
     try:
         state.project.rename(old, new)
+    except ValueError as error:
+        raise refused(str(error)) from None
+    state.modified = True
+
+
+#: what `project.rename` names inside an object, besides a photo
+SUB_ITEMS = ('group', 'solid', 'mate', 'mode')
+
+
+def _rename_sub(state: OpenProject, name: str, kind: str, which: Any, new: str) -> None:
+    """One sub-item of an object renamed, as the script call that does it:
+    an element group (`Geometry.rename_group`), a solid
+    (`Project.edit_solid`), a set of mated surfaces
+    (`Project.edit_mated_surfaces`) or a mode's description
+    (`ShapeSet.set_description`)."""
+    from hertzforge.core import mates, solids
+    from hertzforge.core.geometry import Geometry
+    from hertzforge.core.shapes import ShapeSet
+
+    project = state.project
+    obj = project[name]
+    if not isinstance(which, int) or isinstance(which, bool):
+        raise bad_request(f'project.rename "{kind}" is a whole number')
+    if kind == 'mode':
+        if not isinstance(obj, ShapeSet):
+            raise refused(f'{name} is not a shape set; only a shape set has modes')
+        if not 1 <= which <= obj.num_shapes:
+            raise not_found(f'{name} has {obj.num_shapes} modes; there is no mode {which}')
+        if str(obj.description[which - 1]).strip() == new:
+            return
+        obj.set_description(which - 1, new)
+        project.record_call(obj, 'set_description', which - 1, new)
+        state.modified = True
+        return
+    if not isinstance(obj, Geometry):
+        raise refused(f'{name} is not a geometry')
+    try:
+        if kind == 'group':
+            ids = [int(one) for one in obj.group_id]
+            if which not in ids:
+                raise not_found(f'{name} has no element group {which}')
+            if obj.group_name[ids.index(which)].strip() == new:
+                return
+            obj.rename_group(which, new)
+            project.record_call(obj, 'rename_group', which, new)
+        elif kind == 'solid':
+            if which not in {int(one.id) for one in obj.solids}:
+                raise not_found(f'{name} has no solid {which}')
+            if solids.solid(obj, which).name.strip() == new:
+                return
+            project.edit_solid(name, which, name=new)
+        else:
+            if which not in {int(one.id) for one in getattr(obj, 'mates', ())}:
+                raise not_found(f'{name} has no mated surfaces {which}')
+            if mates.find(obj, which).name.strip() == new:
+                return
+            project.edit_mated_surfaces(name, which, name=new)
     except ValueError as error:
         raise refused(str(error)) from None
     state.modified = True
@@ -635,6 +792,56 @@ def mesh_size(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str,
     return {'value': float(size), 'defined': state.project[name].units_defined}
 
 
+def averaging(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.averaging`: the regions that draw an averaging on a time history's
+    plot, without the plot (`show.averaging_drawn`): `averaging` holds what the
+    Averaging form holds, as `project.show`'s `prefs.averaging` does. The shell
+    asks this as the form is typed into, so only the frames are drawn again."""
+    from hertzforge.core.data import TimeHistory
+
+    from . import show as showing
+
+    state = _open(state, 'project.averaging')
+    name = _name(params, 'name', 'project.averaging')
+    if not isinstance(state.project[name], TimeHistory):
+        raise bad_request(f'{name} is not a time history')
+    drawn = params.get('averaging') or {}
+    if not isinstance(drawn, Mapping) or set(drawn) - set(showing.AVERAGING_FIELDS):
+        raise bad_request('project.averaging "averaging" holds '
+                          + ', '.join(showing.AVERAGING_FIELDS))
+    regions, note = showing.averaging_drawn(state.project, name, dict(drawn))
+    return {'regions': regions or [], 'note': note}
+
+
+def truncation(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`project.truncation`: the regions that draw a truncation on a time history's
+    plot, without the plot (`show.truncation_drawn`): `truncation` holds what the
+    Truncation form holds, as `project.show`'s `prefs.truncation` does. The shell
+    asks this as the form is typed into and after a drag, so only the span and the
+    cut ends are drawn again."""
+    from hertzforge.core.data import TimeHistory
+
+    from . import show as showing
+
+    state = _open(state, 'project.truncation')
+    name = _name(params, 'name', 'project.truncation')
+    if not isinstance(state.project[name], TimeHistory):
+        raise bad_request(f'{name} is not a time history')
+    drawn = params.get('truncation') or {}
+    if not _numbers_of(drawn, showing.TRUNCATION_FIELDS):
+        raise bad_request('project.truncation "truncation" holds '
+                          + ' and '.join(showing.TRUNCATION_FIELDS) + ', each a number')
+    regions, note = showing.truncation_drawn(state.project, name, dict(drawn))
+    return {'regions': regions or [], 'note': note}
+
+
+def _numbers_of(held: Any, fields: Sequence[str]) -> bool:
+    """Whether `held` is an object of numbers under some of `fields` and nothing else."""
+    return isinstance(held, Mapping) and not set(held) - set(fields) and all(
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        for value in held.values())
+
+
 def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:
     """`project.show`: what a selection in the tree shows (`service.show`)."""
     from . import show as showing
@@ -664,13 +871,27 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
         raise bad_request('project.show "line" is a frequency in Hz, or null')
     if prefs.get('shape_view') not in (None, 'animate', 'table', 'mac', 'values'):
         raise bad_request('project.show "shape_view" is animate, table, mac or values, or null')
-    for key in ('projection', 'arrows', 'sensors'):
+    for key in ('projection', 'arrows', 'sensors', 'limits'):
         if key in prefs and not isinstance(prefs[key], bool):
             raise bad_request(f'project.show "{key}" is true or false')
     from .show import TABLE_VIEWS, VALUES_CHOICES, VALUES_FORMS
 
     if 'values_dofs' in prefs and prefs['values_dofs'] not in VALUES_CHOICES:
         raise bad_request('project.show "values_dofs" is all, control, reference, response or '
+                          'monitor')
+    drawn = prefs.get('averaging')
+    if drawn is not None and not (isinstance(drawn, Mapping)
+                                  and not set(drawn) - set(showing.AVERAGING_FIELDS)):
+        raise bad_request('project.show "averaging" is null or holds '
+                          + ', '.join(showing.AVERAGING_FIELDS))
+    cut = prefs.get('truncation')
+    if cut is not None and not _numbers_of(cut, showing.TRUNCATION_FIELDS):
+        raise bad_request('project.show "truncation" is null or holds '
+                          + ' and '.join(showing.TRUNCATION_FIELDS) + ', each a number')
+    if prefs.get('drive') is not None and not isinstance(prefs['drive'], str):
+        raise bad_request('project.show "drive" is a DOF or null')
+    if 'arrow_role' in prefs and prefs['arrow_role'] not in VALUES_CHOICES:
+        raise bad_request('project.show "arrow_role" is all, control, reference, response or '
                           'monitor')
     if 'values_form' in prefs and prefs['values_form'] not in VALUES_FORMS:
         raise bad_request('project.show "values_form" is shapes, response or reference')
@@ -680,10 +901,19 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
         raise bad_request('project.show "table_view" is channels, response or reference')
     if prefs.get('tone') is not None and not isinstance(prefs['tone'], str):
         raise bad_request('project.show "tone" is a tone\'s name, or null')
+    if prefs.get('quantity') is not None and not isinstance(prefs['quantity'], str):
+        raise bad_request('project.show "quantity" is a quantity the view lists, or null')
     if 'sine_reading' in prefs and prefs['sine_reading'] not in ('curves', 'bars'):
         raise bad_request('project.show "sine_reading" is curves or bars')
-    return showing.show(state.project, list(objects), {str(k): list(v) for k, v in records.items()},
-                        dict(part) if part else None, dict(prefs))
+    if 'coherence_reading' in prefs and prefs['coherence_reading'] not in ('curves', 'map'):
+        raise bad_request('project.show "coherence_reading" is curves or map')
+    from hertzforge.drawing.viz.geometry import drawing_once
+
+    # a view changes nothing, so its mesh is drawn once, and kept for the next view
+    with drawing_once():
+        return showing.show(state.project, list(objects),
+                            {str(k): list(v) for k, v in records.items()},
+                            dict(part) if part else None, dict(prefs))
 
 
 def actions(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:

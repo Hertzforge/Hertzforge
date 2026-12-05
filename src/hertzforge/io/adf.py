@@ -253,7 +253,7 @@ def _load_functions(raw, entries, path):
         })
     # factors (1, 1): the file is SI by construction, which is exactly
     # what a universal file's dataset 164 written in SI would declare
-    out = _build_data_objects(functions, (1.0, 1.0), None, path)
+    out = _build_data_objects(functions, (1.0, 1.0), None)
     _apply_unit_labels(out, functions)
     return next(iter(out.values())) if len(out) == 1 else out
 

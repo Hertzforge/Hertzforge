@@ -19,7 +19,11 @@ import { fromSrsConfig, toSrsConfig } from '../srs/srsSetup';
 import { fromTwrConfig, toTwrConfig } from '../twr/twrSetup';
 import { fromExplorerConfig, toExplorerConfig } from '../explorer/explorerSetup';
 import { fromRecorderConfig, toRecorderConfig } from '../recorder/recorderSetup';
+import { fromPlaybackConfig, toPlaybackConfig } from '../playback/playbackSetup';
+import { fromModalConfig, toModalConfig } from '../modal_test/modalTestSetup';
 import { fitChannels, fromMsConfig, toMsConfig } from '../mimoshock/msSetup';
+import { fitChannels as fitMsineChannels, fromMsineConfig, toMsineConfig } from '../mimosine/msineSetup';
+import { fitMtwrChannels, fromMtwrConfig, toMtwrConfig } from '../mimotwr/mtwrSetup';
 import { toWireSetup } from '../mimo/mimoSetup';
 import { fromMimoSetup } from '../mimo/mimoOpen';
 import type { SetupModule, SetupTable } from './setupFile';
@@ -193,6 +197,38 @@ export function hostFor(app: AppState, module: SetupModule): SetupHost {
 				(d) => void fitChannels(d, s.acq.rows)
 			);
 		}
+		case 'mimo_sine': {
+			const s = app.mimoSine;
+			return wireHost(
+				module,
+				s,
+				protocol,
+				(c) => fromMsineConfig(c as never),
+				(d) => toMsineConfig(d, (s.laws ?? []).find((l) => l.id === d.law.id) ?? null),
+				// as the screen takes the service's setup: the draft fitted to the table's channels
+				(d) => void fitMsineChannels(d, s.acq.rows)
+			);
+		}
+		case 'mimo_twr': {
+			const s = app.mimoTwr;
+			return wireHost(
+				module,
+				s,
+				protocol,
+				(c) => fromMtwrConfig(c as never),
+				(d) => toMtwrConfig(d, (s.laws ?? []).find((l) => l.id === d.law.id) ?? null),
+				// as the screen takes the service's setup: the draft fitted to the table's channels
+				(d) => void fitMtwrChannels(d, s.acq.rows)
+			);
+		}
+		case 'playback': {
+			const s = app.playback;
+			return wireHost(module, s, protocol, (c) => fromPlaybackConfig(c as never), (d) => toPlaybackConfig(d));
+		}
+		case 'modal_test': {
+			const s = app.modalTest;
+			return wireHost(module, s, protocol, (c) => fromModalConfig(c as never), (d) => toModalConfig(d));
+		}
 		case 'mimo_random':
 			return mimoHost(app, protocol);
 	}
@@ -204,7 +240,7 @@ function mimoHost(app: AppState, protocol: () => string | null): SetupHost {
 		const law = m.laws?.find((l) => l.id === d.draft.law.id) ?? null;
 		// a reference opened with the setup brings its own space, as the operator's matrices
 		const space = { kind: d.draft.space.kind, dofs: d.draft.space.dofs, response: d.draft.space.kind === 'virtual' ? d.draft.space.response : null, drive: d.draft.space.kind === 'virtual' && d.draft.space.driveOn ? d.draft.space.drive : null, from: 'operator' as const };
-		return toWireSetup(d.draft, { rows: m.rows, space, reference: d.reference, law, backend: m.stationKind });
+		return toWireSetup(d.draft, { rows: m.rows, space, reference: d.reference, law });
 	};
 	return {
 		module: 'mimo_random',

@@ -8,21 +8,21 @@
     "trip": null
   },
   "at_unix": 1794240060.25,
-  "station_frames": 3456,
+  "station_frames": 14720,
   "summary": {
     "loops": 11,
-    "spectra_kept": 2,
+    "spectra_kept": 3,
     "elapsed_s": 30.0
   },
   "streams": {
     "inputs": {
-      "frames": 3456,
+      "frames": 14720,
       "drops": 0,
       "gaps": 0,
       "fault": null
     },
     "drives": {
-      "frames": 3472,
+      "frames": 14736,
       "drops": 0,
       "gaps": 0,
       "fault": null

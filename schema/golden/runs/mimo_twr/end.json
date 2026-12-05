@@ -1,0 +1,895 @@
+{
+  "run_uid": "golden-mimo-twr",
+  "end": {
+    "outcome": "completed",
+    "reason": "completed",
+    "message": "Full level passed.",
+    "trip": null,
+    "at_s": 30.0
+  },
+  "at_unix": 1794240060.25,
+  "station_frames": 173824,
+  "summary": {
+    "plays": 3,
+    "repeats": 0,
+    "elapsed_s": 30.0,
+    "level_db": 0.0,
+    "law_calls": 3,
+    "law_misses": 0,
+    "shots": 7
+  },
+  "engine": {
+    "config": {
+      "title": "Golden MIMO TWR",
+      "fs_hz": 8192.0,
+      "channels": [
+        {
+          "channel": "1",
+          "role": "control",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": null,
+          "limit": null
+        },
+        {
+          "channel": "2",
+          "role": "control",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": null,
+          "limit": null
+        },
+        {
+          "channel": "3",
+          "role": "control",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": null,
+          "limit": null
+        },
+        {
+          "channel": "4",
+          "role": "control",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": null,
+          "limit": null
+        },
+        {
+          "channel": "5",
+          "role": "drive",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": 10.0,
+          "limit": null
+        },
+        {
+          "channel": "6",
+          "role": "drive",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": 10.0,
+          "limit": null
+        },
+        {
+          "channel": "7",
+          "role": "drive",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": 10.0,
+          "limit": null
+        },
+        {
+          "channel": "8",
+          "role": "drive",
+          "weight": null,
+          "gate_pct": null,
+          "ceiling_vpk": 10.0,
+          "limit": null
+        }
+      ],
+      "reference": {
+        "sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
+        "columns": [
+          {
+            "column": "c0",
+            "channel": "1"
+          },
+          {
+            "column": "c1",
+            "channel": "2"
+          },
+          {
+            "column": "c2",
+            "channel": "3"
+          },
+          {
+            "column": "c3",
+            "channel": "4"
+          }
+        ]
+      },
+      "conditioning": {
+        "remove_mean": true,
+        "highpass_hz": 5.0,
+        "fix_ends": true,
+        "lead_in_s": 0.05,
+        "lead_out_s": 0.05
+      },
+      "identification": {
+        "grid_points": 128,
+        "coherence_floor": 0.1,
+        "level_db": -20.0,
+        "max_drive_vrms": 2.0,
+        "level_rule": "first_rung_drive"
+      },
+      "prediction": {
+        "judge_reachable": false,
+        "peak_velocity": null,
+        "displacement_pkpk": null
+      },
+      "ladder": {
+        "rungs_db": [
+          0.0
+        ],
+        "mode": "auto",
+        "max_plays_per_rung": 3,
+        "repeats": {
+          "kind": "once"
+        },
+        "correct_between_repeats": false,
+        "end_on_repeat_miss": false,
+        "rung_rule": "when_settled"
+      },
+      "law": {
+        "id": "matrix",
+        "params": {}
+      },
+      "tolerances": {
+        "gate_pct": 25.0,
+        "envelope_alarm_frac": 0.25,
+        "envelope_abort_frac": 0.5,
+        "envelope_points_out": 1
+      },
+      "limits": {
+        "max_peak_rise_db": 10.0,
+        "max_line_rise_db": 10.0,
+        "first_drive_ratio": 2.0,
+        "divergence_plays": 3,
+        "law_misses": 3,
+        "unseen_share_alarm_pct": 5.0,
+        "unseen_share_stop_pct": 20.0,
+        "unseen_peak_alarm_pct": 10.0,
+        "unseen_peak_stop_pct": 25.0
+      },
+      "band_hz": [
+        10.0,
+        2000.0
+      ]
+    },
+    "reference_sha256": "2bc4c46e342724422f50a154c0cce12c5d8d2ca27999c153a4733fb9a3c3e753",
+    "record_len": 4096,
+    "section_start": 410,
+    "section_len": 2048,
+    "fs_hz": 8192.0,
+    "band_hz": [
+      10.0,
+      2000.0
+    ],
+    "station": {
+      "fs_hz": 8192.0,
+      "block_frames": 128,
+      "cover_frames": 4096,
+      "derived_lag_frames": 4096
+    },
+    "quiet_frames": 4224,
+    "lag_frames": 2,
+    "lag_source": "measured",
+    "identification": {
+      "level_rule": "first_rung_drive",
+      "level_db_setting": -20.0,
+      "probe_drive_vrms": 0.002,
+      "probe_control_level_db": [
+        -29.300314379930473,
+        -29.883965527826497,
+        -29.096471387440875,
+        -30.656598375590494
+      ],
+      "steps": [
+        {
+          "drive_vrms": [
+            0.006324555320336759,
+            0.006324555320336759,
+            0.006324555320336759,
+            0.006324555320336759
+          ],
+          "control_level_db": [
+            -19.304743832509725,
+            -19.89059656691029,
+            -19.10182748220994,
+            -20.66217801729318
+          ]
+        },
+        {
+          "drive_vrms": [
+            0.02,
+            0.02,
+            0.02,
+            0.02
+          ],
+          "control_level_db": [
+            -9.305835769088889,
+            -9.891161895893196,
+            -9.102855754446267,
+            -10.66350378667256
+          ]
+        }
+      ],
+      "drive_vrms": [
+        0.039471433661252366,
+        0.047054415001948235,
+        0.054474780419784104,
+        0.056997205728870605
+      ],
+      "control_level_db": [
+        -2.1690691794452968,
+        -2.1371684851124204,
+        -0.8918581326964768,
+        -1.682246355154133
+      ],
+      "level_db": -1.7200855381020816,
+      "grid_points": 128,
+      "grid_df_hz": 64.0,
+      "blocks": 63,
+      "overlap": 0.5,
+      "coherence_floor": 0.1,
+      "trusted_pct": [
+        96.7741935483871,
+        96.7741935483871,
+        96.7741935483871,
+        96.7741935483871
+      ],
+      "probe_frames": 32768,
+      "frames": 4096,
+      "seconds": 16.625
+    },
+    "prediction": {
+      "controls": [
+        {
+          "channel": "1",
+          "unreachable_pct": 0.05405672700547561,
+          "not_judged_pct": 0.0365352235438072,
+          "unreachable_total_pct": 0.06524532392394147,
+          "gate_pct": 25.0,
+          "held": false,
+          "peak_velocity": 0.008978165478511078,
+          "displacement_pkpk": 9.679314663132244e-6,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all",
+          "kinematics_over": false,
+          "choice": null
+        },
+        {
+          "channel": "2",
+          "unreachable_pct": 0.014376650549098612,
+          "not_judged_pct": 0.02949520646712564,
+          "unreachable_total_pct": 0.03281242577970365,
+          "gate_pct": 25.0,
+          "held": false,
+          "peak_velocity": 0.008985950393992321,
+          "displacement_pkpk": 9.14855916730571e-6,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all",
+          "kinematics_over": false,
+          "choice": null
+        },
+        {
+          "channel": "3",
+          "unreachable_pct": 0.03457437174699602,
+          "not_judged_pct": 0.032505829031942185,
+          "unreachable_total_pct": 0.04745541173304344,
+          "gate_pct": 25.0,
+          "held": false,
+          "peak_velocity": 0.00899440097539475,
+          "displacement_pkpk": 9.327819213765054e-6,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.0 % is unreachable on the trusted lines, 0.0 % in all",
+          "kinematics_over": false,
+          "choice": null
+        },
+        {
+          "channel": "4",
+          "unreachable_pct": 0.06516837210307093,
+          "not_judged_pct": 0.03981125634005808,
+          "unreachable_total_pct": 0.0763665689548616,
+          "gate_pct": 25.0,
+          "held": false,
+          "peak_velocity": 0.008983970296445345,
+          "displacement_pkpk": 9.847080979374352e-6,
+          "note": "1 of the band's 31 lines are not trusted for this control: 0.0 % of its reference is there, which the identification cannot see; 0.1 % is unreachable on the trusted lines, 0.1 % in all",
+          "kinematics_over": false,
+          "choice": null
+        }
+      ],
+      "drives": [
+        {
+          "channel": "5",
+          "peak_v": 0.2017974729400019,
+          "rms_v": 0.0626859537417247,
+          "ceiling_v": 10.0,
+          "over_ceiling": false
+        },
+        {
+          "channel": "6",
+          "peak_v": 0.3450749554252913,
+          "rms_v": 0.07316763186094048,
+          "ceiling_v": 10.0,
+          "over_ceiling": false
+        },
+        {
+          "channel": "7",
+          "peak_v": 0.32851665444321976,
+          "rms_v": 0.0935435778312969,
+          "ceiling_v": 10.0,
+          "over_ceiling": false
+        },
+        {
+          "channel": "8",
+          "peak_v": 0.4570643148406871,
+          "rms_v": 0.09840841702113644,
+          "ceiling_v": 10.0,
+          "over_ceiling": false
+        }
+      ],
+      "grid_df_hz": 64.0,
+      "condition": [
+        null,
+        2.544616049361051,
+        2.7480801006450153,
+        1.9787442915557227,
+        2.1788907850352635,
+        2.4403311573200814,
+        2.556478978167517,
+        2.6584524897435244,
+        2.485495079151841,
+        2.0139980470830254,
+        2.346454107922648,
+        2.0779025147323043,
+        2.116510075157483,
+        1.9376563654916976,
+        2.022740820236448,
+        2.577380639709579,
+        2.740439041282791,
+        3.7475539768839137,
+        4.121806239201,
+        3.232984458429947,
+        2.6159940299005777,
+        2.2865061629433256,
+        2.192740400440519,
+        3.256407386332775,
+        4.029172426386947,
+        6.371119463303994,
+        6.617703088012511,
+        5.26659398118986,
+        4.1742442531957815,
+        3.918842537429353,
+        3.578671718136656,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "held": false,
+      "trusted_pct": 96.7741935483871
+    },
+    "hold_answers": [],
+    "plays": [
+      {
+        "play_index": 1,
+        "kind": "seed",
+        "rung_db": 0.0,
+        "plays_at_rung": 1,
+        "verdict": {
+          "passed": false,
+          "global_rms_error_pct": 23.0520575904953,
+          "controls": [
+            {
+              "passed": false,
+              "rms_error_pct": 35.384883366149644,
+              "peak_error_pct": 27.724077388621208,
+              "spectral_error_db": 28.40319331765054
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 12.256929952997458,
+              "peak_error_pct": 7.658340609444505,
+              "spectral_error_db": 32.23043318898446
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 22.250269458380497,
+              "peak_error_pct": 13.24026370709402,
+              "spectral_error_db": 28.905422321011397
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 15.106048834915178,
+              "peak_error_pct": 10.16502314799,
+              "spectral_error_db": 27.660705216348106
+            }
+          ]
+        },
+        "readings": {
+          "controls": [
+            {
+              "channel": "1",
+              "passed": false,
+              "rms_error_pct": 35.384883366149644,
+              "peak_error_pct": 27.724077388621208,
+              "spectral_error_db": 28.40319331765054,
+              "short_time_rms_db": 0.3785619117048626,
+              "correlation": 0.9391688674008416
+            },
+            {
+              "channel": "2",
+              "passed": true,
+              "rms_error_pct": 12.256929952997458,
+              "peak_error_pct": 7.658340609444505,
+              "spectral_error_db": 32.23043318898446,
+              "short_time_rms_db": -0.31142841053168197,
+              "correlation": 0.9928372805038204
+            },
+            {
+              "channel": "3",
+              "passed": true,
+              "rms_error_pct": 22.250269458380497,
+              "peak_error_pct": 13.24026370709402,
+              "spectral_error_db": 28.905422321011397,
+              "short_time_rms_db": -0.4309708197095298,
+              "correlation": 0.9751316301479984
+            },
+            {
+              "channel": "4",
+              "passed": true,
+              "rms_error_pct": 15.106048834915178,
+              "peak_error_pct": 10.16502314799,
+              "spectral_error_db": 27.660705216348106,
+              "short_time_rms_db": 0.11375451160530026,
+              "correlation": 0.9887895263018532
+            }
+          ],
+          "monitors": [],
+          "global_rms_error_pct": 23.0520575904953,
+          "opposition_ratio": 1.000000000000976,
+          "max_drive_share_pct": 34.93881049464259,
+          "condition_max": null
+        },
+        "limited": false,
+        "law_misses": 0,
+        "law_fault": null,
+        "trip": null,
+        "alarms": [
+          {
+            "kind": "envelope",
+            "channel": "1",
+            "value": 0.864674787476941,
+            "bound": 0.8605112428420223,
+            "at_frame": 824
+          }
+        ],
+        "law_call": {
+          "call": "seed",
+          "took_s": 0.0,
+          "budget_s": 4.0,
+          "used": true,
+          "miss": null,
+          "miss_segment": null,
+          "values": [
+            {
+              "key": "corrected_lines",
+              "value": 928.0
+            },
+            {
+              "key": "clamped_lines",
+              "value": 0.0
+            },
+            {
+              "key": "peak_scale",
+              "value": 1.0
+            },
+            {
+              "key": "dropped_lines",
+              "value": 0.0
+            }
+          ],
+          "model_report": null,
+          "law_flagged": false,
+          "limited_by": [],
+          "peak_rise_db": null,
+          "line_rise_db": null
+        },
+        "lag_frames": 2,
+        "full_level_drive_rms": 0.08324308915371699,
+        "unseen_drive": {
+          "share_pct": 8.82687074785963e-13,
+          "peak_v": [
+            3.039769493100017e-8,
+            4.4699089911579684e-8,
+            9.37655742368961e-8,
+            5.0005452393783164e-8
+          ],
+          "peak_pct": [
+            3.039769493100017e-7,
+            4.4699089911579675e-7,
+            9.376557423689608e-7,
+            5.000545239378316e-7
+          ]
+        }
+      },
+      {
+        "play_index": 2,
+        "kind": "play",
+        "rung_db": 0.0,
+        "plays_at_rung": 2,
+        "verdict": {
+          "passed": false,
+          "global_rms_error_pct": 18.97009241323755,
+          "controls": [
+            {
+              "passed": false,
+              "rms_error_pct": 28.594741438861263,
+              "peak_error_pct": 21.573629253555595,
+              "spectral_error_db": -14.591152841537156
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 10.136260350217478,
+              "peak_error_pct": 6.3162826426548175,
+              "spectral_error_db": 21.03103684392338
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 19.054490031243144,
+              "peak_error_pct": 11.230296495071851,
+              "spectral_error_db": 11.681580850197545
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 12.489237940765484,
+              "peak_error_pct": 8.36319399620904,
+              "spectral_error_db": -20.760325286119695
+            }
+          ]
+        },
+        "readings": {
+          "controls": [
+            {
+              "channel": "1",
+              "passed": false,
+              "rms_error_pct": 28.594741438861263,
+              "peak_error_pct": 21.573629253555595,
+              "spectral_error_db": -14.591152841537156,
+              "short_time_rms_db": -0.10908938268076512,
+              "correlation": 0.9588076933806352
+            },
+            {
+              "channel": "2",
+              "passed": true,
+              "rms_error_pct": 10.136260350217478,
+              "peak_error_pct": 6.3162826426548175,
+              "spectral_error_db": 21.03103684392338,
+              "short_time_rms_db": -0.2639119883729301,
+              "correlation": 0.9951555646883166
+            },
+            {
+              "channel": "3",
+              "passed": true,
+              "rms_error_pct": 19.054490031243144,
+              "peak_error_pct": 11.230296495071851,
+              "spectral_error_db": 11.681580850197545,
+              "short_time_rms_db": -0.39624303879224054,
+              "correlation": 0.9819469342203928
+            },
+            {
+              "channel": "4",
+              "passed": true,
+              "rms_error_pct": 12.489237940765484,
+              "peak_error_pct": 8.36319399620904,
+              "spectral_error_db": -20.760325286119695,
+              "short_time_rms_db": 0.13570479053895784,
+              "correlation": 0.9924026218812524
+            }
+          ],
+          "monitors": [],
+          "global_rms_error_pct": 18.97009241323755,
+          "opposition_ratio": 1.000000000003044,
+          "max_drive_share_pct": 34.77360682891471,
+          "condition_max": null
+        },
+        "limited": false,
+        "law_misses": 0,
+        "law_fault": null,
+        "trip": null,
+        "alarms": [],
+        "law_call": {
+          "call": "iterate",
+          "took_s": 0.0,
+          "budget_s": 1.0,
+          "used": true,
+          "miss": null,
+          "miss_segment": null,
+          "values": [
+            {
+              "key": "corrected_lines",
+              "value": 928.0
+            },
+            {
+              "key": "clamped_lines",
+              "value": 0.0
+            },
+            {
+              "key": "peak_scale",
+              "value": 1.0
+            },
+            {
+              "key": "dropped_lines",
+              "value": 0.0
+            }
+          ],
+          "model_report": null,
+          "law_flagged": false,
+          "limited_by": [],
+          "peak_rise_db": 0.17241818517682017,
+          "line_rise_db": 0.7671766484431503
+        },
+        "lag_frames": 2,
+        "full_level_drive_rms": 0.08537869429820062,
+        "unseen_drive": {
+          "share_pct": 6.689631508482541e-12,
+          "peak_v": [
+            9.707015828837029e-8,
+            9.895023440179925e-8,
+            2.095596265301444e-7,
+            1.3068050195634524e-7
+          ],
+          "peak_pct": [
+            9.707015828837028e-7,
+            9.895023440179923e-7,
+            2.095596265301444e-6,
+            1.3068050195634525e-6
+          ]
+        }
+      },
+      {
+        "play_index": 3,
+        "kind": "play",
+        "rung_db": 0.0,
+        "plays_at_rung": 3,
+        "verdict": {
+          "passed": true,
+          "global_rms_error_pct": 15.746476555791372,
+          "controls": [
+            {
+              "passed": true,
+              "rms_error_pct": 23.36604983996771,
+              "peak_error_pct": 16.638166425701954,
+              "spectral_error_db": 16.425628698753208
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 8.404025408748602,
+              "peak_error_pct": 5.201797271262332,
+              "spectral_error_db": 18.682073351485432
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 16.344043723780945,
+              "peak_error_pct": 9.544690150232311,
+              "spectral_error_db": 13.674735677805891
+            },
+            {
+              "passed": true,
+              "rms_error_pct": 10.39607754641654,
+              "peak_error_pct": 6.76751527609118,
+              "spectral_error_db": 11.415063388194424
+            }
+          ]
+        },
+        "readings": {
+          "controls": [
+            {
+              "channel": "1",
+              "passed": true,
+              "rms_error_pct": 23.36604983996771,
+              "peak_error_pct": 16.638166425701954,
+              "spectral_error_db": 16.425628698753208,
+              "short_time_rms_db": -0.25698759427403955,
+              "correlation": 0.9723182901448932
+            },
+            {
+              "channel": "2",
+              "passed": true,
+              "rms_error_pct": 8.404025408748602,
+              "peak_error_pct": 5.201797271262332,
+              "spectral_error_db": 18.682073351485432,
+              "short_time_rms_db": -0.21960570443370184,
+              "correlation": 0.9966927350085856
+            },
+            {
+              "channel": "3",
+              "passed": true,
+              "rms_error_pct": 16.344043723780945,
+              "peak_error_pct": 9.544690150232311,
+              "spectral_error_db": 13.674735677805891,
+              "short_time_rms_db": -0.35929987210853076,
+              "correlation": 0.9868464447628704
+            },
+            {
+              "channel": "4",
+              "passed": true,
+              "rms_error_pct": 10.39607754641654,
+              "peak_error_pct": 6.76751527609118,
+              "spectral_error_db": 11.415063388194424,
+              "short_time_rms_db": 0.1480099506019016,
+              "correlation": 0.9947902293131828
+            }
+          ],
+          "monitors": [],
+          "global_rms_error_pct": 15.746476555791372,
+          "opposition_ratio": 1.000000000005134,
+          "max_drive_share_pct": 34.38560496090671,
+          "condition_max": null
+        },
+        "limited": false,
+        "law_misses": 0,
+        "law_fault": null,
+        "trip": null,
+        "alarms": [],
+        "law_call": {
+          "call": "iterate",
+          "took_s": 0.0,
+          "budget_s": 1.0,
+          "used": true,
+          "miss": null,
+          "miss_segment": null,
+          "values": [
+            {
+              "key": "corrected_lines",
+              "value": 928.0
+            },
+            {
+              "key": "clamped_lines",
+              "value": 0.0
+            },
+            {
+              "key": "peak_scale",
+              "value": 1.0
+            },
+            {
+              "key": "dropped_lines",
+              "value": 0.0
+            }
+          ],
+          "model_report": null,
+          "law_flagged": false,
+          "limited_by": [],
+          "peak_rise_db": 0.7766018366344873,
+          "line_rise_db": 0.6454774562083908
+        },
+        "lag_frames": 2,
+        "full_level_drive_rms": 0.08752151939764029,
+        "unseen_drive": {
+          "share_pct": 1.7883650884686655e-11,
+          "peak_v": [
+            1.1775240764031509e-7,
+            1.8522817233967706e-7,
+            3.127704305688393e-7,
+            2.476432055507849e-7
+          ],
+          "peak_pct": [
+            1.1775240764031509e-6,
+            1.852281723396771e-6,
+            3.127704305688393e-6,
+            2.4764320555078492e-6
+          ]
+        }
+      }
+    ],
+    "rung_drives": [
+      {
+        "rung_db": 0.0,
+        "play_index": 3
+      }
+    ],
+    "check_perturbation": null,
+    "best_full_level": null,
+    "trips": [],
+    "end": {
+      "outcome": "completed",
+      "reason": "completed",
+      "detail": "full level passed",
+      "trip": null
+    },
+    "law": {
+      "descriptor": {
+        "id": "matrix",
+        "name": "matrix",
+        "version": "0.1.0",
+        "sha256": null,
+        "params": {
+          "gain": 0.25,
+          "regularization": "tikhonov",
+          "floor": 0.01,
+          "floor_relative_to": "band",
+          "condition_limit": 1000.0,
+          "start_scale_db": 0.0,
+          "max_db_per_play": 120.0,
+          "max_peak_db_per_play": 120.0,
+          "growth_floor_db": 40.0
+        }
+      },
+      "kind": "builtin",
+      "manifest": {
+        "shapes": [
+          "Square",
+          "MoreControlsThanDrives",
+          "FewerControlsThanDrives"
+        ],
+        "changes_model": false,
+        "max_record_len": 1048576,
+        "segmented": true,
+        "values": [
+          "corrected_lines",
+          "clamped_lines",
+          "peak_scale",
+          "dropped_lines"
+        ]
+      },
+      "check": null
+    },
+    "law_calls": null
+  },
+  "streams": {
+    "inputs": {
+      "frames": 336,
+      "drops": 0,
+      "gaps": 0,
+      "fault": null,
+      "cut_from_frames": 173824
+    },
+    "drives": {
+      "frames": 336,
+      "drops": 0,
+      "gaps": 0,
+      "fault": null,
+      "cut_from_frames": 173824
+    }
+  }
+}

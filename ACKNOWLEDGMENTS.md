@@ -12,6 +12,7 @@ purpose:
 | --- | --- | --- |
 | This page | Thanks and provenance, freely given, at the authors' discretion | Here, and on hertzforge.com/credits.html |
 | The terms of the work itself, and of every contribution to it | MIT | [`LICENSE`](LICENSE) |
+| Who wrote it | Authorship, and the copyright that goes with it | [`CONTRIBUTORS.md`](CONTRIBUTORS.md) |
 | Third-party licenses | Attribution the dependencies require | [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) |
 
 Being named here is not a claim on anything, authorship, ownership or otherwise, and it is not an
@@ -21,7 +22,8 @@ affiliation: no one named here endorses Hertzforge or is responsible for it.
 
 ## Authors
 
-Hertzforge is written by Brandon Zwink and Kevin Cross, who hold the copyright in it; see
+Hertzforge is written by Brandon Zwink, Kevin Cross and the contributors listed in
+[`CONTRIBUTORS.md`](CONTRIBUTORS.md), each of whom holds the copyright in what they wrote; see
 [`LICENSE`](LICENSE).
 
 
@@ -75,6 +77,14 @@ way.
 - **F. J. Harris**, "On the Use of Windows for Harmonic Analysis with the Discrete Fourier
   Transform", Proceedings of the IEEE, 1978: how far a tone leaks into the lines beside it, which
   sets the width Mixed Mode leaves out of the floor's average around each tone.
+- **Zhang Buyun, Wang Ruochen and Zeng Falin**, "MIMO random plus sine vibration test J-impedance
+  composite control algorithm" (in Chinese), Journal of Vibration, Measurement and Diagnosis
+  37(6), 2017, pages 1089 to 1094: the one published control scheme with equations found for sine
+  tones on random with several shakers, for two shakers and dwelling tones. MIMO Mixed Mode does
+  not implement it; it is the published point the module's own composition was read against. That
+  composition runs a multiple-shaker random law on the floor and a multiple-shaker sine law on
+  each tone, with one drive budget per shaker shared between them, and is offered as a place to
+  try laws on an open problem, each piece held to a closed-form case in its tests.
 - **D. O. Smallwood**, the multiple-shaker random control papers: "Multiple Shaker Random Vibration
   Control: An Update", Proceedings of the IEST, 1999, the source of the default law's closed-loop
   correction of a factor of the reference and its per-loop limits; "Random Vibration Testing of
@@ -95,13 +105,45 @@ way.
   Vibration Testing", Experimental Techniques, 2020: the shape-constrained law.
 - **R. Schultz**, "A Demonstration of Force Estimation and Regularization Methods for Multi-Shaker
   Testing", IMAC proceedings: the regularization choices and the condition-number limit of the
-  identification gate.
+  identification gate; and, in IMAC XXXVII, 2019, the independent-drive solve with a negative level
+  set to zero and the rescale of the target from the estimated responses, both independent-drive
+  laws.
+- **R. L. Mayes and D. P. Rohe**, "Physical Vibration Simulation of an Acoustic Environment with
+  Six Shakers on an Industrial Structure", IMAC XXXIV, 2016: the independent-drives law, its real
+  system of squared magnitudes, the Tikhonov pseudo-inverse and its constant, the feedback
+  iteration and its limit of +100 and -67 percent per loop.
+- **J. S. Cap, S. Norman and D. O. Smallwood**, "The Derivation of Multiple-Input-Multiple Output
+  (MIMO) Acoustic Test Specifications to Simulate a Missile Flight", 86th Shock and Vibration
+  Symposium, 2015, Appendix A: the nearly-independent-drives law, the response of independent
+  drives rescaled to the specified autospectra, keeping its coherence and phase, which they credit
+  to D. O. Smallwood, "A Revised Algorithm for Minimum Input Trace to a Multiple-Input /
+  Multiple-Output System (MIMO) to Match the Output Autospectral Densities", 85th Shock and
+  Vibration Symposium, 2014.
 - **P. M. Daborn, C. Roberts, D. J. Ewins and P. R. Ind**, "Next-Generation Random Vibration
   Tests", IMAC XXXII, 2014: the buzz-test method, matching the structure's own coherence and
   phase, as described by Schultz.
 - **N. Hunter, K. Cross and G. Nelson**, "The Cross Spectrum in Multiple Input Multiple Response
   Vibration Testing", IMAC proceedings: which references a signal can have, entering one as
-  autospectra, coherence and phase, and the eigenvalue clamp that repairs one that cannot be had.
+  autospectra, coherence and phase, and the eigenvalue clamp that repairs one that cannot be had;
+  and the nearly independent drive algorithm, its name, its diagonal solve and the rule that a
+  negative drive level is set to zero, for both independent-drive laws.
+- **N. Hunter**, "The Independent Drive Law, Step by Step", an unpublished note, 18 November 2026,
+  private communication, 2026, used with his permission: four refinements of the independent
+  drive law, the defaults of the independent-drives and nearly-independent-drives laws: the solve
+  weighted by each control's target, and non-negative least squares in place of setting a negative
+  level to zero (both laws); the exactness test that keeps independent drives on a line they meet
+  exactly, and the level set that scales the first drive to the total specified power (nearly
+  independent drives); and the open loop form of the nearly-independent-drives law, his law as his
+  note runs it.
+- **N. Hunter**, "The Broyden Congruence Law, Step by Step", an unpublished note, 17 November 2026,
+  private communication, 2026, used with his permission: the Broyden congruence law, his law: the
+  first drive from the inverse of the reference, each later drive the last one multiplied by a gain
+  and turned by a phase per drive, the sensitivity of the log response to those gains from the
+  frequency response and corrected each loop by a damped secant update, the model anchor, the
+  common level split, the ridge solve, the step limit and the ceiling.
+- **C. G. Broyden**, "A Class of Methods for Solving Nonlinear Simultaneous Equations",
+  Mathematics of Computation 19, 1965: the secant update the Broyden congruence law corrects its
+  sensitivity with.
 - **L. Jacobs, M. Ross, G. Tipton, G. Nelson, K. Cross, N. Hunter and J. Harvie**, "6-DOF Shaker
   Test Input Derivation from Field Test" and "Experimental Execution of 6DOF Tests Derived from
   Field Tests", IMAC XXXV, 2017: six degree-of-freedom references from field data.
@@ -135,6 +177,20 @@ way.
   Golub and V. Pereyra**, "The Differentiation of Pseudo-Inverses and Nonlinear Least Squares
   Problems Whose Variables Separate", SIAM Journal on Numerical Analysis, 1973: the modal fit of the
   identified system that the laws' tracked model option starts from.
+- **B. Peeters, H. Van der Auweraer, P. Guillaume and J. Leuridan**, "The PolyMAX
+  Frequency-Domain Method: A New Standard for Modal Parameter Estimation?", Shock and Vibration 11,
+  2004, and **P. Guillaume, P. Verboven, S. Vanlanduit, H. Van der Auweraer and B. Peeters**, "A
+  Poly-Reference Implementation of the Least-Squares Complex Frequency-Domain Estimator", IMAC
+  XXI, 2003: the poly-reference least-squares complex frequency-domain estimate of the poles
+  (pLSCF) that the `followed_poles` law's modal fit starts from; and **D. J. Ewins**, *Modal
+  Testing: Theory, Practice and Application*, 2000: the least-squares frequency-domain fit of the
+  mode shapes to those poles (LSFD).
+- **M. W. Trethewey and J. A. Cafeo**, "Tutorial: Signal Processing Aspects of Structural Impact
+  Testing", International Journal of Analytical and Experimental Modal Analysis, 1992, **W. A.
+  Fladung**, "Windows Used for Impact Testing", Proceedings of IMAC XV, 1997, and **P. Avitabile**,
+  "Modal Space" column, Experimental Techniques, February 2002: the force window and the exponential
+  window of the Modal Test, the damping the exponential window adds and its correction, the rule
+  that a force window never cures a double impact, and burst random as the Modal Test plays it.
 - **MIL-STD-810H**, Method 516.8 (Shock) and Method 527.2 (Multi-Exciter Test), and **IEC
   60068-2-27**, *Environmental testing, Part 2-27: Tests, Test Ea and guidance: Shock*: the
   classical pulses and their tolerances, the SRS tolerance and the effective duration window each

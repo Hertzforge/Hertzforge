@@ -77,17 +77,37 @@ def shared_columns(a: ShapeSet, b: ShapeSet
     return ours, theirs, np.array(signs)
 
 
+def _participation(shapes: ShapeSet) -> set[str]:
+    """The DOFs of an unscaled set whose values are on another scale than its
+    shapes': those a fit measured only as references."""
+    if not getattr(shapes, 'unscaled', False):
+        return set()
+    return {_split_sign(dof)[0] for dof in getattr(shapes, 'reference_only', ())}
+
+
 def cross_mac(a: ShapeSet, b: ShapeSet) -> np.ndarray:
     """MAC between two shape sets, on the DOFs they share.
 
     The sets do not have to cover the same DOFs, list them in the same
     order or write them with the same signs; each shape is limited to the
-    shared DOFs before the comparison. Rows are `a`'s modes and columns are `b`'s. Raises
-    ValueError when the sets share no DOFs.
+    shared DOFs before the comparison. An unscaled set's `reference_only`
+    DOFs are left out: they hold the references' participation, on a scale
+    of their own, and with them in a MAC reads a good fit as a poor one.
+    Rows are `a`'s modes and columns are `b`'s. Raises ValueError when the
+    sets share no DOFs, or none but those.
     """
     ours, theirs, signs = shared_columns(a, b)
     if not ours:
         raise ValueError('the shape sets share no DOFs')
+    left_out = _participation(a) | _participation(b)
+    if left_out:
+        keep = [n for n, column in enumerate(ours)
+                if _split_sign(a.coordinate[column])[0] not in left_out]
+        if not keep:
+            raise ValueError('the shape sets share only DOFs an unscaled fit measured as '
+                             'references alone, whose values are not on its shapes\' scale')
+        ours, theirs, signs = ([ours[n] for n in keep], [theirs[n] for n in keep],
+                               signs[keep])
     return mac_matrix(a.shape_matrix[:, ours], b.shape_matrix[:, theirs] * signs)
 
 
@@ -473,6 +493,14 @@ class ShapeSet:
             mass-normalized scale. Shapes and MACs are not affected, but
             the modal masses are only a convention, and comparisons do
             not report a scale factor from them.
+        reference_only: The DOFs a fit measured only as references, in
+            the order of `coordinate`. Their values come from the
+            references' participation: a residue is the product of a
+            response's value and a reference's, so without a drive point
+            to measure the split, the two parts of a shape are each on a
+            scale of their own. The values are kept, since the synthesis
+            and Edit Fit need them, and `cross_mac` leaves these DOFs out
+            of an unscaled set.
     """
 
     def __init__(self, frequency: ArrayLike, damping: ArrayLike,
@@ -482,7 +510,8 @@ class ShapeSet:
                  mass_unit: str | None = None,
                  description: Sequence[str] | None = None,
                  unscaled: bool = False,
-                 modal_damping: ArrayLike | None = None) -> None:
+                 modal_damping: ArrayLike | None = None,
+                 reference_only: Sequence[str] | None = None) -> None:
         # True when the fit had no drive point to pin the
         # mass-normalized scale: shapes and MACs are fine, modal
         # masses are a convention, not physics
@@ -539,6 +568,12 @@ class ShapeSet:
         self.mass_unit: str | None = mass_unit or None
         if self.mass_unit is not None:
             si_factor(self.mass_unit, 'mass')  # validates
+        held = set(_dofs(reference_only or [], 'reference_only'))
+        outside = held - set(self.coordinate)
+        if outside:
+            raise ValueError(f'reference_only names {min(outside)}, which is not in '
+                             'coordinate')
+        self.reference_only: list[str] = [dof for dof in self.coordinate if dof in held]
         self._sort_by_frequency()
 
 
@@ -589,9 +624,33 @@ class ShapeSet:
         self.description = [self.description[i] for i in order]
 
     def _dof_lookup(self):
-        """{base DOF: (column, sign)} — '101X-' is minus the '101X+' column."""
-        return {base: (i, sign) for i, (base, sign) in
-                enumerate(_split_sign(dof) for dof in self.coordinate)}
+        """{base DOF: (column, sign)} — '101X-' is minus the '101X+' column.
+        Callers read it and never change it."""
+        # a model's set holds hundreds of thousands of DOFs, and one selection looks them up
+        # many times (what the set can be expanded with, what it can be transformed by), so
+        # the lookup is kept with the set while its DOF list is the same one
+        held = self.coordinate
+        kept = getattr(self, '_lookup_kept', None)
+        if kept is not None and kept[0] is held and kept[1] == len(held):
+            return kept[2]
+        lookup = {base: (i, sign) for i, (base, sign) in
+                  enumerate(_split_sign(dof) for dof in held)}
+        self._lookup_kept = (held, len(held), lookup)
+        return lookup
+
+    def _parsed_dofs(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Each DOF's node, axis and sign (`deform.parse_dofs`), kept with the set while its
+        DOF list is the same one: a model's set holds hundreds of thousands of DOFs, and
+        a projection onto a test's DOFs reads them each time the modes picked change."""
+        from ..deform import parse_dofs
+
+        held = self.coordinate
+        kept = getattr(self, '_parsed_kept', None)
+        if kept is not None and kept[0] is held and kept[1] == len(held):
+            return kept[2]
+        parsed = parse_dofs(held)
+        self._parsed_kept = (held, len(held), parsed)
+        return parsed
 
     def auto_mac(self) -> np.ndarray:
         """The MAC of every mode against every other mode; the diagonal is 1."""
@@ -828,6 +887,37 @@ class ShapeSet:
         self.comment = [self.comment[i] for i in keep]
         self.description = [self.description[i] for i in keep]
 
+    def kept(self, modes: Sequence[int] | None) -> ShapeSet:
+        """A copy holding only `modes`, in the set's order and once each;
+        the set itself when `modes` is None. The modes picked in the tree
+        are what an action reads.
+
+        Parameters
+        ----------
+        modes : sequence of int or None
+            Which modes to keep, by zero-based index.
+
+        Returns
+        -------
+        ShapeSet
+            The copy, or the set itself for None.
+
+        Raises
+        ------
+        ValueError
+            For a mode the set does not have, or an empty `modes`
+            (`picked_modes`).
+        """
+        from copy import deepcopy
+
+        if modes is None:
+            return self
+        chosen = set(picked_modes(self, modes))
+        copy = deepcopy(self)
+        if len(chosen) < self.num_shapes:
+            copy.delete_modes([k for k in range(self.num_shapes) if k not in chosen])
+        return copy
+
     @property
     def num_shapes(self) -> int:
         """How many mode shapes the set holds."""
@@ -951,6 +1041,14 @@ class ShapeSet:
             label += f', {self.damping[i] * 100:.3g}% damping'
         return label
 
+    def __getstate__(self) -> dict[str, Any]:
+        # a copy, or a preview of an operation on one, leaves out the DOF lookup it can build
+        # again: for a model of hundreds of thousands of DOFs it is a dictionary as large, and
+        # copying it took longer than building it. The parsed DOFs are arrays and are kept
+        state = dict(self.__dict__)
+        state.pop('_lookup_kept', None)
+        return state
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ShapeSet):
             return NotImplemented
@@ -1046,3 +1144,27 @@ def synthesize_overlay(shapes: ShapeSet, frf: Any,
     used = modes if modes is not None else range(shapes.num_shapes)
     overlay.mode_frequencies = [float(shapes.frequency[m]) for m in used]
     return overlay
+
+
+def picked_modes(shapes: ShapeSet, modes: Sequence[int] | None) -> list[int]:
+    """The modes asked for, by index from zero, sorted and once each;
+    every mode when `modes` is None.
+
+    Raises
+    ------
+    ValueError
+        If the set has no modes, a mode is not in it, or none is asked
+        for.
+    """
+    if shapes.num_shapes == 0:
+        raise ValueError('the set has no modes')
+    if modes is None:
+        return list(range(shapes.num_shapes))
+    chosen = sorted({int(k) for k in modes})
+    outside = [k + 1 for k in chosen if not 0 <= k < shapes.num_shapes]
+    if outside:
+        raise ValueError(f'the set has {shapes.num_shapes} modes; mode '
+                         f'{outside[0]} is not one of them')
+    if not chosen:
+        raise ValueError('no modes are picked')
+    return chosen
