@@ -45,7 +45,7 @@ EXPECTED = {
                     'outcome': 'completed: The run completed its time at full level'},
     'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
              'counts': ('3 sweep passes',), 'outcome': 'completed: Test complete'},
-    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 9.0 s',
+    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 10.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
                         'levels': 'no level change in the run record',
@@ -201,7 +201,7 @@ def test_the_mixed_template_shows_each_part_with_its_unit(projects):
 def test_the_explorer_template_gives_the_survey_and_steering(projects):
     _html, _blocks, text = _page(projects['explorer'], _report(projects['explorer']))
     assert '1 point (200 Hz 0 g peak); the highest 0 g peak at 200 Hz' in text
-    assert 'at 3.0 s: steer: 0.1 V pk' in text
+    assert 'at 4.0 s: steer: 0.1 V pk' in text
     assert 'channel 1 0 g rms' in text and 'measured frequency not recorded' in text
 
 
