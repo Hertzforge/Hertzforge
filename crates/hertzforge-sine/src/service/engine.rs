@@ -1248,10 +1248,17 @@ impl SineProcessStep {
             SchedulerState::Sweep(s) => s.done(),
             SchedulerState::Dwell(d) => d.done(),
             SchedulerState::StepSine(s) => s.done(),
-            SchedulerState::Rstd(r) => matches!(
-                r.state(),
-                crate::scheduler::RstdState::Complete | crate::scheduler::RstdState::Failed
-            ),
+            // A failed search is not the schedule met: the service ends the
+            // run on it as a fault ([`Self::rstd_search_failed`]).
+            SchedulerState::Rstd(r) => matches!(r.state(), crate::scheduler::RstdState::Complete),
+        }
+    }
+
+    /// Whether the RSTD search ended without finding a resonance in its band.
+    pub fn rstd_search_failed(&self) -> bool {
+        match &self.scheduler {
+            SchedulerState::Rstd(r) => matches!(r.state(), crate::scheduler::RstdState::Failed),
+            _ => false,
         }
     }
 

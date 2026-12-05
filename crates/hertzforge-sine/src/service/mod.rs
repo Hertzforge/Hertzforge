@@ -3546,6 +3546,18 @@ impl SineService {
     /// ladder reaches its full rung; FullLevel -> Stopped when the scheduler's
     /// completion target is met. Records level history on rung changes.
     fn advance_state_between_chunks(&mut self) -> Result<(), ServiceError> {
+        // A resonance search that found no resonance ends the run as a fault
+        // naming the search. It used to count as the schedule met: the run
+        // stopped "complete" with no dwell and nothing in the log saying why.
+        if self.step.as_ref().is_some_and(|s| s.rstd_search_failed()) {
+            let (lo, hi) = match &self.cfg.mode {
+                SineMode::Rstd(r) => r.band,
+                _ => (f64::NAN, f64::NAN),
+            };
+            return self.fault(&format!(
+                "the resonance search found no resonance between {lo} and {hi} Hz"
+            ));
+        }
         let (ladder_done, scheduler_done, level_db, sweeps, (op_moves, op_db)) = {
             let step = self.step.as_ref().unwrap();
             (

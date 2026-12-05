@@ -1968,8 +1968,11 @@ impl Actor {
             (RunState::Aborted, None) => {
                 let words = svc
                     .end_reason()
-                    .unwrap_or("the controller ended the run without a trip record")
-                    .to_owned();
+                    .unwrap_or("the controller ended the run without a trip record");
+                // The controller records its own faults as "fault: ..." (a
+                // resonance search that found nothing); the message says "fault"
+                // once.
+                let words = words.strip_prefix("fault: ").unwrap_or(words).to_owned();
                 self.end(
                     "fault",
                     "aborted",

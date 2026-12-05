@@ -636,7 +636,7 @@ fn a_schedule_completion_is_not_a_stop_command() {
     let svc = sine_svc(cfg, table_1ctrl(), sim_cfg(250.0, 20.0, fs), None).unwrap();
     let svc = run_full_auto(svc, 200);
     assert_eq!(svc.state(), RunState::Stopped, "the dwell completes");
-    let reason = svc.end_reason().unwrap_or_default();
+    let reason = svc.end_reason().unwrap_or_default().to_owned();
     assert!(
         reason.starts_with("schedule complete"),
         "the end names the schedule: {reason}"
@@ -3099,5 +3099,48 @@ fn dead_control_channel_aborts_even_while_notch_binds() {
         "a dead control channel (tracked -> 0) while the notch binds must trip \
          ServoFault - the servo-fault collapse detector is NOT gated on notch_binding; \
          got {trip:?}"
+    );
+}
+
+/// A resonance search that finds no resonance ends the run on a fault naming
+/// the search, not as a completed test. Before, the failed search counted as
+/// the schedule done: the run stopped "complete" with no dwell and nothing in
+/// the log saying why (the scheduler's own test says it must fail loudly).
+#[test]
+fn rstd_a_search_that_finds_no_resonance_is_not_a_completed_test() {
+    let fs = 16_384.0;
+    let profile = flat_profile_bands(150.0, 400.0, 0.2, 6.0, 12.0);
+    let mut cfg = sweep_cfg((150.0, 400.0), SweepRate::LogOctPerMin(30.0), profile);
+    cfg.mode = SineMode::Rstd(RstdConfig {
+        band: (150.0, 400.0),
+        level_db: -12.0,
+        rate: SweepRate::LogOctPerMin(60.0),
+        tracking_bw_hz: 25.0,
+        settle_k: 5.0,
+        dwell_mode: RstdDwellMode::PhaseTracked,
+        dwell_for: DwellFor::Seconds(0.2),
+    });
+    cfg.control_tick_frames = 32;
+    cfg.coherence_floor = 0.0;
+    // The plant's only mode is far above the band: the response rises across
+    // it with no peak inside.
+    let svc = sine_svc(cfg, table_1ctrl(), sim_cfg(3000.0, 20.0, fs), None).unwrap();
+    let svc = run_full_auto(svc, 400);
+    let log = svc.report_data().event_log.events().to_vec();
+    let found = log
+        .iter()
+        .any(|e| matches!(e.kind, hertzforge_sine::EventKind::RstdSearchDone { .. }));
+    assert!(!found, "the fixture found a resonance: {log:?}");
+    assert_eq!(
+        svc.state(),
+        RunState::Aborted,
+        "a failed search ended {:?}: {:?}",
+        svc.state(),
+        svc.end_reason()
+    );
+    let reason = svc.end_reason().unwrap_or_default().to_owned();
+    assert!(
+        reason.contains("fault") && reason.contains("resonance search"),
+        "{reason}"
     );
 }
