@@ -5,8 +5,8 @@
 #
 # 1. the shell (ui/, a static build the app serves to its window);
 # 2. the control service, release (`sds-control`, shipped beside the app);
-# 3. the Python runtime with the hertzforge package, and the plate test data
-#    (packaging/bundle_python.sh), shipped as resources;
+# 3. the Python runtime with the hertzforge package (packaging/bundle_python.sh),
+#    shipped as a resource;
 # 4. the app and its installers (`tauri build`): on macOS the .app and a .dmg, on
 #    Windows an NSIS installer, on Linux a .deb and an AppImage, unless --bundles
 #    names others (comma-separated, as `tauri build --bundles` takes them).
