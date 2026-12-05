@@ -110,6 +110,9 @@ def test_a_write_into_a_column_keeps_a_rows_rules(geometry):
     geometry.groups.names[0] = 7
     assert geometry.group_name[0] == '7'
     assert geometry.groups.names[0] == '7' and len(geometry.groups.names) == 1
+    assert geometry.groups.names == ['7'] and geometry.groups.names + ['x'] == ['7', 'x']
+    with pytest.raises(TypeError, match='add and delete through the view'):
+        geometry.groups.names.append('more')
 
 
 def test_a_row_reads_the_geometry_as_it_stands_now(geometry):

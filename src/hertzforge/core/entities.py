@@ -27,7 +27,8 @@ into a view's id column, or into a column the geometry keeps as a list
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections import UserList
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -187,34 +188,56 @@ class _IdColumn(np.ndarray):
             self._view[row].id = item
 
 
-class _ListColumn(Sequence):
+class _ListColumn(UserList):
     """A column the geometry keeps as a list (an element's nodes, a
-    name): read as the list is, and written row by row through
-    `EntityRow`, so each value takes its column's type."""
+    name): read, compared and copied as the geometry's own list is
+    (`data` is that list), and written row by row through `EntityRow`,
+    so each value takes its column's type. Its length is the geometry's
+    to change: adding and deleting go through the view."""
 
     def __init__(self, view: EntityView, attr: str, single: str) -> None:
         self._view, self._attr, self._single = view, attr, single
 
-    def __len__(self) -> int:
-        return len(getattr(self._view.geometry, self._attr))
+    @property
+    def data(self) -> list:
+        return getattr(self._view.geometry, self._attr)
 
+    # what is made from the column is a plain list of its own
     def __getitem__(self, key: Any) -> Any:
-        return getattr(self._view.geometry, self._attr)[key]
+        return self.data[key]
 
-    def __setitem__(self, key: int | slice, value: Any) -> None:
+    def __add__(self, other: Any) -> list:
+        return self.data + list(other)
+
+    def __radd__(self, other: Any) -> list:
+        return list(other) + self.data
+
+    def __mul__(self, count: int) -> list:
+        return self.data * count
+
+    __rmul__ = __mul__
+
+    def copy(self) -> list:
+        return list(self.data)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
         if isinstance(key, slice):
             rows = range(*key.indices(len(self)))
             values = list(value)
             if len(values) != len(rows):
                 raise ValueError(f'{len(values)} values for {len(rows)} '
-                                 f'{self._view.kind}')
+                                 f'{self._view.kind}; add and delete through the view')
             for row, item in zip(rows, values, strict=True):
                 setattr(self._view[row], self._single, item)
             return
         setattr(self._view[key], self._single, value)
 
-    def __repr__(self) -> str:
-        return repr(getattr(self._view.geometry, self._attr))
+    def _resized(self, *_args: Any, **_kwargs: Any) -> Any:
+        raise TypeError(f'a column of {self._view.kind} is not changed in length or '
+                        'order; add and delete through the view, write through a row')
+
+    __delitem__ = __iadd__ = __imul__ = append = insert = pop = remove = clear = _resized
+    reverse = sort = extend = _resized
 
 
 class EntityView:
