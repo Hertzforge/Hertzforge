@@ -648,7 +648,7 @@ fn a_schedule_completion_is_not_a_stop_command() {
         .map(|e| format!("{e:?}"))
         .filter(|t| t.contains("run ended"))
         .collect();
-    assert!(!ended.is_empty(), "the end is logged");
+    assert_eq!(ended.len(), 1, "the end is logged once: {ended:?}");
     for t in &ended {
         assert!(
             t.contains("schedule complete")

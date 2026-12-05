@@ -4542,9 +4542,10 @@ impl SineService {
         if self.step.is_some() && !self.drive_is_zero() {
             self.pump_ramp_to_zero();
         }
-        if self.state == RunState::Aborted {
-            // The ramp ended the run itself (the law's controlled stop): that
-            // end, and its reason, stand.
+        if matches!(self.state, RunState::Stopped | RunState::Aborted) {
+            // The ramp ended the run itself: the pump's two-phase stop once the
+            // drive reached zero, or the law's controlled stop. That end, and its
+            // reason, stand; a second would log the run's end twice.
             return Ok(());
         }
         self.finish_stopped(self.stop_cause);
