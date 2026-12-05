@@ -31,9 +31,9 @@ from hertzforge.core import findings as cf
 from hertzforge.core import run_log_model as model
 from hertzforge.core.data import Psd, Specification
 from hertzforge.core.report import Report
+from hertzforge.report import _report_payload, page, render_html
 from hertzforge.report import features as rf
 from hertzforge.report import findings as fd
-from hertzforge.report import page, render_html
 from hertzforge.report import skeleton as sk
 
 BOTH = ['skeleton_sections', 'findings']
@@ -49,9 +49,21 @@ def _render(report, objects=None, **kwargs):
                        **kwargs)
 
 
+def _edited(report, objects=None, **kwargs):
+    """The report as the shell's page is built from it
+    (`report.views.page_blocks`), as JSON text."""
+    return json.dumps(_report_payload(report, objects or {}, hertzforge.SI, edit=True,
+                                      **kwargs))
+
+
 def _head(html, number):
     """The html of the skeleton head numbered `number` on the page."""
-    for block in _payload(html)['blocks']:
+    return _head_in(_payload(html)['blocks'], number)
+
+
+def _head_in(blocks, number):
+    """The html of the skeleton head numbered `number` among `blocks`."""
+    for block in blocks:
         if block.get('html', '').startswith(
                 f'<h2 class="skeleton">{number}.'):
             return block['html']
@@ -683,15 +695,15 @@ def test_a_contradiction_stays_on_the_page():
     assert 'No deviations.' in html and 'D-1.' in html
 
 
-def test_the_edit_page_head_names_the_sections_block(run):
+def test_the_shells_page_head_names_the_sections_block(run):
     project, name = run
     report = project[name]
     blocks = [dict(block) for block in report.blocks]
     try:
         project.report_features(name, enable=BOTH)
         number = project.report_finding(name, kind='deviation')
-        data = _payload(_render(report, project, edit=True,
-                                object_groups=project.object_groups))
+        data = json.loads(_edited(report, project,
+                                  object_groups=project.object_groups))
         (head,) = [block for block in data['blocks']
                    if block.get('html', '').startswith(
                        '<h2 class="skeleton">9.')]
@@ -904,13 +916,13 @@ def test_without_a_run_log_the_register_and_page_are_as_before(tmp_path):
     project.detach_run_log(held)
     report = project[name]
     before = _render(report, project)
-    edit = _render(report, project, edit=True)
+    edit = _edited(report, project)
     with pytest.raises(ValueError, match='holds no run log extract; bring one '
                        'in with attach_run_log'):
         project.draft_findings_from_run_log(name)
     assert fd.register(report) == [] and fd.log_drafts(report) == []
     assert _render(report, project) == before
-    assert _render(report, project, edit=True) == edit
+    assert _edited(report, project) == edit
 
 
 def test_the_log_findings_are_offered_and_nothing_enters_the_register(
@@ -935,7 +947,7 @@ def test_the_log_findings_are_offered_and_nothing_enters_the_register(
     reading = _render(report, project)
     assert sk.OWED in _head(reading, 9) and fd.FROM_LOG not in reading
     assert 'D-1' not in _head(reading, 2)
-    head = _head(_render(report, project, edit=True), 9)
+    head = _head_in(json.loads(_edited(report, project))['blocks'], 9)
     assert sk.OWED in head and fd.FROM_LOG in head
     assert ('<strong>Proposed D-1.</strong> Deviation <span class="finding-'
             'where">(' + html.escape(f'{extract.cited()}, entry '

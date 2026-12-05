@@ -26,9 +26,9 @@ from hertzforge.core.data import (
     TimeHistory,
 )
 from hertzforge.core.report import Report
+from hertzforge.report import _report_payload, render_html
 from hertzforge.report import check_blocks as cb
 from hertzforge.report import features as rf
-from hertzforge.report import render_html
 
 SI = hertzforge.SI
 
@@ -41,6 +41,11 @@ def _payload(html):
 def _page(report, objects, **kwargs):
     return _payload(render_html(report, objects, unit_system=SI,
                                 **kwargs))['blocks']
+
+
+def _edited(report, objects):
+    """The blocks the shell's page is built from (`report.views.page_blocks`)."""
+    return _report_payload(report, objects, SI, edit=True)['blocks']
 
 
 def _heads(blocks):
@@ -128,9 +133,9 @@ def test_off_a_report_with_a_check_of_its_own_draws_the_page_it_was():
     cb.add(report, 'time_statistics', {'source': 'History'})
     assert render_html(report, objects) == before, \
         'a check block is drawn only while the feature is on'
-    edited = render_html(report, objects, edit=True)
+    edited = json.dumps(_edited(report, objects))
     report.blocks.pop()
-    assert edited == render_html(report, objects, edit=True)
+    assert edited == json.dumps(_edited(report, objects))
 
 
 def test_on_with_nothing_to_check_the_page_is_unchanged_but_its_style():
@@ -1032,14 +1037,14 @@ def test_the_page_carries_the_feature_style_only_when_on():
     assert 'p.check-verdict' not in render_html(report, objects)
 
 
-def test_on_the_edit_page_a_check_of_its_own_is_selected_by_its_block():
+def test_on_the_shells_page_a_check_of_its_own_is_selected_by_its_block():
     report, objects = _random_report(_noise())
     index = cb.add(report, 'time_statistics', {'source': 'History'})
-    blocks = _page(report, objects, edit=True)
+    blocks = _edited(report, objects)
     mine = [block for block in blocks if block.get('index') == index]
     assert [block['kind'] for block in mine][:2] == ['text', 'table']
     report.blocks.pop()
-    blocks = _page(report, objects, edit=True)
+    blocks = _edited(report, objects)
     checks = next(k for k, block in enumerate(blocks)
                   if block.get('html') == '<h3>Checks</h3>')
     assert all('index' not in block for block in blocks[checks:checks + 3]), \

@@ -1,29 +1,10 @@
 /**
  * Where a coherence map's cells go, apart from the canvas: each line drawn across its own bin,
- * on a linear or log frequency axis, and which cell is under a point. The values are the
- * service's; nothing here changes one, it only places it.
+ * on a linear or log frequency axis, and which cell is under a point. The values and the bin
+ * edges are the service's; nothing here changes one, it only places it.
  */
 
-/**
- * The edges of each line's bin, one more than there are lines: halfway to its neighbors, and as
- * far beyond the first and last lines as the spacing next to them.
- */
-export function binEdges(x: ArrayLike<number>): Float64Array {
-	const n = x.length;
-	const out = new Float64Array(n + 1);
-	if (n === 0) return out;
-	if (n === 1) {
-		out[0] = x[0] - 0.5;
-		out[1] = x[0] + 0.5;
-		return out;
-	}
-	for (let i = 1; i < n; i++) out[i] = 0.5 * (x[i - 1] + x[i]);
-	out[0] = x[0] - (out[1] - x[0]);
-	out[n] = x[n - 1] + (x[n - 1] - out[n - 1]);
-	return out;
-}
-
-/** The lines a frequency axis can draw: every one on a linear axis; on a log axis, those whose whole bin lies above zero. */
+/** The lines a frequency axis can draw: every one on a linear axis; on a log axis, those whose whole bin lies above zero. None without edges. */
 export function drawnLines(edges: ArrayLike<number>, log: boolean): { first: number; last: number } | null {
 	const n = edges.length - 1;
 	let first = 0;

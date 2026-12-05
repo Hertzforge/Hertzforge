@@ -17,7 +17,7 @@ from test_requirement import STEPPED, reference, run, single
 import hertzforge
 from hertzforge.core import requirement as rq
 from hertzforge.core.report import Report
-from hertzforge.report import page, render_html
+from hertzforge.report import _report_payload, page, render_html
 from hertzforge.report import requirement as rr
 
 
@@ -53,6 +53,12 @@ def bound(plate):
 def _render(project, name, **kwargs):
     return render_html(project[name], project, unit_system=hertzforge.SI,
                        object_groups=project.object_groups, **kwargs)
+
+
+def _edited(project, name):
+    """The blocks the shell's page is built from (`report.views.page_blocks`)."""
+    return _report_payload(project[name], project, hertzforge.SI, edit=True,
+                           object_groups=project.object_groups)['blocks']
 
 
 def test_off_a_requirement_block_changes_nothing(plate):
@@ -188,14 +194,14 @@ def test_a_requirement_unbound_is_not_drawn(plate):
     assert _payload(render_html(report, project))['blocks'] == []
 
 
-def test_on_the_edit_page_its_blocks_select_the_requirement(bound):
+def test_on_the_shells_page_its_blocks_select_the_requirement(bound):
     project, name, index = bound
     project.report_features(name, enable=['test_requirement'])
-    drawn = _payload(_render(project, name, edit=True))['blocks']
+    drawn = _edited(project, name)
     mine = [block for block in drawn if block.get('index') == index]
     assert [block['kind'] for block in mine] == ['text', 'table', 'text']
     project.report_features(name, enable=['control_uncertainty'])
-    drawn = _payload(_render(project, name, edit=True))['blocks']
+    drawn = _edited(project, name)
     mine = [block for block in drawn if block.get('index') == index]
     assert [block['kind'] for block in mine] == ['text', 'text', 'table',
                                                  'text'], \

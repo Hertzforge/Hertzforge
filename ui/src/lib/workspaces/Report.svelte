@@ -9,7 +9,6 @@
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
 	import { choosePdf, chooseReportPath, hasNativeFiles } from '$lib/project/files';
-	import { theme } from '$lib/theme/theme.svelte';
 	import ReportPage from '$lib/report/ReportPage.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import { untrack } from 'svelte';
@@ -56,6 +55,8 @@
 	});
 	let inserting = $state('markdown');
 	const ed = $derived(r.editor);
+	/** The numbered figures and tables a text block may reference, as the page numbers them. */
+	const references = $derived(r.page?.references ?? []);
 	const block = $derived(ed?.block ?? null);
 
 	// typing rests before the page re-renders
@@ -95,19 +96,10 @@
 	let asking = $state(false);
 	let path = $state('');
 
-	// the page follows the shell's theme, as the rest of the window does
-	let shownTheme = theme.resolved;
-	$effect(() => {
-		const now = theme.resolved;
-		if (now !== shownTheme && r.name) void r.show(r.name);
-		shownTheme = now;
-	});
-
 	// a report removed from the project leaves the stage
 	$effect(() => {
 		if (r.name && !reports.includes(r.name)) {
 			r.name = null;
-			r.html = null;
 			r.page = null;
 		}
 	});
@@ -247,12 +239,12 @@
 					{#if block.special}<p class="muted">This is the report's {block.special} block; its own pane is still to come, and its text is edited here.</p>{/if}
 					<textarea class="field mono text" bind:this={editor} bind:value={text} oninput={typed} data-testid="report-text"
 						placeholder="Markdown: # heading, **bold**, - list"></textarea>
-					{#if ed.references?.length}
+					{#if references.length}
 						<label class="lbl" for="report-reference">Reference</label>
 						<select id="report-reference" class="field" data-testid="report-reference"
-							onchange={(e) => { const i = Number(e.currentTarget.value); const ref = ed.references?.[i]; if (ref) reference(ref[1], ref[0]); e.currentTarget.value = '-1'; }}>
+							onchange={(e) => { const i = Number(e.currentTarget.value); const ref = references[i]; if (ref) reference(ref[1], ref[0]); e.currentTarget.value = '-1'; }}>
 							<option value="-1">Insert a figure or table number</option>
-							{#each ed.references ?? [] as [label, caption], i (i)}<option value={i}>{label}: {caption}</option>{/each}
+							{#each references as [label, caption], i (i)}<option value={i}>{label}: {caption}</option>{/each}
 						</select>
 					{/if}
 				{:else}

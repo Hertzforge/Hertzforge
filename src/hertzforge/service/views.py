@@ -82,26 +82,40 @@ def shaped(name: str, role: Role, data: Any, x: Any, y: Any) -> dict[str, Any]:
     power law with `plot.as_power_law`; anything else is a line.
     `x` and `y` are the lines to draw, already cut to what is shown.
     """
-    from hertzforge.drawing.plot import as_power_law, bin_edges, drawing_shape
+    from hertzforge.drawing.plot import as_power_law, drawing_shape
 
     shape = drawing_shape(data)
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     if shape == 'steps' and x.size > 1:
-        widths = getattr(data, 'bandwidth', None)
-        if widths is not None and np.ndim(widths) == 0:
-            widths = np.full(x.size, float(widths))
-        elif widths is not None:
-            widths = np.asarray(widths, dtype=float)
-            full = np.asarray(data.abscissa, dtype=float)
-            widths = widths[np.searchsorted(full, x)]
-        return series(name, role, x, y, 'steps', bin_edges(x, widths))
+        return series(name, role, x, y, 'steps', drawn_edges(data, x))
     if shape == 'law':
         finite = np.isfinite(y)
         if finite.sum() > 1:
             x, y = as_power_law(x[finite], y[finite])
         return series(name, role, x, y, 'law')
     return series(name, role, x, y)
+
+
+def drawn_edges(data: Any, x: Any) -> np.ndarray | None:
+    """The edges of the bins that the lines `x` of `data` are drawn across,
+    one more than there are lines, by the drawing rule (`plot.bin_edges`):
+    the object's own bands when it has them, otherwise midway between
+    neighboring lines with the outer edges mirrored. None for fewer than
+    two lines, which the rule gives no bins."""
+    from hertzforge.drawing.plot import bin_edges
+
+    x = np.asarray(x, dtype=float)
+    if x.size < 2:
+        return None
+    widths = getattr(data, 'bandwidth', None)
+    if widths is not None and np.ndim(widths) == 0:
+        widths = np.full(x.size, float(widths))
+    elif widths is not None:
+        widths = np.asarray(widths, dtype=float)
+        full = np.asarray(data.abscissa, dtype=float)
+        widths = widths[np.searchsorted(full, x)]
+    return bin_edges(x, widths)
 
 
 def spectrum(title: str, x: dict, y: dict, lines: Sequence[dict],
@@ -397,21 +411,30 @@ def mode(index: int, frequency_hz: float, damping: float | None,
 
 def heatmap(title: str, row_label: str, ticks: Sequence[str], x: dict, x_values: Any,
             values: Any, value_label: str, value_unit: str | None,
-            row_bands: Sequence[dict] = ()) -> dict[str, Any]:
+            row_bands: Sequence[dict] = (), edges: Any = None) -> dict[str, Any]:
     """A `heatmap` view: rows of values against frequency, f32 [R, C], one
     tick per row and `x_values` the frequency of each column. `row_bands`
     are each row's alarm and abort bands where the values are errors; with
-    none the values run 0 to 1, as a coherence does."""
+    none the values run 0 to 1, as a coherence does. `edges`, one more than
+    the columns, are the bins each column is drawn across (`drawn_edges`);
+    without them the shell has no bins to draw."""
     values = np.ascontiguousarray(values, np.float32)
     x_values = np.ascontiguousarray(x_values, np.float64)
     if values.ndim != 2 or values.shape != (len(ticks), x_values.size):
         raise ValueError(f'heatmap {title!r}: values {values.shape} must be one row per tick '
                          f'({len(ticks)}) and one column per x value ({x_values.size})')
-    return {'view': 'heatmap', 'title': title,
-            'rows': {'label': row_label, 'ticks': [str(t) for t in ticks]},
-            'x': x, 'x_values': x_values, 'values': values,
-            'value': {'label': value_label, 'unit': value_unit},
-            'row_bands': list(row_bands)}
+    out = {'view': 'heatmap', 'title': title,
+           'rows': {'label': row_label, 'ticks': [str(t) for t in ticks]},
+           'x': x, 'x_values': x_values, 'values': values,
+           'value': {'label': value_label, 'unit': value_unit},
+           'row_bands': list(row_bands)}
+    if edges is not None:
+        edges = np.ascontiguousarray(edges, np.float64)
+        if edges.shape != (x_values.size + 1,):
+            raise ValueError(f'heatmap {title!r}: edges {edges.shape} must be one more than '
+                             f'the x values ({x_values.size})')
+        out['edges'] = edges
+    return out
 
 
 def matrix(title: str, rows: dict[str, Any], columns: dict[str, Any],

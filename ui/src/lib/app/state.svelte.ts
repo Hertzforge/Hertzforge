@@ -74,7 +74,6 @@ import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView,
 import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
-import { theme } from '$lib/theme/theme.svelte';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
@@ -1583,9 +1582,8 @@ export class FitState {
  * shown as the page the core writes.
  */
 export class ReportState {
-	/** The report shown, and its page. */
+	/** The report shown. */
 	name = $state<string | null>(null);
-	html = $state<string | null>(null);
 	busy = $state<string | null>(null);
 	error = $state<string | null>(null);
 	/** Where the last export went, and what the page left out and the check found. */
@@ -1601,8 +1599,6 @@ export class ReportState {
 	editor = $state.raw<ReportEditor | null>(null);
 	/** The report drawn by the shell's own viewers, from the last `report.views`. */
 	page = $state.raw<ReportPageData | null>(null);
-	/** How far the page was scrolled, kept across the re-render an edit makes. */
-	scroll = 0;
 
 	constructor(private readonly app: AppState) {}
 
@@ -1627,7 +1623,7 @@ export class ReportState {
 		});
 	}
 
-	/** Show the report `name`, in the shell's own theme. */
+	/** Show the report `name`. */
 	async show(name: string): Promise<void> {
 		await this.act(`Opening ${name}`, () => this.load(name));
 	}
@@ -1722,8 +1718,9 @@ export class ReportState {
 	async select(at: number | null): Promise<void> {
 		const name = this.name;
 		if (!name || at === (this.editor?.selected ?? null)) return;
-		// the page framed the block itself: the pane alone comes back
-		await this.act('Selecting', async () => this.take(await this.request('report.editor', { name, selected: at, page: false })));
+		await this.act('Selecting', async () => {
+			this.editor = await this.request('report.editor', { name, selected: at });
+		});
 	}
 
 	/** One of the editor's operations (`report.operate`); the page and pane follow. */
@@ -1734,29 +1731,22 @@ export class ReportState {
 		await this.act('Editing the report', async () => {
 			const res = await this.request('report.operate', { name, op, selected: this.editor?.selected ?? null, ...params });
 			if (res.project) this.app.project.apply(res.project);
-			this.take(res);
-			if (res.html !== undefined) await this.draw(name);
+			this.editor = res;
+			await this.draw(name);
 			ok = true;
 		});
 		return ok;
 	}
 
 	private request(method: string, params: Record<string, unknown>): Promise<ReportEditor> {
-		return this.app.analysis.request<ReportEditor>(method, { ...params, theme: theme.resolved }, { timeoutMs: RUN_TIMEOUT_MS });
-	}
-
-	private take(res: ReportEditor): void {
-		// a pane alone keeps the page and the labels rendered with it
-		this.editor = res.html === undefined ? { ...res, references: this.editor?.references ?? [] } : res;
-		if (res.html !== undefined) this.html = res.html;
+		return this.app.analysis.request<ReportEditor>(method, params, { timeoutMs: RUN_TIMEOUT_MS });
 	}
 
 	private async load(name: string): Promise<void> {
 		const keep = this.name === name ? (this.editor?.selected ?? null) : null;
-		if (this.name !== name) this.scroll = 0;
 		const res = await this.request('report.editor', { name, selected: keep });
 		this.name = name;
-		this.take(res);
+		this.editor = res;
 		await this.draw(name);
 		this.exported = null;
 	}

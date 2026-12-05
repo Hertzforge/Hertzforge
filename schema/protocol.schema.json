@@ -566,7 +566,8 @@
         },
         "row_bands": {"type": "array", "items": {
           "type": "object", "required": ["alarm_db", "abort_db"], "additionalProperties": false,
-          "properties": {"alarm_db": {"$ref": "#/$defs/mimoTolerance"}, "abort_db": {"$ref": "#/$defs/mimoTolerance"}}}}
+          "properties": {"alarm_db": {"$ref": "#/$defs/mimoTolerance"}, "abort_db": {"$ref": "#/$defs/mimoTolerance"}}}},
+        "edges": {"$ref": "#/$defs/arrayRef", "description": "A coherence map's bin edges, f64 [C + 1], by the drawing rule (plot.bin_edges): each line is drawn from edges[i] to edges[i+1]. Left out for a single line, which has no bin."}
       }
     },
     "packedRef": {
@@ -972,10 +973,11 @@
       "properties": {"name": {"type": "string"}, "html": {"type": "string"}}
     },
     "reportViewsResult": {
-      "type": "object", "required": ["name", "title", "marking", "blocks"], "additionalProperties": false,
+      "type": "object", "required": ["name", "title", "marking", "blocks", "references"], "additionalProperties": false,
       "properties": {
         "name": {"type": "string"}, "title": {"type": "string"}, "marking": {"type": "string"},
         "css": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "blocks": {"type": "array", "items": {
           "type": "object", "required": ["kind", "block", "label", "caption"],
           "properties": {
@@ -1045,13 +1047,11 @@
       "type": "object",
       "required": ["selected", "title", "marking", "marking_color", "blocks", "insert", "block"],
       "properties": {
-        "html": {"type": "string"},
         "selected": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "marking": {"type": "string"},
         "marking_color": {"enum": ["ink", "red"]},
         "blocks": {"type": "integer", "minimum": 0},
         "insert": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
-        "references": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "block": {"oneOf": [{"type": "null"}, {
           "type": "object", "required": ["index", "kind", "mode", "fields"],
           "properties": {
