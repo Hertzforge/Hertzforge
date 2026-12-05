@@ -260,8 +260,9 @@ HERTZFORGE_E2E_SCRIPT=desktop/packaging/e2e/random_run.js HERTZFORGE_E2E_ANSWER=
 
 `desktop/packaging/e2e/random_run.js` checks both services connected and nothing loaded from the
 network; drops the two example projects on the window (`HERTZFORGE_E2E_FILES`, separated as PATH
-is) and shows the run's PSDs in Random and the model's modes in Modal; runs Random on the
-simulator to completion from Acquire & Control; opens a display page in a window of its own; then
+is) and shows the run's PSDs and then the model's modes in Analysis; runs Random on the
+simulator, chosen in Configure, to completion from Acquire & Control; opens a display page in a
+window of its own; then
 starts a second run and quits while it drives. Each step is written to the app's log, and the control
 service's log says how the run ended. `desktop/packaging/e2e/drop_files.js` checks that the shell
 sees Tauri's API and that a drop on the window (sent as the `tauri://drag-drop` event the window
