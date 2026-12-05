@@ -9,7 +9,7 @@
 {"seq":8,"at_unix":1794240008.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
 {"seq":9,"at_unix":1794240009.25,"frame":null,"kind":"note","text":"started; identification at -20 dB under 0.05 V","data":{"action":"start","level_db":-20.0}}
 {"seq":10,"at_unix":1794240010.25,"frame":131072,"kind":"note","text":"identification burst: noise band-limited to 150.0 to 640.0 Hz, 32 s, peak 0.00500 V pk (-20 dB under 0.05 V, the cap under a higher drive ceiling)"}
-{"seq":11,"at_unix":1794240011.25,"frame":131072,"kind":"note","text":"sysID align: record 131072 samples, nfft 16384, lag 0 frames, peak |r| 0.832, searched 4096 lags; APPLIED; win 32768+8192, d_rms 1.2859e-3, r_rms 2.5694e-3, d_mean -7.4448e-7, r_mean -1.5863e-7"}
+{"seq":11,"at_unix":1794240011.25,"frame":131072,"kind":"note","text":"sysID align: record 131072 samples, nfft 16384, lag 0 frames, peak 0.723, searched 4096 lags; APPLIED; 31 segments of 8192, 2649 excited bins, bar 0.200, d_rms 1.2774e-3, r_rms 2.5694e-3, d_mean -6.6569e-13, r_mean -1.5863e-7"}
 {"seq":12,"at_unix":1794240012.25,"frame":131072,"kind":"state","text":"sysid to coherence gate","data":{"from":"sysid","to":"coherence_gate","state":"running"}}
 {"seq":13,"at_unix":1794240013.25,"frame":131072,"kind":"gate","text":"coherence gate passed: band coherence 0.994, gate 0.50","data":{"band_coherence":0.9941981889624316,"gate":0.5,"passed":true}}
 {"seq":14,"at_unix":1794240014.25,"frame":131072,"kind":"note","text":"REVIEW HOLD: coherence gate PASSED at 0.9942 (floor 0.500). The sysID |H| and coherence are published; the loop is NOT closed and nothing is driven until proceed_after_review()."}
