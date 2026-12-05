@@ -17,6 +17,6 @@
 {"seq":16,"at_unix":1794240016.25,"frame":131072,"kind":"state","text":"coherence gate to engaged","data":{"from":"coherence_gate","to":"engaged","state":"running"}}
 {"seq":17,"at_unix":1794240017.25,"frame":139264,"kind":"level","text":"level 0 dB (schedule)","data":{"level_db":0.0,"from_db":-6.0,"by":"schedule"}}
 {"seq":18,"at_unix":1794240018.25,"frame":139264,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level","state":"running"}}
-{"seq":19,"at_unix":1794240019.25,"frame":151190,"kind":"note","text":"run ended: schedule complete: drive ramped to zero, generation drained, tasks stopped"}
-{"seq":20,"at_unix":1794240020.25,"frame":151190,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped","state":"finished"}}
-{"seq":21,"at_unix":1794240021.25,"frame":151190,"kind":"note","text":"Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.","data":{"outcome":"completed","by":null}}
+{"seq":19,"at_unix":1794240019.25,"frame":158636,"kind":"note","text":"run ended: schedule complete: drive ramped to zero, generation drained, tasks stopped"}
+{"seq":20,"at_unix":1794240020.25,"frame":158636,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped","state":"finished"}}
+{"seq":21,"at_unix":1794240021.25,"frame":158636,"kind":"note","text":"Test complete: the schedule ran its 5.6 s of test time and the drive ramped down with the controlled stop.","data":{"outcome":"completed","by":null}}
