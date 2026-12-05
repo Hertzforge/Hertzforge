@@ -125,6 +125,48 @@ def test_the_fitting_tells_its_progress_and_refuses_what_the_others_refuse():
     assert hexmesh.grid_cells(geometry, [block], 0.5 * INCH) == 4 * 2 * 2
 
 
+def test_the_progress_holds_the_sweeps_run_past_the_final_count(monkeypatch):
+    """The final smoothing goes on past FINAL_SWEEPS while a brick stays
+    folded and the last sweeps opened one. A block never needs that, so
+    here the sweeps never settle and the folded count falls each time it
+    is read during the sliding sweeps: the smoothing runs to its limit, and
+    the bar's total grows with it, never passed and never stepped back."""
+    project, name, geometry = _project()
+    block = project.add_solid_block(name, (0, 0, 0), (2, 1, 1), unit='in')
+    real_smooth, real_jacobians = hexmesh._Mesh.smooth, hexmesh._scaled_jacobians
+    folded = iter(range(50, 0, -1))
+    ran = []
+
+    def smooth(self, sweeps, slide, ticker=None):
+        if not slide:
+            return real_smooth(self, sweeps, slide, ticker)
+
+        def falling(xyz, hexes):
+            # the whole mesh's count only, not the scoring of a few bricks
+            quality = real_jacobians(xyz, hexes)
+            if hexes is self.hexes:
+                quality = quality.copy()
+                quality[:next(folded)] = -1.0
+            return quality
+
+        with monkeypatch.context() as inside:
+            inside.setattr(hexmesh, 'SETTLED', -1.0)
+            inside.setattr(hexmesh, '_scaled_jacobians', falling)
+            ran.append(real_smooth(self, sweeps, slide, ticker))
+        return ran[-1]
+
+    monkeypatch.setattr(hexmesh._Mesh, 'smooth', smooth)
+    seen = []
+    hexmesh.overlay_mesh(geometry, [block], 0.5 * INCH,
+                         progress=lambda d, t: seen.append((d, t)))
+    limit = hexmesh.FINAL_SWEEPS + hexmesh.FINAL_SWEEPS // 2
+    assert ran == [limit], 'the smoothing ran past the final count'
+    assert all(d <= t for d, t in seen), f'the bar passed its total: {seen[-12:]}'
+    done = [d for d, _t in seen]
+    assert done == sorted(done), f'the bar stepped back: {seen[-12:]}'
+    assert seen[-1][0] == seen[-1][1]
+
+
 def test_an_extrusion_keeps_its_rings_through_brick_mesh():
     project, name, geometry = _project()
     plate = project.add_solid_block(name, (0, 0, 0), (4, 2, 0.5), name='plate', unit='in')
