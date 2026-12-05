@@ -801,13 +801,18 @@ impl Actor {
     }
 
     /// A freeze sent while a play ran waited behind it: take it now, before an
-    /// end the play brought (a stop, an abort, the run's last play) closes the
-    /// record, so that its entry names its sender. Every other request keeps its
-    /// turn.
+    /// end the play brought (the run's last play, a protection) closes the record,
+    /// so that its entry names its sender. Every other request keeps its turn; a
+    /// stop or an abort ends the looking, so a freeze sent after it is never
+    /// applied ahead of it.
     fn take_freezes(&mut self) {
         while let Ok(cmd) = self.rx.try_recv() {
             match cmd {
                 Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
+                stop @ (Cmd::Stop { .. } | Cmd::Abort { .. }) => {
+                    self.deferred.push_back(stop);
+                    return;
+                }
                 other => self.deferred.push_back(other),
             }
         }
@@ -815,7 +820,10 @@ impl Actor {
 
     fn freeze(&mut self, frozen: bool, by: &str) {
         if matches!(self.view.state, State::Running | State::Review) {
-            let _ = self.call("freezing", |e| e.freeze(frozen));
+            if self.call("freezing", |e| e.freeze(frozen)).is_none() {
+                // The engine failed: the run has ended on the fault.
+                return;
+            }
             self.view.frozen = frozen;
             self.shared.add_log_data(
                 "note",
@@ -958,11 +966,16 @@ impl Actor {
         }
         let r = self.call("a play", |e| e.play());
         self.data.end_play(self.engine.frames_clocked());
-        self.take_freezes();
         let Some(r) = r else {
             return;
         };
         self.forward_log();
+        // The play's own lines first, then a freeze sent while it ran.
+        self.take_freezes();
+        if self.view.state == State::Finished {
+            // A freeze failed in the engine and ended the run on the fault.
+            return;
+        }
         let played = match r {
             Ok(p) => p,
             Err(e) => {
