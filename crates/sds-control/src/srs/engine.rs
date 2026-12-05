@@ -147,6 +147,11 @@ pub trait SrsEngine: Send {
     fn limit_held_bands(&self) -> Vec<usize> {
         Vec::new()
     }
+    /// The pre-run checks, once the identification is done (on the review hold,
+    /// or where the run would have held for it).
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        vec![crate::prerun::none_apply("this run's engine")]
+    }
     /// When the device started the last pulse, as the controller stamped it once
     /// the station's clock ran: the moment the time between pulses is held from.
     /// `None` leaves the run thread its own moment of asking for the pulse.
@@ -1208,6 +1213,27 @@ impl SrsEngine for ServiceEngine {
             .as_ref()
             .filter(|s| s.config().control.is_some())
             .map_or_else(Vec::new, SrsShockService::limit_held_bands)
+    }
+
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        // Every line the identification measured, not only those inside the
+        // band its figures are drawn over: a band centre just past the band's
+        // edge is still on a measured line.
+        let (Some(svc), Some(f)) = (self.svc.as_ref(), self.identification()) else {
+            return Vec::new();
+        };
+        let Some(v) = svc.identification_view() else {
+            return Vec::new();
+        };
+        let ident = crate::prerun::shock::SrsIdent {
+            freqs: &v.freqs_hz,
+            coherence: &v.coherence,
+        };
+        vec![crate::prerun::shock::band_coverage(
+            svc.band_freqs(),
+            &ident,
+            f.hold,
+        )]
     }
 
     fn ident_record(&self) -> Option<IdentRecord> {

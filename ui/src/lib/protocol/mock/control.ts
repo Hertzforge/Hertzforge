@@ -72,6 +72,7 @@ import type {
 	View
 } from '../types';
 import { MockConnection, MockError, type MockMethod, type MockServer } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 import { createShockMock } from './shock';
 import { createSrsMock } from './srs';
 import { createSineMock } from './sine';
@@ -1741,6 +1742,9 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				break;
 			case 'coherence_gate':
 				if (r.phaseT >= GATE_S) {
+					const checks = mockChecks('random', r.ctl.drive_ceiling_vrms);
+					r.feasibility = withChecks(r.feasibility, checks);
+					addLog('feasibility', checksLogText(checks));
 					if (r.coherence < r.ctl.coherence_floor) finish(r, 'held', 'coherence_hold');
 					else if (r.ctl.review_after_sysid) setPhase(r, 'review', 'awaiting_review');
 					else engage(r);

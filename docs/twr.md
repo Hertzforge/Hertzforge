@@ -29,7 +29,8 @@ A run goes through these steps in order:
    response's lag behind the drive, which aligns every play after it. A mean coherence under the one
    asked for holds the run: nothing drives until a new run.
 4. **Review.** With the review hold on, the run waits with the identified system on screen. Nothing
-   plays until the operator proceeds.
+   plays until the operator proceeds. No pre-run check applies to time waveform replication yet, and
+   the review says so rather than showing nothing.
 5. **Seed.** The control law is built and gives the first drive. On the automatic ladder, a
    full-level drive the controller predicts over the drive ceiling ends the run here, before any
    play.

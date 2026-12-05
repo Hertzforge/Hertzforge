@@ -241,7 +241,11 @@ describe('control text goldens', () => {
 			at_level_s: 42.5,
 			remaining_at_level_s: null,
 			alarm: false,
-			feasibility: { verdict: 'not_evaluated', message: 'No shaker was given, so the profile was not checked against shaker ratings.' },
+			feasibility: {
+				verdict: 'not_evaluated',
+				message: 'No shaker was given, so the profile was not checked against shaker ratings.',
+				checks: null
+			},
 			end: {
 				outcome: 'aborted',
 				message: 'Envelope abort: 14 lines outside the abort band, worst +7.2 dB, at 0.0 dB.',

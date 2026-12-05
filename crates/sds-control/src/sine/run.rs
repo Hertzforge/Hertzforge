@@ -1141,6 +1141,7 @@ impl Actor {
         let state = svc.state();
         self.forward_log_now();
         self.ident_facts();
+        self.prerun_checks();
         match gate {
             Err(e) => self.fault(&format!("the coherence gate failed: {e}")),
             Ok(_) if state == RunState::CoherenceHold => {
@@ -1171,6 +1172,19 @@ impl Actor {
             }
             Ok(_) => self.engaged(),
         }
+    }
+
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let checks = crate::prerun::sine::for_run(svc, &self.plan.config);
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(Arc::new(checks));
     }
 
     /// The gate's facts from the controller's status.

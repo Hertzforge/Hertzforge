@@ -599,6 +599,9 @@ impl Actor {
         if self.interrupted() {
             return;
         }
+        if r.is_ok() {
+            self.prerun_checks();
+        }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
             Ok(Identified::Held { facts, message }) => {
@@ -616,6 +619,21 @@ impl Actor {
                 }
             }
         }
+    }
+
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let checks = self.engine.prerun_checks();
+        if checks.is_empty() {
+            return;
+        }
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(std::sync::Arc::new(checks));
     }
 
     fn seed(&mut self) {

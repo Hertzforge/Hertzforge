@@ -289,7 +289,8 @@ export interface TwrFeasibilityCheck {
 	pass: boolean;
 }
 
-export interface TwrFeasibilityFacts extends FeasibilityVerdict {
+/** The section's kinematics against its ceilings; `checks` here are those ceilings, not the pre-run checks a run state carries. */
+export interface TwrFeasibilityFacts extends Omit<FeasibilityVerdict, 'checks'> {
 	checks: TwrFeasibilityCheck[];
 }
 

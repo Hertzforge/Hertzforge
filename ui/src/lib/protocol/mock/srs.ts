@@ -41,6 +41,7 @@ import type {
 } from '../srs';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
@@ -709,6 +710,9 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			displacement_pk_pk_in: r.derived.reference.displacement_pk_pk_in
 		};
 		addLog('gate', 'identification done: mean coherence 0.97 in the band');
+		const checks = mockChecks('srs');
+		r.feasibility = withChecks(r.feasibility, checks);
+		addLog('feasibility', checksLogText(checks));
 		if (r.config.identification?.review ?? true) {
 			setPhase(r, 'review', 'awaiting_review');
 			addLog('state', 'holding for review');

@@ -100,6 +100,7 @@
 		'data-frozen': status?.frozen ? 'true' : 'false'
 	}}
 	{verbs}
+	feasibility={status?.feasibility ?? null}
 	review="The identified system, its coherence and the bins the correction trusts are drawn; nothing plays until you proceed."
 	{notes}
 	{cards}

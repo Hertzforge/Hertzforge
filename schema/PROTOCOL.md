@@ -2273,8 +2273,9 @@ commanded level (`pretest.level_db` during system identification, and the level 
 ramp-down is headed for while `stopping`), null when nothing drives. `elapsed_s` counts from `random.start` (null
 before). `at_level_s` and `remaining_at_level_s` are the time at the present level and the
 time left on it (null in `manual`). `alarm` is true while an alarm condition holds (see
-`random.live`). `feasibility` is null until arm, then `{"verdict","message"}` with `verdict`
-`pass`, `advisory`, `exceeded` or `not_evaluated`.
+`random.live`). `feasibility` is null until arm, then `{"verdict","message","checks"}` with
+`verdict` `pass`, `advisory`, `exceeded` or `not_evaluated`, and `checks` null until system
+identification is done, then the pre-run checks (below).
 
 `end` is null until the run finishes, then `{"outcome","message","at_s","level_db","trip"}`.
 `level_db` and `message` give the level where the end began: where the drive was when the stop
@@ -2468,6 +2469,47 @@ of" (a stop whose sender was lost; the log never guesses one). `by` null is no s
 the schedule or a protection brought), and "schedule" a level the schedule set; every module's
 log names its senders the same way. A report counts as an operator's action only an entry a
 client sent.
+
+### Pre-Run Checks
+
+When a run's identification is done (at the review hold, or where the run would have held for
+review), the controller works out what the setup and the identified system predict about the run
+before anything drives at test level. Random, classical shock, SRS shock, Sine, Mixed Mode and TWR
+take them. The run state's `feasibility` carries them as `checks`, beside the verdict taken at arm,
+and the same list goes into the run log as one `feasibility` entry, so into the run folder's
+`log.jsonl`. `checks` stays null until then, and stays set for the rest of the run, the end
+included. Every check is deterministic: the same setup and the same identification give the same
+list.
+
+```
+"feasibility":{"verdict":"pass","message":"...",
+ "checks":[{"code":"uncorrected_lines","severity":"warning",
+            "message":"31 of 1981 control lines have a gain under 5.0 % of the peak gain: ...",
+            "values":{"control_lines":1981,"lines":31,"bands_hz":[[5.0,12.5]],...}},
+           {"code":"drive_headroom","severity":"info","message":"...","values":{...}}]}
+```
+
+A check is `{"code","severity","message","values"}`. `severity` is `warning` (a risk the run can be
+predicted to meet) or `info` (what the check found when there is no risk). Neither stops the run:
+a run with warnings proceeds as one without. `message` is a sentence for the person at the review
+screen; `values` holds the numbers it rests on, by name. A check that finds nothing still reports,
+as `info`, and a module with no check reports `none_apply`, so the list is never empty once the
+identification is done.
+
+| Code | Module | Finds | `values` |
+| --- | --- | --- | --- |
+| `uncorrected_lines` | Random | Control lines whose identified gain is under the trust gate's gain floor (`control.trust_h_floor_frac` of the band's peak gain): the controller seeds such a line as if its gain were the floor and never corrects it, so it runs under its reference for the whole run. A warning when there is any | `control_lines`, `lines`, `bands_hz` (`[lo, hi]` ranges), `shortfall_db` (`least`, `worst`: how far under the reference those lines run), `no_gain_lines`, `gain_floor_frac`, `coherence_held_lines` (held for low coherence only, which the loop may release; counted, not warned), `trust_coherence` |
+| `drive_headroom` | Random, Sine | The drive the identification predicts at full level (Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain) against the drive ceiling. A warning over it | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz` |
+| `target_jump` | Sine | Every move between two control ticks where the profile's target changes by more than 1 dB (a step across a table break, a sweep across a steep row): the controller scales the drive by the targets' ratio and re-opens the settle window, so what arrives first is off the new target by the plant's own change in gain, which the identification predicts. A warning when that arrival is over the alarm band's upper side, or when the identification does not cover the move | `jump_threshold_db`, `jumps` (each `from_hz`, `to_hz`, `target_change_db`, `arrival_db`, null when it cannot be predicted, `alarm_db`) |
+| `pulse_coverage` | Classical shock | The share of the reference pulse's energy on lines the controller trusts, against `control.min_band_energy` (under it the run holds). A warning when the run holds, or when 5% or more of the energy is on lines it does not trust | `coverage`, `min_band_energy`, `uncovered` (the lines that hold the most: `hz`, `share`, `coherence`), `below_band_share`, `above_band_share`, `identification_band_hz`, `line_spacing_hz`, `identification_spacing_hz` |
+| `band_coverage` | SRS shock | Each band centre against the identification: outside its lines, or where its coherence is under the identification's hold. The first pulse's drive there rests on a gain the identification did not measure. A warning when any band is so | `bands`, `uncovered_bands`, `bands_hz`, `uncovered` (each `hz`, `coherence`, `why`: `outside` or `coherence`), `coherence_floor` |
+| `tone_products` | Mixed Mode | Every sum and difference of two tones that stand still and play together that lands inside the floor's band and outside every span left out of its average. Distortion puts energy there that the floor law sees as floor and cannot take out. A warning when any lands | `products` (each `hz`, `of_hz`, `kind` `sum` or `difference`, `tone_over_floor_db`: how far the weaker tone stands over the floor's reference on that line, rms against rms), `moving_pairs` (pairs with a sweeping tone, counted, not checked), `line_spacing_hz` |
+| `none_apply` | TWR | No check applies yet (a replication's drive is predicted only once the law is seeded) | `{}` |
+
+The log entry is `kind` `feasibility` with `text` `pre-run checks: no warnings` or `pre-run checks:
+N warning(s).` followed by each warning's sentence, and in the run folder `data`
+`{"checks":[...]}`, the list whole. (The arm's verdict is a `feasibility` entry too; it has no
+`checks`.)
 
 ### Run Folders
 
@@ -3129,7 +3171,8 @@ the station would open every one as an output and split the one pulse across the
   `prediction` is the predicted full-level drive peak against the ceiling and the abort, and the
   predicted response's peak, peak velocity and peak-to-peak displacement.
 - `last_pulse` is the last pulse's row (below); `law` the run's law and its unusable calls in a
-  row now; `feasibility` is null until arm.
+  row now; `feasibility` is null until arm, and carries the pre-run checks (`pulse_coverage`)
+  once identification is done ("Pre-Run Checks").
 - `end` is null until the run finishes, then `{"outcome","message","at_s","level_db","pulse",
   "trip"}`: `at_s` from the start, `pulse` the pulse it ended at (null before any).
 - `record` is absent until the run arms, then Random's `{"folder","streams","problem"}`.
@@ -3454,7 +3497,8 @@ than one enabled drive row, as in Classical Shock), `law_unknown`,
 ```
 
 `state`, `phase`, `level_db`, `rung`, `pulses`, `next_pulse_s`, `prediction`, `last_pulse`,
-`law`, `feasibility` and `end` are as "Classical Shock Run State" has them; `prediction` is
+`law`, `feasibility` and `end` are as "Classical Shock Run State" has them (the pre-run check is
+`band_coverage`); `prediction` is
 the table in force's, renewed after every pulse as the law moves the table. `pulses.passed` counts
 the pulses that passed (`passed` in their rows). `identification` is null until identification is
 done, then the excitation, the burst's peak and its cap (volts), and its mean in-band coherence
@@ -4255,6 +4299,8 @@ service's clock: it measures how long nobody has held control.
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping the drive down |
 | `finished` | `stopped`, `aborted`, `coherence_hold` | Ended; `end` says how |
 
+- `feasibility` is Random's: the verdict from arm, and the pre-run checks (`target_jump`,
+  `drive_headroom`) once identification is done ("Pre-Run Checks").
 - `test` is the test's kind; `mode`, `levels_db`, `level_db` (the scheduled level) and `rung`
   as Random's and classical shock's. `phase` turns `full_level` once the ladder is at its last
   level, in `manual` as in `auto` (Random's meaning), whatever the ladder's own count; the run
@@ -5766,6 +5812,8 @@ adopted; only the safe stop's countdown (`orphan_s`) is the service's clock.
 
 - `mode`, `levels_db`, `level_db` (the commanded level), `full_level_s`, `at_level_s` and
   `remaining_at_level_s` are Random's; `phase` turns `full_level` once the drive is at full level.
+- `feasibility` is Random's: the verdict from arm, and the pre-run checks (`tone_products`) once
+  identification is done ("Pre-Run Checks").
 - `t_s` is station time since the floor engaged, holds included; `elapsed_s` the same with holds
   excluded; `parts_s` parts time (null before the parts come in).
 - `held` is true while `mixed.hold` holds the progress. `alarm` is true while any part is
@@ -6398,7 +6446,8 @@ clock. The safe stop's countdown (`orphan_s`) is the only number timed by the se
   follows what the law changed, never the seed alone, and is null while the service cannot state
   it.
 - `last_play` is the last play's row (below); `law` the run's law and its unusable calls in a row
-  now; `feasibility` is null until arm.
+  now; `feasibility` is null until arm, and carries the pre-run checks (`none_apply`) once
+  identification is done ("Pre-Run Checks").
 - `end` is null until the run finishes, then `{"outcome","message","at_s","level_db","play",
   "frames_done","trip"}`: `at_s` station time, `play` the play it ended at (the last judged, or
   the one a stop or an abort cancelled; null before any), `frames_done` the frames of that play

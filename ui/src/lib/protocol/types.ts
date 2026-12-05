@@ -1691,6 +1691,27 @@ export interface RunEnd {
 export interface FeasibilityVerdict {
 	verdict: 'pass' | 'advisory' | 'exceeded' | 'not_evaluated';
 	message: string;
+	/**
+	 * The pre-run checks, in a run's state: null until the run's identification is done, then every
+	 * check's finding. A configure's derived facts do not carry it.
+	 */
+	checks?: PreRunCheck[] | null;
+}
+
+/** A pre-run check's stable name. */
+export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'none_apply';
+
+/**
+ * One pre-run check's finding: what the setup and the identified system predict about the run.
+ * A `warning` is a risk the run can be predicted to meet; neither severity stops the run.
+ */
+export interface PreRunCheck {
+	code: PreRunCheckCode;
+	severity: 'warning' | 'info';
+	/** What it found, for the person at the review screen. */
+	message: string;
+	/** The numbers it rests on, by name. */
+	values: Record<string, unknown>;
 }
 
 /** The `random.state` result and event. */

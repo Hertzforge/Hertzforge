@@ -34,6 +34,7 @@ import type {
 	ShockTrip
 } from '../shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 /** What the shock mock needs of the control service around it. */
 export interface ShockMockHost {
@@ -710,6 +711,9 @@ export function createShockMock(host: ShockMockHost): ShockMock {
 			displacement_pk_pk_in: r.derived.reference.displacement_pk_pk_in
 		};
 		addLog('gate', 'identification done: mean coherence 0.994 in the band');
+		const checks = mockChecks('shock');
+		r.feasibility = withChecks(r.feasibility, checks);
+		addLog('feasibility', checksLogText(checks));
 		if (r.config.identification?.review ?? true) {
 			setPhase(r, 'review', 'awaiting_review');
 			addLog('state', 'holding for review');

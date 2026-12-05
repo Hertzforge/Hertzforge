@@ -691,6 +691,9 @@ impl Actor {
         if self.interrupted() {
             return;
         }
+        if r.is_ok() {
+            self.prerun_checks();
+        }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
             Ok(Identified::Held { facts, message }) => {
@@ -1202,6 +1205,19 @@ impl Actor {
 
     /// The identification's transfer function and coherence, and the lag every
     /// play is aligned at, once it is done.
+    /// The pre-run checks, once the identification is done: none applies to a
+    /// replication yet (its drive is predicted only once the law is seeded), and
+    /// the state and the log say so.
+    fn prerun_checks(&mut self) {
+        let checks = vec![crate::prerun::none_apply("time waveform replication")];
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(std::sync::Arc::new(checks));
+    }
+
     fn record_identification(&self) {
         let (Some(r), Some(table)) = (self.record.as_ref(), self.record_table.as_ref()) else {
             return;

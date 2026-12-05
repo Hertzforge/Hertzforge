@@ -183,6 +183,11 @@ pub trait ShockEngine: Send {
     fn ident_record(&self) -> Option<IdentRecord> {
         None
     }
+    /// The pre-run checks, once the identification is done (on the review hold,
+    /// or where the run would have held for it).
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        vec![crate::prerun::none_apply("this run's engine")]
+    }
     /// Pulse `index`'s kinematics as the pulse store measured them.
     fn pulse_kinematics(&self, _index: u64) -> Option<PulseKinematics> {
         None
@@ -1298,6 +1303,28 @@ impl ShockEngine for ServiceEngine {
 
     fn take_station_facts(&mut self) -> Option<StationFacts> {
         self.station_facts.take()
+    }
+
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        let (Some(svc), Some(cfg)) = (self.svc.as_ref(), self.cfg.as_deref()) else {
+            return Vec::new();
+        };
+        let (Some(v), Some((reference, _, _))) = (svc.identification_view(), svc.grid_reference())
+        else {
+            return Vec::new();
+        };
+        let ident = crate::prerun::shock::IdentLines {
+            df_hz: v.df_hz,
+            coherence: &v.coherence,
+            band_hz: cfg.band_hz,
+        };
+        vec![crate::prerun::shock::pulse_coverage(
+            reference,
+            svc.fs_hz(),
+            &v.trusted,
+            &ident,
+            cfg.min_band_energy,
+        )]
     }
 
     fn ident_record(&self) -> Option<IdentRecord> {
