@@ -3099,7 +3099,12 @@ mod tests {
             c["schedule"]["full_level"] = json!({"seconds": 2});
         }));
         ask(&r, |reply| Cmd::Start { ctx: ctx(), reply }).unwrap();
-        wait_until(&r, 60, |v| v.phase == "engaged");
+        // Unpaced, the run can be past `engaged` before a poll sees it: wait for it
+        // to have engaged, in whatever phase it is now.
+        wait_until(&r, 60, |v| {
+            v.state == State::Finished
+                || matches!(v.phase, "engaged" | "full_level" | "ramping_down")
+        });
         for e in [
             ask(&r, |reply| Cmd::Reverse { reply }).unwrap_err(),
             ask(&r, |reply| Cmd::Jog {
@@ -3114,6 +3119,11 @@ mod tests {
         }
         let v = wait_until(&r, 10, |v| v.figures.is_some());
         assert!(v.figures.as_ref().is_some_and(|f| f.against_time));
+        let (log, _) = r.shared.log_since(0);
+        assert!(
+            log.iter().any(|e| e.text.ends_with("to engaged")),
+            "the run engaged: {log:?}"
+        );
         ask(&r, |reply| Cmd::Abort {
             by: "the test".into(),
             reply,
