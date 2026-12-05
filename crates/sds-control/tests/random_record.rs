@@ -645,6 +645,62 @@ async fn an_operator_stop_names_its_sender_in_the_outcome() {
     assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
 }
 
+/// An abort at full level takes no ramp, so no spectra are kept as the run
+/// leaves full level: the outcome judges the last loop at full level and points
+/// at its record, the end record. Red when `spectra` was null there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abort_at_full_level_points_the_outcome_at_the_end_record() {
+    let o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    config["control"]["level_ramp_s"] = json!(0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.ok("random.level", json!({"to_db": 0})).await;
+    c.wait_phase("full_level", LONG).await;
+    let loops = |c: &Client| {
+        c.of_topic("random.live")
+            .iter()
+            .filter(|e| e.data()["phase"] == "full_level")
+            .count()
+    };
+    let t0 = Instant::now();
+    while loops(&c) < 3 && t0.elapsed() < LONG {
+        c.pump(Duration::from_millis(20)).await;
+    }
+    c.ok("random.abort", json!({})).await;
+    let end = c.wait_state("finished", LONG).await;
+    assert_eq!(end["end"]["outcome"], "operator_abort", "{end}");
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let whys = kept_whys(&folder);
+    assert!(!whys.iter().any(|w| w == "full_level"), "{whys:?}");
+    let o = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(o["reason"], "abort", "{o}");
+    assert!(
+        o["judged_on"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("the last loop at full level"),
+        "{o}"
+    );
+    assert_eq!(o["spectra"]["why"], "end", "{o}");
+    let r = o["spectra"]["record"].as_u64().unwrap() as usize;
+    assert_eq!(r + 1, whys.len(), "{whys:?} {o}");
+    assert_eq!(whys[r], "end", "{whys:?} {o}");
+    assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+}
+
 /// A stop sent in the middle of a long control loop at full level takes the drive
 /// down at the next output block, and `random.state` says `stopping` /
 /// `ramping_down` from the request on; the run still ends `operator_stop` at the

@@ -1765,7 +1765,10 @@ impl Actor {
         if self.record.is_none() {
             return;
         }
+        let before = self.spectra_kept;
         self.keep_spectra("end");
+        // The last loop's record, when it was kept: the end record.
+        let end_kept = (self.spectra_kept > before).then_some((before, "end"));
         self.shared.detach_record();
         let Some(r) = self.record.take() else { return };
         let state = super::view::state_json(Some(&self.view));
@@ -1804,7 +1807,7 @@ impl Actor {
                     "the spectra the run tripped on at full level",
                 )),
                 (None, Some(s), None) if self.last_at_full => {
-                    Some((s, None, "the last loop at full level"))
+                    Some((s, end_kept, "the last loop at full level"))
                 }
                 _ => None,
             };

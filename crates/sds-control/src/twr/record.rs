@@ -664,10 +664,31 @@ pub fn outcome_push(t: &mut OutcomeTally, row: &PlayRow) {
     }
     t.frames += row.frames;
     let item = json!({"play": row.index, "kind": super::view::kind_name(row.playback),
-                      "gated": row.gated, "rms_error_pct": num(round(row.rms_error_pct, 2)),
+                      "gated": row.gated, "tripped": Value::Null,
+                      "rms_error_pct": num(round(row.rms_error_pct, 2)),
                       "peak_error_pct": num(round(row.peak_error_pct, 2)),
                       "spectral_error_db": num(round(row.spectral_error_db, 2))});
     t.plays.push((row.gated, row.rms_error_pct, item));
+}
+
+/// Count one play a protection cut short at full level (an envelope trip in
+/// the play: the play has no row). It is the last play and not within: the
+/// test ended on it.
+pub fn outcome_cut(t: &mut OutcomeTally, f: &PlayFacts<'_>) {
+    if f.level_db.abs() > 1e-9 || f.outcome != PlayOutcome::Tripped {
+        return;
+    }
+    let trip = f.trip.map(Trip::kind);
+    if let Some(Trip {
+        facts: super::view::TripFacts::Envelope { at_sample, .. },
+        ..
+    }) = f.trip
+    {
+        t.frames += at_sample;
+    }
+    let item = json!({"play": f.index, "kind": super::view::kind_name(f.playback),
+                      "gated": false, "tripped": trip});
+    t.plays.push((false, f64::INFINITY, item));
 }
 
 /// The plays before the last, for `detail`: how many, how many met the gate,
@@ -767,5 +788,41 @@ mod outcome_tests {
         outcome_push(&mut t, &play(4, true, 9.0, 5.0));
         let o = outcome(&end, None, &t, 2, 1000.0).to_json();
         assert_eq!(o["all_within"], false, "{o}");
+    }
+
+    #[test]
+    fn a_play_an_envelope_trip_cut_short_at_full_level_is_the_last_and_not_within() {
+        let mut t = outcome_plays(5.0);
+        outcome_push(&mut t, &play(1, false, 4.0, 5.0));
+        let trip = Trip {
+            facts: super::super::view::TripFacts::Envelope {
+                in_play: true,
+                worst_frac: 1.4,
+                abort_frac: 1.2,
+                samples: 3,
+                at_sample: 400,
+            },
+            play: Some(2),
+            at_level_db: Some(0.0),
+        };
+        let facts = PlayFacts {
+            index: 2,
+            level_db: 0.0,
+            playback: true,
+            iteration: None,
+            row: None,
+            outcome: PlayOutcome::Tripped,
+            trip: Some(&trip),
+            frames_done: None,
+        };
+        outcome_cut(&mut t, &facts);
+        let end = json!({"outcome": "aborted", "message": "the envelope tripped"});
+        let o = outcome(&end, None, &t, 1, 1000.0).to_json();
+        assert_eq!(o["reason"], "protection", "{o}");
+        assert_eq!(o["all_within"], false, "{o}");
+        assert_eq!(o["judged"][0]["worst"][0]["play"], 2, "{o}");
+        assert_eq!(o["judged"][0]["worst"][0]["tripped"], "envelope", "{o}");
+        assert_eq!(o["detail"]["earlier_plays"]["within"], 1, "{o}");
+        assert_eq!(o["full_level_s"], 1.4, "{o}");
     }
 }

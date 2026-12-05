@@ -1132,7 +1132,8 @@ impl Actor {
         let first = self.shots_begun().saturating_sub(fired.rows.len());
         for (k, (row, fig)) in fired.rows.iter().zip(&fired.figures).enumerate() {
             self.name_shot(first + k, Shot::Pulse(row));
-            self.tally.push(row, fig, self.records.srs);
+            let held = self.engine.limit_held_bands();
+            self.tally.push(row, fig, self.records.srs, &held);
             let results = srec::pulse_results(
                 row,
                 fig,

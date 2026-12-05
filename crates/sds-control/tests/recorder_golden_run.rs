@@ -116,6 +116,10 @@ async fn golden_run() -> PathBuf {
     // The finished state is published once the record has written its end.
     assert!(folder.join("end.json").is_file(), "{folder:?}");
     assert_eq!(read_json(&folder.join("run.json"))["complete"], true);
+    // The outcome names who sent the stop.
+    let outcome = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(outcome["reason"], "stop", "{outcome}");
+    assert_eq!(outcome["by"], "Shell (controller)", "{outcome}");
     folder
 }
 

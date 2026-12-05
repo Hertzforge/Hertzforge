@@ -102,6 +102,15 @@ impl Reason {
         }
     }
 
+    /// [`Reason::of_host`], with `by` the end's sender: a stop or an end the
+    /// service sent as it shut down is its safe stop.
+    pub fn of_host_by(outcome: &str, by: Option<&str>) -> Reason {
+        match outcome {
+            "stopped" | "ended" if by == Some(crate::random::run::SHUTDOWN_BY) => Reason::SafeStop,
+            other => Reason::of_host(other),
+        }
+    }
+
     /// Whether someone sent this end: only a stop, an abort or a safe stop has a
     /// sender.
     pub fn has_sender(self) -> bool {
@@ -163,6 +172,9 @@ pub struct Judged {
     pub tolerance_db: Option<(f64, f64)>,
     /// Any other tolerance in words or numbers (a play's gate, a pulse's).
     pub tolerance: Option<Value>,
+    /// The parts judged as part of this one (a band folded into the floor,
+    /// judged on the floor's lines against floor plus band); empty for most.
+    pub includes: Vec<String>,
     pub worst: Vec<Value>,
 }
 
@@ -177,6 +189,7 @@ impl Judged {
             within: 0,
             tolerance_db: None,
             tolerance: None,
+            includes: Vec::new(),
             worst: Vec::new(),
         }
     }
@@ -209,6 +222,9 @@ impl Judged {
         }
         if let Some(t) = &self.tolerance {
             m.insert("tolerance".into(), t.clone());
+        }
+        if !self.includes.is_empty() {
+            m.insert("includes".into(), json!(self.includes));
         }
         m.insert("worst".into(), Value::Array(self.worst.clone()));
         Value::Object(m)
@@ -258,18 +274,32 @@ fn same(a: f64, b: f64) -> bool {
 /// in the same unit (a non-finite edge is no edge on that side). An item with no
 /// finite measurement, no positive reference or no edge is not judged.
 pub fn judge_band(
-    mut j: Judged,
+    j: Judged,
     power: bool,
     items: impl IntoIterator<Item = (f64, f64, f64, f64, f64)>,
 ) -> Judged {
+    judge_band_held(j, power, items, |_| false)
+}
+
+/// [`judge_band`], where an item `held` (by its place among `items`) that reads
+/// below its reference is within: the controller holds it there on purpose.
+/// Its worst entry says so (`limit_held`).
+pub fn judge_band_held(
+    mut j: Judged,
+    power: bool,
+    items: impl IntoIterator<Item = (f64, f64, f64, f64, f64)>,
+    held: impl Fn(usize) -> bool,
+) -> Judged {
     let mut worst = Worst::default();
     let mut tol = Uniform::default();
-    for (hz, m, r, lo, hi) in items {
+    for (k, (hz, m, r, lo, hi)) in items.into_iter().enumerate() {
         if !m.is_finite() || !r.is_finite() || r <= 0.0 || !(lo.is_finite() || hi.is_finite()) {
             continue;
         }
         j.judged += 1;
-        let inside = (!lo.is_finite() || m >= lo) && (!hi.is_finite() || m <= hi);
+        let in_band = (!lo.is_finite() || m >= lo) && (!hi.is_finite() || m <= hi);
+        let limit_held = !in_band && m < r && held(k);
+        let inside = in_band || limit_held;
         if inside {
             j.within += 1;
         }
@@ -291,10 +321,14 @@ pub fn judge_band(
         } else {
             f64::MAX
         };
-        worst.push(
-            score,
-            || json!({"hz": num(round(hz, 3)), "error_db": num(round(error, 2)), "within": inside}),
-        );
+        worst.push(score, || {
+            let mut v =
+                json!({"hz": num(round(hz, 3)), "error_db": num(round(error, 2)), "within": inside});
+            if limit_held {
+                v["limit_held"] = Value::Bool(true);
+            }
+            v
+        });
     }
     j.tolerance_db = tol.get();
     j.worst = worst.items();
@@ -644,6 +678,27 @@ pub fn insert(end: &mut Map<String, Value>, make: impl FnOnce() -> Outcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_stopped_or_ended_as_the_service_shuts_down_is_its_safe_stop() {
+        let shutdown = crate::random::run::SHUTDOWN_BY;
+        let made = |word: &str, by: Option<&str>| {
+            let end = json!({"outcome": word, "message": "ended"});
+            Outcome::new("playback", &end)
+                .reason(Reason::of_host_by(word, by), &end)
+                .by(by)
+                .to_json()
+        };
+        for word in ["stopped", "ended"] {
+            let o = made(word, Some(shutdown));
+            assert_eq!(o["reason"], "safe_stop", "{o}");
+            assert_eq!(o["by"], shutdown, "{o}");
+        }
+        assert_eq!(made("stopped", Some("an operator"))["reason"], "stop");
+        assert_eq!(made("ended", None)["reason"], "completed");
+        // The abort the service sends when the stop takes too long stays an abort.
+        assert_eq!(made("aborted", Some(shutdown))["reason"], "abort");
+    }
 
     #[test]
     fn reasons_name_each_end() {

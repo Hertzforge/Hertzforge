@@ -1809,7 +1809,10 @@ impl Actor {
             .as_ref()
             .filter(|_| k.spectra_at_full)
             .map(|(d, _, _)| d.clone());
+        let before = k.spectra_kept;
         Self::put_spectra(&mut k, "end");
+        // The last chunk's record, when it was kept: the end record.
+        let end_kept = (k.spectra_kept > before).then_some((before, "end"));
         self.shared.detach_record();
         let state = view::state_json(Some(&self.view));
         let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -1834,8 +1837,12 @@ impl Actor {
             .unwrap_or_else(|| self.ender());
         outcome::insert(&mut end, || {
             let floor = match (&k.full_kept, &last_full) {
-                (Some((d, r)), _) => Some((d, Some(*r), "the spectra kept at full level")),
-                (None, Some(d)) => Some((d, None, "the last chunk at full level")),
+                (Some((d, r)), _) => Some((
+                    d,
+                    Some((*r, "full_level")),
+                    "the spectra kept at full level",
+                )),
+                (None, Some(d)) => Some((d, end_kept, "the last chunk at full level")),
                 _ => None,
             };
             mrec::outcome(&state["end"], Some(&by), &k.tally, floor)

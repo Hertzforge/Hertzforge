@@ -554,7 +554,7 @@ impl RecorderRun {
             for e in self.shared.log_since(log_written).0.iter() {
                 record.log().append(log_entry(e, None, None));
             }
-            put_outcome(&mut end);
+            put_outcome(&mut end, self.shared.ended_by().as_deref());
             record.finish(end);
             return Err(err);
         }
@@ -1084,7 +1084,7 @@ impl RecorderRun {
                     ),
                 );
                 end.insert("streams".into(), records::end_streams(&streams_dir));
-                put_outcome(&mut end);
+                put_outcome(&mut end, self.shared.ended_by().as_deref());
                 let status = record.status();
                 record.finish(end);
                 // The finished state is published once the record says so: `end.json`
@@ -1377,16 +1377,17 @@ fn log_entry(e: &crate::random::run::LogEntry, frame: Option<u64>, data: Option<
     v
 }
 
-/// The state's `end`, for `end.json`.
 /// The run's outcome (`end.json` `outcome`): a recording judges nothing, so
-/// it carries the end's reason and the run's duration only.
-fn put_outcome(end: &mut serde_json::Map<String, Value>) {
+/// it carries the end's reason, who sent a stop, an abort or a safe stop
+/// (`by`), and the run's duration only.
+fn put_outcome(end: &mut serde_json::Map<String, Value>, by: Option<&str>) {
     let ended = end.get("end").cloned().unwrap_or(Value::Null);
     crate::record::outcome::insert(end, || {
-        crate::record::outcome::Outcome::new("recorder", &ended)
+        crate::record::outcome::Outcome::new("recorder", &ended).by(by)
     });
 }
 
+/// The state's `end`, for `end.json`.
 fn view_end_json(v: &RecorderView) -> Value {
     v.end.as_ref().map_or(Value::Null, End::to_json)
 }

@@ -27,7 +27,7 @@
     "duration_s": 6.707,
     "full_level_s": 3.503,
     "all_within": true,
-    "judged_on": "every level point at full level outside the controller's settle window and before the controlled stop (results channel_levels)",
+    "judged_on": "every level point at full level outside the controller's settle window and before the controlled stop or a protection's trip (results channel_levels)",
     "judged": [
       {
         "index": null,

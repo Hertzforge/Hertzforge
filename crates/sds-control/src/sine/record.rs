@@ -823,6 +823,8 @@ pub const OUTCOME_HOLD_S: f64 = 60.0;
 #[derive(Debug, Clone)]
 struct Held {
     t_s: f64,
+    /// At full level; a point below it only stops the clock, in its turn.
+    full: bool,
     freq_hz: f64,
     measured: f64,
     target: f64,
@@ -839,7 +841,8 @@ struct Held {
 /// against the profile's alarm band (the tolerance) and each limit channel's
 /// tracked amplitude against its ceiling; the points in the window, counted
 /// apart; and the time held at full level, the window's included. A point is counted once it is [`OUTCOME_HOLD_S`] old, or at the
-/// end when it came before the controlled stop's ramp began.
+/// end when it came before the controlled stop's ramp began; none after a
+/// protection's trip is counted.
 #[derive(Debug, Clone)]
 pub struct OutcomeTally {
     control: Points,
@@ -849,6 +852,9 @@ pub struct OutcomeTally {
     held: std::collections::VecDeque<Held>,
     /// Points at full level in the settle window, not judged.
     settling_points: u64,
+    /// A protection tripped then: the drive ramped down from it, so the points
+    /// after it are left out.
+    cut_s: Option<f64>,
 }
 
 impl OutcomeTally {
@@ -873,32 +879,42 @@ impl OutcomeTally {
             clock: FullLevelClock::default(),
             held: std::collections::VecDeque::new(),
             settling_points: 0,
+            cut_s: None,
+        }
+    }
+
+    /// A protection tripped at `t_s`: leave out every point after it.
+    pub fn cut_after(&mut self, t_s: f64) {
+        if t_s.is_finite() {
+            self.cut_s = Some(self.cut_s.map_or(t_s, |c| c.min(t_s)));
         }
     }
 
     /// One level point as it is kept; `settling`: the controller's settle
     /// window was open at it.
     pub fn push(&mut self, cfg: &WireSine, p: &LevelPoint, settling: bool) {
-        if !p.t_s.is_finite() {
+        if !p.t_s.is_finite() || self.cut_s.is_some_and(|c| p.t_s > c) {
             return;
         }
-        if p.level_db.abs() < 1e-9 {
-            let limits = self
-                .limits
+        // Every point waits its turn, so the clock sees them in time order.
+        let full = p.level_db.abs() < 1e-9;
+        let limits = if full {
+            self.limits
                 .iter()
                 .map(|(_, slot, _)| p.tracked.get(*slot).copied().unwrap_or(f64::NAN))
-                .collect();
-            self.held.push_back(Held {
-                t_s: p.t_s,
-                freq_hz: p.freq_hz,
-                measured: p.measured,
-                target: p.target,
-                settling,
-                limits,
-            });
+                .collect()
         } else {
-            self.clock.tick(p.t_s, false);
-        }
+            Vec::new()
+        };
+        self.held.push_back(Held {
+            t_s: p.t_s,
+            full,
+            freq_hz: p.freq_hz,
+            measured: p.measured,
+            target: p.target,
+            settling,
+            limits,
+        });
         while self
             .held
             .front()
@@ -911,7 +927,10 @@ impl OutcomeTally {
     }
 
     fn count(&mut self, cfg: &WireSine, h: &Held) {
-        self.clock.tick(h.t_s, true);
+        self.clock.tick(h.t_s, h.full);
+        if !h.full {
+            return;
+        }
         if h.settling {
             self.settling_points += 1;
             return;
@@ -939,10 +958,15 @@ impl OutcomeTally {
     }
 
     /// Count the points still waiting that came before `ramp_from_s` (the
-    /// controlled stop's ramp began then; `None`: there was none).
+    /// controlled stop's ramp began then; `None`: there was none) and before a
+    /// protection's trip.
     pub fn close(&mut self, cfg: &WireSine, ramp_from_s: Option<f64>) {
+        let until = match (ramp_from_s, self.cut_s) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
         while let Some(h) = self.held.pop_front() {
-            if ramp_from_s.is_some_and(|t| h.t_s > t) {
+            if until.is_some_and(|t| h.t_s > t) {
                 break;
             }
             self.count(cfg, &h);
@@ -969,11 +993,11 @@ pub fn outcome(end: &Value, by: Option<&str>, cfg: &WireSine, tally: &mut Outcom
     tally.close(cfg, ramp_from_s(end));
     let control = tally.control.clone().judged();
     let judged_on = if control.judged == 0 && tally.settling_points > 0 {
-        "nothing: every level point at full level before the controlled stop was in the \
-         controller's settle window (results channel_levels)"
+        "nothing: every level point at full level before the controlled stop or a \
+         protection's trip was in the controller's settle window (results channel_levels)"
     } else {
         "every level point at full level outside the controller's settle window and before \
-         the controlled stop (results channel_levels)"
+         the controlled stop or a protection's trip (results channel_levels)"
     };
     Outcome::new("sine", end)
         .by(by)
@@ -1026,6 +1050,63 @@ mod tests {
         }
         let end = json!({"outcome": "completed", "message": "done", "at_s": 13.0, "ramp_s": 0.5});
         outcome(&end, None, &cfg, &mut t).to_json()
+    }
+
+    /// A point every 0.1 s for each `(seconds, level dB, measured)` in turn.
+    fn run_of(cfg: &WireSine, parts: &[(f64, f64, f64)]) -> OutcomeTally {
+        let mut t = OutcomeTally::new(cfg, &[(1, "Control".into())]);
+        let mut n = 0u32;
+        for &(secs, level_db, measured) in parts {
+            for _ in 0..(secs * 10.0).round() as u32 {
+                let point = LevelPoint {
+                    t_s: 0.1 * f64::from(n),
+                    freq_hz: 400.0,
+                    level_db,
+                    direction: 1.0,
+                    pass: 1.0,
+                    measured,
+                    target: 0.2 * 10f64.powf(level_db / 20.0),
+                    drive: 1.0,
+                    tracked: vec![measured],
+                    phase_deg: vec![-90.0],
+                };
+                t.push(cfg, &point, false);
+                n += 1;
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn the_time_at_full_level_is_kept_when_the_run_then_leaves_it() {
+        let cfg = config();
+        let end = json!({"outcome": "completed", "message": "done", "at_s": 200.0, "ramp_s": 0.0});
+        let mut t = run_of(&cfg, &[(100.0, 0.0, 0.2), (100.0, -6.0, 0.1)]);
+        let o = outcome(&end, None, &cfg, &mut t).to_json();
+        let held = o["full_level_s"].as_f64().unwrap();
+        assert!((held - 99.9).abs() < 1e-6, "{o}");
+        // Below, then full, then below again: only the middle counts.
+        let mut t = run_of(
+            &cfg,
+            &[(20.0, -6.0, 0.1), (100.0, 0.0, 0.2), (100.0, -6.0, 0.1)],
+        );
+        let o = outcome(&end, None, &cfg, &mut t).to_json();
+        let held = o["full_level_s"].as_f64().unwrap();
+        assert!((held - 99.9).abs() < 1e-6, "{o}");
+    }
+
+    #[test]
+    fn the_points_after_a_protection_trip_are_left_out() {
+        let cfg = config();
+        // On the target for 10 s; the trip; the drive ramps down still at 0 dB.
+        let mut t = run_of(&cfg, &[(10.0, 0.0, 0.2), (5.0, 0.0, 0.05)]);
+        t.cut_after(9.95);
+        let end = json!({"outcome": "aborted", "message": "tripped", "at_s": 15.0, "ramp_s": null});
+        let o = outcome(&end, None, &cfg, &mut t).to_json();
+        assert_eq!(o["all_within"], true, "{o}");
+        assert_eq!(o["judged"][0]["judged"], 100, "{o}");
+        let held = o["full_level_s"].as_f64().unwrap();
+        assert!((held - 9.9).abs() < 1e-6, "{o}");
     }
 
     #[test]

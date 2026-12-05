@@ -1085,6 +1085,9 @@ pub struct OutcomeTally {
     parts: Vec<(String, usize, Points)>,
     limits: Vec<(u32, Points)>,
     clock: FullLevelClock,
+    /// The bands folded into the floor (the floor law controls them), seen at
+    /// full level: judged on the floor's lines, not apart.
+    folded: Vec<String>,
 }
 
 impl OutcomeTally {
@@ -1118,6 +1121,9 @@ impl OutcomeTally {
             }
         }
         for b in &st.bands {
+            if b.folded && !self.folded.contains(&b.id) {
+                self.folded.push(b.id.clone());
+            }
             if b.folded || b.part_level < 1.0 {
                 continue;
             }
@@ -1151,33 +1157,54 @@ impl OutcomeTally {
 /// floor's own mask over every line), its record and why it was kept.
 pub type JudgedSpectra<'a> = (&'a super::view::Spectra, &'a [bool], u64, &'static str);
 
+/// The floor law's own reference and alarm lines per control on the band at
+/// full level (the floor plus every folded band; [`super::view::floor_lines`]).
+pub use super::view::FloorLines;
+
 /// The run's outcome (`end.json` `outcome`): each control's floor line by line
 /// against its alarm band on its clean lines, on the spectra kept at full
-/// level; each tone and band on each control by its own alarm at every chunk at
-/// full level; each limit channel against its ceiling.
+/// level, about the floor law's own reference (`lines`: the floor plus every
+/// band folded into it, so a folded band is judged as part of the floor and
+/// named in the floor's `includes`); each tone and each band the floor does not
+/// carry on each control by its own alarm at every chunk at full level; each
+/// limit channel against its ceiling.
 pub fn outcome(
     end: &Value,
     by: Option<&str>,
     tally: &OutcomeTally,
     floor: Option<JudgedSpectra<'_>>,
+    lines: Option<&FloorLines>,
     names: &Names,
 ) -> Outcome {
     let mut o = Outcome::new("mimo_mixed", end)
         .by(by)
         .full_level_s(tally.clock.held_s());
-    let parts = "the tones and bands at every chunk at full level";
+    let folded = if lines.is_some() && !tally.folded.is_empty() {
+        format!(", with band {} folded into it,", tally.folded.join(", "))
+    } else {
+        String::new()
+    };
+    let parts = if folded.is_empty() {
+        "the tones and bands at every chunk at full level"
+    } else {
+        "the tones and the other bands at every chunk at full level"
+    };
     if let Some((sp, clean, record, why)) = floor {
         o = o
             .judged_on(format!(
-                "the floor on record {record} of control_spectra ({why}); {parts}"
+                "the floor{folded} on record {record} of control_spectra ({why}); {parts}"
             ))
             .spectra(
                 json!({"results": ["control_spectra", "drive_spectra"], "record": record,
                             "why": why}),
             );
         let (band, df) = (names.band, names.df_hz);
+        let (reference, alarm) = match lines {
+            Some((r, a)) => (r, a),
+            None => (&sp.reference, &sp.alarm),
+        };
         for (k, resid) in sp.residual.iter().enumerate() {
-            let (Some(r), Some((lo, hi))) = (sp.reference.get(k), sp.alarm.get(k)) else {
+            let (Some(r), Some((lo, hi))) = (reference.get(k), alarm.get(k)) else {
                 continue;
             };
             let at = |v: &[f64], i: usize| v.get(i).copied().unwrap_or(f64::NAN);
@@ -1192,7 +1219,11 @@ pub fn outcome(
                         at(hi, i),
                     )
                 });
-            let j = Judged::new(names.controls.get(k).copied(), "control", "lines").label("floor");
+            let mut j =
+                Judged::new(names.controls.get(k).copied(), "control", "lines").label("floor");
+            if lines.is_some() {
+                j.includes = tally.folded.clone();
+            }
             o = o.judge(judge_band(j, true, items));
         }
     } else {

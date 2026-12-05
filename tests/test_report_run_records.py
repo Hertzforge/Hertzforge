@@ -547,9 +547,8 @@ def test_the_outcome_summary_is_read_and_reported(projects, name):
     summary = project['Run Record'].outcome_summary
     assert summary == kept
     assert summary['reason'] in ('completed', 'stop')
-    # Who ended it is kept for a stop, an abort or a safe stop; the
-    # Recorder keeps only its end's reason and duration.
-    assert (summary['by'] is not None) == (summary['reason'] == 'stop' and name != 'recorder')
+    # Who ended it is kept for a stop, an abort or a safe stop.
+    assert (summary['by'] is not None) == (summary['reason'] == 'stop')
     _html, _blocks, text = _page(project, _report(project))
     met = text.split('Against its tolerances: ')[1]
     expected = OUTCOME[name] if isinstance(OUTCOME[name], tuple) else (OUTCOME[name],)

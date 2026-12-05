@@ -311,6 +311,9 @@ struct Keeping {
     /// The spectra kept as the run left full level, their clean lines and
     /// record.
     full_kept: Option<(Spectra, Vec<bool>, u64)>,
+    /// The floor law's own reference and alarm lines at full level, once the
+    /// floor has engaged: what the outcome judges the floor against.
+    floor_lines: Option<mrec::FloorLines>,
     /// The last spectra were taken at full level.
     spectra_at_full: bool,
 }
@@ -814,6 +817,7 @@ impl Actor {
             clean: Vec::new(),
             tally: mrec::OutcomeTally::default(),
             full_kept: None,
+            floor_lines: None,
             spectra_at_full: false,
         });
         let cfg = svc.config();
@@ -1483,6 +1487,11 @@ impl Actor {
         };
         let frame = self.shared.station_frame.load(Ordering::Relaxed);
         if let Some(k) = self.keep.as_mut() {
+            if k.floor_lines.is_none() {
+                k.floor_lines = svc
+                    .floor_reference()
+                    .map(|r| view::floor_lines(core, r, band));
+            }
             k.spectra = Some((
                 sp.clone(),
                 level_db,
@@ -2060,7 +2069,14 @@ impl Actor {
                 (None, Some((d, r))) => Some((d, k.clean.as_slice(), *r, "end")),
                 _ => None,
             };
-            mrec::outcome(&state["end"], Some(&by), &k.tally, floor, &k.names)
+            mrec::outcome(
+                &state["end"],
+                Some(&by),
+                &k.tally,
+                floor,
+                k.floor_lines.as_ref(),
+                &k.names,
+            )
         });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();

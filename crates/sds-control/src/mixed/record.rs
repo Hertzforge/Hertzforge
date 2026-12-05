@@ -909,8 +909,8 @@ impl OutcomeTally {
 }
 
 /// The background's spectra the outcome judges: the display, its record (when
-/// kept on its own) and what it was in words.
-pub type JudgedDisplay<'a> = (&'a MixedDisplay, Option<u64>, &'static str);
+/// it was kept) and why it was kept (its `why`), and what it was in words.
+pub type JudgedDisplay<'a> = (&'a MixedDisplay, Option<(u64, &'static str)>, &'static str);
 
 /// The run's outcome (`end.json` `outcome`): the floor's residual composite line
 /// by line against its alarm band on the lines the floor averages, on the
@@ -927,13 +927,13 @@ pub fn outcome(
         .full_level_s(tally.full_level_s());
     if let Some((d, record, words)) = floor {
         o = o.judged_on(match record {
-            Some(r) => format!("the floor on {words}, record {r} of control_psd; the tones and bands at every chunk at full level"),
+            Some((r, _)) => format!("the floor on {words}, record {r} of control_psd; the tones and bands at every chunk at full level"),
             None => format!("the floor on {words}; the tones and bands at every chunk at full level"),
         });
-        if let Some(r) = record {
+        if let Some((r, why)) = record {
             o = o.spectra(
                 json!({"results": ["control_psd", "residual_psd", "drive_psd"], "record": r,
-                                 "why": "full_level"}),
+                                 "why": why}),
             );
         }
         let at = |v: &[f32], k: usize| v.get(k).map_or(f64::NAN, |x| f64::from(*x));

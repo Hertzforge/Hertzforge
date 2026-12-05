@@ -41,7 +41,7 @@
     "reason": "stop",
     "outcome": "operator_stop",
     "protection": null,
-    "by": null,
+    "by": "Shell (controller)",
     "message": "Stopped by Shell (controller): every recording is saved.",
     "duration_s": 2.0,
     "full_level_s": null,

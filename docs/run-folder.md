@@ -213,16 +213,16 @@ end. It is deterministic: the same run gives the same summary.
 | Member | What |
 |---|---|
 | `module` | The control module (`random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `mimo_random`, `mimo_sine`, `mimo_shock`, `mimo_twr`, `mimo_mixed`, `playback`, `modal_test`, `recorder`) |
-| `reason` | How it ended: `completed`, `stop` (a stop command), `abort` (an abort command), `protection` (a protection or a gate of the controller's own), `safe_stop` (the service stopped it), `fault`, `not_started` (it ended before it drove), or `other` |
+| `reason` | How it ended: `completed`, `stop` (a stop command), `abort` (an abort command), `protection` (a protection or a gate of the controller's own), `safe_stop` (the service stopped it; for Playback and Modal Test, a stop or an end the service sent as it shut down), `fault`, `not_started` (it ended before it drove), or `other` |
 | `outcome`, `message` | The module's own outcome word and the end's words, as `end` has them |
 | `protection` | The protection that ended it, for `protection`; else null |
-| `by` | Who sent the end, for `stop`, `abort` and `safe_stop` only; else null. The Recorder keeps only its end's reason and duration, so its `by` is null |
+| `by` | Who sent the end, for `stop`, `abort` and `safe_stop` only; else null |
 | `duration_s` | The run's time to its end, on the module's own clock |
 | `full_level_s` | The time at full level (the schedule's 0 dB; for TWR and MIMO TWR the plays at full level); null when the run never reached it, for the pulse modules (a pulse has no time held) and for a module with no level |
 | `all_within` | Whether every judged line, band, point, pulse or play was within its tolerance; null when nothing was judged |
 | `judged_on` | In words, what was judged and where in the record it is |
 | `judged` | One entry per control or limit channel (or part, or the global verdict), below |
-| `spectra` | Where the spectra judged at full level are: `results` (the result names), `record` (the record's `index` in their `.jsonl`) or `loop_index`, and `why` (why they were kept); null when none were judged |
+| `spectra` | Where the spectra judged at full level are: `results` (the result names), `record` (the record's `index` in their `.jsonl`) or `loop_index`, and `why` (why they were kept: for Random and Mixed `full_level` as the run left full level, Random's `trip`, or `end` when the last loop or chunk at full level was judged and is the end record); null when no spectra were judged |
 | `detail` | What only this module has (a pulse module's `pulses_fired`; Sine's `settling_points`, the level points at full level in the controller's settle window, not judged; TWR's `playback_plays` and MIMO TWR's `full_level_plays`; for both, `earlier_plays`, the plays at full level before the last, not judged: how many (`plays`), how many met the gate (`within`) and the latest 16, latest first (`listed`), MIMO TWR's with each control's verdict and rms error; Playback's `played` samples of the file's; a Modal Test's `totals`); null when none |
 
 Each `judged` entry: `index` (the channel's table index, or null for a composite or
@@ -232,26 +232,29 @@ composite`, `floor`, a part's name, a MIMO control's name, `global`), `role`
 `judged` and `within` (how many, and how many within), `fraction` (`within` over
 `judged`), the tolerance (`tolerance_db`, the band about the reference in dB, null
 for a side a limit's ceiling does not have; or `tolerance`, the gate or the words
-of the controller's own verdict) and `worst`, the five worst, worst first: for a
-line, band or point its `hz`, `error_db` and `within`; for a pulse or a play its
-number and the controller's own figures for it.
+of the controller's own verdict), `includes` when other parts were judged as
+part of this one (MIMO Mixed's floor names the bands folded into it) and `worst`,
+the five worst, worst first: for a line, band or point its `hz`, `error_db` and
+`within` (and SRS's `limit_held` for a band the limit channels hold down, passed
+reading low); for a pulse or a play its number and the controller's own figures
+for it.
 
 What each module judges:
 
 | Module | Judged on |
 |---|---|
-| Random | The control estimate and each limit channel, line by line, on the spectra kept at full level (`why` `full_level`); after a protection trip at full level, on the trip's (`trip`); else on the last loop at full level |
-| Sine | The control composite against the alarm band about its target, and each limit channel against its ceiling, at every level point at full level before the controlled stop's ramp (`channel_levels`), leaving out the points in the controller's own settle window (after engage, a level change, a jump in the target, a jog or a go-to, and the resonance search's probe: the window its alarm and protections are not judged in), which count toward `full_level_s` and as `settling_points`; when every point was in the window nothing is judged and `judged_on` says so |
-| Mixed | The floor's clean lines on the spectra kept at full level; each tone and narrowband at every chunk at full level |
-| Classical Shock, SRS | Every pulse fired at full level, by the controller's verdict; SRS also the bands of the last pulse at full level |
+| Random | The control estimate and each limit channel, line by line, on the spectra kept at full level (`why` `full_level`); after a protection trip at full level, on the trip's (`trip`); else on the last loop at full level, the end record (`end`) |
+| Sine | The control composite against the alarm band about its target, and each limit channel against its ceiling, at every level point at full level before the controlled stop's ramp or a protection's trip (`channel_levels`), leaving out the points in the controller's own settle window (after engage, a level change, a jump in the target, a jog or a go-to, and the resonance search's probe: the window its alarm and protections are not judged in), which count toward `full_level_s` and as `settling_points`; when every point was in the window nothing is judged and `judged_on` says so |
+| Mixed | The floor's clean lines on the spectra kept at full level, else on the last chunk at full level, the end record (`end`); each tone and narrowband at every chunk at full level |
+| Classical Shock, SRS | Every pulse fired at full level, by the controller's verdict; SRS also the bands of the last pulse at full level by the controller's pass rule (a band the limit channels hold down that reads below the target passes) |
 | TWR | The last play at full level against the rms error gate: the result the test ended with; the correction plays before it are in `earlier_plays` |
-| MIMO Random | Each control's autospectrum on the last loop at full level |
+| MIMO Random | Each control's autospectrum on the last loop at full level; when that loop's controls do not match the reference in force, nothing, and `judged_on` says why |
 | MIMO Sine | Each control against its alarm band about the reference it was judged at, and each limit channel against its bound, at every update at full level outside a settle window and before the controlled stop (`control_trace`); the settle windows count toward `full_level_s` |
 | MIMO Shock | Every pulse fired at full level, by the run's verdict mode: the global SRS error, or each control's |
 | MIMO TWR | Each control in the last play at full level, by the core's verdict: the result the test ended with; the plays before it are in `earlier_plays` |
-| MIMO Mixed | The floor on each control on the spectra kept at full level; each tone and band at full level; each limit channel |
+| MIMO Mixed | The floor on each control on the spectra kept at full level, against the floor's alarm lines about the floor plus every band folded into it, as the controller judges the floor (the entry's `includes` names the folded bands); each tone and each band not folded at full level; each limit channel |
 | Playback, Modal Test | Nothing: there is no tolerance to judge (`judged_on` says so) |
-| Recorder | Nothing; the reason and the duration only |
+| Recorder | Nothing; the reason, who sent the end and the duration only |
 
 On the analysis side the summary is the run record's `outcome_summary`, and a report
 gives it as the run's "Against its tolerances" line.

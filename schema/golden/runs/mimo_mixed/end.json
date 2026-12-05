@@ -29,8 +29,8 @@
     "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
     "duration_s": 8.25,
     "full_level_s": 3.25,
-    "all_within": false,
-    "judged_on": "the floor on record 2 of control_spectra (full_level); the tones and bands at every chunk at full level",
+    "all_within": true,
+    "judged_on": "the floor, with band b1 folded into it, on record 2 of control_spectra (full_level); the tones and the other bands at every chunk at full level",
     "judged": [
       {
         "index": 1,
@@ -38,28 +38,16 @@
         "role": "control",
         "basis": "lines",
         "judged": 12,
-        "within": 9,
-        "fraction": 0.75,
+        "within": 12,
+        "fraction": 1,
         "tolerance_db": [
           -3,
           3
         ],
+        "includes": [
+          "b1"
+        ],
         "worst": [
-          {
-            "hz": 192,
-            "error_db": 6.47,
-            "within": false
-          },
-          {
-            "hz": 200,
-            "error_db": 6.2,
-            "within": false
-          },
-          {
-            "hz": 184,
-            "error_db": 6.04,
-            "within": false
-          },
           {
             "hz": 168,
             "error_db": -2.65,
@@ -68,6 +56,21 @@
           {
             "hz": 208,
             "error_db": 2.49,
+            "within": true
+          },
+          {
+            "hz": 112,
+            "error_db": 1.37,
+            "within": true
+          },
+          {
+            "hz": 176,
+            "error_db": 0.88,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -0.63,
             "within": true
           }
         ]
@@ -78,28 +81,16 @@
         "role": "control",
         "basis": "lines",
         "judged": 12,
-        "within": 9,
-        "fraction": 0.75,
+        "within": 12,
+        "fraction": 1,
         "tolerance_db": [
           -3,
           3
         ],
+        "includes": [
+          "b1"
+        ],
         "worst": [
-          {
-            "hz": 192,
-            "error_db": 6.7,
-            "within": false
-          },
-          {
-            "hz": 184,
-            "error_db": 6.35,
-            "within": false
-          },
-          {
-            "hz": 200,
-            "error_db": 6.3,
-            "within": false
-          },
           {
             "hz": 176,
             "error_db": 2.17,
@@ -108,6 +99,21 @@
           {
             "hz": 208,
             "error_db": 1.9,
+            "within": true
+          },
+          {
+            "hz": 168,
+            "error_db": -1.26,
+            "within": true
+          },
+          {
+            "hz": 112,
+            "error_db": 1.05,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -0.72,
             "within": true
           }
         ]
@@ -118,28 +124,16 @@
         "role": "control",
         "basis": "lines",
         "judged": 12,
-        "within": 9,
-        "fraction": 0.75,
+        "within": 12,
+        "fraction": 1,
         "tolerance_db": [
           -3,
           3
         ],
+        "includes": [
+          "b1"
+        ],
         "worst": [
-          {
-            "hz": 184,
-            "error_db": 6.13,
-            "within": false
-          },
-          {
-            "hz": 192,
-            "error_db": 5.86,
-            "within": false
-          },
-          {
-            "hz": 200,
-            "error_db": 5.23,
-            "within": false
-          },
           {
             "hz": 208,
             "error_db": 2.48,
@@ -148,6 +142,21 @@
           {
             "hz": 176,
             "error_db": 2.4,
+            "within": true
+          },
+          {
+            "hz": 112,
+            "error_db": 1.78,
+            "within": true
+          },
+          {
+            "hz": 128,
+            "error_db": 1.73,
+            "within": true
+          },
+          {
+            "hz": 168,
+            "error_db": -1.18,
             "within": true
           }
         ]
@@ -158,28 +167,16 @@
         "role": "control",
         "basis": "lines",
         "judged": 12,
-        "within": 9,
-        "fraction": 0.75,
+        "within": 12,
+        "fraction": 1,
         "tolerance_db": [
           -3,
           3
         ],
+        "includes": [
+          "b1"
+        ],
         "worst": [
-          {
-            "hz": 192,
-            "error_db": 6.3,
-            "within": false
-          },
-          {
-            "hz": 184,
-            "error_db": 6.19,
-            "within": false
-          },
-          {
-            "hz": 200,
-            "error_db": 5.89,
-            "within": false
-          },
           {
             "hz": 208,
             "error_db": 2.49,
@@ -188,6 +185,21 @@
           {
             "hz": 160,
             "error_db": 1.89,
+            "within": true
+          },
+          {
+            "hz": 176,
+            "error_db": 1.84,
+            "within": true
+          },
+          {
+            "hz": 120,
+            "error_db": 1.75,
+            "within": true
+          },
+          {
+            "hz": 112,
+            "error_db": 1.09,
             "within": true
           }
         ]

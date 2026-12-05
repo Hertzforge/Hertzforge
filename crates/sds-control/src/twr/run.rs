@@ -1032,6 +1032,9 @@ impl Actor {
             }
             return;
         }
+        // A play a protection cut short has no row; at full level it is the
+        // play the test ended on.
+        trec::outcome_cut(&mut self.full_plays, &facts);
         if let Some(row) = played.row {
             trec::outcome_push(&mut self.full_plays, &row);
             self.view.plays.done += 1;

@@ -385,14 +385,13 @@ pub fn outcome_result(v: &PlaybackView) -> (String, Map<String, Value>, Vec<Resu
     ("playback_outcome".into(), d, arrays)
 }
 
-/// `end.json`: the end as the run's state reports it, the frames, the state.
 /// The run's outcome (`end.json` `outcome`): how it ended and who ended it. A
 /// playback plays its file open loop, so nothing is judged against a
 /// tolerance; the detail says how much of the file was played.
 pub fn outcome(end: &Value, by: Option<&str>, v: &PlaybackView, drive: &CheckedDrive) -> Outcome {
     let word = end.get("outcome").and_then(Value::as_str).unwrap_or("");
     Outcome::new("playback", end)
-        .reason(Reason::of_host(word), end)
+        .reason(Reason::of_host_by(word, by), end)
         .by(by)
         .judged_on("nothing: the file is played open loop, with no tolerance to judge")
         .detail(
@@ -402,6 +401,7 @@ pub fn outcome(end: &Value, by: Option<&str>, v: &PlaybackView, drive: &CheckedD
         )
 }
 
+/// `end.json`: the end as the run's state reports it, the frames, the state.
 pub fn end_map(
     run_uid: &str,
     v: &PlaybackView,

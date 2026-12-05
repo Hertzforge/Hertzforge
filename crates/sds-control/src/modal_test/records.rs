@@ -438,19 +438,19 @@ pub fn outcome_result(v: &ModalView, s: &Session) -> Described {
     ("modal_outcome".into(), d, arrays)
 }
 
-/// `end.json`: the end as the run's state reports it, the frames, the totals, the state.
 /// The run's outcome (`end.json` `outcome`): how it ended and who ended it. A
 /// modal test measures and keeps no tolerance, so nothing is judged; the
 /// detail carries the session's totals.
 pub fn outcome(end: &Value, by: Option<&str>, s: &Session) -> Outcome {
     let word = end.get("outcome").and_then(Value::as_str).unwrap_or("");
     Outcome::new("modal_test", end)
-        .reason(Reason::of_host(word), end)
+        .reason(Reason::of_host_by(word, by), end)
         .by(by)
         .judged_on("nothing: a modal test measures with no tolerance to judge")
         .detail("totals", s.totals_json())
 }
 
+/// `end.json`: the end as the run's state reports it, the frames, the totals, the state.
 pub fn end_map(
     run_uid: &str,
     v: &ModalView,

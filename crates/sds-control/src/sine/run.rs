@@ -2082,6 +2082,12 @@ impl Actor {
                 let (json, message) = trip_facts(&t, &self.view.control_unit);
                 self.shared
                     .add_log_data("trip", message.clone(), Some(json.clone()));
+                // The drive ramped down from the trip, still showing the level it
+                // tripped at: the outcome leaves those points out.
+                if let Some(k) = self.keep.as_mut() {
+                    k.tally
+                        .cut_after(t.at_tick as f64 * self.view.grid.tick_s());
+                }
                 self.end("aborted", "aborted", Some(json), Some(message), None);
             }
             (RunState::Aborted, None) => {

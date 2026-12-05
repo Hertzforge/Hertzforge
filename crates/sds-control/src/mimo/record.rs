@@ -1127,7 +1127,11 @@ pub fn outcome(
     };
     let n = reference.n();
     if resp.n() != n {
-        return o;
+        return o.judged_on(format!(
+            "nothing: the last loop at full level, loop {idx}, measured {} controlled \
+             quantities and the reference in force holds {n}",
+            resp.n()
+        ));
     }
     o = o
         .judged_on(format!(
@@ -1155,4 +1159,47 @@ pub fn outcome(
         o = o.judge(judge_band(j, true, items));
     }
     o
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+
+    fn names() -> Names {
+        Names {
+            controls: vec![1, 2],
+            labels: vec!["c1".into(), "c2".into()],
+            virtual_space: false,
+            responses: Vec::new(),
+            drives: Vec::new(),
+            control_unit: "g".into(),
+            response_unit: "g".into(),
+            drive_unit: "V".into(),
+            physical_controls: vec![1, 2],
+        }
+    }
+
+    /// A last loop whose size is not the reference's is not judged, and the
+    /// outcome says why.
+    #[test]
+    fn a_last_loop_that_does_not_match_the_reference_says_why_nothing_was_judged() {
+        let end = json!({"outcome": "completed", "message": "done", "at_s": 10.0});
+        let reference = HermitianStack::zeros(4, 2);
+        let tol = hertzforge_sdm::law::Tolerances::none(4, 2);
+        let resp = HermitianStack::zeros(4, 3);
+        let o = outcome(
+            &end,
+            None,
+            Some((&resp, 7)),
+            Some(&(reference, tol)),
+            (0, 4),
+            1.0,
+            &names(),
+            Some(5.0),
+        )
+        .to_json();
+        assert_eq!(o["all_within"], Value::Null, "{o}");
+        let on = o["judged_on"].as_str().unwrap_or("");
+        assert!(on.starts_with("nothing:") && on.contains("loop 7"), "{o}");
+    }
 }

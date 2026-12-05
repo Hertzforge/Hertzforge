@@ -15,7 +15,7 @@ use super::preview::{Edges, Synthesis};
 use super::view::{mode_name, PulseFigures, Row};
 use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
-use crate::record::outcome::{judge_band, round, Judged, Outcome, Verdicts};
+use crate::record::outcome::{judge_band_held, round, Judged, Outcome, Verdicts};
 use crate::record::tap::StreamTap;
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::shock::record::StationFacts;
@@ -865,6 +865,74 @@ pub fn pulse_results(
 mod tests {
     use super::*;
     use crate::record::tap::TapLink;
+
+    /// One pulse at full level, the controller's verdict `passed`, its SRS on
+    /// three bands against a target of 10 g with a 3 dB alarm band.
+    fn tally_of(measured: [f64; 3], passed: bool, held: &[usize]) -> Value {
+        let row = Row {
+            index: 1,
+            scheduled_db: 0.0,
+            commanded_db: 0.0,
+            limit_scale: 1.0,
+            drive_vpk: 1.0,
+            peak_g: None,
+            velocity_pk_ips: None,
+            displacement_pk_pk_in: None,
+            worst_err_db: None,
+            worst_band_hz: None,
+            alarm_bands: Some(1),
+            abort_bands: Some(0),
+            passed: Some(passed),
+            limited_components: None,
+            worst_limit_db: None,
+            at_s: 1.0,
+            law: None,
+        };
+        let edge = |db: f64| vec![10.0 * 10f64.powf(db / 20.0); 3];
+        let fig = PulseFigures {
+            fs_hz: 1000.0,
+            srs: Some(super::super::view::SrsFigures {
+                bands_hz: vec![100.0, 200.0, 300.0],
+                target: vec![10.0; 3],
+                edges: Edges {
+                    alarm_hi: edge(3.0),
+                    alarm_lo: edge(-3.0),
+                    abort_hi: edge(6.0),
+                    abort_lo: edge(-6.0),
+                },
+                measured: Some(measured.to_vec()),
+            }),
+            measured: None,
+            drive: Vec::new(),
+            velocity: None,
+            displacement: None,
+            components: None,
+            limits: Vec::new(),
+        };
+        let mut tally = OutcomeTally::default();
+        tally.push(&row, &fig, 0, held);
+        let end = json!({"outcome": "completed", "message": "done", "at_s": 2.0});
+        outcome(&end, None, &tally, Some(1), 1).to_json()
+    }
+
+    /// A band the limit channels hold down that reads low passes the bands as
+    /// it passes the pulse; one reading high still fails.
+    #[test]
+    fn an_srs_band_held_down_by_the_limits_passes_reading_low_as_the_pulse_does() {
+        let o = tally_of([10.0, 5.0, 10.0], true, &[1]);
+        assert_eq!(o["all_within"], true, "{o}");
+        assert_eq!(o["judged"][0]["within"], 1, "{o}");
+        assert_eq!(o["judged"][1]["within"], 3, "{o}");
+        assert_eq!(o["judged"][1]["worst"][0]["limit_held"], true, "{o}");
+        // Not held: the low band misses.
+        let o = tally_of([10.0, 5.0, 10.0], false, &[]);
+        assert_eq!(o["judged"][1]["within"], 2, "{o}");
+        assert!(o["judged"][1].get("tolerance").is_none(), "{o}");
+        // Held, but reading high: it misses.
+        let o = tally_of([10.0, 20.0, 10.0], false, &[1]);
+        assert_eq!(o["judged"][1]["within"], 2, "{o}");
+        assert_eq!(o["all_within"], false, "{o}");
+    }
     use crate::record::{RecordOptions, RunRecord};
     use hertzforge_station::{BackendKind, StationSpec};
     use std::time::{Duration, Instant};
@@ -1050,8 +1118,10 @@ impl Default for OutcomeTally {
 
 impl OutcomeTally {
     /// Count one fired pulse, when it was fired at full level and judged;
-    /// `srs_record` is the `pulse_srs` record its SRS is about to be.
-    pub fn push(&mut self, row: &Row, fig: &PulseFigures, srs_record: usize) {
+    /// `srs_record` is the `pulse_srs` record its SRS is about to be; `held`, the
+    /// bands the limit channels hold down, which pass reading low as the
+    /// controller passes them.
+    pub fn push(&mut self, row: &Row, fig: &PulseFigures, srs_record: usize, held: &[usize]) {
         let Some(passed) = row.passed.filter(|_| row.scheduled_db.abs() < 1e-9) else {
             return;
         };
@@ -1077,7 +1147,15 @@ impl OutcomeTally {
                 at(&e.alarm_hi, k),
             )
         });
-        let j = judge_band(Judged::new(None, "control", "bands"), false, items);
+        let mut j = judge_band_held(Judged::new(None, "control", "bands"), false, items, |k| {
+            held.contains(&k)
+        });
+        if !held.is_empty() {
+            j.tolerance = Some(Value::from(
+                "the alarm band; a band the limit channels hold down passes reading below the \
+                 target, as the controller judges it",
+            ));
+        }
         self.last = Some((j, row.index, srs_record));
     }
 }

@@ -45,6 +45,7 @@
             "play": 2,
             "kind": "playback",
             "gated": true,
+            "tripped": null,
             "rms_error_pct": 5.03,
             "peak_error_pct": 3.62,
             "spectral_error_db": 0.16
@@ -63,6 +64,7 @@
             "play": 1,
             "kind": "iteration",
             "gated": true,
+            "tripped": null,
             "rms_error_pct": 5.04,
             "peak_error_pct": 3.63,
             "spectral_error_db": 0.18
