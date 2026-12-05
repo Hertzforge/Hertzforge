@@ -88,6 +88,35 @@ def test_an_impulse_from_a_channel_table_and_a_kind_it_does_not_make():
         run(project, 'project.generate_signal', source='Table', kind='sine')
 
 
+
+def test_the_rms_of_a_generated_record_is_the_cores(monkeypatch):
+    """The RMS row is `rms_check.time_rms` of the first record, which leaves a sample that
+    is not a number out, as every other reading of a record's rms does."""
+    import functools
+
+    from hertzforge.core.rms_check import time_rms
+
+    generate = hertzforge.Project.generate_signal
+
+    @functools.wraps(generate)
+    def with_a_gap(self, *args, **kwargs):
+        added = generate(self, *args, **kwargs)
+        self[added].ordinate[0, 10] = np.nan
+        return added
+
+    monkeypatch.setattr(hertzforge.Project, 'generate_signal', with_a_gap)
+    project = hertzforge.Project()
+    project.add('Table', ChannelTable({
+        'channel': [1], 'node': ['1'], 'direction': ['X+'], 'unit': ['N'],
+        'role': ['reference'], 'channel_type': ['force']}))
+    *_views, reading = run(project, 'project.generate_signal', source='Table',
+                           kind='impulse', sample_rate=8192.0, duration=0.5, peak=2.0,
+                           width=0.002)
+    made = project[rows(reading)['Added']['value']]
+    value = rows(reading)[f'RMS, {made.record_label(0)}']['value']
+    assert np.isfinite(value) and value == pytest.approx(time_rms(made.ordinate[0]))
+
+
 # ---- SRS Synthesis ----------------------------------------------------------------
 
 def _shock_project():

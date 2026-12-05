@@ -139,6 +139,7 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
     (`signals.target_at`), an impulse's trace and its spectrum
     (`signals.impulse_spectrum`), the others' trace; with the samples, the
     line spacing, the rms and the seed kept with it."""
+    from hertzforge.core.rms_check import time_rms
     from hertzforge.core.signals import (
         KINDS,
         RANDOM_KINDS,
@@ -196,7 +197,7 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
     frame = frame_used(source, chosen)
     if frame:
         rows.append(v.row('Line spacing', rate / frame, 'Hz', 'info'))
-    rows.append(v.row(f'RMS, {made.record_label(0)}', float(np.sqrt(np.mean(first ** 2))),
+    rows.append(v.row(f'RMS, {made.record_label(0)}', time_rms(first),
                       unit_text(str(made.ordinate_dim[0])), 'info'))
     if kind == 'impulse':
         nyquist = rate / 2.0
