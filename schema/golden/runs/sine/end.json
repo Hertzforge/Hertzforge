@@ -10,7 +10,7 @@
     "trip": null
   },
   "at_unix": 1794240060.25,
-  "station_frames": 151190,
+  "station_frames": 151194,
   "summary": {
     "elapsed_s": 3.7243761756592417,
     "t_s": 4.90478515625,
@@ -26,46 +26,46 @@
     "message": "Test complete: the schedule ran its 3.7 s of test time and the drive ramped down with the controlled stop.",
     "duration_s": 4.905,
     "full_level_s": 1.802,
-    "all_within": false,
-    "judged_on": "every level point at full level before the controlled stop (results channel_levels)",
+    "all_within": true,
+    "judged_on": "every level point at full level outside the controller's settle window and before the controlled stop (results channel_levels)",
     "judged": [
       {
         "index": null,
         "label": "control composite",
         "role": "control",
         "basis": "points",
-        "judged": 19,
-        "within": 10,
-        "fraction": 0.5263,
+        "judged": 8,
+        "within": 8,
+        "fraction": 1,
         "tolerance_db": [
           -1.5,
           1.5
         ],
         "worst": [
           {
-            "hz": 319.331,
-            "error_db": -6.24,
-            "within": false
+            "hz": 303.357,
+            "error_db": 0.18,
+            "within": true
           },
           {
-            "hz": 319.56,
-            "error_db": -6.07,
-            "within": false
+            "hz": 302.306,
+            "error_db": 0.15,
+            "within": true
           },
           {
-            "hz": 318.454,
-            "error_db": -4.96,
-            "within": false
+            "hz": 305.469,
+            "error_db": 0.12,
+            "within": true
           },
           {
-            "hz": 317.351,
-            "error_db": -3.92,
-            "within": false
+            "hz": 306.53,
+            "error_db": 0.11,
+            "within": true
           },
           {
-            "hz": 316.252,
-            "error_db": -3.37,
-            "within": false
+            "hz": 308.665,
+            "error_db": 0.03,
+            "within": true
           }
         ]
       },
@@ -73,8 +73,8 @@
         "index": 2,
         "role": "limit",
         "basis": "points",
-        "judged": 19,
-        "within": 19,
+        "judged": 8,
+        "within": 8,
         "fraction": 1,
         "tolerance_db": [
           null,
@@ -82,35 +82,37 @@
         ],
         "worst": [
           {
-            "hz": 319.331,
-            "error_db": -21.86,
+            "hz": 301.259,
+            "error_db": -16.67,
             "within": true
           },
           {
-            "hz": 319.56,
-            "error_db": -21.68,
+            "hz": 304.411,
+            "error_db": -16.49,
             "within": true
           },
           {
-            "hz": 318.454,
-            "error_db": -20.63,
+            "hz": 302.306,
+            "error_db": -16.45,
             "within": true
           },
           {
-            "hz": 317.351,
-            "error_db": -19.65,
+            "hz": 303.357,
+            "error_db": -16.36,
             "within": true
           },
           {
-            "hz": 316.252,
-            "error_db": -19.16,
+            "hz": 305.469,
+            "error_db": -16.3,
             "within": true
           }
         ]
       }
     ],
     "spectra": null,
-    "detail": null
+    "detail": {
+      "settling_points": 11
+    }
   },
   "streams": {
     "inputs": {

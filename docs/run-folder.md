@@ -223,7 +223,7 @@ end. It is deterministic: the same run gives the same summary.
 | `judged_on` | In words, what was judged and where in the record it is |
 | `judged` | One entry per control or limit channel (or part, or the global verdict), below |
 | `spectra` | Where the spectra judged at full level are: `results` (the result names), `record` (the record's `index` in their `.jsonl`) or `loop_index`, and `why` (why they were kept); null when none were judged |
-| `detail` | What only this module has (a pulse module's `pulses_fired`, TWR's `playback_plays`, MIMO TWR's `full_level_plays`, Playback's `played` samples of the file's, a Modal Test's `totals`); null when none |
+| `detail` | What only this module has (a pulse module's `pulses_fired`; Sine's `settling_points`, the level points at full level in the controller's settle window, not judged; TWR's `playback_plays` and MIMO TWR's `full_level_plays`; for both, `earlier_plays`, the plays at full level before the last, not judged: how many (`plays`), how many met the gate (`within`) and the latest 16, latest first (`listed`), MIMO TWR's with each control's verdict and rms error; Playback's `played` samples of the file's; a Modal Test's `totals`); null when none |
 
 Each `judged` entry: `index` (the channel's table index, or null for a composite or
 the global verdict), `label` when it has one (`control estimate`, `control
@@ -241,14 +241,14 @@ What each module judges:
 | Module | Judged on |
 |---|---|
 | Random | The control estimate and each limit channel, line by line, on the spectra kept at full level (`why` `full_level`); after a protection trip at full level, on the trip's (`trip`); else on the last loop at full level |
-| Sine | The control composite against the alarm band about its target, and each limit channel against its ceiling, at every level point at full level before the controlled stop's ramp (`channel_levels`); the settling after a step to full level is counted |
+| Sine | The control composite against the alarm band about its target, and each limit channel against its ceiling, at every level point at full level before the controlled stop's ramp (`channel_levels`), leaving out the points in the controller's own settle window (after engage, a level change, a jump in the target, a jog or a go-to, and the resonance search's probe: the window its alarm and protections are not judged in), which count toward `full_level_s` and as `settling_points`; when every point was in the window nothing is judged and `judged_on` says so |
 | Mixed | The floor's clean lines on the spectra kept at full level; each tone and narrowband at every chunk at full level |
 | Classical Shock, SRS | Every pulse fired at full level, by the controller's verdict; SRS also the bands of the last pulse at full level |
-| TWR | Every play at full level, correction and playback, against the rms error gate |
+| TWR | The last play at full level against the rms error gate: the result the test ended with; the correction plays before it are in `earlier_plays` |
 | MIMO Random | Each control's autospectrum on the last loop at full level |
 | MIMO Sine | Each control against its alarm band about the reference it was judged at, and each limit channel against its bound, at every update at full level outside a settle window and before the controlled stop (`control_trace`); the settle windows count toward `full_level_s` |
 | MIMO Shock | Every pulse fired at full level, by the run's verdict mode: the global SRS error, or each control's |
-| MIMO TWR | Every play at full level, by the core's verdict on each control |
+| MIMO TWR | Each control in the last play at full level, by the core's verdict: the result the test ended with; the plays before it are in `earlier_plays` |
 | MIMO Mixed | The floor on each control on the spectra kept at full level; each tone and band at full level; each limit channel |
 | Playback, Modal Test | Nothing: there is no tolerance to judge (`judged_on` says so) |
 | Recorder | Nothing; the reason and the duration only |
@@ -821,7 +821,9 @@ in the run record as named arrays. A step test and a resonance search have no
 specification: their profile stays in the setup.
 
 The golden folder is written by `cargo test -p sds-control --test
-sine_golden_run` from a short sweep on the simulator, with fixed seeds, its wall
+sine_golden_run` from a short sweep on the simulator (the built-in law at fast
+compression, so its settle window after the step to full level ends inside the sweep
+there and the outcome judges points), with fixed seeds, its wall
 times, build fields and each law call's measured duration normalized, and its
 streams cut to their first 1024 frames (`cut_from_frames`): the identification's
 burst alone is 131 072 frames;

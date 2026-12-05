@@ -632,20 +632,27 @@ pub fn law_call_result(
 
 // ---- the outcome ---------------------------------------------------------------
 
-/// The plays a TWR run's outcome judges: those at full level, each by the
+/// How many of the plays before the last an outcome lists, the latest first.
+pub const OUTCOME_EARLIER_LISTED: usize = 16;
+
+/// The plays a TWR run's outcome counts: those at full level, each with the
 /// controller's own gate (its rms error at or under the gate), and the frames
-/// they drove.
+/// they drove. The verdict is the last of them, the result the test ended
+/// with; the correction plays before it are reported, not judged.
 #[derive(Debug, Clone)]
 pub struct OutcomeTally {
-    plays: Verdicts,
+    gate_pct: f64,
+    /// Each play at full level in order: whether it met the gate, its rms
+    /// error and what the outcome lists for it.
+    plays: Vec<(bool, f64, Value)>,
     frames: u64,
 }
 
 /// The tally for a run gated at `gate_pct`.
 pub fn outcome_plays(gate_pct: f64) -> OutcomeTally {
     OutcomeTally {
-        plays: Verdicts::new(Judged::new(None, "control", "plays"))
-            .tolerance(json!({"gate_rms_error_pct": num(gate_pct)})),
+        gate_pct,
+        plays: Vec::new(),
         frames: 0,
     }
 }
@@ -656,17 +663,27 @@ pub fn outcome_push(t: &mut OutcomeTally, row: &PlayRow) {
         return;
     }
     t.frames += row.frames;
-    t.plays.push(row.gated, row.rms_error_pct, || {
-        json!({"play": row.index, "kind": super::view::kind_name(row.playback),
-               "gated": row.gated, "rms_error_pct": num(round(row.rms_error_pct, 2)),
-               "peak_error_pct": num(round(row.peak_error_pct, 2)),
-               "spectral_error_db": num(round(row.spectral_error_db, 2))})
-    });
+    let item = json!({"play": row.index, "kind": super::view::kind_name(row.playback),
+                      "gated": row.gated, "rms_error_pct": num(round(row.rms_error_pct, 2)),
+                      "peak_error_pct": num(round(row.peak_error_pct, 2)),
+                      "spectral_error_db": num(round(row.spectral_error_db, 2))});
+    t.plays.push((row.gated, row.rms_error_pct, item));
 }
 
-/// The run's outcome (`end.json` `outcome`): the plays at full level and how
-/// many met the gate, and the worst; the time at full level is the frames
-/// those plays drove (`fs_hz`: the station's rate).
+/// The plays before the last, for `detail`: how many, how many met the gate,
+/// and the latest [`OUTCOME_EARLIER_LISTED`] of them, latest first.
+pub fn outcome_earlier(plays: &[Value], gated: impl Fn(&Value) -> bool) -> Value {
+    json!({
+        "plays": plays.len(),
+        "within": plays.iter().filter(|p| gated(p)).count(),
+        "listed": plays.iter().rev().take(OUTCOME_EARLIER_LISTED).cloned().collect::<Vec<_>>(),
+    })
+}
+
+/// The run's outcome (`end.json` `outcome`): the last play at full level
+/// against the gate (the result the test ended with), the plays before it at
+/// full level in `detail` (`earlier_plays`); the time at full level is the
+/// frames all of them drove (`fs_hz`: the station's rate).
 pub fn outcome(
     end: &Value,
     by: Option<&str>,
@@ -674,12 +691,81 @@ pub fn outcome(
     playback_plays: u32,
     fs_hz: f64,
 ) -> Outcome {
-    let judged = t.plays.judged();
-    let held = (fs_hz > 0.0 && judged.judged > 0).then(|| round(t.frames as f64 / fs_hz, 3));
+    let mut v = Verdicts::new(Judged::new(None, "control", "plays"))
+        .tolerance(json!({"gate_rms_error_pct": num(t.gate_pct)}));
+    if let Some((gated, rms, item)) = t.plays.last() {
+        v.push(*gated, *rms, || item.clone());
+    }
+    let earlier: Vec<Value> = t
+        .plays
+        .iter()
+        .take(t.plays.len().saturating_sub(1))
+        .map(|(_, _, item)| item.clone())
+        .collect();
+    let held = (fs_hz > 0.0 && !t.plays.is_empty()).then(|| round(t.frames as f64 / fs_hz, 3));
     Outcome::new("twr", end)
         .by(by)
         .full_level_s(held)
-        .judged_on("every play at full level, correction and playback (results plays)")
-        .judge(judged)
+        .judged_on(
+            "the last play at full level, the result the test ended with (results plays); \
+             the plays at full level before it in detail earlier_plays",
+        )
+        .judge(v.judged())
         .detail("playback_plays", Value::from(playback_plays))
+        .detail(
+            "earlier_plays",
+            outcome_earlier(&earlier, |p| p["gated"] == true),
+        )
+}
+
+#[cfg(test)]
+mod outcome_tests {
+    use super::*;
+
+    fn play(index: u64, playback: bool, rms_error_pct: f64, gate_pct: f64) -> PlayRow {
+        PlayRow {
+            index,
+            playback,
+            level_db: 0.0,
+            rung: Some(0),
+            iteration: (!playback).then_some(index as u32),
+            rms_error_pct,
+            peak_error_pct: rms_error_pct,
+            spectral_error_db: 0.0,
+            gated: rms_error_pct <= gate_pct,
+            clipped_samples: 0,
+            clamped_bins: 0,
+            drive_vpk: 1.0,
+            response_peak: 1.0,
+            lag_frames: None,
+            drift_frames: None,
+            start_frame: 0,
+            frames: 1000,
+            at_s: index as f64,
+            law: None,
+        }
+    }
+
+    #[test]
+    fn the_last_play_is_judged_and_a_failed_correction_before_it_is_reported() {
+        let mut t = outcome_plays(5.0);
+        outcome_push(&mut t, &play(1, false, 12.0, 5.0));
+        outcome_push(&mut t, &play(2, false, 4.0, 5.0));
+        outcome_push(&mut t, &play(3, true, 4.5, 5.0));
+        let end = json!({"outcome": "completed", "message": "done"});
+        let o = outcome(&end, None, &t, 1, 1000.0).to_json();
+        assert_eq!(o["all_within"], true, "{o}");
+        assert_eq!(o["judged"][0]["judged"], 1);
+        assert_eq!(o["judged"][0]["worst"][0]["play"], 3);
+        assert_eq!(o["detail"]["earlier_plays"]["plays"], 2);
+        assert_eq!(o["detail"]["earlier_plays"]["within"], 1);
+        assert_eq!(o["detail"]["earlier_plays"]["listed"][1]["play"], 1);
+        assert_eq!(o["detail"]["earlier_plays"]["listed"][1]["gated"], false);
+        assert_eq!(o["full_level_s"], 3.0);
+
+        // The test ending on a play over the gate is a miss, whatever came before.
+        outcome_push(&mut t, &play(4, true, 9.0, 5.0));
+        let o = outcome(&end, None, &t, 2, 1000.0).to_json();
+        assert_eq!(o["all_within"], false, "{o}");
+    }
 }

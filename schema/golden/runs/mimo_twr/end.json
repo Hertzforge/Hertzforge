@@ -885,29 +885,20 @@
     "message": "Full level passed.",
     "duration_s": 30.0,
     "full_level_s": 1,
-    "all_within": false,
-    "judged_on": "every play at full level, by the core's verdict on each control (results plays)",
+    "all_within": true,
+    "judged_on": "each control in the last play at full level, the result the test ended with, by the core's verdict (results plays); the plays at full level before it in detail earlier_plays",
     "judged": [
       {
         "index": 1,
         "role": "control",
         "basis": "plays",
-        "judged": 2,
+        "judged": 1,
         "within": 1,
-        "fraction": 0.5,
+        "fraction": 1,
         "tolerance": {
           "gate_rms_error_pct": 25
         },
         "worst": [
-          {
-            "play": 2,
-            "kind": "play",
-            "passed": false,
-            "tripped": false,
-            "rms_error_pct": 28.59,
-            "peak_error_pct": 21.57,
-            "spectral_error_db": -14.59
-          },
           {
             "play": 3,
             "kind": "play",
@@ -923,22 +914,13 @@
         "index": 2,
         "role": "control",
         "basis": "plays",
-        "judged": 2,
-        "within": 2,
+        "judged": 1,
+        "within": 1,
         "fraction": 1,
         "tolerance": {
           "gate_rms_error_pct": 25
         },
         "worst": [
-          {
-            "play": 2,
-            "kind": "play",
-            "passed": true,
-            "tripped": false,
-            "rms_error_pct": 10.14,
-            "peak_error_pct": 6.32,
-            "spectral_error_db": 21.03
-          },
           {
             "play": 3,
             "kind": "play",
@@ -954,22 +936,13 @@
         "index": 3,
         "role": "control",
         "basis": "plays",
-        "judged": 2,
-        "within": 2,
+        "judged": 1,
+        "within": 1,
         "fraction": 1,
         "tolerance": {
           "gate_rms_error_pct": 25
         },
         "worst": [
-          {
-            "play": 2,
-            "kind": "play",
-            "passed": true,
-            "tripped": false,
-            "rms_error_pct": 19.05,
-            "peak_error_pct": 11.23,
-            "spectral_error_db": 11.68
-          },
           {
             "play": 3,
             "kind": "play",
@@ -985,22 +958,13 @@
         "index": 4,
         "role": "control",
         "basis": "plays",
-        "judged": 2,
-        "within": 2,
+        "judged": 1,
+        "within": 1,
         "fraction": 1,
         "tolerance": {
           "gate_rms_error_pct": 25
         },
         "worst": [
-          {
-            "play": 2,
-            "kind": "play",
-            "passed": true,
-            "tripped": false,
-            "rms_error_pct": 12.49,
-            "peak_error_pct": 8.36,
-            "spectral_error_db": -20.76
-          },
           {
             "play": 3,
             "kind": "play",
@@ -1015,7 +979,30 @@
     ],
     "spectra": null,
     "detail": {
-      "full_level_plays": 2
+      "full_level_plays": 2,
+      "earlier_plays": {
+        "plays": 1,
+        "within": 0,
+        "listed": [
+          {
+            "play": 2,
+            "kind": "play",
+            "tripped": false,
+            "passed": [
+              false,
+              true,
+              true,
+              true
+            ],
+            "rms_error_pct": [
+              28.59,
+              10.14,
+              19.05,
+              12.49
+            ]
+          }
+        ]
+      }
     }
   },
   "streams": {

@@ -432,6 +432,17 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_todays_code_writes_the_golden_run_folder() {
     let folder = golden_run().await;
+    // Control 1's correction play 2 is over its gate and play 3, the last at full
+    // level, is within it: the outcome judges the play the test ended with and
+    // reports the one before it.
+    let outcome = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(outcome["all_within"], true, "{outcome}");
+    assert_eq!(outcome["judged"][0]["judged"], 1, "{outcome}");
+    assert_eq!(outcome["judged"][0]["worst"][0]["play"], 3, "{outcome}");
+    let earlier = &outcome["detail"]["earlier_plays"];
+    assert_eq!(earlier["plays"], 1, "{outcome}");
+    assert_eq!(earlier["listed"][0]["play"], 2, "{outcome}");
+    assert_eq!(earlier["listed"][0]["passed"][0], false, "{outcome}");
     let got = normalized(&folder);
     let total: usize = got.values().map(Vec::len).sum();
     assert!(

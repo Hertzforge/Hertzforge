@@ -601,12 +601,26 @@ pub fn shot_label(
 }
 
 /// What the run met at full level, play by play, from the core's own verdict
-/// on each control against its gate.
+/// on each control against its gate. The verdict is each control's in the last
+/// play at full level, the result the test ended with; the plays before it are
+/// reported, not judged.
 #[derive(Debug, Clone)]
 pub struct OutcomeTally {
-    controls: Vec<Verdicts>,
-    plays: u32,
+    /// Each control's entry, with its gate.
+    controls: Vec<Judged>,
+    /// Each play at full level in order: per control whether it passed and its
+    /// rms error, and what the outcome lists for the play and per control.
+    plays: Vec<FullPlay>,
     frames: u64,
+}
+
+#[derive(Debug, Clone)]
+struct FullPlay {
+    index: u64,
+    kind: &'static str,
+    tripped: bool,
+    /// Per control: passed (and not tripped), rms error, the item listed.
+    controls: Vec<(bool, f64, Value)>,
 }
 
 impl OutcomeTally {
@@ -622,12 +636,13 @@ impl OutcomeTally {
                     j = j.label(u.channel.clone());
                 }
                 let gate = u.gate_pct.unwrap_or(c.tolerances.gate_pct);
-                Verdicts::new(j).tolerance(json!({"gate_rms_error_pct": num(gate)}))
+                j.tolerance = Some(json!({"gate_rms_error_pct": num(gate)}));
+                j
             })
             .collect();
         OutcomeTally {
             controls,
-            plays: 0,
+            plays: Vec::new(),
             frames: 0,
         }
     }
@@ -637,7 +652,6 @@ impl OutcomeTally {
         if p.rung_db.abs() > 1e-9 || p.kind == hertzforge_mimo_twr::PlayKind::Seed {
             return;
         }
-        self.plays += 1;
         let played = p
             .trip
             .as_ref()
@@ -646,21 +660,34 @@ impl OutcomeTally {
             .min(record_len);
         self.frames += played as u64;
         let tripped = p.trip.is_some();
-        for (v, cv) in self.controls.iter_mut().zip(&p.verdict.controls) {
-            v.push(cv.passed && !tripped, cv.rms_error_pct, || {
-                json!({"play": p.play_index, "kind": p.kind.as_str(),
-                       "passed": cv.passed, "tripped": tripped,
-                       "rms_error_pct": num(round(cv.rms_error_pct, 2)),
-                       "peak_error_pct": num(round(cv.peak_error_pct, 2)),
-                       "spectral_error_db": num(round(cv.spectral_error_db, 2))})
-            });
-        }
+        let controls = p
+            .verdict
+            .controls
+            .iter()
+            .take(self.controls.len())
+            .map(|cv| {
+                let item = json!({"play": p.play_index, "kind": p.kind.as_str(),
+                                  "passed": cv.passed, "tripped": tripped,
+                                  "rms_error_pct": num(round(cv.rms_error_pct, 2)),
+                                  "peak_error_pct": num(round(cv.peak_error_pct, 2)),
+                                  "spectral_error_db": num(round(cv.spectral_error_db, 2))});
+                (cv.passed && !tripped, cv.rms_error_pct, item)
+            })
+            .collect();
+        self.plays.push(FullPlay {
+            index: p.play_index,
+            kind: p.kind.as_str(),
+            tripped,
+            controls,
+        });
     }
 }
 
-/// The run's outcome (`end.json` `outcome`): each control's plays at full
-/// level, how many met its gate, and the worst; the time at full level is the
-/// frames those plays drove (`fs_hz`: the run's rate).
+/// The run's outcome (`end.json` `outcome`): each control in the last play at
+/// full level against its gate (the result the test ended with), the plays at
+/// full level before it in `detail` (`earlier_plays`, each with every control's
+/// verdict and rms error); the time at full level is the frames all of them
+/// drove (`fs_hz`: the run's rate).
 pub fn outcome(
     end: &Value,
     by: Option<&str>,
@@ -672,12 +699,41 @@ pub fn outcome(
         return o;
     };
     let held = fs_hz
-        .filter(|f| *f > 0.0 && t.plays > 0)
+        .filter(|f| *f > 0.0 && !t.plays.is_empty())
         .map(|f| round(t.frames as f64 / f, 3));
+    let last = t.plays.last();
+    let judged = t.controls.iter().enumerate().map(|(c, j)| {
+        let mut v = Verdicts::new(j.clone());
+        if let Some((passed, rms, item)) = last.and_then(|p| p.controls.get(c)) {
+            v.push(*passed, *rms, || item.clone());
+        }
+        v.judged()
+    });
+    let earlier: Vec<Value> = t
+        .plays
+        .iter()
+        .take(t.plays.len().saturating_sub(1))
+        .map(|p| {
+            json!({"play": p.index, "kind": p.kind, "tripped": p.tripped,
+                   "passed": p.controls.iter().map(|c| c.0).collect::<Vec<_>>(),
+                   "rms_error_pct": p.controls.iter()
+                       .map(|c| num(round(c.1, 2))).collect::<Vec<_>>()})
+        })
+        .collect();
     o.full_level_s(held)
         .judged_on(
-            "every play at full level, by the core's verdict on each control (results plays)",
+            "each control in the last play at full level, the result the test ended with, by \
+             the core's verdict (results plays); the plays at full level before it in detail \
+             earlier_plays",
         )
-        .judge_all(t.controls.iter().map(Verdicts::judged))
-        .detail("full_level_plays", Value::from(t.plays))
+        .judge_all(judged)
+        .detail("full_level_plays", Value::from(t.plays.len()))
+        .detail(
+            "earlier_plays",
+            crate::twr::record::outcome_earlier(&earlier, |p| {
+                p["passed"]
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(|x| x == true))
+            }),
+        )
 }

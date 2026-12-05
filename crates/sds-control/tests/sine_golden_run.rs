@@ -54,7 +54,10 @@ fn row(index: u32, role: &str, description: &str) -> Value {
 }
 
 /// A short sweep: a control input, a limited monitor and the drive at 4096 Hz, a
-/// tenth of an octave at 2 oct/min on a 100 ms tick, at -6 dB and then 0 dB.
+/// tenth of an octave at 2 oct/min on a 100 ms tick, at -6 dB and then 0 dB. The
+/// built-in law's fast compression keeps the controller's settle window after the
+/// step (about 1 s; 2.3 s at the default) short of the sweep at full level, so the
+/// outcome judges points past it.
 fn golden_config() -> Value {
     json!({
         "title": "Golden Sine",
@@ -72,6 +75,7 @@ fn golden_config() -> Value {
         "schedule": {"mode": "auto", "levels_db": [-6, 0], "per_level": {"sweeps": 1},
                      "full_level": {"sweeps": 1}},
         "identification": {"review": false},
+        "control": {"law": {"id": "servo_blend", "params": {"compression": "fast"}}},
         "limits": {"drive_vpk_ceiling": 5, "drive_vpk_abort": 8,
                    "channels": [{"channel": 2, "profile": {
                        "rows": [{"freq_hz": 250, "quantity": "accel_g", "value": 2},

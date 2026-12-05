@@ -826,15 +826,19 @@ struct Held {
     freq_hz: f64,
     measured: f64,
     target: f64,
+    /// The controller's settle window was open at the point.
+    settling: bool,
     /// Each limit channel's tracked amplitude, in the order of `limits`.
     limits: Vec<f64>,
 }
 
 /// What a Sine run's outcome counts as it goes: every level point at full level
-/// (the schedule's level 0 dB, the settling after a step to it included), the
-/// control composite against the profile's alarm band (the tolerance) and each
-/// limit channel's tracked amplitude against its ceiling, and the time held at
-/// full level. A point is counted once it is [`OUTCOME_HOLD_S`] old, or at the
+/// (the schedule's level 0 dB) outside the controller's own settle window (the
+/// window its alarm and protections are not judged in, after engage, a level
+/// change, a jump in the target, a jog or a go-to), the control composite
+/// against the profile's alarm band (the tolerance) and each limit channel's
+/// tracked amplitude against its ceiling; the points in the window, counted
+/// apart; and the time held at full level, the window's included. A point is counted once it is [`OUTCOME_HOLD_S`] old, or at the
 /// end when it came before the controlled stop's ramp began.
 #[derive(Debug, Clone)]
 pub struct OutcomeTally {
@@ -843,6 +847,8 @@ pub struct OutcomeTally {
     limits: Vec<(usize, usize, Points)>,
     clock: FullLevelClock,
     held: std::collections::VecDeque<Held>,
+    /// Points at full level in the settle window, not judged.
+    settling_points: u64,
 }
 
 impl OutcomeTally {
@@ -866,11 +872,13 @@ impl OutcomeTally {
             limits,
             clock: FullLevelClock::default(),
             held: std::collections::VecDeque::new(),
+            settling_points: 0,
         }
     }
 
-    /// One level point as it is kept.
-    pub fn push(&mut self, cfg: &WireSine, p: &LevelPoint) {
+    /// One level point as it is kept; `settling`: the controller's settle
+    /// window was open at it.
+    pub fn push(&mut self, cfg: &WireSine, p: &LevelPoint, settling: bool) {
         if !p.t_s.is_finite() {
             return;
         }
@@ -885,6 +893,7 @@ impl OutcomeTally {
                 freq_hz: p.freq_hz,
                 measured: p.measured,
                 target: p.target,
+                settling,
                 limits,
             });
         } else {
@@ -903,6 +912,10 @@ impl OutcomeTally {
 
     fn count(&mut self, cfg: &WireSine, h: &Held) {
         self.clock.tick(h.t_s, true);
+        if h.settling {
+            self.settling_points += 1;
+            return;
+        }
         let f = h.freq_hz;
         if let (Some(r), Some((lo, hi))) = (
             cfg.profile.target_accel_g_pk(f),
@@ -954,13 +967,79 @@ pub fn ramp_from_s(end: &Value) -> Option<f64> {
 /// limit channel at every level point at full level.
 pub fn outcome(end: &Value, by: Option<&str>, cfg: &WireSine, tally: &mut OutcomeTally) -> Outcome {
     tally.close(cfg, ramp_from_s(end));
+    let control = tally.control.clone().judged();
+    let judged_on = if control.judged == 0 && tally.settling_points > 0 {
+        "nothing: every level point at full level before the controlled stop was in the \
+         controller's settle window (results channel_levels)"
+    } else {
+        "every level point at full level outside the controller's settle window and before \
+         the controlled stop (results channel_levels)"
+    };
     Outcome::new("sine", end)
         .by(by)
         .full_level_s(tally.full_level_s())
-        .judged_on(
-            "every level point at full level before the controlled stop (results \
-             channel_levels)",
-        )
-        .judge(tally.control.clone().judged())
+        .judged_on(judged_on)
+        .judge(control)
         .judge_all(tally.limits.iter().map(|(_, _, p)| p.clone().judged()))
+        .detail("settling_points", Value::from(tally.settling_points))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn config() -> WireSine {
+        super::super::config::parse(&json!({
+            "title": "outcome",
+            "profile": {"rows": [{"freq_hz": 100, "quantity": "accel_g", "value": 0.2},
+                                 {"freq_hz": 1000, "quantity": "accel_g", "value": 0.2}],
+                        "alarm_db": [1.5, 1.5], "abort_db": [3, 3]},
+            "test": {"kind": "sweep", "band_hz": [200, 800],
+                     "rate": {"law": "log", "oct_per_min": 16}, "end": {"sweeps": 1}},
+            "identification": {"review": false},
+            "limits": {"drive_vpk_ceiling": 5, "drive_vpk_abort": 8},
+        }))
+        .unwrap()
+    }
+
+    /// A step to full level: the first `settle` points still read the old,
+    /// -6 dB level, the rest are on the target.
+    fn step_run(settle_flagged: bool) -> Value {
+        let cfg = config();
+        let mut t = OutcomeTally::new(&cfg, &[(1, "Control".into())]);
+        for i in 0..20 {
+            let off = i < 6;
+            let point = LevelPoint {
+                t_s: 10.0 + 0.1 * i as f64,
+                freq_hz: 300.0 + i as f64,
+                level_db: 0.0,
+                direction: 1.0,
+                pass: 1.0,
+                measured: if off { 0.1 } else { 0.2 },
+                target: 0.2,
+                drive: 1.0,
+                tracked: vec![0.2],
+                phase_deg: vec![-90.0],
+            };
+            t.push(&cfg, &point, settle_flagged && off);
+        }
+        let end = json!({"outcome": "completed", "message": "done", "at_s": 13.0, "ramp_s": 0.5});
+        outcome(&end, None, &cfg, &mut t).to_json()
+    }
+
+    #[test]
+    fn the_points_in_the_settle_window_are_counted_apart_not_judged() {
+        let o = step_run(true);
+        assert_eq!(o["all_within"], true, "{o}");
+        assert_eq!(o["judged"][0]["judged"], 14);
+        assert_eq!(o["judged"][0]["within"], 14);
+        assert_eq!(o["detail"]["settling_points"], 6);
+        assert!(o["full_level_s"].as_f64().unwrap() > 1.8, "{o}");
+        // The same points with no window are judged, and the step reads as a miss.
+        let o = step_run(false);
+        assert_eq!(o["all_within"], false, "{o}");
+        assert_eq!(o["judged"][0]["judged"], 20);
+        assert_eq!(o["detail"]["settling_points"], 0);
+    }
 }

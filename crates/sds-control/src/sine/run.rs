@@ -2322,7 +2322,10 @@ impl Actor {
                 tracked: by_input(&|c| c.tracked.get(i).map_or(f64::NAN, |x| f64::from(*x))),
                 phase_deg: by_input(&|c| c.phase_deg.get(i).map_or(f64::NAN, |x| f64::from(*x))),
             };
-            k.tally.push(&self.plan.config, &point);
+            // The controller's own settle window at the point (its alarm and
+            // protections not judged): the outcome leaves the point out too.
+            let settling = h.settling.get(i).is_some_and(|x| *x > 0.5);
+            k.tally.push(&self.plan.config, &point, settling);
             if let Some(block) = k.levels.push(point) {
                 Self::put_levels(k, &block);
             }

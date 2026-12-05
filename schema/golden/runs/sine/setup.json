@@ -66,6 +66,14 @@
     "identification": {
       "review": false
     },
+    "control": {
+      "law": {
+        "id": "servo_blend",
+        "params": {
+          "compression": "fast"
+        }
+      }
+    },
     "limits": {
       "drive_vpk_ceiling": 5,
       "drive_vpk_abort": 8,
@@ -374,7 +382,7 @@
         }
       ],
       "blend_w": 0.5,
-      "compression": "Slow",
+      "compression": "Fast",
       "tracking_bw": {
         "Proportional": {
           "pct": 10.0,

@@ -708,6 +708,16 @@ def outcome_summary_text(record: Any) -> str:
         words = str(on) if on else 'nothing was judged against a tolerance'
     elif on:
         words += f' (judged on {on})'
+    detail = summary.get('detail')
+    settling = _number(detail.get('settling_points')) if isinstance(detail, Mapping) else None
+    if settling:
+        words += (f'; {settling:g} point{"s" * (settling != 1)} in the controller\'s settle '
+                  'window, not judged')
+    earlier = detail.get('earlier_plays') if isinstance(detail, Mapping) else None
+    if isinstance(earlier, Mapping) and (plays := _number(earlier.get('plays'))):
+        within = _number(earlier.get('within'))
+        words += (f'; {plays:g} earlier play{"s" * (plays != 1)} at full level, not judged'
+                  + (f' ({within:g} within the gate)' if within is not None else ''))
     held = _number(summary.get('full_level_s'))
     if held is not None:
         words += f'; {held:g} s at full level'

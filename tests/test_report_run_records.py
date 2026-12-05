@@ -525,12 +525,15 @@ def test_a_run_with_no_full_level_spectrum_compares_as_before(projects):
 #: what each golden run's outcome summary must say in its report
 OUTCOME = {
     'random': 'control estimate: 9 of 9 lines within -3/+3 dB, worst +0.82 dB at 120 Hz',
-    'sine': 'limit channel 2: 19 of 19 points within its ceiling',
+    'sine': ('control composite: 8 of 8 points within -1.5/+1.5 dB, worst +0.18 dB at '
+             '303.357 Hz', "11 points in the controller's settle window, not judged; "
+             '1.802 s at full level'),
     'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.88 dB at 336 Hz',
     'classical_shock': 'control channel 1: 1 of 1 pulses within its tolerance, worst '
                        'pulse 1 with 0.4% error',
     'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',
-    'twr': 'control channel 1: 2 of 2 plays within the 5.5% rms gate',
+    'twr': ('control channel 1: 1 of 1 plays within the 5.5% rms gate, worst play 2 with '
+            '5.03% rms error', '1 earlier play at full level, not judged (1 within the gate)'),
     'recorder': 'nothing was judged against a tolerance',
 }
 
@@ -549,7 +552,9 @@ def test_the_outcome_summary_is_read_and_reported(projects, name):
     assert (summary['by'] is not None) == (summary['reason'] == 'stop' and name != 'recorder')
     _html, _blocks, text = _page(project, _report(project))
     met = text.split('Against its tolerances: ')[1]
-    assert OUTCOME[name] in met.split(' What the record lacked')[0]
+    expected = OUTCOME[name] if isinstance(OUTCOME[name], tuple) else (OUTCOME[name],)
+    for words in expected:
+        assert words in met.split(' What the record lacked')[0]
 
 
 def test_a_changed_outcome_summary_changes_what_the_report_says(projects):

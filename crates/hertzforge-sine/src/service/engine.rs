@@ -870,6 +870,9 @@ pub struct SineProcessStep {
     /// Level moves refused because their drive would be under one output step,
     /// not yet taken by the service (see [`LevelUnderStep`]).
     level_refusals: Vec<LevelUnderStep>,
+    /// Whether this tick's settle window was open (the `settling` the
+    /// protections are gated on), for the display record.
+    tick_settling: bool,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1230,6 +1233,7 @@ impl SineProcessStep {
             under_step_after_ticks: ((0.25 * b.fs_hz) / b.control_tick_frames.max(1) as f64)
                 .ceil()
                 .max(1.0) as u32,
+            tick_settling: true,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -2121,6 +2125,7 @@ impl SineProcessStep {
                 self.settle_remaining -= 1;
             }
         }
+        self.tick_settling = settling;
 
         if let Some(ratio) = target_jump.filter(|_| !rstd_probe) {
             // The law sees the scaled drive as the drive in force (and follows a
@@ -2948,6 +2953,11 @@ impl SineProcessStep {
                 drive_vpk,
                 cola_vpk: cola_vpk.unwrap_or(f64::NAN),
                 thd,
+                // The window, or a level change during this tick (the row
+                // carries the new level; the reading is still the old one's and
+                // the window opens on the next tick).
+                settling: self.tick_settling
+                    || (self.ladder.level_db() - self.last_level_db).abs() > 1e-9,
                 tracked: &self.tracked,
                 phase_deg: &phase_deg,
                 rms: broadband,
