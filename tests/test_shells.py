@@ -66,6 +66,21 @@ def test_a_union_of_flat_and_solid_is_refused_and_nothing_flat_is_cut_away():
     assert solids.is_flat(g, joined)
 
 
+def test_what_lies_in_a_flat_part_and_how_far_under_it_are_refused_by_name():
+    """A plate or a disk has no inside, so `contains`, `distance` and
+    `distance_gradient` refuse it, naming it, as do booleans of them."""
+    g = _empty()
+    plate = solids.add_plate(g, (0, 0, 0), (4, 2), name='skin')
+    disk = solids.add_disk(g, (0, 0, 0), 0.5)
+    joined = solids.combine(g, 'union', [plate, disk])
+    points = [[0.0, 0.0, 0.0], [1.0, 0.5, 0.2]]
+    for which, name in ((plate, 'skin'), (disk, 'Disk'), (joined, 'skin')):
+        for ask in (solids.contains, solids.distance, solids.distance_gradient):
+            with pytest.raises(ValueError, match=f'{name}.* is flat: a plate or a disk has no '
+                                                 'inside'):
+                ask(g, which, points)
+
+
 def test_a_plate_saves_and_reads_back():
     g = _empty()
     plate = solids.solid(g, solids.add_plate(g, (1, 2, 3), (4, 2), (10, 20, 30), 'skin'))

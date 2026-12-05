@@ -643,11 +643,15 @@ def change(geometry: Any, mate_id: int, **fields: Any) -> MatedSet:
     `normal_mode`, `shear_mode`, `normal_stiffness`, `shear_stiffness`),
     in place; refused as `add` refuses."""
     old = find(geometry, mate_id)
+    have = set(geometry.node_id.tolist())
     for key in ('nodes_a', 'nodes_b'):
         if key in fields:
             fields[key] = tuple(dict.fromkeys(int(n) for n in fields[key]))
             if not fields[key]:
                 raise ValueError('each side of mated surfaces needs a node')
+            for n in fields[key]:
+                if n not in have:
+                    raise ValueError(f'no node {n}')
     new = replace(old, **fields)
     geometry.mates[geometry.mates.index(old)] = new
     return new

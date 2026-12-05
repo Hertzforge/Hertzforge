@@ -12,6 +12,7 @@ and saving it, so each file in `testdata/vdyn_corpus/` is saved as
 with its `.hforge` tree name by name.
 """
 
+import copy
 import glob
 import os
 import shutil
@@ -85,10 +86,15 @@ def test_schema1_values_are_intact():
         vdyn.name, vdyn.project_type, vdyn.active_geometry)
     assert held.object_groups == vdyn.object_groups
     assert held.provenance == vdyn.provenance
-    for name in ('Geometry', 'Time History', 'FRF', 'Shapes', 'Channel Table',
+    for name in ('Time History', 'FRF', 'Shapes', 'Channel Table',
                  'Sine Specification', 'Sine Levels', 'Time History PSDs',
                  'Time History SRS'):
         assert held[name] == vdyn[name], name
+    # geometry equality reads the element-group properties, which only
+    # the schema 1 file holds; with them set aside the two are the same
+    bare = copy.deepcopy(held['Geometry'])
+    bare.group_properties = {}
+    assert bare == vdyn['Geometry']
     assert held['Report'].blocks == vdyn['Report'].blocks
     assert held['Matches'].pairs == vdyn['Matches'].pairs
     assert held['Photos'].images == vdyn['Photos'].images

@@ -169,7 +169,9 @@ def overlay_mesh(geometry: Any, ids: Sequence[int], size: float, progress: Any =
         mesh.smooth(STAGE_SWEEPS, slide=False)
         ticker.tick()
     sweeps = mesh.smooth(FINAL_SWEEPS, slide=True, ticker=ticker)
-    ticker.tick(FINAL_SWEEPS - sweeps)
+    # the sweeps planned and not needed, `smooth` having added any it ran
+    # past FINAL_SWEEPS to the total; one tick is left for the end
+    ticker.tick(ticker.total - ticker.done - 1)
     mesh.finish()
     off = mesh.untangle()
     xyz = mesh.xyz
@@ -847,7 +849,12 @@ class _Mesh:
             if sweep == sweeps and slide and sweeps < FINAL_SWEEPS + FINAL_SWEEPS // 2:
                 folded = int((_scaled_jacobians(xyz, self.hexes).min(axis=1) <= 0.0).sum())
                 if folded and folded < getattr(self, '_folded_before', folded + 1):
-                    sweeps = min(sweeps + 5, FINAL_SWEEPS + FINAL_SWEEPS // 2)
+                    longer = min(sweeps + 5, FINAL_SWEEPS + FINAL_SWEEPS // 2)
+                    # the bar's total holds the sweeps added, so it does not
+                    # pass its end and step back
+                    if ticker is not None:
+                        ticker.add(longer - sweeps)
+                    sweeps = longer
                 self._folded_before = folded
         return sweep
 
