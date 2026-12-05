@@ -184,7 +184,16 @@ pub fn export(
     if step <= 0.0 {
         return Err("invalid sample step".into());
     }
-    let fs = (1.0 / step).round();
+    // A WAV header holds a whole-hertz rate. Rounding a fractional one would
+    // write a file whose time axis is wrong, so it is refused.
+    let rate = 1.0 / step;
+    let fs = rate.round();
+    if (rate - fs).abs() > rate * 1e-9 || fs < 1.0 || fs > u32::MAX as f64 {
+        return Err(format!(
+            "WAV holds a whole-hertz sample rate; '{}' is sampled at {rate} Hz",
+            first.name
+        ));
+    }
     for r in records {
         if r.kind != FunctionKind::TimeHistory {
             return Err(format!("'{}' is not a time history", r.name));
@@ -322,6 +331,27 @@ mod tests {
         for (x, y) in orig.iter().zip(back) {
             assert!((x - y).abs() < 3e-6, "{x} vs {y} (f32 wav precision)");
         }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A rate the header cannot hold is refused, not rounded; a whole rate
+    /// whose step is inexact in floating point still writes.
+    #[test]
+    fn export_refuses_a_fractional_sample_rate() {
+        let dir = std::env::temp_dir().join("hertzforge_fmt_wav_test_rate");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("frac.wav");
+        let a = rec("head accel 101X+", vec![0.1; 64], 2560.5);
+        let err = export(&[&a], &p, None).unwrap_err();
+        assert!(err.contains("whole-hertz"), "{err}");
+        assert!(err.contains("2560.5"), "{err}");
+        assert!(!p.exists());
+        // 1 / (1 / 1003) is not exactly 1003 in floating point.
+        assert_ne!(1.0 / (1.0 / 1003.0), 1003.0);
+        let b = rec("head accel 101X+", vec![0.1; 64], 1003.0);
+        export(&[&b], &p, None).unwrap();
+        assert_eq!(hound::WavReader::open(&p).unwrap().spec().sample_rate, 1003);
         std::fs::remove_dir_all(dir).ok();
     }
 
