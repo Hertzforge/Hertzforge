@@ -990,8 +990,9 @@ def project_expectations(
                     # group — `Psd.to_octave` returns a Psd, deliberately,
                     # since banding conserves the area and changes nothing
                     # about what the object is. What tells the two apart is
-                    # `bandwidth`, which is also what `object_icon` asks
-                    # before drawing bars instead of a filled curve.
+                    # `bandwidth`, which is also what the project tree asks
+                    # (`service.tree.banded`) before giving it the banded
+                    # icon.
                     ('Octave Band PSD', Psd, 'OctavePsd', 2, False,
                      'Basis'),
                     ('Multiple Coherence', _CoherenceBase,

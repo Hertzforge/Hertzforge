@@ -130,10 +130,12 @@ def render_html(report: Report, objects: Mapping[str, Any],
     cannot be resolved, since an unbound block in a template is a place
     to fill, not an error to show a reader. The edit page (`edit` True)
     shows them as cards to bind again, tags every block with its index,
-    frames the block at `selected`, and sends one message to the app over
-    Qt's web channel: which block was clicked. `channel_js` is the text
-    of Qt's qwebchannel.js to put inline in the edit page; without it the
-    page loads it from qrc:. All editing is done from the app's bar and
+    frames the block at `selected`, and sends one message to the app
+    through the channel `channel_js` provides: which block was clicked.
+    `channel_js` is the script put inline in the edit page (the service
+    passes `service.report_editor.CHANNEL_JS`, which stands in for Qt's
+    web channel); without it the page asks for Qt's qwebchannel.js at
+    qrc:. All editing is done from the app's bar and
     pane, and the page has no insert bars, block toolbars or editors.
     Only the app loads the edit page; an exported file has none of it.
 
@@ -511,10 +513,9 @@ def _page_html(payload, edit=False, channel_js=None, features=(),
     scripts = script + (_EDIT_JS if edit else '')
     shell = _PAGE
     if edit:
-        # the app hands over Qt's own qwebchannel.js to inline, because
-        # the editor page loads from a file and file: pages cannot
-        # reach qrc:; the qrc tag remains for anything rendering edit
-        # HTML without the app
+        # the service hands over a stand-in for Qt's web channel
+        # (`report_editor.CHANNEL_JS`) to inline; the qrc tag remains
+        # for anything rendering edit HTML without one
         channel = (f'<script>{channel_js}</script>' if channel_js else
                    '<script src="qrc:///qtwebchannel/qwebchannel.js">'
                    '</script>')
@@ -739,8 +740,6 @@ def _field_value(obj, field, us):
 #: it may be
 _ANY_REFERENCE = re.compile(r'\{\{\s*([^{}]+?)\s*\}\}')
 _CITATION = re.compile(r'(figure|table)\s*:\s*(.+)', re.IGNORECASE)
-_FIGURE = re.compile(r'\{\{\s*(figure|table)\s*:\s*([^{}]+?)\s*\}\}',
-                     re.IGNORECASE)
 
 
 #: where one sentence of prose ends and the next begins: a full stop,
@@ -1535,9 +1534,8 @@ def _stage_page(block, source, objects, us, caption, page):
              'log': bool(log), 'logx': logx,
              'xlabel': xlabel, 'zlabel': staged['zlabel'],
              'stage': [_compact(v) for v in STAGE],
-             # the app's own opening view of data, derived from the
-             # camera `place_camera` sets — the figure opens where
-             # the reader last saw this object on screen
+             # the stage's fixed home view (`waterfall.stage_basis`),
+             # the view every figure of the stage opens on
              'home': [[_compact(v) for v in right],
                       [_compact(v) for v in up]]}
     if marks:
