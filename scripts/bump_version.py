@@ -7,6 +7,10 @@ package and `pyproject.toml`, the Cargo workspace and the desktop crate, both
 Cargo lock files (the workspace's own crates, those with no `source`), the
 desktop app's manifests and the shell's, with their npm lock files. Third-party
 crates that share the old number are left alone. Prints the files changed.
+
+The new version must pass the rule the tag workflow releases by
+(`tools/release_decision.py`, `refusal`): three numbers with no leading zeros,
+after the current version.
 """
 
 from __future__ import annotations
@@ -18,6 +22,10 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from tools.release_decision import refusal
+
 TOML = ('pyproject.toml', 'Cargo.toml', 'desktop/Cargo.toml')
 JSON = ('desktop/tauri.conf.json', 'desktop/package.json', 'ui/package.json')
 NPM_LOCKS = ('desktop/package-lock.json', 'ui/package-lock.json')
@@ -48,10 +56,9 @@ def _own_crates(text: str, old: str, new: str) -> str:
 
 def bump(new: str) -> list[str]:
     old = current()
-    if not re.fullmatch(r'\d+\.\d+\.\d+', new):
-        raise SystemExit(f'{new!r} is not a version like 0.1.17')
-    if tuple(map(int, new.split('.'))) <= tuple(map(int, old.split('.'))):
-        raise SystemExit(f'{new} is not after {old}')
+    why = refusal(new, old)
+    if why is not None:
+        raise SystemExit(why)
     quoted = re.escape(f'"{old}"')
     edits: dict[str, str] = {}
     for name in TOML:
