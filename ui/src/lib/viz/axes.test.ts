@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { along, labeledEdges, niceTicks, type Point } from './axes';
+import { along, labeledEdges, niceStep, niceTicks, snappedRange, type Point } from './axes';
 
 describe('niceTicks', () => {
 	it('steps by 1, 2 or 5 times a power of ten and writes the decimals the step needs', () => {
@@ -14,6 +14,25 @@ describe('niceTicks', () => {
 		expect(values[0]).toBeGreaterThanOrEqual(0.13);
 		expect(values.at(-1)).toBeLessThanOrEqual(0.47);
 		expect(niceTicks(2, 2)).toEqual({ values: [2], decimals: 0 });
+	});
+});
+
+describe('snappedRange', () => {
+	it('pads the data and snaps outward to the step of the linear ticks', () => {
+		const [a, b] = snappedRange(0, 1);
+		expect(a).toBe(0);
+		// about seven parts of one is a step of 0.1, so 1.04 snaps to 1.1
+		expect(b).toBeCloseTo(1.1, 12);
+		expect(snappedRange(-8, 8)).toEqual([-10, 10]);
+		expect(snappedRange(0.3, 9.6)).toEqual([0, 10]);
+		for (const [lo, hi] of [[0, 1], [-8, 8], [0.3, 9.6], [12, 4100]]) {
+			const step = niceStep(lo, hi, 7);
+			for (const end of snappedRange(lo, hi)) expect(Math.abs(end / step - Math.round(end / step))).toBeLessThan(1e-9);
+		}
+	});
+	it('pads a single value by a tenth of itself, or by one at zero', () => {
+		expect(snappedRange(5, 5)).toEqual([4.5, 5.5]);
+		expect(snappedRange(0, 0)).toEqual([-1, 1]);
 	});
 });
 
