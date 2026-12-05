@@ -573,6 +573,12 @@ async fn a_stop_ramps_and_an_abort_zeroes() {
             .rfind(|e| e["kind"] == "outcome")
             .expect("the outcome is logged");
         assert_eq!(end_entry["data"]["by"], "Shell (controller)", "{end_entry}");
+        // No text words the sender of the stop or the abort as the operator.
+        let entries: Vec<Value> = log
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .collect();
+        support::names_no_operator(&support::texts_of(&entries, &end));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

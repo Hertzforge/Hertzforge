@@ -37,7 +37,7 @@
 		return null;
 	});
 	const holdWords = $derived.by(() => {
-		if (live?.held ?? status?.held) return 'Held by the operator';
+		if (live?.held ?? status?.held) return 'Held on command';
 		if (live?.request_held ?? status?.request_held) return 'Held or slowed at the law\'s request';
 		if (live?.request && !live.request.granted) return `The law asks to ${live.request.kind === 'hold' ? 'hold' : 'slow'} the sweep; not acted on`;
 		return null;

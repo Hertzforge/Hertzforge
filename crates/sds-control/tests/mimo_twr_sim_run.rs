@@ -734,6 +734,13 @@ async fn mimo_twr_a_stop_and_an_abort_end_the_run_under_their_own_outcomes() {
         let dir = folder(&end);
         complete(&dir).await;
         assert_eq!(read_json(&dir.join("end.json"))["end"]["outcome"], outcome);
+        // No text words the sender of the stop or the abort as the operator.
+        let log: Vec<Value> = std::fs::read_to_string(dir.join("log.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        support::names_no_operator(&support::texts_of(&log, &end));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

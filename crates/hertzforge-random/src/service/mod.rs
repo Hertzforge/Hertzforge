@@ -2566,7 +2566,7 @@ impl RandomService {
                 self.auto_resume_at_rung = false;
                 self.log.push(EventKind::Note {
                     text: format!(
-                        "LADDER MODE auto -> manual (operator takeover); holding {:.2} dB",
+                        "LADDER MODE auto -> manual (a mode command); holding {:.2} dB",
                         self.schedule_level_db
                     ),
                 });

@@ -295,9 +295,12 @@ async fn the_mimo_random_log_is_on_disk_before_the_run_ends() {
     let ended = read_json(&folder.join("end.json"));
     assert_eq!(ended["end"]["outcome"], "operator_abort", "{ended}");
     let log = read_lines(&folder.join("log.jsonl"));
-    assert!(log
-        .iter()
-        .any(|e| e["text"].as_str().unwrap().starts_with("operator_abort by")));
+    assert!(log.iter().any(|e| e["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("abort requested by")));
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&log, &ended));
 }
 
 /// The drive does not wait on the disk: a record whose writer waits two seconds

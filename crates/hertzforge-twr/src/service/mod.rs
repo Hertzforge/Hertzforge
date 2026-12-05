@@ -538,7 +538,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 let _ = self.player.stop();
                 self.player_armed = false;
                 self.log(&format!(
-                    "operator stop: play cancelled after {frames_done} of {frames_expected} \
+                    "stop command: play cancelled after {frames_done} of {frames_expected} \
                      frames; what the device had already committed played out under the \
                      stop taper"
                 ));
@@ -1057,7 +1057,7 @@ impl<P: ReferencePlayer> TwrService<P> {
                 crate::schedule::GateFailPolicy::Hold => {
                     self.state = TwrState::Holding;
                     self.log(&format!(
-                        "level {level_db} dB failed to gate; holding for the operator"
+                        "level {level_db} dB failed to gate; holding for a command"
                     ));
                     Ok(Advanced::Iteration(record))
                 }
@@ -1800,7 +1800,7 @@ impl<P: ReferencePlayer> TwrService<P> {
             return Ok(());
         }
         self.state = TwrState::Stopped;
-        self.log("operator stop");
+        self.log("stop command");
         let _ = self.player.stop();
         self.player_armed = false;
         Ok(())
@@ -1815,7 +1815,7 @@ impl<P: ReferencePlayer> TwrService<P> {
     pub fn abort(&mut self, reason: &str) {
         self.player.request_cancel();
         let _ = self.player.emergency_stop();
-        let _ = self.abort_with(format!("operator abort: {reason}"));
+        let _ = self.abort_with(format!("abort command: {reason}"));
     }
 
     fn require_live(&self) -> Result<(), TwrError> {

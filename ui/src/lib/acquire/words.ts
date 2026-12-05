@@ -84,8 +84,8 @@ export function phaseWord(phase: string | null | undefined): string {
 
 export const OUTCOME_WORDS: Record<RandomOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	held: 'Held at the Coherence Check',

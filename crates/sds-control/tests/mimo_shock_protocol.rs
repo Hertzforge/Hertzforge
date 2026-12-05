@@ -305,6 +305,8 @@ async fn mimo_shock_refusals_follow_the_run_through_its_states() {
         &[("kind", "station"), ("action", "start"), ("action", "fire")],
         "Shell (controller)",
     );
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&record_log(&s).await, &s));
     assert_eq!(
         reason(&mut c, "mimo_shock.arm", json!({})).await,
         "run_finished"

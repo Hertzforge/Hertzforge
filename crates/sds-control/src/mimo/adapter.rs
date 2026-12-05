@@ -938,7 +938,10 @@ impl MimoRunHandle for Handle {
         self.request_end(outcome.name(), by);
         self.shared.log_line_data(
             "operator",
-            format!("{} by {by}", outcome.name()),
+            match outcome {
+                StopOutcome::OperatorStop => format!("stop requested by {by}"),
+                _ => format!("{} by {by}", outcome.name()),
+            },
             Some(json!({"action": "stop", "outcome": outcome.name(), "by": by})),
         );
         let phase = lock(&self.shared.published).status.phase;
@@ -959,7 +962,7 @@ impl MimoRunHandle for Handle {
         self.request_end("operator_abort", by);
         self.shared.log_line_data(
             "operator",
-            format!("operator_abort by {by}"),
+            format!("abort requested by {by}"),
             Some(json!({"action": "abort", "by": by})),
         );
         if let Some(tx) = self.sender() {

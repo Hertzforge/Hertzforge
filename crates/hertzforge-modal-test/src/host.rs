@@ -812,7 +812,7 @@ impl Pump<'_> {
                 let e = self.emergency();
                 let (outcome, message) = lock(&self.inner.why).take().unwrap_or((
                     "aborted",
-                    "operator abort: the drive went to zero at once".into(),
+                    "abort command: the drive went to zero at once".into(),
                 ));
                 self.end(outcome, message, None, e);
                 break;

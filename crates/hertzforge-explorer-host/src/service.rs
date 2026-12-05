@@ -1565,7 +1565,7 @@ impl ExplorerHostService {
                 let cause = self.stop_cause.unwrap_or(StopCause::Operator);
                 let tail = "drive ramped to zero, tasks stopped";
                 let (reason, trip) = match cause {
-                    StopCause::Operator => (format!("operator stop: {tail}"), None),
+                    StopCause::Operator => (format!("stop command: {tail}"), None),
                     StopCause::SafeStop => {
                         (format!("safe stop: nobody held control; {tail}"), None)
                     }

@@ -7316,9 +7316,10 @@ Event topics:
 - `explorer.log` (text): new log entries, as Random's: "records in <path>" and "the station
   programmed <fs> Hz (asked <fs> Hz); the band is <lo> to <hi> Hz" at start, every steering verb
   the run took (`intent`: "steer: <hz> Hz, <vpk> V pk", "sweep <direction> at <rate> oct/min",
-  "hold at <hz> Hz" or "stop: <cause>", each part followed by "(asked <value>, clamped)" where it
-  was clamped), every driver warning (`note`, "driver: " and the driver's own text), every
-  problem writing the record (`record`), "stop began: <cause>" and "ended <outcome>: <message>".
+  "hold at <hz> Hz", "stop: a stop command" or "stop: <cause>", each part followed by "(asked
+  <value>, clamped)" where it was clamped), every driver warning (`note`, "driver: " and the
+  driver's own text), every problem writing the record (`record`), "stop began: a stop command
+  from <name>" or "stop began: <cause>", and "ended <outcome>: <message>".
 - `explorer.live` (binary, to every connection without an Explorer subscription of its own, 10
   times a second from start until the run has finished, then once more).
 - `explorer.data` (binary, to one subscribed connection, in place of `explorer.live`):
@@ -7817,8 +7818,9 @@ Event topics:
   "records in <path>" (the run folder's absolute path) and "outputs: none" at start (naming any
   drive row not opened), every trigger and recording ("rec_0002 began at station frame <n>",
   "rec_0002 saved: <frames> frames, <seconds> s, no gaps"), every mark and overload, every driver
-  warning (`note`, "driver: " and the driver's own text), "stop began: <cause>" and "ended
-  <outcome>: <message>".
+  warning (`note`, "driver: " and the driver's own text), "stop began: a stop command from <name>",
+  "stop began: an abort command from <name>" or "stop began: <cause>", and "ended <outcome>:
+  <message>".
 - `recorder.live` (binary, to every connection without a Recorder subscription of its own, 10
   times a second from start until the run has finished, then once more).
 - `recorder.data` (binary, to one subscribed connection, in place of `recorder.live`):

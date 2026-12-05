@@ -213,6 +213,8 @@ async fn explorer_sim_1_dwells_meet_the_stations_response_and_the_peak_is_a_mode
         &[("verb", "steer"), ("verb", "sweep"), ("verb", "stop")],
         "Shell (controller)",
     );
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&entries, &Value::Null));
     drop(r.svc);
 }
 

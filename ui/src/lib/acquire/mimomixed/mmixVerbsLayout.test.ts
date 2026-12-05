@@ -111,7 +111,7 @@ describe('words', () => {
 		const drive = { outcome: 'aborted', message: 'Over.', name: 'drive_vpk', part: null, control: null, drive: 6, at_s: 3 } as const;
 		expect(endWords(drive as never, names)).toBe('Drive Peak Abort on drive C6. Over.');
 		const abort = { outcome: 'operator_abort', message: 'Aborted.', name: null, part: null, control: null, drive: null, at_s: 3 } as const;
-		expect(endWords(abort as never, names)).toBe('Aborted by the Operator. Aborted.');
+		expect(endWords(abort as never, names)).toBe('Aborted on Command. Aborted.');
 	});
 });
 

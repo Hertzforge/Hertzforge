@@ -713,7 +713,7 @@ export function createMimoMixedMock(host: MimoMixedMockHost): MimoMixedMock {
 		addLog('identification', `identified at ${r.identification.level_db} dB: band coherence ${Math.min(...coherence).toFixed(2)} at worst against the gate ${gate}`);
 		if (!r.identification.passed) {
 			setPhase(r, 'review', 'gate_failed');
-			addLog('gate', 'the coherence gate failed; the run holds for the operator');
+			addLog('gate', 'the coherence gate failed; the run holds for an override or a stop');
 			return;
 		}
 		review(r);

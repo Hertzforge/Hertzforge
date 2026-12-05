@@ -433,6 +433,14 @@ async fn manual_levels_mode_and_the_controlled_stop() {
         .filter(|t| !t.ends_with("(schedule)"))
         .collect();
     assert!(!levels.is_empty(), "{log}");
+    // The switch to manual is a mode command, not the operator's takeover.
+    let texts: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    support::names_no_operator(&texts);
     for t in &levels {
         assert!(t.ends_with(", from Shell (controller)"), "{levels:?}");
     }

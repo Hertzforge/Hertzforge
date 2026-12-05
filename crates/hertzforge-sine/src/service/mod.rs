@@ -4565,7 +4565,7 @@ impl SineService {
     /// Before the conversion Sine had no operator abort at all: the Tauri host's
     /// `abort` was `self.stop()`, so the panel's ABORT button issued a RAMP.
     pub fn abort(&mut self, reason: &str) -> Result<(), ServiceError> {
-        self.abort_as("operator abort", reason)
+        self.abort_as("abort command", reason)
     }
 
     /// FAULT: the same immediate stop as [`Self::abort`], recorded as a fault.

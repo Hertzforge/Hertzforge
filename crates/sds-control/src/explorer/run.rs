@@ -649,9 +649,22 @@ impl ExplorerRun {
                 self.shared.add_log(kind, text);
             }
             if v.stop.is_some() && prev.stop.is_none() {
-                self.shared.add_log(
+                // A stop sent by someone names them; the service's own stop names
+                // its cause.
+                let cause = v.stop.unwrap_or("operator");
+                let by = self.shared.ended_by();
+                let text = if cause == "operator" {
+                    format!(
+                        "stop began: a stop command from {}",
+                        by.as_deref().unwrap_or(UNNAMED_SENDER)
+                    )
+                } else {
+                    format!("stop began: {cause}")
+                };
+                self.shared.add_log_data(
                     "state",
-                    format!("stop began: {}", v.stop.unwrap_or("operator")),
+                    text,
+                    Some(json!({"action": "stop", "cause": cause, "by": by})),
                 );
             }
             let done = v.state == State::Finished;

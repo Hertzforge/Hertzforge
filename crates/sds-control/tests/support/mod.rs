@@ -435,6 +435,37 @@ pub fn assert_sent_by(log: &[Value], commands: &[(&str, &str)], by: &str) {
     }
 }
 
+/// The texts a run shows of itself: its run-folder log entries' and its end's
+/// message and reason (`state` is a state answer or event with an `end`).
+#[allow(dead_code)]
+pub fn texts_of<'a>(log: &'a [Value], state: &'a Value) -> Vec<&'a str> {
+    let end = &state["end"];
+    log.iter()
+        .map(|e| &e["text"])
+        .chain([&end["message"], &end["reason"]])
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// No text words a command's sender as the operator: a stop, an abort or a
+/// mode change is a command, and the entry's data names who sent it.
+#[allow(dead_code)]
+pub fn names_no_operator(texts: &[&str]) {
+    for t in texts {
+        let l = t.to_lowercase();
+        for w in [
+            "the operator",
+            "operator stop",
+            "operator abort",
+            "operator takeover",
+            "operator_stop by",
+            "operator_abort by",
+        ] {
+            assert!(!l.contains(w), "{w:?} in {t:?}: {texts:?}");
+        }
+    }
+}
+
 /// The texts of a `<module>.log` answer's entries, in order.
 pub fn log_texts(log: &Value) -> Vec<String> {
     log["entries"]

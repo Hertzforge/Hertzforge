@@ -198,6 +198,8 @@ async fn mimo_on_the_simulator_runs_end_to_end_through_the_protocol() {
     let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
     schema.assert_valid(&done, Some("mimoStatus"));
     assert_eq!(done["end"]["outcome"], "operator_stop");
+    // The end words the stop as a command, not as the operator's.
+    support::names_no_operator(&support::texts_of(&[], &done));
     let i = obs
         .wait_for("the report", LONG, |e| e.topic() == "mimo_random.report")
         .await;

@@ -21,7 +21,9 @@ use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{source_of, StationPlan};
 use crate::table::unit_name;
 use hertzforge_channel_table::ChannelTable;
-use hertzforge_explorer_host::{Adoption, AmplitudeRamp, IntentKind, IntentRecord, SweepDirection};
+use hertzforge_explorer_host::{
+    Adoption, AmplitudeRamp, IntentKind, IntentRecord, StopCause, SweepDirection,
+};
 use hertzforge_hal::{Caps, DiscoveredDevice};
 use hertzforge_module_abi::StationClass;
 use serde_json::{json, Map, Value};
@@ -130,6 +132,10 @@ pub fn intent_words(i: &IntentRecord) -> String {
             clamped(rate_oct_per_min, "oct/min")
         ),
         IntentKind::Hold { hz } => format!("hold at {} Hz", n(*hz)),
+        // The intent's data names who sent a stop command.
+        IntentKind::Stop {
+            cause: StopCause::Operator,
+        } => "stop: a stop command".to_owned(),
         IntentKind::Stop { cause } => format!("stop: {}", cause.as_str()),
     }
 }

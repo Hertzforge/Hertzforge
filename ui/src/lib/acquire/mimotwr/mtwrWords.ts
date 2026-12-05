@@ -24,8 +24,8 @@ import { formatNumber } from '$lib/viz/format';
 
 export const MTWR_OUTCOME_WORDS: Record<MimoTwrOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped by a Guard',
 	aborted: 'Aborted by a Protection',
 	not_converged: 'Stopped: A Rung Did Not Pass',

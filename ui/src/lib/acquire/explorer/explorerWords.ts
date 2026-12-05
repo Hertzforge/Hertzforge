@@ -45,10 +45,10 @@ export const EXPLORER_PHASE_WORDS: Record<ExplorerPhase, string> = {
 };
 
 export const EXPLORER_OUTCOME_WORDS: Record<ExplorerOutcome, string> = {
-	operator_stop: 'Stopped by the Operator',
+	operator_stop: 'Stopped on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	limit_stop: 'Stopped: Motion Limit',
-	operator_abort: 'Aborted by the Operator',
+	operator_abort: 'Aborted on Command',
 	aborted: 'Aborted by a Protection',
 	fault: 'Stopped on a Fault',
 	arm_refused: 'The Station Refused to Arm'
@@ -60,7 +60,7 @@ export function explorerOutcomeTone(outcome: ExplorerOutcome): Status {
 }
 
 export const EXPLORER_STOP_WORDS: Record<ExplorerStopCause, string> = {
-	operator: 'The operator stopped the run',
+	operator: 'A stop command stopped the run',
 	safe_stop: 'Nobody held control',
 	shutdown: 'The control service is shutting down',
 	limit: 'The derived motion passed its limit'

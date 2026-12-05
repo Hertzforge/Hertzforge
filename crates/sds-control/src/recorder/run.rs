@@ -231,9 +231,9 @@ pub struct RecorderRun {
     started: AtomicBool,
     stop: AtomicU8,
     stop_cause: Mutex<Option<&'static str>>,
-    /// The end entry's facts for the record, by the entry's log sequence number:
-    /// the pump forwards the wire log to the record itself.
-    end_data: Mutex<Option<(u64, Value)>>,
+    /// The stop and end entries' facts for the record, by each entry's log
+    /// sequence number: the pump forwards the wire log to the record itself.
+    entry_data: Mutex<Vec<(u64, Value)>>,
     /// The run folder, once made.
     folder: Mutex<Option<PathBuf>>,
     /// Recordings saved since the last arm.
@@ -269,7 +269,7 @@ impl RecorderRun {
             started: AtomicBool::new(false),
             stop: AtomicU8::new(NONE),
             stop_cause: Mutex::new(None),
-            end_data: Mutex::new(None),
+            entry_data: Mutex::new(Vec::new()),
             folder: Mutex::new(None),
             saved_at_arm: Mutex::new(0),
             handoff: Handoff::default(),
@@ -686,10 +686,20 @@ impl RecorderRun {
         if !self.started() || self.service().is_none() && self.view().state == State::Configured {
             return;
         }
-        self.shared.add_log(
-            "state",
-            format!("stop began: {}", if abort { "abort" } else { cause }),
-        );
+        // A stop or an abort sent by someone names them; the service's own stop
+        // names its cause.
+        let by = self.shared.ended_by();
+        let sender = || by.as_deref().unwrap_or(UNNAMED_SENDER);
+        let text = match (abort, cause) {
+            (true, _) => format!("stop began: an abort command from {}", sender()),
+            (false, "operator") => format!("stop began: a stop command from {}", sender()),
+            _ => format!("stop began: {cause}"),
+        };
+        let seq = self.shared.add_log_seq("state", text);
+        lock(&self.entry_data).push((
+            seq,
+            json!({"action": if abort { "abort" } else { "stop" }, "cause": cause, "by": by}),
+        ));
         let mut v = (*self.view()).clone();
         if v.state == State::Running {
             v.stop = Some(cause);
@@ -952,9 +962,12 @@ impl RecorderRun {
             let forward = |log_written: &mut u64, mark_data: &mut HashMap<u64, (Value, u64)>| {
                 let (entries, next) = self.shared.log_since(*log_written);
                 for e in &entries {
-                    let end = lock(&self.end_data)
-                        .take_if(|(seq, _)| *seq == e.seq)
-                        .map(|(_, d)| d);
+                    let end = {
+                        let mut d = lock(&self.entry_data);
+                        d.iter()
+                            .position(|(seq, _)| *seq == e.seq)
+                            .map(|i| d.remove(i).1)
+                    };
                     let (data, at) = match mark_data.remove(&e.seq) {
                         Some((d, f)) => (Some(d), Some(f)),
                         None => (end, frame),
@@ -1147,7 +1160,7 @@ impl RecorderRun {
                     let seq = self
                         .shared
                         .add_log_seq("state", format!("ended {outcome}: {message}"));
-                    *lock(&self.end_data) = Some((seq, json!({"outcome": outcome, "by": null})));
+                    lock(&self.entry_data).push((seq, json!({"outcome": outcome, "by": null})));
                 }
                 v.end = Some(End {
                     outcome,
@@ -1196,7 +1209,7 @@ impl RecorderRun {
                     let seq = self
                         .shared
                         .add_log_seq("state", format!("ended {outcome}: {message}"));
-                    *lock(&self.end_data) = Some((seq, json!({"outcome": outcome, "by": by})));
+                    lock(&self.entry_data).push((seq, json!({"outcome": outcome, "by": by})));
                 }
                 v.state = State::Finished;
                 v.end = Some(End {

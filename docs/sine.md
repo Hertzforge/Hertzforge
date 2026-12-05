@@ -243,8 +243,8 @@ clipboard.
 | Outcome | Meaning |
 |---|---|
 | Completed | The test reached its end; the drive ramped down |
-| Stopped by the operator | Stop: the drive ramped down |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: the drive ramped down |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; the drive ramped down |
 | Aborted by a protection | The control point outside its abort band, the shaker's kinematics, a limit channel outside its abort band, the drive abort, a lost control point, an input's own watchdog, or a frequency the station cannot play; or the change limits holding the law back too long, which ramps the drive down as Stop does |
 | Held at the coherence check | The identification's coherence was too low |

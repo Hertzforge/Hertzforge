@@ -487,7 +487,7 @@ fn a_fault_takes_the_abort_path_and_is_recorded_as_a_fault() {
     assert!(!reason.contains("operator"), "nobody aborted: {reason}");
 }
 
-/// The operator's abort keeps its words.
+/// An abort command keeps its words, worded as a command.
 #[test]
 fn an_operator_abort_is_still_recorded_as_one() {
     let (mut svc, _c) = engaged(false, 10.0, 1.0);
@@ -495,7 +495,7 @@ fn an_operator_abort_is_still_recorded_as_one() {
     svc.abort("aborted by the operator").expect("abort");
     assert_eq!(
         svc.end_reason(),
-        Some("operator abort: aborted by the operator")
+        Some("abort command: aborted by the operator")
     );
 }
 

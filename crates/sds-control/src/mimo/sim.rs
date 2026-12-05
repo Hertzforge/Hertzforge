@@ -253,7 +253,7 @@ impl SimulatedMimoDriver {
                 } if now >= t + self.setup().control.shutdown_ramp_s => {
                     let at = t + self.setup().control.shutdown_ramp_s;
                     let words = match outcome {
-                        StopOutcome::OperatorStop => "Stopped by the operator.".to_owned(),
+                        StopOutcome::OperatorStop => "Stopped on command.".to_owned(),
                         StopOutcome::SafeStop => {
                             "Nobody held control, so the service stopped the run.".to_owned()
                         }

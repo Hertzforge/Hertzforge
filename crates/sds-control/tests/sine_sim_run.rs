@@ -298,6 +298,8 @@ async fn sim_3_an_observer_aborts_within_one_batch() {
     obs.ok("sine.abort", json!({})).await;
     let end = finished(&mut c).await;
     assert_eq!(end["end"]["outcome"], "operator_abort");
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&record_log(&end).await, &end));
     assert_eq!(end["end"]["ramp_s"], Value::Null);
     let t_end = end["end"]["at_s"].as_f64().unwrap();
     let t_at = at["elapsed_s"].as_f64().unwrap_or(0.0);

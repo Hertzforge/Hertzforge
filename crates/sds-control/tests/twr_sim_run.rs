@@ -244,6 +244,8 @@ async fn sim_3_an_observer_aborts_inside_a_play_within_a_block() {
     obs.ok("twr.abort", json!({})).await;
     let end = wait_twr(&mut obs, "finished", |d| d["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_abort", "{end}");
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&record_log(&end).await, &end));
     assert!(end["end"]["frames_done"].as_u64().is_some());
 }
 
