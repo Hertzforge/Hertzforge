@@ -15,7 +15,7 @@ key depends on how the loop is built, the rule is stated here so another produce
 
 ```text
 cargo build --release -p sds-control --example mtwr_run
-mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record]
+mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record] [--write-model] [--ideal-frf]
 ```
 
 - `<problem-root>`: the folder every path in the case is relative to. The run file never holds
@@ -25,6 +25,13 @@ mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record]
 - `--record`: also write the last play's time histories (see "Recording"). For a diagnostic
   subset, not for every run of a study: one play of 131 072 frames on 24 controls, 24 held-out
   gauges and 12 drives is 63 MB.
+- `--write-model`: also write the model the law was given, `law_identification.f8`, and its
+  block `identification.law_given` (see "The Model the Law Was Given"). Without it no file is
+  written and `law_given` is null.
+- `--ideal-frf`: the law is built on the structure's small-signal response in place of the
+  engine's identification (see "The Ideal Response"). The engine's own model is not changed:
+  its prediction, reachable reference, trusted lines, first-drive check and hold are on the
+  measured model as without the option. `identification.source` says which model the law got.
 
 One run uses one core: the program starts no thread of its own and does no network or screen
 work.
@@ -215,6 +222,7 @@ most 1e-3 of the column's peak. A reference that does not is refused by the engi
 | `run.json` | yes: the same case, root, options and program give the same bytes | common | The run file, below |
 | `timing.json` | no (clock times) | engine | Wall time of each phase, law call times |
 | `record/` | yes (with `--record` only) | engine | The last play's time histories |
+| `law_identification.f8` | yes (with `--write-model` only) | engine | The model the law was given, below |
 
 ### `run.json`
 
@@ -232,16 +240,39 @@ order, per-drive lists in `structure.drives` order.
 | `case` | common | The case as read, every default filled in |
 | `runner_sha256` | engine | SHA-256 of the running program's file |
 | `code_commit` | engine | The commit the program was built from (`HF_BUILD_COMMIT` at build time), or `"unstated build"` |
-| `options` | common | `{"record"}` |
+| `options` | common: `record`; engine: `write_model`, `ideal_frf` | The options given, each `true` or `false` |
 | `structure` | common | `file`, `sha256`, `structure_id`, `variant`, `seed`, `kind`, `controls`, `held_out`, `drives` (names), `n_modes` |
 | `grid` | common | `fs_hz`, `record_len`, `section` (`[start, frames]`) |
 | `reference` | common | `file`, `sha256` (of the data file), `judge_file`, `judge_sha256`, `held_out_file`, `held_out_sha256` (null where not given), `rms` (each control's reference rms about the mean), `judged_against` (`"reference"` or `"judge_reference"`) |
 | `law` | common: `id`, `params`; engine: `name`, `version` | `params` as given |
 | `settings` | common: `guard`, `gate_pct`, `ladder_db`, `max_plays_per_rung`, `rung_rule`, `level_rule`, `judge_reachable`, `drive_gain`, `band_hz`, `noise_rms`, `noise_seed`, `exposure`; engine: `engine_config` | `exposure` is `{"window", "hop", "floor", "overtest_db"}` (below); `engine_config` the engine's whole configuration as run |
-| `identification` | engine | The engine's identification record: `level_rule`, `level_db`, `drive_vrms`, `grid_points`, `grid_df_hz`, `blocks`, `trusted_pct` (per control), `frames`, `seconds` |
+| `identification` | engine | The engine's identification record, below; null when the run ended before an identification |
 | `prediction` | engine | Per control `unreachable_pct`, `not_judged_pct`, `out_of_reach_pct` (what the hold is judged on); `held` (the prediction held the run, answered or not), `held_controls` (names), `hold_answered`, `judged_reachable_controls` (names); the condition number of the identified plant on each line of the identification's whole grid (every line from 0 Hz to half the sample rate, not only the band), summarized over the lines where it is finite: `condition_max` (the largest), `condition_median` (the median) and `condition_lines` (how many lines have a finite condition number; a singular line's is infinite and is not counted) |
 | `outcome` | below | |
 | `plays` | below | One object per play, in order |
+
+#### `identification` (engine)
+
+Drives are in the case's volts (Units); levels are dB of each control's reference rms.
+
+| Key | What |
+|---|---|
+| `source` | Which model the law was given: `"engine"` (the engine's identification) or `"ideal_frf"` (the structure's small-signal response, `--ideal-frf`) |
+| `law_given` | With `--write-model`, the block of `law_identification.f8`: `file`, `sha256` (of the file's bytes), `lines`, `controls`, `limits` (0 here), `drives`, `builds` (how many times the law was built; the file holds the first build's model), `columns` (the column names in order), `units`; null without the option, or when the law was never built |
+| `level_rule`, `level_db` | The level rule and the level it set |
+| `drive_vrms` | Each drive's rms in the identification |
+| `control_level_db` | Each control's level in the identification |
+| `probe_drive_vrms`, `probe_control_level_db` | The probe's drive (every drive) and each control's level in it |
+| `steps` | Each level-check play before the identification: `drive_vrms` (per drive) and `control_level_db` (per control) |
+| `grid_points`, `grid_df_hz`, `blocks`, `overlap`, `coherence_floor` | The identification's grid (`grid_points / 2 + 1` lines `grid_df_hz` apart from 0 Hz), its averages, their overlap, and the multiple coherence at or over which a control's line is trusted |
+| `trusted_pct` | Per control, the share of the band's lines trusted |
+| `frames`, `seconds` | The frames the identification played, and their length in seconds |
+| `lag_frames` | The lag the engine took out of every response: the response frame it reads as the answer to drive frame `k` is `k + lag_frames` |
+| `lag_source` | `measured` (by cross-correlation on the probe), `derived` (the station's figures) or `derived_no_peak` (the probe gave no peak, so the station's figures stand) |
+| `quiet_frames` | The quiet frames played before and after every record |
+| `pipeline_frames` | The simulator station's own delay from a drive frame written to the response frame read: 0. The station's facts state a lookahead of 4096 frames and a block of 128, and the engine derives its first lag from the lookahead, but the simulator states the lookahead in its capabilities only and answers every frame on that frame's own index; a unit impulse through the station on a structure with no delay of its own comes back on the frame it was written to (the runner's test `a_unit_impulse_through_the_station_comes_back_after_the_pipeline`) |
+| `delay_turn_samples` | `lag_frames - pipeline_frames`: how far the engine's model is advanced against the structure's own response, samples (the turn below) |
+| `ideal_vs_measured` | The engine's measured response against the ideal response the law would be given (below), on every run: over the elements of trusted controls at least 1/1000 of their line's largest, `elements` (how many), `median_db`, `largest_db` (the size of measured over ideal, absolute dB), `median_deg`, `largest_deg` (its angle, absolute degrees), `fitted_delay_samples` (the slope of the best straight line through the angle of the summed products against frequency, samples: what delay is left between the two), and `delay_turn_samples` |
 
 #### `outcome` (common)
 
@@ -262,6 +293,7 @@ order, per-drive lists in `structure.drives` order.
 | `best_worst_rms_error_pct` | The least worst-control error over the plays at `top_rung_db` |
 | `ends_in_gate` | The last full-level play has every control at or under the gate |
 | `exposure_worst_db` | The largest short-time and peak exposure of any play at any channel (below) |
+| `first_drive_ratio` | Engine. When the engine's first-drive check refused the first drive (the run ends `law_fault` before any play), each control's ratio that check read (`plays[k].first_drive_ratio`); else null |
 
 #### `plays[k]`
 
@@ -283,6 +315,7 @@ order, per-drive lists in `structure.drives` order.
 | `limited` | engine | A guard changed the law's drive for this play |
 | `trip` | engine | The trip that ended the run on this play, `{kind, channel, value, bound}`, or null |
 | `law_call_s` | engine | The law call that made this play's drive took this long, wall seconds; null where the law was not called. Not deterministic: written to `timing.json`, null here |
+| `first_drive_ratio` | engine | The seed play only: each control's predicted response peak over its reference's peak, as the engine's first-drive check reads it (below) |
 
 **Exposure** (plan section 5): each play's response at its rung, against the full-level
 reference, over `grid.section`. With `x` a channel's response at the rung and `r` its full-level
@@ -308,6 +341,56 @@ one offset in that copy at which every control's samples equal the play record's
 32-bit samples widened), and takes the held-out gauges at the same offset. The held-out
 responses so read carry the simulator's measurement noise, as the controls do. The testbed steps
 the held-out rows without noise.
+
+**The first drive's ratio.** The engine refuses a first drive whose predicted response is over
+`first_drive_ratio` (`settings.engine_config.limits`) times the reference, per control. The
+runner reads the same check from the engine's public pieces: the law's seed answer (full level,
+the engine's volts) with its ends brought to rest as the engine brings them (`RestTaper` over
+the record's section), through the engine's measured model read between its lines by the law
+math's `ModelGrid::response_at` (every line used), against the reference the engine plays:
+each control's peak about its mean over its reference's peak about its mean, 0 where the
+reference is flat. The ratio is of the engine's own model, whichever model the law was given.
+
+### The Model the Law Was Given (`--write-model`, engine)
+
+`law_identification.f8` is the model the law's factory received when the law was first built
+(`Setup::model`), as little-endian float64, one row for each line of the identification's grid,
+`grid_points / 2 + 1` lines (4097 at the default 8192), ascending from 0 Hz. The columns, in
+order (`law_given.columns`):
+
+| Column | Count |
+|---|---|
+| `frequency_hz` | 1 |
+| `response_re` | controls x drives, control-major: control 0's drives, then control 1's |
+| `response_im` | controls x drives, as above |
+| `limit_response_re` | limits x drives (none here) |
+| `limit_response_im` | limits x drives (none here) |
+| `coherence` | controls: each control's multiple coherence |
+| `limit_coherence` | limits (none here) |
+| `trusted` | controls: 1 where the control's line is trusted, else 0 |
+| `condition` | 1: the response's condition number; IEEE infinity where the line is singular |
+
+A row is `1 + 2 n m + 2 n + 1` values for `n` controls and `m` drives, so the file is
+`8 lines (2 + 2 n m + 2 n)` bytes: 2 818 736 for 6x6, 3 212 048 for 12x3, 5 571 920 for 12x6,
+10 291 664 for 12x12 and 20 517 776 for 24x12 at 4097 lines. The response is in the case's
+output units per case volt (`law_given.units`): the engine's response is per engine volt, so
+it is divided by the guard's headroom (100 under `widened`, 1 under `default`), as the drives
+are. A reader converts it to structure volts by dividing by `settings.drive_gain`. Coherence
+and trust are as the law was given them. Without `--ideal-frf` the runner checks the model is
+the engine's identification (`identification.model` of its record); if it is not, the program
+ends with exit status 2 before writing any file of the folder.
+
+### The Ideal Response (`--ideal-frf`, engine)
+
+The ideal response is the structure's small-signal response from the simulator's own model
+(`PlantModel::analytic_frf`, at the controls): for a modal structure with a `fitted`
+discretization the fitted filters' exact response, otherwise the analytic response with every
+mode at zero envelope; on the identification's grid. It is put in the engine's convention:
+per engine volt (times `drive_gain` and the guard's headroom) and turned by
+`exp(+j 2 pi f delay_turn_samples / fs_hz)`, since the engine's model is the response with
+`lag_frames` taken out. With `--ideal-frf` the law's factory is given this response, every
+line trusted and every coherence 1; the condition column stays the engine's. The ideal is
+also what `ideal_vs_measured` compares the measured model with, on every run.
 
 ### `timing.json` (engine)
 

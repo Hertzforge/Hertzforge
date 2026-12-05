@@ -3,7 +3,8 @@
 //!
 //! ```text
 //! cargo build --release -p sds-control --example mtwr_run
-//! mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record]
+//! mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record] [--write-model]
+//!          [--ideal-frf]
 //! ```
 //!
 //! The case (`mtwr-case/1`), the reference files (`mtwr-reference/1`) and the run folder
@@ -21,7 +22,11 @@
 //! and the readings of each play against the case's references (FORMAT_RUN.md, `plays`).
 //! Under the `widened` guard it also answers a prediction hold (`judge_reachable` for each
 //! held control) and gives the engine a drive 100 times smaller, so the engine's ceiling sits
-//! further over it (FORMAT_RUN.md, `run.guard`).
+//! further over it (FORMAT_RUN.md, `run.guard`). The law's factory is wrapped: it keeps the
+//! model the law was given and the law's first drive, for `--write-model`'s file and the run
+//! file's first-drive ratio (the engine's check, restated from the law math's public pieces),
+//! and under `--ideal-frf` gives the law the structure's small-signal response in place of the
+//! identification, the engine's own model left as measured.
 //!
 //! Exit status: 0 the run reached the end of its ladder (pass or not); 1 it ended any other
 //! way (folder written); 2 the case was refused (nothing written).
@@ -35,11 +40,14 @@ use hertzforge_hal::{
 };
 use hertzforge_hal_sim::{PlantModel, SimBackend, SimConfig};
 use hertzforge_mimo_twr::{
-    HoldAnswer, HoldChoice, MimoTwrEngine, Outcome, Phase, PlayRecord, PlayReport, ReferenceColumn,
-    ReferenceSet, RunEnd, RunState, TripKind, BUILTIN_LAW_IDS,
+    HoldAnswer, HoldChoice, LawDescriptor, LawFault, LawKind, LawManifest, MimoTwrEngine,
+    MimoTwrLaw, MimoTwrLawFactory, Model, Outcome, OutputRule, Phase, PlayInputs, PlayOutputs,
+    PlayRecord, PlayReport, ReferenceColumn, ReferenceSet, RestTaper, RunEnd, RunState, Setup,
+    TripKind, BUILTIN_LAW_IDS,
 };
 use hertzforge_mimo_twr_laws as mtl;
 use hertzforge_module_abi::StationClass;
+use hertzforge_sdm::{MatrixStack, C64};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -47,7 +55,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-const USAGE: &str = "usage: mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record]";
+const USAGE: &str = "usage: mtwr_run <case.json> --root <problem-root> --out <run-dir> [--record] \
+                     [--write-model] [--ideal-frf]";
 
 /// The code this program was built from: `HF_BUILD_COMMIT` at build time.
 const COMMIT: &str = match option_env!("HF_BUILD_COMMIT") {
@@ -864,6 +873,29 @@ impl Backend for Station {
     }
 }
 
+/// The station a run of `r` plays on: the simulator on the case's structure, behind the
+/// amplifier, its inputs copied to `tap`.
+fn station_of(r: &Resolved, tap: Arc<Mutex<Tap>>) -> Station {
+    let c = &r.case;
+    let (nc, nh, nd) = (r.controls.len(), r.held_out.len(), r.st.drive_names.len());
+    let sim = SimConfig::new()
+        .sample_rate_hz(c.fs_hz)
+        .noise_level(c.noise_rms)
+        .seed(c.noise_seed)
+        .shared_clock(true)
+        .max_input_channels((nc + nh) as u32)
+        .max_output_channels(nd as u32)
+        .plant(r.plant.clone())
+        .min_lookahead_frames(COVER_FRAMES)
+        .build();
+    Station {
+        sim,
+        gain: c.drive_gain * c.guard.headroom(),
+        gbuf: Vec::new(),
+        tap,
+    }
+}
+
 /// The held-out gauges' samples of the play `rec` in the tap's copy `tap` (`channels`
 /// interleaved, the controls the first `nc`, the gauges the next `nh`): the one offset at
 /// which every control's samples equal the record's, and the gauges there, `nh x n`.
@@ -1363,14 +1395,324 @@ fn f8_bytes(x: &[f64]) -> Vec<u8> {
     x.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+// ---------------------------------------------------------------------------------------
+// What the law is given (`--write-model`, `--ideal-frf`).
+// ---------------------------------------------------------------------------------------
+
+/// The file holding the model the law was given (FORMAT_RUN.md, `law_identification.f8`).
+const LAW_ID_FILE: &str = "law_identification.f8";
+
+/// The columns of [`LAW_ID_FILE`], in order, one row a grid line.
+const LAW_ID_COLUMNS: [&str; 9] = [
+    "frequency_hz",
+    "response_re",
+    "response_im",
+    "limit_response_re",
+    "limit_response_im",
+    "coherence",
+    "limit_coherence",
+    "trusted",
+    "condition",
+];
+
+/// What the law's factory saw: the model of its first build, how many builds there were,
+/// and the law's first seed answer (full level, the engine's volts,
+/// as the law gave it, before the engine's checks).
+#[derive(Default)]
+struct Given {
+    model: Option<Model>,
+    builds: u32,
+    seed: Option<Vec<f64>>,
+}
+
+/// The law's factory, wrapped: it keeps what [`Given`] holds and, with `--ideal-frf`,
+/// gives the law `ideal` (controls by drives per line, the engine's volts and convention)
+/// in place of the identification's response, every line trusted and of coherence 1. The
+/// engine's own model (the prediction, the trusted sets, the first-drive check, the hold)
+/// is not touched: only the law's copy of the setup is.
+struct LawTap {
+    inner: Arc<dyn MimoTwrLawFactory>,
+    ideal: Arc<Mutex<Option<MatrixStack>>>,
+    given: Arc<Mutex<Given>>,
+}
+
+impl MimoTwrLawFactory for LawTap {
+    fn build(&self, setup: &Setup) -> Result<Box<dyn MimoTwrLaw + Send>, LawFault> {
+        let mut s = setup.clone();
+        if let Some(r) = self.ideal.lock().expect("ideal").clone() {
+            assert_eq!(
+                r.dims(),
+                s.model.response.dims(),
+                "the ideal response's size"
+            );
+            s.model.response = r;
+            s.model.coherence.iter_mut().for_each(|c| *c = 1.0);
+            s.model.trusted.iter_mut().for_each(|t| *t = true);
+        }
+        {
+            let mut g = self.given.lock().expect("given");
+            if g.model.is_none() {
+                g.model = Some(s.model.clone());
+            }
+            g.builds += 1;
+        }
+        let law = self.inner.build(&s)?;
+        Ok(Box::new(SeedTap {
+            inner: law,
+            given: self.given.clone(),
+        }))
+    }
+    fn describe(&self) -> LawDescriptor {
+        self.inner.describe()
+    }
+    fn manifest(&self) -> LawManifest {
+        self.inner.manifest()
+    }
+    fn kind(&self) -> LawKind {
+        self.inner.kind()
+    }
+    fn call_deadline_s(&self) -> Option<f64> {
+        self.inner.call_deadline_s()
+    }
+}
+
+/// The law, wrapped to keep its first seed answer.
+struct SeedTap {
+    inner: Box<dyn MimoTwrLaw + Send>,
+    given: Arc<Mutex<Given>>,
+}
+
+impl MimoTwrLaw for SeedTap {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+    fn seed(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        let r = self.inner.seed(inputs, out);
+        if r.is_ok() && inputs.segment_index == 0 {
+            let mut g = self.given.lock().expect("given");
+            if g.seed.is_none() {
+                g.seed = Some(out.drive.clone());
+            }
+        }
+        r
+    }
+    fn iterate(&mut self, inputs: &PlayInputs<'_>, out: &mut PlayOutputs) -> Result<(), LawFault> {
+        self.inner.iterate(inputs, out)
+    }
+}
+
+/// The simulator station's own delay, frames: from the drive frame the engine writes to
+/// the response frame it reads, on a structure with no delay of its own. It is 0. The
+/// station's facts state a lookahead (`cover_frames`, [`COVER_FRAMES`]) and the engine
+/// derives its first lag from it (`derived_lag_frames`), but the simulator states that
+/// lookahead in its caps only: its output queue and its plant do not change with it. Its
+/// input and output advance on one sample index, and it answers every frame of a block
+/// (`block_frames`) at that frame's index, so the block adds nothing either. The test
+/// `a_unit_impulse_through_the_station_comes_back_after_the_pipeline` shows it.
+const PIPELINE_FRAMES: usize = 0;
+
+/// The structure's small-signal response at the control rows on the identification's
+/// grid (`lines` lines `df_hz` apart), in the engine's convention: per engine volt (the
+/// station's gain `gain` in front of the structure) and turned by `exp(+j w turn / fs)`,
+/// the lag the engine took out less the station's own delay.
+fn ideal_response(
+    plant: &PlantModel,
+    nc: usize,
+    lines: usize,
+    df_hz: f64,
+    fs_hz: f64,
+    gain: f64,
+    turn: f64,
+) -> MatrixStack {
+    let h = plant.analytic_frf(lines, df_hz, fs_hz);
+    let nd = h.cols();
+    let mut out = MatrixStack::zeros(lines, nc, nd);
+    for k in 0..lines {
+        let ph = std::f64::consts::TAU * k as f64 * df_hz * turn / fs_hz;
+        let rot = C64::new(ph.cos(), ph.sin()) * gain;
+        for i in 0..nc {
+            for j in 0..nd {
+                out.set(k, i, j, h.get(k, i, j) * rot);
+            }
+        }
+    }
+    out
+}
+
+/// The measured response `meas` against the ideal `ideal` (controls by drives per line,
+/// the same units): the size and the angle of the measured over the ideal, element by
+/// element, over the elements of trusted controls (`trusted`, control-major) at least
+/// 1/1000 of their line's largest; and the delay left between the two, samples, from the
+/// straight line that best fits the angle of the summed products against frequency.
+fn compare_responses(
+    meas: &MatrixStack,
+    ideal: &MatrixStack,
+    df_hz: f64,
+    trusted: &[bool],
+    fs_hz: f64,
+) -> Value {
+    let (lines, nc, nd) = meas.dims();
+    let (mut dbs, mut degs) = (Vec::new(), Vec::new());
+    let mut fit: Vec<(f64, f64)> = Vec::new();
+    for k in 0..lines {
+        let (m, v) = (meas.line(k), ideal.line(k));
+        let big = m.iter().map(|x| x.norm()).fold(0.0, f64::max);
+        let mut sum = C64::new(0.0, 0.0);
+        for c in (0..nc).filter(|&c| trusted.get(c * lines + k).copied().unwrap_or(false)) {
+            for d in 0..nd {
+                let (a, b) = (m[c * nd + d], v[c * nd + d]);
+                if a.norm() >= 1e-3 * big && a.norm() > 0.0 && b.norm() > 0.0 {
+                    dbs.push((20.0 * (a.norm() / b.norm()).log10()).abs());
+                    degs.push((a / b).arg().to_degrees().abs());
+                    sum += a * b.conj() / (a.norm() * b.norm());
+                }
+            }
+        }
+        if sum.norm() > 0.0 {
+            fit.push((k as f64 * df_hz, sum.arg()));
+        }
+    }
+    // Unwrap along frequency, then a least-squares line.
+    let tau = std::f64::consts::TAU;
+    let (mut prev, mut off) = (0.0, 0.0);
+    let mut pts = Vec::with_capacity(fit.len());
+    for (i, &(f, a)) in fit.iter().enumerate() {
+        if i > 0 {
+            let d = a + off - prev;
+            off -= tau * (d / tau).round();
+        }
+        prev = a + off;
+        pts.push((f, prev));
+    }
+    let delay = if pts.len() >= 2 {
+        let n = pts.len() as f64;
+        let mf = pts.iter().map(|p| p.0).sum::<f64>() / n;
+        let ma = pts.iter().map(|p| p.1).sum::<f64>() / n;
+        let sxy: f64 = pts.iter().map(|p| (p.0 - mf) * (p.1 - ma)).sum();
+        let sxx: f64 = pts.iter().map(|p| (p.0 - mf) * (p.0 - mf)).sum();
+        let slope = if sxx > 0.0 { sxy / sxx } else { 0.0 };
+        slope * fs_hz / tau
+    } else {
+        f64::NAN
+    };
+    let med = |v: &mut Vec<f64>| -> f64 {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(f64::NAN)
+    };
+    json!({
+        "elements": dbs.len(),
+        "median_db": n9(med(&mut dbs)), "largest_db": n9(dbs.last().copied().unwrap_or(f64::NAN)),
+        "median_deg": n9(med(&mut degs)), "largest_deg": n9(degs.last().copied().unwrap_or(f64::NAN)),
+        "fitted_delay_samples": n9(delay),
+    })
+}
+
+/// [`LAW_ID_FILE`]'s bytes for the model `m`, its responses divided by `per_volt` (the
+/// guard's headroom: the file is per case volt): little-endian float64, one row a grid line,
+/// the columns [`LAW_ID_COLUMNS`].
+fn law_id_bytes(m: &Model, per_volt: f64) -> Vec<u8> {
+    let (lines, nc, nd) = m.response.dims();
+    let nl = m.limit_response.rows();
+    let mut row: Vec<f64> = Vec::with_capacity(2 + 2 * (nc + nl) * nd + 2 * nc + nl);
+    let mut out = Vec::with_capacity(lines * row.capacity() * 8);
+    for k in 0..lines {
+        row.clear();
+        row.push(k as f64 * m.grid_df_hz);
+        let r = m.response.line(k);
+        row.extend(r.iter().map(|z| z.re / per_volt));
+        row.extend(r.iter().map(|z| z.im / per_volt));
+        if nl > 0 {
+            let l = m.limit_response.line(k);
+            row.extend(l.iter().map(|z| z.re / per_volt));
+            row.extend(l.iter().map(|z| z.im / per_volt));
+        }
+        row.extend((0..nc).map(|c| m.coherence[c * lines + k]));
+        row.extend((0..nl).map(|c| m.limit_coherence[c * lines + k]));
+        row.extend((0..nc).map(|c| if m.trusted[c * lines + k] { 1.0 } else { 0.0 }));
+        row.push(m.condition[k]);
+        out.extend(row.iter().flat_map(|v| v.to_le_bytes()));
+    }
+    out
+}
+
+/// The engine's first-drive check (`first_drive_ratios` in the engine), restated from the
+/// law math's public pieces: the response the model `response` (lines `df_hz` apart, read
+/// between lines by `ModelGrid::response_at`, every line trusted) predicts for `drive`
+/// (drives x n), each control's peak about its mean over its reference's; 0 where the
+/// reference is flat.
+fn first_drive_ratios(
+    df_hz: f64,
+    response: &MatrixStack,
+    fs_hz: f64,
+    drive: &[f64],
+    reference: &[f64],
+) -> Vec<f64> {
+    use hertzforge_mimo_twr::law_math::{model::ModelGrid, spectrum, Model as GridModel};
+    let (gl, nc, nd) = response.dims();
+    let n = drive.len() / nd.max(1);
+    let lines = n / 2 + 1;
+    let grid = ModelGrid::new(&GridModel {
+        df_hz,
+        lines: gl,
+        controls: nc,
+        drives: nd,
+        response: response.data().to_vec(),
+        trusted: vec![true; nc * gl],
+    });
+    let y = match (grid, spectrum::channels_rfft(drive, nd, n)) {
+        (Ok(grid), Ok(ds)) => {
+            let mut ys = vec![C64::new(0.0, 0.0); nc * lines];
+            let mut h = vec![C64::new(0.0, 0.0); nc * nd];
+            let df = fs_hz / n as f64;
+            for k in 0..lines {
+                grid.response_at(k as f64 * df, &mut h);
+                for c in 0..nc {
+                    ys[c * lines + k] = (0..nd).map(|d| h[c * nd + d] * ds[d * lines + k]).sum();
+                }
+            }
+            spectrum::channels_irfft(&ys, nc, n).unwrap_or_else(|_| vec![0.0; nc * n])
+        }
+        _ => vec![0.0; nc * n],
+    };
+    let peak = |x: &[f64]| {
+        let m = mean(x);
+        x.iter().fold(0.0f64, |a, v| a.max((v - m).abs()))
+    };
+    (0..nc)
+        .map(|c| {
+            let pr = peak(&reference[c * n..(c + 1) * n]);
+            if pr > 0.0 {
+                peak(&y[c * n..(c + 1) * n]) / pr
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
 /// What `run` reports to its caller: the exit status and the run folder's files.
 struct Done {
     exit: i32,
+    /// The engine's identification (its own model, the engine's volts), for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    model: Option<Model>,
+}
+
+/// The run's options (FORMAT_RUN.md, `options`).
+#[derive(Debug, Clone, Copy, Default)]
+struct Opts {
+    /// `--record`: the last play's arrays.
+    record: bool,
+    /// `--write-model`: the model the law was given ([`LAW_ID_FILE`]).
+    write_model: bool,
+    /// `--ideal-frf`: the law is given the structure's small-signal response.
+    ideal_frf: bool,
 }
 
 /// Run the case `case_path` with the root `root` into `out`. `Err` is a refusal (nothing
 /// written); `Ok` carries the exit status of a run whose folder is written.
-fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, Refused> {
+fn run(case_path: &Path, root: &Path, out: &Path, opts: Opts) -> Result<Done, Refused> {
+    let record = opts.record;
     let started = Instant::now();
     // A non-empty run folder is refused before the case is even read.
     if std::fs::read_dir(out).is_ok_and(|mut it| it.next().is_some()) {
@@ -1426,8 +1768,15 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
         )));
     }
     let params = sds_control::mimo::adapter::params_of(&facts.params, &c.law_params);
-    let factory =
+    let inner =
         mtl::resolve_builtin_with(&c.law_id, &params).map_err(|e| no(format!("run.law: {e}")))?;
+    let ideal_slot: Arc<Mutex<Option<MatrixStack>>> = Arc::new(Mutex::new(None));
+    let given: Arc<Mutex<Given>> = Arc::new(Mutex::new(Given::default()));
+    let factory: Arc<dyn MimoTwrLawFactory> = Arc::new(LawTap {
+        inner,
+        ideal: ideal_slot.clone(),
+        given: given.clone(),
+    });
     let descriptor = factory.describe();
     let mut e = MimoTwrEngine::new(
         wire.config.clone(),
@@ -1441,22 +1790,7 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
     claim(out)?;
 
     let tap = Arc::new(Mutex::new(Tap::default()));
-    let sim = SimConfig::new()
-        .sample_rate_hz(c.fs_hz)
-        .noise_level(c.noise_rms)
-        .seed(c.noise_seed)
-        .shared_clock(true)
-        .max_input_channels((nc + nh) as u32)
-        .max_output_channels(nd as u32)
-        .plant(r.plant.clone())
-        .min_lookahead_frames(COVER_FRAMES)
-        .build();
-    let station = Station {
-        sim,
-        gain: c.drive_gain * c.guard.headroom(),
-        gbuf: Vec::new(),
-        tap: tap.clone(),
-    };
+    let station = station_of(&r, tap.clone());
 
     let mut ended: Option<Ended> = None;
     let mut lines: Vec<PlayLine> = Vec::new();
@@ -1533,6 +1867,30 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
             }
         }
         identify_s = t_identify.elapsed().as_secs_f64();
+    }
+    // The structure's small-signal response in the engine's convention, on the
+    // identification's grid: what `--ideal-frf` gives the law (the law is built at the
+    // first play), and what the measured model is compared with.
+    let ideal = {
+        let rr = e.record();
+        match (rr.identification.as_ref(), rr.station.as_ref()) {
+            (Some(i), Some(_)) => {
+                let turn = rr.lag_frames as f64 - PIPELINE_FRAMES as f64;
+                Some(ideal_response(
+                    &r.plant,
+                    nc,
+                    i.model.lines(),
+                    i.model.grid_df_hz,
+                    c.fs_hz,
+                    c.drive_gain * c.guard.headroom(),
+                    turn,
+                ))
+            }
+            _ => None,
+        }
+    };
+    if opts.ideal_frf {
+        *ideal_slot.lock().expect("ideal") = ideal.clone();
     }
     tap.lock().expect("tap").samples.clear();
     let t_plays = Instant::now();
@@ -1669,13 +2027,96 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
 
     // The record's identification and prediction, as the engine took them.
     let rr = e.record();
+    let k = c.guard.headroom();
+    let given = std::mem::take(&mut *given.lock().expect("given"));
+    // The model the law was given is the engine's own unless the law was given the ideal.
+    if let (Some(g), Some(i), false) = (&given.model, &rr.identification, opts.ideal_frf) {
+        if *g != i.model {
+            return Err(no(
+                "the model the law was given is not the engine's identification",
+            ));
+        }
+    }
+    let law_file = match (&given.model, opts.write_model) {
+        (Some(m), true) => Some(law_id_bytes(m, k)),
+        _ => None,
+    };
+    // The first drive's predicted response over its reference, per control, as the
+    // engine's check reads it: the law's seed with its ends brought to rest, on the
+    // engine's measured model.
+    let first_ratio = match (&given.seed, &rr.identification) {
+        (Some(seed), Some(i)) => RestTaper::new(n, rr.section_start, rr.section_len).map(|t| {
+            let mut d = seed.clone();
+            t.apply(&mut d);
+            first_drive_ratios(
+                i.model.grid_df_hz,
+                &i.model.response,
+                c.fs_hz,
+                &d,
+                &r.reference.samples,
+            )
+        }),
+        _ => None,
+    };
+    let first_refused = reports.is_empty()
+        && ended.end.as_ref().is_some_and(|x| {
+            x.outcome == Outcome::LawFault && x.detail.contains(&OutputRule::FirstDrive.to_string())
+        });
+    if let (Some(fr), Some(l)) = (&first_ratio, lines.first_mut()) {
+        if l.json["kind"] == "seed" {
+            l.json["first_drive_ratio"] = n9s(fr.iter().copied());
+        }
+    }
+    let mut outcome = outcome;
+    outcome["first_drive_ratio"] = match (&first_ratio, first_refused) {
+        (Some(fr), true) => n9s(fr.iter().copied()),
+        _ => Value::Null,
+    };
     let identification = rr.identification.as_ref().map(|i| {
+        let pipeline = rr.station.as_ref().map(|_| PIPELINE_FRAMES);
+        let turn = pipeline.map(|p| rr.lag_frames as i64 - p as i64);
+        let law_given = match (&law_file, &given.model) {
+            (Some(b), Some(m)) => json!({
+                "file": LAW_ID_FILE, "sha256": sha256_hex(b), "lines": m.lines(),
+                "controls": m.response.rows(), "limits": m.limit_response.rows(),
+                "drives": m.response.cols(), "builds": given.builds,
+                "columns": LAW_ID_COLUMNS,
+                "units": format!("{UNITS} per V (the case's volts)"),
+            }),
+            _ => Value::Null,
+        };
+        let ideal_vs_measured = ideal.as_ref().map_or(Value::Null, |h| {
+            let mut v = compare_responses(
+                &i.model.response,
+                h,
+                i.model.grid_df_hz,
+                &i.model.trusted,
+                c.fs_hz,
+            );
+            v["delay_turn_samples"] = json!(turn);
+            v
+        });
         json!({
+            "source": if opts.ideal_frf { "ideal_frf" } else { "engine" },
+            "law_given": law_given,
             "level_rule": i.level_rule.as_str(), "level_db": n9(i.level_db),
-            "drive_vrms": n9s(i.drive_vrms.iter().map(|v| v * c.guard.headroom())), "grid_points": i.grid_points,
+            "drive_vrms": n9s(i.drive_vrms.iter().map(|v| v * k)),
+            "control_level_db": n9s(i.control_level_db.iter().copied()),
+            "probe_drive_vrms": n9(i.probe_drive_vrms * k),
+            "probe_control_level_db": n9s(i.probe_control_level_db.iter().copied()),
+            "steps": i.steps.iter().map(|s| json!({
+                "drive_vrms": n9s(s.drive_vrms.iter().map(|v| v * k)),
+                "control_level_db": n9s(s.control_level_db.iter().copied()),
+            })).collect::<Vec<_>>(),
+            "grid_points": i.grid_points,
             "grid_df_hz": n9(i.grid_df_hz), "blocks": i.blocks,
+            "overlap": n9(i.overlap), "coherence_floor": n9(i.coherence_floor),
             "trusted_pct": n9s(i.trusted_pct.iter().copied()), "frames": i.frames,
             "seconds": n9(i.seconds),
+            "lag_frames": rr.lag_frames, "lag_source": rr.lag_source,
+            "quiet_frames": rr.quiet_frames,
+            "pipeline_frames": pipeline, "delay_turn_samples": turn,
+            "ideal_vs_measured": ideal_vs_measured,
         })
     });
     let prediction = rr.prediction.as_ref().map(|p| {
@@ -1720,7 +2161,8 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
         "case": r.case_echo,
         "runner_sha256": runner_sha256,
         "code_commit": COMMIT,
-        "options": {"record": record},
+        "options": {"record": record, "write_model": opts.write_model,
+                    "ideal_frf": opts.ideal_frf},
         "structure": {
             "file": c.structure.file, "sha256": r.structure_sha256,
             "structure_id": r.st.raw.get("structure_id"), "variant": r.st.raw.get("variant"),
@@ -1758,6 +2200,9 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
     let write = |name: &str, bytes: &[u8]| -> Result<(), Refused> {
         write_new(&out.join(name), bytes).map_err(no)
     };
+    if let Some(b) = &law_file {
+        write(LAW_ID_FILE, b)?;
+    }
     write(
         "run.json",
         &serde_json::to_vec(&run_json).expect("a JSON value"),
@@ -1802,6 +2247,7 @@ fn run(case_path: &Path, root: &Path, out: &Path, record: bool) -> Result<Done, 
     )?;
     Ok(Done {
         exit: if reached_end { 0 } else { 1 },
+        model: rr.identification.map(|i| i.model),
     })
 }
 
@@ -1812,18 +2258,20 @@ fn main() {
         std::process::exit(2)
     };
     let case = it.next().unwrap_or_else(|| refuse(USAGE));
-    let (mut root, mut out, mut record) = (None, None, false);
+    let (mut root, mut out, mut opts) = (None, None, Opts::default());
     while let Some(a) = it.next() {
         match a.as_str() {
             "--root" => root = it.next(),
             "--out" => out = it.next(),
-            "--record" => record = true,
+            "--record" => opts.record = true,
+            "--write-model" => opts.write_model = true,
+            "--ideal-frf" => opts.ideal_frf = true,
             _ => refuse(&format!("unknown argument {a}\n{USAGE}")),
         }
     }
     let root = PathBuf::from(root.unwrap_or_else(|| refuse(USAGE)));
     let out = PathBuf::from(out.unwrap_or_else(|| refuse(USAGE)));
-    match run(Path::new(&case), &root, &out, record) {
+    match run(Path::new(&case), &root, &out, opts) {
         Ok(d) => std::process::exit(d.exit),
         Err(e) => refuse(&e.0),
     }
