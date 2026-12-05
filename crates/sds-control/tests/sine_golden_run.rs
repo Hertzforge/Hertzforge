@@ -27,8 +27,11 @@ use std::time::{Duration, Instant};
 use support::golden_runs::{compare, files, lines_at, pretty, read_json, set, write_golden};
 use support::{options, serve, Client};
 
-/// The most the golden folder may hold, bytes.
-const MOST_BYTES: usize = 64 * 1024;
+/// The most the golden folder may hold, bytes. 72 KiB: the second sweep at full
+/// level (so the outcome judges points past the settle window after the step) and
+/// the outcome summary in `end.json` took the folder from about 56 KiB to about
+/// 64.2 KiB.
+const MOST_BYTES: usize = 72 * 1024;
 /// The frames of each stream the golden folder keeps.
 const CUT_FRAMES: u64 = 1024;
 
@@ -54,10 +57,9 @@ fn row(index: u32, role: &str, description: &str) -> Value {
 }
 
 /// A short sweep: a control input, a limited monitor and the drive at 4096 Hz, a
-/// tenth of an octave at 2 oct/min on a 100 ms tick, at -6 dB and then 0 dB. The
-/// built-in law's fast compression keeps the controller's settle window after the
-/// step (about 1 s; 2.3 s at the default) short of the sweep at full level, so the
-/// outcome judges points past it.
+/// tenth of an octave at 2 oct/min on a 100 ms tick, at -6 dB and then 0 dB. Two
+/// sweeps at full level, so the outcome judges points past the controller's settle
+/// window after the step (2.3 s with the default compression).
 fn golden_config() -> Value {
     json!({
         "title": "Golden Sine",
@@ -70,12 +72,11 @@ fn golden_config() -> Value {
                     "alarm_db": [1.5, 1.5], "abort_db": [3, 3]},
         "test": {"kind": "sweep", "band_hz": [300, 320],
                  "rate": {"law": "log", "oct_per_min": 3}, "start_hz": 300,
-                 "direction": "up", "end": {"sweeps": 2}},
+                 "direction": "up", "end": {"sweeps": 3}},
         "acquisition": {"fs_hz": 4096, "tick_ms": 100},
         "schedule": {"mode": "auto", "levels_db": [-6, 0], "per_level": {"sweeps": 1},
-                     "full_level": {"sweeps": 1}},
+                     "full_level": {"sweeps": 2}},
         "identification": {"review": false},
-        "control": {"law": {"id": "servo_blend", "params": {"compression": "fast"}}},
         "limits": {"drive_vpk_ceiling": 5, "drive_vpk_abort": 8,
                    "channels": [{"channel": 2, "profile": {
                        "rows": [{"freq_hz": 250, "quantity": "accel_g", "value": 2},

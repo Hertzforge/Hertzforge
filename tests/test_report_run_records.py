@@ -43,8 +43,8 @@ EXPECTED = {
                     'levels': 'no level change in the run record',
                     'counts': ('3 control loops', '3 law calls'),
                     'outcome': 'completed: The run completed its time at full level'},
-    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
-             'counts': ('3 sweep passes',), 'outcome': 'completed: Test complete'},
+    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
+             'counts': ('4 sweep passes',), 'outcome': 'completed: Test complete'},
     'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 10.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
@@ -525,9 +525,9 @@ def test_a_run_with_no_full_level_spectrum_compares_as_before(projects):
 #: what each golden run's outcome summary must say in its report
 OUTCOME = {
     'random': 'control estimate: 9 of 9 lines within -3/+3 dB, worst +0.82 dB at 120 Hz',
-    'sine': ('control composite: 8 of 8 points within -1.5/+1.5 dB, worst +0.18 dB at '
-             '303.357 Hz', "11 points in the controller's settle window, not judged; "
-             '1.802 s at full level'),
+    'sine': ('control composite: 12 of 12 points within -1.5/+1.5 dB, worst -0.29 dB at '
+             '313.614 Hz', "24 points in the controller's settle window, not judged; "
+             '3.503 s at full level'),
     'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.88 dB at 336 Hz',
     'classical_shock': 'control channel 1: 1 of 1 pulses within its tolerance, worst '
                        'pulse 1 with 0.4% error',

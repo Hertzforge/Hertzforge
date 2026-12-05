@@ -821,9 +821,9 @@ in the run record as named arrays. A step test and a resonance search have no
 specification: their profile stays in the setup.
 
 The golden folder is written by `cargo test -p sds-control --test
-sine_golden_run` from a short sweep on the simulator (the built-in law at fast
-compression, so its settle window after the step to full level ends inside the sweep
-there and the outcome judges points), with fixed seeds, its wall
+sine_golden_run` from a short sweep on the simulator (two sweeps at full level, so
+the outcome judges points past the controller's settle window after the step), with
+fixed seeds, its wall
 times, build fields and each law call's measured duration normalized, and its
 streams cut to their first 1024 frames (`cut_from_frames`): the identification's
 burst alone is 131 072 frames;

@@ -4,9 +4,7 @@
   "version": "0.1.0",
   "sha256": null,
   "builtin": true,
-  "params": {
-    "compression": "fast"
-  },
+  "params": {},
   "live": [
     "blend_w"
   ],
