@@ -120,6 +120,7 @@ from .data import direction_code
 from .geometry import ELEMENT_TYPES, Geometry
 from .progress import Ticker
 from .shapes import ShapeSet
+from .validate import NotFound
 
 #: The six degrees of freedom every node carries, in order. A beam
 #: transmits moments, so rotations are structural here rather than a
@@ -451,7 +452,7 @@ def material(name: str) -> Material:
     try:
         return MATERIALS[name]
     except KeyError:
-        raise KeyError(f'{name!r} is not in the material library; it '
+        raise NotFound(f'{name!r} is not in the material library; it '
                        f'has {", ".join(MATERIALS)}') from None
 
 

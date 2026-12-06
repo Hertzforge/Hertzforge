@@ -1,3 +1,4 @@
 {"index":0,"why":"level","level_db":-3.0,"frame":44544}
 {"index":1,"why":"level","level_db":0.0,"frame":52736}
-{"index":2,"why":"end","level_db":0.0,"frame":69120}
+{"index":2,"why":"full_level","level_db":0.0,"frame":65024}
+{"index":3,"why":"end","level_db":0.0,"frame":69120}

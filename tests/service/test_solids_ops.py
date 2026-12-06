@@ -152,7 +152,7 @@ def test_a_solid_is_edited_by_the_fields_typed(project):
     assert (item.name, tuple(item.widths)) == ('wide', (0.2, 0.05, 0.01))
     refused(project, 'project.edit_solid', 'type what changes', solid=1)
     refused(project, 'project.edit_solid', 'has no radius', solid=1, radius='0.1')
-    refused(project, 'project.edit_solid', 'no solid 4', solid=4, name='x')
+    refused(project, 'project.edit_solid', '^no solid 4$', solid=4, name='x')
 
 
 def test_parts_are_moved_and_turned_whole(project):

@@ -37,7 +37,7 @@ from .ops_sine_shock import (
     pulse_edge,
 )
 from .parsing import parse_optional_picks
-from .protocol import refused
+from .protocol import refused, refusing
 from .waterfalls import unit_text, waterfall_view
 
 FREQUENCY = v.axis('Frequency', 'Hz', 'log')
@@ -46,15 +46,6 @@ TIME = v.axis('Time', 's', 'linear')
 
 def _sentence(text: str) -> str:
     return text[0].upper() + text[1:] if text else text
-
-
-def _core(call: Any) -> Any:
-    """Run a core call, refusing in its own words."""
-    try:
-        return call()
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
-
 
 def _dofs(text: str) -> tuple[str, ...] | None:
     return tuple(text.replace(',', ' ').split()) or None
@@ -148,6 +139,7 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
     (`signals.target_at`), an impulse's trace and its spectrum
     (`signals.impulse_spectrum`), the others' trace; with the samples, the
     line spacing, the rms and the seed kept with it."""
+    from hertzforge.core.rms_check import time_rms
     from hertzforge.core.signals import (
         KINDS,
         RANDOM_KINDS,
@@ -167,13 +159,13 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
         # the DOFs of the records picked under the source are the ones generated
         listed = picked_dofs_of(source)
         settings['dofs'] = list(dict.fromkeys(listed[i] for i in picked))
-    added = _core(lambda: project.generate_signal(name, kind, **settings, progress=hook()))
+    added = refusing(lambda: project.generate_signal(name, kind, **settings, progress=hook()))
     made = project[added]
     chosen = SignalSettings.from_dict(project.provenance[added]['params'])
     what = KINDS[kind].lower()
     views = []
     if kind in RANDOM_KINDS:
-        drawn = _core(made.compute_psds)
+        drawn = refusing(made.compute_psds)
         target = target_at(target_of(source, chosen), drawn.abscissa)
         f = np.asarray(drawn.abscissa, dtype=float)
         lines = []
@@ -205,7 +197,7 @@ def generate_signal(project: Any, params: dict[str, Any]) -> list[dict]:
     frame = frame_used(source, chosen)
     if frame:
         rows.append(v.row('Line spacing', rate / frame, 'Hz', 'info'))
-    rows.append(v.row(f'RMS, {made.record_label(0)}', float(np.sqrt(np.mean(first ** 2))),
+    rows.append(v.row(f'RMS, {made.record_label(0)}', time_rms(first),
                       unit_text(str(made.ordinate_dim[0])), 'info'))
     if kind == 'impulse':
         nyquist = rate / 2.0
@@ -279,7 +271,7 @@ def srs_synthesis(project: Any, params: dict[str, Any]) -> list[dict]:
     ratings = {param.name: params[param.name] or None for param in STROKE_RATINGS}
     settings = {'sample_rate': rate, 'half_cycles': params['half_cycles'],
                 'dofs': _dofs(params['dofs']), **ratings}
-    made = _core(lambda: synthesize(spec, sample_rate=rate,
+    made = refusing(lambda: synthesize(spec, sample_rate=rate,
                                     rating=SignalSettings(**settings).rating(),
                                     half_cycles=params['half_cycles'],
                                     dofs=settings['dofs'], unit_system=hz.SI))
@@ -287,7 +279,7 @@ def srs_synthesis(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'the synthesis has {len(made.channels)} channels; there is no channel '
                       f'{params["record"]}')
     k = params['record'] - 1
-    added = _core(lambda: project.generate_signal(name, 'srs', **settings, progress=hook()))
+    added = refusing(lambda: project.generate_signal(name, 'srs', **settings, progress=hook()))
     chosen = made.channels[k]
     judged = next(result for dof, _event, result in made.tolerance() if dof == chosen.dof)
     *readings, stroke_rows = stroke(project, {'history': added, 'record': k + 1,
@@ -346,7 +338,7 @@ def compute_modal_responses(project: Any, params: dict[str, Any]) -> list[dict]:
         extra['modes'] = modes
     if records is not None:
         extra['records'] = records
-    added = _core(lambda: project.compute_modal_responses(name, set_name, **extra))
+    added = refusing(lambda: project.compute_modal_responses(name, set_name, **extra))
     view = waterfall_view(added, project[added])
     view.pop('quantities', None)
     view.pop('quantity', None)
@@ -404,7 +396,7 @@ def synthesize_modal_frfs(project: Any, params: dict[str, Any]) -> list[dict]:
                              'quantity': params['response']}
     if modes is not None:
         extra['modes'] = modes
-    added = _core(lambda: project.synthesize_modal_frfs(name, **extra))
+    added = refusing(lambda: project.synthesize_modal_frfs(name, **extra))
     view = waterfall_view(added, project[added])
     view.pop('quantities', None)
     view.pop('quantity', None)
@@ -493,7 +485,7 @@ def _swept_q(project: Any, params: dict[str, Any], spec: Any, modes: list) -> li
     for record in range(level.num_records):
         dof = str(level.response_dof[record])
         for frequency, _q in modes:
-            reading = _core(lambda f=frequency, r=record: read_swept_q(
+            reading = refusing(lambda f=frequency, r=record: read_swept_q(
                 level, spec, f, record=r, margin=params['margin']))
             if reading is None:
                 rows.append(v.row(f'{dof}, {frequency:g} Hz', 'no peak to read there', None,
@@ -520,7 +512,7 @@ def sweep_rate(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{name} has {len(spec.tones)} tones; there is no tone {params["tone"]}')
     tone = spec.tones[params['tone'] - 1]
     modes = parse_modes(params['modes'])
-    checks = _core(lambda: check_sweep_rate(tone, modes, margin=params['margin']))
+    checks = refusing(lambda: check_sweep_rate(tone, modes, margin=params['margin']))
     duration = tone.duration()
     t, f = tone.trajectory(duration / 2000.0)
     lines = [v.series(f'{tone.name} sweep', 'measured', t, f)]
@@ -618,14 +610,14 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
         test_record = _record(test_data, params['test_record'], test_name)
         if (test_name, test_record) == (name, record):
             raise refused('the record is set against another record, not itself')
-        pair = _core(lambda: compared(data, test_data, record, test_record,
+        pair = refusing(lambda: compared(data, test_data, record, test_record,
                                       field_duration=params['duration'] or None,
                                       test_duration=params['test_duration'] or None, **given))
         field = pair.field
     else:
         if isinstance(data, TimeHistory):
             given.pop('method')
-        field = _core(lambda: fatigue_spectra(data, record, duration=params['duration'] or None,
+        field = refusing(lambda: fatigue_spectra(data, record, duration=params['duration'] or None,
                                               **given))
     unit = unit_text(field.dimension)
     sides = [(field, name, 'measured')]
@@ -659,7 +651,7 @@ def fatigue(project: Any, params: dict[str, Any]) -> list[dict]:
     if pair is not None:
         title = _sentence(pair.describe())
         exaggeration = np.asarray(pair.exaggeration, dtype=float)
-        judged = np.isfinite(exaggeration) & (exaggeration > 0.0)
+        judged = v.can_draw(exaggeration, above_zero=True)
         if judged.any():
             low = int(np.argmin(np.where(judged, exaggeration, np.inf)))
             high = int(np.argmax(np.where(judged, exaggeration, -np.inf)))
@@ -732,14 +724,13 @@ def drive_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
     with the lines missed shaded, and every quantity against its
     rating."""
     from hertzforge.core.drive_prediction import UNMET_DB, predict_drives
-    from hertzforge.core.matrix_checks import runs
     from hertzforge.core.shaker import ShakerRating
 
     frf_name, spec_name = params['frf'], params['specification']
     ratings = {p.name: params[p.name] for p in STROKE_RATINGS if params[p.name]}
-    shakers = _core(lambda: ShakerRating(**ratings)) if ratings else None
+    shakers = refusing(lambda: ShakerRating(**ratings)) if ratings else None
     # the records picked under each, every record of one picked whole
-    prediction = _core(lambda: predict_drives(
+    prediction = refusing(lambda: predict_drives(
         narrowed(project, params, 'frf'), narrowed(project, params, 'specification'),
         method=params['method'],
         tolerance=params['tolerance'], weight=params['weight'],
@@ -771,11 +762,7 @@ def drive_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
         lines.append(_positive('target', 'reference', f,
                                np.real(prediction.target[:, k, k])))
         off = prediction.missed(k)
-        half = np.gradient(f) / 2.0 if f.size > 1 else np.zeros_like(f)
-        for first, last in runs(off):
-            regions.append(v.region(max(f[first] - half[first], f[first] * 0.999),
-                                    f[last] + half[last], 'cut',
-                                    f'Missed by more than {UNMET_DB:g} dB'))
+        regions = _span_regions(f, off, f'Missed by more than {UNMET_DB:g} dB')
         words = (f'{label}: the predicted response meets the target within {UNMET_DB:g} dB'
                  if not off.any() else
                  f'{label}: the predicted response misses the target by more than '
@@ -823,7 +810,7 @@ def notch_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
     profiles_name = params['profiles']
     profiles = (None if profiles_name == spec_name
                 else narrowed(project, params, 'profiles'))
-    prediction = _core(lambda: predict_limits(narrowed(project, params, 'frf'),
+    prediction = refusing(lambda: predict_limits(narrowed(project, params, 'frf'),
                                               narrowed(project, params, 'specification'),
                                               profiles, tolerance=params['tolerance']))
     run_logs.offer(project, 'limit', prediction, f'{spec_name} through {frf_name}')
@@ -912,7 +899,7 @@ def conditioning(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['data']
     # the matrix the records picked make (`spectral_matrix`), every record when none is picked
     records = picked_records(project, name, params.get('records', ''))
-    reading = _core(lambda: project[name].conditioning(records))
+    reading = refusing(lambda: project[name].conditioning(records))
     f = np.asarray(reading.frequency, dtype=float)
     judged = reading.judged & (f > 0.0)
     unit = None if reading.dimension == UNKNOWN else unit_text(reading.dimension)
@@ -965,7 +952,7 @@ def realizability(project: Any, params: dict[str, Any]) -> list[dict]:
     Realizable adds the repair."""
     name = params['data']
     records = picked_records(project, name, params.get('records', ''))
-    reading = _core(lambda: project[name].realizability(records))
+    reading = refusing(lambda: project[name].realizability(records))
     f = np.asarray(reading.frequency, dtype=float)
     judged = reading.judged & (f > 0.0)
     n = len(reading.channels)

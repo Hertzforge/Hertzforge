@@ -39,6 +39,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .fem import SHAPES as BEAM_SHAPES
+from .validate import NotFound
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from OCP.TopoDS import TopoDS_Shape
@@ -1175,7 +1176,7 @@ def solid(geometry: Any, solid_id: int) -> Solid:
     for s in geometry.solids:
         if s.id == int(solid_id):
             return s
-    raise KeyError(f'no solid {solid_id}')
+    raise NotFound(f'no solid {solid_id}')
 
 
 # ---- the kernel ------------------------------------------------------------

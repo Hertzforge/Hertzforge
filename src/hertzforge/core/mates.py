@@ -424,6 +424,16 @@ def _support(geometry: Any, point: np.ndarray, face: tuple,
 FACING = -0.5
 
 
+def mate_tolerance(geometry: Any, groups: Any = None) -> float:
+    """How far a node may be from another group's faces and still mate, when no
+    tolerance is given: a quarter of the finest spacing of `groups`' mesh
+    (`Geometry.node_spacing`, every group when None), since parts meshed
+    separately meet much closer than that and no two nodes of one element are;
+    `Geometry.merge_tolerance` for a mesh with no spacing to read."""
+    spacing = geometry.node_spacing(groups)
+    return 0.25 * spacing if spacing else geometry.merge_tolerance()
+
+
 def detect(geometry: Any, groups: Any = None, tolerance: float | None = None) -> list[dict]:
     """The patches where the given element groups' surfaces mate.
 
@@ -445,8 +455,7 @@ def detect(geometry: Any, groups: Any = None, tolerance: float | None = None) ->
         omitted.
     tolerance : float, optional
         How far a node may be from the other's faces, as the geometry
-        holds its coordinates; a millionth of the geometry's size when
-        omitted.
+        holds its coordinates; `mate_tolerance` of `groups` when omitted.
 
     Returns
     -------
@@ -457,7 +466,7 @@ def detect(geometry: Any, groups: Any = None, tolerance: float | None = None) ->
     from .mesh import group_skin
 
     if tolerance is None:
-        tolerance = 1e-6 * float(np.linalg.norm(np.ptp(geometry.node_xyz, axis=0)) or 1.0)
+        tolerance = mate_tolerance(geometry, groups)
     chosen = (list(geometry.group_id) if groups is None else [int(g) for g in groups])
     chosen = _solid_or_plate_groups(geometry, chosen)
     skins = {g: group_skin(geometry, g) for g in chosen}

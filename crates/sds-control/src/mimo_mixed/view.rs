@@ -955,6 +955,45 @@ pub type ReferenceLines = (
     Vec<(Vec<f64>, Vec<f64>)>,
 );
 
+/// Each control's floor reference on the band's lines, and its alarm lines (low,
+/// high): what the floor is judged against.
+pub type FloorLines = (Vec<Vec<f64>>, Vec<(Vec<f64>, Vec<f64>)>);
+
+/// The floor law's own reference and alarm lines on the band at full level:
+/// `sdm` is the floor plus every band folded into it (the service's
+/// `floor_reference`), its lines the floor part's dB bands about it, as the
+/// controller judges the floor.
+pub fn floor_lines(
+    core: &hertzforge_mimo_mixed::MimoMixedConfig,
+    sdm: &hertzforge_sdm::HermitianStack,
+    band: (usize, usize),
+) -> FloorLines {
+    let n = core.n();
+    let t = core.floor_tolerances_about(sdm);
+    let at = |v: &[f64], i: usize| -> Vec<f64> {
+        (band.0..band.1)
+            .map(|l| v.get(l * n + i).copied().unwrap_or(f64::NAN))
+            .collect()
+    };
+    let reference = (0..n)
+        .map(|i| {
+            (band.0..band.1)
+                .map(|l| {
+                    if l < sdm.lines() {
+                        sdm.get(l, i, i).re
+                    } else {
+                        f64::NAN
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let alarm = (0..n)
+        .map(|i| (at(&t.alarm_lower, i), at(&t.alarm_upper, i)))
+        .collect();
+    (reference, alarm)
+}
+
 /// Fill a level-scaled reference and its lines on the band from the configuration.
 pub fn reference_lines(
     core: &hertzforge_mimo_mixed::MimoMixedConfig,

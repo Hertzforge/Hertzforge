@@ -541,6 +541,8 @@ export interface HeatmapView {
 	value: { label: string; unit: string | null };
 	/** Each row's alarm and abort bands, `[below, above]` dB: the color breaks. Empty for a coherence map, whose values run 0 to 1. */
 	row_bands: { alarm_db: [number, number]; abort_db: [number, number] }[];
+	/** f64 [C + 1]: a coherence map's bin edges, line i drawn from `edges[i]` to `edges[i+1]`; left out for a single line, which has no bin. */
+	edges?: Float64Array;
 }
 
 /** A packed Hermitian block: per line, the upper triangle row by row. */
@@ -1691,6 +1693,27 @@ export interface RunEnd {
 export interface FeasibilityVerdict {
 	verdict: 'pass' | 'advisory' | 'exceeded' | 'not_evaluated';
 	message: string;
+	/**
+	 * The pre-run checks, in a run's state: null until the run's identification is done, then every
+	 * check's finding. A configure's derived facts do not carry it.
+	 */
+	checks?: PreRunCheck[] | null;
+}
+
+/** A pre-run check's stable name. */
+export type PreRunCheckCode = 'uncorrected_lines' | 'drive_headroom' | 'target_jump' | 'pulse_coverage' | 'band_coverage' | 'tone_products' | 'none_apply';
+
+/**
+ * One pre-run check's finding: what the setup and the identified system predict about the run.
+ * A `warning` is a risk the run can be predicted to meet; neither severity stops the run.
+ */
+export interface PreRunCheck {
+	code: PreRunCheckCode;
+	severity: 'warning' | 'info';
+	/** What it found, for the person at the review screen. */
+	message: string;
+	/** The numbers it rests on, by name. */
+	values: Record<string, unknown>;
 }
 
 /** The `random.state` result and event. */
@@ -1868,11 +1891,12 @@ export interface ReportPageData {
 	/** The stylesheet the report adds, such as the printed page's margins; empty for none. */
 	css?: string;
 	blocks: ReportPageBlock[];
+	/** `[label, caption]` of each numbered figure and table, for `{{figure:<caption>}}`. */
+	references: [string, string][];
 }
 
+/** The report editor's pane for the selection (`report.editor`). */
 export interface ReportEditor {
-	/** The edit page; left out when only the pane was asked for. */
-	html?: string;
 	selected: number | null;
 	title: string;
 	marking: string;
@@ -1880,8 +1904,6 @@ export interface ReportEditor {
 	blocks: number;
 	/** The Insert menu, `[kind, label]`. */
 	insert: [string, string][];
-	/** `[label, caption]` of each numbered figure and table, for `{{figure:<caption>}}`; left out with `html`. */
-	references?: [string, string][];
 	block: {
 		index: number;
 		kind: string;

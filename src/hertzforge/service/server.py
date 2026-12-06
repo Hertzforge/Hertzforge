@@ -722,8 +722,8 @@ class Connection:
                 'report.generate': ('template', 'name'), 'report.render': ('name', 'theme'),
                 'report.views': ('name',),
                 'report.export': ('name', 'path', 'anyway'),
-                'report.editor': ('name', 'selected', 'theme', 'page'),
-                'report.operate': ('name', 'op', 'selected', 'theme', 'at', 'from', 'to',
+                'report.editor': ('name', 'selected'),
+                'report.operate': ('name', 'op', 'selected', 'at', 'from', 'to',
                                    'kind', 'field', 'value'),
                 'report.print': ('name', 'anyway', 'browser'),
                 'report.issue': ('name', 'step', 'path', 'anyway', 'browser')}
@@ -749,9 +749,9 @@ class Connection:
                 self.project.modified = True
                 return {**done, 'project': projects.summary(self.project)}
             if method == 'report.editor':
-                return await call(reports.edit_page, project, params, self.system)
+                return await call(reports.edit_page, project, params)
             if method == 'report.operate':
-                edited = await call(reports.operate, project, params, self.system)
+                edited = await call(reports.operate, project, params)
                 self.project.modified = True
                 return {**edited, 'project': projects.summary(self.project)}
             return await call(reports.export, project, params, self.system)

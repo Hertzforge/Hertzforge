@@ -781,7 +781,12 @@ impl Shared {
 
     /// One line of the run's operator log, also appended to the record as `kind`.
     fn log_line(&self, kind: &str, text: String) {
-        self.record_entry(kind, text.clone(), None);
+        self.log_line_data(kind, text, None);
+    }
+
+    /// [`Shared::log_line`], with the entry's facts for the record.
+    fn log_line_data(&self, kind: &str, text: String, data: Option<Value>) {
+        self.record_entry(kind, text.clone(), data);
         lock(&self.log).push(text);
     }
 
@@ -827,6 +832,7 @@ enum Cmd {
         reply: Reply<()>,
     },
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Override {
@@ -837,6 +843,7 @@ enum Cmd {
     },
     Iterate {
         law: Option<(LawRef, Map<String, Value>)>,
+        by: String,
         reply: Reply<Prediction>,
     },
     Exclude {
@@ -931,8 +938,14 @@ impl MimoRunHandle for Handle {
 
     fn stop(&self, outcome: StopOutcome, by: &str) {
         self.request_end(outcome.name(), by);
-        self.shared
-            .log_line("operator", format!("{} by {by}", outcome.name()));
+        self.shared.log_line_data(
+            "operator",
+            match outcome {
+                StopOutcome::OperatorStop => format!("stop requested by {by}"),
+                _ => format!("{} by {by}", outcome.name()),
+            },
+            Some(json!({"action": "stop", "outcome": outcome.name(), "by": by})),
+        );
         let phase = lock(&self.shared.published).status.phase;
         let ramp = lock(&self.shared.ramp).clone();
         let ramped = matches!(phase, "engaged" | "full_level" | "ramping_down")
@@ -949,8 +962,11 @@ impl MimoRunHandle for Handle {
 
     fn abort(&self, by: &str) {
         self.request_end("operator_abort", by);
-        self.shared
-            .log_line("operator", format!("operator_abort by {by}"));
+        self.shared.log_line_data(
+            "operator",
+            format!("abort requested by {by}"),
+            Some(json!({"action": "abort", "by": by})),
+        );
         if let Some(tx) = self.sender() {
             let _ = self.shared.signal.fetch_max(ABORT, Ordering::SeqCst);
             let _ = tx.send(Cmd::Abort { by: by.to_owned() });
@@ -1231,8 +1247,9 @@ impl MimoRunDriver for ServiceDriver {
         Some(self.handle.clone())
     }
 
-    fn proceed(&mut self) -> Result<(), MethodError> {
-        self.ask(|reply| Cmd::Proceed { reply }, "Proceeding")
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError> {
+        let by = by.to_owned();
+        self.ask(|reply| Cmd::Proceed { by, reply }, "Proceeding")
     }
 
     fn override_gate(
@@ -1274,8 +1291,10 @@ impl MimoRunDriver for ServiceDriver {
     fn iterate_prediction(
         &mut self,
         law: Option<(LawRef, Map<String, Value>)>,
+        by: &str,
     ) -> Result<Prediction, MethodError> {
-        let p = self.ask(|reply| Cmd::Iterate { law, reply }, "A new prediction")?;
+        let by = by.to_owned();
+        let p = self.ask(|reply| Cmd::Iterate { law, by, reply }, "A new prediction")?;
         self.law = p.law.clone();
         Ok(p)
     }
@@ -1324,6 +1343,7 @@ impl MimoRunDriver for ServiceDriver {
         &mut self,
         path: &Path,
         table: &ChannelTable,
+        by: &str,
     ) -> Result<IdentificationInfo, MethodError> {
         let Some(setup) = self.setup.clone() else {
             return Err(refused(
@@ -1377,9 +1397,10 @@ impl MimoRunDriver for ServiceDriver {
             .with_detail(json!({"setup_hash": want, "identification_hash": set.setup_hash})));
         }
         self.pending_ident = Some(path.to_path_buf());
-        self.shared.log_line(
+        self.shared.log_line_data(
             "operator",
             format!("identification to load from {}", path.display()),
+            Some(json!({"action": "load_identification", "by": by})),
         );
         Ok(info_of(path, &set))
     }
@@ -1778,6 +1799,13 @@ struct Keeping {
     since_snapshot_s: f64,
     first_full_written: bool,
     last_full: Option<(u64, HermitianStack, HermitianStack)>,
+    /// For the outcome: the reference and tolerances in force, and the time held
+    /// at full level.
+    judge_ref: Option<(HermitianStack, hertzforge_sdm::law::Tolerances)>,
+    full_level_s: Option<f64>,
+    /// The loop's rate: the station's frames over it are the test time, the
+    /// clock `full_level_s` is on.
+    loop_fs_hz: f64,
 }
 
 /// A service call that panicked: the run ends with the drive at zero.
@@ -1960,8 +1988,15 @@ impl Actor {
                 }
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
+            Cmd::Proceed { by, reply } => {
                 let r = self.proceed_cmd();
+                if r.is_ok() {
+                    self.shared.log_line_data(
+                        "operator",
+                        format!("proceed asked by {by}"),
+                        Some(json!({"action": "proceed", "by": by})),
+                    );
+                }
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -1985,8 +2020,16 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Iterate { law, reply } => {
+            Cmd::Iterate { law, by, reply } => {
                 let r = self.iterate_cmd(law);
+                if let Ok(p) = &r {
+                    self.shared.log_line_data(
+                        "operator",
+                        format!("a new prediction asked by {by} (law {})", p.law.id),
+                        Some(json!({"action": "iterate_prediction", "law": p.law.id,
+                                    "iteration": p.iteration, "by": by})),
+                    );
+                }
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -2238,8 +2281,11 @@ impl Actor {
                     *lock(&self.shared.ramp) = None;
                     return Err(e);
                 }
-                self.shared
-                    .log_line("operator", format!("started: {}", reference.source));
+                self.shared.log_line_data(
+                    "operator",
+                    format!("started: {}", reference.source),
+                    Some(json!({"action": "start", "by": ctx.by})),
+                );
                 if let Some(dir) = pending {
                     let loaded = self.load_cmd(&dir).and_then(|()| {
                         // Straight on to the prediction when the loaded set passes
@@ -2469,6 +2515,12 @@ impl Actor {
             since_snapshot_s: 0.0,
             first_full_written: false,
             last_full: None,
+            judge_ref: Some((
+                svc.reference().clone(),
+                svc.config().reference.tolerances.clone(),
+            )),
+            full_level_s: None,
+            loop_fs_hz: svc.loop_config().fs_hz,
         });
         Ok(())
     }
@@ -2523,6 +2575,9 @@ impl Actor {
                 continue;
             };
             k.since_snapshot_s += l.segment_s;
+            if l.at_full_level {
+                k.full_level_s = Some(k.full_level_s.unwrap_or(0.0) + l.segment_s);
+            }
             let idx = l.summary.loop_index;
             let why = if l.at_full_level && !k.first_full_written {
                 k.first_full_written = true;
@@ -2549,9 +2604,13 @@ impl Actor {
 
     /// The reference as the run holds it after controls were taken out of control.
     fn record_reduced_reference(&mut self) {
-        let (Some(k), Some(svc)) = (self.keep.as_ref(), self.svc.as_ref()) else {
+        let (Some(k), Some(svc)) = (self.keep.as_mut(), self.svc.as_ref()) else {
             return;
         };
+        k.judge_ref = Some((
+            svc.reference().clone(),
+            svc.config().reference.tolerances.clone(),
+        ));
         let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
         let (_, mut d, arrays) = mrec::reference_result(
             svc.reference(),
@@ -2579,15 +2638,16 @@ impl Actor {
             return;
         };
         *lock(&self.shared.record_log) = None;
-        if let Some((idx, resp, drive)) = k.last_full.take() {
+        let last_full = k.last_full.take();
+        if let Some((idx, resp, drive)) = last_full.as_ref().map(|(i, r, d)| (*i, r, d)) {
             if !k.snapshots.contains(&idx) {
                 let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
                 k.snapshots.push(idx);
                 for ((name, d, arrays), line) in mrec::snapshot_results(
                     idx,
                     "last loop at full level",
-                    &resp,
-                    &drive,
+                    resp,
+                    drive,
                     k.band,
                     k.df,
                     &names,
@@ -2598,6 +2658,7 @@ impl Actor {
         }
         let mut m = Map::new();
         m.insert("run_uid".into(), Value::from(k.run_uid.as_str()));
+        let end_value = end.clone();
         m.insert("end".into(), end);
         m.insert("at_unix".into(), json!(now_unix()));
         m.insert(
@@ -2608,6 +2669,26 @@ impl Actor {
         if let Some(r) = report {
             m.insert("report".into(), report_record(r));
         }
+        crate::record::outcome::insert(&mut m, || {
+            let by = lock(&self.shared.end_request)
+                .as_ref()
+                .map(|r| r.by.clone());
+            let names = Names::of(&self.setup, &k.table, self.kept.as_deref());
+            // The station counts from zero as the run starts.
+            let frames = self.shared.station_frame.load(Ordering::Relaxed);
+            let test_s = (k.loop_fs_hz > 0.0).then(|| frames as f64 / k.loop_fs_hz);
+            mrec::outcome(
+                &end_value,
+                test_s,
+                by.as_deref(),
+                last_full.as_ref().map(|(i, r, _)| (r, *i)),
+                k.judge_ref.as_ref(),
+                k.band,
+                k.df,
+                &names,
+                k.full_level_s,
+            )
+        });
         if let Some((r, _)) = lock(&self.shared.record).as_mut() {
             r.problem = k.status.problem();
         }
@@ -2717,9 +2798,10 @@ impl Actor {
             text: ack.to_owned(),
             reason: holds,
         });
-        self.shared.log_line(
+        self.shared.log_line_data(
             "override",
             format!("override ({}) by {by}: {ack}", holds.name()),
+            Some(json!({"what": holds.name(), "acknowledgement": ack, "by": by})),
         );
         match r {
             Ok(Some(Ok(()))) => Ok(()),
@@ -2816,9 +2898,13 @@ impl Actor {
                     .unwrap_or_else(|| format!("control {i}"))
             })
             .collect();
-        self.shared.log_line(
+        self.shared.log_line_data(
             "override",
             format!("excluded at the gate by {by}: {} ({ack})", names.join(", ")),
+            Some(
+                json!({"what": "exclude", "controls": names, "acknowledgement": ack,
+                        "by": by}),
+            ),
         );
         self.record_tick();
         self.record_reduced_reference();
@@ -3225,8 +3311,20 @@ impl Actor {
         }
         p.report = self.report.clone();
         drop(p);
-        self.shared
-            .log_line("operator", format!("finished: {outcome}"));
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let by = matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop")
+            .then(|| {
+                lock(&self.shared.end_request)
+                    .as_ref()
+                    .map(|r| r.by.clone())
+            })
+            .flatten();
+        self.shared.log_line_data(
+            "operator",
+            format!("finished: {outcome}"),
+            Some(json!({"outcome": outcome, "by": by})),
+        );
         let report = self.report.clone();
         self.finish_record(end_json, report.as_ref());
     }

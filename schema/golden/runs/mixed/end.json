@@ -15,7 +15,102 @@
     "t_s": 6.25,
     "level_records": 1,
     "trace_records": 1,
-    "spectra_records": 2
+    "spectra_records": 3
+  },
+  "outcome": {
+    "module": "mixed",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: the schedule finished and every part ramped down with the controlled stop.",
+    "duration_s": 6.25,
+    "full_level_s": 0.75,
+    "all_within": true,
+    "judged_on": "the floor on the spectra kept at full level, record 1 of control_psd; the tones and bands at every chunk at full level",
+    "judged": [
+      {
+        "index": null,
+        "label": "floor",
+        "role": "control",
+        "basis": "lines",
+        "judged": 12,
+        "within": 12,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 336,
+            "error_db": 0.88,
+            "within": true
+          },
+          {
+            "hz": 304,
+            "error_db": 0.82,
+            "within": true
+          },
+          {
+            "hz": 320,
+            "error_db": 0.72,
+            "within": true
+          },
+          {
+            "hz": 288,
+            "error_db": 0.63,
+            "within": true
+          },
+          {
+            "hz": 112,
+            "error_db": -0.62,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": null,
+        "label": "b1",
+        "role": "band",
+        "basis": "points",
+        "judged": 4,
+        "within": 4,
+        "fraction": 1,
+        "worst": [
+          {
+            "hz": 419.375,
+            "error_db": -0.9,
+            "within": true
+          },
+          {
+            "hz": 413.369,
+            "error_db": -0.88,
+            "within": true
+          },
+          {
+            "hz": 409.365,
+            "error_db": -0.46,
+            "within": true
+          },
+          {
+            "hz": 391.348,
+            "error_db": -0.43,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": {
+      "results": [
+        "control_psd",
+        "residual_psd",
+        "drive_psd"
+      ],
+      "record": 1,
+      "why": "full_level"
+    },
+    "detail": null
   },
   "streams": {
     "inputs": {

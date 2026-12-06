@@ -962,6 +962,9 @@
 
 	.twist {
 		display: inline-flex;
+		/* a name cut short by the row's width would otherwise squeeze the arrow, and every icon
+		   after it would sit left of the others */
+		flex: none;
 		align-items: center;
 		justify-content: center;
 		width: 14px;

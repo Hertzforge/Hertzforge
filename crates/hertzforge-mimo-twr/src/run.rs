@@ -1059,7 +1059,7 @@ impl MimoTwrEngine {
         let mut judge = BlockJudge::new(plan);
         let watch = InputWatch::new(self.lag, move |b: &InputBlock<'_>| {
             if abort.load(Ordering::SeqCst) {
-                return WatchVerdict::Stop("operator abort".into());
+                return WatchVerdict::Stop("abort command".into());
             }
             let t = judge.judge(b.first_frame(), b.frames(), |s| b.row(s));
             let mut g = l2.lock().unwrap_or_else(|p| p.into_inner());
@@ -1129,7 +1129,7 @@ impl MimoTwrEngine {
                     at_frame, reason, ..
                 } => match g.trip.clone() {
                     Some(t) => Err(t),
-                    None if reason == "operator abort" => Err(Trip::operator(Some(at_frame))),
+                    None if reason == "abort command" => Err(Trip::operator(Some(at_frame))),
                     None => Err(station_trip(reason)),
                 },
                 WatchEnd::Late { at_frame, .. } | WatchEnd::Failed { at_frame, .. } => {
@@ -2826,7 +2826,7 @@ impl MimoTwrEngine {
                 self.config.ladder.rungs_db[self.rung.min(self.config.ladder.rungs_db.len() - 1)],
                 t.bound
             ),
-            _ if t.kind == TripKind::Operator => "aborted by the operator".to_string(),
+            _ if t.kind == TripKind::Operator => "aborted on command".to_string(),
             _ if t.kind == TripKind::Station => self
                 .station_detail
                 .clone()
@@ -2881,7 +2881,7 @@ impl MimoTwrEngine {
         self.finish(
             Outcome::OperatorStop,
             "operator",
-            "stopped by the operator".into(),
+            "stopped on command".into(),
             None,
         );
         Ok(())
@@ -2898,7 +2898,7 @@ impl MimoTwrEngine {
         self.finish(
             Outcome::OperatorAbort,
             "operator",
-            "aborted by the operator".into(),
+            "aborted on command".into(),
             None,
         );
         Ok(())

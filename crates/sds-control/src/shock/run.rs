@@ -29,6 +29,7 @@ use crate::pulse::rails::{self, guarded, now_unix, Shared, Waited};
 use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
 use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_shock_common::ShockRunMode;
@@ -63,12 +64,14 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -76,22 +79,30 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
+    /// Fire one pulse; `by` is how the run log names the seat holder who sent it.
     Fire {
+        by: String,
         reply: Reply<()>,
     },
     Level {
         to: LevelMove,
+        by: String,
         reply: Reply<f64>,
     },
     Train {
         count: u32,
         spacing_s: f64,
+        by: String,
         reply: Reply<()>,
     },
     Burst {
+        by: String,
         reply: Reply<()>,
     },
     Stop {
@@ -185,6 +196,8 @@ struct Actor {
     control: (u32, String),
     /// Records written to `pulse_srs` so far.
     srs_records: usize,
+    /// For the outcome: the pulses fired at full level, as judged.
+    full_pulses: crate::record::outcome::Verdicts,
     /// The table the run armed with, for the record's channels.
     record_table: Option<ChannelTable>,
 }
@@ -217,7 +230,7 @@ pub fn spawn(
             last_start: None,
             seeded: false,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
             record: None,
             record_status: None,
             run_uid: String::new(),
@@ -226,6 +239,7 @@ pub fn spawn(
             pre_frames: 0,
             control: (0, "g".into()),
             srs_records: 0,
+            full_pulses: srec::outcome_pulses(),
             record_table: None,
         };
         a.run(rx);
@@ -347,7 +361,7 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
+            Cmd::Proceed { by, reply } => {
                 let ok = self.view.state == State::Review;
                 if !ok {
                     let _ = reply.send(Err(wrong_state(&self.view, "Proceeding")));
@@ -355,13 +369,13 @@ impl Actor {
                 }
                 self.shared.add_log_data(
                     "note",
-                    "the operator reviewed identification and proceeded",
-                    Some(json!({"action": "proceed"})),
+                    format!("{by} reviewed identification and proceeded"),
+                    Some(json!({"action": "proceed", "by": by})),
                 );
                 let _ = reply.send(Ok(()));
                 self.seed();
             }
-            Cmd::Fire { reply } => match self.may_fire("A fire") {
+            Cmd::Fire { by, reply } => match self.may_fire("A fire") {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
@@ -369,20 +383,21 @@ impl Actor {
                     let _ = reply.send(Ok(()));
                     self.shared.add_log_data(
                         "note",
-                        "the operator fired a pulse",
-                        Some(json!({"action": "fire"})),
+                        format!("{by} fired a pulse"),
+                        Some(json!({"action": "fire", "by": by})),
                     );
                     self.fire(|e| e.fire());
                 }
             },
-            Cmd::Level { to, reply } => {
-                let r = self.level_cmd(to);
+            Cmd::Level { to, by, reply } => {
+                let r = self.level_cmd(to, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
             Cmd::Train {
                 count,
                 spacing_s,
+                by,
                 reply,
             } => match self.may_fire("A train") {
                 Err(e) => {
@@ -393,12 +408,15 @@ impl Actor {
                     self.shared.add_log_data(
                         "note",
                         format!("train of {count} pulses {} s apart", num(spacing_s)),
-                        Some(json!({"action": "train", "count": count, "spacing_s": spacing_s})),
+                        Some(
+                            json!({"action": "train", "count": count, "spacing_s": spacing_s,
+                                    "by": by}),
+                        ),
                     );
                     self.fire(move |e| e.train(count, spacing_s));
                 }
             },
-            Cmd::Burst { reply } => match self.may_fire("A burst") {
+            Cmd::Burst { by, reply } => match self.may_fire("A burst") {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
@@ -407,7 +425,7 @@ impl Actor {
                     self.shared.add_log_data(
                         "note",
                         "gunfire burst",
-                        Some(json!({"action": "burst"})),
+                        Some(json!({"action": "burst", "by": by})),
                     );
                     self.fire(|e| e.burst());
                 }
@@ -434,7 +452,7 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -450,6 +468,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -467,7 +486,7 @@ impl Actor {
             ),
             Some(
                 json!({"action": "start", "drive_vrms": self.plan.cfg.sysid_drive_vrms,
-                        "duration_s": self.plan.cfg.sysid_duration_s}),
+                        "duration_s": self.plan.cfg.sysid_duration_s, "by": by}),
             ),
         );
         if let Some(r) = self.record.as_ref() {
@@ -506,7 +525,8 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let cfg = self.plan.cfg.clone();
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
@@ -533,7 +553,7 @@ impl Actor {
             bind: ctx.bind,
             law: ctx.law,
             law_values: ctx.law_values,
-            ack: ack.clone(),
+            ack: ack.as_ref().map(|a| a.words.clone()),
             devices: ctx.devices,
             streams: streams_off.is_none(),
             stream_buffer_s: self.plan.record.stream_buffer_s,
@@ -559,8 +579,9 @@ impl Actor {
                 if let Some(ack) = &ack {
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {ack}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": ack})),
+                        format!("acknowledgement from {}: {}", ack.by, ack.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": ack.words, "by": ack.by})),
                     );
                 }
                 self.view.feasibility = Some(a.feasibility.clone());
@@ -589,7 +610,7 @@ impl Actor {
                         a.record_len
                     ),
                     Some(json!({"class": self.view.station.class, "fs_hz": a.fs_hz,
-                                "record_len": a.record_len})),
+                                "record_len": a.record_len, "by": by})),
                 );
                 Ok(())
             }
@@ -612,6 +633,9 @@ impl Actor {
         // The identification is the streams' first shot, whatever came of it.
         self.label_shot(0, None);
         self.record_identification();
+        if r.is_ok() {
+            self.prerun_checks();
+        }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
             Ok(Identified::Held { facts, message }) => {
@@ -629,6 +653,21 @@ impl Actor {
                 }
             }
         }
+    }
+
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let mut checks = self.engine.prerun_checks();
+        if checks.is_empty() {
+            checks.push(crate::prerun::none_apply("this run"));
+        }
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(std::sync::Arc::new(checks));
     }
 
     fn seed(&mut self) {
@@ -804,7 +843,7 @@ impl Actor {
         self.publish();
     }
 
-    fn level_cmd(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, to: LevelMove, by: &str) -> Result<f64, MethodError> {
         if self.plan.cfg.mode == ShockRunMode::Auto {
             return Err(wrong_mode("A level change"));
         }
@@ -880,7 +919,7 @@ impl Actor {
             Some(json!({"level_db": level, "action": match to {
                 LevelMove::Step(d) => json!({"step_db": d}),
                 LevelMove::Rung(i) => json!({"rung": i}),
-            }})),
+            }, "by": by})),
         );
         Ok(level)
     }
@@ -913,7 +952,8 @@ impl Actor {
             .ended_by()
             .unwrap_or_else(|| self.stopped_by.clone());
         let engine = &mut self.engine;
-        let _ = guarded(|| engine.abort("the operator aborted"));
+        let reason = format!("aborted by {by}");
+        let _ = guarded(|| engine.abort(&reason));
         self.end("operator_abort", None, Some(format!("Aborted by {by}.")));
     }
 
@@ -1125,6 +1165,7 @@ impl Actor {
         }
         let frame = self.frame();
         for (row, fig) in fired.rows.iter().zip(&fired.figures) {
+            srec::outcome_push(&mut self.full_pulses, row);
             self.label_shot(row.index as usize + 1, Some(row));
             let kin = self.engine.pulse_kinematics(row.index);
             let results = srec::pulse_results(
@@ -1171,6 +1212,21 @@ impl Actor {
             json!({"pulses_fired": self.view.pulses.fired, "pulses_passed": self.view.pulses.passed,
                    "elapsed_s": self.ended_at, "level_db": self.view.level_db}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            srec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.full_pulses,
+                Some(self.control.0),
+                self.view.pulses.fired,
+            )
+        });
         r.finish(end);
     }
 }

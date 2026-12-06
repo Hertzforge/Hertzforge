@@ -354,7 +354,7 @@ fn stop_midplay_ends_stopped_not_aborted() {
         .report()
         .events
         .iter()
-        .any(|e| e.contains("operator stop: play cancelled")));
+        .any(|e| e.contains("stop command: play cancelled")));
 }
 
 /// The other half: the service raises the cancel flag BEFORE it does anything
@@ -1155,7 +1155,7 @@ fn coverage_operator_abort_and_no_response_end_as_they_are() {
     svc.abort("test");
     assert_eq!(svc.state(), TwrState::Aborted);
     assert!(svc.trip().is_none());
-    assert_eq!(svc.status().abort_reason.unwrap(), "operator abort: test");
+    assert_eq!(svc.status().abort_reason.unwrap(), "abort command: test");
 
     // No response after the identification: the play clocked, nothing judged.
     let mut player = ScriptedPlayer::well_behaved(2.0, 5);

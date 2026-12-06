@@ -1649,7 +1649,7 @@ impl MimoMixedService {
                 part: None,
                 control: None,
                 drive: None,
-                words: "the operator stopped the test".into(),
+                words: "a stop command stopped the test".into(),
             },
             ramp,
         );

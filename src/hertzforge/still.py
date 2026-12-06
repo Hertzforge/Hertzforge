@@ -115,10 +115,9 @@ def still_view(project: Any, still: Still) -> dict[str, Any]:
     """The `shape3d` view the picture is drawn from: the app's view of the geometry alone, its
     free nodes left off, with the DOF arrows, opening at the still's opacity and camera and
     framed on its element groups; StillError saying why it cannot be drawn."""
-    from .core.geometry import Geometry
+    from .core.geometry import Geometry, point_extent
     from .drawing.viz.geometry import dof_arrow_length, dof_arrow_solids, dof_arrows_on
     from .service import show
-    from .service.ops_geometry import _extent
     from .service.protocol import ProtocolError
 
     names = [still.geometry, *still.dofs, *([still.on] if still.on else [])]
@@ -166,7 +165,7 @@ def still_view(project: Any, still: Still) -> dict[str, Any]:
         # all held a corner's forces, 0.7 in. apart, to the 0.45 in. that a pair of triaxes
         # 0.5 in. apart allows, and drawn solid most of each force was lost behind the plate
         xyz = np.asarray(geometry.node_xyz, dtype=float).reshape(-1, 3)
-        extent = _extent(xyz)
+        extent = point_extent(xyz)
         rows = np.array([hit[0] for _into, hit in hits])
         keys = np.array([f'{name}\0{inward}' for name, inward in sets])
         lengths = np.zeros(len(hits))

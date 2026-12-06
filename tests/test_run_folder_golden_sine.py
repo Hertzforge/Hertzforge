@@ -130,16 +130,16 @@ def test_the_levels_and_the_transfer_function_are_there(converted):
     assert np.iscomplexobj(level.ordinate) and np.all(np.isfinite(level.ordinate))
     assert np.all(np.diff(level.abscissa) >= 0)
     assert level.seconds is not None and len(level.seconds) == len(level.abscissa)
-    # the last pass at full level: the down sweep, the drive ramping up to the new
-    # level as it starts (the level change came at the top of the up sweep), then
-    # the control channel holding the profile
+    # the last pass at full level: the second sweep there, back up the band (the
+    # level change came at the top of the first up sweep, the first sweep at full
+    # level came down), with the control channel holding the profile
     spec = project['Specification']
     raw = run_folder.read(GOLDEN).results['channel_levels'].arrays
     top = np.nanmax(raw['level_db'])
     last = np.nanmax(raw['pass'][raw['level_db'] == top])
     moving = (raw['pass'] == last) & (raw['direction'] != 0)
     assert len(level.abscissa) == int(moving.sum())
-    assert np.all(raw['direction'][moving] == -1)
+    assert np.all(raw['direction'][moving] == 1)
     late = np.argsort(level.seconds)[len(level.seconds) // 2:]
     wanted = level.target_on(spec.tone('Tone 1'))[late, 0]
     got = np.abs(level.ordinate[0][late])

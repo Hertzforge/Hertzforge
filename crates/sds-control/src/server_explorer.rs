@@ -395,6 +395,7 @@ impl Service {
                 revision,
                 devices,
                 record: self.opts.record.clone(),
+                by: inner.session.client_name(conn.id, &conn.peer),
             };
             (run, ctx)
         };
@@ -429,9 +430,13 @@ impl Service {
         let (freq, level) = steer_parts(params)?;
         let run = self.running_explorer(conn, "explorer.steer").await?;
         let host = run.host.clone();
-        let s = blocking(VERB_WAIT, move || host.steer(freq, level))
-            .await?
-            .map_err(|e| host_refusal(&run, "explorer.steer", e))?;
+        let ask = run.data.intent_asked(self.sender(conn).await);
+        let r = blocking(VERB_WAIT, move || host.steer(freq, level)).await;
+        match &r {
+            Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
+            _ => run.data.intent_refused(ask),
+        }
+        let s = r?.map_err(|e| host_refusal(&run, "explorer.steer", e))?;
         Ok(json!({
             "hz": num(s.hz), "vpk": num(s.vpk),
             "clamped": {"hz": s.clamped_hz, "vpk": s.clamped_vpk},
@@ -473,9 +478,13 @@ impl Service {
             })?;
         let run = self.running_explorer(conn, "explorer.sweep").await?;
         let host = run.host.clone();
-        let rec = blocking(VERB_WAIT, move || host.sweep(direction, rate))
-            .await?
-            .map_err(|e| host_refusal(&run, "explorer.sweep", e))?;
+        let ask = run.data.intent_asked(self.sender(conn).await);
+        let r = blocking(VERB_WAIT, move || host.sweep(direction, rate)).await;
+        match &r {
+            Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
+            _ => run.data.intent_refused(ask),
+        }
+        let rec = r?.map_err(|e| host_refusal(&run, "explorer.sweep", e))?;
         let (rate, clamped) = match rec.kind {
             hertzforge_explorer_host::IntentKind::Sweep {
                 rate_oct_per_min, ..
@@ -492,9 +501,13 @@ impl Service {
     pub(super) async fn explorer_hold(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.running_explorer(conn, "explorer.hold").await?;
         let host = run.host.clone();
-        let rec = blocking(VERB_WAIT, move || host.hold())
-            .await?
-            .map_err(|e| host_refusal(&run, "explorer.hold", e))?;
+        let ask = run.data.intent_asked(self.sender(conn).await);
+        let r = blocking(VERB_WAIT, move || host.hold()).await;
+        match &r {
+            Ok(Ok(a)) => run.data.intent_answered(ask, a.seq),
+            _ => run.data.intent_refused(ask),
+        }
+        let rec = r?.map_err(|e| host_refusal(&run, "explorer.hold", e))?;
         let hz = match rec.kind {
             hertzforge_explorer_host::IntentKind::Hold { hz } => hz,
             _ => run.view().target_hz.unwrap_or(0.0),
@@ -791,5 +804,6 @@ pub(super) async fn abort_explorer(run: &ExplorerRun, by: String) {
     run.shared.set_ended_by(&by);
     run.note_operator_abort();
     let host = run.host.clone();
-    let _ = blocking(VERB_WAIT, move || host.abort("operator abort")).await;
+    let reason = format!("aborted by {by}");
+    let _ = blocking(VERB_WAIT, move || host.abort(&reason)).await;
 }

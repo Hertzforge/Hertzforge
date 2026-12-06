@@ -181,6 +181,7 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                 set(&mut v, &["run_uid"], json!("golden-srs"));
                 set(&mut v, &["at_unix"], json!(START_UNIX + 60.0));
                 set(&mut v, &["end", "at_s"], json!(30.0));
+                set(&mut v, &["outcome", "duration_s"], json!(30.0));
                 set(&mut v, &["summary", "elapsed_s"], json!(30.0));
                 pretty(&v)
             }

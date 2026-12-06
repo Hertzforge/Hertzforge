@@ -376,7 +376,7 @@ describe('the Sine store', () => {
 		expect((await refusal(obs.request('sine.adjust', { key: 'blend_w', value: 0.3 }))).reason).toBe('not_controller');
 		expect(await sine.stop()).toBe(true);
 		await until(() => sine.status?.state === 'stopping' || sine.status?.state === 'finished');
-		expect(sineLevelStatus(sine.now, sine.live).text).toMatch(/^Stopping, ramping down from|^Stopped by/);
+		expect(sineLevelStatus(sine.now, sine.live).text).toMatch(/^Stopping, ramping down from|^Stopped on Command/);
 		await until(() => sine.status?.state === 'finished');
 		expect(sine.status?.end?.outcome).toBe('operator_stop');
 		expect(sine.status?.end?.level_db).toBe(-6);

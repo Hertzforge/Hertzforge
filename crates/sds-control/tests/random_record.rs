@@ -302,6 +302,56 @@ async fn an_envelope_abort_keeps_the_spectrum_it_tripped_on() {
     );
 }
 
+/// The outcome summary in `end.json` names an envelope abort as a protection,
+/// by its trip, with no sender, and judges the composite on the spectra it
+/// tripped on (the run trips at 0 dB before it is called full level). Red
+/// without the summary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_envelope_abort_is_named_a_protection_in_the_outcome() {
+    let o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("auto", json!([{"db": 0}]), 5.0);
+    config["profile"]["alarm_db"] = json!([0.2, 0.2]);
+    config["profile"]["abort_db"] = json!([0.3, 0.3]);
+    config["control"]["max_lines_out"] = json!(1);
+    config["control"]["soft_start_db"] = json!(0);
+    let (end, folder) = run_to_end(&mut c, config).await;
+    assert_eq!(end["end"]["outcome"], "aborted", "{end}");
+    wait_complete(&folder, LONG);
+    let o = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(o["module"], "random", "{o}");
+    assert_eq!(o["reason"], "protection", "{o}");
+    assert_eq!(o["protection"], "envelope", "{o}");
+    assert_eq!(o["by"], Value::Null, "{o}");
+    // The duration is the test time: the station's frames from the start to
+    // the end over the loop's rate, the clock the time at full level is on.
+    let run = read_json(&folder.join("run.json"));
+    let ended = read_json(&folder.join("end.json"));
+    let frames =
+        ended["station_frames"].as_u64().unwrap() - run["start"]["station_frame"].as_u64().unwrap();
+    let test_s = frames as f64 / run["grid"]["fs_hz"].as_f64().unwrap();
+    assert!(
+        (o["duration_s"].as_f64().unwrap() - test_s).abs() < 1e-3,
+        "{test_s} {o}"
+    );
+    let composite = &o["judged"][0];
+    assert_eq!(composite["label"], "control estimate", "{o}");
+    assert!(composite["judged"].as_u64().unwrap() > 0, "{o}");
+    assert_eq!(o["all_within"], false, "a 0.2 dB alarm band is left: {o}");
+    assert_eq!(o["spectra"]["why"], "trip", "{o}");
+    let worst = &composite["worst"][0];
+    assert!(
+        worst["hz"].is_number() && worst["error_db"].is_number(),
+        "{o}"
+    );
+}
+
 /// The arm gate: a record that cannot be written refuses the arm, naming the path
 /// and the reason, and nothing is armed. Red if the arm went ahead without a record.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -585,6 +635,87 @@ async fn an_operator_stop_at_full_level_passes_through_ramping_down() {
         assert_eq!(end["end"]["outcome"], "operator_stop", "{ramp_s} s: {end}");
         assert_stopped_through_ramp_down(&phases, &whys, &end);
     }
+}
+
+/// The outcome summary in `end.json` names the operator's stop and who sent it,
+/// counts the time at full level and points at the spectra kept as the run left
+/// full level. Red without the summary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_operator_stop_names_its_sender_in_the_outcome() {
+    let (end, _, whys) = stop_from_full_level(0.1, true).await;
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    let o = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(o["module"], "random", "{o}");
+    assert_eq!(o["reason"], "stop", "{o}");
+    assert_eq!(o["outcome"], "operator_stop", "{o}");
+    assert_eq!(o["by"], "Shell (controller)", "{o}");
+    assert!(o["full_level_s"].as_f64().is_some_and(|s| s > 0.0), "{o}");
+    let r = o["spectra"]["record"].as_u64().unwrap() as usize;
+    assert_eq!(whys[r], "full_level", "{whys:?} {o}");
+    assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+}
+
+/// An abort at full level takes no ramp, so no spectra are kept as the run
+/// leaves full level: the outcome judges the last loop at full level and points
+/// at its record, the end record. Red when `spectra` was null there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_abort_at_full_level_points_the_outcome_at_the_end_record() {
+    let o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let mut config = sim_config("manual", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    config["control"]["level_ramp_s"] = json!(0);
+    config["control"]["soft_start_db"] = json!(0);
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("engaged", LONG).await;
+    c.ok("random.level", json!({"to_db": 0})).await;
+    c.wait_phase("full_level", LONG).await;
+    let loops = |c: &Client| {
+        c.of_topic("random.live")
+            .iter()
+            .filter(|e| e.data()["phase"] == "full_level")
+            .count()
+    };
+    let t0 = Instant::now();
+    while loops(&c) < 3 && t0.elapsed() < LONG {
+        c.pump(Duration::from_millis(20)).await;
+    }
+    c.ok("random.abort", json!({})).await;
+    let end = c.wait_state("finished", LONG).await;
+    assert_eq!(end["end"]["outcome"], "operator_abort", "{end}");
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let whys = kept_whys(&folder);
+    assert!(!whys.iter().any(|w| w == "full_level"), "{whys:?}");
+    let o = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(o["reason"], "abort", "{o}");
+    assert!(
+        o["judged_on"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("the last loop at full level"),
+        "{o}"
+    );
+    assert_eq!(o["spectra"]["why"], "end", "{o}");
+    let r = o["spectra"]["record"].as_u64().unwrap() as usize;
+    assert_eq!(r + 1, whys.len(), "{whys:?} {o}");
+    assert_eq!(whys[r], "end", "{whys:?} {o}");
+    assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+    // The time at full level and the duration are on one clock.
+    let (d, f) = (
+        o["duration_s"].as_f64().unwrap(),
+        o["full_level_s"].as_f64().unwrap(),
+    );
+    assert!(f > 0.0 && f <= d, "{o}");
+    assert!(o["detail"].get("full_level_s_measured").is_none(), "{o}");
 }
 
 /// A stop sent in the middle of a long control loop at full level takes the drive

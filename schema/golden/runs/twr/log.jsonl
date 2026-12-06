@@ -1,27 +1,28 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden TWR\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 2048 Hz, records of 256 samples","data":{"class":"sim","fs_hz":2048,"record_len":256,"section_start":32,"section_len":160}}
+{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 2048 Hz, records of 256 samples","data":{"class":"sim","fs_hz":2048,"record_len":256,"section_start":32,"section_len":160,"by":"Shell (controller)"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification at 0.1 V rms for 0.5 s","data":{"action":"start","drive_vrms":0.1,"duration_s":0.5}}
+{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification at 0.1 V rms for 0.5 s","data":{"action":"start","drive_vrms":0.1,"duration_s":0.5,"by":"Shell (controller)"}}
 {"seq":5,"at_unix":1794240005.25,"frame":2048,"kind":"note","text":"sysid complete: in-band mean coherence 0.997, mask covers 99.7% of target energy; holding for review"}
-{"seq":6,"at_unix":1794240006.25,"frame":2048,"kind":"note","text":"control law frequency-domain correction seeded; iterating at -6 dB"}
-{"seq":7,"at_unix":1794240007.25,"frame":2048,"kind":"state","text":"sysid to waiting","data":{"from":"sysid","to":"waiting","state":"running"}}
-{"seq":8,"at_unix":1794240008.25,"frame":2048,"kind":"note","text":"seeded; the drive in force peaks at 0.2195 V at -6 dB","data":{"seeded":true,"drive_vpk":0.2195,"level_db":-6}}
-{"seq":9,"at_unix":1794240009.25,"frame":2048,"kind":"state","text":"waiting to iterating","data":{"from":"waiting","to":"iterating","state":"running"}}
-{"seq":10,"at_unix":1794240010.25,"frame":3328,"kind":"note","text":"level -6 dB converged in 1 iteration(s) at 5.06% rms error"}
-{"seq":11,"at_unix":1794240011.25,"frame":3328,"kind":"note","text":"level step +6.0 dB: the full-level drive in force plays x1.0000"}
-{"seq":12,"at_unix":1794240012.25,"frame":3328,"kind":"note","text":"Play 0: 1280 frames committed before start."}
-{"seq":13,"at_unix":1794240013.25,"frame":3328,"kind":"play","text":"play 0 (iteration at -6 dB): 5.062 % rms error, met the gate","data":{"play":0,"kind":"iteration","level_db":-6,"iteration":1,"rms_error_pct":5.06155,"peak_error_pct":3.68366,"spectral_error_db":0.202437,"gated":true,"outcome":"judged","shot":1}}
-{"seq":14,"at_unix":1794240014.25,"frame":3328,"kind":"state","text":"iterating to waiting","data":{"from":"iterating","to":"waiting","state":"running"}}
-{"seq":15,"at_unix":1794240015.25,"frame":3328,"kind":"state","text":"waiting to iterating","data":{"from":"waiting","to":"iterating","state":"running"}}
-{"seq":16,"at_unix":1794240016.25,"frame":4608,"kind":"note","text":"level 0 dB converged in 1 iteration(s) at 5.04% rms error"}
-{"seq":17,"at_unix":1794240017.25,"frame":4608,"kind":"note","text":"full level converged; starting the run schedule"}
-{"seq":18,"at_unix":1794240018.25,"frame":4608,"kind":"note","text":"Play 1: 1280 frames committed before start."}
-{"seq":19,"at_unix":1794240019.25,"frame":4608,"kind":"play","text":"play 1 (iteration at full level): 5.043 % rms error, met the gate","data":{"play":1,"kind":"iteration","level_db":0,"iteration":1,"rms_error_pct":5.04322,"peak_error_pct":3.62952,"spectral_error_db":0.176008,"gated":true,"outcome":"judged","shot":2}}
-{"seq":20,"at_unix":1794240020.25,"frame":4608,"kind":"state","text":"iterating to waiting","data":{"from":"iterating","to":"waiting","state":"running"}}
-{"seq":21,"at_unix":1794240021.25,"frame":4608,"kind":"state","text":"waiting to playing","data":{"from":"waiting","to":"playing","state":"running"}}
-{"seq":22,"at_unix":1794240022.25,"frame":5888,"kind":"note","text":"run schedule complete: 1 play(s) at 0 dB"}
-{"seq":23,"at_unix":1794240023.25,"frame":5888,"kind":"note","text":"Play 2: 1280 frames committed before start."}
-{"seq":24,"at_unix":1794240024.25,"frame":5888,"kind":"play","text":"play 2 (playback at full level): 5.034 % rms error, met the gate","data":{"play":2,"kind":"playback","level_db":0,"iteration":null,"rms_error_pct":5.03442,"peak_error_pct":3.62484,"spectral_error_db":0.160263,"gated":true,"outcome":"judged","shot":3}}
-{"seq":25,"at_unix":1794240025.25,"frame":5888,"kind":"state","text":"playing to stopped","data":{"from":"playing","to":"stopped","state":"finished"}}
-{"seq":26,"at_unix":1794240026.25,"frame":5888,"kind":"state","text":"ended (completed): The playback schedule finished: 1 play at full level.","data":{"outcome":"completed","by":null,"end":{"outcome":"completed","message":"The playback schedule finished: 1 play at full level.","at_s":2.875,"level_db":0,"play":2,"frames_done":null,"trip":null}}}
+{"seq":6,"at_unix":1794240006.25,"frame":2048,"kind":"feasibility","text":"pre-run checks: no warnings","data":{"checks":[{"code":"none_apply","severity":"info","message":"No pre-run check applies to time waveform replication.","values":{}}]}}
+{"seq":7,"at_unix":1794240007.25,"frame":2048,"kind":"note","text":"control law frequency-domain correction seeded; iterating at -6 dB"}
+{"seq":8,"at_unix":1794240008.25,"frame":2048,"kind":"state","text":"sysid to waiting","data":{"from":"sysid","to":"waiting","state":"running"}}
+{"seq":9,"at_unix":1794240009.25,"frame":2048,"kind":"note","text":"seeded; the drive in force peaks at 0.2195 V at -6 dB","data":{"seeded":true,"drive_vpk":0.2195,"level_db":-6}}
+{"seq":10,"at_unix":1794240010.25,"frame":2048,"kind":"state","text":"waiting to iterating","data":{"from":"waiting","to":"iterating","state":"running"}}
+{"seq":11,"at_unix":1794240011.25,"frame":3328,"kind":"note","text":"level -6 dB converged in 1 iteration(s) at 5.06% rms error"}
+{"seq":12,"at_unix":1794240012.25,"frame":3328,"kind":"note","text":"level step +6.0 dB: the full-level drive in force plays x1.0000"}
+{"seq":13,"at_unix":1794240013.25,"frame":3328,"kind":"note","text":"Play 0: 1280 frames committed before start."}
+{"seq":14,"at_unix":1794240014.25,"frame":3328,"kind":"play","text":"play 0 (iteration at -6 dB): 5.062 % rms error, met the gate","data":{"play":0,"kind":"iteration","level_db":-6,"iteration":1,"rms_error_pct":5.06155,"peak_error_pct":3.68366,"spectral_error_db":0.202437,"gated":true,"outcome":"judged","shot":1}}
+{"seq":15,"at_unix":1794240015.25,"frame":3328,"kind":"state","text":"iterating to waiting","data":{"from":"iterating","to":"waiting","state":"running"}}
+{"seq":16,"at_unix":1794240016.25,"frame":3328,"kind":"state","text":"waiting to iterating","data":{"from":"waiting","to":"iterating","state":"running"}}
+{"seq":17,"at_unix":1794240017.25,"frame":4608,"kind":"note","text":"level 0 dB converged in 1 iteration(s) at 5.04% rms error"}
+{"seq":18,"at_unix":1794240018.25,"frame":4608,"kind":"note","text":"full level converged; starting the run schedule"}
+{"seq":19,"at_unix":1794240019.25,"frame":4608,"kind":"note","text":"Play 1: 1280 frames committed before start."}
+{"seq":20,"at_unix":1794240020.25,"frame":4608,"kind":"play","text":"play 1 (iteration at full level): 5.043 % rms error, met the gate","data":{"play":1,"kind":"iteration","level_db":0,"iteration":1,"rms_error_pct":5.04322,"peak_error_pct":3.62952,"spectral_error_db":0.176008,"gated":true,"outcome":"judged","shot":2}}
+{"seq":21,"at_unix":1794240021.25,"frame":4608,"kind":"state","text":"iterating to waiting","data":{"from":"iterating","to":"waiting","state":"running"}}
+{"seq":22,"at_unix":1794240022.25,"frame":4608,"kind":"state","text":"waiting to playing","data":{"from":"waiting","to":"playing","state":"running"}}
+{"seq":23,"at_unix":1794240023.25,"frame":5888,"kind":"note","text":"run schedule complete: 1 play(s) at 0 dB"}
+{"seq":24,"at_unix":1794240024.25,"frame":5888,"kind":"note","text":"Play 2: 1280 frames committed before start."}
+{"seq":25,"at_unix":1794240025.25,"frame":5888,"kind":"play","text":"play 2 (playback at full level): 5.034 % rms error, met the gate","data":{"play":2,"kind":"playback","level_db":0,"iteration":null,"rms_error_pct":5.03442,"peak_error_pct":3.62484,"spectral_error_db":0.160263,"gated":true,"outcome":"judged","shot":3}}
+{"seq":26,"at_unix":1794240026.25,"frame":5888,"kind":"state","text":"playing to stopped","data":{"from":"playing","to":"stopped","state":"finished"}}
+{"seq":27,"at_unix":1794240027.25,"frame":5888,"kind":"state","text":"ended (completed): The playback schedule finished: 1 play at full level.","data":{"outcome":"completed","by":null,"end":{"outcome":"completed","message":"The playback schedule finished: 1 play at full level.","at_s":2.875,"level_db":0,"play":2,"frames_done":null,"trip":null}}}

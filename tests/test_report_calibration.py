@@ -23,9 +23,9 @@ import hertzforge
 from hertzforge.core import calibration as cal
 from hertzforge.core.channel_table import ChannelTable
 from hertzforge.core.report import Report
+from hertzforge.report import _report_payload, render_html
 from hertzforge.report import calibration as rc
 from hertzforge.report import features as rf
-from hertzforge.report import render_html
 
 D = datetime.date
 
@@ -299,6 +299,13 @@ def _render(project, name, **kwargs):
                        object_groups=project.object_groups, **kwargs)
 
 
+def _edited(project, name):
+    """The report as the shell's page is built from it
+    (`report.views.page_blocks`), as JSON text."""
+    return json.dumps(_report_payload(project[name], project, hertzforge.SI, edit=True,
+                                      object_groups=project.object_groups))
+
+
 def _channel_table(data):
     tables = [block for block in data['blocks'] if block['kind'] == 'table']
     assert len(tables) == 1
@@ -323,8 +330,7 @@ def test_off_the_page_is_the_page_it_was_even_with_dates_kept(run):
             report.blocks[index][rc.START] = '2026-10-24'
             report.blocks[index][rc.END] = '2026-10-26'
         assert _render(project, name) == plain
-        assert _render(project, name, edit=True) == _render(
-            project, name, edit=True)
+        assert _edited(project, name) == _edited(project, name)
     finally:
         for index in held:
             report.blocks[index].pop(rc.START, None)

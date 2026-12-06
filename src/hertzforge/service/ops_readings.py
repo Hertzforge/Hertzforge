@@ -13,7 +13,7 @@ from . import display_units
 from . import views as v
 from .descriptors import Operation, Param
 from .ops_sine_shock import _record
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import axes, unit_text
 
 SPECTRUM = Param('spectrum', 'Spectrum', 'enum', options_from='objects:psd')
@@ -39,10 +39,8 @@ def rms_check(project: Any, params: dict[str, Any]) -> list[dict]:
     could not be read is a warning, never a failure: nothing was judged."""
     name = params['spectrum']
     record = _record(project[name], params['record'], name)
-    try:
+    with core_refusals():
         check = project.rms_check(name, record)
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(project[name].ordinate_dim[record].partition('**')[0])
     gap = check.gap_db
     status = 'pass' if check.passed else 'warn' if check.unjudged else 'fail'
@@ -69,10 +67,8 @@ def time_statistics(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['history']
     data = project[name]
     record = _record(data, params['record'], name)
-    try:
+    with core_refusals():
         stats = data.time_statistics(record)
-    except ValueError as error:
-        raise refused(str(error)) from None
     unit = unit_text(data.ordinate_dim[record])
 
     def read(label: str, value: float, row_unit: str | None, status: str) -> dict:
@@ -167,11 +163,9 @@ def overload(project: Any, params: dict[str, Any]) -> list[dict]:
                       'DAQ Range, Sensor Range and Sensitivity columns give each '
                       'channel its range')
     table_name, table = found
-    try:
+    with core_refusals():
         check = history.overload_check(table, step_db=params['step_db'],
                                        margin=params['margin'] / 100.0)
-    except ValueError as error:
-        raise refused(str(error)) from None
     channels = list(check.channels)
     if params['record']:
         number = _record(history, params['record'], name)

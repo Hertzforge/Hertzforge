@@ -557,7 +557,8 @@ entries.
                    missing    [what the folder lacked, in words]
                    log        the run's log, JSON Lines, in order
                    end        its end.json (absent for a run that did not
-                              end cleanly)
+                              end cleanly), with the run's outcome
+                              summary under "outcome"
                    law        its law/law.json (absent when no law ran)
                  law_file     the law file's bytes, uint8; attr name
                               (absent unless the law is a file)
@@ -571,7 +572,14 @@ The control service's own record of one run, kept whole beside the
 objects the run converts to (below), so nothing in the run folder is
 lost. `complete` is true for a run whose manifest says so and that has
 an end; `outcome` is the end's own (`completed`, `aborted`,
-`operator_stop`, and so on), '' when it has none.
+`operator_stop`, and so on), '' when it has none. The run's outcome
+summary (the end's reason, who sent it, what was met against the setup's
+tolerances on each control and limit channel with the worst, the time at
+full level and where the full-level spectra are; its shape is in
+`docs/run-folder.md`, "The Outcome") is read as the record's
+`outcome_summary`, from `end` `outcome`: None for a run that did not end
+cleanly or one written before the summary was kept. It is not an
+attribute of its own, so a file written before it reads the same.
 
 ## `test_setup/`
 

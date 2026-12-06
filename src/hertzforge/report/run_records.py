@@ -47,7 +47,7 @@ TEST_NAMES = {'random': 'Random', 'mimo_random': 'MIMO Random', 'sine': 'Sine',
 
 #: how a run ended, in words; an outcome not here is printed as written
 OUTCOMES = {'completed': 'completed', 'aborted': 'aborted',
-            'operator_stop': 'stopped by the operator',
+            'operator_stop': 'stopped on command',
             'law_fault': 'stopped: the control law faulted',
             'reset': 'reset before start', 'cleared': 'cleared before start',
             'held': 'held', 'stopped': 'stopped',
@@ -75,6 +75,13 @@ HOLD_STATES = frozenset({'hold', 'held', 'paused', 'review', 'awaiting_review'})
 #: log kinds that are a hold or a resume of their own
 HOLD_KINDS = frozenset({'hold', 'held'})
 RESUME_KINDS = frozenset({'resume', 'resumed'})
+
+#: the senders a run log names that are no client: the service's own stops and
+#: a sender the run was never told of (schema/PROTOCOL.md, "Run Log"; the
+#: service's `session::SERVICE_SENDERS`)
+SERVICE_SENDERS = frozenset({'the service (nobody held control)',
+                             'the service (shutting down)',
+                             'a sender the run was not told of'})
 
 
 @dataclass(frozen=True)
@@ -346,9 +353,17 @@ def facts(record: Any) -> RunFacts:
         holds=tuple(holds), resumes=tuple(resumes),
         alarms=tuple(e for e in events if e.kind == 'alarm'), trips=tuple(trips),
         overloads=tuple(e for e in events if e.kind == 'overload'),
-        operator_actions=tuple(e for e in events if e.kind == 'operator'
-                               or 'by' in e.data and e.data.get('by')),
+        operator_actions=tuple(e for e in events if _client_sent(e)),
         counts=tuple(counts), events=tuple(events), missing=tuple(record.missing))
+
+
+def _client_sent(event: Event) -> bool:
+    """Whether a client sent the entry: one naming its sender, or of the kind
+    `operator`, unless the sender is the schedule or the service itself."""
+    by = event.data.get('by')
+    if by == 'schedule' or by in SERVICE_SENDERS:
+        return False
+    return event.kind == 'operator' or by not in (None, '')
 
 
 def _sweep_passes(record: Any) -> int | None:
@@ -400,10 +415,10 @@ def full_level_records(objects: Mapping[str, Any], name: str,
     controlled stop ramped down (`run_convert.FULL_LEVEL`). A Random run
     also keeps a spectrum before each level change and one at its end;
     the first is a step below full level and the last is taken after the
-    ramp down. None when the object has no run record, or its run kept no
-    full-level spectrum (a run written before it was kept, one that
-    stopped before full level, or a Mixed run, which keeps none): it is
-    then read as before."""
+    ramp down; a Mixed run keeps its spectra the same way. None when the
+    object has no run record, or its run kept no full-level spectrum (a
+    run written before it was kept, or one that stopped before full
+    level): it is then read as before."""
     from ..io.run_convert import full_level_label
 
     measured = objects.get(name)
@@ -623,6 +638,92 @@ def mixed_parts_text(record: Any) -> str:
             'measured it: ' + '; '.join(parts))
 
 
+def _judged_name(judged: Mapping[str, Any]) -> str:
+    label, index = judged.get('label'), judged.get('index')
+    role = str(judged.get('role') or 'channel')
+    if label and index is not None:
+        return f'{label} on {role} channel {index}'
+    if label:
+        return str(label)
+    return f'{role} channel {index}' if index is not None else role
+
+
+def _judged_text(judged: Mapping[str, Any]) -> str:
+    """One judged channel or part in words: how many of its lines,
+    points, pulses or plays were within the tolerance, the tolerance, and
+    the worst."""
+    count, within = _number(judged.get('judged')), _number(judged.get('within'))
+    if count is None or within is None:
+        return f'{_judged_name(judged)}: {NOT_RECORDED}'
+    basis = str(judged.get('basis') or 'items')
+    words = f'{_judged_name(judged)}: {within:g} of {count:g} {basis} within'
+    band = judged.get('tolerance_db')
+    if judged.get('role') == 'limit':
+        words += ' its ceiling'
+    elif isinstance(band, list) and len(band) == 2 and all(
+            _number(b) is not None for b in band):
+        words += f' {_number(band[0]):+g}/{_number(band[1]):+g} dB'
+    elif isinstance(judged.get('tolerance'), Mapping) and (
+            gate := _number(judged['tolerance'].get('gate_rms_error_pct'))) is not None:
+        words += f' the {gate:g}% rms gate'
+    else:
+        words += ' its tolerance'
+    worst = judged.get('worst')
+    first = worst[0] if isinstance(worst, list) and worst else None
+    if isinstance(first, Mapping):
+        hz, error = _number(first.get('hz')), _number(first.get('error_db'))
+        if hz is not None and error is not None:
+            words += f', worst {error:+.2f} dB at {hz:g} Hz'
+        else:
+            which = next((f'{k} {first[k]}' for k in ('pulse', 'play') if k in first), '')
+            how = next((f'{_number(first[k]):g}{unit}' for k, unit in
+                        (('rms_error_pct', '% rms error'), ('error_pct', '% error'),
+                         ('error_db', ' dB error'),
+                         ('global_srs_error_db', ' dB global error'),
+                         ('worst_error_db', ' dB error at its worst band'))
+                        if _number(first.get(k)) is not None), '')
+            band = _number(first.get('worst_band_hz'))
+            if how and band is not None:
+                how += f' ({band:g} Hz)'
+            if which or how:
+                words += ', worst ' + ' with '.join(w for w in (which, how) if w)
+    return words
+
+
+def outcome_summary_text(record: Any) -> str:
+    """The run's outcome summary (`end.json` `outcome`) in words: what
+    was met against the setup's tolerances on each control and limit
+    channel or part, the worst of each, the time at full level, and what
+    it was judged on."""
+    summary = getattr(record, 'outcome_summary', None)
+    if not isinstance(summary, Mapping):
+        return f'the outcome summary is {NOT_RECORDED}'
+    if summary.get('error'):
+        return f'the outcome summary could not be made: {summary["error"]}'
+    judged = [j for j in summary.get('judged') or [] if isinstance(j, Mapping)]
+    words = '; '.join(_judged_text(j) for j in judged)
+    on = summary.get('judged_on')
+    if not judged:
+        # A module with nothing to judge says why in `judged_on` itself.
+        words = str(on) if on else 'nothing was judged against a tolerance'
+    elif on:
+        words += f' (judged on {on})'
+    detail = summary.get('detail')
+    settling = _number(detail.get('settling_points')) if isinstance(detail, Mapping) else None
+    if settling:
+        words += (f'; {settling:g} point{"s" * (settling != 1)} in the controller\'s settle '
+                  'window, not judged')
+    earlier = detail.get('earlier_plays') if isinstance(detail, Mapping) else None
+    if isinstance(earlier, Mapping) and (plays := _number(earlier.get('plays'))):
+        within = _number(earlier.get('within'))
+        words += (f'; {plays:g} earlier play{"s" * (plays != 1)} at full level, not judged'
+                  + (f' ({within:g} within the gate)' if within is not None else ''))
+    held = _number(summary.get('full_level_s'))
+    if held is not None:
+        words += f'; {held:g} s at full level'
+    return words
+
+
 def survey_text(record: Any) -> str:
     """An Explorer run's survey: each frequency the tone visited with
     the control row's amplitude there, peak, and the highest point."""
@@ -731,6 +832,7 @@ FIELDS = {
     'notes': lambda r, f: f.notes,
     'start': lambda r, f: f.start.replace('T', ' ') or NOT_RECORDED,
     'outcome': lambda r, f: f.outcome_text.rstrip('.'),
+    'met': lambda r, f: outcome_summary_text(r),
     'level': lambda r, f: NOT_RECORDED if f.level_db is None else _db(f.level_db),
     'levels': lambda r, f: f.levels_text(),
     'interruptions': lambda r, f: f.interruptions_text(),

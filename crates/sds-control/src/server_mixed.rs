@@ -12,6 +12,7 @@ use crate::mixed::view::{self, LawState, RoleState, State, StationRef};
 use crate::mixed::{refuse, wrong_state, MixedRun};
 use crate::protocol::{self, num, MethodError};
 use crate::random::run::LevelTarget;
+use crate::session::Signed;
 use crate::station::{self, Selection, StationPlan};
 use crate::table;
 use crate::views::{self, Axis, Role, Scale, Series};
@@ -424,6 +425,7 @@ impl Service {
             laws,
             revision,
             devices,
+            by: self.sender(conn).await,
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -432,6 +434,13 @@ impl Service {
                 .get("override_ack")
                 .and_then(Value::as_str)
                 .map(str::to_owned);
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -530,7 +539,8 @@ impl Service {
                 if v.state != State::Review {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                run.ask(|reply| Cmd::Proceed { reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Proceed { by, reply }, w).await?;
                 Ok(state())
             }
             "mixed.level" => {
@@ -542,7 +552,8 @@ impl Service {
                     (_, Some(t)) => LevelTarget::To(t),
                     _ => unreachable!("checked above"),
                 };
-                let level = run.ask(|reply| Cmd::Level { target, reply }, w).await?;
+                let by = self.sender(conn).await;
+                let level = run.ask(|reply| Cmd::Level { target, by, reply }, w).await?;
                 Ok(json!({"level_db": num(config::round(level, 2))}))
             }
             "mixed.mode" => {
@@ -550,12 +561,14 @@ impl Service {
                     Some("manual") => RunMode::Manual,
                     _ => RunMode::Auto,
                 };
-                run.ask(|reply| Cmd::Mode { mode, reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Mode { mode, by, reply }, w).await?;
                 Ok(json!({"mode": crate::random::view::mode_name(mode)}))
             }
             "mixed.hold" | "mixed.resume" => {
                 let on = method == "mixed.hold";
-                run.ask(|reply| Cmd::Hold { on, reply }, w).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Hold { on, by, reply }, w).await?;
                 Ok(state())
             }
             "mixed.part" => {
@@ -592,11 +605,13 @@ impl Service {
                 let value = protocol::named_f64(params, "value")?.unwrap_or(0.0);
                 Self::mixed_adjust_check(&run.law.tones, &key, value)?;
                 let k = key.clone();
+                let by = self.sender(conn).await;
                 let got = run
                     .ask(
                         |reply| Cmd::Adjust {
                             key: k,
                             value,
+                            by,
                             reply,
                         },
                         w,

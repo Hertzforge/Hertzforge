@@ -16,6 +16,47 @@
     "elapsed_s": 30.0,
     "level_db": 0.0
   },
+  "outcome": {
+    "module": "classical_shock",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "The schedule finished.",
+    "duration_s": 30.0,
+    "full_level_s": null,
+    "all_within": true,
+    "judged_on": "every pulse fired at full level (results pulses)",
+    "judged": [
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "pulses",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance": "the pulse's tolerance band, velocity change and substitution, as the controller judged each pulse",
+        "worst": [
+          {
+            "pulse": 1,
+            "passed": true,
+            "error_pct": 0.4,
+            "peak_ratio": 0.9977,
+            "velocity_change_ratio": 0.9413,
+            "verdicts": {
+              "envelope": true,
+              "velocity": true,
+              "substitution": true
+            }
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": {
+      "pulses_fired": 2
+    }
+  },
   "streams": {
     "inputs": {
       "frames": 3840,

@@ -29,7 +29,8 @@ A run goes through these steps in order:
    response's lag behind the drive, which aligns every play after it. A mean coherence under the one
    asked for holds the run: nothing drives until a new run.
 4. **Review.** With the review hold on, the run waits with the identified system on screen. Nothing
-   plays until the operator proceeds.
+   plays until the operator proceeds. No pre-run check applies to time waveform replication yet, and
+   the review says so rather than showing nothing.
 5. **Seed.** The control law is built and gives the first drive. On the automatic ladder, a
    full-level drive the controller predicts over the drive ceiling ends the run here, before any
    play.
@@ -267,8 +268,8 @@ the stop's taper and the run ends. The same holds at the review hold and at the 
 | Outcome | Meaning |
 |---|---|
 | Completed | The playback schedule finished |
-| Stopped by the operator | Stop |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | The envelope's abort band, the drive ceiling (on a play, or predicted at full level before any play), the drive or response rms limit, a play's lag drifting past its allowance, the trusted bins covering too little of the reference, or a diverging error |
 | Stopped: a level did not meet its gate | A level spent its correction plays without meeting the gate, under the policy that ends the run |

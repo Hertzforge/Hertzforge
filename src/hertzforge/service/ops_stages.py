@@ -19,9 +19,9 @@ import numpy as np
 
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .ops_compare import FIRST, SECOND, TWO_PICKS, _loud_quiet, _refusing, _scale
+from .ops_compare import FIRST, SECOND, TWO_PICKS, _loud_quiet, _scale
 from .ops_project import PAGE, narrowed, picks_param
-from .protocol import refused
+from .protocol import refused, refusing
 from .waterfalls import axes, unit_text
 
 PAIRED_MODE = Param('mode', 'Show', 'enum', default='overlay',
@@ -52,7 +52,7 @@ def paired_stage(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['mode'] == 'ratio':
         from hertzforge.core.snr import signal_to_noise
 
-        x, rows, dofs, _dims = _refusing(signal_to_noise, loud, quiet)
+        x, rows, dofs, _dims = refusing(signal_to_noise, loud, quiet)
         if not dofs:
             raise refused(f'{loud_name} and {quiet_name} share no channel')
         with np.errstate(divide='ignore', invalid='ignore'):

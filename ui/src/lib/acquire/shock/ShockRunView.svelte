@@ -74,6 +74,7 @@
 	prefix="shock"
 	attrs={{ 'data-state': status?.state ?? '', 'data-phase': status?.phase ?? '', 'data-pulses': status?.pulses.fired ?? 0 }}
 	{verbs}
+	feasibility={status?.feasibility ?? null}
 	review="The identified system and its coherence are drawn; nothing fires until you proceed."
 	{cards}
 	{channels}

@@ -31,7 +31,7 @@ export const PLAYBACK_PHASE_WORDS: Record<PlaybackPhase, string> = {
 
 export const PLAYBACK_OUTCOME_WORDS: Record<PlaybackOutcome, string> = {
 	completed: 'Completed',
-	stopped: 'Stopped by the Operator',
+	stopped: 'Stopped on Command',
 	aborted: 'Aborted',
 	response_abort: 'Aborted: A Response Passed Its Limit',
 	drive_ceiling: 'Aborted: The Drive Passed Its Ceiling',

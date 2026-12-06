@@ -64,6 +64,169 @@
     },
     "overrides": []
   },
+  "outcome": {
+    "module": "mimo_random",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "The run completed its time at full level and stopped.",
+    "duration_s": 30.0,
+    "full_level_s": 3,
+    "all_within": true,
+    "judged_on": "the last loop at full level, loop 3 of control_sdm",
+    "judged": [
+      {
+        "index": 1,
+        "label": "Control 1",
+        "role": "control",
+        "basis": "lines",
+        "judged": 4,
+        "within": 4,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 164,
+            "error_db": 2.09,
+            "within": true
+          },
+          {
+            "hz": 162,
+            "error_db": 1.46,
+            "within": true
+          },
+          {
+            "hz": 166,
+            "error_db": 0.69,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -0.36,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "label": "Control 2",
+        "role": "control",
+        "basis": "lines",
+        "judged": 4,
+        "within": 4,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 162,
+            "error_db": 1.56,
+            "within": true
+          },
+          {
+            "hz": 164,
+            "error_db": 1.48,
+            "within": true
+          },
+          {
+            "hz": 166,
+            "error_db": -0.25,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -0.01,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "label": "Control 3",
+        "role": "control",
+        "basis": "lines",
+        "judged": 4,
+        "within": 4,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 162,
+            "error_db": 1.58,
+            "within": true
+          },
+          {
+            "hz": 164,
+            "error_db": 1.53,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -0.6,
+            "within": true
+          },
+          {
+            "hz": 166,
+            "error_db": -0.23,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "label": "Control 4",
+        "role": "control",
+        "basis": "lines",
+        "judged": 4,
+        "within": 4,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 166,
+            "error_db": -0.36,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": 0.27,
+            "within": true
+          },
+          {
+            "hz": 164,
+            "error_db": 0.27,
+            "within": true
+          },
+          {
+            "hz": 162,
+            "error_db": -0.26,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": {
+      "results": [
+        "control_sdm",
+        "drive_sdm"
+      ],
+      "loop_index": 3,
+      "why": "last loop at full level"
+    },
+    "detail": null
+  },
   "streams": {
     "inputs": {
       "frames": 128,

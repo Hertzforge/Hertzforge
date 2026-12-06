@@ -74,6 +74,11 @@ describe('the words', () => {
 		expect(endWords(end('completed', null))).toBe('Full level passed its pulses. At pulse 7, -3.0 dB.');
 		// a reason the shell does not know reads the service's own words
 		expect(endWords(end('fault', 'unknown'))).toMatch(/^the service words/);
+		// a stop or an abort reads the service's words, which name who sent it
+		const sent = (outcome: MimoShockEnd['outcome'], reason: string, message: string): MimoShockEnd => ({ outcome, reason, message, at_s: 20, level_db: -3, pulse: 6 });
+		expect(endWords(sent('operator_stop', 'operator', 'Stopped by Shell (controller).'))).toBe('Stopped by Shell (controller). At pulse 7, -3.0 dB.');
+		expect(endWords(sent('operator_abort', 'operator', 'Aborted by Agent (controller).'))).toBe('Aborted by Agent (controller). At pulse 7, -3.0 dB.');
+		expect(endWords(sent('operator_stop', 'operator_stop', 'Stopped by Shell (controller).'))).toMatch(/^Stopped by Shell \(controller\)\./);
 	});
 
 	it('names the abort line that ended the run, scaled or absolute', () => {

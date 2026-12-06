@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
 	 * A coherence as a map: frequency across, a row per channel, the coherence as color from 0 to 1,
-	 * as the report's coherence figure reads. The service sends every line; each is drawn across its
-	 * own bin, on a frequency axis made linear or log here and kept for coherences
+	 * as the report's coherence figure reads. The service sends every line and its bin's edges; each
+	 * is drawn across its own bin, on a frequency axis made linear or log here and kept for coherences
 	 * (`plotScales`). Where one pixel holds several lines it shows the lowest of them, so a dip in
 	 * coherence is never hidden by its neighbors. Pointing at a cell reads its channel, line and
 	 * value.
@@ -10,7 +10,7 @@
 	import type { HeatmapView } from '$lib/protocol/types';
 	import { cssVar, theme } from '$lib/theme/theme.svelte';
 	import { niceTicks } from './axes';
-	import { binEdges, drawnLines, frequencyAt, lineAt, place } from './coherenceMap';
+	import { drawnLines, frequencyAt, lineAt, place } from './coherenceMap';
 	import { formatFixed, formatTick } from './format';
 	import { labelStride } from './heatmap';
 	import { logTicks } from './logTicks';
@@ -27,6 +27,7 @@
 	let { view, showTitle = true, minHeight = 240, scaleOf }: Props = $props();
 
 	const LEFT = 112;
+	const NO_EDGES = new Float64Array(0);
 	const RIGHT = 12;
 	const AXIS = 34;
 
@@ -37,7 +38,7 @@
 
 	const rows = $derived(view.rows.ticks.length);
 	const lines = $derived(view.x_values.length);
-	const edges = $derived(binEdges(view.x_values));
+	const edges = $derived(view.edges ?? NO_EDGES);
 	const scalesAt = $derived(scaleKey(scaleOf ?? 'coherence', view.x.unit ?? ''));
 	const logX = $derived(scaleChoice(scalesAt).x ?? view.x.scale === 'log');
 	const drawn = $derived(drawnLines(edges, logX));

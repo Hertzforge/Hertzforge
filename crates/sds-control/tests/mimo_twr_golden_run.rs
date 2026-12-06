@@ -30,8 +30,9 @@ use support::{options, serve, Client};
 /// The most the golden folder may hold, bytes: over the 64 KiB of the other
 /// golden runs, for the 4 by 4 identification's transfer function matrix on
 /// 128 lines (16 KiB, and no fewer lines identifies the structure) and the
-/// engine's whole record in `end.json`.
-const MOST_BYTES: usize = 100 * 1024;
+/// engine's whole record in `end.json`; 112 KiB since the outcome summary in
+/// `end.json` took the folder from about 98 KiB to about 102 KiB.
+const MOST_BYTES: usize = 112 * 1024;
 
 /// The frames each shot keeps in the golden folder: 48, not 64, so the
 /// folder stays under [`MOST_BYTES`] with the trip's worst excursion, the
@@ -339,6 +340,7 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                 set(&mut v, &["run_uid"], json!("golden-mimo-twr"));
                 set(&mut v, &["at_unix"], json!(START_UNIX + 60.0));
                 set(&mut v, &["end", "at_s"], json!(30.0));
+                set(&mut v, &["outcome", "duration_s"], json!(30.0));
                 set(&mut v, &["summary", "elapsed_s"], json!(30.0));
                 engine_fixed(&mut v);
                 for s in ["inputs", "drives"] {
@@ -430,6 +432,17 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_twr_todays_code_writes_the_golden_run_folder() {
     let folder = golden_run().await;
+    // Control 1's correction play 2 is over its gate and play 3, the last at full
+    // level, is within it: the outcome judges the play the test ended with and
+    // reports the one before it.
+    let outcome = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(outcome["all_within"], true, "{outcome}");
+    assert_eq!(outcome["judged"][0]["judged"], 1, "{outcome}");
+    assert_eq!(outcome["judged"][0]["worst"][0]["play"], 3, "{outcome}");
+    let earlier = &outcome["detail"]["earlier_plays"];
+    assert_eq!(earlier["plays"], 1, "{outcome}");
+    assert_eq!(earlier["listed"][0]["play"], 2, "{outcome}");
+    assert_eq!(earlier["listed"][0]["passed"][0], false, "{outcome}");
     let got = normalized(&folder);
     let total: usize = got.values().map(Vec::len).sum();
     assert!(

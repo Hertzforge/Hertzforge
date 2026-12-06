@@ -20,7 +20,7 @@ from .mesh import SEE_THROUGH, drawn_mesh
 from .ops_project import MORE, MORE_RECORDS, RECORDS, _more_picks, _source, more_histories
 from .ops_scan import _colors
 from .parsing import parse_picks
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 LOW = Param('low', 'Band from', 'number', default=0.0, unit='Hz', min=0.0)
 HIGH = Param('high', 'Band to (0 with from 0: chosen)', 'number', default=0.0, unit='Hz',
@@ -442,14 +442,12 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
     clicked = _clicked(params)
     new_place = bool(params['seen']) and clicked != params['seen']
     if new_place or params['slide_by']:
-        try:
+        with core_refusals():
             before = project.motion_sensors(*names, **settings)
             if new_place:
                 node, along = nearest_slide(before, (params['x'], params['y'], params['z']))
             else:
                 node, along = _handle(before, params['handle']), params['slide_by']
-        except (TypeError, ValueError) as error:
-            raise refused(str(error)) from None
         if node is None:
             raise refused('no sensor of one axis has a position to slide along its axis')
         slides = dict(settings['slides'] or {})
@@ -457,15 +455,14 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
         settings['slides'] = slides
         params = {**params, 'seen': clicked, 'handle': node, 'slide_by': 0.0,
                   'slides': ', '.join(f'{n}: {d:.9g}' for n, d in slides.items())}
-    try:
-        recovered = project.motion_sensors(*names, **settings)
-    except NotClear as error:
-        # the preview draws what the refusal was judged on; Apply has nothing to make
-        if params['keep']:
-            raise refused(str(error)) from None
-        return _not_clear(title, error)
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
+    with core_refusals():
+        try:
+            recovered = project.motion_sensors(*names, **settings)
+        except NotClear as error:
+            # the preview draws what the refusal was judged on; Apply has nothing to make
+            if params['keep']:
+                raise
+            return _not_clear(title, error)
     turned = recovered.turned_only
     model = (_behind(project, params['model'], recovered, settings['known'])
              if params['model'] else None)
@@ -474,10 +471,8 @@ def geometry_from_motion(project: Any, params: dict[str, Any]) -> list[dict]:
         readings.append(v.row('Model', f'{params["model"]} is drawn behind the sensors, in the '
                               f'frame {settings["known"]} sets them in', None, 'info'))
     if params['keep']:
-        try:
+        with core_refusals():
             added = project.geometry_from_motion(*names, **settings)
-        except (TypeError, ValueError) as error:
-            raise refused(str(error)) from None
         readings.append(v.row('Created', added, None, 'pass'))
     else:
         readings.append(v.row('Not created', 'Apply adds the geometry' if not turned

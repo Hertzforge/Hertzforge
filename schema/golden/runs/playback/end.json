@@ -88,6 +88,26 @@
       "trip": null
     }
   },
+  "outcome": {
+    "module": "playback",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "the file played to its end and the post-roll was recorded",
+    "duration_s": 0.754,
+    "full_level_s": null,
+    "all_within": null,
+    "judged_on": "nothing: the file is played open loop, with no tolerance to judge",
+    "judged": [],
+    "spectra": null,
+    "detail": {
+      "played": {
+        "samples": 1024,
+        "of": 1024
+      }
+    }
+  },
   "streams": {
     "inputs": {
       "frames": 1536,

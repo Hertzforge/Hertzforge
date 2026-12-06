@@ -37,12 +37,14 @@ use crate::pulse::rails::{self, guarded, now_unix, Shared, Waited};
 use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
 use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::shock::config::LawFacts;
 use crate::station::{NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
 use hertzforge_twr::schedule::TwrRunMode;
 use hertzforge_twr::TwrLawFactory;
 use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
@@ -74,12 +76,14 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -87,21 +91,28 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Iterate {
+        by: String,
         reply: Reply<()>,
     },
     Play {
+        by: String,
         reply: Reply<()>,
     },
     Level {
         to: LevelMove,
+        by: String,
         reply: Reply<f64>,
     },
     Freeze {
         frozen: bool,
+        by: String,
     },
     Stop {
         outcome: &'static str,
@@ -218,8 +229,15 @@ struct Actor {
     shots_named: u64,
     /// Law calls written to the record so far.
     law_calls: usize,
+    /// For the outcome: the plays at full level, as gated.
+    full_plays: trec::OutcomeTally,
     /// The response alarm has been put in the log.
     alarm_logged: bool,
+    /// The requests from the service.
+    rx: Receiver<Cmd>,
+    /// Requests taken off `rx` early (while a play's freezes were looked for),
+    /// handled first, in the order they came.
+    deferred: VecDeque<Cmd>,
 }
 
 /// Start the run thread. Returns once the thread exists; the run is `configured`.
@@ -238,6 +256,7 @@ pub fn spawn(
             sim_speed: plan.sim_speed,
         };
         let engine = (plan.engine)(&ctx);
+        let plan_gate_pct = plan.cfg.gate_pct;
         let mut a = Actor {
             plan,
             shared,
@@ -250,7 +269,7 @@ pub fn spawn(
             hold_message: String::new(),
             cancelled: None,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
             record: None,
             record_status: None,
             run_uid: String::new(),
@@ -261,24 +280,27 @@ pub fn spawn(
             record_table: None,
             shots_named: 0,
             law_calls: 0,
+            full_plays: trec::outcome_plays(plan_gate_pct),
             alarm_logged: false,
+            rx,
+            deferred: VecDeque::new(),
         };
-        a.run(rx);
+        a.run();
     })
 }
 
 impl Actor {
-    fn run(&mut self, rx: Receiver<Cmd>) {
+    fn run(&mut self) {
         loop {
             match (self.view.state, self.view.phase) {
                 (State::Running, "sysid") => self.identify(),
                 (State::Running, _) => {
-                    if !self.between_plays(&rx) {
+                    if !self.between_plays() {
                         self.abandon();
                         return;
                     }
                 }
-                _ => match rx.recv() {
+                _ => match self.next_cmd(None) {
                     Ok(cmd) => self.handle(cmd),
                     Err(_) => {
                         self.abandon();
@@ -410,12 +432,12 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => match self.view.state {
+            Cmd::Proceed { by, reply } => match self.view.state {
                 State::Review => {
                     self.shared.add_log_data(
                         "note",
-                        "the operator reviewed identification and proceeded",
-                        Some(json!({"action": "proceed"})),
+                        format!("{by} reviewed identification and proceeded"),
+                        Some(json!({"action": "proceed", "by": by})),
                     );
                     let _ = reply.send(Ok(()));
                     self.proceed();
@@ -430,40 +452,32 @@ impl Actor {
                     let _ = reply.send(Err(wrong_state(&self.view, "Proceeding")));
                 }
             },
-            Cmd::Iterate { reply } => match self.may_iterate() {
+            Cmd::Iterate { by, reply } => match self.may_iterate() {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
                 // The answer goes once the play shows as in flight, so a second
                 // verb sent on it is refused rather than queued behind it.
-                Ok(()) => self.play_once(Some(reply)),
-            },
-            Cmd::Play { reply } => {
-                let r = self.play_cmd();
-                self.publish();
-                let _ = reply.send(r);
-            }
-            Cmd::Level { to, reply } => {
-                let r = self.level_cmd(to);
-                self.publish();
-                let _ = reply.send(r);
-            }
-            Cmd::Freeze { frozen } => {
-                if matches!(self.view.state, State::Running | State::Review) {
-                    let _ = self.call("freezing", |e| e.freeze(frozen));
-                    self.view.frozen = frozen;
+                Ok(()) => {
                     self.shared.add_log_data(
                         "note",
-                        if frozen {
-                            "the law's corrections are frozen; the drive in force replays"
-                        } else {
-                            "the law's corrections resume"
-                        },
-                        Some(json!({"action": if frozen { "freeze" } else { "resume" }})),
+                        format!("{by} asked for an iteration"),
+                        Some(json!({"action": "iterate", "by": by})),
                     );
-                    self.publish();
+                    self.play_once(Some(reply));
                 }
+            },
+            Cmd::Play { by, reply } => {
+                let r = self.play_cmd(&by);
+                self.publish();
+                let _ = reply.send(r);
             }
+            Cmd::Level { to, by, reply } => {
+                let r = self.level_cmd(to, &by);
+                self.publish();
+                let _ = reply.send(r);
+            }
+            Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
             Cmd::Stop { outcome, by, reply } => {
                 if self.view.state.is_live() {
                     self.stop_outcome = outcome;
@@ -486,7 +500,7 @@ impl Actor {
 
     // ---- arm and start ---------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -502,6 +516,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -518,7 +533,7 @@ impl Actor {
             ),
             Some(
                 json!({"action": "start", "drive_vrms": num(self.plan.cfg.sysid_drive_vrms),
-                        "duration_s": num(self.plan.cfg.sysid_duration_s)}),
+                        "duration_s": num(self.plan.cfg.sysid_duration_s), "by": by}),
             ),
         );
         if let Some(r) = self.record.as_ref() {
@@ -557,7 +572,8 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let root = ctx.records_root.clone();
         // The streams are recorded unless the setup leaves them out or the disk is
         // already under its free-space floor.
@@ -586,7 +602,7 @@ impl Actor {
             data_root: ctx.data_root,
             bind: ctx.bind,
             law: ctx.law,
-            ack: ack.clone(),
+            ack: ack.as_ref().map(|a| a.words.clone()),
             devices: ctx.devices,
             streams: streams_off.is_none(),
             stream_buffer_s: self.plan.record.stream_buffer_s,
@@ -613,8 +629,9 @@ impl Actor {
                 if let Some(ack) = &ack {
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {ack}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": ack})),
+                        format!("acknowledgement from {}: {}", ack.by, ack.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": ack.words, "by": ack.by})),
                     );
                 }
                 self.view.feasibility = Some(a.feasibility.clone());
@@ -651,7 +668,7 @@ impl Actor {
                     Some(json!({"class": self.view.station.class,
                                 "fs_hz": num(crate::shock::view::sig(a.fs_hz, 9)),
                                 "record_len": a.record_len, "section_start": a.section_start,
-                                "section_len": a.section_len})),
+                                "section_len": a.section_len, "by": by})),
                 );
                 Ok(())
             }
@@ -673,6 +690,9 @@ impl Actor {
         self.record_identification();
         if self.interrupted() {
             return;
+        }
+        if r.is_ok() {
+            self.prerun_checks();
         }
         match r {
             Err(e) => self.end("fault", None, Some(e.message)),
@@ -767,15 +787,74 @@ impl Actor {
 
     // ---- between plays and playing -----------------------------------------------
 
+    /// The next request, a deferred one first: waiting for one, for at most `wait`
+    /// when given.
+    fn next_cmd(&mut self, wait: Option<std::time::Duration>) -> Result<Cmd, RecvTimeoutError> {
+        if let Some(cmd) = self.deferred.pop_front() {
+            return Ok(cmd);
+        }
+        match wait {
+            Some(d) => self.rx.recv_timeout(d),
+            None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        }
+    }
+
+    /// The next request, a deferred one first, without waiting.
+    fn try_next_cmd(&mut self) -> Result<Cmd, TryRecvError> {
+        match self.deferred.pop_front() {
+            Some(cmd) => Ok(cmd),
+            None => self.rx.try_recv(),
+        }
+    }
+
+    /// A freeze sent while a play ran waited behind it: take it now, before an
+    /// end the play brought (the run's last play, a protection) closes the record,
+    /// so that its entry names its sender. Every other request keeps its turn; a
+    /// stop or an abort ends the looking, so a freeze sent after it is never
+    /// applied ahead of it.
+    fn take_freezes(&mut self) {
+        while let Ok(cmd) = self.rx.try_recv() {
+            match cmd {
+                Cmd::Freeze { frozen, by } => self.freeze(frozen, &by),
+                stop @ (Cmd::Stop { .. } | Cmd::Abort { .. }) => {
+                    self.deferred.push_back(stop);
+                    return;
+                }
+                other => self.deferred.push_back(other),
+            }
+        }
+    }
+
+    fn freeze(&mut self, frozen: bool, by: &str) {
+        if matches!(self.view.state, State::Running | State::Review) {
+            if self.call("freezing", |e| e.freeze(frozen)).is_none() {
+                // The engine failed: the run has ended on the fault.
+                return;
+            }
+            self.view.frozen = frozen;
+            self.shared.add_log_data(
+                "note",
+                if frozen {
+                    "the law's corrections are frozen; the drive in force replays"
+                } else {
+                    "the law's corrections resume"
+                },
+                Some(json!({"action": if frozen { "freeze" } else { "resume" },
+                            "by": by})),
+            );
+            self.publish();
+        }
+    }
+
     /// Wait between plays: take requests, and when a play is due (in `auto`, or
     /// through a playback `twr.play` began) play it. False when the service has
     /// dropped the run.
-    fn between_plays(&mut self, rx: &Receiver<Cmd>) -> bool {
+    fn between_plays(&mut self) -> bool {
         let pos = self.engine.position();
         let due =
             self.seeded && !pos.holding && (self.plan.cfg.mode == TwrRunMode::Auto || pos.playing);
         if !due {
-            match rx.recv_timeout(rails::POLL) {
+            match self.next_cmd(Some(rails::POLL)) {
                 Ok(cmd) => self.handle(cmd),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return false,
@@ -788,7 +867,7 @@ impl Actor {
         let signals = self.shared.signals.clone();
         let mut gone = false;
         let waited = rails::wait_until(Instant::now(), &signals, || loop {
-            match rx.try_recv() {
+            match self.try_next_cmd() {
                 Ok(cmd) => {
                     self.handle(cmd);
                     if self.view.state != State::Running {
@@ -840,7 +919,7 @@ impl Actor {
         Ok(())
     }
 
-    fn play_cmd(&mut self) -> Result<(), MethodError> {
+    fn play_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.plan.cfg.mode == TwrRunMode::Auto {
             return Err(wrong_mode("Playback"));
         }
@@ -869,7 +948,8 @@ impl Actor {
             "note",
             format!("playback begins at {}", level_words(pos.level_db)),
             Some(json!({"action": "play",
-                        "level_db": num(crate::shock::config::round(pos.level_db, 2))})),
+                        "level_db": num(crate::shock::config::round(pos.level_db, 2)),
+                        "by": by})),
         );
         Ok(())
     }
@@ -897,6 +977,12 @@ impl Actor {
             return;
         };
         self.forward_log();
+        // The play's own lines first, then a freeze sent while it ran.
+        self.take_freezes();
+        if self.view.state == State::Finished {
+            // A freeze failed in the engine and ended the run on the fault.
+            return;
+        }
         let played = match r {
             Ok(p) => p,
             Err(e) => {
@@ -949,7 +1035,11 @@ impl Actor {
             }
             return;
         }
+        // A play a protection cut short has no row; at full level it is the
+        // play the test ended on.
+        trec::outcome_cut(&mut self.full_plays, &facts);
         if let Some(row) = played.row {
+            trec::outcome_push(&mut self.full_plays, &row);
             self.view.plays.done += 1;
             self.view.last_play = Some(row.clone());
             self.data.add_play(row, played.records);
@@ -1113,6 +1203,19 @@ impl Actor {
         Some(ordinal)
     }
 
+    /// The pre-run checks, once the identification is done: none applies to a
+    /// replication yet (its drive is predicted only once the law is seeded), and
+    /// the state and the log say so.
+    fn prerun_checks(&mut self) {
+        let checks = vec![crate::prerun::none_apply("time waveform replication")];
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(std::sync::Arc::new(checks));
+    }
+
     /// The identification's transfer function and coherence, and the lag every
     /// play is aligned at, once it is done.
     fn record_identification(&self) {
@@ -1232,10 +1335,26 @@ impl Actor {
                    "law_calls": self.law_calls, "level_db": self.view.level_db,
                    "t_s": self.view.t_s}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            trec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.full_plays,
+                self.view.plays.playback,
+                self.record_grid.0,
+            )
+            .judged_index(self.control.0)
+        });
         r.finish(end);
     }
 
-    fn level_cmd(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, to: LevelMove, by: &str) -> Result<f64, MethodError> {
         // In `auto` a level moves only from the hold a failed gate leaves under the
         // `hold` policy.
         if self.plan.cfg.mode == TwrRunMode::Auto && self.view.phase != "holding" {
@@ -1318,7 +1437,7 @@ impl Actor {
             "level",
             format!("level {}", level_words(level)),
             Some(json!({"action": "level",
-                        "level_db": num(crate::shock::config::round(level, 2))})),
+                        "level_db": num(crate::shock::config::round(level, 2)), "by": by})),
         );
         Ok(level)
     }
@@ -1351,7 +1470,8 @@ impl Actor {
             .ended_by()
             .unwrap_or_else(|| self.stopped_by.clone());
         let engine = &mut self.engine;
-        let _ = guarded(|| engine.abort("the operator aborted"));
+        let reason = format!("aborted by {by}");
+        let _ = guarded(|| engine.abort(&reason));
         self.end("operator_abort", None, Some(format!("Aborted by {by}.")));
     }
 

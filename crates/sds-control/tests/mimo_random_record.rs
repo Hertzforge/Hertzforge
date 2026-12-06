@@ -189,6 +189,15 @@ async fn a_mimo_random_run_leaves_a_complete_self_describing_folder() {
 
     // The end, and the loops it counts.
     assert_eq!(ended["end"]["outcome"], "completed");
+    let o = &ended["outcome"];
+    // The time at full level and the duration are on one clock.
+    let (d, f) = (
+        o["duration_s"].as_f64().unwrap(),
+        o["full_level_s"].as_f64().unwrap(),
+    );
+    assert!(f > 0.0 && f <= d, "{o}");
+    assert!(o["detail"].get("full_level_s_measured").is_none(), "{o}");
+
     let loops = read_lines(&folder.join("results/drive_spectra.jsonl"));
     assert_eq!(
         loops.len() as u64,
@@ -295,9 +304,12 @@ async fn the_mimo_random_log_is_on_disk_before_the_run_ends() {
     let ended = read_json(&folder.join("end.json"));
     assert_eq!(ended["end"]["outcome"], "operator_abort", "{ended}");
     let log = read_lines(&folder.join("log.jsonl"));
-    assert!(log
-        .iter()
-        .any(|e| e["text"].as_str().unwrap().starts_with("operator_abort by")));
+    assert!(log.iter().any(|e| e["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("abort requested by")));
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&log, &ended));
 }
 
 /// The drive does not wait on the disk: a record whose writer waits two seconds

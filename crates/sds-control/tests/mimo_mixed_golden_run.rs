@@ -18,6 +18,19 @@ use support::mmix_golden::{golden_dir, golden_run, normalized, MOST_BYTES};
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn mimo_mixed_todays_code_writes_the_golden_run_folder() {
     let (folder, _end) = golden_run().await;
+    // Band b1 is folded into the floor: the floor is judged against the floor
+    // law's own reference (floor plus band), and every control's floor is within.
+    let end: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.join("end.json")).unwrap()).unwrap();
+    let outcome = &end["outcome"];
+    assert_eq!(outcome["all_within"], true, "{outcome}");
+    for j in outcome["judged"].as_array().unwrap() {
+        if j["label"] == "floor" {
+            assert_eq!(j["includes"], serde_json::json!(["b1"]), "{j}");
+            assert_eq!(j["within"], j["judged"], "{j}");
+        }
+        assert_ne!(j["label"], "b1", "a folded band is not judged apart: {j}");
+    }
     let got = normalized(&folder, false);
     let total: usize = got.values().map(Vec::len).sum();
     if std::env::var_os("HERTZFORGE_SHOW_GOLDEN_SIZES").is_some() {

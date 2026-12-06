@@ -242,6 +242,8 @@ fn mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_state
     let t = e.play().unwrap().trip.clone().unwrap();
     assert_eq!(t.kind, TripKind::Operator);
     assert_eq!(e.end().unwrap().outcome, Outcome::OperatorAbort);
+    // An abort is a command; the host names who sent it.
+    assert_eq!(e.end().unwrap().detail, "aborted on command");
     // The abort is not on the record's time line: it is measured from the
     // read the operator raised it on.
     let first = played_before_runs(&e) + 1;

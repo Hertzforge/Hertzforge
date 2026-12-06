@@ -19,9 +19,12 @@ use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::rails::Shared;
 use crate::random::record as run_ids;
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::station::{self, NiScanner, StationPlan};
 use hertzforge_channel_table::ChannelTable;
-use hertzforge_recorder::service::{EndCause, Mark, RecState, RecStatus};
+use hertzforge_recorder::service::{
+    EndCause, Mark, RecState, RecStatus, RecordingBegun, SessionRecording,
+};
 use hertzforge_recorder::RecorderService;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -104,6 +107,27 @@ impl Handoff {
     }
 }
 
+/// The station frame a command took effect at: `None` before the first batch.
+type CommandFrame = Option<u64>;
+
+/// The station frame a command took effect at: none before the first batch, as
+/// for every entry made then.
+fn command_frame(st: &RecStatus) -> CommandFrame {
+    frame_after(st.batches, st.station_frames)
+}
+
+/// The station frame after `batches` batches of `station_frames` frames in all:
+/// none before the first.
+fn frame_after(batches: u64, station_frames: u64) -> Option<u64> {
+    (batches > 0).then_some(station_frames)
+}
+
+/// The frame an entry kept with its facts goes to the record with: a command's
+/// own (`Some`, none before the first batch), or `now` for one that kept none.
+fn entry_frame(kept: Option<CommandFrame>, now: Option<u64>) -> Option<u64> {
+    kept.unwrap_or(now)
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     match m.lock() {
         Ok(g) => g,
@@ -172,6 +196,8 @@ pub struct StartContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// How the run's record is written.
     pub record: RecordOptions,
+    /// Who sent the start.
+    pub by: String,
 }
 
 /// What the pump and the run's thread hand on for the display.
@@ -230,6 +256,10 @@ pub struct RecorderRun {
     started: AtomicBool,
     stop: AtomicU8,
     stop_cause: Mutex<Option<&'static str>>,
+    /// The facts of the start, command, stop and end entries for the record, by
+    /// each entry's log sequence number, with the station frame a command took
+    /// effect at: the pump forwards the wire log to the record itself.
+    entry_data: Mutex<Vec<(u64, Value, Option<CommandFrame>)>>,
     /// The run folder, once made.
     folder: Mutex<Option<PathBuf>>,
     /// Recordings saved since the last arm.
@@ -265,6 +295,7 @@ impl RecorderRun {
             started: AtomicBool::new(false),
             stop: AtomicU8::new(NONE),
             stop_cause: Mutex::new(None),
+            entry_data: Mutex::new(Vec::new()),
             folder: Mutex::new(None),
             saved_at_arm: Mutex::new(0),
             handoff: Handoff::default(),
@@ -525,6 +556,7 @@ impl RecorderRun {
             for e in self.shared.log_since(log_written).0.iter() {
                 record.log().append(log_entry(e, None, None));
             }
+            put_outcome(&mut end, self.shared.ended_by().as_deref());
             record.finish(end);
             return Err(err);
         }
@@ -551,14 +583,19 @@ impl RecorderRun {
             folder: folder.display().to_string(),
             problem: None,
         });
-        self.shared
-            .add_log("state", format!("running, {}", v.phase));
+        self.command_entry(
+            "state",
+            format!("running, {}: a start command from {}", v.phase, ctx.by),
+            json!({"action": "start", "by": ctx.by}),
+            None,
+        );
         // The entries made before the first batch, to the record now: the station has
         // delivered no frame yet.
         let (entries, log_written) = self.shared.log_since(log_written);
         let to_record = record.log();
         for e in &entries {
-            to_record.append(log_entry(e, None, None));
+            let data = self.take_entry_data(e.seq).map(|(d, _)| d);
+            to_record.append(log_entry(e, None, data));
         }
         self.publish(v);
 
@@ -681,10 +718,21 @@ impl RecorderRun {
         if !self.started() || self.service().is_none() && self.view().state == State::Configured {
             return;
         }
-        self.shared.add_log(
-            "state",
-            format!("stop began: {}", if abort { "abort" } else { cause }),
-        );
+        // A stop or an abort sent by someone names them; the service's own stop
+        // names its cause.
+        let by = self.shared.ended_by();
+        let sender = || by.as_deref().unwrap_or(UNNAMED_SENDER);
+        let text = match (abort, cause) {
+            (true, _) => format!("stop began: an abort command from {}", sender()),
+            (false, "operator") => format!("stop began: a stop command from {}", sender()),
+            _ => format!("stop began: {cause}"),
+        };
+        let seq = self.shared.add_log_seq("state", text);
+        lock(&self.entry_data).push((
+            seq,
+            json!({"action": if abort { "abort" } else { "stop" }, "cause": cause, "by": by}),
+            None,
+        ));
         let mut v = (*self.view()).clone();
         if v.state == State::Running {
             v.stop = Some(cause);
@@ -697,6 +745,29 @@ impl RecorderRun {
     // -----------------------------------------------------------------------------
     // The verbs. Each takes the service lock: the server runs them on the blocking pool.
     // -----------------------------------------------------------------------------
+
+    /// An entry with its facts for the record, and the station frame a command
+    /// took effect at (`Some(None)`: before the first batch, no frame; `None`: the
+    /// frame when the entry reaches the record).
+    fn command_entry(
+        &self,
+        kind: &'static str,
+        text: String,
+        data: Value,
+        frame: Option<CommandFrame>,
+    ) {
+        let seq = self.shared.add_log_seq(kind, text);
+        lock(&self.entry_data).push((seq, data, frame));
+    }
+
+    /// The facts and frame kept for the entry numbered `seq`, taken.
+    fn take_entry_data(&self, seq: u64) -> Option<(Value, Option<CommandFrame>)> {
+        let mut d = lock(&self.entry_data);
+        d.iter().position(|(s, ..)| *s == seq).map(|i| {
+            let (_, data, frame) = d.remove(i);
+            (data, frame)
+        })
+    }
 
     /// Publish the phase a verb has just made, so a state read after its answer
     /// shows it.
@@ -720,7 +791,7 @@ impl RecorderRun {
         self.service().ok_or_else(|| wrong_state(&v, verb))
     }
 
-    pub fn arm(&self) -> Result<Value, MethodError> {
+    pub fn arm(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode == Mode::Start {
             return Err(wrong_mode(&v, "recorder.arm"));
@@ -735,10 +806,16 @@ impl RecorderRun {
         let st = s.status(0);
         *lock(&self.saved_at_arm) = st.recordings_saved;
         self.note_phase(s.state());
+        self.command_entry(
+            "note",
+            format!("armed: an arm command from {by}"),
+            json!({"action": "arm", "by": by}),
+            Some(command_frame(&st)),
+        );
         Ok(json!({"pre_frames": st.pre_frames_asked, "held_frames": st.pre_frames_held}))
     }
 
-    pub fn disarm(&self) -> Result<Value, MethodError> {
+    pub fn disarm(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode == Mode::Start {
             return Err(wrong_mode(&v, "recorder.disarm"));
@@ -751,10 +828,16 @@ impl RecorderRun {
         s.disarm()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.disarm ({e})")))?;
         self.note_phase(s.state());
+        self.command_entry(
+            "note",
+            format!("disarmed: a disarm command from {by}"),
+            json!({"action": "disarm", "by": by}),
+            Some(command_frame(&s.status(0))),
+        );
         Ok(Value::Null)
     }
 
-    pub fn record(&self) -> Result<Value, MethodError> {
+    pub fn record(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode != Mode::Manual {
             return Err(wrong_mode(&v, "recorder.record"));
@@ -766,11 +849,18 @@ impl RecorderRun {
         }
         s.record_now()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.record ({e})")))?;
-        let now = s
-            .status(0)
+        let st = s.status(0);
+        let at = command_frame(&st);
+        let now = st
             .recording
             .ok_or_else(|| MethodError::internal("the recording did not begin"))?;
         self.note_phase(s.state());
+        self.command_entry(
+            "recording",
+            format!("{}: a record command from {by}", now.name),
+            json!({"action": "record", "recording": now.name, "by": by}),
+            Some(at),
+        );
         Ok(json!({
             "name": now.name,
             "station_frame": now.trigger_station_frame,
@@ -778,7 +868,7 @@ impl RecorderRun {
         }))
     }
 
-    pub fn cut(&self) -> Result<Value, MethodError> {
+    pub fn cut(&self, by: &str) -> Result<Value, MethodError> {
         let v = self.view();
         if v.mode == Mode::Level {
             return Err(wrong_mode(&v, "recorder.cut"));
@@ -786,12 +876,19 @@ impl RecorderRun {
         let svc = self.running("recorder.cut")?;
         let mut s = self.handoff.take(&svc);
         let st = s.status(0);
+        let at = command_frame(&st);
         let Some(now) = st.recording.filter(|_| s.state() == RecState::Recording) else {
             return Err(wrong_state(&self.view(), "recorder.cut"));
         };
         s.stop_recording()
             .map_err(|e| wrong_state(&self.view(), &format!("recorder.cut ({e})")))?;
         self.note_phase(s.state());
+        self.command_entry(
+            "recording",
+            format!("{} cut: a cut command from {by}", now.name),
+            json!({"action": "cut", "recording": now.name, "by": by}),
+            Some(at),
+        );
         Ok(json!({
             "name": now.name,
             "last_station_frame": st.station_frames.saturating_sub(1),
@@ -820,7 +917,7 @@ impl RecorderRun {
         // The facts of the log's mark entries, by their place in the log, until written.
         let mut mark_data: HashMap<u64, (Value, u64)> = HashMap::new();
         let mut declared: Vec<String> = Vec::new();
-        let mut known_recording: Option<String> = None;
+        let mut began_logged = 0usize;
         let mut saved_logged = 0usize;
         let mut driver_warnings = 0u64;
         loop {
@@ -833,12 +930,13 @@ impl RecorderRun {
                 driver_warnings += 1;
                 self.shared.add_log("note", format!("driver: {w}"));
             }
-            let (st, fs, floor, marks, spectra, frf, saved, stats) = {
+            let (st, fs, floor, marks, begun, spectra, frf, saved, stats) = {
                 let mut s = self.handoff.take(svc);
                 let st = s.status(free.unwrap_or(0));
                 let fs = s.actual_rate_hz();
                 let floor = s.floor_bytes();
                 let marks: Vec<Mark> = s.marks()[marks_sent..].to_vec();
+                let begun: Vec<RecordingBegun> = s.begun()[began_logged..].to_vec();
                 let acq_df = fs
                     / f64::from(self.wire.analysis.decimation as u32)
                     / self.wire.analysis.block as f64;
@@ -846,7 +944,17 @@ impl RecorderRun {
                 let frf = s.frf();
                 let saved = s.report_data().recordings;
                 let stats = s.row_stats();
-                (st, fs, floor, marks, (acq_df, spectra), frf, saved, stats)
+                (
+                    st,
+                    fs,
+                    floor,
+                    marks,
+                    begun,
+                    (acq_df, spectra),
+                    frf,
+                    saved,
+                    stats,
+                )
             };
             // Marks to the log, each entry with the mark's own facts for the record.
             if !marks.is_empty() {
@@ -858,42 +966,26 @@ impl RecorderRun {
                     mark_data.insert(seq, (data, mark_frame(m)));
                 }
             }
-            let now_name = st.recording.as_ref().map(|r| r.name.clone());
-            if now_name != known_recording {
-                if let Some(r) = &st.recording {
-                    self.shared.add_log(
-                        "recording",
-                        format!(
-                            "{} began at station frame {}{}",
-                            r.name,
-                            r.trigger_station_frame,
-                            if r.pre_frames > 0 {
-                                format!(" (pre-window {} frames)", r.pre_frames)
-                            } else {
-                                String::new()
-                            }
-                        ),
-                    );
+            // Each recording's begin, then its save, in the order they happened. The
+            // service lists every recording begun, so one that begins and is saved
+            // between two passes is logged as begun all the same.
+            let mut b = 0usize;
+            loop {
+                let next_saved = saved.get(saved_logged);
+                // A save is logged once its recording's begin is.
+                let saved_first =
+                    next_saved.is_some_and(|r| !begun[b..].iter().any(|n| n.name == r.name));
+                if let (false, Some(n)) = (saved_first, begun.get(b)) {
+                    self.shared.add_log("recording", began_words(n));
+                    b += 1;
+                } else if let Some(r) = next_saved {
+                    self.shared.add_log("recording", saved_words(r, fs));
+                    saved_logged += 1;
+                } else {
+                    break;
                 }
-                known_recording = now_name;
             }
-            for r in &saved[saved_logged..] {
-                self.shared.add_log(
-                    "recording",
-                    format!(
-                        "{} saved: {} frames, {} s, {}",
-                        r.name,
-                        r.frames,
-                        num(round(r.frames as f64 / fs.max(1e-9), 3)),
-                        if r.gaps.is_empty() {
-                            "no gaps".to_owned()
-                        } else {
-                            format!("{} gap(s)", r.gaps.len())
-                        }
-                    ),
-                );
-            }
-            saved_logged = saved.len();
+            began_logged += b;
             // Every recording begun is declared in the manifest as a stream, in the order
             // they began (one begun and saved between two passes included).
             let mut begun: Vec<String> = saved.iter().map(|r| r.name.clone()).collect();
@@ -943,13 +1035,15 @@ impl RecorderRun {
             let v = self.compose(&st, fs, floor, free, driver_warnings, done);
             // The log to the record, each entry with the station frame now (a mark's
             // own), and a mark's facts.
-            let frame = (st.batches > 0).then_some(st.station_frames);
+            let frame = frame_after(st.batches, st.station_frames);
             let forward = |log_written: &mut u64, mark_data: &mut HashMap<u64, (Value, u64)>| {
                 let (entries, next) = self.shared.log_since(*log_written);
                 for e in &entries {
-                    let (data, at) = match mark_data.remove(&e.seq) {
-                        Some((d, f)) => (Some(d), Some(f)),
-                        None => (None, frame),
+                    let kept = self.take_entry_data(e.seq);
+                    let (data, at) = match (mark_data.remove(&e.seq), kept) {
+                        (Some((d, f)), _) => (Some(d), Some(f)),
+                        (None, Some((d, f))) => (Some(d), entry_frame(f, frame)),
+                        (None, None) => (None, frame),
                     };
                     log.append(log_entry(e, at, data));
                 }
@@ -987,6 +1081,7 @@ impl RecorderRun {
                     ),
                 );
                 end.insert("streams".into(), records::end_streams(&streams_dir));
+                put_outcome(&mut end, self.shared.ended_by().as_deref());
                 let status = record.status();
                 record.finish(end);
                 // The finished state is published once the record says so: `end.json`
@@ -1135,8 +1230,15 @@ impl RecorderRun {
                     EndCause::Fault => ("fault", f.message.clone()),
                 };
                 if v.end.is_none() {
-                    self.shared
-                        .add_log("state", format!("ended {outcome}: {message}"));
+                    // A write failure or a fault: nobody sent this end.
+                    let seq = self
+                        .shared
+                        .add_log_seq("state", format!("ended {outcome}: {message}"));
+                    lock(&self.entry_data).push((
+                        seq,
+                        json!({"outcome": outcome, "by": null}),
+                        None,
+                    ));
                 }
                 v.end = Some(End {
                     outcome,
@@ -1155,7 +1257,7 @@ impl RecorderRun {
                 let by = self
                     .shared
                     .ended_by()
-                    .unwrap_or_else(|| "the operator".into());
+                    .unwrap_or_else(|| UNNAMED_SENDER.into());
                 let (outcome, message) = if stop == ABORT {
                     (
                         "operator_abort",
@@ -1181,8 +1283,11 @@ impl RecorderRun {
                     }
                 };
                 if v.end.is_none() {
-                    self.shared
-                        .add_log("state", format!("ended {outcome}: {message}"));
+                    // A stop, an abort or the service's safe stop: each was sent.
+                    let seq = self
+                        .shared
+                        .add_log_seq("state", format!("ended {outcome}: {message}"));
+                    lock(&self.entry_data).push((seq, json!({"outcome": outcome, "by": by}), None));
                 }
                 v.state = State::Finished;
                 v.end = Some(End {
@@ -1269,9 +1374,48 @@ fn log_entry(e: &crate::random::run::LogEntry, frame: Option<u64>, data: Option<
     v
 }
 
+/// The run's outcome (`end.json` `outcome`): a recording judges nothing, so
+/// it carries the end's reason, who sent a stop, an abort or a safe stop
+/// (`by`), and the run's duration only.
+fn put_outcome(end: &mut serde_json::Map<String, Value>, by: Option<&str>) {
+    let ended = end.get("end").cloned().unwrap_or(Value::Null);
+    crate::record::outcome::insert(end, || {
+        crate::record::outcome::Outcome::new("recorder", &ended).by(by)
+    });
+}
+
 /// The state's `end`, for `end.json`.
 fn view_end_json(v: &RecorderView) -> Value {
     v.end.as_ref().map_or(Value::Null, End::to_json)
+}
+
+/// A recording's begin in words, for the log.
+fn began_words(r: &RecordingBegun) -> String {
+    format!(
+        "{} began at station frame {}{}",
+        r.name,
+        r.trigger_station_frame,
+        if r.pre_frames > 0 {
+            format!(" (pre-window {} frames)", r.pre_frames)
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// A saved recording in words, for the log, at the station's rate `fs`.
+fn saved_words(r: &SessionRecording, fs: f64) -> String {
+    format!(
+        "{} saved: {} frames, {} s, {}",
+        r.name,
+        r.frames,
+        num(round(r.frames as f64 / fs.max(1e-9), 3)),
+        if r.gaps.is_empty() {
+            "no gaps".to_owned()
+        } else {
+            format!("{} gap(s)", r.gaps.len())
+        }
+    )
 }
 
 /// The station frame a mark was made at.
@@ -1324,6 +1468,22 @@ pub fn mark_words(m: &Mark) -> (&'static str, String) {
 #[cfg(test)]
 mod recorder_handoff_tests {
     use super::*;
+
+    /// A command before the first batch has no frame, as every entry made then,
+    /// whichever frame the record takes it at; one after has the frame it took
+    /// effect at.
+    #[test]
+    fn recorder_a_command_before_the_first_batch_has_no_frame() {
+        let before = frame_after(0, 0);
+        assert_eq!(before, None);
+        assert_eq!(entry_frame(Some(before), Some(4_000)), None);
+        let after = frame_after(1, 2_000);
+        assert_eq!(after, Some(2_000));
+        assert_eq!(entry_frame(Some(after), Some(4_000)), Some(2_000));
+        // An entry that kept no frame takes the frame it reaches the record at.
+        assert_eq!(entry_frame(None, Some(4_000)), Some(4_000));
+        assert_eq!(entry_frame(None, None), None);
+    }
 
     /// The lock held by this same service (a run just finishing) is waited for, not refused.
     #[test]

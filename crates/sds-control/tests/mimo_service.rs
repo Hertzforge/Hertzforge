@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, Client};
+use support::{logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(600);
 const FS: f64 = 4096.0;
@@ -284,6 +284,15 @@ async fn a_real_run_goes_from_setup_to_full_level_and_a_ramped_stop() {
     let done = wait_mimo(&mut obs, "the end", |d| d["state"] == "finished").await;
     assert_eq!(done["end"]["outcome"], "operator_stop", "{done}");
     assert_eq!(done["phase"], "stopped");
+    // No text words the sender of the stop or the abort as the operator.
+    let log = record_log(&done).await;
+    support::names_no_operator(&support::texts_of(&log, &done));
+    // The new predictions and the proceed name the seat holder that asked.
+    support::assert_sent_by(
+        &log,
+        &[("action", "iterate_prediction"), ("action", "proceed")],
+        "Shell (controller)",
+    );
     let i = obs
         .wait_for("the report", LONG, |e| e.topic() == "mimo_random.report")
         .await;
@@ -555,7 +564,11 @@ async fn an_identification_set_is_saved_loaded_into_a_later_run_and_refused_on_a
     schema.assert_valid(&saved, Some("mimoIdentificationResult"));
     assert!(saved["identification"]["frames"].as_u64().unwrap() >= 64);
     c.ok("mimo_random.stop", json!({})).await;
-    wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    let end = wait_mimo(&mut c, "the end", |d| d["state"] == "finished").await;
+    // The end names the seat holder that sent the stop.
+    let log = record_log(&end).await;
+    let last = logged(&log, "outcome", "operator_stop");
+    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
 
     // The same setup again: the set loads, and the start goes straight to the gates.
     c.ok("mimo_random.setup", json!({"setup": s})).await;

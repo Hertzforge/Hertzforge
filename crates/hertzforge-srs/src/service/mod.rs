@@ -1048,7 +1048,8 @@ impl SrsShockService {
         self.arm_drive()
     }
 
-    /// Operator reviewed the system ID and chose to PROCEED.
+    /// The system ID was reviewed and the run PROCEEDS. The log line names no
+    /// sender: the host that called this logs who sent the proceed, if anyone did.
     ///
     /// Valid only from [`RunState::AwaitingReview`]; from anywhere else this is a
     /// refusal rather than a no-op, because "proceed" arriving in a state that
@@ -1094,7 +1095,7 @@ impl SrsShockService {
             )));
         }
         self.log.push(EventKind::Note {
-            text: "operator reviewed the system ID and proceeded".into(),
+            text: "the system ID review hold released; proceeding".into(),
         });
         self.arm_drive()
     }

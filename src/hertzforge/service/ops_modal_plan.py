@@ -28,22 +28,9 @@ from .op_progress import hook
 from .ops_model import _family, _groups
 from .ops_project import MATCH as TOLERANCE
 from .ops_project import _shape_view
-from .parsing import parse_id_runs, parse_optional_picks
-from .protocol import refused
+from .parsing import parse_id_runs, parse_optional_picks, picks_text
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
-
-
-def _runs(indices: Any) -> str:
-    """0-based indices named by number from 1, run together where they
-    follow on: '7-9, 11'."""
-    runs: list[list[int]] = []
-    for n in sorted(int(m) + 1 for m in indices):
-        if runs and n == runs[-1][-1] + 1:
-            runs[-1].append(n)
-        else:
-            runs.append([n])
-    return ', '.join(f'{r[0]}' if len(r) == 1 else f'{r[0]}-{r[-1]}' for r in runs)
-
 
 # ---- Plan Instrumentation ---------------------------------------------------------
 
@@ -117,6 +104,7 @@ def _sensor_view(title: str, geometry: Any, shapes: Any, modes: list[int],
     `surfaces` is (found, offered ids, kept ids, params): the model's
     faces are then its surfaces', and a click on one leaves it out or puts
     it back, as a click does in the pane."""
+    from hertzforge.core.geometry import point_extent
     from hertzforge.drawing.viz.geometry import dof_arrow_length
 
     drawn, triangles, lines = drawn_mesh(geometry)
@@ -129,8 +117,7 @@ def _sensor_view(title: str, geometry: Any, shapes: Any, modes: list[int],
     seat_rows = np.array([row_of[int(places.source[k])] for k in seats], dtype=np.int64)
     leg_rows = np.array([row_of[int(places.source[k])] for k, _axis in legs], dtype=np.int64)
     points = xyz[drawn]
-    extent = float(np.sqrt(((points - points.mean(axis=0)) ** 2).sum(axis=1).max())) or 1.0
-    length = dof_arrow_length(xyz[seat_rows], extent)
+    length = dof_arrow_length(xyz[seat_rows], point_extent(points))
     tips = xyz[leg_rows] + length * np.array([frames[k][axis] for k, axis in legs])
     seat_index = {k: len(drawn) + n for n, k in enumerate(seats)}
     first_tip = len(drawn) + len(seats)
@@ -227,12 +214,10 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
     directions = _useful_directions(blocks)
     if opened:
         triaxial = -(-len(modes) // directions) + 1
-    try:
+    with core_refusals():
         placement = effective_independence(blocks, triaxial, uniaxial, axes=axes,
                                            allowed=measured, sources=places.source,
                                            lowest=lowest_first(shapes, modes))
-    except ValueError as error:
-        raise refused(str(error)) from None
     plan = assemble(shapes, modes, places, blocks, placement)
     mac = plan.shapes.auto_mac()
     worst = float((mac - np.diag(np.diag(mac))).max()) if len(modes) > 1 else 0.0
@@ -241,7 +226,7 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
                                                       max(modes, key=shapes.frequency.__getitem__)))
     how = ('every mode above 0 Hz' if modes == elastic(shapes) else 'the modes named')
     rows = [v.row('Shape set', f'{source}, on {geometry_name}', None, 'info'),
-            v.row('Measuring', f'{len(modes)} mode{"s" * (len(modes) != 1)} ({_runs(modes)}), '
+            v.row('Measuring', f'{len(modes)} mode{"s" * (len(modes) != 1)} ({picks_text(modes)}), '
                   f'{low:,.4g} to {high:,.4g} Hz: {how}', None, 'info'),
             v.row('Surfaces', f'sensors on {len(kept)} of {len(offered)}', None, 'info'),
             v.row('Sensors', f'{len(placement.triaxial)} tri-axial and '
@@ -258,18 +243,16 @@ def plan_instrumentation(project: Any, params: dict[str, Any]) -> list[dict]:
         left = [m for k, m in enumerate(modes) if k not in set(placement.planned.tolist())]
         rows.append(v.row('Warning', f'{len(placement.planned)} directions for {len(modes)} '
                           f'modes, planned for the lowest {len(placement.planned)}; modes '
-                          f'{_runs(left)} cannot be told apart by these sensors', None, 'warn'))
+                          f'{picks_text(left)} cannot be told apart by these sensors', None, 'warn'))
     if params['keep']:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore', FewerDirectionsWarning)
-            try:
+            with core_refusals():
                 added = project.plan_instrumentation(
                     source, triaxial, uniaxial, modes=modes,
                     groups=None if every_group else groups, surfaces=kept, edge_angle=angle,
                     axes=list(axes), name=base, edge_distance=distance, unit='m',
                     progress=hook())
-            except ValueError as error:
-                raise refused(str(error)) from None
         rows.append(v.row('Kept', f'{added["geometry"]}, {added["channels"]} and '
                           f'{added["shapes"]}', None, 'pass'))
     else:
@@ -365,15 +348,13 @@ def export_state_space(project: Any, params: dict[str, Any]) -> list[dict]:
         raise refused(f'{params["path"]!r} is not a full path; name where to write the .npz')
     if path and not path.lower().endswith('.npz'):
         path += '.npz'
-    try:
+    with core_refusals():
         model = state_space_model(shapes, table, maximum_frequency=maximum,
                                   rigid_frequency=rigid)
         if path:
             model = project.export_state_space(set_name, table_name, path,
                                                maximum_frequency=maximum,
                                                rigid_frequency=rigid, modes=modes)
-    except (ValueError, TypeError, OSError) as error:
-        raise refused(str(error)) from None
     rows = [v.row('Modes', f'{len(model.mode_frequency)} of {whole.num_shapes}', None, 'info'),
             v.row('Moved up', float(model.lifted), '', 'info'),
             v.row('Left out', float(model.dropped), '', 'info'),
@@ -456,11 +437,9 @@ def project_onto_channels(project: Any, params: dict[str, Any]) -> list[dict]:
     count = len(project[table].dof_strings())
     rows = parse_optional_picks(params['rows'], count, 'row')
     modes = parse_optional_picks(params.get('modes', ''), project[source].num_shapes, 'mode')
-    try:
+    with core_refusals():
         added = project.project_onto_basis(source, onto=table, channels=rows, modes=modes,
                                            distance=params['distance'] or None)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     found = project.geometry_for(added)
     shapes = project[added]
     reading = v.reading(f'{added}: projection', _report_rows(

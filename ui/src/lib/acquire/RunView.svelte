@@ -17,6 +17,7 @@
 	import PageTabs from './screen/PageTabs.svelte';
 	import type { PlotPanel } from './screen/screen.svelte';
 	import type { CardKind } from './screen/types';
+	import PreRunChecks from './PreRunChecks.svelte';
 	import RunVerbs from './RunVerbs.svelte';
 	import type { AcquireState } from './store.svelte';
 	import type { ActionId } from './actions';
@@ -125,6 +126,7 @@
 					<div class="what">
 						<p class="head"><strong>System Identification Passed</strong></p>
 						<p class="msg">Nothing drives at test level until you proceed.{gate ? ' ' + gate.text.replace(/^./, (c) => c.toUpperCase()) + '.' : ''}</p>
+						<PreRunChecks feasibility={run?.feasibility} />
 					</div>
 					{#if !compact}
 						<button class="btn primary" disabled={!acq.actions.proceed.enabled} title={acq.actions.proceed.reason ?? undefined} onclick={() => acq.proceed()} data-testid="review-proceed">Proceed</button>

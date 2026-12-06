@@ -24,6 +24,7 @@ use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
 use crate::random::view::State;
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::station::{NiScanner, StationPlan};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_law_host::DiagnosticSpec;
@@ -66,6 +67,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
@@ -78,11 +81,15 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
         ack: Option<String>,
+        by: String,
         reply: Reply<()>,
     },
     Fire {
+        by: String,
         reply: Reply<()>,
     },
     Stop {
@@ -213,6 +220,8 @@ struct Actor {
     shots_named: usize,
     /// The law calls the record holds.
     law_calls_recorded: usize,
+    /// For the outcome: each control at every pulse fired at full level.
+    outcome_tally: mrec::OutcomeTally,
     quiet_frames: usize,
     host_rule: Option<HostRule>,
     law_values: Vec<DiagnosticSpec>,
@@ -251,6 +260,7 @@ pub fn spawn(
             shots: Arc::new(AtomicU64::new(0)),
             shots_named: 0,
             law_calls_recorded: 0,
+            outcome_tally: mrec::OutcomeTally::default(),
             quiet_frames: 0,
             host_rule: None,
             law_values: Vec::new(),
@@ -260,7 +270,7 @@ pub fn spawn(
             last_start: None,
             seeded: false,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
         };
         a.run(rx);
     })
@@ -388,17 +398,22 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { ack, reply } => {
-                let r = self.proceed_cmd(ack);
+            Cmd::Proceed { ack, by, reply } => {
+                let r = self.proceed_cmd(ack, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Fire { reply } => match self.may_fire("A fire") {
+            Cmd::Fire { by, reply } => match self.may_fire("A fire") {
                 Err(e) => {
                     let _ = reply.send(Err(e));
                 }
                 Ok(()) => {
                     let _ = reply.send(Ok(()));
+                    self.shared.add_log_data(
+                        "note",
+                        format!("{by} fired a pulse"),
+                        Some(json!({"action": "fire", "by": by})),
+                    );
                     self.fire();
                 }
             },
@@ -454,6 +469,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured => self.arm(ctx)?,
             State::Armed => {}
@@ -468,7 +484,7 @@ impl Actor {
                 "started; identification at up to {} V rms on every drive",
                 num(self.plan.cfg.drive_vrms)
             ),
-            Some(json!({"action": "start", "drive_vrms": self.plan.cfg.drive_vrms})),
+            Some(json!({"action": "start", "drive_vrms": self.plan.cfg.drive_vrms, "by": by})),
         );
         if let Some(r) = self.record.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -487,6 +503,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let cfg = self.plan.cfg.clone();
         let root = ctx.records_root.clone();
@@ -640,7 +657,8 @@ impl Actor {
             Some(
                 json!({"class": self.view.station.class, "fs_hz": self.view.fs_hz,
                         "requested_fs_hz": cfg.fs_hz, "record_len": self.plan.record_len,
-                        "drives": cfg.drives.len(), "controls": cfg.controls.len()}),
+                        "drives": cfg.drives.len(), "controls": cfg.controls.len(),
+                        "by": by}),
             ),
         );
         Ok(())
@@ -687,7 +705,7 @@ impl Actor {
         }
     }
 
-    fn proceed_cmd(&mut self, ack: Option<String>) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, ack: Option<String>, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
@@ -697,8 +715,11 @@ impl Actor {
                 Some(words) => {
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledged the unreachable targets: {words}"),
-                        Some(json!({"what": "unreachable_target", "acknowledgement": words})),
+                        format!("{by} acknowledged the unreachable targets: {words}"),
+                        Some(
+                            json!({"what": "unreachable_target", "acknowledgement": words,
+                                    "by": by}),
+                        ),
                     );
                     if let Some(e) = self.engine.as_mut() {
                         e.acknowledge_unreachable(&words);
@@ -721,8 +742,8 @@ impl Actor {
         }
         self.shared.add_log_data(
             "note",
-            "the operator reviewed identification and proceeded",
-            Some(json!({"action": "proceed"})),
+            format!("{by} reviewed identification and proceeded"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.seed();
         Ok(())
@@ -904,6 +925,7 @@ impl Actor {
                             "warnings": report.warnings})),
             );
             // Each pulse into the record as it is judged, the last included.
+            self.outcome_tally.push(&report, self.plan.cfg.verdict);
             self.record_pulse(&report, &figures);
             self.data.add_pulse(row, figures);
             self.data.set_law(self.law_readings(&report));
@@ -1692,6 +1714,20 @@ impl Actor {
                    "law_calls": self.law_calls_recorded, "law_misses": self.view.misses,
                    "shots": self.shots_named}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            mrec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.outcome_tally,
+                self.view.pulses.fired,
+            )
+        });
         r.finish(end);
     }
 }

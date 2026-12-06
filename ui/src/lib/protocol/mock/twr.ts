@@ -49,6 +49,7 @@ import type {
 import { TWR_POINTS_QUANTITIES } from '../twr';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
@@ -1063,6 +1064,9 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 		r.identification = { excitation: id.excitation ?? 'random', drive_vrms: vrms, drive_vpk: round(vrms * 4.6, 4), coherence_mean: coh, min_mean_coherence: min, coverage: passed ? coverage : null, lag_frames: LAG_FRAMES, lag_source: 'measured', passed };
 		r.version++;
 		addLog('gate', `identification done: mean coherence ${coh}, lag ${LAG_FRAMES} frames measured`);
+		const checks = mockChecks('twr');
+		r.feasibility = withChecks(r.feasibility, checks);
+		addLog('feasibility', checksLogText(checks));
 		if (coh < min) {
 			setPhase(r, 'held', 'coherence_hold');
 			addLog('gate', `held: the mean coherence ${coh} is under ${min}; only a new run releases the hold`);
@@ -1253,9 +1257,9 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 			case 'completed':
 				return 'The playback schedule finished.';
 			case 'operator_stop':
-				return `Stopped by ${by ?? 'the operator'}.`;
+				return `Stopped by ${by ?? 'a sender the run was not told of'}.`;
 			case 'operator_abort':
-				return `Aborted by ${by ?? 'the operator'}.`;
+				return `Aborted by ${by ?? 'a sender the run was not told of'}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${host.timeoutS} s, so the run stopped.`;
 			case 'not_converged':
@@ -1542,7 +1546,7 @@ export function createTwrMock(host: TwrMockHost): TwrMock {
 				const r = needRun();
 				if (r.state === 'held') refuse('refused', 'coherence_hold', `The identification's mean coherence, ${r.identification?.coherence_mean ?? '-'}, stayed under its floor; only a new run releases the hold.`, { coherence_mean: r.identification?.coherence_mean, min_mean_coherence: r.identification?.min_mean_coherence });
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed identification and proceeded');
+				addLog('note', `${host.clientName(conn)} reviewed identification and proceeded`);
 				proceed(r);
 				return stateOf(r);
 			},

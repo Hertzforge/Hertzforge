@@ -282,9 +282,9 @@ def test_each_objects_forces_and_responses_are_sized_to_their_own_spacing(plate)
     plate.link('Close', 'Hits')
     arrows = still_view(plate, Still('Geometry', dofs=['Hits', 'Kick']))['arrows']
     xyz = np.asarray(model.node_xyz, dtype=float)
-    from hertzforge.service.ops_geometry import _extent
+    from hertzforge.core.geometry import point_extent
 
-    extent = _extent(xyz)
+    extent = point_extent(xyz)
     out = dof_arrow_length(xyz[[_row(model, 707), _row(model, 708)]], extent)
     alone = dof_arrow_length(xyz[[_row(model, 1313)]], extent)
     kick_out = dof_arrow_length(xyz[[_row(model, seat) for seat in SEATS[:3]]], extent)

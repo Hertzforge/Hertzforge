@@ -28,7 +28,14 @@ A run goes through these steps in order:
    feed-forward at the tone's frequency. A band coherence under the one asked for holds the run
    before anything plays at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen. Nothing drives until the operator proceeds.
+   screen. Nothing drives until the operator proceeds. The pre-run check is listed there too: each
+   harmonic of a fixed tone, and each sum, difference and third-order product (`2a - b`) of two
+   fixed tones that play together, that lands on one of the floor's controlled lines outside the
+   exclusion spans. Distortion there sits on the floor's lines, and where it is over the floor's
+   reference the floor law cannot take it out. The check takes each product at 20 dB under the
+   tone it comes from (30 dB for a third-order product) and warns when that would put its line past
+   the floor's alarm band. A warning does not hold the run on
+   its own; it is in the log and the record either way.
 4. **The floor alone.** Both laws are built, and the floor engages alone at the schedule's first
    level, with Random's soft start. It plays alone until it has equalized (its estimate holds the
    control degrees of freedom and its rms is within 1 dB of its reference), or until the most time
@@ -241,8 +248,8 @@ with the controlled stop.
 | Outcome | Meaning |
 |---|---|
 | Completed | The ladder finished; every part ramped down |
-| Stopped by the operator | Stop: every part ramped down |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: every part ramped down |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; every part ramped down |
 | Aborted by a protection | A part outside its abort band (the run-end names it: "Tone 3 abort"), the floor's envelope, divergence, a lost control point, a frequency the station cannot play, the shaker's kinematics, the summed drive's abort, the random part's drive abort, or an input's watchdog |
 | Held at the coherence check | The identification's coherence was too low |

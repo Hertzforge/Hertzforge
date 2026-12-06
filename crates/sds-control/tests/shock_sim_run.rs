@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -197,6 +197,46 @@ async fn manual_moves_and_an_early_fire_then_the_stop() {
         .any(|e| e["kind"] == "level"));
 }
 
+/// Every command the seat holder sends a manual run is logged with its sender:
+/// the arm, the start, a level step, a fire, a train and a gunfire burst.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_logged_command_names_its_sender() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("manual");
+    cfg["gunfire"] = json!({"rounds_per_min": 600, "rounds": 2});
+    let id = run_id(&mut c, cfg).await;
+    c.ok("shock.arm", json!({})).await;
+    c.ok("shock.start", json!({})).await;
+    c.wait_for("waiting", LONG, |e| {
+        e.topic() == "shock.state"
+            && e.data()["phase"] == "waiting"
+            && e.data()["prediction"].is_object()
+    })
+    .await;
+    c.ok("shock.level", json!({"delta_db": 1})).await;
+    c.ok_when_ready("shock.fire", json!({}), LONG).await;
+    c.ok_when_ready("shock.train", json!({"count": 2, "spacing_s": 0.1}), LONG)
+        .await;
+    c.ok_when_ready("shock.burst", json!({}), LONG).await;
+    c.ok_when_ready("shock.stop", json!({}), LONG).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("kind", "level"),
+            ("action", "fire"),
+            ("action", "train"),
+            ("action", "burst"),
+        ],
+        "Shell (controller)",
+    );
+}
+
 /// An observer's abort in the wait ends the run at once; nothing after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_observer_abort_in_the_wait() {
@@ -265,6 +305,12 @@ async fn a_displacement_limit_under_the_prediction_aborts_predicted() {
     assert_eq!(trip["axis"], "displacement");
     assert_eq!(trip["predicted"], true);
     assert_eq!(trip["at_level_db"], 0);
+    // The arm's acknowledgement is logged before the run folder opens; its data
+    // reaches the folder with it.
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
 /// The controlling socket closed holds firing and safe-stops at the grace;

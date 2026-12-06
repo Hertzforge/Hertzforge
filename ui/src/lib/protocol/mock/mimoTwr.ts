@@ -284,6 +284,8 @@ interface Run {
 
 export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 	let run: Run | null = null;
+	/** Who sent the last stop, as the session names them. */
+	let stopBy = 'a sender the run was not told of';
 	let runCount = 0;
 	let log: LogEntry[] = [];
 	let lastKey = '';
@@ -664,13 +666,13 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			r.repeatsDone += 1;
 			addLog('level', `Repeat ${r.repeatsDone} at full level: ${passed ? 'passed' : 'missed'}.`);
 			if (!passed && r.config.ladder.end_on_repeat_miss) return end(r, 'safe_stop', null, 'Stopped: a repeat at full level missed its gate.');
-			if (r.stopAfterPlay) return end(r, 'operator_stop', null, 'Stopped by the operator.');
+			if (r.stopAfterPlay) return end(r, 'operator_stop', null, `Stopped by ${stopBy}.`);
 			if (r.ofRepeats !== null && r.repeatsDone >= r.ofRepeats) return end(r, 'completed', null, 'Completed: full level passed and every repeat played.');
 			return pause(r, 'repeat');
 		}
 		r.atRung += 1;
 		addLog('level', `Play ${row.index + 1} at ${levelDb} dB: ${passed ? 'passed' : `worst error ${Math.max(...controls.map((c) => c.rms_error_pct))} %`}.`);
-		if (r.stopAfterPlay) return end(r, 'operator_stop', null, 'Stopped by the operator.');
+		if (r.stopAfterPlay) return end(r, 'operator_stop', null, `Stopped by ${stopBy}.`);
 		if (r.config.ladder.mode === 'manual') {
 			r.state = 'running';
 			r.phase = 'waiting';
@@ -1245,20 +1247,21 @@ export function createMimoTwrMock(host: MimoTwrMockHost): MimoTwrMock {
 			stateChanged(true);
 			return { level_db: r.levels[to] };
 		},
-		'mimo_twr.stop': () => {
+		'mimo_twr.stop': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Stop');
+			stopBy = host.clientName(conn);
 			if (r.phase === 'iterating' || r.phase === 'playing') {
 				r.state = 'stopping';
 				r.stopAfterPlay = true;
 				stateChanged(true);
-			} else end(r, 'operator_stop', null, 'Stopped by the operator.');
+			} else end(r, 'operator_stop', null, `Stopped by ${stopBy}.`);
 			return stateOf(r);
 		},
-		'mimo_twr.abort': () => {
+		'mimo_twr.abort': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Abort');
-			end(r, 'operator_abort', null, 'Aborted by the operator.');
+			end(r, 'operator_abort', null, `Aborted by ${host.clientName(conn)}.`);
 			return stateOf(r);
 		},
 		'mimo_twr.reset': (_p, conn) => {

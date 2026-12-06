@@ -116,6 +116,10 @@ async fn golden_run() -> PathBuf {
     // The finished state is published once the record has written its end.
     assert!(folder.join("end.json").is_file(), "{folder:?}");
     assert_eq!(read_json(&folder.join("run.json"))["complete"], true);
+    // The outcome names who sent the stop.
+    let outcome = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(outcome["reason"], "stop", "{outcome}");
+    assert_eq!(outcome["by"], "Shell (controller)", "{outcome}");
     folder
 }
 
@@ -211,6 +215,11 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                     &["end", "at_s"],
                     json!(STATION_FRAMES as f64 / 1000.0),
                 );
+                set(
+                    &mut v,
+                    &["outcome", "duration_s"],
+                    json!(STATION_FRAMES as f64 / 1000.0),
+                );
                 set(&mut v, &["station_frames"], json!(STATION_FRAMES));
                 if let Some(rows) = v["rows"].as_array_mut() {
                     for r in rows {
@@ -228,7 +237,8 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                     set(&mut v, &["at_unix"], json!(START_UNIX + k as f64));
                     // A mark's frame is its own; any other entry's is when it was
                     // written, which follows the wall clock.
-                    if v.get("data").is_none() && !v["frame"].is_null() {
+                    let mark = matches!(v["kind"].as_str(), Some("mark" | "overload"));
+                    if !mark && !v["frame"].is_null() {
                         set(&mut v, &["frame"], json!(STATION_FRAMES));
                     }
                     // The folder's path is the host's.

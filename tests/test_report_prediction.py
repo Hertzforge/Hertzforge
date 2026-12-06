@@ -34,7 +34,7 @@ from hertzforge.core.prediction import (
 from hertzforge.core.report import Report, insert_options
 from hertzforge.io import native
 from hertzforge.project import Project
-from hertzforge.report import render_html
+from hertzforge.report import _report_payload, render_html
 
 G = 9.80665
 
@@ -597,6 +597,13 @@ def _render(project, name='Report', **kw):
                        object_groups=project.object_groups, **kw)
 
 
+def _edited(project, name='Report'):
+    """The report as the shell's page is built from it
+    (`report.views.page_blocks`), as JSON text."""
+    return json.dumps(_report_payload(project[name], project, hertzforge.SI, edit=True,
+                                      object_groups=project.object_groups))
+
+
 def test_off_the_block_draws_nothing_and_the_page_is_unchanged(
         bracket_project):
     report = bracket_project['Report']
@@ -605,8 +612,8 @@ def test_off_the_block_draws_nothing_and_the_page_is_unchanged(
     bracket_project.add('Plain', without)
     assert with_block == _render(bracket_project, 'Plain')
     assert [b['kind'] for b in _payload(with_block)['blocks']] == ['text']
-    # nor on the edit page
-    edit = _payload(_render(bracket_project, edit=True))
+    # nor on the shell's page
+    edit = json.loads(_edited(bracket_project))
     assert [b['kind'] for b in edit['blocks']] == ['text']
     assert report.features == []
 
@@ -685,7 +692,7 @@ def test_an_unbound_block_is_left_out_of_the_reading_page(bracket_project):
     bracket_project['Report'].blocks[1]['measured'] = 'Gone'
     blocks = _payload(_render(bracket_project))['blocks']
     assert [b['kind'] for b in blocks] == ['text']
-    edit = _payload(_render(bracket_project, edit=True))['blocks']
+    edit = json.loads(_edited(bracket_project))['blocks']
     assert edit[1]['kind'] == 'unbound' and edit[1]['was'] == 'prediction'
 
 

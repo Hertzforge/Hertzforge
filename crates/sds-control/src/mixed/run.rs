@@ -16,7 +16,8 @@ use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
-use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
 use crate::station::{self, class_name, StationPlan};
@@ -79,6 +80,9 @@ pub struct RunShared {
     pub live_started: AtomicBool,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -99,6 +103,7 @@ impl RunShared {
             notify,
             live_started: AtomicBool::new(false),
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -130,8 +135,13 @@ impl RunShared {
             text: text.into(),
         };
         // Appended in the order the entries are made: the hand-off never waits.
-        if let Some(r) = lock(&self.record).as_ref() {
-            r.append(self.record_entry(&entry, data));
+        match lock(&self.record).as_ref() {
+            Some(r) => r.append(self.record_entry(&entry, data)),
+            None => {
+                if let Some(d) = data {
+                    lock(&self.early_data).push((seq, d));
+                }
+            }
         }
         log.push(entry);
     }
@@ -154,8 +164,12 @@ impl RunShared {
     /// none is missed or written twice.
     pub fn attach_record(&self, handle: LogHandle) {
         let log = lock(&self.log);
+        let mut early = std::mem::take(&mut *lock(&self.early_data))
+            .into_iter()
+            .peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         *lock(&self.record) = Some(handle);
     }
@@ -211,6 +225,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -218,7 +234,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -226,19 +242,25 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Part {
@@ -250,6 +272,7 @@ pub enum Cmd {
     Adjust {
         key: String,
         value: f64,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -305,6 +328,11 @@ struct Keeping {
     /// The station time of the last level point kept.
     last_t: f64,
     identified: bool,
+    /// For the outcome: the parts' points at full level, and the spectra kept at
+    /// full level with their record.
+    tally: mrec::OutcomeTally,
+    full_kept: Option<(MixedDisplay, u64)>,
+    spectra_at_full: bool,
 }
 
 struct Actor {
@@ -457,6 +485,9 @@ impl Actor {
     }
 
     fn set(&mut self, state: State, phase: &'static str) {
+        if self.view.phase == "full_level" && phase == "ramping_down" {
+            self.keep_full_level();
+        }
         if self.view.phase != phase {
             self.shared.add_log_data(
                 "state",
@@ -484,23 +515,23 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
-                let r = self.proceed_cmd();
+            Cmd::Proceed { by, reply } => {
+                let r = self.proceed_cmd(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -509,8 +540,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Adjust { key, value, reply } => {
-                let r = self.adjust_cmd(&key, value);
+            Cmd::Adjust {
+                key,
+                value,
+                by,
+                reply,
+            } => {
+                let r = self.adjust_cmd(&key, value, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -540,7 +576,7 @@ impl Actor {
         )
     }
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => self.arm(ack, ctx),
             State::Finished => Err(self.finished_refusal()),
@@ -549,6 +585,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured => self.arm(None, ctx)?,
             State::Armed => {}
@@ -558,6 +595,11 @@ impl Actor {
         self.shared.stop_asked.store(false, Ordering::SeqCst);
         self.set(State::Running, "sysid");
         self.view.streaming = true;
+        self.shared.add_log_data(
+            "note",
+            format!("started: a start command from {by}"),
+            Some(json!({"action": "start", "by": by})),
+        );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
             let mut patch = Map::new();
@@ -574,7 +616,8 @@ impl Actor {
         Ok(())
     }
 
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let mut laws = ctx.laws?;
         laws.floor_hinv.damping = self.plan.wire.random.control.damping;
         // The feasibility of the configuration as the core predicts it, against the
@@ -586,8 +629,9 @@ impl Actor {
             match &ack {
                 Some(a) => self.shared.add_log_data(
                     "override",
-                    format!("operator acknowledgement: {a}"),
-                    Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                    format!("acknowledgement from {}: {}", a.by, a.words),
+                    Some(json!({"what": "feasibility_exceeded",
+                                "acknowledgement": a.words, "by": a.by})),
                 ),
                 None => {
                     self.set(State::Blocked, "feasibility_blocked");
@@ -840,6 +884,9 @@ impl Actor {
             spectra_kept: 0,
             last_t: f64::NEG_INFINITY,
             identified: false,
+            tally: mrec::OutcomeTally::default(),
+            full_kept: None,
+            spectra_at_full: false,
         });
 
         self.svc = Some(svc);
@@ -853,7 +900,10 @@ impl Actor {
                 num(super::config::round(fs, 3)),
                 tick_frames
             ),
-            Some(json!({"class": class_name(class), "fs_hz": fs, "tick_frames": tick_frames})),
+            Some(
+                json!({"class": class_name(class), "fs_hz": fs, "tick_frames": tick_frames,
+                        "by": by}),
+            ),
         );
         Ok(())
     }
@@ -907,6 +957,7 @@ impl Actor {
         self.forward_log_now();
         self.ident_facts();
         self.keep_identification();
+        self.prerun_checks();
         match gate {
             Err(e) => self.fault(&format!("the coherence gate failed: {e}")),
             Ok(false) => {
@@ -940,6 +991,18 @@ impl Actor {
         }
     }
 
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let checks = crate::prerun::mixed::for_run(&self.plan.core, &self.plan.derived);
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(Arc::new(checks));
+    }
+
     fn ident_facts(&mut self) {
         let Some(svc) = self.svc.as_ref() else { return };
         let st = svc.live_status();
@@ -958,7 +1021,7 @@ impl Actor {
     fn ender(&self) -> String {
         lock(&self.shared.ended_by)
             .clone()
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -982,14 +1045,14 @@ impl Actor {
 
     // ---- review and engage --------------------------------------------------------
 
-    fn proceed_cmd(&mut self) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
         self.shared.add_log_data(
             "note",
-            "the operator reviewed the identification and proceeded",
-            Some(json!({"action": "proceed"})),
+            format!("{by} reviewed the identification and proceeded"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.proceed()
     }
@@ -1109,6 +1172,9 @@ impl Actor {
             self.view.state = State::Stopping;
             self.view.phase = "ramping_down";
         }
+        if was == "full_level" && self.view.phase == "ramping_down" {
+            self.keep_full_level();
+        }
         if self.view.phase != was {
             self.shared.add_log_data(
                 "state",
@@ -1171,7 +1237,7 @@ impl Actor {
 
     // ---- verbs --------------------------------------------------------------------
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: &str) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "A level change"));
         }
@@ -1205,12 +1271,12 @@ impl Actor {
         self.shared.add_log_data(
             "level",
             format!("level to {} dB", num(super::config::round(level, 2))),
-            Some(json!({"action": "level", "level_db": level})),
+            Some(json!({"action": "level", "level_db": level, "by": by})),
         );
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         if self.view.state == State::Finished {
             return Err(self.finished_refusal());
         }
@@ -1219,10 +1285,16 @@ impl Actor {
                 .map_err(|e| refuse("wrong_state", e.to_string()))?;
         }
         self.view.mode = mode;
+        let name = crate::random::view::mode_name(mode);
+        self.shared.add_log_data(
+            "note",
+            format!("ladder mode {name}"),
+            Some(json!({"action": "mode", "mode": name, "by": by})),
+        );
         Ok(())
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1243,7 +1315,7 @@ impl Actor {
             } else {
                 "progress resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on, "by": by})),
         );
         Ok(())
     }
@@ -1315,7 +1387,7 @@ impl Actor {
         Ok(on)
     }
 
-    fn adjust_cmd(&mut self, key: &str, value: f64) -> Result<f64, MethodError> {
+    fn adjust_cmd(&mut self, key: &str, value: f64, by: &str) -> Result<f64, MethodError> {
         let Some(svc) = self.svc.as_mut() else {
             return Err(wrong_state(&self.view, "An adjustment"));
         };
@@ -1330,7 +1402,10 @@ impl Actor {
                 self.shared.add_log_data(
                     "law",
                     format!("tone law {key} to {}", num(v)),
-                    Some(json!({"action": "adjust", "role": "tones", "key": key, "value": v})),
+                    Some(
+                        json!({"action": "adjust", "role": "tones", "key": key, "value": v,
+                                "by": by}),
+                    ),
                 );
                 Ok(v)
             }
@@ -1578,10 +1653,14 @@ impl Actor {
         self.set(State::Finished, phase);
         self.view.held = false;
         let end = self.view.end.as_ref().map(view::end_json);
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let sent_by =
+            matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then_some(by);
         self.shared.add_log_data(
             "note",
             message,
-            Some(json!({"outcome": outcome, "end": end})),
+            Some(json!({"outcome": outcome, "by": sent_by, "end": end})),
         );
         self.finish_record();
         self.publish();
@@ -1645,6 +1724,8 @@ impl Actor {
             return;
         }
         k.last_t = st.t_s;
+        k.tally
+            .push(st.t_s, self.view.phase == "full_level", &st.parts);
         let point = PartPoint {
             t_s: st.t_s,
             level_db: st.level_db,
@@ -1666,7 +1747,21 @@ impl Actor {
         let d = view::on_band(svc.display(), band);
         if !d.control.is_empty() {
             k.spectra = Some((d, st.level_db, if frame == NO_FRAME { 0 } else { frame }));
+            k.spectra_at_full = self.view.phase == "full_level";
         }
+    }
+
+    /// The last chunk's spectra at full level, kept before the controlled stop
+    /// ramps the drive down; the end record comes after the ramp, so without this
+    /// a completed run held no spectrum taken at full level.
+    fn keep_full_level(&mut self) {
+        let Some(k) = self.keep.as_mut() else { return };
+        let snapshot = k.spectra.clone();
+        k.full_kept = snapshot
+            .as_ref()
+            .map(|(d, _, _)| (d.clone(), k.spectra_kept));
+        Self::put_spectra(k, "full_level");
+        k.spectra = snapshot;
     }
 
     fn put_spectra(k: &mut Keeping, why: &str) {
@@ -1722,7 +1817,15 @@ impl Actor {
         if let Some(block) = k.trace.rest() {
             Self::put_trace(&mut k, &block);
         }
+        let last_full = k
+            .spectra
+            .as_ref()
+            .filter(|_| k.spectra_at_full)
+            .map(|(d, _, _)| d.clone());
+        let before = k.spectra_kept;
         Self::put_spectra(&mut k, "end");
+        // The last chunk's record, when it was kept: the end record.
+        let end_kept = (k.spectra_kept > before).then_some((before, "end"));
         self.shared.detach_record();
         let state = view::state_json(Some(&self.view));
         let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -1740,6 +1843,23 @@ impl Actor {
                    "level_records": k.levels.kept, "trace_records": k.trace.kept,
                    "spectra_records": k.spectra_kept}),
         );
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || {
+            let floor = match (&k.full_kept, &last_full) {
+                (Some((d, r)), _) => Some((
+                    d,
+                    Some((*r, "full_level")),
+                    "the spectra kept at full level",
+                )),
+                (None, Some(d)) => Some((d, end_kept, "the last chunk at full level")),
+                _ => None,
+            };
+            mrec::outcome(&state["end"], Some(&by), &k.tally, floor)
+        });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }
