@@ -7,6 +7,12 @@
 	 * block's widths typed, a larger geometry picked) is fitted again (Brandon, 2026-11-10).
 	 */
 	let kept: { position: number[]; target: number[]; up: number[]; radius: number } | null = null;
+	/**
+	 * Whether the person paused the animation. A view is drawn again whenever what it shows
+	 * changes (the frequency line dragged beside it, another object picked), and a shape paused
+	 * to be read stays paused, at its fullest deflection, until Play is pressed.
+	 */
+	let paused = false;
 
 </script>
 
@@ -326,7 +332,7 @@
 	/** The labeled axes over the canvas: ticks, values and a titled edge per axis, redrawn each frame the view moves. */
 	let axesSvg: SVGSVGElement;
 
-	let playing = $state(true);
+	let playing = $state(!paused);
 	/** The deflection amplitude, a multiple of `AMP_UNIT`: the slider runs from 0 to `amplitudeMax`, which the field beside it sets. */
 	let amplitude = $state(untrack(() => startAmplitude));
 	let amplitudeMax = $state(untrack(() => Math.max(4, 2 * startAmplitude)));
@@ -485,6 +491,7 @@
 	/** Play, or pause: a swept shape paused stops at its fullest deflection (`PEAK_PHASE`), the frame it is paused to be read at. */
 	function togglePlay() {
 		playing = !playing;
+		paused = !playing;
 		if (!playing && !motion) {
 			phase = PEAK_PHASE;
 			dirty = true;
@@ -665,7 +672,7 @@
 	};
 	let maxMag = 1;
 	let raf = 0;
-	let phase = 0;
+	let phase = paused ? PEAK_PHASE : 0;
 	let lastTime = 0;
 	let dirty = true;
 	let frames = 0;

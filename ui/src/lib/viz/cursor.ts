@@ -70,3 +70,21 @@ export const playheads = new CursorHub();
 export function playheadGroup(link: string, scope?: string): string {
 	return scope ? `${scope}/${link}` : link;
 }
+
+/**
+ * `x` held within the x the curves span: a line dragged or clicked past the first or last point
+ * stops there, since nothing past them can be read.
+ */
+export function withinData(x: number, series: readonly { x: ArrayLike<number> }[]): number {
+	let lo = Infinity;
+	let hi = -Infinity;
+	for (const s of series) {
+		for (let i = 0; i < s.x.length; i++) {
+			const v = s.x[i];
+			if (!Number.isFinite(v)) continue;
+			if (v < lo) lo = v;
+			if (v > hi) hi = v;
+		}
+	}
+	return lo <= hi ? Math.min(hi, Math.max(lo, x)) : x;
+}
