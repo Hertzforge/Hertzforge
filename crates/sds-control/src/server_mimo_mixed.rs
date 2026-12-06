@@ -395,6 +395,7 @@ impl Service {
             laws,
             revision,
             devices,
+            by: self.sender(conn).await,
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
@@ -480,7 +481,9 @@ impl Service {
                 if v.state != State::Review {
                     return Err(wrong_state(&v, "Proceeding"));
                 }
-                run.ask(|reply| Cmd::Proceed { reply }, VERB_WAIT).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Proceed { by, reply }, VERB_WAIT)
+                    .await?;
                 Ok(state())
             }
             "mimo_mixed.level" => {
@@ -492,8 +495,9 @@ impl Service {
                     (_, Some(t)) => LevelTarget::To(t),
                     _ => unreachable!("checked above"),
                 };
+                let by = self.sender(conn).await;
                 let level = run
-                    .ask(|reply| Cmd::Level { target, reply }, VERB_WAIT)
+                    .ask(|reply| Cmd::Level { target, by, reply }, VERB_WAIT)
                     .await?;
                 Ok(json!({"level_db": num(config::round(level, 2))}))
             }
@@ -502,7 +506,8 @@ impl Service {
                     Some("manual") => RunMode::Manual,
                     _ => RunMode::Auto,
                 };
-                run.ask(|reply| Cmd::Mode { mode, reply }, VERB_WAIT)
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Mode { mode, by, reply }, VERB_WAIT)
                     .await?;
                 Ok(json!({"mode": crate::random::view::mode_name(mode)}))
             }
@@ -536,7 +541,9 @@ impl Service {
             }
             "mimo_mixed.hold" | "mimo_mixed.resume" => {
                 let on = method == "mimo_mixed.hold";
-                run.ask(|reply| Cmd::Hold { on, reply }, VERB_WAIT).await?;
+                let by = self.sender(conn).await;
+                run.ask(|reply| Cmd::Hold { on, by, reply }, VERB_WAIT)
+                    .await?;
                 Ok(state())
             }
             _ => {

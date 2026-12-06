@@ -21,6 +21,7 @@ use crate::pulse::rails::{now_unix, Shared};
 use crate::random::record as rrec;
 use crate::record::tap::{self, Recording};
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::sine::profile::sig;
 use crate::station::{self, NiScanner, StationPlan};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -78,12 +79,25 @@ struct Data {
     /// The input frame after the last control sample kept.
     time_end: u64,
     intents: Vec<IntentRecord>,
+    /// The steers, sweeps and holds asked of the host whose intents are not logged
+    /// yet, oldest first.
+    intent_by: Vec<IntentAsk>,
+    /// The ticket of the next ask.
+    next_ask: u64,
     notes: Vec<(&'static str, String)>,
     /// The input frames acquired when the stop began.
     stop_input_frame: Option<u64>,
     /// The stop intent's generated frame: where the ramp began.
     stop_frame: Option<u64>,
     pump_done: bool,
+}
+
+/// A steer, a sweep or a hold asked of the host: who asked, and the seq of the
+/// intent the host answered with (`None` while the ask waits for its answer).
+struct IntentAsk {
+    ticket: u64,
+    seq: Option<u64>,
+    by: String,
 }
 
 /// The pump's hand-ons, shared with the run's thread and the server.
@@ -118,6 +132,54 @@ impl RunData {
 
     fn take_intents(&self) -> Vec<IntentRecord> {
         std::mem::take(&mut lock(&self.data).intents)
+    }
+
+    /// `by` asks the host for a steer, a sweep or a hold: the ask's ticket, which
+    /// its answer or refusal names.
+    pub fn intent_asked(&self, by: String) -> u64 {
+        let mut d = lock(&self.data);
+        let ticket = d.next_ask;
+        d.next_ask += 1;
+        d.intent_by.push(IntentAsk {
+            ticket,
+            seq: None,
+            by,
+        });
+        ticket
+    }
+
+    /// The host answered the ask with the intent `seq`: that intent's log entry
+    /// names its sender.
+    pub fn intent_answered(&self, ticket: u64, seq: u64) {
+        if let Some(a) = lock(&self.data)
+            .intent_by
+            .iter_mut()
+            .find(|a| a.ticket == ticket)
+        {
+            a.seq = Some(seq);
+        }
+    }
+
+    /// The host refused the ask, or did not answer in time: it names no intent,
+    /// and one it makes later is logged with no sender.
+    pub fn intent_refused(&self, ticket: u64) {
+        lock(&self.data).intent_by.retain(|a| a.ticket != ticket);
+    }
+
+    /// Who asked for the intent `seq`: `None` while an ask waits for its answer
+    /// and may be this intent's; `Some(None)` when nobody asked for it.
+    fn intent_sender(&self, seq: u64) -> Option<Option<String>> {
+        let mut d = lock(&self.data);
+        // Intents come in their order: an ask answered with an earlier one whose
+        // intent was not logged lost it to the host's ring.
+        d.intent_by.retain(|a| a.seq.is_none_or(|s| s >= seq));
+        if let Some(i) = d.intent_by.iter().position(|a| a.seq == Some(seq)) {
+            return Some(Some(d.intent_by.remove(i).by));
+        }
+        if d.intent_by.iter().any(|a| a.seq.is_none()) {
+            return None;
+        }
+        Some(None)
     }
 
     fn take_notes(&self) -> Vec<(&'static str, String)> {
@@ -239,6 +301,8 @@ pub struct StartContext {
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
     /// How the run's record is written.
     pub record: RecordOptions,
+    /// Who sent the start.
+    pub by: String,
 }
 
 /// The service's handle on one configured run.
@@ -419,6 +483,11 @@ impl ExplorerRun {
                 .finish(records::end_map(&kept.run_uid, &self.view(), at, None));
             return Err(e);
         }
+        self.shared.add_log_data(
+            "state",
+            format!("started: a start command from {}", ctx.by),
+            Some(json!({"action": "start", "by": ctx.by})),
+        );
         let run = self.clone();
         let facts = Facts {
             lookahead,
@@ -570,6 +639,8 @@ impl ExplorerRun {
         let mut track = Track::default();
         let mut wrote_head = false;
         let mut finished_at: Option<Instant> = None;
+        // Intents taken whose ask waits for its answer, and those after them.
+        let mut waiting: Vec<IntentRecord> = Vec::new();
         loop {
             std::thread::sleep(PUBLISH_PERIOD);
             let snap = self.host.snapshot();
@@ -609,27 +680,73 @@ impl ExplorerRun {
                 );
             }
             let fs = v.grid.fs_hz.max(1.0);
-            for i in self.data.take_intents() {
-                self.shared.add_log_data(
-                    "intent",
-                    records::intent_words(&i),
-                    Some(records::intent_json(&i, fs)),
-                );
+            waiting.extend(self.data.take_intents());
+            let mut taken = std::mem::take(&mut waiting).into_iter();
+            while let Some(i) = taken.next() {
+                // A steer, a sweep or a hold names its sender; a stop names the
+                // stop's sender, or nobody when a limit or the service stopped.
+                let by = match i.kind {
+                    IntentKind::Stop {
+                        cause: StopCause::Operator,
+                    } => self.shared.ended_by(),
+                    IntentKind::Stop { .. } => None,
+                    _ => match self.data.intent_sender(i.seq) {
+                        Some(by) => by,
+                        // Its ask may be the one not answered yet: it and the rest
+                        // wait for the answer, unless the run has ended.
+                        None if v.state != State::Finished => {
+                            waiting.push(i);
+                            waiting.extend(taken.by_ref());
+                            break;
+                        }
+                        None => None,
+                    },
+                };
+                let mut data = records::intent_json(&i, fs);
+                if let Value::Object(m) = &mut data {
+                    m.insert("by".into(), json!(by));
+                }
+                self.shared
+                    .add_log_data("intent", records::intent_words(&i), Some(data));
             }
             for (kind, text) in self.data.take_notes() {
                 self.shared.add_log(kind, text);
             }
             if v.stop.is_some() && prev.stop.is_none() {
-                self.shared.add_log(
+                // A stop sent by someone names them; the service's own stop names
+                // its cause.
+                let cause = v.stop.unwrap_or("operator");
+                let by = self.shared.ended_by();
+                let text = if cause == "operator" {
+                    format!(
+                        "stop began: a stop command from {}",
+                        by.as_deref().unwrap_or(UNNAMED_SENDER)
+                    )
+                } else {
+                    format!("stop began: {cause}")
+                };
+                self.shared.add_log_data(
                     "state",
-                    format!("stop began: {}", v.stop.unwrap_or("operator")),
+                    text,
+                    Some(json!({"action": "stop", "cause": cause, "by": by})),
                 );
             }
             let done = v.state == State::Finished;
             if done && prev.state != State::Finished {
                 if let Some(e) = &v.end {
-                    self.shared
-                        .add_log("state", format!("ended {}: {}", e.outcome, e.message));
+                    // Only a stop, an abort or the service's own safe stop was sent by
+                    // someone: a limit, a protection or a fault has no sender.
+                    let by = matches!(e.outcome, "operator_stop" | "operator_abort" | "safe_stop")
+                        .then(|| {
+                            self.shared
+                                .ended_by()
+                                .unwrap_or_else(|| UNNAMED_SENDER.into())
+                        });
+                    self.shared.add_log_data(
+                        "state",
+                        format!("ended {}: {}", e.outcome, e.message),
+                        Some(json!({"outcome": e.outcome, "by": by})),
+                    );
                 }
             }
             self.shared.publish(&self.id, v.clone());
@@ -859,7 +976,7 @@ impl ExplorerRun {
         let by = self
             .shared
             .ended_by()
-            .unwrap_or_else(|| "the operator".into());
+            .unwrap_or_else(|| UNNAMED_SENDER.into());
         // The core's axis, in the wire's word.
         let axis = |a: &dyn std::fmt::Debug| match format!("{a:?}").as_str() {
             "Velocity" => "velocity",
@@ -984,4 +1101,59 @@ struct Track {
     measured: Option<(f64, f64)>,
     /// The tone at the last running snapshot: where the end began.
     tone: (Option<f64>, Option<f64>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RunData;
+
+    fn named(by: &str) -> Option<Option<String>> {
+        Some(Some(by.into()))
+    }
+
+    #[test]
+    fn an_intent_landing_after_its_ask_timed_out_names_nobody_and_shifts_no_one() {
+        let d = RunData::default();
+        // A's ask times out; its intent (0) lands later, while B's ask is in flight.
+        let a = d.intent_asked("A".into());
+        d.intent_refused(a);
+        let b = d.intent_asked("B".into());
+        assert_eq!(
+            d.intent_sender(0),
+            None,
+            "B's ask may be intent 0's: it waits"
+        );
+        d.intent_answered(b, 1);
+        assert_eq!(d.intent_sender(0), Some(None));
+        assert_eq!(d.intent_sender(1), named("B"));
+    }
+
+    #[test]
+    fn an_intent_the_ring_dropped_shifts_no_one() {
+        let d = RunData::default();
+        let a = d.intent_asked("A".into());
+        d.intent_answered(a, 0);
+        let b = d.intent_asked("B".into());
+        d.intent_answered(b, 1);
+        // Intent 0 was dropped by the host's ring: 1 comes first.
+        assert_eq!(d.intent_sender(1), named("B"));
+        let c = d.intent_asked("C".into());
+        d.intent_answered(c, 2);
+        assert_eq!(d.intent_sender(2), named("C"));
+    }
+
+    #[test]
+    fn a_refused_ask_and_an_intent_nobody_asked_for_name_nobody() {
+        let d = RunData::default();
+        let a = d.intent_asked("A".into());
+        d.intent_refused(a);
+        assert_eq!(d.intent_sender(0), Some(None));
+        // Two asks answered out of their order each keep their own name.
+        let b = d.intent_asked("B".into());
+        let c = d.intent_asked("C".into());
+        d.intent_answered(c, 1);
+        d.intent_answered(b, 2);
+        assert_eq!(d.intent_sender(1), named("C"));
+        assert_eq!(d.intent_sender(2), named("B"));
+    }
 }

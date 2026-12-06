@@ -11,4 +11,4 @@
 {"seq":10,"at_unix":1794684985.536403,"frame":141312,"kind":"state","text":"engaged to full level","data":{"from":"engaged","to":"full_level"}}
 {"seq":11,"at_unix":1794684985.55236,"frame":153600,"kind":"note","text":"Controlled stop: ramping down over 0.5 s, then stopping."}
 {"seq":12,"at_unix":1794684985.559592,"frame":159744,"kind":"state","text":"full level to stopped","data":{"from":"full_level","to":"stopped"}}
-{"seq":13,"at_unix":1794684985.559699,"frame":159744,"kind":"operator","text":"finished: completed"}
+{"seq":13,"at_unix":1794684985.559699,"frame":159744,"kind":"operator","text":"finished: completed","data":{"outcome":"completed","by":null}}

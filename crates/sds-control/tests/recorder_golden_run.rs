@@ -228,7 +228,8 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                     set(&mut v, &["at_unix"], json!(START_UNIX + k as f64));
                     // A mark's frame is its own; any other entry's is when it was
                     // written, which follows the wall clock.
-                    if v.get("data").is_none() && !v["frame"].is_null() {
+                    let mark = matches!(v["kind"].as_str(), Some("mark" | "overload"));
+                    if !mark && !v["frame"].is_null() {
                         set(&mut v, &["frame"], json!(STATION_FRAMES));
                     }
                     // The folder's path is the host's.

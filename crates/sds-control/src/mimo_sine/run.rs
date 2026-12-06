@@ -35,6 +35,7 @@ use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::{RecordRef, State};
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::sine::config::round;
 use crate::sine::view::StationRef;
 use crate::station::{self, class_name, NiScanner, StationPlan};
@@ -48,6 +49,7 @@ use hertzforge_mimo_sine::service::{
 };
 use hertzforge_mimo_sine::{LevelMode, MimoSineLawFactory, Request};
 use serde_json::{json, Map, Value};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
@@ -105,6 +107,9 @@ pub struct RunShared {
     /// The `mimo_sine.live` task has been started for this run.
     pub live_started: AtomicBool,
     pub record: Mutex<Option<LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     pub station_frame: Arc<AtomicU64>,
 }
 
@@ -119,6 +124,7 @@ impl RunShared {
             notify,
             live_started: AtomicBool::new(false),
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -147,8 +153,13 @@ impl RunShared {
             kind,
             text: text.into(),
         };
-        if let Some(r) = lock(&self.record).as_ref() {
-            r.append(self.record_entry(&entry, data));
+        match lock(&self.record).as_ref() {
+            Some(r) => r.append(self.record_entry(&entry, data)),
+            None => {
+                if let Some(d) = data {
+                    lock(&self.early_data).push((entry.seq, d));
+                }
+            }
         }
         log.push(entry);
     }
@@ -166,8 +177,12 @@ impl RunShared {
 
     fn attach_record(&self, handle: LogHandle) {
         let log = lock(&self.log);
+        let mut early = std::mem::take(&mut *lock(&self.early_data))
+            .into_iter()
+            .peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         *lock(&self.record) = Some(handle);
     }
@@ -223,6 +238,8 @@ pub struct ArmContext {
     pub law_budget: Option<std::time::Duration>,
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -230,7 +247,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -238,25 +255,33 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
         ack: Option<String>,
+        by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: LevelMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     GoTo {
         hz: f64,
         relative: bool,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -337,6 +362,11 @@ struct Actor {
     level_since_s: f64,
     in_alarm: Vec<bool>,
     operator_hold: bool,
+    /// The senders of the holds and resumes the controller has not yet reported,
+    /// oldest first ([`hold_asked`]).
+    hold_by: VecDeque<String>,
+    /// The sender of the go to the controller has not yet reported.
+    goto_by: Option<String>,
     acc: Acc,
     last_request: Option<(&'static str, bool)>,
     tick_s: f64,
@@ -413,6 +443,8 @@ pub fn spawn(
             level_since_s: 0.0,
             in_alarm: Vec::new(),
             operator_hold: false,
+            hold_by: VecDeque::new(),
+            goto_by: None,
             acc: Acc::default(),
             last_request: None,
             tick_s: 0.0,
@@ -548,32 +580,33 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { ack, reply } => {
-                let r = self.proceed_cmd(ack);
+            Cmd::Proceed { ack, by, reply } => {
+                let r = self.proceed_cmd(ack, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, by);
                 self.publish();
                 let _ = reply.send(r);
             }
             Cmd::GoTo {
                 hz,
                 relative,
+                by,
                 reply,
             } => {
-                let r = self.goto_cmd(hz, relative);
+                let r = self.goto_cmd(hz, relative, by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -616,7 +649,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -632,6 +665,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -644,7 +678,7 @@ impl Actor {
         self.shared.add_log_data(
             "note",
             format!("started; identification at {} under full level", db(level)),
-            Some(json!({"action": "start", "level_db": level})),
+            Some(json!({"action": "start", "level_db": level, "by": by})),
         );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -663,7 +697,8 @@ impl Actor {
     }
 
     /// Feasibility, the station, the arm gate and the record. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let w = self.plan.config.clone();
         // Feasibility first: a blocked run opens nothing.
@@ -673,8 +708,9 @@ impl Actor {
             match &ack {
                 Some(a) => self.shared.add_log_data(
                     "override",
-                    format!("operator acknowledgement: {a}"),
-                    Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                    format!("acknowledgement from {}: {}", a.by, a.words),
+                    Some(json!({"what": "feasibility_exceeded",
+                                "acknowledgement": a.words, "by": a.by})),
                 ),
                 None => {
                     self.set(State::Blocked, "feasibility_blocked");
@@ -942,7 +978,7 @@ impl Actor {
         self.lock = lock;
         self.hardware = hardware;
         self.set(State::Armed, "armed");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "station",
             format!(
                 "armed on {} at {} Hz, a {} frame tick, shared clock{}",
@@ -954,6 +990,7 @@ impl Actor {
                     None => String::new(),
                 }
             ),
+            Some(json!({"action": "arm", "by": by})),
         );
         Ok(())
     }
@@ -1152,7 +1189,7 @@ impl Actor {
     fn ender(&self) -> String {
         lock(&self.shared.ended_by)
             .clone()
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -1176,17 +1213,17 @@ impl Actor {
 
     // ---- review and engage ------------------------------------------------------
 
-    fn proceed_cmd(&mut self, ack: Option<String>) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, ack: Option<String>, by: &str) -> Result<(), MethodError> {
         if self.view.state != State::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
         self.shared.add_log_data(
             "note",
             match &ack {
-                Some(a) => format!("the operator reviewed the identification and proceeded: {a}"),
-                None => "the operator reviewed the identification and proceeded".into(),
+                Some(a) => format!("{by} reviewed the identification and proceeded: {a}"),
+                None => format!("{by} reviewed the identification and proceeded"),
             },
-            Some(json!({"action": "proceed", "acknowledgement": ack})),
+            Some(json!({"action": "proceed", "acknowledgement": ack, "by": by})),
         );
         if let (Some(svc), Some(a)) = (self.svc.as_ref(), ack.as_deref()) {
             if let Some(rep) = svc.identification() {
@@ -1346,30 +1383,43 @@ impl Actor {
                     Some(with(json!({"event": "level"}))),
                 )
             }
-            EventKind::Held { by_law } => self.shared.add_log_data(
-                "hold",
-                if by_law {
-                    format!("the schedule held at the law's request at {hz} Hz")
+            EventKind::Held { by_law } => {
+                // A hold the law asked for has no sender; a hold command's has.
+                let by = if by_law {
+                    None
                 } else {
-                    format!("the schedule held at {hz} Hz")
-                },
-                Some(with(json!({"event": "held", "by_law": by_law}))),
-            ),
-            EventKind::Resumed => self.shared.add_log_data(
-                "hold",
-                format!("the schedule resumed at {hz} Hz"),
-                Some(with(json!({"event": "resumed"}))),
-            ),
-            EventKind::ManualFrequency { to_hz } => self.shared.add_log_data(
-                "note",
-                format!(
-                    "the operator sent the tone to {} Hz from {hz} Hz",
-                    num(round(to_hz, 2))
-                ),
-                Some(with(
-                    json!({"event": "manual_frequency", "to_hz": num(round(to_hz, 4))}),
-                )),
-            ),
+                    self.hold_by.pop_front()
+                };
+                self.shared.add_log_data(
+                    "hold",
+                    if by_law {
+                        format!("the schedule held at the law's request at {hz} Hz")
+                    } else {
+                        format!("the schedule held at {hz} Hz")
+                    },
+                    Some(with(json!({"event": "held", "by_law": by_law, "by": by}))),
+                )
+            }
+            EventKind::Resumed => {
+                let by = self.hold_by.pop_front();
+                self.shared.add_log_data(
+                    "hold",
+                    format!("the schedule resumed at {hz} Hz"),
+                    Some(with(json!({"event": "resumed", "by": by}))),
+                )
+            }
+            EventKind::ManualFrequency { to_hz } => {
+                let by = self.goto_by.take();
+                self.shared.add_log_data(
+                    "note",
+                    format!(
+                        "a go-to command sent the tone to {} Hz from {hz} Hz",
+                        num(round(to_hz, 2))
+                    ),
+                    Some(with(json!({"event": "manual_frequency",
+                                     "to_hz": num(round(to_hz, 4)), "by": by}))),
+                )
+            }
             EventKind::NotchIn { depth } => self.shared.add_log_data(
                 "notch",
                 format!(
@@ -1777,7 +1827,7 @@ impl Actor {
             .map_err(|_| MethodError::internal("the run's loop did not take the request"))
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: &str) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "A level change"));
         }
@@ -1809,13 +1859,13 @@ impl Actor {
         self.send(Command::StepLevel(to - now))?;
         self.shared.add_log_data(
             "level",
-            format!("the operator moved the level to {}", db(to)),
-            Some(json!({"action": "level", "level_db": num(to)})),
+            format!("{by} moved the level to {}", db(to)),
+            Some(json!({"action": "level", "level_db": num(to), "by": by})),
         );
         Ok(to)
     }
 
-    fn mode_cmd(&mut self, mode: LevelMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: LevelMode, by: &str) -> Result<(), MethodError> {
         if self.view.state.is_live() {
             return Err(refuse(
                 "mode_fixed",
@@ -1834,13 +1884,16 @@ impl Actor {
             self.shared.add_log_data(
                 "note",
                 format!("ladder mode {}", super::config::mode_name(mode)),
-                Some(json!({"action": "mode", "mode": super::config::mode_name(mode)})),
+                Some(
+                    json!({"action": "mode", "mode": super::config::mode_name(mode),
+                            "by": by}),
+                ),
             );
         }
         Ok(())
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: String) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1848,12 +1901,13 @@ impl Actor {
             ));
         }
         self.send(if on { Command::Hold } else { Command::Resume })?;
+        hold_asked(&mut self.hold_by, self.operator_hold, on, by);
         self.operator_hold = on;
         self.view.held = on;
         Ok(())
     }
 
-    fn goto_cmd(&mut self, hz: f64, relative: bool) -> Result<f64, MethodError> {
+    fn goto_cmd(&mut self, hz: f64, relative: bool, by: String) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "Moving the frequency"));
         }
@@ -1864,6 +1918,7 @@ impl Actor {
             hz
         };
         self.send(Command::GoTo(to))?;
+        self.goto_by = Some(by);
         Ok(to)
     }
 
@@ -2210,8 +2265,15 @@ impl Actor {
         self.set(State::Finished, phase);
         self.view.held = false;
         self.view.request_held = false;
-        self.shared
-            .add_log_data("note", message, Some(json!({"outcome": outcome, "by": by})));
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let sent_by =
+            matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then_some(by);
+        self.shared.add_log_data(
+            "note",
+            message,
+            Some(json!({"outcome": outcome, "by": sent_by})),
+        );
         self.view.report = Some(self.report_json());
         self.finish_record();
         self.publish();
@@ -2439,8 +2501,35 @@ fn notch_in(r: &TickRecord) -> bool {
     r.notch_depth < 1.0 || r.notch_scale < 1.0
 }
 
+/// A hold (`on`) or a resume from `by` while the operator's hold is `held`: the
+/// controller reports one that changes the hold, as held or resumed, in the
+/// commands' order, and one that changes nothing not at all. Its sender waits in
+/// `senders` for that report only, so no later report is credited to it.
+fn hold_asked(senders: &mut VecDeque<String>, held: bool, on: bool, by: String) {
+    if on != held {
+        senders.push_back(by);
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
+
+    #[test]
+    fn mimo_sine_a_hold_or_resume_that_changes_nothing_waits_for_no_report() {
+        let mut q = VecDeque::new();
+        // A resume while not held, then a hold, a second hold and a resume, all
+        // taken before the controller reports: two reports come, the hold's and
+        // the resume's.
+        super::hold_asked(&mut q, false, false, "A".into());
+        super::hold_asked(&mut q, false, true, "B".into());
+        super::hold_asked(&mut q, true, true, "C".into());
+        super::hold_asked(&mut q, true, false, "D".into());
+        assert_eq!(q.pop_front().as_deref(), Some("B"), "held");
+        assert_eq!(q.pop_front().as_deref(), Some("D"), "resumed");
+        assert_eq!(q.pop_front(), None, "nothing else is anyone's");
+    }
+
     #[test]
     fn mimo_sine_the_stop_ramp_length_is_the_engines() {
         let db = -20.0 * hertzforge_mimo_sine::core::RAMP_FLOOR_SCALE.log10();

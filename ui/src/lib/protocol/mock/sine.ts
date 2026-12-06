@@ -920,9 +920,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 			case 'completed':
 				return 'The schedule finished.';
 			case 'operator_stop':
-				return `Stopped by ${by ?? 'the operator'}.`;
+				return `Stopped by ${by ?? 'a sender the run was not told of'}.`;
 			case 'operator_abort':
-				return `Aborted by ${by ?? 'the operator'}.`;
+				return `Aborted by ${by ?? 'a sender the run was not told of'}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${host.timeoutS} s, so the run stopped with its ramp.`;
 			case 'held':
@@ -1616,7 +1616,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 				host.own(conn);
 				const r = needRun();
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed identification and proceeded');
+				addLog('note', `${host.clientName(conn)} reviewed the identification and proceeded`);
 				engage(r);
 				return stateOf(r);
 			},

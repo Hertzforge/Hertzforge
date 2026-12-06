@@ -71,7 +71,7 @@ describe('the Recorder words', () => {
 
 	it('name how a Recorder run ended and where its recordings are, and read only the operator stop as a plain end', () => {
 		const end = (outcome: keyof typeof RECORDER_OUTCOME_WORDS, recordings = 6) => ({ outcome, message: '', at_s: 41.2, recordings });
-		expect(recorderCardStatus(run({ state: 'finished', phase: 'stopped' }), null, end('operator_stop'))).toEqual({ mark: 'ended', text: 'Stopped by the Operator', tone: 'info' });
+		expect(recorderCardStatus(run({ state: 'finished', phase: 'stopped' }), null, end('operator_stop'))).toEqual({ mark: 'ended', text: 'Stopped on Command', tone: 'info' });
 		expect(recorderCardStatus(run({ state: 'finished', phase: 'faulted' }), null, end('write_failed')).text).toBe('Stopped: A Write Failed');
 		for (const o of Object.keys(RECORDER_OUTCOME_WORDS) as (keyof typeof RECORDER_OUTCOME_WORDS)[]) expect(recorderOutcomeTone(o)).toBe(o === 'operator_stop' ? 'info' : 'fail');
 		expect(endWords(end('operator_stop'), '/home/op/Hertzforge_Data/recorder')).toBe('Stopped: 6 recordings in /home/op/Hertzforge_Data/recorder');

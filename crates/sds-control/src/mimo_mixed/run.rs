@@ -22,6 +22,7 @@ use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::sine::record::Blocks;
 use crate::station::NiScanner;
 use crate::station::{self, class_name, StationPlan};
@@ -86,6 +87,9 @@ pub struct RunShared {
     pub live_started: AtomicBool,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -105,6 +109,7 @@ impl RunShared {
             notify,
             live_started: AtomicBool::new(false),
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -134,8 +139,13 @@ impl RunShared {
             kind,
             text: text.into(),
         };
-        if let Some(r) = lock(&self.record).as_ref() {
-            r.append(self.record_entry(&entry, data));
+        match lock(&self.record).as_ref() {
+            Some(r) => r.append(self.record_entry(&entry, data)),
+            None => {
+                if let Some(d) = data {
+                    lock(&self.early_data).push((seq, d));
+                }
+            }
         }
         log.push(entry);
     }
@@ -155,8 +165,12 @@ impl RunShared {
     /// The entries so far into the record, and from now on each as it is made.
     pub fn attach_record(&self, handle: LogHandle) {
         let log = lock(&self.log);
+        let mut early = std::mem::take(&mut *lock(&self.early_data))
+            .into_iter()
+            .peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         *lock(&self.record) = Some(handle);
     }
@@ -201,6 +215,8 @@ pub struct ArmContext {
     pub laws: Result<MimoMixedLaws, MethodError>,
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -215,15 +231,20 @@ pub enum Cmd {
         ctx: ArmContext,
         reply: Reply<()>,
     },
+    /// Proceed from the review hold; `by` is how the run log names the seat
+    /// holder who sent it.
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Override {
@@ -234,6 +255,7 @@ pub enum Cmd {
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Part {
@@ -499,18 +521,18 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
-                let r = self.proceed_cmd();
+            Cmd::Proceed { by, reply } => {
+                let r = self.proceed_cmd(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -524,8 +546,8 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -595,6 +617,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let laws = ctx.laws?;
         let table = ctx.table.clone();
         let station = station::build(&ctx.station, &*ctx.scanner)?;
@@ -801,7 +824,7 @@ impl Actor {
                 class_name(class),
                 num(round(fs, 3)),
             ),
-            Some(json!({"class": class_name(class), "fs_hz": fs, "event": "arm"})),
+            Some(json!({"class": class_name(class), "fs_hz": fs, "event": "arm", "by": by})),
         );
         Ok(())
     }
@@ -965,7 +988,7 @@ impl Actor {
     fn ender(&self) -> String {
         lock(&self.shared.ended_by)
             .clone()
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -989,7 +1012,7 @@ impl Actor {
 
     // ---- review and engage --------------------------------------------------------
 
-    fn proceed_cmd(&mut self) -> Result<(), MethodError> {
+    fn proceed_cmd(&mut self, by: &str) -> Result<(), MethodError> {
         match (self.view.state, self.view.phase) {
             (State::Review, "awaiting_review") => {}
             (State::Review, "gate_failed") => {
@@ -1011,8 +1034,8 @@ impl Actor {
         }
         self.shared.add_log_data(
             "note",
-            "the operator reviewed the identification and proceeded",
-            Some(json!({"action": "proceed"})),
+            format!("{by} reviewed the identification and proceeded"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.engage()
     }
@@ -1505,7 +1528,7 @@ impl Actor {
 
     // ---- verbs --------------------------------------------------------------------
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: &str) -> Result<f64, MethodError> {
         if !self.driving() {
             return Err(wrong_state(&self.view, "A level change"));
         }
@@ -1538,14 +1561,14 @@ impl Actor {
         self.shared.add_log_data(
             "level",
             format!("level to {} dB asked", num(round(level, 2))),
-            Some(json!({"action": "level", "level_db": level})),
+            Some(json!({"action": "level", "level_db": level, "by": by})),
         );
         Ok(level)
     }
 
     /// `mimo_mixed.mode`: automatic or manual, in any state before the end
     /// (Mixed Mode's verb). Before the arm it is kept for the arm.
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         if self.view.state == State::Finished {
             return Err(self.finished_refusal());
         }
@@ -1557,14 +1580,17 @@ impl Actor {
             self.shared.add_log_data(
                 "level",
                 format!("mode {}", crate::random::view::mode_name(mode)),
-                Some(json!({"action": "mode", "mode": crate::random::view::mode_name(mode)})),
+                Some(
+                    json!({"action": "mode", "mode": crate::random::view::mode_name(mode),
+                            "by": by}),
+                ),
             );
         }
         self.view.mode = mode;
         Ok(())
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1585,7 +1611,7 @@ impl Actor {
             } else {
                 "progress resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "held": on, "by": by})),
         );
         Ok(())
     }
@@ -1844,12 +1870,16 @@ impl Actor {
         self.set(State::Finished, phase);
         self.view.held = false;
         let end = self.view.end.as_ref().map(view::end_json);
+        // Only a stop, an abort or the service's own safe stop was sent by someone:
+        // a completion, a protection, a law's end or a fault has no sender.
+        let sent_by =
+            matches!(outcome, "operator_stop" | "operator_abort" | "safe_stop").then_some(by);
         self.shared.add_log_data(
             if phase == "aborted" { "abort" } else { "stop" },
             message,
             Some(
                 json!({"event": if phase == "aborted" { "abort" } else { "stop" },
-                        "outcome": outcome, "end": end}),
+                        "outcome": outcome, "by": sent_by, "end": end}),
             ),
         );
         self.finish_record();

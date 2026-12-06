@@ -26,6 +26,7 @@ use super::view::{
 use crate::protocol::{num, ErrorCode, MethodError};
 use crate::record::tap::{self, Recording};
 use crate::record::{ProblemFn, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name, Report};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -42,9 +43,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
-/// Who stops a run when the service shuts down (`Service::shutdown`). Its safe stop
-/// says so; a safe stop by anyone else is the orphan clock's.
-pub const SHUTDOWN_BY: &str = "the service (shutting down)";
+pub use crate::session::SHUTDOWN_BY;
 
 /// A run log entry (schema/PROTOCOL.md, "Run Log").
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +87,9 @@ pub struct RunShared {
     pub notify: tokio::sync::mpsc::UnboundedSender<Notice>,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<crate::record::LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for `attach_record` to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -109,6 +111,7 @@ impl RunShared {
             requested_level: Mutex::new(None),
             notify,
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -152,8 +155,13 @@ impl RunShared {
         };
         // Appended in the order the entries are made: the hand-off never waits.
         if let Ok(record) = self.record.lock() {
-            if let Some(r) = record.as_ref() {
-                r.append(self.record_entry(&entry, data));
+            match record.as_ref() {
+                Some(r) => r.append(self.record_entry(&entry, data)),
+                None => {
+                    if let (Some(d), Ok(mut early)) = (data, self.early_data.lock()) {
+                        early.push((seq, d));
+                    }
+                }
             }
         }
         log.push(entry);
@@ -180,8 +188,14 @@ impl RunShared {
             Ok(l) => l,
             Err(p) => p.into_inner(),
         };
+        let early = match self.early_data.lock() {
+            Ok(mut d) => std::mem::take(&mut *d),
+            Err(p) => std::mem::take(&mut *p.into_inner()),
+        };
+        let mut early = early.into_iter().peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         if let Ok(mut r) = self.record.lock() {
             *r = Some(handle);
@@ -229,6 +243,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -236,7 +252,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -250,12 +266,15 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Stop {
@@ -301,6 +320,9 @@ struct Actor {
     stop_taken: bool,
     /// Controller log events already forwarded.
     forwarded: usize,
+    /// How the run log names the sender of the last level command: the level
+    /// change the controller reports for it is theirs.
+    level_by: Option<String>,
     alarm_was: bool,
     sim_frames: Arc<AtomicU64>,
     /// The run's record, from arm until the run ends.
@@ -383,9 +405,10 @@ pub fn spawn(
             started: None,
             ended_at: None,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
             stop_taken: false,
             forwarded: 0,
+            level_by: None,
             alarm_was: false,
             sim_frames: Arc::new(AtomicU64::new(0)),
             record: None,
@@ -495,13 +518,13 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -522,7 +545,7 @@ impl Actor {
 
     // ---- arm and start -------------------------------------------------------------
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -538,6 +561,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -556,7 +580,7 @@ impl Actor {
                 "started; system identification at {} against the reference",
                 db(sysid)
             ),
-            Some(json!({"action": "start", "level_db": sysid})),
+            Some(json!({"action": "start", "level_db": sysid, "by": by})),
         );
         if let Some(r) = self.record.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -596,7 +620,8 @@ impl Actor {
 
     /// Feasibility, the station, the arm gate and the grid at the rate the station
     /// programmed. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let cfg = self.plan.config.clone();
         let cfg = &cfg;
         let (report, _) = cfg.check(&ctx.table);
@@ -679,11 +704,12 @@ impl Actor {
         if svc.state() == RunState::FeasibilityBlocked {
             match &ack {
                 Some(a) => {
-                    svc.arm_with_override(a).map_err(arm_refused)?;
+                    svc.arm_with_override(&a.words).map_err(arm_refused)?;
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {a}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                        format!("acknowledgement from {}: {}", a.by, a.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": a.words, "by": a.by})),
                     );
                 }
                 None => {
@@ -850,7 +876,7 @@ impl Actor {
             ),
             Some(
                 json!({"action": "arm", "class": class_name(class), "fs_hz": grid.fs_hz,
-                        "df_hz": grid.df_hz, "lines": grid.lines}),
+                        "df_hz": grid.df_hz, "lines": grid.lines, "by": by}),
             ),
         );
         Ok(())
@@ -1382,7 +1408,7 @@ impl Actor {
         Ok(())
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: String) -> Result<f64, MethodError> {
         let driving = self.view.state == State::Running
             && matches!(self.view.phase, "engaged" | "full_level");
         if self.view.mode != RunMode::Manual {
@@ -1396,6 +1422,7 @@ impl Actor {
             return Err(wrong_state(&self.view, "A level change"));
         }
         let levels = self.view.levels_db.clone();
+        self.level_by = Some(by);
         let svc = self
             .svc
             .as_mut()
@@ -1429,7 +1456,7 @@ impl Actor {
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         match self.view.state {
             State::Finished => Err(wrong_state(&self.view, "Changing the ladder mode")),
             State::Configured | State::Blocked => {
@@ -1460,7 +1487,10 @@ impl Actor {
                 self.shared.add_log_data(
                     "note",
                     format!("ladder mode {}", super::view::mode_name(mode)),
-                    Some(json!({"action": "mode", "mode": super::view::mode_name(mode)})),
+                    Some(
+                        json!({"action": "mode", "mode": super::view::mode_name(mode),
+                                "by": by}),
+                    ),
                 );
                 self.forward_log_now();
                 if self.view.state == State::Running {
@@ -1796,15 +1826,19 @@ impl Actor {
                 )),
                 EventKind::LevelChange { to_db, auto, .. } => {
                     level_changed = true;
+                    let by = if *auto {
+                        "schedule"
+                    } else {
+                        self.level_by.as_deref().unwrap_or(UNNAMED_SENDER)
+                    };
                     Some((
                         "level",
-                        format!(
-                            "level {} ({})",
-                            db(*to_db),
-                            if *auto { "schedule" } else { "operator" }
-                        ),
-                        Some(json!({"level_db": to_db,
-                                    "by": if *auto { "schedule" } else { "operator" }})),
+                        if *auto {
+                            format!("level {} (schedule)", db(*to_db))
+                        } else {
+                            format!("level {}, from {by}", db(*to_db))
+                        },
+                        Some(json!({"level_db": to_db, "by": by})),
                     ))
                 }
                 EventKind::EnvelopeAlarm { lines, worst_db } => {

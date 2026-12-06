@@ -734,6 +734,13 @@ async fn mimo_twr_a_stop_and_an_abort_end_the_run_under_their_own_outcomes() {
         let dir = folder(&end);
         complete(&dir).await;
         assert_eq!(read_json(&dir.join("end.json"))["end"]["outcome"], outcome);
+        // No text words the sender of the stop or the abort as the operator.
+        let log: Vec<Value> = std::fs::read_to_string(dir.join("log.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        support::names_no_operator(&support::texts_of(&log, &end));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -1853,7 +1860,7 @@ async fn mimo_twr_the_operator_steps_the_manual_ladder_down_up_and_to_a_rung() {
         .map(|l| serde_json::from_str::<Value>(l).unwrap())
         .filter(|e| {
             e["kind"] == "level"
-                && e["data"]["by"] == "operator"
+                && e["data"]["by"] == "Shell (controller)"
                 && e["data"]["action"]
                     .as_str()
                     .is_some_and(|a| a.starts_with("rung_"))

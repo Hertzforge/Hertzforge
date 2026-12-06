@@ -377,7 +377,11 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn mimo_twr_arm_context(&self, run: &MtRun) -> Result<ArmContext, MethodError> {
+    async fn mimo_twr_arm_context(
+        &self,
+        run: &MtRun,
+        by: String,
+    ) -> Result<ArmContext, MethodError> {
         let w = run.wire.clone();
         let (tbl, station_plan, hardware, gate_class, revision, devices) = {
             let inner = self.inner.lock().await;
@@ -454,6 +458,7 @@ impl Service {
             revision,
             devices,
             gate_class,
+            by,
         })
     }
 
@@ -504,7 +509,10 @@ impl Service {
             }
             run
         };
-        let ctx = Box::new(self.mimo_twr_arm_context(&run).await?);
+        let ctx = Box::new(
+            self.mimo_twr_arm_context(&run, self.sender(conn).await)
+                .await?,
+        );
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
@@ -541,14 +549,10 @@ impl Service {
                 )
             })?;
             let run = self.controlled_mimo_twr(conn).await?;
-            let by = {
-                let inner = self.inner.lock().await;
-                inner.session.client_name(conn.id, &conn.peer)
-            };
-            run.shared.set_ended_by(&by);
+            let by = self.sender(conn).await;
             run.jobs
                 .ask(
-                    |reply| Cmd::ResolveUnseenHold { choice, reply },
+                    |reply| Cmd::ResolveUnseenHold { choice, by, reply },
                     wait_for(&run),
                 )
                 .await?;
@@ -574,13 +578,12 @@ impl Service {
             answers.push(a);
         }
         let run = self.controlled_mimo_twr(conn).await?;
-        let by = {
-            let inner = self.inner.lock().await;
-            inner.session.client_name(conn.id, &conn.peer)
-        };
-        run.shared.set_ended_by(&by);
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::ResolveHold { answers, reply }, wait_for(&run))
+            .ask(
+                |reply| Cmd::ResolveHold { answers, by, reply },
+                wait_for(&run),
+            )
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -591,8 +594,9 @@ impl Service {
         if v.state != MtState::Review {
             return Err(trun::wrong_state(&v, "Proceeding"));
         }
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Proceed { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -608,8 +612,9 @@ impl Service {
         if run.wire.config.ladder.mode == LadderMode::Auto {
             return Err(trun::wrong_mode(verb, "auto"));
         }
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Play { repeat, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Play { repeat, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -675,9 +680,10 @@ impl Service {
         if run.wire.config.ladder.mode == LadderMode::Auto {
             return Err(trun::wrong_mode("A rung change", "auto"));
         }
+        let by = self.sender(conn).await;
         let level = run
             .jobs
-            .ask(|reply| Cmd::Level { to, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { to, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": protocol::num(level)}))
     }

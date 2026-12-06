@@ -35,6 +35,7 @@ use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -63,6 +64,48 @@ pub const PUBLISH_PERIOD: Duration = Duration::from_millis(200);
 /// The identification's random seed.
 const SYSID_SEED: u64 = 0x5EED_0001;
 
+/// Two levels the same to the controller's arithmetic.
+const LEVEL_EPS: f64 = 1e-9;
+
+/// How many chunks (a quarter second of station time each) a level command's
+/// change may take to land before a change to its level is no longer its own.
+const LEVEL_ASK_CHUNKS: u32 = 8;
+
+/// A level command not yet seen to land: the level it moves to, and the chunks
+/// left before it is given up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LevelAsk {
+    to_db: f64,
+    chunks_left: u32,
+}
+
+impl LevelAsk {
+    fn new(to_db: f64) -> LevelAsk {
+        LevelAsk {
+            to_db,
+            chunks_left: LEVEL_ASK_CHUNKS,
+        }
+    }
+
+    /// The controller changed the level to `to_db`: whether that is the asked
+    /// change, which then has landed.
+    fn take(ask: &mut Option<LevelAsk>, to_db: f64) -> bool {
+        let landed = ask.is_some_and(|a| (a.to_db - to_db).abs() <= LEVEL_EPS);
+        if landed {
+            *ask = None;
+        }
+        landed
+    }
+
+    /// One chunk has run: an ask left waiting `LEVEL_ASK_CHUNKS` chunks is given up.
+    fn age(ask: &mut Option<LevelAsk>) {
+        match ask {
+            Some(a) if a.chunks_left > 0 => a.chunks_left -= 1,
+            _ => *ask = None,
+        }
+    }
+}
+
 /// A publish, as the service hears it: the run id and the view published.
 pub type Notice = (String, Arc<SineView>);
 
@@ -85,6 +128,9 @@ pub struct RunShared {
     pub live_started: AtomicBool,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for [`RunShared::attach_record`] to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -102,6 +148,7 @@ impl RunShared {
             notify,
             live_started: AtomicBool::new(false),
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -144,8 +191,13 @@ impl RunShared {
         };
         // Appended in the order the entries are made: the hand-off never waits.
         if let Ok(record) = self.record.lock() {
-            if let Some(r) = record.as_ref() {
-                r.append(self.record_entry(&entry, data));
+            match record.as_ref() {
+                Some(r) => r.append(self.record_entry(&entry, data)),
+                None => {
+                    if let (Some(d), Ok(mut early)) = (data, self.early_data.lock()) {
+                        early.push((seq, d));
+                    }
+                }
             }
         }
         log.push(entry);
@@ -172,8 +224,14 @@ impl RunShared {
             Ok(l) => l,
             Err(p) => p.into_inner(),
         };
+        let early = match self.early_data.lock() {
+            Ok(mut d) => std::mem::take(&mut *d),
+            Err(p) => std::mem::take(&mut *p.into_inner()),
+        };
+        let mut early = early.into_iter().peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         if let Ok(mut r) = self.record.lock() {
             *r = Some(handle);
@@ -246,6 +304,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -253,7 +313,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -267,32 +327,42 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Reverse {
+        by: String,
         reply: Reply<()>,
     },
     Jog {
         delta_hz: f64,
+        by: String,
         reply: Reply<f64>,
     },
     GoTo {
         hz: f64,
+        by: String,
         reply: Reply<f64>,
     },
+    /// Set a law parameter live; `by` is how the run log names the seat holder who
+    /// sent it.
     Adjust {
         key: String,
         value: f64,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -358,6 +428,12 @@ struct Actor {
     table: ChannelTable,
     /// The controller's log events already forwarded.
     forwarded: usize,
+    /// How the run log names the sender of the last level command: the level
+    /// change the controller reports for it is theirs.
+    level_by: Option<String>,
+    /// A level command not yet seen to land: the controller's change to its level
+    /// is the command's, logged where the command is taken.
+    level_asked: Option<LevelAsk>,
     /// How a requested stop ends the run, and who asked; `None`: no stop asked.
     stop: Option<(&'static str, String)>,
     /// Station time when the controlled stop was asked.
@@ -438,6 +514,8 @@ pub fn spawn(
             view: initial,
             table: ChannelTable::new(),
             forwarded: 0,
+            level_by: None,
+            level_asked: None,
             stop: None,
             stop_at_t: None,
             t_before: None,
@@ -568,38 +646,47 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Reverse { reply } => {
-                let r = self.sweep_cmd("Reversing the sweep", |s| s.reverse().map(|_| 0.0));
+            Cmd::Reverse { by, reply } => {
+                let r = self.sweep_cmd("Reversing the sweep", &by, |s| s.reverse().map(|_| 0.0));
                 self.publish();
                 let _ = reply.send(r.map(|_| ()));
             }
-            Cmd::Jog { delta_hz, reply } => {
-                let r = self.sweep_cmd("A jog", |s| s.jog(delta_hz));
+            Cmd::Jog {
+                delta_hz,
+                by,
+                reply,
+            } => {
+                let r = self.sweep_cmd("A jog", &by, |s| s.jog(delta_hz));
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::GoTo { hz, reply } => {
-                let r = self.goto_cmd(hz);
+            Cmd::GoTo { hz, by, reply } => {
+                let r = self.goto_cmd(hz, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Adjust { key, value, reply } => {
-                let r = self.adjust_cmd(&key, value);
+            Cmd::Adjust {
+                key,
+                value,
+                by,
+                reply,
+            } => {
+                let r = self.adjust_cmd(&key, value, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -642,7 +729,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -658,6 +745,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -678,7 +766,10 @@ impl Actor {
                     4
                 )
             ),
-            Some(json!({"action": "start", "level_db": self.plan.config.ident_level_db})),
+            Some(
+                json!({"action": "start", "level_db": self.plan.config.ident_level_db,
+                        "by": by}),
+            ),
         );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -702,7 +793,8 @@ impl Actor {
     }
 
     /// Feasibility, the station and the arm gate. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let cfg = self.controller_config(&ctx.table);
         let table = ctx.table.clone();
@@ -799,11 +891,12 @@ impl Actor {
         if svc.state() == RunState::FeasibilityBlocked {
             match &ack {
                 Some(a) => {
-                    svc.arm_with_override(a).map_err(arm_refused)?;
+                    svc.arm_with_override(&a.words).map_err(arm_refused)?;
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {a}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                        format!("acknowledgement from {}: {}", a.by, a.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": a.words, "by": a.by})),
                     );
                 }
                 None => {
@@ -981,7 +1074,7 @@ impl Actor {
         self.svc = Some(svc);
         self.lock = lock;
         self.set(State::Armed, "armed");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "station",
             format!(
                 "armed on {} at {} Hz, a {} frame tick, shared clock",
@@ -989,6 +1082,7 @@ impl Actor {
                 num(super::config::round(fs, 3)),
                 frames
             ),
+            Some(json!({"action": "arm", "by": by})),
         );
         Ok(())
     }
@@ -1147,7 +1241,7 @@ impl Actor {
             .lock()
             .ok()
             .and_then(|b| b.clone())
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -1270,6 +1364,7 @@ impl Actor {
         // status, services its capture and advances its own state (full level, the
         // schedule's end) between chunks only.
         let r = svc.run_chunk();
+        LevelAsk::age(&mut self.level_asked);
         let mut last_block: Option<(Vec<f32>, usize)> = None;
         svc.service_analysis_tapped(|blk, stride| last_block = Some((blk.to_vec(), stride)));
         if let Some((blk, stride)) = last_block {
@@ -1600,6 +1695,7 @@ impl Actor {
                 return;
             }
             let alive = svc.run_chunk();
+            LevelAsk::age(&mut self.level_asked);
             svc.service_analysis_tapped(|_, _| {});
             self.forward_log_now();
             match alive {
@@ -1613,7 +1709,7 @@ impl Actor {
         }
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: String) -> Result<f64, MethodError> {
         if self.view.mode != RunMode::Manual {
             return Err(refuse(
                 "manual_mode_required",
@@ -1625,6 +1721,7 @@ impl Actor {
             return Err(wrong_state(&self.view, "A level change"));
         }
         let levels = self.view.levels_db.clone();
+        self.level_by = Some(by.clone());
         let svc = self
             .svc
             .as_ref()
@@ -1670,29 +1767,38 @@ impl Actor {
                 self.shared.add_log_data(
                     "note",
                     text.clone(),
-                    Some(json!({"action": "level_refused", "by": "operator", "detail": detail})),
+                    Some(json!({"action": "level_refused", "by": by, "detail": detail})),
                 );
                 refuse("level_under_output_step", text).with_detail(detail)
             }
             e => refuse("wrong_state", e.to_string()),
         })?;
-        let before = self.view.level_db;
+        let from = self.view.level_db;
+        let to = match target {
+            LevelTarget::To(to) => Some(to),
+            LevelTarget::Delta(d) => {
+                let lo = levels.iter().copied().fold(f64::INFINITY, f64::min);
+                let hi = levels.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                from.filter(|_| lo <= hi).map(|f| (f + d).clamp(lo, hi))
+            }
+        };
+        // Until the controller is seen to take it: on its next tick as a rule, but
+        // a change that lands after the chunk below is the command's all the same.
+        self.level_asked = to
+            .filter(|t| from.is_none_or(|f| (f - t).abs() > LEVEL_EPS))
+            .map(LevelAsk::new);
         self.settle_command();
         let level = self.view.level_db.unwrap_or(0.0);
-        // A level the run moved to is logged by the controller's own level event,
-        // labelled the operator's (bench S3c, 2026-12-04, logged it twice). Only a
-        // request that left the level where it was is noted here.
-        if before == Some(level) {
-            self.shared.add_log_data(
-                "level",
-                format!("level {} (operator; already there)", db(level)),
-                Some(json!({"level_db": level, "by": "operator", "action": "level"})),
-            );
-        }
+        let logged = to.unwrap_or(level);
+        self.shared.add_log_data(
+            "level",
+            format!("level {}, from {by}", db(logged)),
+            Some(json!({"level_db": logged, "from_db": from, "by": by, "action": "level"})),
+        );
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         match self.view.state {
             State::Finished => Err(wrong_state(&self.view, "Changing the ladder mode")),
             State::Configured | State::Blocked => {
@@ -1710,14 +1816,17 @@ impl Actor {
                 self.shared.add_log_data(
                     "note",
                     format!("ladder mode {}", super::config::mode_name(mode)),
-                    Some(json!({"action": "mode", "mode": super::config::mode_name(mode)})),
+                    Some(
+                        json!({"action": "mode", "mode": super::config::mode_name(mode),
+                                "by": by}),
+                    ),
                 );
                 Ok(())
             }
         }
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1737,7 +1846,7 @@ impl Actor {
             } else {
                 "resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "by": by})),
         );
         self.settle_command();
         Ok(())
@@ -1746,6 +1855,7 @@ impl Actor {
     fn sweep_cmd(
         &mut self,
         verb: &str,
+        by: &str,
         act: impl FnOnce(&SineService) -> Result<f64, ServiceError>,
     ) -> Result<f64, MethodError> {
         if !self.plan.config.test.is_sweep() {
@@ -1766,13 +1876,16 @@ impl Actor {
             } else {
                 verb.to_owned()
             },
-            Some(json!({"action": verb, "to_hz": (applied > 0.0).then_some(applied)})),
+            Some(
+                json!({"action": verb, "to_hz": (applied > 0.0).then_some(applied),
+                        "by": by}),
+            ),
         );
         self.settle_command();
         Ok(applied)
     }
 
-    fn goto_cmd(&mut self, hz: f64) -> Result<f64, MethodError> {
+    fn goto_cmd(&mut self, hz: f64, by: &str) -> Result<f64, MethodError> {
         let band = self.plan.config.test.band();
         if self.plan.config.test.is_sweep() && !(hz >= band.0 && hz <= band.1) {
             return Err(refuse(
@@ -1786,10 +1899,10 @@ impl Actor {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
-        self.sweep_cmd("A go to", |s| s.go_to(hz))
+        self.sweep_cmd("A go to", by, |s| s.go_to(hz))
     }
 
-    fn adjust_cmd(&mut self, key: &str, value: f64) -> Result<f64, MethodError> {
+    fn adjust_cmd(&mut self, key: &str, value: f64, by: &str) -> Result<f64, MethodError> {
         if !(self.driving() || self.view.state == State::Review) {
             return Err(wrong_state(&self.view, "Adjusting a law parameter"));
         }
@@ -1846,8 +1959,8 @@ impl Actor {
         }
         self.shared.add_log_data(
             "law",
-            format!("{} set to {} (operator)", spec.label, num(value)),
-            Some(json!({"action": "adjust", "key": key, "value": value})),
+            format!("{} set to {}, from {by}", spec.label, num(value)),
+            Some(json!({"action": "adjust", "key": key, "value": value, "by": by})),
         );
         if self.driving() {
             self.settle_command();
@@ -2273,6 +2386,12 @@ impl Actor {
 
     // ---- the controller's log -------------------------------------------------------
 
+    /// How the run log names the sender of a level change the controller made
+    /// on a level command.
+    fn level_sender(&self) -> &str {
+        self.level_by.as_deref().unwrap_or(UNNAMED_SENDER)
+    }
+
     fn forward_log_now(&mut self) {
         if let Some(svc) = self.svc.take() {
             self.forward_log(&svc);
@@ -2302,6 +2421,12 @@ impl Actor {
                         if *passed { "passed" } else { "held" }
                     ),
                 )),
+                // The commanded change is logged once, by the level command.
+                EventKind::LevelChange { to_db, .. }
+                    if LevelAsk::take(&mut self.level_asked, *to_db) =>
+                {
+                    None
+                }
                 EventKind::LevelChange {
                     from_db,
                     to_db,
@@ -2309,11 +2434,11 @@ impl Actor {
                 } => (from_db != to_db).then(|| {
                     (
                         "level",
-                        format!(
-                            "level {} ({})",
-                            db(*to_db),
-                            if *auto { "schedule" } else { "operator" }
-                        ),
+                        if *auto {
+                            format!("level {} (schedule)", db(*to_db))
+                        } else {
+                            format!("level {}, from {}", db(*to_db), self.level_sender())
+                        },
                     )
                 }),
                 EventKind::ScalarAlarm { .. } => None,
@@ -2372,12 +2497,8 @@ impl Actor {
                     from_db,
                     to_db,
                     auto,
-                } => Some(if *auto {
-                    json!({"level_db": to_db, "from_db": from_db, "by": "schedule"})
-                } else {
-                    json!({"level_db": to_db, "from_db": from_db, "by": "operator",
-                           "action": "level"})
-                }),
+                } => Some(json!({"level_db": to_db, "from_db": from_db,
+                                 "by": if *auto { "schedule" } else { self.level_sender() }})),
                 EventKind::CoherenceGate {
                     band_coherence,
                     floor,
@@ -2825,6 +2946,7 @@ mod tests {
             )),
             revision: 1,
             devices: Vec::new(),
+            by: "the test".into(),
         }
     }
 
@@ -2875,6 +2997,31 @@ mod tests {
             waited(true, 1.0) >= 0.030,
             "hardware did not charge the wait"
         );
+    }
+
+    #[test]
+    fn a_level_command_keeps_its_change_until_it_lands_and_for_a_bound_only() {
+        // The change lands three chunks after the command: still the command's.
+        let mut ask = Some(LevelAsk::new(-7.0));
+        for _ in 0..3 {
+            LevelAsk::age(&mut ask);
+        }
+        assert!(
+            !LevelAsk::take(&mut ask, -6.0),
+            "another level is not the command's"
+        );
+        assert!(ask.is_some());
+        assert!(LevelAsk::take(&mut ask, -7.0));
+        assert_eq!(ask, None, "a landed change is taken once");
+        assert!(!LevelAsk::take(&mut ask, -7.0));
+        // A change that never comes is given up after the bound.
+        let mut ask = Some(LevelAsk::new(-7.0));
+        for _ in 0..LEVEL_ASK_CHUNKS {
+            LevelAsk::age(&mut ask);
+        }
+        assert!(ask.is_some(), "kept for {LEVEL_ASK_CHUNKS} chunks");
+        LevelAsk::age(&mut ask);
+        assert_eq!(ask, None);
     }
 
     #[test]
@@ -2981,6 +3128,7 @@ mod tests {
         // Nothing drives in review: a level change is refused.
         let e = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::Delta(-1.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -2991,9 +3139,19 @@ mod tests {
         })
         .unwrap();
         wait_until(&r, 30, |v| v.phase == "engaged");
-        ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: true,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!(r.shared.view().held);
-        let f = ask(&r, |reply| Cmd::GoTo { hz: 300.0, reply }).unwrap();
+        let f = ask(&r, |reply| Cmd::GoTo {
+            hz: 300.0,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!((f - 300.0).abs() < 1e-9);
         let at = r.shared.view().frequency_hz.unwrap();
         assert!(
@@ -3001,21 +3159,38 @@ mod tests {
             "a go to lands within 0.5 Hz: {at}"
         );
         // Held, the frequency stays where it is over a chunk of station time.
-        ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: true,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         let after = r.shared.view().frequency_hz.unwrap();
         assert!((after - at).abs() < 0.01, "{at} then {after}");
-        let e = ask(&r, |reply| Cmd::GoTo { hz: 900.0, reply }).unwrap_err();
+        let e = ask(&r, |reply| Cmd::GoTo {
+            hz: 900.0,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap_err();
         assert_eq!(e.reason, Some("out_of_band"));
-        ask(&r, |reply| Cmd::Hold { on: false, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: false,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!(!r.shared.view().held);
         let level = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(0.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap();
         assert_eq!(level, 0.0);
         let e = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(-3.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3023,6 +3198,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "kp".into(),
             value: 0.4,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3030,6 +3206,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "blend_w".into(),
             value: 2.0,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3037,6 +3214,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "nope".into(),
             value: 1.0,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -3045,6 +3223,7 @@ mod tests {
             ask(&r, |reply| Cmd::Adjust {
                 key: "blend_w".into(),
                 value: 0.2,
+                by: "the test".into(),
                 reply,
             })
             .unwrap(),
@@ -3101,13 +3280,23 @@ mod tests {
         ask(&r, |reply| Cmd::Start { ctx: ctx(), reply }).unwrap();
         wait_until(&r, 60, |v| v.phase == "engaged");
         for e in [
-            ask(&r, |reply| Cmd::Reverse { reply }).unwrap_err(),
-            ask(&r, |reply| Cmd::Jog {
-                delta_hz: 5.0,
+            ask(&r, |reply| Cmd::Reverse {
+                by: "the test".into(),
                 reply,
             })
             .unwrap_err(),
-            ask(&r, |reply| Cmd::GoTo { hz: 300.0, reply }).unwrap_err(),
+            ask(&r, |reply| Cmd::Jog {
+                delta_hz: 5.0,
+                by: "the test".into(),
+                reply,
+            })
+            .unwrap_err(),
+            ask(&r, |reply| Cmd::GoTo {
+                hz: 300.0,
+                by: "the test".into(),
+                reply,
+            })
+            .unwrap_err(),
         ] {
             assert_eq!(e.reason, Some("not_a_sweep"));
             assert_eq!(e.detail.as_ref().unwrap()["test"], "dwell");

@@ -241,8 +241,8 @@ with the controlled stop.
 | Outcome | Meaning |
 |---|---|
 | Completed | The ladder finished; every part ramped down |
-| Stopped by the operator | Stop: every part ramped down |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: every part ramped down |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; every part ramped down |
 | Aborted by a protection | A part outside its abort band (the run-end names it: "Tone 3 abort"), the floor's envelope, divergence, a lost control point, a frequency the station cannot play, the shaker's kinematics, the summed drive's abort, the random part's drive abort, or an input's watchdog |
 | Held at the coherence check | The identification's coherence was too low |

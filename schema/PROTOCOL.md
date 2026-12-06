@@ -2460,6 +2460,15 @@ something), and for classical shock also `pulse` (one
 line per pulse fired) and `law` (the law's calls that were not used). The log starts at configure
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
 
+An entry a command made names its sender in `data.by`: a client as the session names it (its
+name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
+names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
+control), "the service (shutting down)" (the stop at shutdown) and "a sender the run was not told
+of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
+the schedule or a protection brought), and "schedule" a level the schedule set; every module's
+log names its senders the same way. A report counts as an operator's action only an entry a
+client sent.
+
 ### Run Folders
 
 Every Random run and every classical shock run that arms leaves a run folder in the service's data folder, laid out in
@@ -2695,7 +2704,7 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
   `{"folder","streams","problem"}` from arm on (null before): the run's folder, `on` or `off`, and
   the latest problem writing it, in words, or null. A problem never stops the run.
 - **`mimo_random.proceed`** engages from `awaiting_review`. After a failed gate it is refused
-  `gate_failed`.
+  `gate_failed`. A proceed that engages is logged with its sender.
 - **`mimo_random.override`** goes on past what holds the run, in the operator's own words: a
   failed identification gate (`reason` `gate_failed`), or a prediction that asks a drive for more
   than its ceiling (`reason` `prediction_exceeded`, the single-output feasibility pattern: the
@@ -2718,7 +2727,8 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
   setup does not have, one already excluded).
 - **`mimo_random.iterate_prediction`** recomputes the prediction during the review hold, with
   another law or other parameters (`{"law":{"id","params"}}`, checked like the setup's) or the
-  run's own. A law chosen here is the one that engages.
+  run's own. A law chosen here is the one that engages. Each new prediction is logged with its
+  sender, its law and its iteration.
 - **`mimo_random.stop`** and **`mimo_random.abort`** behave as Random's; the safe stop when
   nobody holds control is the same.
 
@@ -5652,7 +5662,7 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
   (`phase` `sysid`) and its coherence gate (`coherence_gate`); under `coherence_floor` the run
   ends `held`, an identification that cannot reach its level ends `sysid_level_unreachable`;
   otherwise it holds for review (`review`) or, without one, goes on as `mixed.proceed` does. It
-  answers at once.
+  answers at once. The start is logged with its sender.
 - **`mixed.proceed`** builds both laws from the identification (a law that cannot be built ends
   the run `law_fault` naming its role before anything plays) and engages the floor alone with
   Random's soft start at the ladder's first level (`phase` `floor_only`). Once the floor has
@@ -5668,7 +5678,8 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
   stop (`law_fault`, the trip naming the role and, for a tone, the tone).
 - **`mixed.level`** and **`mixed.mode`** are `random.level` and `random.mode` for Mixed Mode,
   with the same refusals (`manual_mode_required`, `not_a_rung`): every part moves by the same dB
-  over `level_ramp_s`. A level change re-opens each tone's settle window, as Sine's does.
+  over `level_ramp_s`. A level change re-opens each tone's settle window, as Sine's does. Each is
+  logged with its sender.
 - **`mixed.hold`** freezes the test's progress: parts time, every part's schedule clock and
   window, and the level clock stop, and every part stays at its frequency and level, still under
   control (`held` true). **`mixed.resume`** starts them again. Neither is a run state, and
@@ -6309,7 +6320,7 @@ warnings `reference_resampled`.
   playback from it, refused `not_converged` until the present level has gated, and the playback
   schedule then plays out as in `auto`. Both are refused `wrong_mode` in `auto`, `wrong_state`
   while a play is in flight or once playback has begun, and `coherence_hold` at the coherence
-  hold.
+  hold. An iteration is logged with its sender.
 - **`twr.level`** steps ±1 dB (`delta_db`) or goes to a level of the table (`rung`, from 0),
   between plays and before playback, the drive carried forward by the exact ratio; from
   `holding` it releases the hold and the run goes on from the new level. From `review` it steps
@@ -6322,8 +6333,9 @@ warnings `reference_resampled`.
   are then unchanged.
 - **`twr.freeze`** with `frozen` true stops the law's corrections (the drive in force replays);
   false resumes them. It answers at once with `frozen` as asked, takes effect before the next play
-  (a play in flight is corrected after as it would have been) and is logged; `state.frozen`
-  follows.
+  (a play in flight is corrected after as it would have been) and is logged with its sender (one
+  sent during a play as soon as that play returns, before any end the play brought);
+  `state.frozen` follows.
 - **`twr.stop`** cancels the play in flight at the next block: what the station already holds
   plays out (at most its lookahead and a block), then the drive falls along a 250 ms raised
   cosine, and the run ends `operator_stop` with `end.frames_done`. Between plays, or from `armed`,
@@ -7313,12 +7325,14 @@ Event topics:
 
 - `explorer.state` (text): the state object on every change of `state`, `phase`, `sweep`,
   `stop`, `stall` or `end`.
-- `explorer.log` (text): new log entries, as Random's: "records in <path>" and "the station
-  programmed <fs> Hz (asked <fs> Hz); the band is <lo> to <hi> Hz" at start, every steering verb
+- `explorer.log` (text): new log entries, as Random's: "records in <path>", "started: a start
+  command from <name>" and "the station programmed <fs> Hz (asked <fs> Hz); the band is <lo> to
+  <hi> Hz" at start, every steering verb
   the run took (`intent`: "steer: <hz> Hz, <vpk> V pk", "sweep <direction> at <rate> oct/min",
-  "hold at <hz> Hz" or "stop: <cause>", each part followed by "(asked <value>, clamped)" where it
-  was clamped), every driver warning (`note`, "driver: " and the driver's own text), every
-  problem writing the record (`record`), "stop began: <cause>" and "ended <outcome>: <message>".
+  "hold at <hz> Hz", "stop: a stop command" or "stop: <cause>", each part followed by "(asked
+  <value>, clamped)" where it was clamped), every driver warning (`note`, "driver: " and the
+  driver's own text), every problem writing the record (`record`), "stop began: a stop command
+  from <name>" or "stop began: <cause>", and "ended <outcome>: <message>".
 - `explorer.live` (binary, to every connection without an Explorer subscription of its own, 10
   times a second from start until the run has finished, then once more).
 - `explorer.data` (binary, to one subscribed connection, in place of `explorer.live`):
@@ -7740,7 +7754,10 @@ project (`hertzforge.io.run_convert`):
 - `log.jsonl`: a line for every log entry, `{"seq","at_unix","frame","kind","text"}` as
   `recorder.log` gives it with `frame`, the station frame when the run's thread passed it to
   the record, ten times a second (null before the first batch); a mark's line (`mark` or `overload`) has the mark's own `station_frame` as its
-  `frame` and the mark, as `recorder.marks` gives it, as its `data`.
+  `frame` and the mark, as `recorder.marks` gives it, as its `data`. The start, every arm,
+  disarm, record and cut, the stop's beginning and the end carry their facts as `data`, each with
+  `by`, the sender's name (null when nobody sent it); an arm, disarm, record or cut has the
+  station frame it took effect at as its `frame`.
 - `end.json`, written when the run finishes: `run_uid`, `run_id`, `end` (as in the state),
   `at_unix`, `station_frames` (the frames acquired), `rows`, each recorded row's statistics over
   the whole run (`index`, `mean`, `rms`, `peak`, `crest` and `kurtosis`, kurtosis 3 for a Gaussian
@@ -7814,11 +7831,15 @@ Event topics:
   `state`, `station`, `recording` (a recording began or was saved), `mark`, `overload` and
   `note`: when the station programs another rate than asked, "sample rate coerced: requested
   <fs> Hz, device programmed <fs> Hz"; then "the station programmed <fs> Hz (asked <fs> Hz)",
-  "records in <path>" (the run folder's absolute path) and "outputs: none" at start (naming any
-  drive row not opened), every trigger and recording ("rec_0002 began at station frame <n>",
+  "records in <path>" (the run folder's absolute path), "outputs: none" (naming any drive row not
+  opened) and "running, <phase>: a start command from <name>" at start, every arm, disarm,
+  record and cut ("armed: an arm command from <name>", "disarmed: a disarm command from <name>",
+  "rec_0002: a record command from <name>", "rec_0002 cut: a cut command from <name>"), every
+  trigger and recording ("rec_0002 began at station frame <n>",
   "rec_0002 saved: <frames> frames, <seconds> s, no gaps"), every mark and overload, every driver
-  warning (`note`, "driver: " and the driver's own text), "stop began: <cause>" and "ended
-  <outcome>: <message>".
+  warning (`note`, "driver: " and the driver's own text), "stop began: a stop command from <name>",
+  "stop began: an abort command from <name>" or "stop began: <cause>", and "ended <outcome>:
+  <message>".
 - `recorder.live` (binary, to every connection without a Recorder subscription of its own, 10
   times a second from start until the run has finished, then once more).
 - `recorder.data` (binary, to one subscribed connection, in place of `recorder.live`):

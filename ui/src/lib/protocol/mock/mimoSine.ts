@@ -338,6 +338,8 @@ function stepsOf(c: MimoSineConfig): number[] {
 
 export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 	let run: Run | null = null;
+	/** Who sent the last stop, as the session names them. */
+	let stopBy = 'a sender the run was not told of';
 	let runCount = 0;
 	let log: LogEntry[] = [];
 	let lastKey = '';
@@ -1094,7 +1096,7 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 			return;
 		}
 		if (r.state === 'stopping') {
-			if (r.stopping !== null && r.t >= r.stopping) end(r, 'operator_stop', 'Stopped by the operator.');
+			if (r.stopping !== null && r.t >= r.stopping) end(r, 'operator_stop', `Stopped by ${stopBy}.`);
 			return;
 		}
 		if (r.state !== 'running' || (r.phase !== 'engaged' && r.phase !== 'full_level')) return;
@@ -1357,10 +1359,11 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 			if (typeof params.hz !== 'number') refuse('bad_request', 'bad_params', 'Give the frequency.', { param: 'hz' });
 			return { frequency_hz: moveTo(r, params.hz as number, false) };
 		},
-		'mimo_sine.stop': () => {
+		'mimo_sine.stop': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Stop');
-			if (r.state === 'armed' || r.state === 'review' || r.phase === 'sysid') end(r, 'operator_stop', 'Stopped by the operator.');
+			stopBy = host.clientName(conn);
+			if (r.state === 'armed' || r.state === 'review' || r.phase === 'sysid') end(r, 'operator_stop', `Stopped by ${stopBy}.`);
 			else {
 				r.state = 'stopping';
 				r.phase = 'ramping_down';
@@ -1369,10 +1372,10 @@ export function createMimoSineMock(host: MimoSineMockHost): MimoSineMock {
 			}
 			return stateOf(r);
 		},
-		'mimo_sine.abort': () => {
+		'mimo_sine.abort': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Abort');
-			end(r, 'operator_abort', 'Aborted by the operator.');
+			end(r, 'operator_abort', `Aborted by ${host.clientName(conn)}.`);
 			return stateOf(r);
 		},
 		'mimo_sine.reset': (_p, conn) => {

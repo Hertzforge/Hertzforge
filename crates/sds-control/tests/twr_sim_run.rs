@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 use support::schema::Schema;
-use support::{options, serve, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -130,6 +130,34 @@ async fn sim_1_an_auto_run_completes_with_every_level_gated() {
     assert_eq!(end["last_play"], *last);
 }
 
+/// An arm over the shaker's limits, acknowledged, logs the acknowledgement before
+/// the run folder opens; the folder's log keeps who acknowledged and what.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
+    let addr = serve(Service::with_options(opts(0.0, Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let sha = import(&mut c).await;
+    let mut cfg = config(&sha, "auto");
+    cfg["feasibility"] = json!({"disp_pkpk_in": 1e-9});
+    c.ok("twr.configure", json!({ "config": cfg })).await;
+    assert_eq!(
+        c.refused("twr.arm", json!({})).await["reason"],
+        "feasibility_exceeded"
+    );
+    c.ok(
+        "twr.arm",
+        json!({"override_ack": "travel checked on the bench"}),
+    )
+    .await;
+    c.ok("twr.start", json!({})).await;
+    let end = wait_twr(&mut c, "finished", |d| d["state"] == "finished").await;
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sim_2_manual_verbs_then_a_stop_inside_a_play() {
     let addr = serve(Service::with_options(opts(1.0, Duration::from_secs(30)))).await;
@@ -185,6 +213,21 @@ async fn sim_2_manual_verbs_then_a_stop_inside_a_play() {
     assert!(end["end"]["frames_done"].as_u64().unwrap() > 2000);
     let rows = c.ok("twr.plays", json!({})).await["next"].as_u64().unwrap();
     assert_eq!(end["end"]["play"], rows, "the cancelled play has no row");
+    // Every command logged names the seat holder that sent it.
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("action", "level"),
+            ("action", "play"),
+            ("action", "iterate"),
+            // Sent during the play, taken when it ended, before the stop.
+            ("action", "freeze"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -204,6 +247,8 @@ async fn sim_3_an_observer_aborts_inside_a_play_within_a_block() {
     obs.ok("twr.abort", json!({})).await;
     let end = wait_twr(&mut obs, "finished", |d| d["state"] == "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_abort", "{end}");
+    // No text words the sender of the stop or the abort as the operator.
+    support::names_no_operator(&support::texts_of(&record_log(&end).await, &end));
     assert!(end["end"]["frames_done"].as_u64().is_some());
 }
 

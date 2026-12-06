@@ -1,8 +1,8 @@
 {"seq":0,"at_unix":1794240000.25,"frame":null,"kind":"state","text":"configured \"Golden Classical Shock\" on sim"}
 {"seq":1,"at_unix":1794240001.25,"frame":null,"kind":"state","text":"idle to armed","data":{"from":"idle","to":"armed","state":"armed"}}
-{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 2048 Hz, records of 1024 samples","data":{"class":"sim","fs_hz":2048.0,"record_len":1024}}
+{"seq":2,"at_unix":1794240002.25,"frame":null,"kind":"station","text":"armed on sim at 2048 Hz, records of 1024 samples","data":{"class":"sim","fs_hz":2048.0,"record_len":1024,"by":"Shell (controller)"}}
 {"seq":3,"at_unix":1794240003.25,"frame":null,"kind":"state","text":"armed to sysid","data":{"from":"armed","to":"sysid","state":"running"}}
-{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification at 0.05 V rms for 0.5 s","data":{"action":"start","drive_vrms":0.05,"duration_s":0.5}}
+{"seq":4,"at_unix":1794240004.25,"frame":null,"kind":"note","text":"started; identification at 0.05 V rms for 0.5 s","data":{"action":"start","drive_vrms":0.05,"duration_s":0.5,"by":"Shell (controller)"}}
 {"seq":5,"at_unix":1794240005.25,"frame":null,"kind":"note","text":"No shaker configured; feasibility NOT evaluated. Arming allowed without a shaker-limit block."}
 {"seq":6,"at_unix":1794240006.25,"frame":null,"kind":"note","text":"closed loop: the pulse grid is 1024 samples at 2048 Hz (500.0 ms)"}
 {"seq":7,"at_unix":1794240007.25,"frame":1280,"kind":"note","text":"identified: mean coherence 0.999, 290 trusted bins covering 100.0% of the reference's energy, drive peak 0.163 V","data":{"identified":true,"coherence_mean":0.9990539749856404,"trusted_bins":290,"band_energy":0.999773140604662,"drive_vpk":0.16259471705260298}}

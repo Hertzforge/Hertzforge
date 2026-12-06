@@ -811,7 +811,7 @@ fn operator_stop(svc: &RandomService, ctx: &Ctx<'_>, when: &str) -> Finish {
     };
     Finish {
         outcome: Outcome::OperatorStop,
-        reason: format!("stopped by the operator {when} after {elapsed:.1} s"),
+        reason: format!("stopped on command {when} after {elapsed:.1} s"),
     }
 }
 

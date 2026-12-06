@@ -125,7 +125,7 @@ impl std::fmt::Display for TwrError {
                 frames_expected,
             } => write!(
                 f,
-                "cancelled: operator stop after {frames_done} of {frames_expected} frames"
+                "cancelled: stop command after {frames_done} of {frames_expected} frames"
             ),
         }
     }

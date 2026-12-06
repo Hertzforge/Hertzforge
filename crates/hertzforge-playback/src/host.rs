@@ -468,7 +468,7 @@ impl Pump<'_> {
                 let e = self.emergency();
                 self.end(
                     "aborted",
-                    "operator abort: the drive went to zero at once".into(),
+                    "abort command: the drive went to zero at once".into(),
                     None,
                     e,
                 );
@@ -597,7 +597,7 @@ impl Pump<'_> {
                     } else {
                         self.end(
                             "stopped",
-                            "operator stop: the drive ramped down to zero".into(),
+                            "stop command: the drive ramped down to zero".into(),
                             None,
                             false,
                         );

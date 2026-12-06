@@ -12,6 +12,7 @@ use crate::mimo_sine::{laws as mlaws, MsineRun};
 use crate::protocol::{self, num, ErrorCode, MethodError};
 use crate::random::run::LevelTarget;
 use crate::random::view::State;
+use crate::session::Signed;
 use crate::sine::view::StationRef;
 use crate::station::{self, Selection, StationPlan};
 use crate::table;
@@ -333,7 +334,11 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn mimo_sine_arm_context(&self, run: &MsineRun) -> Result<ArmContext, MethodError> {
+    async fn mimo_sine_arm_context(
+        &self,
+        run: &MsineRun,
+        by: String,
+    ) -> Result<ArmContext, MethodError> {
         let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
             inner.table.arm_gate()?;
@@ -408,6 +413,7 @@ impl Service {
             law_budget: self.opts.mimo_sine_law_budget,
             revision,
             devices,
+            by,
         })
     }
 
@@ -472,10 +478,19 @@ impl Service {
             }
             run
         };
-        let ctx = self.mimo_sine_arm_context(&run).await?;
+        let ctx = self
+            .mimo_sine_arm_context(&run, self.sender(conn).await)
+            .await?;
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -503,7 +518,8 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
-        run.ask(|reply| Cmd::Proceed { ack, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -527,8 +543,9 @@ impl Service {
             }
         };
         let run = self.controlled_mimo_sine(conn).await?;
+        let by = self.sender(conn).await;
         let level = run
-            .ask(|reply| Cmd::Level { target, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": num(crate::sine::config::round(level, 2))}))
     }
@@ -549,14 +566,16 @@ impl Service {
             }
         };
         let run = self.controlled_mimo_sine(conn).await?;
-        run.ask(|reply| Cmd::Mode { mode, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"mode": config::mode_name(mode)}))
     }
 
     pub(super) async fn mimo_sine_hold(&self, conn: &Conn, on: bool) -> Result<Value, MethodError> {
         let run = self.controlled_mimo_sine(conn).await?;
-        run.ask(|reply| Cmd::Hold { on, reply }, wait_for(&run))
+        let by = self.sender(conn).await;
+        run.ask(|reply| Cmd::Hold { on, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -612,11 +631,13 @@ impl Service {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
+        let by = self.sender(conn).await;
         let f = run
             .ask(
                 |reply| Cmd::GoTo {
                     hz,
                     relative,
+                    by,
                     reply,
                 },
                 wait_for(&run),

@@ -568,6 +568,8 @@ interface Run {
 	floorMeasured: number | null;
 	toneValues: Record<string, number>;
 	stopOutcome: MixedOutcome;
+	/** Who sent the stop, as the session names them. */
+	stopBy: string | null;
 	pendingTrip: MixedTrip | null;
 	alarmFlags: Set<string>;
 	identification: MixedState['identification'];
@@ -876,6 +878,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			floorMeasured: null,
 			toneValues: {},
 			stopOutcome: 'operator_stop',
+			stopBy: null,
 			pendingTrip: null,
 			alarmFlags: new Set(),
 			identification: null,
@@ -982,7 +985,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			if (r.level <= r.commanded - 40) {
 				const trip = r.pendingTrip;
 				if (trip) finish(r, trip.kind === 'law_fault' ? 'law_fault' : 'aborted', endMessage(r, trip), trip);
-				else finish(r, r.stopOutcome, r.stopOutcome === 'completed' ? 'The schedule finished; every part ramped down.' : r.stopOutcome === 'safe_stop' ? 'Nobody held control for the timeout; every part ramped down.' : 'Stopped by the operator; every part ramped down.');
+				else finish(r, r.stopOutcome, r.stopOutcome === 'completed' ? 'The schedule finished; every part ramped down.' : r.stopOutcome === 'safe_stop' ? 'Nobody held control for the timeout; every part ramped down.' : `Stopped by ${r.stopBy ?? 'a sender the run was not told of'}; every part ramped down.`);
 				return;
 			}
 		} else {
@@ -1604,24 +1607,25 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 				stateChanged();
 				return { key: p.key, value };
 			},
-			'mixed.stop': () => {
+			'mixed.stop': (_p, conn) => {
 				const r = needRun();
 				if (r.state === 'finished') return stateOf(r);
 				if (r.state === 'armed' || r.state === 'review' || r.state === 'configured' || r.state === 'blocked') {
-					finish(r, 'operator_stop', 'Stopped by the operator before anything played.');
+					finish(r, 'operator_stop', `Stopped by ${host.clientName(conn)} before anything played.`);
 					return stateOf(r);
 				}
 				if (r.state === 'running') {
 					r.stopOutcome = 'operator_stop';
+					r.stopBy = host.clientName(conn);
 					r.state = 'stopping';
 					r.phase = 'ramping_down';
 					stateChanged();
 				}
 				return stateOf(r);
 			},
-			'mixed.abort': () => {
+			'mixed.abort': (_p, conn) => {
 				const r = needRun();
-				if (r.state !== 'finished') finish(r, 'operator_abort', 'Aborted by the operator; the drive was cut.');
+				if (r.state !== 'finished') finish(r, 'operator_abort', `Aborted by ${host.clientName(conn)}; the drive was cut.`);
 				return stateOf(r);
 			},
 			'mixed.reset': (_p, conn) => {

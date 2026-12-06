@@ -116,15 +116,22 @@ an operator took and who took it, what a `record` entry could not write. Every
 state change, level change, alarm, trip, overload, override and operator action
 is an entry.
 
-In a Random or Sine run's log, the entry that ends the run has the `outcome`
-and `by` in its `data`. `by` names who sent the end: for a stop or an abort, the
-client that sent it as the session names it (the controller by the name it
-claimed with, such as `Shell (controller)`, or an observer by its address); for
-a safe stop, the service (`the service (nobody held control)` or
+In every module's log, the entry that ends the run has the `outcome` and `by`
+in its `data`. `by` names who sent the end: for a stop or an abort, the client
+that sent it as the session names it (the controller by the name it claimed
+with, such as `Shell (controller)`, or an observer by its address); for a safe
+stop, the service (`the service (nobody held control)` or
 `the service (shutting down)`). An end nobody sent (the schedule completing, a
-protection, the control law's own end or a fault) has `by` null. The proceed
-from the review hold names the controller that sent it, in its `text` and in
-`data.by`.
+protection, the control law's own end or a fault) has `by` null.
+
+These commands name the client that sent them the same way, in the entry's
+`text` and in `data.by`: the proceed from the review hold (in every module
+that holds for review), the acknowledgement an arm past a feasibility
+exceedance carries, MIMO Shock's acknowledgement of targets it cannot reach,
+a fired pulse (Classical Shock, SRS), a manual level
+change (Random, Sine, MIMO Sine, MIMO TWR), a live adjustment (Sine), and MIMO
+TWR's answer to a hold and its play. A level the schedule changed has `by`
+`schedule`: the schedule's step, not a client's command.
 
 In a Recorder run's log, `frame` is the station frame when the run's thread
 passed the entry to the record (it does so ten times a second), not when the

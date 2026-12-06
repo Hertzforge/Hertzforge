@@ -219,8 +219,8 @@ resumes the run; otherwise it ends with a safe stop.
 | Outcome | Meaning |
 |---|---|
 | Completed | The schedule finished |
-| Stopped by the operator | Stop: the pulse in flight finished, nothing more fired |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: the pulse in flight finished, nothing more fired |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down |
 | Aborted by a protection | Tolerance, overshoot, kinematics, drive, peak acceleration, a monitor, or a growing error |
 | Stopped: the pulse did not converge | Too many pulses at one level without a pass, or the run's pulse cap |

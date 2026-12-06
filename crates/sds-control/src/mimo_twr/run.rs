@@ -28,6 +28,7 @@ use crate::pulse::rails::{guarded, now_unix, Shared};
 use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::UNNAMED_SENDER;
 use crate::station::{NiScanner, StationPlan};
 use hertzforge_channel_table::ChannelTable;
 use hertzforge_mimo_twr::{
@@ -76,6 +77,8 @@ pub struct ArmContext {
     /// The station class the law gate read; the class found at arm must be
     /// the same.
     pub gate_class: StationClass,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 /// A request to the run thread.
@@ -88,26 +91,33 @@ pub enum Cmd {
         ctx: Box<ArmContext>,
         reply: Reply<()>,
     },
+    /// The prediction hold answered. In this and each command below, `by` is how
+    /// the run log names the seat holder who sent it.
     ResolveHold {
         answers: Vec<HoldAnswer>,
+        by: String,
         reply: Reply<()>,
     },
     /// The unseen drive's hold answered.
     ResolveUnseenHold {
         choice: UnseenHoldChoice,
+        by: String,
         reply: Reply<()>,
     },
     Proceed {
+        by: String,
         reply: Reply<()>,
     },
     /// A manual correction play (`iterate`) or the passed drive again (`play`).
     Play {
         repeat: bool,
+        by: String,
         reply: Reply<()>,
     },
     /// A manual rung change: one down, one up, or to a rung.
     Level {
         to: LevelMove,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -427,7 +437,7 @@ pub fn spawn(
             ended_at: None,
             ended_station_s: None,
             stop_outcome: "operator_stop",
-            stopped_by: "the operator".into(),
+            stopped_by: UNNAMED_SENDER.into(),
             owed: 0,
             law_segments: 1,
             records_dropped: 0,
@@ -938,27 +948,27 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::ResolveHold { answers, reply } => {
-                let r = self.resolve_hold(answers);
+            Cmd::ResolveHold { answers, by, reply } => {
+                let r = self.resolve_hold(answers, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::ResolveUnseenHold { choice, reply } => {
-                let r = self.resolve_unseen_hold(choice);
+            Cmd::ResolveUnseenHold { choice, by, reply } => {
+                let r = self.resolve_unseen_hold(choice, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Proceed { reply } => {
-                let r = self.proceed();
+            Cmd::Proceed { by, reply } => {
+                let r = self.proceed(&by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Play { repeat, reply } => {
-                let r = self.manual_play(repeat);
+            Cmd::Play { repeat, by, reply } => {
+                let r = self.manual_play(repeat, &by);
                 let _ = reply.send(r);
             }
-            Cmd::Level { to, reply } => {
-                let r = self.level(to);
+            Cmd::Level { to, by, reply } => {
+                let r = self.level(to, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -1003,6 +1013,7 @@ impl Actor {
     }
 
     fn arm_cmd(&mut self, ctx: ArmContext, start: bool) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             MtState::Configured => self.arm(ctx)?,
             MtState::Armed if start => {}
@@ -1023,7 +1034,7 @@ impl Actor {
                     p.map_or(0, |p| p.grid_points),
                     num(p.map_or(0.0, |p| (p.seconds * 10.0).round() / 10.0))
                 ),
-                Some(json!({"action": "start", "plan": p})),
+                Some(json!({"action": "start", "plan": p, "by": by})),
             );
             if let Some(r) = self.record.as_ref() {
                 let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -1043,6 +1054,7 @@ impl Actor {
     }
 
     fn arm(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let chosen = ctx.law?;
         let cfg = self.plan.cfg.clone();
         let root = ctx.records_root.clone();
@@ -1256,7 +1268,7 @@ impl Actor {
             Some(
                 json!({"class": self.view.station.class, "fs_hz": self.view.fs_hz,
                         "record_len": self.view.record_len, "controls": self.view.controls,
-                        "drives": self.view.drives, "source": self.view.source}),
+                        "drives": self.view.drives, "source": self.view.source, "by": by}),
             ),
         );
         if let Some(t) = law_timing {
@@ -1361,7 +1373,7 @@ impl Actor {
         self.publish();
     }
 
-    fn resolve_hold(&mut self, answers: Vec<HoldAnswer>) -> Result<(), MethodError> {
+    fn resolve_hold(&mut self, answers: Vec<HoldAnswer>, by: &str) -> Result<(), MethodError> {
         if !(self.view.state == MtState::Held && self.view.phase == "prediction_hold") {
             return Err(wrong_state(&self.view, "Answering the hold"));
         }
@@ -1409,10 +1421,8 @@ impl Actor {
         self.shared.add_log_data(
             "operator",
             format!("the prediction hold answered for {}", held.join(", ")),
-            Some(
-                json!({"action": "resolve_hold", "by": self.shared.ended_by(),
-                        "answers": serde_json::to_value(&answers).unwrap_or(Value::Null)}),
-            ),
+            Some(json!({"action": "resolve_hold", "by": by,
+                        "answers": serde_json::to_value(&answers).unwrap_or(Value::Null)})),
         );
         self.view.prediction = self
             .engine
@@ -1459,7 +1469,11 @@ impl Actor {
     /// rung down that moves the run's rung is a `level` entry on the
     /// timeline. A choice the hold does not offer is refused and changes
     /// nothing.
-    fn resolve_unseen_hold(&mut self, choice: UnseenHoldChoice) -> Result<(), MethodError> {
+    fn resolve_unseen_hold(
+        &mut self,
+        choice: UnseenHoldChoice,
+        by: &str,
+    ) -> Result<(), MethodError> {
         if !(self.view.state == MtState::Held && self.view.phase == "unseen_drive_hold") {
             return Err(wrong_state(&self.view, "Answering the hold"));
         }
@@ -1467,6 +1481,10 @@ impl Actor {
             .call("the hold's answer", |e| e.resolve_unseen_hold(choice))
             .ok_or_else(|| self.finished_refusal())?;
         r.map_err(|e| hold_answer_refusal(e, choice))?;
+        if choice == UnseenHoldChoice::End {
+            // The answer ends the run (its safe stop): the end is the sender's.
+            self.stopped_by = by.to_owned();
+        }
         self.shared.add_log_data(
             "operator",
             format!(
@@ -1474,7 +1492,7 @@ impl Actor {
                 choice.as_str().replace('_', " ")
             ),
             Some(json!({"action": "resolve_hold", "hold": "unseen_drive",
-                        "by": self.shared.ended_by(), "choice": choice.as_str()})),
+                        "by": by, "choice": choice.as_str()})),
         );
         self.view.unseen_hold = None;
         if self.interrupted() {
@@ -1521,11 +1539,9 @@ impl Actor {
                     num(from_db),
                     num(level)
                 ),
-                Some(
-                    json!({"action": action, "by": "operator", "from_rung": from,
+                Some(json!({"action": action, "by": by, "from_rung": from,
                             "rung": rung, "from_db": num(from_db),
-                            "level_db": num(level)}),
-                ),
+                            "level_db": num(level)})),
             );
         }
         match choice {
@@ -1546,7 +1562,7 @@ impl Actor {
         Ok(())
     }
 
-    fn proceed(&mut self) -> Result<(), MethodError> {
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError> {
         if self.view.state != MtState::Review {
             return Err(wrong_state(&self.view, "Proceeding"));
         }
@@ -1571,8 +1587,8 @@ impl Actor {
         }
         self.shared.add_log_data(
             "operator",
-            "proceed: the first rung plays",
-            Some(json!({"action": "proceed"})),
+            format!("{by} proceeded: the first rung plays"),
+            Some(json!({"action": "proceed", "by": by})),
         );
         self.set(MtState::Running, "iterating");
         if self.plan.cfg.config.ladder.mode == LadderMode::Manual {
@@ -1581,7 +1597,7 @@ impl Actor {
         Ok(())
     }
 
-    fn manual_play(&mut self, repeat: bool) -> Result<(), MethodError> {
+    fn manual_play(&mut self, repeat: bool, by: &str) -> Result<(), MethodError> {
         let verb = if repeat { "A play" } else { "An iteration" };
         let phase = self.engine.as_ref().map(|e| e.state().1);
         let ok = self.view.state == MtState::Running
@@ -1600,7 +1616,7 @@ impl Actor {
             } else {
                 "iterate: a correction play"
             },
-            Some(json!({"action": if repeat { "play" } else { "iterate" }})),
+            Some(json!({"action": if repeat { "play" } else { "iterate" }, "by": by})),
         );
         self.owed = 1;
         Ok(())
@@ -1609,7 +1625,7 @@ impl Actor {
     /// A manual rung change between plays: down to any lower rung, up only
     /// to the next once the rung in force has passed (the engine's ladder
     /// rules). Each move is on the timeline as a `level` entry the operator made.
-    fn level(&mut self, to: LevelMove) -> Result<f64, MethodError> {
+    fn level(&mut self, to: LevelMove, by: &str) -> Result<f64, MethodError> {
         let between = self
             .engine
             .as_ref()
@@ -1672,7 +1688,7 @@ impl Actor {
                 num(level)
             ),
             Some(
-                json!({"action": action, "by": "operator", "from_rung": from, "rung": rung,
+                json!({"action": action, "by": by, "from_rung": from, "rung": rung,
                         "from_db": num(from_db), "level_db": num(level)}),
             ),
         );

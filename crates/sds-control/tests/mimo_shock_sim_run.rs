@@ -11,7 +11,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
-use support::{options, serve, Client};
+use support::{log_texts, options, serve, Client};
 
 const LONG: Duration = Duration::from_secs(300);
 
@@ -486,6 +486,14 @@ async fn mimo_shock_the_unreachable_hold_and_its_acknowledgement() {
         .unwrap()
         .iter()
         .any(|e| e["kind"] == "override"));
+    // The acknowledgement and the proceed name the seat holder who sent them.
+    let texts = log_texts(&log);
+    for want in [
+        "Shell (controller) acknowledged the unreachable targets: more controls than drives",
+        "Shell (controller) reviewed identification and proceeded",
+    ] {
+        assert!(texts.contains(&want.to_owned()), "{want}: {texts:?}");
+    }
 }
 
 /// The global verdict on the 6 x 3: the floors are shown and nothing holds; a

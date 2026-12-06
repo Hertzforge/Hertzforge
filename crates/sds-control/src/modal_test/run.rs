@@ -567,7 +567,7 @@ pub struct ModalRun {
     pub sim: Arc<SimShared>,
     session: Mutex<Option<Session>>,
     host: Mutex<Option<Arc<ModalHost>>>,
-    cmds: Mutex<Option<mpsc::Sender<(Cmd, Reply)>>>,
+    cmds: Mutex<Option<mpsc::Sender<(Cmd, String, Reply)>>>,
     started: AtomicBool,
     operator_abort: AtomicBool,
 }
@@ -618,12 +618,13 @@ impl ModalRun {
     }
 
     /// Ask the run's thread, and wait for its answer.
-    pub fn call(&self, cmd: Cmd) -> Result<Value, MethodError> {
+    /// The call `cmd` from `by`, the sender its log entries name.
+    pub fn call(&self, cmd: Cmd, by: String) -> Result<Value, MethodError> {
         let tx = lock(&self.cmds)
             .clone()
             .ok_or_else(|| refuse("not_started", "The test has not started; start it first."))?;
         let (rtx, rrx) = mpsc::channel();
-        tx.send((cmd, rtx))
+        tx.send((cmd, by, rtx))
             .map_err(|_| refuse("not_live", "The test has ended."))?;
         rrx.recv_timeout(CALL_WAIT)
             .map_err(|_| MethodError::internal("the test's thread did not answer in time"))?
@@ -649,7 +650,7 @@ impl ModalRun {
         self.shared.set_ended_by(by);
         let sent = lock(&self.cmds).as_ref().is_some_and(|tx| {
             let (rtx, _rrx) = mpsc::channel();
-            tx.send((Cmd::End, rtx)).is_ok()
+            tx.send((Cmd::End, by.to_owned(), rtx)).is_ok()
         });
         if !sent {
             if let Some(h) = self.host() {
@@ -1030,7 +1031,7 @@ impl ModalRun {
         &self,
         host: &ModalHost,
         session: &mut Session,
-        rx: mpsc::Receiver<(Cmd, Reply)>,
+        rx: mpsc::Receiver<(Cmd, String, Reply)>,
         facts: &mut Facts,
     ) {
         let mut capture = lock(&host.capture).take();
@@ -1090,8 +1091,16 @@ impl ModalRun {
         self.publish(session, host, None);
         loop {
             // The operator's calls.
-            while let Ok((cmd, reply)) = rx.try_recv() {
-                let r = self.handle(session, host, facts, cmd, &mut want_measure, &mut ending);
+            while let Ok((cmd, by, reply)) = rx.try_recv() {
+                let r = self.handle(
+                    session,
+                    host,
+                    facts,
+                    cmd,
+                    &by,
+                    &mut want_measure,
+                    &mut ending,
+                );
                 let _ = reply.send(r);
             }
             // The captured frames.
@@ -1154,18 +1163,18 @@ impl ModalRun {
                 }
             }
             let changed = !events.is_empty();
-            self.on_events(session, host, facts, events);
+            self.on_events(session, host, facts, events, None);
             let st = host.status();
             if let Some(o) = st.end.clone().filter(|_| host.finished()) {
                 let ev = session.end();
-                self.on_events(session, host, facts, ev);
+                self.on_events(session, host, facts, ev, None);
                 let by = self.shared.ended_by();
                 let outcome = if o.outcome == "ended" {
                     "ended"
                 } else {
                     o.outcome
                 };
-                let message = match by {
+                let message = match &by {
                     Some(b) => format!("{} (by {b})", o.message),
                     None => o.message.clone(),
                 };
@@ -1176,10 +1185,14 @@ impl ModalRun {
                         Some(json!({"outcome": o.outcome})),
                     );
                 }
+                // Only an end or an abort was sent by someone (the service's safe stop
+                // is an end it sends): a protection or a fault has no sender.
+                let sent_by = by.filter(|_| matches!(outcome, "ended" | "aborted"));
                 self.shared.add_log_data(
                     "outcome",
                     format!("ended ({outcome}): {message}"),
-                    Some(json!({"outcome": outcome, "emergency_stop": o.emergency_stop})),
+                    Some(json!({"outcome": outcome, "by": sent_by,
+                                "emergency_stop": o.emergency_stop})),
                 );
                 let end = End {
                     outcome,
@@ -1206,12 +1219,14 @@ impl ModalRun {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle(
         &self,
         s: &mut Session,
         host: &ModalHost,
         facts: &mut Facts,
         cmd: Cmd,
+        by: &str,
         want: &mut bool,
         ending: &mut bool,
     ) -> Result<Value, MethodError> {
@@ -1247,7 +1262,7 @@ impl ModalRun {
                 self.shared.add_log_data(
                     "operator",
                     format!("point {} cleared: every average taken out", s.point),
-                    Some(json!({"action": "clear_point", "point": s.point})),
+                    Some(json!({"action": "clear_point", "point": s.point, "by": by})),
                 );
                 ev
             }
@@ -1256,7 +1271,7 @@ impl ModalRun {
                 self.shared.add_log_data(
                     "operator",
                     format!("force target set from the latest hit: {}", num(peak)),
-                    Some(json!({"action": "target_from_hit", "peak": num(peak)})),
+                    Some(json!({"action": "target_from_hit", "peak": num(peak), "by": by})),
                 );
                 Vec::new()
             }
@@ -1292,7 +1307,7 @@ impl ModalRun {
                 self.shared.add_log_data(
                     "state",
                     "drive start: the ramp begins on the next frame",
-                    Some(json!({"event": "drive_start", "point": s.point})),
+                    Some(json!({"event": "drive_start", "point": s.point, "by": by})),
                 );
                 Vec::new()
             }
@@ -1305,7 +1320,7 @@ impl ModalRun {
                 self.shared.add_log_data(
                     "state",
                     "drive stop: the drive ramps down",
-                    Some(json!({"event": "drive_stop", "point": s.point})),
+                    Some(json!({"event": "drive_stop", "point": s.point, "by": by})),
                 );
                 s.stop_measuring()
             }
@@ -1313,10 +1328,14 @@ impl ModalRun {
                 *ending = true;
                 *want = false;
                 self.sim.armed.store(false, Ordering::Release);
+                let by = self.shared.ended_by();
                 self.shared.add_log_data(
                     "operator",
-                    "end of test asked",
-                    Some(json!({"action": "end"})),
+                    match &by {
+                        Some(b) => format!("end of test asked by {b}"),
+                        None => "end of test asked".to_owned(),
+                    },
+                    Some(json!({"action": "end", "by": by})),
                 );
                 host.finish();
                 let mut ev = s.disarm();
@@ -1339,13 +1358,22 @@ impl ModalRun {
                 Vec::new()
             }
         };
-        self.on_events(s, host, facts, ev);
+        self.on_events(s, host, facts, ev, Some(by));
         self.update_display(s);
         self.publish(s, host, None);
         Ok(json!({"ok": true, "counts": s.counts_json()}))
     }
 
-    fn on_events(&self, s: &mut Session, host: &ModalHost, facts: &mut Facts, events: Vec<Event>) {
+    /// Log and record `events`; `by` is the sender of the call that made them
+    /// (`None`: the measurement made them).
+    fn on_events(
+        &self,
+        s: &mut Session,
+        host: &ModalHost,
+        facts: &mut Facts,
+        events: Vec<Event>,
+        by: Option<&str>,
+    ) {
         for e in events {
             match e {
                 Event::Taken { point, at } => {
@@ -1384,7 +1412,7 @@ impl ModalRun {
                     self.shared.add_log_data(
                         "hit",
                         format!("{} {} at point {point} is now {}", if s.setup.mode == Mode::Impact { "hit" } else { "frame" }, t.n, t.status),
-                        Some(json!({"point": point, "seq": t.seq, "status": t.status, "reason": t.reason, "event": "status"})),
+                        Some(json!({"point": point, "seq": t.seq, "status": t.status, "reason": t.reason, "event": "status", "by": by})),
                     );
                     if let Some(rec) = facts.record.as_ref() {
                         let m = &s.plan.measurements[point];
@@ -1424,7 +1452,7 @@ impl ModalRun {
                     self.shared.add_log_data(
                         "result",
                         format!("point {point} is open again"),
-                        Some(json!({"point": point, "event": "reopened"})),
+                        Some(json!({"point": point, "event": "reopened", "by": by})),
                     );
                 }
                 Event::Selected { point } => {
@@ -1432,7 +1460,7 @@ impl ModalRun {
                     self.shared.add_log_data(
                         "state",
                         format!("point {point} selected"),
-                        Some(json!({"event": "selected", "point": point})),
+                        Some(json!({"event": "selected", "point": point, "by": by})),
                     );
                 }
                 Event::State(st) => {
@@ -1440,7 +1468,7 @@ impl ModalRun {
                     self.shared.add_log_data(
                         "state",
                         format!("state {}", st.name()),
-                        Some(json!({"event": "state", "state": st.name()})),
+                        Some(json!({"event": "state", "state": st.name(), "by": by})),
                     );
                 }
             }

@@ -1495,7 +1495,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	}
 
 	/** Feasibility, the station's actual rate and grid, and the arm gate. Nothing is driven. */
-	function arm(r: RandomRun, ack: string | undefined) {
+	function arm(r: RandomRun, ack: string | undefined, by?: string) {
 		if (r.config.feasibility) {
 			if (options.feasibilityExceeds && ack === undefined) {
 				r.feasibility = { verdict: 'exceeded', message: 'The profile exceeds the shaker ratings given; arming needs an acknowledgement.' };
@@ -1507,12 +1507,12 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				});
 			}
 			r.feasibility = options.feasibilityExceeds
-				? { verdict: 'exceeded', message: 'Armed past a feasibility exceedance on the operator acknowledgement.' }
+				? { verdict: 'exceeded', message: 'Armed past a feasibility exceedance on an acknowledgement.' }
 				: { verdict: 'advisory', message: 'The mock service does not evaluate shaker ratings.' };
 		} else {
 			r.feasibility = { verdict: 'not_evaluated', message: 'No shaker was given, so the profile was not checked against shaker ratings.' };
 		}
-		if (ack !== undefined) addLog('override', `operator acknowledgement: ${ack}`);
+		if (ack !== undefined) addLog('override', `acknowledgement from ${by}: ${ack}`);
 		if (r.station.kind === 'ni') {
 			const report = tableReport();
 			if (report.errors.length > 0) {
@@ -1592,9 +1592,9 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 			case 'completed':
 				return `Test complete: ${r.config.schedule.full_level_s} s held at full level.`;
 			case 'operator_stop':
-				return `Stopped by ${r.endedBy ?? 'the operator'} at ${at}.`;
+				return `Stopped by ${r.endedBy ?? 'a sender the run was not told of'} at ${at}.`;
 			case 'operator_abort':
-				return `Aborted by ${r.endedBy ?? 'the operator'} at ${at}.`;
+				return `Aborted by ${r.endedBy ?? 'a sender the run was not told of'} at ${at}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${timeoutS} s, so the run was stopped with its shutdown ramp, from ${at}.`;
 			case 'held':
@@ -2313,7 +2313,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				notWhileLive('arming again');
 				notWhileSim();
 				if (ack !== undefined && r.state !== 'blocked') refuse('refused', 'override_not_needed', 'The run is not blocked by feasibility; arm without an acknowledgement.');
-				arm(r, ack as string | undefined);
+				arm(r, ack as string | undefined, clientName(conn));
 				stateChanged();
 				return stateOf(r);
 			},
@@ -2333,7 +2333,7 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				own(conn);
 				const r = needRun();
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed system identification and proceeded');
+				addLog('note', `${clientName(conn)} reviewed system identification and proceeded`);
 				engage(r);
 				stateChanged();
 				return stateOf(r);

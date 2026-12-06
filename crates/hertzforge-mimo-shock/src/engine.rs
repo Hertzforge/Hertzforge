@@ -2445,7 +2445,7 @@ impl MimoShockEngine {
                 self.finish(
                     EndOutcome::OperatorStop,
                     "operator",
-                    "stopped by the operator".into(),
+                    "stopped on command".into(),
                 );
                 Ok(())
             }
@@ -2463,7 +2463,7 @@ impl MimoShockEngine {
                 self.finish(
                     EndOutcome::OperatorAbort,
                     "operator",
-                    "aborted by the operator".into(),
+                    "aborted on command".into(),
                 );
                 Ok(())
             }

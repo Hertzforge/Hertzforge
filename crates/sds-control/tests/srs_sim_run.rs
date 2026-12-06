@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use support::schema::Schema;
-use support::{options, serve, sim_config, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(120);
 
@@ -149,6 +149,42 @@ async fn auto_with_the_default_law_completes_inside_the_band() {
     }
 }
 
+/// An arm over a shaker's ratings, acknowledged, logs the acknowledgement before
+/// the run folder opens; the folder's log keeps who acknowledged and what.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_acknowledged_arm_keeps_its_sender_in_the_run_folder() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let mut cfg = config("auto");
+    cfg["feasibility"] = json!({
+        "shaker": {"name": "Bench shaker", "manufacturer": "", "model": "", "notes": "",
+                   "force_random": null, "force_sine": null, "force_shock": {"value": 4000, "basis": "Peak"},
+                   "max_velocity_ips": {"value": 70, "basis": "Peak"},
+                   "max_displacement_in_pp": {"value": 1e-6, "basis": "Peak"},
+                   "max_accel_bare_g": {"value": 100, "basis": "Peak"},
+                   "armature_mass_lb": 45, "overturning_moment_limit_lbf_in": null, "custom": []},
+        "moving_mass_lb": {"armature": 45, "slip_table": 0, "drive_adapter": 0, "fixturing": 0,
+                           "test_article": 5}
+    });
+    let id = run_id(&mut c, cfg).await;
+    assert_eq!(
+        c.refused("srs.arm", json!({})).await["reason"],
+        "feasibility_exceeded"
+    );
+    c.ok(
+        "srs.arm",
+        json!({"override_ack": "displacement checked on the bench"}),
+    )
+    .await;
+    c.ok("srs.start", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    let ack = logged(&log, "what", "feasibility_exceeded");
+    assert_eq!(ack["kind"], "override", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
+}
+
 /// A service built as the program builds it (a data root and no records root)
 /// records every run in its run folder under its data root, at the station's
 /// rate, a shot for the identification and one for every pulse. (Before the run
@@ -197,6 +233,40 @@ async fn an_srs_run_records_under_the_data_root_at_the_station_rate() {
     assert_eq!(bytes, frames * width * 4);
     assert!(folder.join("law/law.json").exists());
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Every command the seat holder sends a manual run is logged with its sender:
+/// the arm, the start, a fire and a level step.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn every_logged_command_names_its_sender() {
+    let addr = serve(Service::with_options(real(Duration::from_secs(30)))).await;
+    let mut c = Client::connect(addr).await;
+    controller(&mut c).await;
+    let id = run_id(&mut c, config("manual")).await;
+    c.ok("srs.arm", json!({})).await;
+    c.ok("srs.start", json!({})).await;
+    c.wait_for("waiting", LONG, |e| {
+        e.topic() == "srs.state"
+            && e.data()["phase"] == "waiting"
+            && e.data()["prediction"].is_object()
+    })
+    .await;
+    c.ok_when_ready("srs.fire", json!({}), LONG).await;
+    c.ok_when_ready("srs.level", json!({"delta_db": 1}), LONG)
+        .await;
+    c.ok("srs.stop", json!({})).await;
+    let end = wait_end(&mut c, &id).await;
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("action", "fire"),
+            ("kind", "level"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

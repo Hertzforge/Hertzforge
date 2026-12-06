@@ -45,7 +45,7 @@ EXPECTED = {
                     'outcome': 'completed: The run completed its time at full level'},
     'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
              'counts': ('3 sweep passes',), 'outcome': 'completed: Test complete'},
-    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 9.0 s',
+    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 10.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
                         'levels': 'no level change in the run record',
@@ -61,11 +61,11 @@ EXPECTED = {
     'recorder': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('1 recording',),
-                 'outcome': 'stopped by the operator: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Shell'},
     'explorer': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('2 steering actions',),
-                 'outcome': 'stopped by the operator: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Shell'},
 }
 
 
@@ -201,7 +201,7 @@ def test_the_mixed_template_shows_each_part_with_its_unit(projects):
 def test_the_explorer_template_gives_the_survey_and_steering(projects):
     _html, _blocks, text = _page(projects['explorer'], _report(projects['explorer']))
     assert '1 point (200 Hz 0 g peak); the highest 0 g peak at 200 Hz' in text
-    assert 'at 3.0 s: steer: 0.1 V pk' in text
+    assert 'at 4.0 s: steer: 0.1 V pk' in text
     assert 'channel 1 0 g rms' in text and 'measured frequency not recorded' in text
 
 
@@ -329,6 +329,62 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
     assert 'hold at 27.0 s: running to held; trip at 28.0 s: drive over its abort' in text
+
+
+def test_a_level_the_schedule_changed_is_not_an_operator_action(projects):
+    # the Random record's ladder is the schedule's; a level sent by a seat
+    # holder is an action, credited to whoever sent it
+    record = projects['random']['Run Record']
+    found = rr.facts(record)
+    assert any(e.data.get('by') == 'schedule' for e in found.events)
+    assert not any(e.data.get('by') == 'schedule' for e in found.operator_actions)
+
+    def change(record):
+        record.log.append({'seq': 99, 'at_unix': record.log[-1]['at_unix'] + 1,
+                           'frame': None, 'kind': 'level',
+                           'text': 'level -3.0 dB, from Bench agent (controller)',
+                           'data': {'level_db': -3.0, 'by': 'Bench agent (controller)'}})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    assert [e.text for e in changed.operator_actions
+            if e.kind == 'level'] == ['level -3.0 dB, from Bench agent (controller)']
+
+
+def test_the_services_own_stops_are_not_operator_actions(projects):
+    # a safe stop when nobody held control, one at shutdown and a sender the run
+    # was never told of are the service's; a client's stop is an action
+    entries = [
+        ('state', 'stop began: the service (nobody held control)',
+         {'action': 'stop', 'cause': 'safe_stop', 'by': 'the service (nobody held control)'}),
+        ('operator', 'stop requested by the service (shutting down)',
+         {'action': 'stop', 'by': 'the service (shutting down)'}),
+        ('state', 'ended safe_stop: Nobody held control; the controlled stop ended the run.',
+         {'outcome': 'safe_stop', 'by': 'the service (nobody held control)'}),
+        ('state', 'stop began: a stop command from a sender the run was not told of',
+         {'action': 'stop', 'by': 'a sender the run was not told of'}),
+        ('state', 'stop began: a stop command from Bench agent (controller)',
+         {'action': 'stop', 'by': 'Bench agent (controller)'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'stop began: a stop command from Bench agent (controller)']
+
+
+def test_the_service_senders_are_the_services_own():
+    # the report's list is the one the service names in its run logs
+    with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),
+              encoding='utf-8') as f:
+        session = f.read()
+    consts = dict(re.findall(r'pub const ([A-Z_]+): &str = "([^"]*)";', session))
+    names = re.search(r'pub const SERVICE_SENDERS: \[&str; \d+\] = \[([^\]]*)\];',
+                      session).group(1)
+    assert rec.SERVICE_SENDERS == {consts[n.strip()] for n in names.split(',')}
 
 
 def test_a_record_with_no_identification_leaves_the_conditioning_owed(projects):

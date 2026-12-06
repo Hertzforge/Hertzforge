@@ -251,7 +251,11 @@ impl Service {
     }
 
     /// What a run arms on now: the table, the selected station and its law.
-    async fn mimo_shock_arm_context(&self, run: &MsRun) -> Result<ArmContext, MethodError> {
+    async fn mimo_shock_arm_context(
+        &self,
+        run: &MsRun,
+        by: String,
+    ) -> Result<ArmContext, MethodError> {
         let w = run.wire.clone();
         let (tbl, station_plan, hardware, revision, devices) = {
             let inner = self.inner.lock().await;
@@ -325,6 +329,7 @@ impl Service {
             law_values,
             revision,
             devices,
+            by,
         })
     }
 
@@ -373,7 +378,9 @@ impl Service {
             }
             run
         };
-        let ctx = self.mimo_shock_arm_context(&run).await?;
+        let ctx = self
+            .mimo_shock_arm_context(&run, self.sender(conn).await)
+            .await?;
         if start {
             run.jobs
                 .ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT)
@@ -407,8 +414,9 @@ impl Service {
         if v.state != State::Review {
             return Err(mrun::wrong_state(&v, "Proceeding"));
         }
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Proceed { ack, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Proceed { ack, by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }
@@ -427,8 +435,9 @@ impl Service {
         if !(v.state == State::Running && v.phase == "waiting") {
             return Err(mrun::wrong_state(&v, "A fire"));
         }
+        let by = self.sender(conn).await;
         run.jobs
-            .ask(|reply| Cmd::Fire { reply }, wait_for(&run))
+            .ask(|reply| Cmd::Fire { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
     }

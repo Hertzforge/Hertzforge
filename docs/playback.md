@@ -199,7 +199,7 @@ and **Copy Folder Path**. **New Run** plays the same setup again, after the same
 ## Stop, Abort and Protections
 
 - **Stop** is the controlled stop: the drive ramps down 40 dB over 3 s, multiplying the file as it
-  plays, then goes to zero; the run ends "Stopped by the Operator" once a block of zeros after the
+  plays, then goes to zero; the run ends "Stopped on Command" once a block of zeros after the
   ramp has played and the inputs have come back past it. During a roll the drive is already zero
   and the run ends as soon as the inputs have come back.
 - **Abort** takes the drive to zero at once.

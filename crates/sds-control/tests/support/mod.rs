@@ -278,6 +278,25 @@ impl Client {
         r["result"].clone()
     }
 
+    /// Send `method` until the run takes it: a refusal because the run is not
+    /// ready for it yet (`not_yet`, `wrong_state`) waits a little and sends it
+    /// again, within `wait`.
+    #[allow(dead_code)]
+    pub async fn ok_when_ready(&mut self, method: &str, params: Value, wait: Duration) -> Value {
+        let start = Instant::now();
+        loop {
+            let r = self.call(method, params.clone()).await;
+            let Some(e) = r.get("error") else {
+                return r["result"].clone();
+            };
+            let waits = matches!(e["reason"].as_str(), Some("not_yet" | "wrong_state"));
+            if !waits || start.elapsed() > wait {
+                panic!("{method} failed: {e}");
+            }
+            self.pump(Duration::from_millis(50)).await;
+        }
+    }
+
     /// The error's reason.
     pub async fn refused(&mut self, method: &str, params: Value) -> Value {
         let r = self.call(method, params).await;
@@ -371,6 +390,90 @@ impl Client {
     pub fn of_topic(&self, topic: &str) -> Vec<&Event> {
         self.events.iter().filter(|e| e.topic() == topic).collect()
     }
+}
+
+/// A finished state's run-folder log, once its record is complete.
+pub async fn record_log(state: &Value) -> Vec<Value> {
+    let folder = msine::folder(state);
+    msine::complete(&folder).await;
+    std::fs::read_to_string(folder.join("log.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+/// The last run-folder log entry whose `data.<key>` is `value`.
+pub fn logged<'a>(log: &'a [Value], key: &str, value: &str) -> &'a Value {
+    log.iter()
+        .rev()
+        .find(|e| e["data"][key] == value)
+        .unwrap_or_else(|| panic!("no entry with {key} {value} in the log: {log:?}"))
+}
+
+/// Each `(key, value)` names the run-folder log entries of one command (`kind`
+/// is the entry's kind; any other key is in its `data`): there is at least one,
+/// and every one names `by` as its sender.
+#[allow(dead_code)]
+pub fn assert_sent_by(log: &[Value], commands: &[(&str, &str)], by: &str) {
+    for (key, value) in commands {
+        let of = |e: &&Value| {
+            if *key == "kind" {
+                e["kind"] == *value
+            } else {
+                e["data"][key] == *value
+            }
+        };
+        let entries: Vec<&Value> = log.iter().filter(of).collect();
+        assert!(
+            !entries.is_empty(),
+            "no entry with {key} {value} in the log: {log:?}"
+        );
+        for e in entries {
+            assert_eq!(e["data"]["by"], *by, "{key} {value}: {e}");
+        }
+    }
+}
+
+/// The texts a run shows of itself: its run-folder log entries' and its end's
+/// message and reason (`state` is a state answer or event with an `end`).
+#[allow(dead_code)]
+pub fn texts_of<'a>(log: &'a [Value], state: &'a Value) -> Vec<&'a str> {
+    let end = &state["end"];
+    log.iter()
+        .map(|e| &e["text"])
+        .chain([&end["message"], &end["reason"]])
+        .filter_map(Value::as_str)
+        .collect()
+}
+
+/// No text words a command's sender as the operator: a stop, an abort or a
+/// mode change is a command, and the entry's data names who sent it.
+#[allow(dead_code)]
+pub fn names_no_operator(texts: &[&str]) {
+    for t in texts {
+        let l = t.to_lowercase();
+        for w in [
+            "the operator",
+            "operator stop",
+            "operator abort",
+            "operator takeover",
+            "operator_stop by",
+            "operator_abort by",
+        ] {
+            assert!(!l.contains(w), "{w:?} in {t:?}: {texts:?}");
+        }
+    }
+}
+
+/// The texts of a `<module>.log` answer's entries, in order.
+pub fn log_texts(log: &Value) -> Vec<String> {
+    log["entries"]
+        .as_array()
+        .expect("the log's entries")
+        .iter()
+        .map(|e| e["text"].as_str().unwrap_or_default().to_owned())
+        .collect()
 }
 
 /// A Random configuration for the simulator: the classic ramp-and-plateau profile,

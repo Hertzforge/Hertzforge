@@ -867,9 +867,9 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			case 'completed':
 				return 'The schedule finished.';
 			case 'operator_stop':
-				return `Stopped by ${by ?? 'the operator'}; the pulse in flight finished.`;
+				return `Stopped by ${by ?? 'a sender the run was not told of'}; the pulse in flight finished.`;
 			case 'operator_abort':
-				return `Aborted by ${by ?? 'the operator'}.`;
+				return `Aborted by ${by ?? 'a sender the run was not told of'}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${host.timeoutS} s, so the run stopped.`;
 			case 'not_converged':
@@ -1220,7 +1220,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 				host.own(conn);
 				const r = needRun();
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed identification and proceeded');
+				addLog('note', `${host.clientName(conn)} reviewed identification and proceeded`);
 				proceed(r);
 				return stateOf(r);
 			},
