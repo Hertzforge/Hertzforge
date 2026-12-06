@@ -15,6 +15,7 @@ use super::config::{WireMs, WireTargetSet};
 use super::view::mode_name;
 use crate::protocol::num;
 use crate::random::record::{self as rec, drive_rows, input_rows, Described};
+use crate::record::outcome::{round, Judged, Outcome, Verdicts};
 use crate::record::{ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::shock::record::StationFacts;
 use crate::table::unit_name;
@@ -22,6 +23,7 @@ use hertzforge_channel_table::{Channel, ChannelTable};
 use hertzforge_mimo_shock::records::{LawCallEntry, PulseEntry};
 use hertzforge_mimo_shock::{
     IdentificationReport, MimoShockConfig, PulseReport, SeedReport, Setup, Target, Timing,
+    VerdictMode,
 };
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -989,4 +991,80 @@ pub fn law_call_results(
         ),
         line,
     )
+}
+
+// ---- the outcome ---------------------------------------------------------------
+
+/// What a MIMO Shock run's outcome counts as it goes: every pulse fired at full
+/// level, by the controller's own verdict: each control channel's (inside its
+/// tolerance, on time, the right way up, the right duration, under its abort
+/// line), or the global one when the run is judged on its global error.
+#[derive(Debug, Clone, Default)]
+pub struct OutcomeTally {
+    controls: Vec<(u32, Verdicts)>,
+    global: Option<Verdicts>,
+}
+
+impl OutcomeTally {
+    /// One pulse's report, counted when it was at full level, as the run's
+    /// verdict mode judges it: each control on its own (`All`), or the
+    /// energy-weighted global error (`Global`).
+    pub fn push(&mut self, report: &PulseReport, mode: VerdictMode) {
+        if report.scheduled_db.abs() > 1e-9 {
+            return;
+        }
+        if mode == VerdictMode::Global {
+            let v = self.global.get_or_insert_with(|| {
+                Verdicts::new(Judged::new(None, "control", "pulses").label("global")).tolerance(
+                    Value::from(
+                        "the energy-weighted global SRS error inside the tolerance, and no \
+                         control over its abort line, as the controller judged each pulse",
+                    ),
+                )
+            });
+            let g = report.global_srs_error_db.unwrap_or(f64::NAN);
+            v.push(report.passed, g.abs(), || {
+                json!({"pulse": report.index, "passed": report.passed,
+                       "global_srs_error_db": report.global_srs_error_db.map(|g| num(round(g, 2))),
+                       "over_test_db": num(round(report.over_test_db, 2))})
+            });
+            return;
+        }
+        for c in &report.controls {
+            let k = match self.controls.iter().position(|(ch, _)| *ch == c.channel) {
+                Some(k) => k,
+                None => {
+                    let v = Verdicts::new(Judged::new(Some(c.channel), "control", "pulses"))
+                        .tolerance(Value::from(
+                            "the control's tolerance (its standard, the envelope or the SRS \
+                             band), timing window, polarity and duration, and its abort line \
+                             at the level, as the controller judged each pulse",
+                        ));
+                    self.controls.push((c.channel, v));
+                    self.controls.len() - 1
+                }
+            };
+            let passed = c.verdict.passed && c.scaled_margin_db <= 0.0;
+            self.controls[k]
+                .1
+                .push(passed, c.verdict.error_db.abs(), || {
+                    json!({"pulse": report.index, "passed": passed,
+                       "error_db": num(round(c.verdict.error_db, 2)),
+                       "over_test_db": num(round(c.over_test_db, 2)),
+                       "timing_ok": c.timing_ok, "shape_ok": c.shape_ok,
+                       "polarity_ok": c.polarity_ok, "duration_ok": c.duration_ok})
+                });
+        }
+    }
+}
+
+/// The run's outcome (`end.json` `outcome`): each control channel at every pulse
+/// fired at full level.
+pub fn outcome(end: &Value, by: Option<&str>, tally: &OutcomeTally, fired: u64) -> Outcome {
+    Outcome::new("mimo_shock", end)
+        .by(by)
+        .judged_on("every pulse fired at full level, by the run's verdict (results pulses)")
+        .judge_all(tally.global.iter().map(Verdicts::judged))
+        .judge_all(tally.controls.iter().map(|(_, v)| v.judged()))
+        .detail("pulses_fired", Value::from(fired))
 }

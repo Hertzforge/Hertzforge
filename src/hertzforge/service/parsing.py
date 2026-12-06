@@ -1,14 +1,12 @@
-"""What is typed into a list: the one id parser and the one number parser. Commas and spaces
-both separate, and a run reads as the Element Groups table prints it (`1-16 33-48`), so a space
-never glues two values into one."""
+"""What is typed into a list: the one id parser, and the number parser every form shares
+(`core.lists`). Commas and spaces both separate, and a run reads as the Element Groups table
+prints it (`1-16 33-48`), so a space never glues two values into one."""
 
 from __future__ import annotations
 
-import math
-import re
 from typing import Any
 
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 
 def parse_id_runs(text: str, what: str = 'an id') -> list[int]:
@@ -35,6 +33,18 @@ def parse_picks(text: str, count: int, what: str) -> list[int]:
         if not 1 <= number <= count:
             raise refused(f'{what}s run from 1 to {count}; {number} is outside them')
     return [number - 1 for number in picked]
+
+
+def picks_text(indices: Any) -> str:
+    """0-based `indices` as `parse_picks` reads them: numbered from 1, sorted, each once, and
+    run together where they follow on, '1-3, 7'."""
+    runs: list[list[int]] = []
+    for n in sorted({int(i) + 1 for i in indices}):
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    return ', '.join(f'{r[0]}' if len(r) == 1 else f'{r[0]}-{r[-1]}' for r in runs)
 
 
 #: every channel of the object, as `picked` says it
@@ -92,11 +102,9 @@ def parse_optional_picks(text: str, count: int, what: str) -> list[int] | None:
 
 
 def parse_numbers(text: str, what: str = 'a list of numbers') -> list[float]:
-    """The numbers typed, separated by commas, spaces or semicolons; each one finite."""
-    try:
-        values = [float(part) for part in re.split(r'[,;\s]+', str(text).strip()) if part]
-    except ValueError:
-        raise refused(f'{str(text).strip()!r} is not {what}') from None
-    if not all(math.isfinite(value) for value in values):
-        raise refused(f'{str(text).strip()!r} is not {what}')
-    return values
+    """The numbers typed, separated by commas, spaces or semicolons; each one finite
+    (`core.lists.parse_numbers`, refused in its words)."""
+    from hertzforge.core import lists
+
+    with core_refusals():
+        return lists.parse_numbers(text, what)

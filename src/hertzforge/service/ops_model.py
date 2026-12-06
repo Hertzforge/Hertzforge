@@ -16,7 +16,7 @@ from .descriptors import Operation, Option, Param
 from .mesh import element_colors, places_view, shown_mesh
 from .ops_geometry import entity_table
 from .parsing import parse_id_runs
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 GEOMETRY = Param('geometry', 'Geometry', 'enum', options_from='objects:geometry')
 GROUPS = Param('groups', 'Element groups', 'string', default='')
@@ -166,14 +166,6 @@ def _left_out(params: dict[str, Any], places: list[int]) -> set[int]:
         named ^= set(_ids(toggle, 'a node id'))
     return named & set(places)
 
-
-def _core_tolerance(geometry: Any) -> float:
-    """What `Project.merge_coincident_nodes` takes with none given: a millionth of the
-    diagonal of the extent, so what is marked is what merges."""
-    low, high = geometry.extent
-    return 1e-6 * float(np.linalg.norm(high - low) or 1.0)
-
-
 def _id_text(ids: set[int] | list[int]) -> str:
     """Ids as `_ids` reads them: a list in the order named, a set in order."""
     return ', '.join(str(i) for i in (sorted(ids) if isinstance(ids, set) else ids))
@@ -189,17 +181,15 @@ def merge_coincident_nodes(project: Any, params: dict[str, Any]) -> list[dict]:
     if not geometry.num_nodes:
         raise refused(f'{name} has no nodes to merge: mesh it first')
     groups = _groups(geometry, params['groups']) if params['groups'].strip() else None
-    tolerance = params['tolerance'] or _core_tolerance(geometry)
+    tolerance = params['tolerance'] or geometry.merge_tolerance()
     every = geometry.coincident_spots(tolerance, groups)
     places = [spot[0] for spot in every]
     out = _left_out(params, places)
     exclude = [node for spot in every if spot[0] in out for node in spot]
     if params['keep']:
-        try:
+        with core_refusals():
             project.merge_coincident_nodes(name, tolerance=tolerance, groups=groups,
                                            exclude=exclude or None)
-        except ValueError as error:
-            raise refused(str(error)) from None
         return view_geometry(project, params)
     rows = [v.row('Places', float(len(places)), '', 'info'),
             v.row('Left out', _id_text(out) or 'none', None, 'info')]
@@ -234,10 +224,8 @@ def merge_element_groups(project: Any, params: dict[str, Any]) -> list[dict]:
     chosen = _groups(project[name], params['groups'])
     if len(chosen) < 2:
         raise refused('name two or more element groups to merge, such as 1, 3')
-    try:
+    with core_refusals():
         project.merge_groups(name, chosen)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return element_groups(project, params)
 
 
@@ -252,10 +240,8 @@ def delete_element_groups(project: Any, params: dict[str, Any]) -> list[dict]:
     if not params['groups'].strip():
         raise refused('name the element groups to delete, such as 2, 4')
     chosen = _groups(geometry, params['groups'])
-    try:
+    with core_refusals():
         project.delete_element_groups(name, chosen)
-    except ValueError as error:
-        raise refused(str(error)) from None
     return element_groups(project, params)
 
 
@@ -365,10 +351,8 @@ def tie_elements(project: Any, params: dict[str, Any]) -> list[dict]:
         else:
             raise refused(f'the geometry has no element group {to!r}; a second patch of '
                           'elements has its own field')
-    try:
+    with core_refusals():
         project.tie_elements(name, patch, target)
-    except (ValueError, KeyError) as error:
-        raise refused(str(error).strip("'")) from None
     return view_geometry(project, params)
 
 
@@ -386,10 +370,8 @@ def align_meshes(project: Any, params: dict[str, Any]) -> list[dict]:
     out = _left_out(params, places)
     exclude = sorted(out) or None
     if params['keep']:
-        try:
+        with core_refusals():
             project.align_meshes(name, reach, groups, exclude)
-        except ValueError as error:
-            raise refused(str(error)) from None
         return view_geometry(project, params)
     moves = [move for move in every if int(move[0]) not in out]
     rows = [v.row('Moves', float(len(every)), '', 'info'),

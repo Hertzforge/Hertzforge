@@ -27,7 +27,7 @@ import numpy as np
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import picked_records, picks_param
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
 TEST = Param('first', 'Test', 'enum', options_from='objects:time_history')
@@ -217,7 +217,10 @@ def _sets(project: Any, params: dict[str, Any]
     `swap` says so."""
     tests = [params['first'], *_names(params.get('first_more', ''))]
     models = [params['second'], *_names(params.get('second_more', ''))]
-    if set(tests) & set(models):
+    # one history on both sides is the core's to refuse (`match_records`);
+    # a history in both groups is not, since the core sees the two
+    # groups' histories as one set of names
+    if len(tests) + len(models) > 2 and set(tests) & set(models):
         raise refused('pick two time histories, the test and the model')
     missing = [name for name in tests + models if name not in project]
     if missing:
@@ -244,23 +247,17 @@ def compare_time_histories(project: Any, params: dict[str, Any]) -> list[dict]:
     window = {} if params['whole'] else {'start': params['start'], 'stop': params['stop']}
     pairs = None
     if params['pairing'] == 'order':
-        try:
+        with core_refusals():
             pairs = pairs_in_order({n: project[n] for n in tests},
                                    {n: project[n] for n in models}, records or None)
-        except (ValueError, TypeError) as error:
-            raise refused(str(error)) from None
     if params['keep']:
-        try:
+        with core_refusals():
             name = project.compare_time_histories(*histories, records=records or None,
                                                   pairs=pairs, **window)
-        except (ValueError, TypeError) as error:
-            raise refused(str(error)) from None
         return time_comparison(project, {'comparison': name, 'station': params['station'],
                                          'records': '', 'flat': True})
-    try:
+    with core_refusals():
         made = compare(histories, records=records or None, pairs=pairs, **window)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     select = {'op': 'project.compare_time_histories',
               'params': {key: value for key, value in params.items() if key != 'station'}}
     return comparison_views('Preview', made, [params['station'] - 1], labels, select=select)
@@ -280,15 +277,13 @@ def time_comparison(project: Any, params: dict[str, Any]) -> list[dict]:
     picked = picked_records(project, name, params['records'])
     stations = (sorted({i // 2 for i in picked}) if picked
                 else [params['station'] - 1])
-    try:
+    with core_refusals():
         return comparison_views(
             name, data, stations, labels_of(project, data), flat=params['flat'],
             select={'op': 'project.time_comparison',
                     'params': {'comparison': name, 'flat': params['flat']}},
             drag=v.dragging('project.set_time_comparison_window',
                             {'source': name, 'station': stations[0] + 1}, 'start', 'stop'))
-    except ValueError as error:
-        raise refused(str(error)) from None
 
 
 def _record_labels(project: Any, names: list[str]) -> dict[str, tuple[str, int]]:
@@ -366,10 +361,8 @@ def set_time_comparison_pair(project: Any, params: dict[str, Any]) -> list[dict]
     if other is not None:
         pairs[other][at] = pairs[k][at]
     pairs[k][at] = list(chosen)
-    try:
+    with core_refusals():
         project.set_time_comparison_pairs(name, pairs)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     return [pairs_table(project, name)]
 
 
@@ -380,17 +373,13 @@ def remove_time_comparison_pairs(project: Any, params: dict[str, Any]) -> list[d
 
     name = params['source']
     data = project[name]
-    try:
+    with core_refusals():
         gone = set(parse_picks(params['ids'], len(data.pairs), 'pair'))
-    except ValueError as error:
-        raise refused(str(error)) from None
     kept = [pair for k, pair in enumerate(data.pairs) if k not in gone]
     if not kept:
         raise refused('a comparison keeps one pair at least; delete the comparison instead')
-    try:
+    with core_refusals():
         project.set_time_comparison_pairs(name, kept)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     return [pairs_table(project, name)]
 
 
@@ -411,16 +400,11 @@ CONTOUR_OPACITY = 0.6
 
 
 def _viridis(values: np.ndarray, low: float, high: float) -> np.ndarray:
-    """`values` on the app's one color scale (`drawing.theme.VIRIDIS`), u8 RGB,
-    clipped to `low` to `high`."""
-    from hertzforge.drawing.theme import VIRIDIS
+    """`values` on the app's one color scale (`drawing.theme.viridis_rgb`), u8
+    RGB, clipped to `low` to `high`."""
+    from hertzforge.drawing import theme
 
-    stops = np.asarray(VIRIDIS, dtype=float)
-    where = np.clip((np.asarray(values, dtype=float) - low) / (high - low), 0.0, 1.0)
-    at = where * (len(stops) - 1)
-    lower = np.minimum(at.astype(int), len(stops) - 2)
-    frac = (at - lower)[:, None]
-    return np.round(stops[lower] * (1 - frac) + stops[lower + 1] * frac).astype(np.uint8)
+    return theme.viridis_rgb((np.asarray(values, dtype=float) - low) / (high - low))
 
 
 def time_comparison_map(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -504,10 +488,8 @@ def set_time_comparison_window(project: Any, params: dict[str, Any]) -> list[dic
     saved comparison (`Project.set_time_comparison_window`), and its
     reading over it."""
     name = params['source']
-    try:
+    with core_refusals():
         project.set_time_comparison_window(name, params['start'], params['stop'])
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     return time_comparison(project, {'comparison': name, 'station': params['station'],
                                      'records': '', 'flat': True})
 

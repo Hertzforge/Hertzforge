@@ -566,7 +566,8 @@
         },
         "row_bands": {"type": "array", "items": {
           "type": "object", "required": ["alarm_db", "abort_db"], "additionalProperties": false,
-          "properties": {"alarm_db": {"$ref": "#/$defs/mimoTolerance"}, "abort_db": {"$ref": "#/$defs/mimoTolerance"}}}}
+          "properties": {"alarm_db": {"$ref": "#/$defs/mimoTolerance"}, "abort_db": {"$ref": "#/$defs/mimoTolerance"}}}},
+        "edges": {"$ref": "#/$defs/arrayRef", "description": "A coherence map's bin edges, f64 [C + 1], by the drawing rule (plot.bin_edges): each line is drawn from edges[i] to edges[i+1]. Left out for a single line, which has no bin."}
       }
     },
     "packedRef": {
@@ -830,7 +831,9 @@
         "part": {"const": true},
         "omit": {"type": "array", "items": {"type": "string"}},
         "instant": {"const": true},
+        "picks": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "integer", "minimum": 0}}},
         "live": {"const": true},
+        "shows": {"const": true},
         "formats": {"type": "array", "items": {
           "type": "object", "required": ["value", "label", "suffix"], "additionalProperties": false,
           "properties": {"value": {"type": "string"}, "label": {"type": "string"}, "suffix": {"type": "string"}}
@@ -949,6 +952,18 @@
       "type": "object", "required": ["geometry"], "additionalProperties": false,
       "properties": {"geometry": {"type": "string", "minLength": 1}}
     },
+    "reportTemplatesParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"module": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/workspace"}]},
+                     "test": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/testSetupModule"}]}}
+    },
+    "reportTemplatesResult": {
+      "type": "object", "required": ["templates", "default"], "additionalProperties": false,
+      "properties": {
+        "templates": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
+        "default": {"type": "string"}
+      }
+    },
     "reportGenerateResult": {
       "type": "object", "required": ["name", "project"],
       "properties": {"name": {"type": "string"}, "project": {"$ref": "#/$defs/project"}}
@@ -958,10 +973,11 @@
       "properties": {"name": {"type": "string"}, "html": {"type": "string"}}
     },
     "reportViewsResult": {
-      "type": "object", "required": ["name", "title", "marking", "blocks"], "additionalProperties": false,
+      "type": "object", "required": ["name", "title", "marking", "blocks", "references"], "additionalProperties": false,
       "properties": {
         "name": {"type": "string"}, "title": {"type": "string"}, "marking": {"type": "string"},
         "css": {"type": "string"},
+        "references": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "blocks": {"type": "array", "items": {
           "type": "object", "required": ["kind", "block", "label", "caption"],
           "properties": {
@@ -1031,13 +1047,11 @@
       "type": "object",
       "required": ["selected", "title", "marking", "marking_color", "blocks", "insert", "block"],
       "properties": {
-        "html": {"type": "string"},
         "selected": {"type": ["integer", "null"]},
         "title": {"type": "string"}, "marking": {"type": "string"},
         "marking_color": {"enum": ["ink", "red"]},
         "blocks": {"type": "integer", "minimum": 0},
         "insert": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
-        "references": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
         "block": {"oneOf": [{"type": "null"}, {
           "type": "object", "required": ["index", "kind", "mode", "fields"],
           "properties": {
@@ -2140,7 +2154,21 @@
       "type": ["object", "null"], "required": ["verdict", "message"], "additionalProperties": false,
       "properties": {
         "verdict": {"enum": ["pass", "advisory", "exceeded", "not_evaluated"]},
-        "message": {"type": "string", "minLength": 1}
+        "message": {"type": "string", "minLength": 1},
+        "checks": {
+          "description": "The pre-run checks: null until the run's identification is done, then every check's finding (PROTOCOL.md, Pre-Run Checks). A run state carries it; a configure's derived facts do not.",
+          "oneOf": [{"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/preRunCheck"}}, {"type": "null"}]
+        }
+      }
+    },
+    "preRunCheck": {
+      "type": "object", "required": ["code", "severity", "message", "values"], "additionalProperties": false,
+      "properties": {
+        "code": {"enum": ["uncorrected_lines", "drive_headroom", "target_jump", "pulse_coverage",
+                          "band_coverage", "tone_products", "none_apply"]},
+        "severity": {"enum": ["warning", "info"]},
+        "message": {"type": "string", "minLength": 1},
+        "values": {"type": "object"}
       }
     },
     "randomState": {
@@ -11781,7 +11809,7 @@
     "mixedTotal": {"type": "object", "additionalProperties": false, "properties": {"rms_g": {"type": ["number", "null"]}, "reference_rms_g": {"type": "number"}, "drive_vpk": {"type": ["number", "null"]}, "drive_vrms": {"type": ["number", "null"]}}, "required": ["rms_g", "reference_rms_g", "drive_vpk", "drive_vrms"]},
     "mixedPhase": {"enum": ["idle", "feasibility_blocked", "armed", "sysid", "coherence_gate", "floor_only", "engaged", "full_level", "awaiting_review", "ramping_down", "stopped", "aborted", "coherence_hold"]},
     "mixedRoleState": {"type": "object", "additionalProperties": false, "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "version": {"type": "string"}, "sha256": {"type": ["string", "null"]}, "misses": {"type": "integer", "minimum": 0}, "capped": {"type": "integer", "minimum": 0}, "live": {"type": "object", "additionalProperties": {"type": "number"}}}, "required": ["id", "name", "version", "sha256", "misses", "capped", "live"]},
-    "mixedState": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]}, "phase": {"$ref": "#/$defs/mixedPhase"}, "title": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "station": {"type": ["object", "null"]}, "grid": {"oneOf": [{"$ref": "#/$defs/mixedGrid"}, {"type": "null"}]}, "clock": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "full_level_s": {"type": ["number", "null"]}, "t_s": {"type": ["number", "null"]}, "elapsed_s": {"type": ["number", "null"]}, "parts_s": {"type": ["number", "null"]}, "at_level_s": {"type": ["number", "null"]}, "remaining_at_level_s": {"type": ["number", "null"]}, "held": {"type": "boolean"}, "alarm": {"type": "boolean"}, "limiting": {"type": "boolean"}, "parts": {"type": "array", "items": {"$ref": "#/$defs/mixedPartRow"}}, "total": {"oneOf": [{"$ref": "#/$defs/mixedTotal"}, {"type": "null"}]}, "identification": {"type": ["object", "null"]}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"floor": {"$ref": "#/$defs/mixedRoleState"}, "tones": {"$ref": "#/$defs/mixedRoleState"}}, "required": ["floor", "tones"]}, {"type": "null"}]}, "feasibility": {"type": ["object", "null"]}, "end": {"type": ["object", "null"]}, "record": {"$ref": "#/$defs/runRecordRef"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "full_level_s", "t_s", "elapsed_s", "parts_s", "at_level_s", "remaining_at_level_s", "held", "alarm", "limiting", "parts", "total", "identification", "law", "feasibility", "end"]},
+    "mixedState": {"type": "object", "additionalProperties": false, "properties": {"run_id": {"type": ["string", "null"]}, "state": {"enum": ["unconfigured", "configured", "blocked", "armed", "running", "review", "stopping", "finished"]}, "phase": {"$ref": "#/$defs/mixedPhase"}, "title": {"type": ["string", "null"]}, "source": {"type": ["string", "null"]}, "station": {"type": ["object", "null"]}, "grid": {"oneOf": [{"$ref": "#/$defs/mixedGrid"}, {"type": "null"}]}, "clock": {"type": ["string", "null"]}, "mode": {"enum": ["auto", "manual", null]}, "levels_db": {"type": ["array", "null"], "items": {"type": "number"}}, "level_db": {"type": ["number", "null"]}, "full_level_s": {"type": ["number", "null"]}, "t_s": {"type": ["number", "null"]}, "elapsed_s": {"type": ["number", "null"]}, "parts_s": {"type": ["number", "null"]}, "at_level_s": {"type": ["number", "null"]}, "remaining_at_level_s": {"type": ["number", "null"]}, "held": {"type": "boolean"}, "alarm": {"type": "boolean"}, "limiting": {"type": "boolean"}, "parts": {"type": "array", "items": {"$ref": "#/$defs/mixedPartRow"}}, "total": {"oneOf": [{"$ref": "#/$defs/mixedTotal"}, {"type": "null"}]}, "identification": {"type": ["object", "null"]}, "law": {"oneOf": [{"type": "object", "additionalProperties": false, "properties": {"floor": {"$ref": "#/$defs/mixedRoleState"}, "tones": {"$ref": "#/$defs/mixedRoleState"}}, "required": ["floor", "tones"]}, {"type": "null"}]}, "feasibility": {"$ref": "#/$defs/feasibilityVerdict"}, "end": {"type": ["object", "null"]}, "record": {"$ref": "#/$defs/runRecordRef"}}, "required": ["run_id", "state", "phase", "title", "source", "station", "grid", "clock", "mode", "levels_db", "level_db", "full_level_s", "t_s", "elapsed_s", "parts_s", "at_level_s", "remaining_at_level_s", "held", "alarm", "limiting", "parts", "total", "identification", "law", "feasibility", "end"]},
     "mixedConfigureResult": {"type": "object", "additionalProperties": false, "properties": {"state": {"$ref": "#/$defs/mixedState"}, "derived": {"$ref": "#/$defs/mixedDerived"}, "warnings": {"type": "array", "items": {"$ref": "#/$defs/reportItem"}}}, "required": ["state", "derived", "warnings"]},
     "mixedQuantity": {"enum": ["control", "residual", "drive", "response", "time", "coherence", "identification", "amplitude", "frequency", "level", "law", "readings"]},
     "mixedSubscribePlot": {"type": "object", "additionalProperties": false, "required": ["id", "quantity"], "properties": {"id": {"type": "string", "minLength": 1, "maxLength": 64}, "quantity": {"$ref": "#/$defs/mixedQuantity"}, "channels": {"oneOf": [{"enum": ["all", "control", "limited"]}, {"type": "array", "items": {"type": "integer", "minimum": 0}}, {"type": "null"}]}, "parts": {"oneOf": [{"enum": ["all", "tones", "bands"]}, {"type": "array", "items": {"type": "string", "minLength": 1}}, {"type": "null"}]}, "points": {"type": ["integer", "null"], "minimum": 64, "maximum": 8192}}, "allOf": [{"if": {"properties": {"quantity": {"not": {"enum": ["response", "time"]}}}}, "then": {"properties": {"channels": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"enum": ["amplitude", "frequency", "level"]}}}}, "then": {"properties": {"parts": {"type": "null"}}}}, {"if": {"properties": {"quantity": {"not": {"const": "time"}}}}, "then": {"properties": {"points": {"type": "null"}}}}]},

@@ -16,6 +16,11 @@ error and in the run's summary. It exits 1 on a version it refuses, so a version
 that can never be released shows as a failed run and not as a release that
 quietly never comes.
 
+What makes a version releasable at all is `refusal`, the one copy of the rule:
+`scripts/bump_version.py` calls it, and `scripts/release.sh` calls it through
+`python3 tools/release_decision.py --version-rule X.Y.Z [NEWEST]`, so a version
+the tag workflow would refuse is refused before its pull request is opened.
+
 Written for the python3 every runner has: the standard library only.
 """
 
@@ -55,6 +60,18 @@ def numbers(version: str) -> tuple[int, int, int] | None:
     return None if found is None else tuple(int(n) for n in found.groups())
 
 
+def refusal(version: str, newest: str | None = None) -> str | None:
+    """Why `version` cannot be released after `newest`, the newest release, or
+    None when it can. A version is three numbers with no leading zeros, and only
+    goes up."""
+    wanted = numbers(version)
+    if wanted is None:
+        return f'the version {version!r} is not X.Y.Z (three numbers, no leading zeros)'
+    if newest is not None and wanted <= numbers(newest):
+        return f'{version} is not after {newest}: a version only goes up'
+    return None
+
+
 def decide(version: str, tags: Iterable[str], *, ref: str = BRANCH,
            repository: str = UPSTREAM) -> Decision:
     """What a run on `ref` of `repository` does with `version`, given the
@@ -70,20 +87,21 @@ def decide(version: str, tags: Iterable[str], *, ref: str = BRANCH,
                                    'fork', False)
     if ref != BRANCH:
         return Decision(False, '', f'{ref} is not {BRANCH}: only main is released', False)
-    wanted = numbers(version)
-    if wanted is None:
-        return Decision(False, '', f'the version {version!r} in pyproject.toml is not X.Y.Z, so it '
-                                   'has no tag to be released under', True)
+    why = refusal(version)
+    if why is not None:
+        return Decision(False, '', f'pyproject.toml: {why}, so it has no tag to be released under',
+                        True)
     tags = set(tags)
     tag = f'v{version}'
     if tag in tags:
         return Decision(False, '', f'{tag} exists: {version} is released already', False)
     released = [(n, t) for t in tags if t.startswith('v') and (n := numbers(t[1:])) is not None]
     if released:
-        newest, newest_tag = max(released)
-        if wanted <= newest:
-            return Decision(False, '', f'{version} has no tag and is not after {newest_tag}, the '
-                                       'newest release: a version only goes up', True)
+        newest_tag = max(released)[1]
+        why = refusal(version, newest_tag[1:])
+        if why is not None:
+            return Decision(False, '', f'{version} has no tag, and {why} ({newest_tag} is the '
+                                       'newest release)', True)
     return Decision(True, tag, f'{version} has no tag yet: releasing it as {tag}', False)
 
 
@@ -117,5 +135,16 @@ def main(root: pathlib.Path = ROOT) -> int:
     return 1 if decision.refused else 0
 
 
+def version_rule(version: str, newest: str | None = None) -> int:
+    """`refusal` for a shell script: prints the reason and returns 1 when the
+    version is refused, returns 0 and prints nothing when it is not."""
+    why = refusal(version, newest)
+    if why is not None:
+        print(why)
+    return 0 if why is None else 1
+
+
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['--version-rule'] and len(sys.argv) in (3, 4):
+        sys.exit(version_rule(*sys.argv[2:]))
     sys.exit(main())

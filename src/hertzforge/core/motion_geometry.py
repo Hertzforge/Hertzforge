@@ -1149,9 +1149,7 @@ def fit_poses(motion: Motion, seed: int = 0) -> Recovered:
     labels, the fit is started from random poses, `STARTS` times or
     `AFTER_LINEAR`, stopping at the first that leaves under
     `GOOD_MISFIT`, and the best is taken; three or four tri-axial sensors
-    alone are placed this way. Every start is run, not only until some agree:
-    a wrong layout that fits partly is found from more starts than the
-    right one.
+    alone are placed this way.
 
     The result is in a frame of its own (`_settled`): the first sensor
     with three axes, or else two, gives the global axes, the middle of

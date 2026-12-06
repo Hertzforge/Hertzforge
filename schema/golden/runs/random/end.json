@@ -14,6 +14,109 @@
     "spectra_kept": 3,
     "elapsed_s": 30.0
   },
+  "outcome": {
+    "module": "random",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: 0.5 s held at full level.",
+    "duration_s": 30.0,
+    "full_level_s": 0.5,
+    "all_within": true,
+    "judged_on": "the spectra kept at full level, loop 9, record 1 of control_psd",
+    "judged": [
+      {
+        "index": null,
+        "label": "control estimate",
+        "role": "control",
+        "basis": "lines",
+        "judged": 9,
+        "within": 9,
+        "fraction": 1,
+        "tolerance_db": [
+          -3,
+          3
+        ],
+        "worst": [
+          {
+            "hz": 120,
+            "error_db": 0.82,
+            "within": true
+          },
+          {
+            "hz": 100,
+            "error_db": 0.75,
+            "within": true
+          },
+          {
+            "hz": 60,
+            "error_db": -0.61,
+            "within": true
+          },
+          {
+            "hz": 200,
+            "error_db": -0.59,
+            "within": true
+          },
+          {
+            "hz": 40,
+            "error_db": -0.55,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "role": "limit",
+        "basis": "lines",
+        "judged": 9,
+        "within": 9,
+        "fraction": 1,
+        "tolerance_db": [
+          null,
+          0
+        ],
+        "worst": [
+          {
+            "hz": 120,
+            "error_db": -12.56,
+            "within": true
+          },
+          {
+            "hz": 140,
+            "error_db": -13.9,
+            "within": true
+          },
+          {
+            "hz": 100,
+            "error_db": -14.87,
+            "within": true
+          },
+          {
+            "hz": 160,
+            "error_db": -16.54,
+            "within": true
+          },
+          {
+            "hz": 200,
+            "error_db": -17.6,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": {
+      "results": [
+        "control_psd",
+        "response_psd",
+        "drive_psd"
+      ],
+      "record": 1,
+      "why": "full_level"
+    },
+    "detail": null
+  },
   "streams": {
     "inputs": {
       "frames": 14720,

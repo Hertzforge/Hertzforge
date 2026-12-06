@@ -519,25 +519,6 @@ def test_a_window_is_pulled_inside_its_record_and_holds_two_samples():
     assert not Shock(0.5, 0.51).fits(samples, rate)
 
 
-def test_an_added_window_takes_the_median_length_in_the_widest_gap():
-    series = (Shock(1.0, 1.0), Shock(5.0, 3.0), Shock(9.0, 0.5))
-    # gaps: 0-1, 2-5 (the widest, 3 s), 8-9, 9.5-12; median length 1 s
-    assert _times(shocks.with_added(series, 12.0)) == [
-        (1.0, 1.0), (3.0, 1.0), (5.0, 3.0), (9.0, 0.5)]
-    # an even count takes the upper of the middle two
-    # (gaps 1-9 and 12-19: the first is the wider)
-    assert _times(shocks.with_added((Shock(0.0, 1.0), Shock(9.0, 3.0)), 19.0))[1] == (
-        3.5, 3.0)
-    # a gap tighter than the length shrinks it to nine tenths, centered
-    tight = shocks.with_added((Shock(0.0, 4.9), Shock(5.0, 5.0)), 10.0)
-    assert _times(tight)[1] == (4.905, 0.09)
-    # with nothing to copy, a tenth of the record, in the middle of it
-    assert _times(shocks.with_added((), 10.0)) == [(4.5, 1.0)]
-    # wall to wall, nothing fits
-    full = (Shock(0.0, 5.0), Shock(5.0, 5.0))
-    assert shocks.with_added(full, 10.0) == full
-
-
 def test_a_dragged_window_stops_at_its_neighbors_and_moves_no_one_else():
     series = (Shock(0.0, 1.0), Shock(2.0, 1.0), Shock(4.0, 1.0))
     pulled = (Shock(0.0, 1.0), Shock(0.5, 4.0), Shock(4.0, 1.0))
@@ -557,27 +538,6 @@ def test_one_length_for_all_is_capped_by_the_closest_pair_and_the_end():
     assert _times(shocks.same_length(series, 1.2, limit=4.5)) == [
         (0.0, 1.0), (2.0, 1.0), (3.5, 1.0)]
     assert shocks.same_length(series, 0.0) == series
-
-
-def test_a_drag_settles_into_a_move_a_shared_resize_or_nothing():
-    series = (Shock(0.0, 1.0), Shock(2.0, 1.0), Shock(4.0, 1.0))
-    # a move keeps the length and stops at the next window
-    moved = shocks.drag_settled(series, 1, 2.5, 3.5, common=True, limit=10.0)
-    assert _times(moved) == [(0.0, 1.0), (2.5, 1.0), (4.0, 1.0)]
-    # a resize under a shared length regrows every window
-    grown = shocks.drag_settled(series, 1, 2.0, 3.5, common=True, limit=10.0)
-    assert _times(grown) == [(0.0, 1.5), (2.0, 1.5), (4.0, 1.5)]
-    # not shared, only the dragged one changes, held apart
-    alone = shocks.drag_settled(series, 1, 2.0, 3.5, common=False, limit=10.0)
-    assert _times(alone) == [(0.0, 1.0), (2.0, 1.5), (4.0, 1.0)]
-    # nothing changed, out of range, or no width: no settlement
-    assert shocks.drag_settled(series, 1, 2.0, 3.0, common=True, limit=10.0) is None
-    assert shocks.drag_settled(series, 3, 2.0, 3.0, common=True, limit=10.0) is None
-    assert shocks.drag_settled(series, 1, 3.0, 3.0, common=True, limit=10.0) is None
-    # dragged before the record starts, it starts at zero
-    early = shocks.drag_settled((Shock(1.0, 1.0),), 0, -0.5, 1.0, common=False,
-                                limit=10.0)
-    assert _times(early) == [(0.0, 1.0)]
 
 
 def test_a_window_opens_ahead_and_follows_the_ringdown_until_it_settles():

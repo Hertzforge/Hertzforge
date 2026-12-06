@@ -72,6 +72,7 @@ from datetime import datetime, timedelta
 from typing import Any, BinaryIO, Self
 
 from . import data_index, findings
+from .validate import NotFound
 
 # One module for the file and the model of its entries. The tests,
 # axes and runs (their states, holds and owed lists) are built in
@@ -1365,7 +1366,7 @@ class RunLog:
     def entry(self, entry_id: int) -> Entry:
         """The entry with id `entry_id`, as stored."""
         if entry_id not in self._by_id:
-            raise KeyError(f'the log has no entry #{entry_id}')
+            raise NotFound(f'the log has no entry #{entry_id}')
         return self._by_id[entry_id]
 
     def corrections_of(self, entry_id: int) -> tuple[Entry, ...]:

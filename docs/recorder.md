@@ -221,7 +221,7 @@ log.
 ## What Ends a Run
 
 - **Stop** and **Abort** end acquisition at the next batch and finish every recording with every
-  frame acquired. Only the outcome differs: "Stopped by the Operator" or "Aborted by the Operator".
+  frame acquired. Only the outcome differs: "Stopped on Command" or "Aborted on Command".
   Any connected screen may stop or abort.
 - **A write that fails** (the disk refuses it, an I/O error, or the free space falls under the floor)
   ends the run "Stopped: A Write Failed", with the fault's own words. The recording is finished with what

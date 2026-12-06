@@ -384,8 +384,11 @@ fn mimo_shock_engine_stop_and_abort_end_the_run_and_release_the_station() {
     e.stop().unwrap();
     assert_eq!(e.state(), RunState::Finished);
     assert_eq!(e.end().unwrap().outcome, EndOutcome::OperatorStop);
+    // A stop is a command; the host names who sent it.
+    assert_eq!(e.end().unwrap().detail, "stopped on command");
     assert!(matches!(e.fire_next(None), Err(EngineError::WrongState(_))));
     let (mut e, _) = linear_classical(|_| {}, Arc::new(InverseFactory::default()));
     e.abort().unwrap();
     assert_eq!(e.end().unwrap().outcome, EndOutcome::OperatorAbort);
+    assert_eq!(e.end().unwrap().detail, "aborted on command");
 }

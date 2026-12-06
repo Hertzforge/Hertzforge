@@ -141,6 +141,17 @@ pub trait SrsEngine: Send {
     fn ident_record(&self) -> Option<IdentRecord> {
         None
     }
+    /// The bands the limit channels hold down on purpose, by their place on the
+    /// run's bands: the controller passes a pulse whose only bands outside the
+    /// alarm band are these, reading below the target. Empty when it does not.
+    fn limit_held_bands(&self) -> Vec<usize> {
+        Vec::new()
+    }
+    /// The pre-run checks, once the identification is done (on the review hold,
+    /// or where the run would have held for it).
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        vec![crate::prerun::none_apply("this run's engine")]
+    }
     /// When the device started the last pulse, as the controller stamped it once
     /// the station's clock ran: the moment the time between pulses is held from.
     /// `None` leaves the run thread its own moment of asking for the pulse.
@@ -1197,6 +1208,40 @@ impl SrsEngine for ServiceEngine {
         self.station_facts.take()
     }
 
+    fn limit_held_bands(&self) -> Vec<usize> {
+        self.svc
+            .as_ref()
+            .filter(|s| s.config().control.is_some())
+            .map_or_else(Vec::new, SrsShockService::limit_held_bands)
+    }
+
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        // Every line the identification measured, not only those inside the
+        // band its figures are drawn over: a band centre just past the band's
+        // edge is still on a measured line.
+        // A run with no identification to read has nothing to check, and says so.
+        let none = || {
+            vec![crate::prerun::none_apply(
+                "this run: it has no identification to check the bands against",
+            )]
+        };
+        let (Some(svc), Some(f)) = (self.svc.as_ref(), self.identification()) else {
+            return none();
+        };
+        let Some(v) = svc.identification_view() else {
+            return none();
+        };
+        let ident = crate::prerun::shock::SrsIdent {
+            freqs: &v.freqs_hz,
+            coherence: &v.coherence,
+        };
+        vec![crate::prerun::shock::band_coverage(
+            svc.band_freqs(),
+            &ident,
+            f.hold,
+        )]
+    }
+
     fn ident_record(&self) -> Option<IdentRecord> {
         let v = self.svc.as_ref()?.identification_view()?;
         let (lo, hi) = v.band_hz;
@@ -1230,5 +1275,29 @@ impl SrsEngine for ServiceEngine {
 
     fn take_bring_ups(&mut self) -> Vec<(u64, hertzforge_shock_common::BringUp)> {
         std::mem::take(&mut self.bring_ups)
+    }
+}
+
+#[cfg(test)]
+mod prerun_tests {
+    use super::*;
+
+    /// With no identification to read, the service engine's checks say none
+    /// applies rather than coming back empty.
+    #[test]
+    fn an_engine_with_no_identification_says_no_check_applies() {
+        let e = ServiceEngine::new(EngineContext {
+            signals: crate::pulse::rails::Signals::default(),
+            progress: Arc::new(crate::pulse::rails::Progress::default()),
+            sim_speed: 0.0,
+        });
+        let checks = e.prerun_checks();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].code, "none_apply");
+        assert!(
+            checks[0].message.contains("no identification"),
+            "{}",
+            checks[0].message
+        );
     }
 }

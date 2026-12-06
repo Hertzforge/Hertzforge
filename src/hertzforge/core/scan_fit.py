@@ -444,10 +444,10 @@ def fit_uniaxial(sensor: str, side: np.ndarray, top: np.ndarray, label: str = '3
     Returns
     -------
     SensorFit
-        With a frame unless a surface has too few points; `anchor` is
-        where the cylinder's axis meets the top, `extent` the diameter
-        and `length` twice how far the top is from the middle of the
-        side's points.
+        With a frame unless a surface has too few points or the flat
+        face is not on the cylinder; `anchor` is where the cylinder's
+        axis meets the top, `extent` the diameter and `length` twice
+        how far the top is from the middle of the side's points.
     """
     fit = SensorFit(sensor, 'uniaxial')
     side = np.asarray(side, dtype=float).reshape(-1, 3)

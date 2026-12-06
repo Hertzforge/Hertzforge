@@ -279,20 +279,3 @@ def size_text(shape: str, size: Sequence[float]) -> str:
     if shape == 'cylinder':
         return f'Cylinder {x} x {z} mm'
     return f'Block {x} mm' if x == y == z else f'Block {x} x {y} x {z} mm'
-
-
-def models_for(channel_type: str) -> list[SensorModel]:
-    """The catalog's models that measure a channel type: accelerometers
-    for 'acceleration', force transducers for 'force', none otherwise.
-
-    Parameters
-    ----------
-    channel_type : str
-        A channel table's type, such as 'acceleration'.
-
-    Returns
-    -------
-    list of SensorModel
-    """
-    return [entry for entry in CATALOG
-            if MEASURES[entry.kind] == channel_type]

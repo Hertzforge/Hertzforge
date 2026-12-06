@@ -2288,7 +2288,7 @@ impl MimoRandomService {
 
     /// The operator's abort: the drive to zero at once.
     pub fn abort_now(&mut self, why: &str) {
-        self.note(format!("Operator abort: {why}"));
+        self.note(format!("Abort command: {why}"));
         if let Some(p) = self.plant_loop.as_mut() {
             p.suspend();
         }

@@ -62,7 +62,8 @@
   },
   "feasibility": {
    "verdict": "pass",
-   "message": "The profile is within the shaker's ratings."
+   "message": "The profile is within the shaker's ratings.",
+   "checks": null
   },
   "end": null,
   "record": {

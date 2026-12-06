@@ -1662,3 +1662,55 @@ describe('the analysis service connecting again', () => {
 		expect(app.project.error).toBe(null);
 	});
 });
+
+describe('an act that only picks', () => {
+	it('picks its records in the tree, opens the object on them and runs nothing', async () => {
+		const { app, a, runs } = make();
+		app.project.clickObject('G', ['G', 'H']);
+		const drive = { id: 'project.drive_points', verb: 'Drive Points', kind: 'run', ready: true, fill: { data: 'H' }, picks: { H: [0, 3] } } as unknown as ActionRow;
+		await a.perform(drive, column);
+		expect(app.project.selection.objects).toEqual(['G', 'H']);
+		expect(app.project.selection.records).toEqual({ H: [0, 3] });
+		expect(app.project.expanded.has('H')).toBe(true);
+		expect(runs).toEqual([]);
+		expect(a.op).toBeNull();
+	});
+});
+
+describe('the report editor', () => {
+	const pane = { selected: null, title: 'R', marking: '', marking_color: 'ink', blocks: 2, insert: [], block: null };
+	const views = { name: 'R', title: 'R', marking: '', blocks: [], references: [['Figure 1', 'The CMIF']] };
+
+	function editing() {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		const sent: { method: string; params: Record<string, unknown> }[] = [];
+		const request = vi.fn(async (method: string, params: Record<string, unknown>) => {
+			sent.push({ method, params });
+			if (method === 'report.views') return views;
+			if (method === 'report.operate') return { ...pane, selected: 0 };
+			return { ...pane, selected: params.selected ?? null };
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		return { r: app.report, sent };
+	}
+
+	it('asks the service for the pane alone, and draws the page and its references from report.views', async () => {
+		const { r, sent } = editing();
+		await r.show('R');
+		expect(sent.map((s) => s.method)).toEqual(['report.editor', 'report.views']);
+		expect(sent[0].params).toEqual({ name: 'R', selected: null });
+		expect(r.page?.references).toEqual([['Figure 1', 'The CMIF']]);
+	});
+
+	it('selecting a block asks for its pane and nothing more; an edit draws the page again', async () => {
+		const { r, sent } = editing();
+		await r.show('R');
+		sent.length = 0;
+		await r.select(1);
+		expect(sent).toEqual([{ method: 'report.editor', params: { name: 'R', selected: 1 } }]);
+		expect(r.editor?.selected).toBe(1);
+		sent.length = 0;
+		await r.operate('title', { value: 'S' });
+		expect(sent.map((s) => s.method)).toEqual(['report.operate', 'report.views']);
+	});
+});

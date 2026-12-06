@@ -147,7 +147,7 @@ it cannot show a station running at another rate; a meter on the drive can.
 
 - **Stop** is the controlled stop: any sweep ends, the drive ramps to 0 V at the drive slew, then the
   station stops. At 6 dB/s that takes 6.7 s. Once a stop has begun nothing raises or moves the drive:
-  every steering verb waits and says so. The run ends "Stopped by the Operator".
+  every steering verb waits and says so. The run ends "Stopped on Command".
 - **Abort** ends the run within one batch, without the ramp; the station takes the drive down with
   its own short stop. Any connected screen may stop or abort; everything else needs control.
 - A drive slew so slow that its 40 dB stop would outlast the service's stop wait (30 s, so under

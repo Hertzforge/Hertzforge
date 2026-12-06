@@ -63,6 +63,7 @@ import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView,
 	ImportQuestion,
 	ReportEditor,
 	ReportPageData,
+	ReportTemplates,
 	RunState,
 	SimProfile,
 	SimStateResult,
@@ -73,7 +74,6 @@ import type { ActionColumn, ActionRow, Actions, ExportFormat, Region, ShapeView,
 import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, rescaled, rescaledQuantities, validateAll, withDisplayLengths, withDisplayQuantities, withObjects, withSettings, type DisplayUnit, type ParamValues } from '$lib/forms/params';
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
-import { theme } from '$lib/theme/theme.svelte';
 import { readConfig, type ShellConfig } from './config';
 import { ANALYSIS, canOpen, isWorkspace, moduleOf, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
@@ -537,6 +537,11 @@ class AnalyzeState {
 	/** A row of the action table, clicked. */
 	async perform(row: ActionRow, column: ActionColumn): Promise<void> {
 		if (!row.ready) return;
+		if (row.picks) {
+			// an act that only picks (Drive Points): what it picks is shown, and stays picked
+			this.app.project.pickRecords(row.picks);
+			return;
+		}
 		if (row.instant && row.part) {
 			await this.addThenEdit(row);
 			return;
@@ -1577,9 +1582,8 @@ export class FitState {
  * shown as the page the core writes.
  */
 export class ReportState {
-	/** The report shown, and its page. */
+	/** The report shown. */
 	name = $state<string | null>(null);
-	html = $state<string | null>(null);
 	busy = $state<string | null>(null);
 	error = $state<string | null>(null);
 	/** Where the last export went, and what the page left out and the check found. */
@@ -1595,10 +1599,17 @@ export class ReportState {
 	editor = $state.raw<ReportEditor | null>(null);
 	/** The report drawn by the shell's own viewers, from the last `report.views`. */
 	page = $state.raw<ReportPageData | null>(null);
-	/** How far the page was scrolled, kept across the re-render an edit makes. */
-	scroll = 0;
 
 	constructor(private readonly app: AppState) {}
+
+	/** The starter templates, and the one to start from after `module` and, from Acquire & Control, `test`. */
+	async templates(module: Workspace | null, test: string | null): Promise<ReportTemplates | null> {
+		let got: ReportTemplates | null = null;
+		await this.act('Reading the templates', async () => {
+			got = await this.app.analysis.request<ReportTemplates>('report.templates', { module, test: module === 'acquire' ? test : null });
+		});
+		return got;
+	}
 
 	async generate(template: string): Promise<void> {
 		await this.act('Generating the report', async () => {
@@ -1612,7 +1623,7 @@ export class ReportState {
 		});
 	}
 
-	/** Show the report `name`, in the shell's own theme. */
+	/** Show the report `name`. */
 	async show(name: string): Promise<void> {
 		await this.act(`Opening ${name}`, () => this.load(name));
 	}
@@ -1707,8 +1718,9 @@ export class ReportState {
 	async select(at: number | null): Promise<void> {
 		const name = this.name;
 		if (!name || at === (this.editor?.selected ?? null)) return;
-		// the page framed the block itself: the pane alone comes back
-		await this.act('Selecting', async () => this.take(await this.request('report.editor', { name, selected: at, page: false })));
+		await this.act('Selecting', async () => {
+			this.editor = await this.request('report.editor', { name, selected: at });
+		});
 	}
 
 	/** One of the editor's operations (`report.operate`); the page and pane follow. */
@@ -1719,29 +1731,22 @@ export class ReportState {
 		await this.act('Editing the report', async () => {
 			const res = await this.request('report.operate', { name, op, selected: this.editor?.selected ?? null, ...params });
 			if (res.project) this.app.project.apply(res.project);
-			this.take(res);
-			if (res.html !== undefined) await this.draw(name);
+			this.editor = res;
+			await this.draw(name);
 			ok = true;
 		});
 		return ok;
 	}
 
 	private request(method: string, params: Record<string, unknown>): Promise<ReportEditor> {
-		return this.app.analysis.request<ReportEditor>(method, { ...params, theme: theme.resolved }, { timeoutMs: RUN_TIMEOUT_MS });
-	}
-
-	private take(res: ReportEditor): void {
-		// a pane alone keeps the page and the labels rendered with it
-		this.editor = res.html === undefined ? { ...res, references: this.editor?.references ?? [] } : res;
-		if (res.html !== undefined) this.html = res.html;
+		return this.app.analysis.request<ReportEditor>(method, params, { timeoutMs: RUN_TIMEOUT_MS });
 	}
 
 	private async load(name: string): Promise<void> {
 		const keep = this.name === name ? (this.editor?.selected ?? null) : null;
-		if (this.name !== name) this.scroll = 0;
 		const res = await this.request('report.editor', { name, selected: keep });
 		this.name = name;
-		this.take(res);
+		this.editor = res;
 		await this.draw(name);
 		this.exported = null;
 	}
@@ -1949,6 +1954,20 @@ export class ProjectState {
 		// a change that leaves what is shown as it was (an averaging stored) does not read it again
 		if (show) void this.app.analyze.showSelection();
 		void this.app.console.sync();
+	}
+
+	/** Records picked by an act (Drive Points), by object: each object is selected with them and its row opens on them. */
+	pickRecords(picks: Record<string, number[]>): void {
+		const names = Object.keys(picks);
+		const open = new Set(this.expanded);
+		for (const name of names) {
+			if (open.has(name)) continue;
+			open.add(name);
+			void this.loadChildren(name);
+		}
+		this.expanded = open;
+		const objects = [...this.selection.objects, ...names.filter((n) => !this.selection.objects.includes(n))];
+		this.selected({ ...this.selection, objects, records: { ...this.selection.records, ...picks }, part: null });
 	}
 
 	/** Open or close an object's row; opening asks what it holds. */

@@ -20,11 +20,12 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.report import is_banded
 from hertzforge.project import describe
 
 from . import tree
 from .ops_settings import settings_of
-from .protocol import ProtocolError, bad_request, not_found, refused
+from .protocol import ProtocolError, bad_request, core_refusals, not_found, refused
 
 #: what `project.open` reads as a whole project (`Project.open`); anything
 #: else is a file to import into one
@@ -97,7 +98,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
                            in zip(labels, project.object_groups, strict=True)
                            if name in group['members']]
         entry['verbs'] = verbs_of(project, name)
-        if tree.banded(obj):
+        if is_banded(obj):
             entry['banded'] = True
         between = _between(obj)
         if between:
@@ -506,10 +507,8 @@ def rename(state: OpenProject | None, params: Mapping[str, Any]) -> None:
             return _rename_sub(state, old, kind, params[kind], new)
     if new == old:
         return
-    try:
+    with core_refusals():
         state.project.rename(old, new)
-    except ValueError as error:
-        raise refused(str(error)) from None
     state.modified = True
 
 
@@ -544,7 +543,7 @@ def _rename_sub(state: OpenProject, name: str, kind: str, which: Any, new: str) 
         return
     if not isinstance(obj, Geometry):
         raise refused(f'{name} is not a geometry')
-    try:
+    with core_refusals():
         if kind == 'group':
             ids = [int(one) for one in obj.group_id]
             if which not in ids:
@@ -565,8 +564,6 @@ def _rename_sub(state: OpenProject, name: str, kind: str, which: Any, new: str) 
             if mates.find(obj, which).name.strip() == new:
                 return
             project.edit_mated_surfaces(name, which, name=new)
-    except ValueError as error:
-        raise refused(str(error)) from None
     state.modified = True
 
 
@@ -586,10 +583,8 @@ def _rename_photo(state: OpenProject, name: str, index: Any, new: str) -> None:
     was = photos.names[index]
     if new == was:
         return
-    try:
+    with core_refusals():
         photos.rename(index, new)
-    except ValueError as error:
-        raise refused(str(error)) from None
     state.project.record_call(photos, 'rename', index, new)
     for obj in state.project.values():
         if isinstance(obj, Report):
@@ -704,14 +699,12 @@ def refresh(state: OpenProject | None, params: Mapping[str, Any]) -> None:
     every stale object, sources first (`Project.refresh_stale`)."""
     state = _open(state, 'project.refresh')
     names = _names(params, 'project.refresh', empty=True)
-    try:
+    with core_refusals():
         if names:
             for name in names:
                 state.project.refresh(name)
         else:
             state.project.refresh_stale()
-    except (KeyError, ValueError) as error:
-        raise refused(str(error).strip("'")) from None
     state.modified = True
 
 
@@ -785,10 +778,8 @@ def mesh_size(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str,
     ids = parse_id_runs(str(params.get('solids') or ''))
     if not ids:
         raise bad_request('project.mesh_size needs "solids", the ids picked')
-    try:
+    with core_refusals():
         size = likely_size(state.project[name], ids, str(params.get('elements') or 'hexes'))
-    except (ValueError, KeyError) as error:
-        raise refused(str(error)) from None
     return {'value': float(size), 'defined': state.project[name].units_defined}
 
 

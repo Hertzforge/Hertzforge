@@ -4,9 +4,9 @@ Hertzforge is an analysis toolset, and this module is the smallest
 modeling capability that produces something worth analyzing. It has
 three-dimensional two-node beams; flat-shell plates, as four-node
 rectangles (MITC4) and three-node triangles (MITC3); solids, as
-eight-node hexahedra with incompatible modes, six-node wedges and
-four-node tetrahedra; and lumped masses, discrete springs, rigid links
-and grounds. These are assembled into mass and stiffness matrices and
+eight-node hexahedra with incompatible modes, six-node wedges, and
+four- and ten-node tetrahedra; and lumped masses, discrete springs,
+rigid links and grounds. These are assembled into mass and stiffness matrices and
 solved for real normal modes, dense for a small model and sparse past
 `SPARSE_ABOVE` degrees of freedom. A demonstration needs a reference
 model, an analytical answer the measured one can be compared against,
@@ -120,6 +120,7 @@ from .data import direction_code
 from .geometry import ELEMENT_TYPES, Geometry
 from .progress import Ticker
 from .shapes import ShapeSet
+from .validate import NotFound
 
 #: The six degrees of freedom every node carries, in order. A beam
 #: transmits moments, so rotations are structural here rather than a
@@ -243,12 +244,12 @@ POLISH_STEPS = 12
 #: percent away, would barely move without a band of unwanted modes
 #: above it to widen that gap. Eight is cheap: Lanczos computes them
 #: nearly for free and the polish is a few extra solves.
+LANCZOS_GUARD = 8
 #: the eigen stage's length on the bar is an estimate — shift-invert
 #: Lanczos solves with the factor a few times per mode it is asked
 #: for — and the bar is kept short of full until the stage ends
 #: (`Ticker.extend_to`)
 EIGEN_SOLVES_PER_MODE = 6
-LANCZOS_GUARD = 8
 #: the sparse solve's bar, in units: the assembly's share and the eigen
 #: iterations' and polish's, each stage's own count spread over its
 #: share (`Ticker.share`). Counted per element and per solve as they
@@ -451,7 +452,7 @@ def material(name: str) -> Material:
     try:
         return MATERIALS[name]
     except KeyError:
-        raise KeyError(f'{name!r} is not in the material library; it '
+        raise NotFound(f'{name!r} is not in the material library; it '
                        f'has {", ".join(MATERIALS)}') from None
 
 
@@ -1027,9 +1028,7 @@ def connected_pieces(neighbors: dict[int, set[int]]) -> list[list[int]]:
     """The connected components of an adjacency map, largest first.
 
     One piece is a structure; more than one is that many free bodies, each
-    with its own six zero-frequency modes. The model (over its elements)
-    and a geometry's drawing (over its face edges, before a model exists)
-    both use this one search, so the two agree about what "joined" means.
+    with its own six zero-frequency modes.
     """
     seen: set[int] = set()
     found: list[list[int]] = []
@@ -1212,7 +1211,7 @@ def _m_orthonormal(block: np.ndarray, mass: Any, m_block: np.ndarray | None = No
 
 def block_lanczos_modes(factor: Any, mass: Any, sigma: float, count: int,
                         width: int = LANCZOS_BLOCK, ticker: Any = None,
-                        seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+                        seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The `count` eigenpairs nearest the shift, by block Lanczos on the
     shift-inverted operator A = (K - sigma M)^-1 M.
 
@@ -1344,8 +1343,8 @@ def block_lanczos_modes(factor: Any, mass: Any, sigma: float, count: int,
         # means an invariant subspace was found, which a seeded random
         # start never lands in; a block with none left and the modes
         # not converged goes to ARPACK below). The choice is by the
-        # survivor mask, not position: the Gram's eigen-order puts the
-        # empty columns first
+        # survivor mask, not position: a dropped column stays at its own
+        # index, zeroed (`_m_orthonormal`)
         room = min(block.shape[1], size - dimension, limit - dimension)
         chosen = np.flatnonzero(keep)[:room]
         # the relation's block below the diagonal is the triangle the
@@ -3035,7 +3034,8 @@ class Model:
         # both solve with it, and eigsh built its own until the bar
         # needed to count the solves (2026-10-01) — the operator ticks
         # per application against an estimate the bar is kept short of.
-        # Accelerate's on a Mac, SuperLU's in symmetric mode elsewhere
+        # Accelerate's on a Mac, PARDISO's on x86-64 Windows and Linux,
+        # SuperLU's in symmetric mode elsewhere
         # (`sparse_solve`, 2026-10-18): the factorization and its solves
         # were 23 of a 270,000-DOF model's 29 seconds, on one core
         if ticker is not None:
@@ -3109,7 +3109,7 @@ class Model:
             # A count whose own factorization would not fit beside the
             # one held is skipped the same way: on a Mac it is SuperLU's,
             # four to five times the size of Accelerate's
-            from .sparse_solve import FactorTooLarge, count_below
+            from .sparse_solve import count_below
             if ticker is not None:
                 ticker.busy()
             try:
@@ -5227,7 +5227,7 @@ def _solid_volumes(xyz: np.ndarray) -> np.ndarray:
     """`_solid_volume` of many elements of one kind at once: `xyz` is
     (elements, nodes, 3), and the answer one volume per element."""
     # The rules' natural derivatives are the same for every element, so
-    # they are built once (`_VOLUME_RULES`) and every element's Jacobians
+    # they are built once (`_SOLID_RULES`) and every element's Jacobians
     # are one product. Built per element and per point, the volumes were
     # most of the time a 33,000-brick model took to build, and twice
     # over: once in the check on each element and again in its mass

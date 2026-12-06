@@ -225,7 +225,8 @@ def _grow(level, first, last, sigma, tolerance=TOLERANCE):
     level changes, so the run it finds is a fragment of a plateau rather
     than the plateau. Grown from that fragment's own median it reaches
     both ends of the level and stops at the step to the next one —
-    which is three dB away, and the tolerance is one.
+    which is three dB away, and the tolerance about two (`TOLERANCE`
+    times a scatter of about a dB).
 
     Bounded above as well as below, so a plateau does not grow into an
     overload sitting next to it.
@@ -384,9 +385,13 @@ def analysis_window(history: TimeHistory, want_frames: int = WANT_FRAMES,
     level like any other and is found the same way, so a PSD can be
     computed from it. The whole record comes back when the record has
     no level to compare (shorter than a hop, or every channel flat).
+    Raises `ValueError` for a history of fewer than two samples.
     """
-    samples = np.asarray(history.ordinate).reshape(
-        -1, len(history.abscissa)).shape[1]
+    samples = len(history.abscissa)
+    if samples < 2:
+        raise ValueError(f'the history holds {samples} sample'
+                         f'{"s" * (samples != 1)}; a stretch to average '
+                         'needs at least two')
     level, per_frame, hop, sigma = compress(history, overlap, frame_length)
     if len(level) == 0:
         return 0, samples

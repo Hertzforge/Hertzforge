@@ -16,8 +16,8 @@
 # from origin/main, pushes it to $PUSH_REMOTE (default `fork`), opens the pull
 # request "Version X.Y.Z" against origin's main and asks GitHub to merge it by
 # itself once its required checks have passed and it is approved. It refuses
-# uncommitted work in this checkout and a version that is not after the current
-# one. Run again, it finds the pull request it opened.
+# uncommitted work in this checkout and a version before the one on origin/main;
+# given the version main already has, it says so and stops. Run again, it finds the pull request it opened.
 #
 # --follow starts the desktop workflow on the tag if no run of it exists and the
 # release is not out, watches that run, rerunning its failed jobs twice at most
@@ -27,16 +27,23 @@
 # A desktop run that still fails after its reruns stops it, unless the release
 # is published all the same: the release waits for the installers, and a failed
 # check of the app's own code or dependencies does not hold it back.
-# Both need only `gh` and `curl`, from any folder on any computer.
+# Both need only `gh`, `curl`, python3 and this checkout's tools/, from any folder.
 set -euo pipefail
 
 REPO=${REPO:-Hertzforge/Hertzforge}
 PUSH_REMOTE=${PUSH_REMOTE:-fork}
 ASSETS=${ASSETS:-11}
+TOOLS=$(cd "$(dirname "$0")/../tools" && pwd)
 USAGE='usage: scripts/release.sh X.Y.Z notes.md | --follow X.Y.Z | --check X.Y.Z'
 
 say() { printf '\n== %s\n' "$*"; }
 die() { printf 'release: %s\n' "$*" >&2; exit 1; }
+# The version rule the tag workflow releases by, from its one copy: X.Y.Z with
+# no leading zeros, and after the newest release when one is given.
+version_rule() {
+    local why
+    why=$(python3 "$TOOLS/release_decision.py" --version-rule "$@") || die "$why"
+}
 
 tagged() { gh api "repos/$REPO/git/ref/tags/$TAG" >/dev/null 2>&1; }
 published() {   # the release is out of draft with every asset on it; says why not
@@ -120,13 +127,12 @@ open_pull_request() {
     [ -z "$(git status --porcelain --untracked-files=no)" ] || die 'this checkout has uncommitted changes'
     git fetch -q origin
     merged_version=$(git show origin/main:pyproject.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
-    python3 -c "import sys; a, b = (tuple(map(int, v.split('.'))) for v in sys.argv[1:]); sys.exit(a < b)" \
-        "$VERSION" "$merged_version" || die "$VERSION is before $merged_version, the version on origin/main"
     if [ "$merged_version" = "$VERSION" ]; then
         echo "origin/main is at $VERSION already: GitHub tags, builds and publishes it."
         echo "scripts/release.sh --check $VERSION says whether it is out."
         return
     fi
+    version_rule "$VERSION" "$merged_version"
     pr=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
     if [ -z "$pr" ]; then
         say "bumping to $VERSION on $BRANCH"
@@ -155,7 +161,7 @@ case ${1:-} in
     -*|'') die "$USAGE" ;;
     *) mode=open; VERSION=$1; NOTES=${2:?$USAGE} ;;
 esac
-[[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the version '$VERSION' is not X.Y.Z"
+version_rule "$VERSION"
 TAG=v$VERSION
 BRANCH=tooling/version-$VERSION
 TITLE="Version $VERSION"

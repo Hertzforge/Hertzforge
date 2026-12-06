@@ -372,6 +372,8 @@ function plantOf(c: MimoShockConfig, named: string | null): string {
 
 export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 	let run: Run | null = null;
+	/** Who sent the last stop, as the session names them. */
+	let stopBy = 'a sender the run was not told of';
 	let runCount = 0;
 	let log: LogEntry[] = [];
 	let lastKey = '';
@@ -723,7 +725,7 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			return end(r, 'safe_stop', 'max_pulses', 'The run reached its cap on pulses.');
 		}
 		finishPulse(r, row);
-		if (r.stopAfterPulse) return end(r, 'operator_stop', 'operator_stop', 'Stopped by the operator.');
+		if (r.stopAfterPulse) return end(r, 'operator_stop', 'operator', `Stopped by ${stopBy}.`);
 		r.phase = 'waiting';
 		r.phaseT = 0;
 		r.nextAt = r.config.schedule.mode === 'manual' ? null : r.t + r.derived.spacing_s;
@@ -1029,10 +1031,11 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			stateChanged();
 			return stateOf(r);
 		},
-		'mimo_shock.stop': () => {
+		'mimo_shock.stop': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Stop');
-			if (r.state === 'armed' || r.state === 'review' || r.phase === 'sysid' || (r.phase === 'waiting' && r.state === 'running')) end(r, 'operator_stop', 'operator_stop', 'Stopped by the operator.');
+			stopBy = host.clientName(conn);
+			if (r.state === 'armed' || r.state === 'review' || r.phase === 'sysid' || (r.phase === 'waiting' && r.state === 'running')) end(r, 'operator_stop', 'operator', `Stopped by ${stopBy}.`);
 			else {
 				r.state = 'stopping';
 				r.stopAfterPulse = true;
@@ -1040,10 +1043,10 @@ export function createMimoShockMock(host: MimoShockMockHost): MimoShockMock {
 			}
 			return stateOf(r);
 		},
-		'mimo_shock.abort': () => {
+		'mimo_shock.abort': (_p, conn) => {
 			const r = needRun();
 			if (!isLive()) wrong(r, 'Abort');
-			end(r, 'operator_abort', 'operator_abort', 'Aborted by the operator.');
+			end(r, 'operator_abort', 'operator', `Aborted by ${host.clientName(conn)}.`);
 			return stateOf(r);
 		},
 		'mimo_shock.reset': (_p, conn) => {

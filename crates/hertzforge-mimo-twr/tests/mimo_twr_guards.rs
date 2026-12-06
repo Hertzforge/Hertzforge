@@ -242,6 +242,8 @@ fn mimo_twr_an_operator_abort_mid_play_ends_every_drive_at_zero_inside_the_state
     let t = e.play().unwrap().trip.clone().unwrap();
     assert_eq!(t.kind, TripKind::Operator);
     assert_eq!(e.end().unwrap().outcome, Outcome::OperatorAbort);
+    // An abort is a command; the host names who sent it.
+    assert_eq!(e.end().unwrap().detail, "aborted on command");
     // The abort is not on the record's time line: it is measured from the
     // read the operator raised it on.
     let first = played_before_runs(&e) + 1;
@@ -991,4 +993,37 @@ fn mimo_twr_a_control_not_widened_keeps_its_band_and_a_widened_one_still_aborts_
     let (e, rung_db, t) = kicked(1, &[0, 1, 2]);
     let entered = entered_abort_band(&e, &cfg, 1, rung_db);
     assert!(t.bound > entered, "{} against {entered}", t.bound);
+}
+
+/// A watch that answers late during the IDENTIFICATION ends the run with an error
+/// that says so. The error said only "the run ended: station", so a law check that
+/// ended this way under a loaded host printed "the identification ended the run: the
+/// station: the run ended: station" with the cause lost (sds-control lib test,
+/// 2026-12-04); the run's end had the detail and the error did not.
+#[test]
+fn mimo_twr_a_late_watch_in_the_identification_names_itself_in_the_error() {
+    let s = TwrStructure::Linear4x4;
+    let r = reference(s, SECTION, 11);
+    let cfg = config(s, &r, "matrix");
+    let st = Station::new(station(s));
+    let mut e = engine(s, cfg.clone(), builtin("matrix"));
+    let firer = hertzforge_shock_host::BackendPulseFirer::new(
+        st.clone(),
+        table(s),
+        StationClass::HertzforgeSim,
+    )
+    .unwrap();
+    let path = BadWatch {
+        inner: Box::new(hertzforge_mimo_twr::FirerShot::new(firer)),
+        at: 1, // the identification's first fire
+        fires: 0,
+        how: Misbehave::Late,
+    };
+    e.arm_with(Box::new(path), &table(s)).unwrap();
+    let err = e
+        .identify()
+        .expect_err("a late watch ends the identification");
+    let text = err.to_string();
+    assert_eq!(err.reason(), "station", "{text}");
+    assert!(text.contains("Late"), "the error names the cause: {text}");
 }

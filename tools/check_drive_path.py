@@ -111,8 +111,6 @@ RUN_SECTION = Section(
     ('Adds to the setup', 'Adds to the table', 'Adds to the results', 'Adds to the timeline',
      'Recorded in', 'Seeds from', 'Flows to', 'Bridge test'),
     'run data', 'docs/run-data.md', ('Bridge test',))
-SECTION = DRIVE_SECTION.heading
-UNTOUCHED = DRIVE_SECTION.untouched
 ANSWERS = DRIVE_SECTION.answers
 #: Answers that leave the question open.
 PLACEHOLDERS = frozenset({'', 'todo', 'tbd', 'n/a', 'na', '-', '...', '?', 'tba'})

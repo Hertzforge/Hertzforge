@@ -12,9 +12,9 @@ Writes testdata/plate_projects/{modal,random,shock}.hforge, ignored by
 git because each embeds megabytes of run data that `testdata/plate`
 already carries once. Regenerating takes seconds.
 
-The photos slot gets rendered scenes of the article rather than
-photographs — this article has never been photographed, having never
-existed — captioned as what they are.
+The photos slot gets a plain gray card for each picture rather than a
+photograph (this article has never been photographed, having never
+existed), named for the scene it stands in for.
 
 Every project is checked against `missing_expectations` before it is
 saved: a generator whose output opens with gray slots would be
@@ -26,8 +26,6 @@ from __future__ import annotations
 import os
 import pathlib
 import sys
-
-os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -89,8 +87,7 @@ def finish(project, template, summary):
 def modal_project():
     project = hertzforge.Project('Plate Modal Survey')
     project.project_type = 'Modal Test'
-    # the spectra save alone: its accepted captures are the time data,
-    # exactly as examples/modal_workflow.py reads a survey
+    # the spectra save alone: its accepted captures are the time data
     project.import_file(str(PLATE / 'modal_spectra.nc4'))
     geometry = survey_geometry()
     project.add('Geometry', geometry)

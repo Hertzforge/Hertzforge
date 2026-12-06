@@ -2039,6 +2039,65 @@ def save_test_into(f: h5py.File, name: str, objects: Mapping[str, Any],
         saver(objects[obj_name], group)
 
 
+def _group_histories_by_origin(project: Project, order: list[str]) -> None:
+    """Put a `.vdyn` project's time histories in the groups Hertzforge makes
+    for them: one per imported file, named for the file, one per Filter
+    batch and one for the rescaled copies, each named as `Project`'s own
+    batches are, and one for the histories with no recorded origin.
+
+    A `.vdyn` kept two things apart that a `.hforge` keeps as one. Its links
+    joined each filtered copy to its source, a pair at a time, and its tree
+    sorted the histories into sets by where they came from, read when it was
+    drawn from the data index and each object's provenance. Read as they
+    were, the links made a folder of every pair. The pair links are dropped
+    here and the sets of two or more become the groups. A history in a group
+    with a role (the Basis) stays in it, and so does one alone in its set. A
+    link that still holds two objects once its histories have gone (a
+    geometry and a time comparison) is kept.
+    `order` is the objects' order in the file, which each group keeps.
+    """
+    from ..core.data import TimeHistory
+
+    held = {name for group in project.object_groups if group['role']
+            for name in group['members']}
+    present = set(project.names)
+    histories = [name for name in order if name in present and name not in held
+                 and isinstance(project[name], TimeHistory)]
+    if len(histories) < 2:
+        return
+    imported = {name: entry.name for entry in project.data_index
+                if entry.source == 'import' for name in entry.objects}
+
+    def origin(name: str) -> tuple[str, Any]:
+        recipe = project.provenance.get(name) or {}
+        verb = recipe.get('verb')
+        if verb == 'filter_data':
+            return 'Filtered', (recipe.get('params') or {}).get('tree_batch')
+        if verb in ('scale_time_histories', 'rescale'):
+            return 'Rescaled', None
+        return '', imported.get(name)
+
+    batches: dict[tuple[str, Any], list[str]] = {}
+    for name in histories:
+        batches.setdefault(origin(name), []).append(name)
+    # A history alone in its set stays in its link: there is no group to move it to.
+    batches = {key: names for key, names in batches.items() if len(names) >= 2}
+    moved = {name for names in batches.values() for name in names}
+    kept = [group if group['role'] else
+            {**group, 'members': [m for m in group['members'] if m not in moved]}
+            for group in project.object_groups]
+    project.object_groups = [group for group in kept if len(group['members']) >= 2]
+    # Files first, so a batch made from one file's histories is named for it.
+    for (word, which), names in sorted(batches.items(), key=lambda kv: kv[0][0] != ''):
+        if word:
+            sources = [(project.provenance.get(name) or {}).get('source') for name in names]
+            title = project._batch_group_name(
+                [source for source in sources if source in present], word)
+        else:
+            title = which or ''
+        project.object_groups.append({'members': names, 'role': None, 'name': title})
+
+
 def load(path: str | os.PathLike,
          progress: Callable[[int, int], None] | None = None) -> Any:
     """Load a .hforge or .vdyn file: the object it holds, or a whole test.
@@ -2136,6 +2195,8 @@ def load_from(f: h5py.File, progress: Callable[[int, int], None] | None = None,
                           provenance=json.loads(f.attrs['provenance']),
                           data_index=indexed,
                           projections=json.loads(f.attrs.get('projections', '[]')))
+        if VDYN_STAMP in f.attrs:
+            _group_histories_by_origin(project, list(objects))
         for name, reference in followed.items():
             project.hold_by_reference(name, reference)
         project.unresolved = unresolved

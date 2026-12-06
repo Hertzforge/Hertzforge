@@ -11,7 +11,7 @@ use sds_control::server::Service;
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::time::Duration;
-use support::{options, serve, Client};
+use support::{assert_sent_by, logged, options, record_log, serve, Client};
 
 const LONG: Duration = Duration::from_secs(240);
 
@@ -224,6 +224,16 @@ async fn a_stop_ramps_every_part_down_and_ends_operator_stop() {
     let end = wait_state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
     assert!(end["end"]["ramp_s"].as_f64().is_some(), "{end}");
+    // The proceed and the stop name the seat holder who sent them.
+    let log = record_log(&end).await;
+    let proceed = logged(&log, "action", "proceed");
+    assert_eq!(
+        proceed["text"], "Shell (controller) reviewed the identification and proceeded",
+        "{proceed}"
+    );
+    assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
+    let last = logged(&log, "outcome", "operator_stop");
+    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -291,6 +301,7 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
         .ok("mixed.adjust", json!({"key": "blend_w", "value": 0.6}))
         .await;
     assert_eq!(r["value"], 0.6);
+    c.ok("mixed.mode", json!({"mode": "manual"})).await;
     c.ok("mixed.stop", json!({})).await;
     let end = wait_state(&mut c, "finished").await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
@@ -305,6 +316,22 @@ async fn the_level_hold_and_a_part_switched_live_reach_the_core() {
     assert!(
         parts.iter().any(|t| t.contains("t2") && t.contains("off")),
         "{parts:?}"
+    );
+    // Every command logged names the seat holder that sent it.
+    let log = record_log(&end).await;
+    assert_sent_by(
+        &log,
+        &[
+            ("kind", "station"),
+            ("action", "start"),
+            ("action", "level"),
+            ("action", "hold"),
+            ("action", "resume"),
+            ("action", "part"),
+            ("action", "adjust"),
+            ("action", "mode"),
+        ],
+        "Shell (controller)",
     );
 }
 

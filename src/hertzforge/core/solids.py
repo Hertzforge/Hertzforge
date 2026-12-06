@@ -39,6 +39,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .fem import SHAPES as BEAM_SHAPES
+from .validate import NotFound
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from OCP.TopoDS import TopoDS_Shape
@@ -1175,7 +1176,7 @@ def solid(geometry: Any, solid_id: int) -> Solid:
     for s in geometry.solids:
         if s.id == int(solid_id):
             return s
-    raise KeyError(f'no solid {solid_id}')
+    raise NotFound(f'no solid {solid_id}')
 
 
 # ---- the kernel ------------------------------------------------------------
@@ -1703,11 +1704,20 @@ def _leaves(geometry: Any, solid_id: int) -> list[Solid]:
             for offset in _offsets(item) for leaf in leaves]
 
 
+def _refuse_flat(geometry: Any, item: Solid) -> None:
+    """A plate or a disk has no thickness, so no inside: what lies in it
+    and how far a point is under its surface are refused by name."""
+    if item.kind in FLAT:
+        raise ValueError(f'{piece_name(geometry, item.id)} is flat: a plate or a disk '
+                         'has no inside to lie in or measure a distance under')
+
+
 def contains(geometry: Any, solid_id: int, points: ArrayLike,
              ignore: Collection[int] = ()) -> np.ndarray:
     """Which of `points` lie inside the solid, worked out from its recipe
     without the kernel: a block's box and a cylinder's radius and length,
     combined as its booleans say. A point on a face counts as inside.
+    A plate or a disk, which has no inside, is refused with ValueError.
 
     Parameters
     ----------
@@ -1730,6 +1740,7 @@ def contains(geometry: Any, solid_id: int, points: ArrayLike,
     item = solid(geometry, solid_id)
     if item.id in ignore:
         return np.zeros(len(points), dtype=bool)
+    _refuse_flat(geometry, item)
     if item.kind in BASIC:
         return _basic_contains(item, points)
     if item.kind in SHAPED:
@@ -1765,7 +1776,8 @@ def distance(geometry: Any, solid_id: int, points: ArrayLike,
     and the negatives of the rest's. Exact for a block and a cylinder;
     for a boolean, exact outside and at the surface, and a bound
     inside, which is what a mesher needs: where the surface is and
-    which way is out.
+    which way is out. A plate or a disk is refused as `contains`
+    refuses it.
 
     Parameters
     ----------
@@ -1787,6 +1799,7 @@ def distance(geometry: Any, solid_id: int, points: ArrayLike,
     item = solid(geometry, solid_id)
     if item.id in ignore:
         return np.full(len(points), np.inf)
+    _refuse_flat(geometry, item)
     if item.kind in BASIC:
         return _basic_distance(item, points)
     if item.kind in SHAPED:
@@ -1818,7 +1831,7 @@ def distance_gradient(geometry: Any, solid_id: int, points: ArrayLike,
     the gradient of the operand that decided its distance, a cut
     operand's turned inward. Four distance evaluations a point by
     finite differences were most of a fit's projection cost (hexmesh,
-    2026-10-19).
+    2026-10-19). A plate or a disk is refused as `contains` refuses it.
 
     Parameters
     ----------
@@ -1840,6 +1853,7 @@ def distance_gradient(geometry: Any, solid_id: int, points: ArrayLike,
     item = solid(geometry, solid_id)
     if item.id in ignore:
         return np.full(len(points), np.inf), np.zeros_like(points)
+    _refuse_flat(geometry, item)
     if item.kind in BASIC:
         return _basic_gradient(item, points)
     if item.kind in SHAPED:
@@ -2098,8 +2112,9 @@ def _box(geometry: Any, solid_id: int) -> tuple[np.ndarray, np.ndarray]:
 
 
 class NotAnExtrusion(ValueError):
-    """The parts cannot be meshed into bricks: a solid is turned off
-    the geometry's axes. Tetrahedra can mesh them (`tetmesh`)."""
+    """These parts are not one extrusion along X, Y or Z, so
+    `extrusion_mesh` cannot lay its grid over them; `brick_mesh` then
+    meshes them in pieces, swept, or fitted."""
 
 
 def extrusion_axis(geometry: Any, ids: Sequence[int]) -> int:
@@ -2768,7 +2783,7 @@ def _plan(geometry: Any, parts, size: float, sizes: dict, found, made) -> list[d
                 method = 'extrusion'
                 bricks = extrusion_bricks(unturned, [item.id], held, piece=True)
             except NotAnExtrusion:
-                cells = fitted_cells(geometry, part, held, piece=True)
+                cells = fitted_cells(geometry, part, held)
                 method = 'overlay'
                 bricks = fitted_brick_count(geometry, part, held)
         plan.append({'id': piece_of.get(part[0], part[0]) if len(part) == 1 else None,
@@ -3448,13 +3463,8 @@ def _plane(lines, order, size, owner, circles, held):
     # circles about one center are one ring; circles that overlap one
     # another are one lobed outline (a peanut, a slot, a keyhole:
     # Brandon, 2026-10-18), ringed as one hole by `_lobed_ring`
-    lobed = []
-    singles = []
-    for center, members in centered:
-        if len(members) == 1 and members[0][4]:
-            singles.append((center, members[0]))
-        else:
-            lobed.append(None)
+    singles = [(center, members[0]) for center, members in centered
+               if len(members) == 1]
     groups = _overlapping(singles, tol)
     lobed = [group for group in groups if len(group) > 1]
     grouped = {id(circle) for group in lobed for _c, circle in group}
@@ -3464,8 +3474,8 @@ def _plane(lines, order, size, owner, circles, held):
                            tol, count, held)
         if made is None:
             left.extend(circles_here)
-        elif lay(made):
-            pass
+        else:
+            lay(made)
     for center, members in centered:
         if any(id(m) in grouped for m in members):
             continue

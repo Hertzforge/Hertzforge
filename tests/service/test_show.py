@@ -176,10 +176,24 @@ def test_what_cannot_be_shown_is_refused_or_said(plate):
 
 
 def test_record_runs_read_as_the_shell_numbers_them():
-    assert show._runs([0, 1, 2, 6]) == '1-3, 7'
-    assert show._runs([4]) == '5'
-    assert show._runs([2, 0, 1]) == '1-3'
-    assert show._runs([0, 2, 3, 4, 7, 8]) == '1, 3-5, 8-9'
+    from hertzforge.service.parsing import parse_picks, picks_text
+
+    assert picks_text([0, 1, 2, 6]) == '1-3, 7'
+    assert picks_text([4]) == '5'
+    assert picks_text([2, 0, 1]) == '1-3'
+    assert picks_text([0, 2, 3, 4, 7, 8]) == '1, 3-5, 8-9'
+    # a repeat is named once, as `parse_picks` reads it back
+    assert picks_text([3, 3, 4, 4]) == '4-5'
+    assert parse_picks(picks_text([6, 0, 1, 1, 2]), 9, 'record') == [0, 1, 2, 6]
+
+
+def test_every_list_of_picks_is_written_by_the_one_formatter():
+    from hertzforge.service import action_table, actions, ops_modal_plan, parsing
+
+    for module in (show, ops_modal_plan, action_table):
+        assert module.picks_text is parsing.picks_text
+    for module in (show, ops_modal_plan, actions):
+        assert not hasattr(module, '_runs'), f'{module.__name__}._runs is back'
 
 
 def test_time_data_on_a_geometry_that_shares_no_node_says_so(validate):
@@ -340,6 +354,30 @@ def test_a_cpsd_on_a_geometry_is_its_principal_shape_or_one_reference_column(pla
         assert f'relative to reference {reference}' in picked['note']
     finally:
         project.remove(cpsd)
+
+
+def test_a_psd_envelope_leaves_out_a_cross_record_listed_first(plate, validate):
+    """A PSD whose cross-spectral block is incomplete has no principal shape and
+    falls back to its envelope. A cross record listed first at a DOF must not take
+    the place of that DOF's autospectrum (`deform.envelope_records`)."""
+    project = plate.project
+    geometry = named(plate, 'geometry')
+    dofs = [f'{int(n)}Z+' for n in project[geometry].node_id[:3]]
+    rows = np.ones((4, 50), dtype=complex)
+    rows[0] = 9.0
+    project.add('Partial', Psd(np.linspace(1.0, 100.0, 50), rows,
+                               response_dof=[dofs[0], dofs[0], dofs[1], dofs[2]],
+                               reference_dof=[dofs[1], dofs[0], dofs[1], dofs[2]],
+                               ordinate_dim=['acceleration**2/frequency'] * 4))
+    try:
+        out = shown(plate, geometry, 'Partial', validate=validate)
+        mode = out['views'][0]['modes'][0]
+        assert mode['label'].startswith('Envelope')
+        moved = np.abs(np.asarray(mode['shape'])).max(axis=1)
+        assert np.allclose(moved[moved > 0], 1.0), 'three equal autospectra, equal motion'
+        assert '1 cross records are not part of an envelope' in out['note']
+    finally:
+        project.remove('Partial')
 
 
 def test_the_stage_reads_at_the_line_the_cursor_asks_for(plate, validate):
@@ -625,6 +663,9 @@ def test_a_coherence_reads_as_a_map_on_the_flat_plot(plate, validate):
         assert view['x']['label'] == 'Frequency' and view['x']['unit'] == 'Hz'
         assert view['x']['scale'] == curves['views'][0]['x']['scale'], 'opens as its curves do'
         assert np.array_equal(view['x_values'], lines), 'every line, not thinned'
+        assert view['edges'].dtype == np.float64 and view['edges'].size == lines.size + 1
+        assert (view['edges'][0], view['edges'][1], view['edges'][-1]) == (-0.25, 0.25, 200.25), \
+            'midway between lines, the outer edges mirrored'
         assert view['values'].shape == (3, lines.size) and view['values'].dtype == np.float32
         assert view['values'][1, 3] == 1.0, 'held to the top of the scale'
         assert np.isnan(view['values'][2, 7]), 'left blank'
@@ -643,6 +684,30 @@ def test_a_coherence_reads_as_a_map_on_the_flat_plot(plate, validate):
             shown(plate, 'Coherence', prefs={'coherence_reading': 'grid'})
     finally:
         project.remove('Coherence')
+
+
+def test_a_coherence_map_is_sent_the_edges_of_its_own_bins(plate, validate):
+    """The coherence map's bins are the service's (`views.drawn_edges`): a banded coherence is
+    drawn across its own proportional bands, not midway between their centers, and a single line,
+    which has no bin, comes without edges."""
+    from hertzforge.core.data import MultipleCoherence
+
+    project = plate.project
+    bands = np.array([89.1, 112.2, 141.3, 177.8])
+    centers, widths = np.sqrt(bands[:-1] * bands[1:]), np.diff(bands)
+    project.add('Banded', MultipleCoherence(centers, np.full((1, 3), 0.8), response_dof=['1X+'],
+                                            bandwidth=widths))
+    project.add('One', MultipleCoherence(np.array([50.0]), np.array([[0.7]]),
+                                         response_dof=['1X+']))
+    try:
+        prefs = {'flat': True, 'coherence_reading': 'map'}
+        (view,) = shown(plate, 'Banded', prefs=prefs, validate=validate)['views']
+        assert np.allclose(view['edges'], bands), 'the bands as they were written'
+        (one,) = shown(plate, 'One', prefs=prefs, validate=validate)['views']
+        assert one['view'] == 'heatmap' and 'edges' not in one
+    finally:
+        project.remove('Banded')
+        project.remove('One')
 
 
 def test_the_averaging_form_draws_its_frames_on_the_history(plate, validate):

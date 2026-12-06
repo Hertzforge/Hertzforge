@@ -855,7 +855,7 @@ export function createModalTestMock(host: ShockMockHost): ModalTestMock {
 				if (h.status === 'undone') refuse('wrong_state', 'This hit was undone.');
 				h.status = 'accepted';
 				h.reason = null;
-				note(r, 'operator', `Hit ${h.n} accepted by the operator.`);
+				note(r, 'operator', `Hit ${h.n} accepted by ${host.clientName(conn)}.`);
 				settle(r, r.state === 'captured');
 				emit();
 				return answer(r);
@@ -871,7 +871,7 @@ export function createModalTestMock(host: ShockMockHost): ModalTestMock {
 				const was = h.status;
 				h.status = 'rejected';
 				h.reason = 'operator';
-				note(r, 'operator', `Hit ${h.n} rejected by the operator.`);
+				note(r, 'operator', `Hit ${h.n} rejected by ${host.clientName(conn)}.`);
 				// as the service does: a hit that waited arms again; an accepted one taken out opens its
 				// point again, armed unless the test was disarmed
 				if (r.state === 'captured' || (was === 'accepted' && r.state !== 'idle' && r.state !== 'armed')) r.state = 'arming';
@@ -958,11 +958,11 @@ export function createModalTestMock(host: ShockMockHost): ModalTestMock {
 				emit();
 				return stateOf(r);
 			},
-			'modal_test.abort': () => {
+			'modal_test.abort': (_p, conn) => {
 				const r = need();
 				if (!isLive()) refuse('not_live', 'The test is not running.');
 				r.ending = true;
-				finish(r, 'aborted', 'Aborted by the operator.');
+				finish(r, 'aborted', `Aborted by ${host.clientName(conn)}.`);
 				return stateOf(r);
 			},
 			'modal_test.reset': (_p, conn) => {

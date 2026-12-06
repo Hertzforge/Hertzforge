@@ -12,7 +12,7 @@ use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use support::{options, serve, sim_config, Client};
+use support::{assert_sent_by, options, serve, sim_config, Client};
 
 const LONG: Duration = Duration::from_secs(300);
 
@@ -68,14 +68,21 @@ fn end_entry(log: &[Value], outcome: &str) -> Value {
         .clone()
 }
 
-/// No entry credits a person or a stop command with an end nobody sent.
+/// No entry credits a person or a stop command with an end nobody sent. The seat
+/// holder is named only by what it sent: an arm's acknowledgement.
 fn credits_nobody(log: &[Value]) {
     for e in log {
         let t = e["text"].as_str().unwrap_or_default();
         assert!(
-            !t.contains("operator stop") && !t.contains("the operator") && !t.contains("Shell"),
+            !t.contains("operator stop") && !t.contains("the operator"),
             "an entry credits a stop nobody sent: {t}"
         );
+        if e["kind"] != "override" {
+            assert!(
+                !t.contains("Shell"),
+                "an entry credits a stop nobody sent: {t}"
+            );
+        }
     }
 }
 
@@ -191,6 +198,19 @@ async fn a_sine_protection_abort_is_credited_to_nobody() {
     let last = end_entry(&log, "aborted");
     assert_eq!(last["data"]["by"], Value::Null, "{last}");
     credits_nobody(&log);
+    // The acknowledgement names the seat holder whose words it carries.
+    let ack = log
+        .iter()
+        .find(|e| e["kind"] == "override")
+        .unwrap_or_else(|| panic!("no acknowledgement in the log: {log:?}"));
+    assert_eq!(
+        ack["text"], "acknowledgement from Shell (controller): a displacement abort is the test",
+        "{ack}"
+    );
+    // The arm's acknowledgement is logged before the run folder opens; its data
+    // reaches the folder with it.
+    assert_eq!(ack["data"]["what"], "feasibility_exceeded", "{ack}");
+    assert_eq!(ack["data"]["by"], "Shell (controller)", "{ack}");
 }
 
 /// The proceed from Sine's review hold names the seat holder that sent it: here an
@@ -281,6 +301,7 @@ async fn a_random_proceed_and_stop_name_the_agent_that_sent_them() {
     c.ok("random.start", json!({})).await;
     c.wait_state("review", LONG).await;
     c.ok("random.proceed", json!({})).await;
+    c.ok("random.mode", json!({"mode": "auto"})).await;
     c.ok("random.stop", json!({})).await;
     let end = c.wait_state("finished", LONG).await;
     assert_eq!(end["end"]["outcome"], "operator_stop", "{end}");
@@ -297,4 +318,10 @@ async fn a_random_proceed_and_stop_name_the_agent_that_sent_them() {
     assert_eq!(proceed["data"]["by"], AGENT_SEAT, "{proceed}");
     let last = end_entry(&log, "operator_stop");
     assert_eq!(last["data"]["by"], AGENT_SEAT, "{last}");
+    // The start (its arm) and the mode change name it too.
+    assert_sent_by(
+        &log,
+        &[("action", "arm"), ("action", "start"), ("action", "mode")],
+        AGENT_SEAT,
+    );
 }

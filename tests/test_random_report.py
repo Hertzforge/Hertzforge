@@ -14,7 +14,7 @@ from conftest import fixture_path
 
 import hertzforge
 from hertzforge.core.report import random_template
-from hertzforge.report import render_html
+from hertzforge.report import _report_payload, render_html
 
 #: the report's bar charts: RMS error and band-outside-abort, on the
 #: narrowband spectra and again on the octave bands, plus the kurtosis
@@ -717,9 +717,9 @@ def test_the_front_matter_says_only_what_the_project_holds():
     assert '{{table:Instrumentation}}' in prose
     assert [b['text'] for b in template.blocks
             if b['kind'] == 'text'][1] == prose
-    page = render_html(template, bare, object_groups=bare.object_groups, edit=True,
-                       unit_system=hertzforge.SI)
-    assert "'kind': 'unbound'" not in page and '"kind": "unbound"' not in page, \
+    page = _report_payload(template, bare, hertzforge.SI, edit=True,
+                           object_groups=bare.object_groups)
+    assert 'unbound' not in [block['kind'] for block in page['blocks']], \
         'no unbound cards for the editor to show'
     from hertzforge.core.photos import Photos
 
@@ -789,7 +789,7 @@ def test_the_octave_marks_are_the_lines_the_table_counts():
     """The page judged a banded comparison with `outside`'s defaults
     where the table read it bin against bin (Brandon, 2026-09-19: the
     last octave band marked blue under a response in the middle of
-    its zone). One reading — `compliance.how_read` — for both: a
+    its zone). One reading for both: a
     response on its target is unmarked, and the real pair's marks
     are the table's counts, channel by channel."""
     from conftest import banded_pair_on_target

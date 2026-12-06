@@ -536,9 +536,9 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 	function endMessage(outcome: ExplorerOutcome, by?: string, trip?: ExplorerTrip | null): string {
 		switch (outcome) {
 			case 'operator_stop':
-				return `Stopped by ${by ?? 'the operator'}.`;
+				return `Stopped by ${by ?? 'a sender the run was not told of'}.`;
 			case 'operator_abort':
-				return `Aborted by ${by ?? 'the operator'}.`;
+				return `Aborted by ${by ?? 'a sender the run was not told of'}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${host.timeoutS} s, so the run stopped with its ramp.`;
 			case 'limit_stop':
@@ -571,7 +571,7 @@ export function createExplorerMock(host: ExplorerMockHost): ExplorerMock {
 	function beginStop(r: Run, cause: ExplorerStopCause, by?: string) {
 		r.stop = cause;
 		r.stopBy = by;
-		addLog('note', cause === 'operator' ? `stop requested by ${by ?? 'the operator'}` : cause === 'safe_stop' ? 'nobody held control: the controlled stop' : 'the controlled stop');
+		addLog('note', cause === 'operator' ? `stop requested by ${by ?? 'a sender the run was not told of'}` : cause === 'safe_stop' ? 'nobody held control: the controlled stop' : 'the controlled stop');
 		// From `starting`, the stop takes effect once the station has opened.
 		if (r.state === 'starting') return;
 		rampDown(r);

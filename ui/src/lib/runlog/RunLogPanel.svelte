@@ -12,6 +12,7 @@
 	 * Enter writes a form and Escape puts it away. Nothing here drives the controller: every check
 	 * is a reminder, never an interlock.
 	 */
+	import { isMac } from '$lib/platform';
 	import { onDestroy, onMount } from 'svelte';
 	import { chooseExportPath, chooseRunLog, hasNativeFiles } from '$lib/project/files';
 	import type { RunLogState, Typing } from './store.svelte';
@@ -24,7 +25,6 @@
 	}
 	let { rl, onownwindow }: Props = $props();
 
-	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const native = hasNativeFiles();
 
 	const log = $derived(rl.log);
@@ -99,7 +99,7 @@
 	};
 
 	function tip(act: string, words: string): string {
-		const key = keyName(act, mac);
+		const key = keyName(act, isMac);
 		return key ? `${words} (${key})` : words;
 	}
 
@@ -130,7 +130,7 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		const wanted = actFor(e, mac);
+		const wanted = actFor(e, isMac);
 		if (wanted) {
 			e.preventDefault();
 			if (wanted === 'level row') rl.cancel();

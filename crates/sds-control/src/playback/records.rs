@@ -16,6 +16,7 @@ use crate::random::record::{
     build_value, drive_rows, input_rows, sim_value, start_json, station_member,
     stream_channel_value, table_json,
 };
+use crate::record::outcome::{Outcome, Reason};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::station::{source_of, StationPlan};
 use hertzforge_channel_table::ChannelTable;
@@ -382,6 +383,22 @@ pub fn outcome_result(v: &PlaybackView) -> (String, Map<String, Value>, Vec<Resu
         f64s("generated", vec![1], "sample", vec![v.generated as f64]),
     ];
     ("playback_outcome".into(), d, arrays)
+}
+
+/// The run's outcome (`end.json` `outcome`): how it ended and who ended it. A
+/// playback plays its file open loop, so nothing is judged against a
+/// tolerance; the detail says how much of the file was played.
+pub fn outcome(end: &Value, by: Option<&str>, v: &PlaybackView, drive: &CheckedDrive) -> Outcome {
+    let word = end.get("outcome").and_then(Value::as_str).unwrap_or("");
+    Outcome::new("playback", end)
+        .reason(Reason::of_host_by(word, by), end)
+        .by(by)
+        .judged_on("nothing: the file is played open loop, with no tolerance to judge")
+        .detail(
+            "played",
+            json!({"samples": v.end.as_ref().map_or(v.played, |e| e.played),
+                   "of": drive.file.samples}),
+        )
 }
 
 /// `end.json`: the end as the run's state reports it, the frames, the state.

@@ -21,7 +21,7 @@ import pytest
 import hertzforge
 from hertzforge.core import sensors as placing
 from hertzforge.core.channel_table import ChannelTable
-from hertzforge.core.sensor_catalog import GENERIC, lookup, models_for, size_text, sized
+from hertzforge.core.sensor_catalog import GENERIC, lookup, size_text, sized
 from hertzforge.drawing.viz import sensors as drawing
 
 C, S = np.cos(np.radians(30.0)), np.sin(np.radians(30.0))
@@ -156,10 +156,6 @@ def test_rows_that_cannot_be_placed_are_counted():
 def test_the_catalog():
     assert lookup(' 356 a02 ') is lookup('356A02')
     assert lookup('nothing') is None
-    assert {m.model for m in models_for('force')} == {
-        f'208C0{k}' for k in range(1, 6)}
-    assert 'force' not in {m.kind for m in models_for('acceleration')}
-    assert models_for('voltage') == []
     assert lookup('352A24').shape == 'teardrop'
     assert lookup('352A73').shape == 'rounded'
     small = lookup('352a71')

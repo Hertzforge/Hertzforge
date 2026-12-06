@@ -296,6 +296,9 @@ async fn a_mixed_run_leaves_a_complete_self_describing_folder() {
     let whys: Vec<&str> = spectra.iter().map(|l| l["why"].as_str().unwrap()).collect();
     assert_eq!(whys.last(), Some(&"end"), "{spectra:?}");
     assert!(whys.contains(&"level"), "{spectra:?}");
+    // The spectra as the run left full level are kept on their own.
+    let full = whys.iter().position(|w| *w == "full_level");
+    assert!(full.is_some(), "no full-level record: {whys:?}");
     let tones = read_json(&folder.join("results/tone_levels.json"));
     assert_eq!(tones["parts"], json!(["t1"]));
     let kept = read_lines(&folder.join("results/tone_levels.jsonl"));
@@ -314,6 +317,84 @@ async fn a_mixed_run_leaves_a_complete_self_describing_folder() {
     assert_eq!(ended["end"], end["end"]);
     assert_eq!(ended["run_uid"], run["run_uid"]);
     assert_eq!(ended["streams"]["inputs"]["drops"], 0);
+    // The outcome judges the floor on the full-level record and the parts at
+    // full level.
+    let o = &ended["outcome"];
+    assert_eq!(o["module"], "mixed", "{o}");
+    assert_eq!(o["reason"], "completed", "{o}");
+    assert_eq!(
+        o["spectra"]["record"].as_u64(),
+        full.map(|f| f as u64),
+        "{o}"
+    );
+    assert_eq!(o["judged"][0]["label"], "floor", "{o}");
+    assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+    assert!(o["full_level_s"].as_f64().is_some_and(|s| s > 0.0), "{o}");
+}
+
+/// An abort at full level takes no ramp, so no spectra are kept as the run
+/// leaves full level: the outcome judges the floor on the last chunk at full
+/// level and points at its record, the end record. Red when `spectra` was null
+/// there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_mixed_abort_at_full_level_points_the_outcome_at_the_end_record() {
+    let mut o = options(
+        no_driver(),
+        0.0,
+        Duration::from_secs(30),
+        Duration::from_secs(5),
+    );
+    o.record.stream_buffer_s = 600.0;
+    let addr = serve(Service::with_options(o)).await;
+    let mut c = Client::connect(addr).await;
+    let mut config = short_config();
+    config["schedule"]["full_level_s"] = json!(600);
+    setup(&mut c).await;
+    c.ok("mixed.configure", json!({ "config": config })).await;
+    c.ok("mixed.start", json!({})).await;
+    let at_full = |c: &Client| {
+        c.of_topic("mixed.state")
+            .iter()
+            .any(|e| e.data()["phase"] == "full_level")
+    };
+    let t0 = Instant::now();
+    while !at_full(&c) && t0.elapsed() < LONG {
+        c.pump(Duration::from_millis(20)).await;
+    }
+    assert!(at_full(&c), "the run never reached full level");
+    // A few chunks at full level.
+    c.pump(Duration::from_millis(300)).await;
+    c.ok("mixed.abort", json!({})).await;
+    let end = mixed_state(&mut c, "finished").await;
+    assert_eq!(end["end"]["outcome"], "operator_abort", "{end}");
+    let folder = PathBuf::from(end["record"]["folder"].as_str().unwrap());
+    wait_complete(&folder, LONG);
+    let whys: Vec<String> = read_lines(&folder.join("results/control_psd.jsonl"))
+        .iter()
+        .map(|l| l["why"].as_str().unwrap_or("?").to_owned())
+        .collect();
+    assert!(!whys.iter().any(|w| w == "full_level"), "{whys:?}");
+    let o = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(o["reason"], "abort", "{o}");
+    assert!(
+        o["judged_on"]
+            .as_str()
+            .unwrap_or("")
+            .contains("the last chunk at full level"),
+        "{o}"
+    );
+    assert_eq!(o["spectra"]["why"], "end", "{o}");
+    let r = o["spectra"]["record"].as_u64().unwrap() as usize;
+    assert_eq!(r + 1, whys.len(), "{whys:?} {o}");
+    assert_eq!(whys[r], "end", "{whys:?} {o}");
+    assert!(o["judged"][0]["judged"].as_u64().unwrap() > 0, "{o}");
+    // The time at full level and the duration are on one clock.
+    let (d, f) = (
+        o["duration_s"].as_f64().unwrap(),
+        o["full_level_s"].as_f64().unwrap(),
+    );
+    assert!(f > 0.0 && f <= d, "{o}");
+    assert!(o["detail"].get("full_level_s_measured").is_none(), "{o}");
 }
 
 /// The arm gate: a record that cannot be written refuses the arm, naming the path

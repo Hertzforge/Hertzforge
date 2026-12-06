@@ -105,6 +105,7 @@
 		'data-level': live?.level_db ?? ''
 	}}
 	{verbs}
+	feasibility={status?.feasibility ?? null}
 	review="The identified gain and its coherence are drawn; nothing plays until you proceed."
 	{cards}
 	{channels}

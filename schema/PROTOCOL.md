@@ -443,9 +443,12 @@ bands read without hue, and hovering a cell reads its row, frequency and value. 
 one column per pixel of the plot, each the line nearest the column's center.
 
 A heatmap with no `row_bands` holds values from 0 to 1, a coherence map from the analysis service
-(`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, and the shell
-draws each line across its own bin on a frequency axis it makes linear or log, colored on the same
-lightness-ordered scale from 0 to 1, a NaN left blank.
+(`prefs.coherence_reading`): every line is sent, `x_values` the line frequencies, with `edges`
+(`{"$array":.. f64 [C + 1]}`), the edges of each line's bin by the drawing rule (`plot.bin_edges`:
+the object's own bands when it has them, otherwise midway between lines with the outer edges
+mirrored). The shell draws line `i` from `edges[i]` to `edges[i+1]` on a frequency axis it makes
+linear or log, colored on the same lightness-ordered scale from 0 to 1, a NaN left blank. A single
+line has no bin: it is sent without `edges`, and the map draws nothing.
 
 **`sdm`** (a block of a spectral density matrix, such as MIMO Random's matrix grid)
 
@@ -1019,7 +1022,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"live"?,"shows"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
@@ -1041,7 +1044,7 @@ together, those rows move to the first column. A row that acts on one part (Edit
 with several picked. A shape's Add on the Solids row has `"instant": true`: the shell runs it at once
 with its defaults and picks the new solid. New Geometry on the project row is instant too: it adds a
 geometry named Geometry (then Geometry (2) and on) in the display system's length unit, unless its
-`unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. One solid picked offers its shape's Add as `Edit`, with
+`unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. One solid picked offers its shape's Add as `Edit`, with
 `"live": true` and `fill` holding the solid's own values (lengths in the display units) and its id in
 `solid`; run with `solid` set, an Add changes that solid instead of adding one, only what differs from
 it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
@@ -1394,23 +1397,33 @@ what the window says after (an abort's owed first minute, an unplanned notch's h
 
 | Method | Params | Result |
 |---|---|---|
+| `report.templates` | `{"module"?,"test"?}` | `{"templates","default"}` |
 | `report.generate` | `{"template"?,"name"?}` | `{"name","project"}` |
 | `report.render` | `{"name","theme"?}` | `{"name","html"}` |
-| `report.views` | `{"name"}` | `{"name","title","marking","css","blocks"}` |
+| `report.views` | `{"name"}` | `{"name","title","marking","css","blocks","references"}` |
 | `report.export` | `{"name","path","anyway"?}` | `{"path","owed","index","note"?}` |
-| `report.editor` | `{"name","selected"?,"theme"?,"page"?}` | the editor (below) |
-| `report.operate` | `{"name","op",...,"selected"?,"theme"?}` | the editor, and `"project"` |
+| `report.editor` | `{"name","selected"?}` | the editor (below) |
+| `report.operate` | `{"name","op",...,"selected"?}` | the editor, and `"project"` |
 | `report.print` | `{"name","anyway"?,"browser"?}` | `{"html","opened"?,"owed","index"}` |
 | `report.issue` | `{"name","step","path"?,"anyway"?,"browser"?}` | `{"html","opened"?,"status"}`, `{"index"}`, `{"entry"}` or `{}`, and `"project"` |
+
+`report.templates` gives the starter templates the Report module lists, `templates`, each a
+`[template, label]` pair in the order listed, and `default`, the one it starts from after
+`module` (the workspace the person came from) and, from Acquire & Control, `test` (its test, by
+the name a run's manifest gives it, `classical_shock` for Classical Shock). Each analysis module
+starts from its own: Geometry's is `model`, Specify's `specify`, Signals' `signals`, Simulate's
+`random`. A test starts from the template its runs are reported in (`core.report.TEST_TEMPLATES`):
+MIMO Sine from `sine`, MIMO TWR from `transient`, MIMO Mixed from `mixed_mode`, SRS from `shock`,
+Playback from `signals`, Modal Test from `modal`. A project holding a run record starts from `run`,
+except from Geometry, Specify and Signals; anything else starts from `modal`. A `module` that is
+not a workspace, or a `test` that is not a test, is refused.
 
 `report.generate` builds a report from a starter template bound by type to the project's objects
 (`Project.generate_report`): `template` is `modal` (the default), `random`, `shock`,
 `transient`, `sine`, `sysid`, `mimo`, `model`, `specify`, `signals`, `mixed_mode`, `explorer`,
-`recorder`, `mimo_shock`, `empty` or `run` (the template of the test the project's run record is a
-run of; refused when the project holds none, or runs of different tests), and `name`
-defaults to "Report". The Report module starts from the template of the module the person came
-from: Model's is `model`, Specify's `specify`, Signals' `signals`, and each test module's its own;
-a project holding a run record starts from `run`, except from Model, Specify and Signals. `report.render`
+`recorder`, `mimo_shock`, `run` (the template of the test the project's run record is a
+run of; refused when the project holds none, or runs of different tests) or `empty`, and `name`
+defaults to "Report". `report.render`
 gives the report `name` as one HTML document, with its stylesheet, data and viewers inline and
 nothing loaded from a network, in the `light` or `dark` theme (the reader's own when left out); the
 shell shows it in a sandboxed frame. `report.views` gives the same report for the shell's own
@@ -1419,6 +1432,8 @@ margins when the report identity is on; empty otherwise): each drawn block is `{
 `{"kind":"figure","views"}` (the protocol's views, arrays as binary frames) or
 `{"kind":"unbound","was"}`, with `block` (the index of the report block it came from, shared by a
 block's several figures), `label` (its figure or table number), `caption` and an optional `note`.
+`references` is the `[label, caption]` of each numbered figure and table, in the page's numbering,
+for a text block's `{{figure:<caption>}}` token (the editor's Reference menu).
 A figure laid out as a table of plots carries `grid`: `columns`, the column headings (a direction,
 "Global Z"), and `rows`, each a `label` (a node) and `cells`, one a column, each cell the figures
 in it by their place in `views` (`view`), with a `caption` (the channel), an optional `note` (how
@@ -1441,19 +1456,14 @@ found ('' when neither applies). An issued report that has changed since is refu
 amendment. What is compared leaves out the page's line on the last check of the files and its line
 on the program and the project file, so checking again or saving the project is not a change.
 
-`report.editor` gives the report editor: `html`, the core's edit page (every block
-tagged with its index, the block at `selected` framed, and unbound blocks shown as cards to bind),
-and the pane for the selection. A click on a block posts `{"hforgeReport":{"op":"select","at":n}}`
-(`at` null outside every block) to the page's parent, which the shell answers with
-`report.editor` at that block and `"page":false`: the page has framed the block itself, so the
-answer leaves `html` and `references` out and nothing is rendered again. `title`, `marking` and `marking_color` (`ink` or `red`) are the
-report's; `blocks` how many it has; `insert` the Insert menu as `[kind, label]` pairs (Markdown,
-then `core.report.insert_options`); `references` the `[label, caption]` of each numbered figure
-and table, for a text block's `{{figure:<caption>}}` token. `block` is null with nothing selected,
-or the selected block's `index`, `kind` and `mode`, and either its `text` (a text block; `special`
-names a skeleton section, check or requirement block, which has a pane of its own) or its
-`fields` (`{field,label,value,options:[[value,label]...]}`, the objects it may name, symbolic
-bindings such as `@basis:ShapeSet` first) and `caption`.
+`report.editor` gives the report editor's pane for the block at `selected`; the shell draws the
+page itself from `report.views`, and a click on a block there asks `report.editor` at that block.
+`title`, `marking` and `marking_color` (`ink` or `red`) are the report's; `blocks` how many it has;
+`insert` the Insert menu as `[kind, label]` pairs (Markdown, then `core.report.insert_options`).
+`block` is null with nothing selected, or the selected block's `index`, `kind` and `mode`, and
+either its `text` (a text block; `special` names a skeleton section, check or requirement block,
+which has a pane of its own) or its `fields` (`{field,label,value,options:[[value,label]...]}`,
+the objects it may name, symbolic bindings such as `@basis:ShapeSet` first) and `caption`.
 
 `report.print` gives the reader's page as it is printed: light, its figures drawn at print
 resolution (`#print`), and asking for the print dialog once they are drawn, where the reader saves a
@@ -1607,6 +1617,7 @@ plain words: it never names a protocol method.
 | `wrong_state` | `refused` | The verb does not apply in the run's present state | `state`, `phase` |
 | `manual_mode_required` | `refused` | `random.level`, `sine.level` or `mixed.level` while the ladder is automatic | `mode` |
 | `not_a_rung` | `bad_request` | `random.level`, `sine.level` or `mixed.level` `to_db` is not a level of the schedule, or `twr.level` or `mimo_twr.level` names a rung the table does not have or steps past its ends | `levels_db` |
+| `level_under_output_step` | `refused` | `sine.level` would move the level down to a drive under one step of the station's output, which the output cannot make; the run stays at its level | `level_db`, `to_db`, `needed_vpk`, `output_step_v` |
 | `feasibility_exceeded` | `refused` | The profile exceeds the shaker's ratings, or a TWR section its feasibility ceilings; the run is blocked until armed with an acknowledgement | `feasibility` |
 | `override_not_needed` | `refused` | `override_ack` sent while the run is not blocked | |
 | `arm_refused` | `refused` | The station refused to arm: the rate it programmed, the analysis grid at that rate, its sample clock, or the driver. The message is the controller's own | |
@@ -1618,7 +1629,7 @@ plain words: it never names a protocol method.
 | `mixed_timing_families` | `refused` | The selection spans devices that cannot share one sample clock | `families` |
 | `not_enough_channels` | `refused` | The selected devices have fewer channels than the table uses | `want_inputs`, `want_outputs`, `have_inputs`, `have_outputs` |
 | `hardware_busy` | `refused` | Another program holds the NI hardware | `holder` |
-| `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built and released | |
+| `start_withdrawn` | `refused` | `mimo_random.start`: the station was not ready within 60 s, so the start was withdrawn; nothing was driven, and the run ends `start_withdrawn` once the station is built (or its tasks made) and released | |
 | `record_unwritable` | `refused` | `random.arm`, `random.start`, `sine.arm`, `sine.start`, `shock.arm`, `shock.start`, `srs.arm`, `srs.start`, `twr.arm`, `twr.start`, `mimo_random.start`, `mimo_shock.arm`, `mimo_shock.start`, `explorer.start`, `recorder.start`, `mixed.arm` or `mixed.start`: the run's record (its folder, `run.json`, `table.json` or `setup.json`) cannot be written in the data folder; nothing is armed | `path`, `reason` |
 | `stale_revision` | `refused` | `channels.set` or `channels.apply` quoted a revision that is no longer current | `current`, `provided` |
 | `table_invalid` | `bad_request` | The channel table has errors | `errors`, `warnings` |
@@ -1669,7 +1680,7 @@ path such as `control.damping`) locates the problem. Item reasons:
 | MIMO law | `law_unknown`, `law_wrong_world`, `law_shape_not_supported`, `law_param_unknown`, `law_param_invalid` | |
 | Classical shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `record_too_long`, `spacing_below_floor`, `limit_unknown_channel`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `quiet_window_exceeded` |
 | SRS shock | `out_of_range`, `levels_empty`, `levels_not_ascending`, `pulses_length_mismatch`, `band_above_grid`, `bands_empty`, `target_not_covering`, `target_not_ascending`, `alarm_wider_than_abort`, `per_band_length_mismatch`, `components_engine_mismatch`, `component_invalid`, `record_too_long`, `limit_unknown_channel`, `limit_no_frf`, `no_control_channel`, `no_drive_channel`, `extra_drive_channels`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `target_file` and `table_file` from the imports | `synthesis_not_converged`; `target_file` (an ignored column) from the target import |
-| Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag`; `units_column_ignored` from the import |
+| Sine | `out_of_range`, `profile_too_short`, `frequency_not_positive`, `frequency_not_ascending`, `value_not_positive`, `quantity_ambiguous`, `profile_not_covering`, `band_above_grid`, `levels_empty`, `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`, `abort_below_ceiling`, `identification_over_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import | `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling`, `tracking_lag`; `units_column_ignored` from the import |
 | Mixed Mode | Random's profile, acquisition, schedule and control reasons for the floor and the ladder, `out_of_range`, `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_id`, `part_out_of_band`, `parts_too_close`, `too_many_tones`, `too_many_bands`, `follow_unknown_part`, `follow_self`, `follow_loop`, `schedule_unsupported`, `profile_too_short`, `value_not_positive`, `profile_not_covering`, `tick_out_of_range`, `abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`, `tracking_lag`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `alarm_wider_than_abort`, `join_discontinuity`, `tracking_lag` |
 | TWR | `out_of_range`, `reference_unknown`, `reference_changed`, `units_mismatch`, `rate_mismatch`, `section_outside_reference`, `record_too_long`, `band_above_grid`, `band_outside_identification`, `highpass_above_band`, `identification_too_short`, `levels_empty`, `levels_not_ascending`, `alarm_wider_than_abort`, `no_control_channel`, `no_drive_channel`, `law_unknown`, `law_wrong_world`, `law_param_unknown`, `law_param_invalid` | `reference_resampled` |
 | Explorer | `out_of_range`, `band_above_grid`, `ceiling_over_range`, `safe_stop_budget`, `no_drive_channel`, `extra_drive_channels`, `no_input_channel` | |
@@ -1961,6 +1972,13 @@ checks of the table: a restored table not yet applied is refused `table_not_appl
 `refused`), naming its source and time, for example *The channel table (revision 4) was restored from
 the project table "Bracket table" at 2026-11-09 16:00:00 UTC and has not been applied; review it and
 apply it before arming.*, with `detail` `{"revision", "restored"}`. Configuring is not refused.
+
+**The IEPE settle at arm.** On an NI station with IEPE inputs, the backend's arm waits, with
+nothing driving, until those inputs have settled from their bias step (about 12 s on the NI 9234;
+an input that never settles refuses the arm). It runs once per test, while the input task stays
+reserved. Every arm, and every start that arms from `configured`, answers after it: where a start
+below "answers at once", that is from `armed`, and from `configured` it answers once the arm is
+done (12 to 15 s on the bench's NI 9234 for `sine.start`, 2026-12-04).
 
 **Applying.** `channels.apply` is the operator's own action: the shell shows the table (every row's
 channel, role, unit, sensitivity, range and polarity at least) and sends the revision it showed. It
@@ -2255,8 +2273,9 @@ commanded level (`pretest.level_db` during system identification, and the level 
 ramp-down is headed for while `stopping`), null when nothing drives. `elapsed_s` counts from `random.start` (null
 before). `at_level_s` and `remaining_at_level_s` are the time at the present level and the
 time left on it (null in `manual`). `alarm` is true while an alarm condition holds (see
-`random.live`). `feasibility` is null until arm, then `{"verdict","message"}` with `verdict`
-`pass`, `advisory`, `exceeded` or `not_evaluated`.
+`random.live`). `feasibility` is null until arm, then `{"verdict","message","checks"}` with
+`verdict` `pass`, `advisory`, `exceeded` or `not_evaluated`, and `checks` null until system
+identification is done, then the pre-run checks (below).
 
 `end` is null until the run finishes, then `{"outcome","message","at_s","level_db","trip"}`.
 `level_db` and `message` give the level where the end began: where the drive was when the stop
@@ -2281,7 +2300,7 @@ could not write (a stream stopped, a file not written). A problem never stops th
 | `law_fault` | The control law did not produce a usable drive for several loops in a row (3 by default); the run took its controlled stop, with its shutdown ramp. `trip` says why |
 | `reset` | `random.reset` while `armed`: the run ended before start, having driven nothing, and a new run took its configuration |
 | `cleared` | `random.clear` while `armed`: the run ended before start, having driven nothing |
-| `start_withdrawn` | MIMO Random only: the start was not answered within 60 s while the station was built, so it was withdrawn (refused `start_withdrawn`); the run ended without arming or driving, and the station was released |
+| `start_withdrawn` | MIMO Random only: the start was not answered within 60 s while the station was built or its tasks made, so it was withdrawn (refused `start_withdrawn`); the run ended without arming or driving, and the station was released |
 
 The shell shows every outcome but `completed`, `operator_stop`, `reset` and `cleared` as an
 abort with `message`. `trip` is null unless `outcome` is `aborted` or `law_fault`, and then has `at_level_db`, `at_loop`
@@ -2441,6 +2460,61 @@ event carries `{"run_id","entries":[...]}` as entries are written. An entry is
 something), and for classical shock also `pulse` (one
 line per pulse fired) and `law` (the law's calls that were not used). The log starts at configure
 and is the run's level history and alarm record. `shock.log` and its event take the same form.
+
+An entry a command made names its sender in `data.by`: a client as the session names it (its
+name and its role, "Bench agent (controller)"), or the service itself, in one of three fixed
+names that are no client's: "the service (nobody held control)" (the safe stop when nobody held
+control), "the service (shutting down)" (the stop at shutdown) and "a sender the run was not told
+of" (a stop whose sender was lost; the log never guesses one). `by` null is no sender (an end
+the schedule or a protection brought), and "schedule" a level the schedule set; every module's
+log names its senders the same way. A report counts as an operator's action only an entry a
+client sent.
+
+### Pre-Run Checks
+
+When a run's identification is done (at the review hold, or where the run would have held for
+review), the controller works out what the setup and the identified system predict about the run
+before anything drives at test level. Random, classical shock, SRS shock, Sine, Mixed Mode and TWR
+take them. The run state's `feasibility` carries them as `checks`, beside the verdict taken at arm,
+and the same list goes into the run log as one `feasibility` entry, so into the run folder's
+`log.jsonl`. `checks` stays null until then, and stays set for the rest of the run, the end
+included. Every check is deterministic: the same setup and the same identification give the same
+list.
+
+```
+"feasibility":{"verdict":"pass","message":"...",
+ "checks":[{"code":"uncorrected_lines","severity":"warning",
+            "message":"31 of 1981 control lines have a gain under 5.0 % of the peak gain: ...",
+            "values":{"control_lines":1981,"lines":31,"bands_hz":[[5.0,12.5]],...}},
+           {"code":"drive_headroom","severity":"info","message":"...","values":{...}}]}
+```
+
+A check is `{"code","severity","message","values"}`. `severity` is `warning` (a risk the run can be
+predicted to meet) or `info` (what the check found when there is no risk). Neither stops the run:
+a run with warnings proceeds as one without. `message` is a sentence for the person at the review
+screen; `values` holds the numbers it rests on, by name. A check that finds nothing still reports,
+as `info`, and a module with no check reports `none_apply`, so the list is never empty once the
+identification is done.
+
+| Code | Module | Finds | `values` |
+| --- | --- | --- | --- |
+| `uncorrected_lines` | Random | Control lines whose identified gain is under the trust gate's gain floor (`control.trust_h_floor_frac` of the band's peak gain): the controller seeds such a line as if its gain were the floor and never corrects it, so it runs under its reference for the whole run. A warning when there is any | `control_lines`, `lines`, `bands_hz` (`[lo, hi]` ranges), `shortfall_db` (`least`, `worst`: how far under the reference those lines run), `no_gain_lines`, `gain_floor_frac`, `coherence_held_lines` (held for low coherence only, which the loop may release; counted, not warned), `trust_coherence` |
+| `drive_headroom` | Random, Sine | The drive the identification predicts at full level (Random: rms over the band, the reference over the gain; Sine: the largest peak over the band, the target over the gain) against the drive ceiling. A warning over it, and a warning when the identification is trusted on no line of the band, so nothing can be predicted (`predicted` 0, `headroom_db` null) | `predicted`, `ceiling`, `unit` (`V rms` or `V pk`), `headroom_db`; Sine adds `at_hz` |
+| `target_jump` | Sine | Every move between two control ticks where the profile's target changes by more than 1 dB (a step across a table break, a sweep across a steep row): the controller scales the drive by the targets' ratio and re-opens the settle window, so what arrives first is off the new target by the plant's own change in gain, which the identification predicts. A sweep is read whole, however long, at the run's realized tick (`tick_frames / fs_hz`): its ticks follow the sweep's law in closed form, and the moves that can change the target by more than 1 dB are those beside a profile row, a band edge or the start. A warning when that arrival is over the alarm band's upper side, or when the identification does not cover the move | `jump_threshold_db`, `jumps` (each `from_hz`, `to_hz`, `target_change_db`, `arrival_db`, null when it cannot be predicted, `alarm_db`) |
+| `pulse_coverage` | Classical shock | The share of the reference pulse's energy on lines the controller trusts, against `control.min_band_energy` (under it the run holds). The classical law does not drive those lines at all (its first drive and every correction touch only the trusted lines), so the pulse is missing that energy. A warning when the run holds, or when 5% or more of the energy is on lines it does not trust; the message names the lines that hold the most of it, or the span it is spread over when no line stands out | `coverage`, `min_band_energy`, `uncovered` (the lines that hold the most: `hz`, `share`, `coherence`), `below_band_share`, `above_band_share`, `identification_band_hz`, `line_spacing_hz`, `identification_spacing_hz` |
+| `band_coverage` | SRS shock | Each band centre against the identification: outside its lines, or where its coherence is under the value the identification's mean coherence must reach for the run to go on (the service has no trust value line by line, so that hold is read band by band). The first pulse's drive there rests on a gain the identification did not measure. A warning when any band is so | `bands`, `uncovered_bands`, `bands_hz`, `uncovered` (each `hz`, `coherence`, `why`: `outside` or `coherence`), `mean_coherence_hold` |
+| `tone_products` | Mixed Mode | Every harmonic (`2f`) of a tone that stands still, and every sum, difference and third-order product (`2a - b`) of two that stand still and play together, whose line (line `k` at `k df`) lies inside the floor's band and outside every span left out of its average. Distortion puts energy there that the floor law sees as floor; where it is over the floor's reference the law cannot take it out. Each is taken at an assumed level under the tone it comes from (the weaker of two): 20 dB for a harmonic, sum or difference, 30 dB for a third-order product. A warning when one at that level would put its line past the floor's alarm band (its upper side); otherwise information | `products` (each `hz`, `line_hz`, `of_hz` (the tones; for a third-order product the first is the one doubled), `kind` `harmonic`, `sum`, `difference` or `third_order`, `tone_over_floor_db`: how far the tone stands over the floor's reference on that line, rms against rms, `product_over_floor_db`: the product at its assumed level against the reference, `past_alarm`), `assumed_db` (`second_order`, `third_order`), `alarm_db`, `moving_pairs` (pairs with a sweeping tone, counted, not checked), `line_spacing_hz` |
+| `none_apply` | TWR; classical and SRS shock with no identification to read | No check applies: a replication's drive is predicted only once the law is seeded, and a pulse run without a closed loop has no identification to check against | `{}` |
+
+These `checks` are not TWR's `derived.feasibility.checks`, which configure returns: that list is the
+section's kinematic ceilings (`name`, `value`, `limit`, `pass`), known before anything drives; the
+pre-run checks are in the run state's `feasibility` and need the identification.
+
+The log entry is `kind` `feasibility` with `text` `pre-run checks: no warnings` or `pre-run checks:
+N warning(s).` followed by each warning's sentence, and in the run folder `data`
+`{"checks":[...]}`, the list whole. A Random or Sine run also logs the arm's verdict under the
+same kind, `feasibility`, so its log has two such entries; only the pre-run checks' entry carries
+`data.checks`.
 
 ### Run Folders
 
@@ -2664,18 +2738,20 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
 - **`mimo_random.start`** arms the station and runs identification, then holds for review when
   `identification.review` is true or a gate failed; otherwise it engages. It answers once the
   station is built and armed; until then the status says `starting`, and status, stop and abort
-  answer at once from any connection. A stop or an abort while `starting` ends the run as soon
-  as the station is built, before it is armed: nothing is driven, the station is released, and
+  answer at once from any connection. A stop or an abort while `starting` ends the run once the
+  station is built, or once its tasks are made if the stop came while they were made, before
+  any block runs or the run folder is written: nothing is driven, the station is released, and
   `end` says who. When the station is not ready within 60 s the start is withdrawn: it is
-  refused `start_withdrawn`, the run never arms, and once the station is built it ends with the
-  outcome `start_withdrawn` and the station is released. A setup sent again then runs. Every
+  refused `start_withdrawn`, the run never runs, and once the station is built (or its tasks
+  made) it ends with the outcome `start_withdrawn` and the station is released. A setup sent
+  again then runs. Every
   run writes its run folder from arm (`docs/run-folder.md`, "What a MIMO Random Run Saves"); the
   start is refused `record_unwritable`, with the path and the reason in `detail`, when the record
   cannot be written, and nothing has been driven then. `record` in the status is
   `{"folder","streams","problem"}` from arm on (null before): the run's folder, `on` or `off`, and
   the latest problem writing it, in words, or null. A problem never stops the run.
 - **`mimo_random.proceed`** engages from `awaiting_review`. After a failed gate it is refused
-  `gate_failed`.
+  `gate_failed`. A proceed that engages is logged with its sender.
 - **`mimo_random.override`** goes on past what holds the run, in the operator's own words: a
   failed identification gate (`reason` `gate_failed`), or a prediction that asks a drive for more
   than its ceiling (`reason` `prediction_exceeded`, the single-output feasibility pattern: the
@@ -2698,7 +2774,8 @@ acceleration (`{"verdict","message"}`, `verdict` `pass`, `advisory`, `exceeded` 
   setup does not have, one already excluded).
 - **`mimo_random.iterate_prediction`** recomputes the prediction during the review hold, with
   another law or other parameters (`{"law":{"id","params"}}`, checked like the setup's) or the
-  run's own. A law chosen here is the one that engages.
+  run's own. A law chosen here is the one that engages. Each new prediction is logged with its
+  sender, its law and its iteration.
 - **`mimo_random.stop`** and **`mimo_random.abort`** behave as Random's; the safe stop when
   nobody holds control is the same.
 
@@ -3099,7 +3176,8 @@ the station would open every one as an output and split the one pulse across the
   `prediction` is the predicted full-level drive peak against the ceiling and the abort, and the
   predicted response's peak, peak velocity and peak-to-peak displacement.
 - `last_pulse` is the last pulse's row (below); `law` the run's law and its unusable calls in a
-  row now; `feasibility` is null until arm.
+  row now; `feasibility` is null until arm, and carries the pre-run checks (`pulse_coverage`)
+  once identification is done ("Pre-Run Checks").
 - `end` is null until the run finishes, then `{"outcome","message","at_s","level_db","pulse",
   "trip"}`: `at_s` from the start, `pulse` the pulse it ended at (null before any).
 - `record` is absent until the run arms, then Random's `{"folder","streams","problem"}`.
@@ -3424,7 +3502,8 @@ than one enabled drive row, as in Classical Shock), `law_unknown`,
 ```
 
 `state`, `phase`, `level_db`, `rung`, `pulses`, `next_pulse_s`, `prediction`, `last_pulse`,
-`law`, `feasibility` and `end` are as "Classical Shock Run State" has them; `prediction` is
+`law`, `feasibility` and `end` are as "Classical Shock Run State" has them (the pre-run check is
+`band_coverage`); `prediction` is
 the table in force's, renewed after every pulse as the law moves the table. `pulses.passed` counts
 the pulses that passed (`passed` in their rows). `identification` is null until identification is
 done, then the excitation, the burst's peak and its cap (volts), and its mean in-band coherence
@@ -3984,8 +4063,8 @@ binary frame.
 | `schedule.mode` | `auto` | `auto` or `manual`, as Random's |
 | `schedule.levels_db` | `[-12,-9,-6,-3,0]` | Levels relative to the profile, dB, ascending, each from -60 to 12; the last is full level |
 | `schedule.start_db` | the first level | The level the run engages at; a level of the schedule |
-| `schedule.per_level`, `full_level` | `{"sweeps":1}` each | In `auto`, how long each level but the last is held before the ladder moves on, and how long full level is held before the ladder counts as done: `{"sweeps"}` (one-way sweeps, at least 1; a sweep test only) or `{"seconds"}`. `per_level` is checked only when the run starts below the last level: with one level, or a start at the last, it is never used (a dwell may then leave it at its default). The run itself ends at the test's `end`; an `end` that would come before the ladder has held full level is refused (`end_before_full_level`) |
-| `identification.level_db` | -20 | The noise burst's level under the full-level profile, dB (-60 to 0) |
+| `schedule.per_level`, `full_level` | a sweep: `{"sweeps":1}` each; a dwell or step: `{"seconds":10}`, and full level for the rest of the test | In `auto`, how long each level but the last is held before the ladder moves on, and how long full level is held before the ladder counts as done: `{"sweeps"}` (one-way sweeps, at least 1; a sweep test only) or `{"seconds"}`. In a dwell or step test left at its defaults, full level is held from when the ladder reaches it to the test's end (10 s when the end is not known). `per_level` is checked only when the run starts below the last level: with one level, or a start at the last, it is never used. The run itself ends at the test's `end`; an `end` that would come before the ladder has held full level is refused (`end_before_full_level`) |
+| `identification.level_db` | -20 | The noise burst's peak, dB (-60 to 0) under the drive ceiling (`limits.drive_vpk_ceiling`): the burst never exceeds the ceiling times 10^(level/20), so never the ceiling. Until 2026-12-05 the reference was the ceiling or 0.05 V, whichever was lower. The burst is noise band-limited to the identification band (the run band, or an octave either side of a dwell) with an octave either side, at least a tenth of the rate wide |
 | `identification.gate_coherence` | 0.5 | The band coherence the identification must reach; under it the run is held (`held`), 0 to 1 |
 | `identification.trust_coherence`, `trust_h_floor_frac` | 0.5, 0.05 | Where the identification is trusted: a frequency whose coherence is under `trust_coherence`, or whose gain is under `trust_h_floor_frac` of the in-band peak, has no prediction there (the law is told it is absent) |
 | `identification.review` | true | Hold for the operator after the gate passes (`review`) |
@@ -4098,24 +4177,33 @@ Item reasons (Sine): errors `out_of_range`, `profile_too_short`, `frequency_not_
 more than one quantity), `profile_not_covering` (the profile does not cover the test's band),
 `band_above_grid` (a band edge at or above 0.45 times the requested rate), `levels_empty`,
 `levels_not_ascending`, `start_not_a_level`, `end_before_full_level`, `tick_out_of_range`,
-`abort_below_ceiling`, `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`, `limit_unknown_channel`,
-`limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget` (the stop could not
+`abort_below_ceiling`, `identification_over_ceiling` (the identification burst's peak,
+`0.05 * 10^(level_db/20)` V, is over the drive ceiling, which does not clamp it, located at
+`identification.level_db`), `no_control_channel`, `weight_unknown_channel`, `no_drive_channel`,
+`limit_unknown_channel`, `limit_on_control_channel`, `cola_needs_two_outputs`, `safe_stop_budget` (the stop could not
 reach zero inside the service's own stop budget), `tracking_lag` (refused), `law_unknown`,
 `law_wrong_world`, `law_param_unknown`, `law_param_invalid`; `profile_file` from the import;
-warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisory),
+warnings `join_discontinuity`, `alarm_wider_than_abort`, `abort_at_ceiling` (the drive abort
+equals the ceiling, so a drive held at the ceiling aborts the run), `tracking_lag` (advisory),
 `units_column_ignored` (from the import).
 
 ### Running a Sine Test
 
 - **`sine.arm`** checks feasibility (when given), opens the station, adopts its rate, converts
   the tick to the nearest whole frame at that rate, narrows the band to under 0.45 times it (logged) and
-  passes the arm gate. Nothing is driven. Refusals as `random.arm`'s, with `law_not_checked` on
-  a hardware station for an imported law without a passed check for its exact file.
-- **`sine.start`** from `configured` arms first. It runs identification (`phase` `sysid`): a
-  white-noise burst at `identification.level_db`, measuring the gain and coherence to each
+  passes the arm gate. Nothing is driven, and the output is not started until `sine.start`, so an
+  armed run may wait for its start. On an NI station with IEPE inputs the arm also waits,
+  with nothing driving, until those inputs have settled from their bias step (about 12 s on the
+  NI 9234; once per test, while the input task stays reserved), and it answers after that.
+  Refusals as `random.arm`'s, with `law_not_checked` on a hardware station for an imported law
+  without a passed check for its exact file.
+- **`sine.start`** from `configured` arms first, and answers once the arm is done (so after the
+  IEPE settle, above: 12 to 15 s on the bench's NI 9234, 2026-12-04); from `armed` it answers at
+  once. It runs identification (`phase` `sysid`): a
+  band-limited noise burst at `identification.level_db` under the drive ceiling, measuring the gain and coherence to each
   control row and the drive-to-response lag, then the coherence gate (`coherence_gate`). Under
   `gate_coherence` the run ends `held`; otherwise it holds for review (`review`) or, without
-  one, goes on as `sine.proceed` does. It answers at once.
+  one, goes on as `sine.proceed` does.
 - **`sine.proceed`** builds the law from the identification (a law that cannot be built ends the
   run `law_fault` before the tone starts) and engages at `schedule.start_db`. The first drive is
   at most the identification's prediction at the start frequency and level plus 6 dB, and never
@@ -4136,6 +4224,15 @@ warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisor
   change (a step past either end answers with the end it stopped at). Every level change
   re-opens the settle window (see `sine.goto`). A level change is a change of target: the law
   follows it within the service's caps.
+  On a station that reports the step of its drive output (the NI 9263: 305 uV), a change that
+  would move the level DOWN to a drive under one step is refused, `level_under_output_step`,
+  naming the drive it needs (the drive in force scaled by the change), the step and the level
+  the run stays at; the log says the same. A move up is never refused, and a station that
+  reports no step is not judged. A scheduled rung that would move the level down under one
+  step is refused the same way: the run stays on its rung, and the log names the rung, the
+  drive, the step and the level, once. At the identification the log also notes each
+  scheduled rung whose drive at the identified gain would be under one step somewhere in the
+  band (for a dwell, at the identified frequency nearest it). Decided by Kevin, 2026-12-05.
 - **`sine.hold`** freezes the test's progress: the sweep, dwell and level clocks stop and the
   tone stays at its frequency and level, still under control (`held` true). **`sine.resume`**
   starts them again. Neither is a run state, and neither releases a review or a held gate.
@@ -4150,6 +4247,14 @@ warnings `join_discontinuity`, `alarm_wider_than_abort`, `tracking_lag` (advisor
   compression's rate limit plus 0.3 s (0.97 s at `fast`, 2.3 s at `slow`), the band, servo-fault and kinematic
   aborts are off and only the drive ceiling and the drive abort bound the drive, while the
   response comes onto the band at the new frequency.
+- **A step test's step** to its next frequency holds the drive in force and keeps the band,
+  servo-fault and kinematic aborts off for the drive-to-response lag the identification
+  measured plus three of the tracking filter's settling times at the new frequency (0.68 s
+  at 48.6 Hz on a 10 % filter and an 82 ms lag): the filters read the old frequency's
+  response against the new reference until the response at the new one has arrived and they
+  have settled on it, and that reading is not the article's level. Only the drive ceiling
+  and the drive abort bound the drive meanwhile. This is narrower than the settle window a
+  level change, a jog or a go to re-opens, and a reading that stays low past it still aborts.
 - **`sine.adjust`** changes a live parameter of the run's law: a number parameter the law
   declares live, within its declared range. It applies from the next tick and is logged (`law`).
   Refused `adjust_refused`, with `detail.why` `unknown_key`, `not_live`, `out_of_range` or
@@ -4199,6 +4304,8 @@ service's clock: it measures how long nobody has held control.
 | `stopping` | `ramping_down` | A controlled stop or a safe stop is ramping the drive down |
 | `finished` | `stopped`, `aborted`, `coherence_hold` | Ended; `end` says how |
 
+- `feasibility` is Random's: the verdict from arm, and the pre-run checks (`target_jump`,
+  `drive_headroom`) once identification is done ("Pre-Run Checks").
 - `test` is the test's kind; `mode`, `levels_db`, `level_db` (the scheduled level) and `rung`
   as Random's and classical shock's. `phase` turns `full_level` once the ladder is at its last
   level, in `manual` as in `auto` (Random's meaning), whatever the ladder's own count; the run
@@ -4234,7 +4341,12 @@ service's clock: it measures how long nobody has held control.
 | `fault` | The loop or the station failed; `message` is the controller's words |
 
 `trip` is null unless `outcome` is `aborted` or `law_fault`; it has `kind`, `at_hz`,
-`at_level_db`, `at_tick` and its kind's facts:
+`at_level_db`, `at_tick`, `drive_ceiling_vpk` when the drive guard was holding the drive at its
+ceiling on the trip's tick (the `message` then ends "The drive was held at its ... V ceiling."),
+`drive_vpk_under_step` and `output_step_v` when the drive in force was under one step of the
+station's output, which cannot make it (the `message` then ends "The drive, ... V pk, was under
+one step of the output (... V), so the output could not make it."; a station that does not report
+its step never sets them), and its kind's facts:
 
 | `kind` | Facts |
 |---|---|
@@ -5601,7 +5713,7 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
   (`phase` `sysid`) and its coherence gate (`coherence_gate`); under `coherence_floor` the run
   ends `held`, an identification that cannot reach its level ends `sysid_level_unreachable`;
   otherwise it holds for review (`review`) or, without one, goes on as `mixed.proceed` does. It
-  answers at once.
+  answers at once. The start is logged with its sender.
 - **`mixed.proceed`** builds both laws from the identification (a law that cannot be built ends
   the run `law_fault` naming its role before anything plays) and engages the floor alone with
   Random's soft start at the ladder's first level (`phase` `floor_only`). Once the floor has
@@ -5617,10 +5729,10 @@ guards, and `no_floor`, `too_many_floors`, `unknown_part_kind`, `duplicate_part_
   stop (`law_fault`, the trip naming the role and, for a tone, the tone).
 - **`mixed.level`** and **`mixed.mode`** are `random.level` and `random.mode` for Mixed Mode,
   with the same refusals (`manual_mode_required`, `not_a_rung`): every part moves by the same dB
-  over `level_ramp_s`. A level change re-opens each tone's settle window, as Sine's does. A
-  `delta_db` steps from the level the run is going to, whether the run has taken that level up
-  yet or not, so two steps asked for in quick succession add up; the answer's `level_db` is the
-  level taken, held to the schedule's range.
+  over `level_ramp_s`. A level change re-opens each tone's settle window, as Sine's does. Each is
+  logged with its sender. A `delta_db` steps from the level the run is going to, whether the run
+  has taken that level up yet or not, so two steps asked for in quick succession add up; the
+  answer's `level_db` is the level taken, held to the schedule's range.
 - **`mixed.hold`** freezes the test's progress: parts time, every part's schedule clock and
   window, and the level clock stop, and every part stays at its frequency and level, still under
   control (`held` true). **`mixed.resume`** starts them again. Neither is a run state, and
@@ -5709,6 +5821,8 @@ adopted; only the safe stop's countdown (`orphan_s`) is the service's clock.
 
 - `mode`, `levels_db`, `level_db` (the commanded level), `full_level_s`, `at_level_s` and
   `remaining_at_level_s` are Random's; `phase` turns `full_level` once the drive is at full level.
+- `feasibility` is Random's: the verdict from arm, and the pre-run checks (`tone_products`) once
+  identification is done ("Pre-Run Checks").
 - `t_s` is station time since the floor engaged, holds included; `elapsed_s` the same with holds
   excluded; `parts_s` parts time (null before the parts come in).
 - `held` is true while `mixed.hold` holds the progress. `alarm` is true while any part is
@@ -6263,7 +6377,7 @@ warnings `reference_resampled`.
   playback from it, refused `not_converged` until the present level has gated, and the playback
   schedule then plays out as in `auto`. Both are refused `wrong_mode` in `auto`, `wrong_state`
   while a play is in flight or once playback has begun, and `coherence_hold` at the coherence
-  hold.
+  hold. An iteration is logged with its sender.
 - **`twr.level`** steps ±1 dB (`delta_db`) or goes to a level of the table (`rung`, from 0),
   between plays and before playback, the drive carried forward by the exact ratio; from
   `holding` it releases the hold and the run goes on from the new level. From `review` it steps
@@ -6276,8 +6390,9 @@ warnings `reference_resampled`.
   are then unchanged.
 - **`twr.freeze`** with `frozen` true stops the law's corrections (the drive in force replays);
   false resumes them. It answers at once with `frozen` as asked, takes effect before the next play
-  (a play in flight is corrected after as it would have been) and is logged; `state.frozen`
-  follows.
+  (a play in flight is corrected after as it would have been) and is logged with its sender (one
+  sent during a play as soon as that play returns, before any end the play brought);
+  `state.frozen` follows.
 - **`twr.stop`** cancels the play in flight at the next block: what the station already holds
   plays out (at most its lookahead and a block), then the drive falls along a 250 ms raised
   cosine, and the run ends `operator_stop` with `end.frames_done`. Between plays, or from `armed`,
@@ -6340,7 +6455,8 @@ clock. The safe stop's countdown (`orphan_s`) is the only number timed by the se
   follows what the law changed, never the seed alone, and is null while the service cannot state
   it.
 - `last_play` is the last play's row (below); `law` the run's law and its unusable calls in a row
-  now; `feasibility` is null until arm.
+  now; `feasibility` is null until arm, and carries the pre-run checks (`none_apply`) once
+  identification is done ("Pre-Run Checks").
 - `end` is null until the run finishes, then `{"outcome","message","at_s","level_db","play",
   "frames_done","trip"}`: `at_s` station time, `play` the play it ended at (the last judged, or
   the one a stop or an abort cancelled; null before any), `frames_done` the frames of that play
@@ -7267,12 +7383,14 @@ Event topics:
 
 - `explorer.state` (text): the state object on every change of `state`, `phase`, `sweep`,
   `stop`, `stall` or `end`.
-- `explorer.log` (text): new log entries, as Random's: "records in <path>" and "the station
-  programmed <fs> Hz (asked <fs> Hz); the band is <lo> to <hi> Hz" at start, every steering verb
+- `explorer.log` (text): new log entries, as Random's: "records in <path>", "started: a start
+  command from <name>" and "the station programmed <fs> Hz (asked <fs> Hz); the band is <lo> to
+  <hi> Hz" at start, every steering verb
   the run took (`intent`: "steer: <hz> Hz, <vpk> V pk", "sweep <direction> at <rate> oct/min",
-  "hold at <hz> Hz" or "stop: <cause>", each part followed by "(asked <value>, clamped)" where it
-  was clamped), every driver warning (`note`, "driver: " and the driver's own text), every
-  problem writing the record (`record`), "stop began: <cause>" and "ended <outcome>: <message>".
+  "hold at <hz> Hz", "stop: a stop command" or "stop: <cause>", each part followed by "(asked
+  <value>, clamped)" where it was clamped), every driver warning (`note`, "driver: " and the
+  driver's own text), every problem writing the record (`record`), "stop began: a stop command
+  from <name>" or "stop began: <cause>", and "ended <outcome>: <message>".
 - `explorer.live` (binary, to every connection without an Explorer subscription of its own, 10
   times a second from start until the run has finished, then once more).
 - `explorer.data` (binary, to one subscribed connection, in place of `explorer.live`):
@@ -7694,7 +7812,10 @@ project (`hertzforge.io.run_convert`):
 - `log.jsonl`: a line for every log entry, `{"seq","at_unix","frame","kind","text"}` as
   `recorder.log` gives it with `frame`, the station frame when the run's thread passed it to
   the record, ten times a second (null before the first batch); a mark's line (`mark` or `overload`) has the mark's own `station_frame` as its
-  `frame` and the mark, as `recorder.marks` gives it, as its `data`.
+  `frame` and the mark, as `recorder.marks` gives it, as its `data`. The start, every arm,
+  disarm, record and cut, the stop's beginning and the end carry their facts as `data`, each with
+  `by`, the sender's name (null when nobody sent it); an arm, disarm, record or cut has the
+  station frame it took effect at as its `frame`.
 - `end.json`, written when the run finishes: `run_uid`, `run_id`, `end` (as in the state),
   `at_unix`, `station_frames` (the frames acquired), `rows`, each recorded row's statistics over
   the whole run (`index`, `mean`, `rms`, `peak`, `crest` and `kurtosis`, kurtosis 3 for a Gaussian
@@ -7768,11 +7889,15 @@ Event topics:
   `state`, `station`, `recording` (a recording began or was saved), `mark`, `overload` and
   `note`: when the station programs another rate than asked, "sample rate coerced: requested
   <fs> Hz, device programmed <fs> Hz"; then "the station programmed <fs> Hz (asked <fs> Hz)",
-  "records in <path>" (the run folder's absolute path) and "outputs: none" at start (naming any
-  drive row not opened), every trigger and recording ("rec_0002 began at station frame <n>",
+  "records in <path>" (the run folder's absolute path), "outputs: none" (naming any drive row not
+  opened) and "running, <phase>: a start command from <name>" at start, every arm, disarm,
+  record and cut ("armed: an arm command from <name>", "disarmed: a disarm command from <name>",
+  "rec_0002: a record command from <name>", "rec_0002 cut: a cut command from <name>"), every
+  trigger and recording ("rec_0002 began at station frame <n>",
   "rec_0002 saved: <frames> frames, <seconds> s, no gaps"), every mark and overload, every driver
-  warning (`note`, "driver: " and the driver's own text), "stop began: <cause>" and "ended
-  <outcome>: <message>".
+  warning (`note`, "driver: " and the driver's own text), "stop began: a stop command from <name>",
+  "stop began: an abort command from <name>" or "stop began: <cause>", and "ended <outcome>:
+  <message>".
 - `recorder.live` (binary, to every connection without a Recorder subscription of its own, 10
   times a second from start until the run has finished, then once more).
 - `recorder.data` (binary, to one subscribed connection, in place of `recorder.live`):

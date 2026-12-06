@@ -17,9 +17,9 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from . import projects, verbs
-from .actions import _fill, _object_params, _placed, _runs
+from .actions import _fill, _object_params, _placed
 from .descriptors import Operation, Param
-from .parsing import ALL_PICKED
+from .parsing import ALL_PICKED, picks_text
 
 #: what two objects draw together, the table of `show._pair`'s branches
 #: (tests/service/test_action_table.py holds the two to each other)
@@ -687,8 +687,8 @@ def _several_row(op: Operation, names: list[str], kinds: list[str],
         fill[beside] = stage[0]
     params = {p.name for p in op.params}
     if 'more_records' in params:
-        fill['records'] = _runs(records.get(names[0], []))
-        fill['more_records'] = '\n'.join(_runs(records.get(name, [])) for name in names[1:])
+        fill['records'] = picks_text(records.get(names[0], []))
+        fill['more_records'] = '\n'.join(picks_text(records.get(name, [])) for name in names[1:])
     # the preview draws the first history's first record, as it does for one picked whole
     return _op_row(op, fill=fill, omit=[*fill, *({'record'} & params)])
 
@@ -787,7 +787,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             if param.name in explicit:
                 continue
             if param.name in PICKED_LISTS and param.type == 'string':
-                fill[param.name] = _runs(picked) if picked else ''
+                fill[param.name] = picks_text(picked) if picked else ''
                 unasked.append(param.name)
             elif op.id in SETS_OF_HISTORIES and param.name in ('first_more', 'second_more'):
                 # two histories picked: no set has more than its one
@@ -818,7 +818,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # (`parsing.each_picked`): the param that numbers its one channel is not
                 # asked for either. A `row` is not taken for a channel anywhere else: a
                 # breakpoint's row is a breakpoint.
-                fill['picked'] = _runs(picked) if picked else ALL_PICKED
+                fill['picked'] = picks_text(picked) if picked else ALL_PICKED
                 unasked += ['picked', getattr(op.run, 'picked_key', 'record')]
         if where in ('mate', 'solid', 'group') and part:
             # what is picked in the tree is what the row acts on
@@ -938,7 +938,7 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 if items:
                     fill[param] = str(items[0] + 1)
             else:
-                fill[param] = _runs(items) if items else ''
+                fill[param] = picks_text(items) if items else ''
         if op.id in MATCHED and 'distance' not in more.get('omit', ()):
             fill.update(_match_fill(project, op.id, fill))
         if op.id == 'project.set_averaging':
@@ -949,6 +949,23 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             fill.update(_filter_fill(project, fill.get('source')))
         if op.id == 'project.set_shock':
             fill.update(_shock_fill(project, fill.get('history')))
+        if op.id == 'project.drive_points':
+            # it picks the drive points in the tree and asks nothing: the plot of what is picked
+            # draws them, and they stay picked when a shape set is selected beside them
+            # (Resynthesis of the drive points alone)
+            from hertzforge.core.data import Psd, drive_point_records
+
+            data = project[fill['data']]
+            if data.reference_dof is None:
+                rows.append(_op_row(op, 'It has no references', fill=fill))
+                continue
+            found = drive_point_records(data, records.get(fill['data']) or None)
+            if not found:
+                what = 'autospectra' if isinstance(data, Psd) else 'drive points'
+                among = ' among the records picked' if records.get(fill['data']) else ''
+                rows.append(_op_row(op, f'It has no {what}{among}', fill=fill))
+                continue
+            more['picks'] = {fill['data']: found}
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:

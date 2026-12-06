@@ -8,9 +8,7 @@ from hertzforge.deform import (
     OdsDeflection,
     ShapeDeflection,
     TimeDeflection,
-    auto_scale,
     dof_directions,
-    model_size,
     node_displacements,
 )
 
@@ -74,16 +72,6 @@ def test_displacement_coordinate_system_is_applied():
     displacement = node_displacements(geometry, ['1X+', '2X+'], [1.0, 1.0])
     assert np.allclose(displacement[0], [0, 1, 0]), 'rotated node'
     assert np.allclose(displacement[1], [1, 0, 0]), 'unrotated node'
-
-
-def test_auto_scale_puts_peak_at_a_fraction_of_the_model():
-    geometry = simple_geometry()
-    scale = auto_scale(geometry, peak=0.5, fraction=0.1)
-    assert scale * 0.5 == pytest.approx(0.1 * model_size(geometry))
-
-
-def test_auto_scale_survives_a_zero_shape():
-    assert auto_scale(simple_geometry(), peak=0.0) == 1.0
 
 
 class TestShapeDeflection:
@@ -287,20 +275,17 @@ def test_envelope_offsets_are_sqrt_psd_at_full_scale():
     assert np.allclose(envelope.offsets(0.0)[:, 2], [1.0, 1.0])
 
 
-def test_envelope_color_is_absolute():
-    """Length answers where the energy sits at this line; color answers
-    how loud this line is anywhere: dB below the loudest node at any
-    line, floored at -40."""
+def test_an_envelope_line_is_drawn_at_its_own_full_scale():
+    """Length answers where the energy sits at this line: each line at
+    its own full scale, however quiet, and a channel silent at a line
+    does not move."""
     geometry = simple_geometry()
     ordinate = np.array([[100.0, 1.0],
                          [1.0, 0.0]])
     envelope = EnvelopeDeflection(geometry, ['1Z+', '2Z+'], ordinate)
-    assert np.allclose(envelope.node_decibels(), [0.0, -20.0])
+    assert np.allclose(envelope.offsets(0.0)[:, 2], [1.0, 0.1])
     envelope.line = 1
-    # full length (per-line normalization), quiet color (absolute)
     assert np.allclose(envelope.offsets(0.0)[:, 2], [1.0, 0.0])
-    assert np.allclose(envelope.node_decibels(), [-20.0, -40.0]), (
-        'a silent channel sits on the floor, not at -infinity')
 
 
 def test_envelope_combines_axes_on_a_node():

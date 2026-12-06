@@ -135,8 +135,10 @@ def test_the_run_record_holds_the_setup_the_log_the_check_and_the_outcome(conver
     assert record.log == log
     assert [e['seq'] for e in record.log] == list(range(len(log)))
     events = [e['data']['event'] for e in record.log if 'event' in e.get('data', {})]
-    assert events == ['check_passed', 'armed', 'pre_roll', 'playing', 'post_roll',
-                      'post_roll_done']
+    # the check passed twice before the arm, both entries logged before the run
+    # folder opened and carried into it with their facts
+    assert events == ['check_passed', 'check_passed', 'armed', 'pre_roll', 'playing',
+                      'post_roll', 'post_roll_done']
     assert record.log[-1]['kind'] == 'outcome'
     # the check: the report whole, and each channel's numbers and envelopes as arrays
     check = record.results['playback_check']

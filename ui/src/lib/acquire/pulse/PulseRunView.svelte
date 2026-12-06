@@ -13,6 +13,7 @@
 	import RunOpenActions from '../RunOpenActions.svelte';
 	import RunRecordLine from '../RunRecordLine.svelte';
 	import type { RunOpen } from '../runOpen.svelte';
+	import PreRunChecks from '../PreRunChecks.svelte';
 	import RunVerbs from '../RunVerbs.svelte';
 	import type { PlotBodies } from '../screen/bodies';
 	import Dock from '../screen/Dock.svelte';
@@ -20,7 +21,7 @@
 	import PageTabs from '../screen/PageTabs.svelte';
 	import type { PlotPanel, ScreenState } from '../screen/screen.svelte';
 	import type { CardKind } from '../screen/types';
-	import type { RunRecordRef } from '$lib/protocol/types';
+	import type { FeasibilityVerdict, RunRecordRef } from '$lib/protocol/types';
 	import { clock, db, OUTCOME_WORDS, outcomeTone } from '../words';
 
 	interface Props {
@@ -34,6 +35,8 @@
 		verbs?: Snippet;
 		/** What the review hold waits for, while the run holds for review; null otherwise. */
 		review?: string | null;
+		/** The run state's feasibility: the review hold lists its pre-run checks. */
+		feasibility?: FeasibilityVerdict | null;
 		/** Lines of the type's own in the Run card, under the hold and the end. */
 		notes?: Snippet;
 		/** The type's cards (every one but Run). */
@@ -58,7 +61,7 @@
 		/** A finished run's way to its data on the analysis side; absent in a window that only watches. */
 		opener?: RunOpen | null;
 	}
-	let { host, screen, prefix, attrs = {}, verbs, review = null, notes, cards, bodies, channels, empty, live, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
+	let { host, screen, prefix, attrs = {}, verbs, review = null, feasibility = null, notes, cards, bodies, channels, empty, live, onpopout, onoverride = () => {}, abortKeys, compact = false, record: given = null, opener = null }: Props = $props();
 
 	const run = $derived(host.run);
 	const end = $derived(run?.state === 'finished' ? run.end : null);
@@ -93,6 +96,7 @@
 					<div class="what">
 						<p class="head"><strong>Holding for Review</strong></p>
 						<p class="msg">{review}</p>
+						<PreRunChecks {feasibility} />
 					</div>
 					{#if !compact}
 						<button class="btn primary" aria-disabled={!proceed.enabled} class:off={!proceed.enabled} title={proceed.reason ?? undefined} onclick={() => proceed.enabled && host.proceed()} data-testid="review-proceed">Proceed</button>

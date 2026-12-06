@@ -139,15 +139,15 @@ PER_OCTAVE = 12
 #: desktop app died (Brandon, 2026-09-15). Cut into bands of rows that
 #: fit this budget, the peak is three of these plus the answer,
 #: whatever the record's length; the rows are independent, so the
-#: cut costs nothing but the loop. 256 MB is 3.4M samples a row on
-#: complex128: a minute at 16 kHz is still one band.
+#: cut costs nothing but the loop. 256 MiB holds 16.8M complex128
+#: values: a minute at 16 kHz runs 17 rows to a band.
 BAND_BYTES = 256 * 2**20
 
 #: columns a picture-sized reading holds time to. A screen is a few
 #: thousand pixels across and a surface of this width is half a million
 #: vertices at the default grid — the 3-D stage's own budget is ten
 #: million — so nothing a reader could see is lost, and a five-minute
-#: record arrives as 60 KB rather than 4 GB.
+#: record arrives as about 4 MB rather than 4 GB.
 COLUMNS = 4096
 
 
@@ -277,9 +277,9 @@ def scalogram(values: ArrayLike, sample_rate: float,
     Raises
     ------
     ValueError
-        When `values` is complex, not one-dimensional or shorter than
-        two samples, or when a frequency is at or below zero or at or
-        above Nyquist.
+        When `values` is complex, not one-dimensional, shorter than two
+        samples or holds a sample that is not a finite number, or when
+        a frequency is at or below zero or at or above Nyquist.
     """
     record, wanted, samples = _prepared(values, sample_rate, frequencies)
     out = np.empty((wanted.size, samples), dtype=complex)
@@ -293,16 +293,16 @@ def scalogram_peaks(values: ArrayLike, sample_rate: float,
                     columns: int = COLUMNS) -> tuple[np.ndarray, np.ndarray]:
     """The scalogram's magnitude, reduced to at most `columns` time columns.
 
-    This is what a picture is drawn from. The view, the scripting plot
-    and the report all draw about a screen's width of columns, and a
-    million-sample record is far more than that. Time is cut into equal
-    slices and each column is the largest magnitude in its slice (a
-    peak hold, the same reduction `decimate.peak_decimate` applies to a
-    curve). The peaks are kept because the ridges are what a scalogram
-    is read for: taking every nth sample could skip the samples where a
-    transient's energy is, and a mean would lower its peak. When the
-    record has no more samples than `columns`, nothing is reduced and
-    the result is the magnitude itself.
+    This is what a picture is drawn from. The view and the report both
+    draw about a screen's width of columns, and a million-sample record
+    is far more than that. Time is cut into equal slices and each column
+    is the largest magnitude in its slice (a peak hold, the same
+    reduction `decimate.peak_decimate` applies to a curve). The peaks
+    are kept because the ridges are what a scalogram is read for: taking
+    every nth sample could skip the samples where a transient's energy
+    is, and a mean would lower its peak. When the record has no more
+    samples than `columns`, nothing is reduced and the result is the
+    magnitude itself.
 
     The transform is computed band by band and each band is reduced as
     it is computed, so the whole transform is never in memory at once.
@@ -348,6 +348,12 @@ def scalogram_peaks(values: ArrayLike, sample_rate: float,
     return times, held
 
 
+#: what one sample that is not a finite number does to a scalogram: the
+#: transform is one FFT of the whole record, so it reaches every
+#: coefficient of every row
+SPREAD = 'the transform would spread over the whole scalogram'
+
+
 def _prepared(values, sample_rate, frequencies):
     """The record and the frequencies, checked once for both readings."""
     record = np.asarray(values)
@@ -360,6 +366,9 @@ def _prepared(values, sample_rate, frequencies):
     samples = record.size
     if samples < 2:
         raise ValueError('a scalogram needs at least two samples')
+    bad = np.flatnonzero(~np.isfinite(record))
+    if bad.size:
+        raise ValueError(f'sample {bad[0] + 1} is not a number, which {SPREAD}')
     wanted = np.atleast_1d(np.asarray(frequencies, dtype=float))
     nyquist = float(sample_rate) / 2.0
     if wanted.size and (wanted.max() >= nyquist or wanted.min() <= 0.0):
@@ -472,8 +481,7 @@ def decade_values(low: float, high: float) -> list[float]:
     1, 2 and 5 times each power of ten, every one inside
     ``[low, high]``, in ascending order. The transform's rows are
     twelfths of an octave and nobody reads 158.7 Hz off an axis, so the
-    flat picture, the 3-D stage and the report figure all label these
-    values instead, and all three call this function.
+    report figure labels these values instead.
     """
     # One function rather than a loop in each caller, because the three
     # loops drifted apart once (2026-09-16: they were byte-for-byte the
@@ -493,14 +501,14 @@ def decade_values(low: float, high: float) -> list[float]:
 def default_range(sample_rate: float, duration: float) -> tuple[float, float]:
     """The default (low, high) frequency range for a record, in Hz.
 
-    The panel, the scripting plot and the report all use this one
-    range. The top is 0.98 of Nyquist: the top line has to be below
-    Nyquist, and the amplitude is accurate to a fraction of a percent
-    right up to it. The bottom is eight cycles over the record's
-    `duration` in seconds, kept between a thousandth of Nyquist and half
-    the top (with no duration it is a hundredth of the top). At that
-    frequency the longest wavelets still fit inside the record, so the
-    bottom octave is not all cone of influence.
+    The service's reading and the report both use this one range. The
+    top is 0.98 of Nyquist: the top line has to be below Nyquist, and
+    the amplitude is accurate to a fraction of a percent right up to it.
+    The bottom is eight cycles over the record's `duration` in seconds,
+    kept between a thousandth of Nyquist and half the top (with no
+    duration it is a hundredth of the top). At that frequency the
+    longest wavelets still fit inside the record, so the bottom octave
+    is not all cone of influence.
     """
     # One implementation, because the three callers drifted within a day
     # of each other: the view's default top moved from 0.4 of Nyquist to
@@ -514,6 +522,42 @@ def default_range(sample_rate: float, duration: float) -> tuple[float, float]:
     return low, high
 
 
+def lines_for(sample_rate: float, duration: float, low: float | None = None,
+              high: float | None = None,
+              per_octave: int | None = None) -> tuple[float, float, np.ndarray]:
+    """(low, high, frequencies): the range a record's scalogram is read
+    over and its lines, in Hz.
+
+    A low or high left out (None or zero) takes `default_range`. A
+    typed one is brought to what the record carries rather than
+    refused: the high is held between a thousandth of Nyquist and 0.98
+    of it, and the low between a ten-thousandth of Nyquist and half the
+    high, so the range is at least an octave. The lines are
+    `log_frequencies` at `per_octave` (`PER_OCTAVE` when left out), with
+    those at or above Nyquist dropped. The service's reading, `reading`
+    and the report all take their range and lines from here.
+
+    Raises
+    ------
+    ValueError
+        When fewer than two lines of the range lie under Nyquist.
+    """
+    rate = float(sample_rate)
+    nyquist = rate / 2.0
+    default_low, default_high = default_range(rate, duration)
+    high = float(high) if high else default_high
+    low = float(low) if low else default_low
+    high = min(max(high, nyquist / 1000.0), nyquist * 0.98)
+    low = min(max(low, nyquist / 10000.0), high / 2.0)
+    frequencies = log_frequencies(low, high,
+                                  PER_OCTAVE if per_octave is None else per_octave)
+    frequencies = frequencies[frequencies < nyquist]
+    if frequencies.size < 2:
+        raise ValueError('no frequencies this record can carry in that '
+                         f'range; it reaches {nyquist:g} Hz')
+    return low, high, frequencies
+
+
 def reading(history: Any, channel: int = 0, *, low: float | None = None,
             high: float | None = None, per_octave: int | None = None,
             omega0: float | None = None
@@ -521,33 +565,29 @@ def reading(history: Any, channel: int = 0, *, low: float | None = None,
     """One channel's scalogram as the app draws it, flat or in 3-D.
 
     Returns (clock, magnitude, frequencies, omega0) for row `channel`
-    of `history`. Settings left out take the defaults the panel opens
-    with (`default_range`, `PER_OCTAVE`, `OMEGA0`), and lines at or
-    above Nyquist are dropped. Time is reduced to at most `COLUMNS`
+    of `history`. The range and its lines are `lines_for`'s, so settings
+    left out take the defaults the panel opens with (`default_range`,
+    `PER_OCTAVE`), a range past what the record carries is brought to
+    it, and lines at or above Nyquist are dropped; `omega0` left out is
+    `OMEGA0`. Time is reduced to at most `COLUMNS`
     columns by a peak hold (`scalogram_peaks`), so a long record is
     computed in bounded memory and a transient's ridge is kept. The
     clock is in seconds and starts at the record's first time value.
 
-    The window, `plot.plot_scalogram` and
-    `viz.scalogram.plot_scalogram_stage` all call this function.
-
     Raises
     ------
     ValueError
-        When fewer than two lines of the range lie under Nyquist.
+        When fewer than two lines of the range lie under Nyquist, or
+        when the channel holds a sample that is not a finite number,
+        named with its time.
     """
+    from .filters import refuse_non_finite
+
     rate = float(history.sample_rate)
     values = np.real(np.asarray(history.ordinate)[channel])
+    refuse_non_finite(history, values[None, :], [channel], SPREAD)
     duration = len(history.abscissa) / rate
-    default_low, default_high = default_range(rate, duration)
-    frequencies = log_frequencies(
-        default_low if low is None else low,
-        default_high if high is None else high,
-        PER_OCTAVE if per_octave is None else per_octave)
-    frequencies = frequencies[frequencies < rate / 2.0]
-    if frequencies.size < 2:
-        raise ValueError('no frequencies this record can carry in that '
-                         f'range; it reaches {rate / 2.0:g} Hz')
+    _low, _high, frequencies = lines_for(rate, duration, low, high, per_octave)
     width = OMEGA0 if omega0 is None else float(omega0)
     clock, magnitude = scalogram_peaks(values, rate, frequencies, width)
     return clock + float(history.abscissa[0]), magnitude, frequencies, width

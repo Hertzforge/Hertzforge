@@ -47,6 +47,7 @@ import type {
 } from '../sine';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
@@ -685,6 +686,10 @@ export function createSineMock(host: SineMockHost): SineMock {
 		if (!(isNum(lim.drive_vpk_ceiling) && lim.drive_vpk_ceiling > 0 && lim.drive_vpk_ceiling <= 10)) errors.push(item('out_of_range', 'The drive ceiling is above 0 and at most 10 V pk.', 'config.limits.drive_vpk_ceiling'));
 		if (!(isNum(lim.drive_vpk_abort) && lim.drive_vpk_abort <= 10)) errors.push(item('out_of_range', 'The drive abort is at most 10 V pk.', 'config.limits.drive_vpk_abort'));
 		else if (lim.drive_vpk_abort < lim.drive_vpk_ceiling) errors.push(item('abort_below_ceiling', 'The drive abort is at least the drive ceiling.', 'config.limits.drive_vpk_abort'));
+		else if (lim.drive_vpk_abort === lim.drive_vpk_ceiling) warnings.push(item('abort_at_ceiling', 'The drive abort equals the drive ceiling: a drive held at the ceiling aborts the run.', 'config.limits.drive_vpk_abort'));
+		// The identification burst is not clamped by the ceiling: its peak is the ceiling at 0 dB.
+		const identDb = config.identification?.level_db ?? -20;
+		if (isNum(lim.drive_vpk_ceiling) && lim.drive_vpk_ceiling > 0 && lim.drive_vpk_ceiling * 10 ** (identDb / 20) > lim.drive_vpk_ceiling * (1 + 1e-9)) errors.push(item('identification_over_ceiling', 'The identification burst peaks over the drive ceiling; lower identification.level_db or raise the ceiling.', 'config.identification.level_db'));
 		const ins = new Set(inputs().map((r) => r.index));
 		(lim.channels ?? []).forEach((ch, i) => {
 			if (ctl.has(ch.channel)) errors.push(item('limit_on_control_channel', `Channel ${ch.channel} is a control row; a limit channel is another input.`, `config.limits.channels[${i}].channel`));
@@ -893,6 +898,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 		const id = r.config.identification ?? {};
 		r.identification = { level_db: id.level_db ?? -20, band_coherence: 0.98, gate_coherence: id.gate_coherence ?? 0.5, lag_frames: 0, trusted_frac: 0.97, passed: 0.98 >= (id.gate_coherence ?? 0.5) };
 		addLog('gate', 'identification done: band coherence 0.98');
+		const checks = mockChecks('sine', r.config.limits.drive_vpk_ceiling);
+		r.feasibility = withChecks(r.feasibility, checks);
+		addLog('feasibility', checksLogText(checks));
 		if (!r.identification.passed) {
 			end(r, 'held', 'coherence_hold', null);
 			return;
@@ -916,9 +924,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 			case 'completed':
 				return 'The schedule finished.';
 			case 'operator_stop':
-				return `Stopped by ${by ?? 'the operator'}.`;
+				return `Stopped by ${by ?? 'a sender the run was not told of'}.`;
 			case 'operator_abort':
-				return `Aborted by ${by ?? 'the operator'}.`;
+				return `Aborted by ${by ?? 'a sender the run was not told of'}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${host.timeoutS} s, so the run stopped with its ramp.`;
 			case 'held':
@@ -1612,7 +1620,7 @@ export function createSineMock(host: SineMockHost): SineMock {
 				host.own(conn);
 				const r = needRun();
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed identification and proceeded');
+				addLog('note', `${host.clientName(conn)} reviewed the identification and proceeded`);
 				engage(r);
 				return stateOf(r);
 			},

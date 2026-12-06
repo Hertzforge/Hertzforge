@@ -65,10 +65,7 @@ def paired_stage_curves(loud: Any, quiet: Any,
     """The pair placed on the stage, overlaid (`mode` 'overlay') or
     divided ('ratio').
 
-    The paired counterpart of `waterfall.stage_curves`, separate for the
-    same reason: the app draws this stage in VTK and the report draws it
-    in a canvas, and two normalizations would give two pictures of one
-    measurement. Returns the dict of `paired_arrays` with ``runs`` added
+    The paired counterpart of `waterfall.stage_curves`. Returns the dict of `paired_arrays` with ``runs`` added
     (each ``{'station', 'points', 'levels', 'quiet', 'label'}``, where
     ``quiet`` marks the gray object of an overlay), the real
     ``extents`` (x0, x1, z0, z1) the stage stands for, and ``drawn``,

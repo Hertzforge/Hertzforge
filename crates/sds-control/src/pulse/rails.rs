@@ -138,6 +138,9 @@ pub struct Shared<V> {
     /// The run's record from arm on, for a module that records: every log entry
     /// is appended to it as it is made. `None` for a module that does not.
     record: Mutex<Option<crate::record::LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for [`Shared::attach_record`] to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`crate::random::run::NO_FRAME`] before the first), for the record's
     /// entries.
@@ -164,6 +167,7 @@ impl<V> Shared<V> {
             live_started: AtomicBool::new(false),
             notify,
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(crate::random::run::NO_FRAME)),
         }
     }
@@ -203,8 +207,13 @@ impl<V> Shared<V> {
             kind,
             text,
         };
-        if let Some(r) = lock(&self.record).as_ref() {
-            r.append(self.record_entry(&entry, data));
+        match lock(&self.record).as_ref() {
+            Some(r) => r.append(self.record_entry(&entry, data)),
+            None => {
+                if let Some(d) = data {
+                    lock(&self.early_data).push((seq, d));
+                }
+            }
         }
         log.push(entry);
         seq
@@ -228,8 +237,12 @@ impl<V> Shared<V> {
     /// so none is missed or written twice.
     pub fn attach_record(&self, handle: crate::record::LogHandle) {
         let log = lock(&self.log);
+        let mut early = std::mem::take(&mut *lock(&self.early_data))
+            .into_iter()
+            .peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         *lock(&self.record) = Some(handle);
     }

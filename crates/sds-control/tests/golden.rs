@@ -278,6 +278,7 @@ fn data_run() -> RunView {
         remaining_at_level_s: Some(287.5),
         alarm: true,
         feasibility: None,
+        checks: None,
         end: None,
         loops: 118,
         control_rms_g: Some(6.02),

@@ -9,12 +9,11 @@
 	 */
 	import type { AppState } from '$lib/app/state.svelte';
 	import { choosePdf, chooseReportPath, hasNativeFiles } from '$lib/project/files';
-	import { theme } from '$lib/theme/theme.svelte';
 	import ReportPage from '$lib/report/ReportPage.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import { untrack } from 'svelte';
 	import ActionTable from './ActionTable.svelte';
-	import { defaultTemplate, TEMPLATES } from '$lib/report/templates';
+	import { testOfScreen } from '$lib/report/templates';
 
 	interface Props {
 		app: AppState;
@@ -38,19 +37,26 @@
 		if (a.reading && r.name) void r.show(r.name);
 	});
 
-	// the template of the module the person came from, unless they choose another
-	// read once, as the module opens: choosing another module later does not change the choice here
-	let template = $state<string>(
-		untrack(() =>
-			defaultTemplate(
-				app.lastModule,
-				app.tests.screen,
-				(app.project.summary?.objects ?? []).some((o) => o.kind === 'run_record')
-			)
-		)
-	);
+	// the template of the module the person came from, unless they choose another; the module is
+	// read once, as this one opens, so choosing another module later does not change the choice here
+	const from = untrack(() => ({ module: app.lastModule, test: testOfScreen(app.tests.screen) }));
+	let offered = $state<[string, string][]>([]);
+	let template = $state('');
+	let askingTemplates = false;
+	$effect(() => {
+		if (!app.analysis.isOpen || !app.project.summary || offered.length || askingTemplates) return;
+		askingTemplates = true;
+		void r.templates(from.module, from.test).then((res) => {
+			askingTemplates = false;
+			if (!res) return;
+			offered = res.templates;
+			template = res.default;
+		});
+	});
 	let inserting = $state('markdown');
 	const ed = $derived(r.editor);
+	/** The numbered figures and tables a text block may reference, as the page numbers them. */
+	const references = $derived(r.page?.references ?? []);
 	const block = $derived(ed?.block ?? null);
 
 	// typing rests before the page re-renders
@@ -90,19 +96,10 @@
 	let asking = $state(false);
 	let path = $state('');
 
-	// the page follows the shell's theme, as the rest of the window does
-	let shownTheme = theme.resolved;
-	$effect(() => {
-		const now = theme.resolved;
-		if (now !== shownTheme && r.name) void r.show(r.name);
-		shownTheme = now;
-	});
-
 	// a report removed from the project leaves the stage
 	$effect(() => {
 		if (r.name && !reports.includes(r.name)) {
 			r.name = null;
-			r.html = null;
 			r.page = null;
 		}
 	});
@@ -142,9 +139,9 @@
 			{:else}
 				<label class="lbl" for="report-template">Template</label>
 				<select id="report-template" class="field" bind:value={template} data-testid="report-template">
-					{#each TEMPLATES as [value, label] (value)}<option {value}>{label}</option>{/each}
+					{#each offered as [value, label] (value)}<option {value}>{label}</option>{/each}
 				</select>
-				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template)} disabled={r.busy !== null || !app.analysis.isOpen}>
+				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template)} disabled={r.busy !== null || !app.analysis.isOpen || !template}>
 					Generate Report
 				</button>
 			{/if}
@@ -242,12 +239,12 @@
 					{#if block.special}<p class="muted">This is the report's {block.special} block; its own pane is still to come, and its text is edited here.</p>{/if}
 					<textarea class="field mono text" bind:this={editor} bind:value={text} oninput={typed} data-testid="report-text"
 						placeholder="Markdown: # heading, **bold**, - list"></textarea>
-					{#if ed.references?.length}
+					{#if references.length}
 						<label class="lbl" for="report-reference">Reference</label>
 						<select id="report-reference" class="field" data-testid="report-reference"
-							onchange={(e) => { const i = Number(e.currentTarget.value); const ref = ed.references?.[i]; if (ref) reference(ref[1], ref[0]); e.currentTarget.value = '-1'; }}>
+							onchange={(e) => { const i = Number(e.currentTarget.value); const ref = references[i]; if (ref) reference(ref[1], ref[0]); e.currentTarget.value = '-1'; }}>
 							<option value="-1">Insert a figure or table number</option>
-							{#each ed.references ?? [] as [label, caption], i (i)}<option value={i}>{label}: {caption}</option>{/each}
+							{#each references as [label, caption], i (i)}<option value={i}>{label}: {caption}</option>{/each}
 						</select>
 					{/if}
 				{:else}

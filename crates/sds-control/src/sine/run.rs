@@ -34,7 +34,8 @@ use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
-use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name};
 use hertzforge_channel_table::{ChannelRole, ChannelTable};
@@ -53,12 +54,57 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
+/// How a stop or abort that came before the loop engaged reads in the end message.
+const BEFORE_ENGAGE: &str = "before the loop engaged";
+
 /// Who stops a run when the service shuts down. Its safe stop says so.
 pub const SHUTDOWN_BY: &str = crate::random::run::SHUTDOWN_BY;
 /// The display's period: the run publishes its live numbers this often.
 pub const PUBLISH_PERIOD: Duration = Duration::from_millis(200);
 /// The identification's random seed.
 const SYSID_SEED: u64 = 0x5EED_0001;
+
+/// Two levels the same to the controller's arithmetic.
+const LEVEL_EPS: f64 = 1e-9;
+
+/// How many chunks (a quarter second of station time each) a level command's
+/// change may take to land before a change to its level is no longer its own.
+const LEVEL_ASK_CHUNKS: u32 = 8;
+
+/// A level command not yet seen to land: the level it moves to, and the chunks
+/// left before it is given up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LevelAsk {
+    to_db: f64,
+    chunks_left: u32,
+}
+
+impl LevelAsk {
+    fn new(to_db: f64) -> LevelAsk {
+        LevelAsk {
+            to_db,
+            chunks_left: LEVEL_ASK_CHUNKS,
+        }
+    }
+
+    /// The controller changed the level to `to_db`: whether that is the asked
+    /// change, which then has landed.
+    fn take(ask: &mut Option<LevelAsk>, to_db: f64) -> bool {
+        let landed = ask.is_some_and(|a| (a.to_db - to_db).abs() <= LEVEL_EPS);
+        if landed {
+            *ask = None;
+        }
+        landed
+    }
+
+    /// One chunk has run: an ask left waiting `LEVEL_ASK_CHUNKS` chunks is given up.
+    fn age(ask: &mut Option<LevelAsk>) {
+        match ask {
+            Some(a) if a.chunks_left > 0 => a.chunks_left -= 1,
+            _ => *ask = None,
+        }
+    }
+}
 
 /// A publish, as the service hears it: the run id and the view published.
 pub type Notice = (String, Arc<SineView>);
@@ -82,6 +128,9 @@ pub struct RunShared {
     pub live_started: AtomicBool,
     /// The run's record from arm on: every log entry is appended to it as it is made.
     pub record: Mutex<Option<LogHandle>>,
+    /// The `data` of the entries made before the record was attached, by their
+    /// place in the log, for [`RunShared::attach_record`] to carry into the record.
+    early_data: Mutex<Vec<(u64, Value)>>,
     /// The input frames the station has delivered since it started
     /// ([`NO_FRAME`] before the first), for the record's entries.
     pub station_frame: Arc<AtomicU64>,
@@ -99,6 +148,7 @@ impl RunShared {
             notify,
             live_started: AtomicBool::new(false),
             record: Mutex::new(None),
+            early_data: Mutex::new(Vec::new()),
             station_frame: Arc::new(AtomicU64::new(NO_FRAME)),
         }
     }
@@ -141,8 +191,13 @@ impl RunShared {
         };
         // Appended in the order the entries are made: the hand-off never waits.
         if let Ok(record) = self.record.lock() {
-            if let Some(r) = record.as_ref() {
-                r.append(self.record_entry(&entry, data));
+            match record.as_ref() {
+                Some(r) => r.append(self.record_entry(&entry, data)),
+                None => {
+                    if let (Some(d), Ok(mut early)) = (data, self.early_data.lock()) {
+                        early.push((seq, d));
+                    }
+                }
             }
         }
         log.push(entry);
@@ -169,8 +224,14 @@ impl RunShared {
             Ok(l) => l,
             Err(p) => p.into_inner(),
         };
+        let early = match self.early_data.lock() {
+            Ok(mut d) => std::mem::take(&mut *d),
+            Err(p) => std::mem::take(&mut *p.into_inner()),
+        };
+        let mut early = early.into_iter().peekable();
         for e in log.iter() {
-            handle.append(self.record_entry(e, None));
+            let data = early.next_if(|(seq, _)| *seq == e.seq).map(|(_, d)| d);
+            handle.append(self.record_entry(e, data));
         }
         if let Ok(mut r) = self.record.lock() {
             *r = Some(handle);
@@ -243,6 +304,8 @@ pub struct ArmContext {
     pub revision: u64,
     /// The devices of the last scan, for the record's models and serial numbers.
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the arm or the start, for its log entries.
+    pub by: String,
 }
 
 type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
@@ -250,7 +313,7 @@ type Reply<T> = oneshot::Sender<Result<T, MethodError>>;
 /// A request to the run thread.
 pub enum Cmd {
     Arm {
-        ack: Option<String>,
+        ack: Option<Signed>,
         ctx: ArmContext,
         reply: Reply<()>,
     },
@@ -264,32 +327,42 @@ pub enum Cmd {
         by: String,
         reply: Reply<()>,
     },
+    /// Move the level; `by` is how the run log names the seat holder who sent it.
     Level {
         target: LevelTarget,
+        by: String,
         reply: Reply<f64>,
     },
     Mode {
         mode: RunMode,
+        by: String,
         reply: Reply<()>,
     },
     Hold {
         on: bool,
+        by: String,
         reply: Reply<()>,
     },
     Reverse {
+        by: String,
         reply: Reply<()>,
     },
     Jog {
         delta_hz: f64,
+        by: String,
         reply: Reply<f64>,
     },
     GoTo {
         hz: f64,
+        by: String,
         reply: Reply<f64>,
     },
+    /// Set a law parameter live; `by` is how the run log names the seat holder who
+    /// sent it.
     Adjust {
         key: String,
         value: f64,
+        by: String,
         reply: Reply<f64>,
     },
     Stop {
@@ -343,6 +416,8 @@ struct Keeping {
     last_dir: f64,
     pass: f64,
     identified: bool,
+    /// For the outcome: the level points at full level, as they are kept.
+    tally: srec::OutcomeTally,
 }
 
 /// The run thread's state.
@@ -355,6 +430,12 @@ struct Actor {
     table: ChannelTable,
     /// The controller's log events already forwarded.
     forwarded: usize,
+    /// How the run log names the sender of the last level command: the level
+    /// change the controller reports for it is theirs.
+    level_by: Option<String>,
+    /// A level command not yet seen to land: the controller's change to its level
+    /// is the command's, logged where the command is taken.
+    level_asked: Option<LevelAsk>,
     /// How a requested stop ends the run, and who asked; `None`: no stop asked.
     stop: Option<(&'static str, String)>,
     /// Station time when the controlled stop was asked.
@@ -435,6 +516,8 @@ pub fn spawn(
             view: initial,
             table: ChannelTable::new(),
             forwarded: 0,
+            level_by: None,
+            level_asked: None,
             stop: None,
             stop_at_t: None,
             t_before: None,
@@ -455,7 +538,7 @@ pub fn spawn(
             // own stop, and the run says so.
             a.shared.signal.store(ABORT, Ordering::SeqCst);
             if let Some(svc) = a.svc.as_mut() {
-                let _ = svc.abort("the run thread failed");
+                let _ = svc.fault("the run thread failed");
             }
             a.svc = None;
             a.lock = None;
@@ -515,7 +598,7 @@ impl Actor {
     fn abandon(&mut self) {
         if let Some(svc) = self.svc.as_mut() {
             self.shared.signal.store(ABORT, Ordering::SeqCst);
-            let _ = svc.abort("the service released the run");
+            let _ = svc.fault("the service released the run");
         }
         self.svc = None;
         self.lock = None;
@@ -565,38 +648,47 @@ impl Actor {
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Level { target, reply } => {
-                let r = self.level_cmd(target);
+            Cmd::Level { target, by, reply } => {
+                let r = self.level_cmd(target, by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Mode { mode, reply } => {
-                let r = self.mode_cmd(mode);
+            Cmd::Mode { mode, by, reply } => {
+                let r = self.mode_cmd(mode, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Hold { on, reply } => {
-                let r = self.hold_cmd(on);
+            Cmd::Hold { on, by, reply } => {
+                let r = self.hold_cmd(on, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Reverse { reply } => {
-                let r = self.sweep_cmd("Reversing the sweep", |s| s.reverse().map(|_| 0.0));
+            Cmd::Reverse { by, reply } => {
+                let r = self.sweep_cmd("Reversing the sweep", &by, |s| s.reverse().map(|_| 0.0));
                 self.publish();
                 let _ = reply.send(r.map(|_| ()));
             }
-            Cmd::Jog { delta_hz, reply } => {
-                let r = self.sweep_cmd("A jog", |s| s.jog(delta_hz));
+            Cmd::Jog {
+                delta_hz,
+                by,
+                reply,
+            } => {
+                let r = self.sweep_cmd("A jog", &by, |s| s.jog(delta_hz));
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::GoTo { hz, reply } => {
-                let r = self.goto_cmd(hz);
+            Cmd::GoTo { hz, by, reply } => {
+                let r = self.goto_cmd(hz, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
-            Cmd::Adjust { key, value, reply } => {
-                let r = self.adjust_cmd(&key, value);
+            Cmd::Adjust {
+                key,
+                value,
+                by,
+                reply,
+            } => {
+                let r = self.adjust_cmd(&key, value, &by);
                 self.publish();
                 let _ = reply.send(r);
             }
@@ -639,7 +731,7 @@ impl Actor {
         .with_detail(json!({"run_id": self.view.run_id}))
     }
 
-    fn arm_cmd(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm_cmd(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
         match self.view.state {
             State::Configured | State::Blocked => {}
             State::Finished => return Err(self.finished_refusal()),
@@ -655,6 +747,7 @@ impl Actor {
     }
 
     fn start_cmd(&mut self, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         match self.view.state {
             State::Configured | State::Blocked => self.arm(None, ctx)?,
             State::Armed => {}
@@ -666,10 +759,19 @@ impl Actor {
         self.shared.add_log_data(
             "note",
             format!(
-                "started; identification at {} under full level",
-                db(self.plan.config.ident_level_db)
+                "started; identification at {} under {} V",
+                db(self.plan.config.ident_level_db),
+                super::profile::sig(
+                    hertzforge_sine::service::sysid_burst_reference_vpk(
+                        self.plan.config.drive_vpk_ceiling
+                    ),
+                    4
+                )
             ),
-            Some(json!({"action": "start", "level_db": self.plan.config.ident_level_db})),
+            Some(
+                json!({"action": "start", "level_db": self.plan.config.ident_level_db,
+                        "by": by}),
+            ),
         );
         if let Some(k) = self.keep.as_ref() {
             let frame = self.shared.station_frame.load(Ordering::Relaxed);
@@ -693,7 +795,8 @@ impl Actor {
     }
 
     /// Feasibility, the station and the arm gate. Nothing is driven.
-    fn arm(&mut self, ack: Option<String>, ctx: ArmContext) -> Result<(), MethodError> {
+    fn arm(&mut self, ack: Option<Signed>, ctx: ArmContext) -> Result<(), MethodError> {
+        let by = ctx.by.clone();
         let law = ctx.law?;
         let cfg = self.controller_config(&ctx.table);
         let table = ctx.table.clone();
@@ -767,6 +870,7 @@ impl Actor {
                 self.plan.config.fs_hz(),
             ))
         };
+        let svc = svc.with_law_clock(law_clock_for(hardware, self.plan.sim_speed));
         let mut svc = svc.with_law_factory(law);
         svc.set_run_mode(self.view.mode)
             .map_err(|e| arm_refused(e.to_string()))?;
@@ -789,11 +893,12 @@ impl Actor {
         if svc.state() == RunState::FeasibilityBlocked {
             match &ack {
                 Some(a) => {
-                    svc.arm_with_override(a).map_err(arm_refused)?;
+                    svc.arm_with_override(&a.words).map_err(arm_refused)?;
                     self.shared.add_log_data(
                         "override",
-                        format!("operator acknowledgement: {a}"),
-                        Some(json!({"what": "feasibility_exceeded", "acknowledgement": a})),
+                        format!("acknowledgement from {}: {}", a.by, a.words),
+                        Some(json!({"what": "feasibility_exceeded",
+                                    "acknowledgement": a.words, "by": a.by})),
                     );
                 }
                 None => {
@@ -923,10 +1028,11 @@ impl Actor {
             streams: streams_off.is_none(),
             problem: None,
         });
-        let inputs = rrec::input_rows(&table)
+        let inputs: Vec<(u32, String)> = rrec::input_rows(&table)
             .into_iter()
             .map(|c| (c.index, unit_name(&c.units).to_string()))
             .collect();
+        let tally = srec::OutcomeTally::new(&self.plan.config, &inputs);
         let drive_unit = rrec::drive_rows(&table)
             .first()
             .map_or_else(|| "V".to_owned(), |c| unit_name(&c.units).to_string());
@@ -948,6 +1054,7 @@ impl Actor {
             last_dir: 0.0,
             pass: 0.0,
             identified: false,
+            tally,
         });
         self.view.clock = Some("shared");
         self.view.station = StationRef {
@@ -971,7 +1078,7 @@ impl Actor {
         self.svc = Some(svc);
         self.lock = lock;
         self.set(State::Armed, "armed");
-        self.shared.add_log(
+        self.shared.add_log_data(
             "station",
             format!(
                 "armed on {} at {} Hz, a {} frame tick, shared clock",
@@ -979,6 +1086,7 @@ impl Actor {
                 num(super::config::round(fs, 3)),
                 frames
             ),
+            Some(json!({"action": "arm", "by": by})),
         );
         Ok(())
     }
@@ -1033,6 +1141,7 @@ impl Actor {
         let state = svc.state();
         self.forward_log_now();
         self.ident_facts();
+        self.prerun_checks();
         match gate {
             Err(e) => self.fault(&format!("the coherence gate failed: {e}")),
             Ok(_) if state == RunState::CoherenceHold => {
@@ -1063,6 +1172,19 @@ impl Actor {
             }
             Ok(_) => self.engaged(),
         }
+    }
+
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let Some(svc) = self.svc.as_ref() else { return };
+        let checks = crate::prerun::sine::for_run(svc, &self.plan.config, self.view.grid.tick_s());
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(Arc::new(checks));
     }
 
     /// The gate's facts from the controller's status.
@@ -1137,7 +1259,7 @@ impl Actor {
             .lock()
             .ok()
             .and_then(|b| b.clone())
-            .unwrap_or_else(|| "the operator".into())
+            .unwrap_or_else(|| UNNAMED_SENDER.into())
     }
 
     fn stop_outcome(&self) -> &'static str {
@@ -1147,7 +1269,7 @@ impl Actor {
     fn fault(&mut self, words: &str) {
         self.shared.signal.store(ABORT, Ordering::SeqCst);
         if let Some(svc) = self.svc.as_mut() {
-            let _ = svc.abort(words);
+            let _ = svc.fault(words);
         }
         self.forward_log_now();
         self.end(
@@ -1260,6 +1382,7 @@ impl Actor {
         // status, services its capture and advances its own state (full level, the
         // schedule's end) between chunks only.
         let r = svc.run_chunk();
+        LevelAsk::age(&mut self.level_asked);
         let mut last_block: Option<(Vec<f32>, usize)> = None;
         svc.service_analysis_tapped(|blk, stride| last_block = Some((blk.to_vec(), stride)));
         if let Some((blk, stride)) = last_block {
@@ -1568,33 +1691,7 @@ impl Actor {
                 ..Figures::default()
             }
         } else {
-            let c = &d.sweep;
-            let x = d.grid_hz.clone();
-            Figures {
-                against_time: false,
-                visited: d.visited.clone(),
-                reference: v(&d.reference),
-                alarm_lo: v(&d.alarm_lo),
-                alarm_hi: v(&d.alarm_hi),
-                abort_lo: v(&d.abort_lo),
-                abort_hi: v(&d.abort_hi),
-                measured: v(&c.measured),
-                drive: v(&c.drive_vpk),
-                cola: c.cola_vpk.as_deref().map(v),
-                thd: v(&c.thd),
-                inputs: c
-                    .inputs
-                    .iter()
-                    .map(|i| InputCurves {
-                        index: i.channel_index,
-                        tracked: v(&i.tracked),
-                        phase_deg: v(&i.phase_deg),
-                        limit: limit_of(i.channel_index, &x),
-                    })
-                    .collect(),
-                x,
-                ..Figures::default()
-            }
+            frequency_figures(d, limit_of)
         };
         f.time = self.time.clone();
         f.time_fs_hz = self.time_fs_hz;
@@ -1616,6 +1713,7 @@ impl Actor {
                 return;
             }
             let alive = svc.run_chunk();
+            LevelAsk::age(&mut self.level_asked);
             svc.service_analysis_tapped(|_, _| {});
             self.forward_log_now();
             match alive {
@@ -1629,7 +1727,7 @@ impl Actor {
         }
     }
 
-    fn level_cmd(&mut self, target: LevelTarget) -> Result<f64, MethodError> {
+    fn level_cmd(&mut self, target: LevelTarget, by: String) -> Result<f64, MethodError> {
         if self.view.mode != RunMode::Manual {
             return Err(refuse(
                 "manual_mode_required",
@@ -1641,6 +1739,7 @@ impl Actor {
             return Err(wrong_state(&self.view, "A level change"));
         }
         let levels = self.view.levels_db.clone();
+        self.level_by = Some(by.clone());
         let svc = self
             .svc
             .as_ref()
@@ -1669,18 +1768,55 @@ impl Actor {
                 }
             }
         }
-        .map_err(|e| refuse("wrong_state", e.to_string()))?;
+        .map_err(|e| match e {
+            // A level whose drive would be under one output step (decided by
+            // Kevin, 2026-12-05): the run stays where it is, and the log says so.
+            ServiceError::LevelUnderStep(r) => {
+                let mut text = e.to_string();
+                if let Some(c) = text.get(..1) {
+                    text = format!("{}{}.", c.to_uppercase(), &text[1..]);
+                }
+                let detail = json!({
+                    "level_db": num(r.from_db),
+                    "to_db": num(r.to_db),
+                    "needed_vpk": num(super::profile::sig(r.needed_vpk, 4)),
+                    "output_step_v": num(super::profile::sig(r.step_v, 4)),
+                });
+                self.shared.add_log_data(
+                    "note",
+                    text.clone(),
+                    Some(json!({"action": "level_refused", "by": by, "detail": detail})),
+                );
+                refuse("level_under_output_step", text).with_detail(detail)
+            }
+            e => refuse("wrong_state", e.to_string()),
+        })?;
+        let from = self.view.level_db;
+        let to = match target {
+            LevelTarget::To(to) => Some(to),
+            LevelTarget::Delta(d) => {
+                let lo = levels.iter().copied().fold(f64::INFINITY, f64::min);
+                let hi = levels.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                from.filter(|_| lo <= hi).map(|f| (f + d).clamp(lo, hi))
+            }
+        };
+        // Until the controller is seen to take it: on its next tick as a rule, but
+        // a change that lands after the chunk below is the command's all the same.
+        self.level_asked = to
+            .filter(|t| from.is_none_or(|f| (f - t).abs() > LEVEL_EPS))
+            .map(LevelAsk::new);
         self.settle_command();
         let level = self.view.level_db.unwrap_or(0.0);
+        let logged = to.unwrap_or(level);
         self.shared.add_log_data(
             "level",
-            format!("level {} (operator)", db(level)),
-            Some(json!({"level_db": level, "by": "operator", "action": "level"})),
+            format!("level {}, from {by}", db(logged)),
+            Some(json!({"level_db": logged, "from_db": from, "by": by, "action": "level"})),
         );
         Ok(level)
     }
 
-    fn mode_cmd(&mut self, mode: RunMode) -> Result<(), MethodError> {
+    fn mode_cmd(&mut self, mode: RunMode, by: &str) -> Result<(), MethodError> {
         match self.view.state {
             State::Finished => Err(wrong_state(&self.view, "Changing the ladder mode")),
             State::Configured | State::Blocked => {
@@ -1698,14 +1834,17 @@ impl Actor {
                 self.shared.add_log_data(
                     "note",
                     format!("ladder mode {}", super::config::mode_name(mode)),
-                    Some(json!({"action": "mode", "mode": super::config::mode_name(mode)})),
+                    Some(
+                        json!({"action": "mode", "mode": super::config::mode_name(mode),
+                                "by": by}),
+                    ),
                 );
                 Ok(())
             }
         }
     }
 
-    fn hold_cmd(&mut self, on: bool) -> Result<(), MethodError> {
+    fn hold_cmd(&mut self, on: bool, by: &str) -> Result<(), MethodError> {
         if !self.driving() {
             return Err(wrong_state(
                 &self.view,
@@ -1725,7 +1864,7 @@ impl Actor {
             } else {
                 "resumed"
             },
-            Some(json!({"action": if on { "hold" } else { "resume" }})),
+            Some(json!({"action": if on { "hold" } else { "resume" }, "by": by})),
         );
         self.settle_command();
         Ok(())
@@ -1734,6 +1873,7 @@ impl Actor {
     fn sweep_cmd(
         &mut self,
         verb: &str,
+        by: &str,
         act: impl FnOnce(&SineService) -> Result<f64, ServiceError>,
     ) -> Result<f64, MethodError> {
         if !self.plan.config.test.is_sweep() {
@@ -1754,13 +1894,16 @@ impl Actor {
             } else {
                 verb.to_owned()
             },
-            Some(json!({"action": verb, "to_hz": (applied > 0.0).then_some(applied)})),
+            Some(
+                json!({"action": verb, "to_hz": (applied > 0.0).then_some(applied),
+                        "by": by}),
+            ),
         );
         self.settle_command();
         Ok(applied)
     }
 
-    fn goto_cmd(&mut self, hz: f64) -> Result<f64, MethodError> {
+    fn goto_cmd(&mut self, hz: f64, by: &str) -> Result<f64, MethodError> {
         let band = self.plan.config.test.band();
         if self.plan.config.test.is_sweep() && !(hz >= band.0 && hz <= band.1) {
             return Err(refuse(
@@ -1774,10 +1917,10 @@ impl Actor {
             )
             .with_detail(json!({"band_hz": [num(band.0), num(band.1)]})));
         }
-        self.sweep_cmd("A go to", |s| s.go_to(hz))
+        self.sweep_cmd("A go to", by, |s| s.go_to(hz))
     }
 
-    fn adjust_cmd(&mut self, key: &str, value: f64) -> Result<f64, MethodError> {
+    fn adjust_cmd(&mut self, key: &str, value: f64, by: &str) -> Result<f64, MethodError> {
         if !(self.driving() || self.view.state == State::Review) {
             return Err(wrong_state(&self.view, "Adjusting a law parameter"));
         }
@@ -1834,8 +1977,8 @@ impl Actor {
         }
         self.shared.add_log_data(
             "law",
-            format!("{} set to {} (operator)", spec.label, num(value)),
-            Some(json!({"action": "adjust", "key": key, "value": value})),
+            format!("{} set to {}, from {by}", spec.label, num(value)),
+            Some(json!({"action": "adjust", "key": key, "value": value, "by": by})),
         );
         if self.driving() {
             self.settle_command();
@@ -1953,13 +2096,22 @@ impl Actor {
                 let (json, message) = trip_facts(&t, &self.view.control_unit);
                 self.shared
                     .add_log_data("trip", message.clone(), Some(json.clone()));
+                // The drive ramped down from the trip, still showing the level it
+                // tripped at: the outcome leaves those points out.
+                if let Some(k) = self.keep.as_mut() {
+                    k.tally
+                        .cut_after(t.at_tick as f64 * self.view.grid.tick_s());
+                }
                 self.end("aborted", "aborted", Some(json), Some(message), None);
             }
             (RunState::Aborted, None) => {
                 let words = svc
                     .end_reason()
-                    .unwrap_or("the controller ended the run without a trip record")
-                    .to_owned();
+                    .unwrap_or("the controller ended the run without a trip record");
+                // The controller records its own faults as "fault: ..." (a
+                // resonance search that found nothing); the message says "fault"
+                // once.
+                let words = words.strip_prefix("fault: ").unwrap_or(words).to_owned();
                 self.end(
                     "fault",
                     "aborted",
@@ -2039,16 +2191,23 @@ impl Actor {
             ),
             None => "before driving".to_owned(),
         };
+        // How the end reads: "at <level>" once the loop drove, and plainly "before the loop
+        // engaged" when it never did (it read "at before driving").
+        let (when, from) = if level.is_some() {
+            (format!("at {at}"), format!("from {at}"))
+        } else {
+            (BEFORE_ENGAGE.to_owned(), BEFORE_ENGAGE.to_owned())
+        };
         let message = message.unwrap_or_else(|| match outcome {
-            "operator_stop" => format!("Stopped by {by} at {at}."),
-            "operator_abort" => format!("Aborted by {by} at {at}."),
+            "operator_stop" => format!("Stopped by {by} {when}."),
+            "operator_abort" => format!("Aborted by {by} {when}."),
             "safe_stop" if by == SHUTDOWN_BY => format!(
                 "The control service was shut down, so it stopped the run with its controlled \
-                 stop, from {at}."
+                 stop, {from}."
             ),
             "safe_stop" => format!(
                 "Nobody held control for {} s, so the service stopped the run with its \
-                 controlled stop, from {at}.",
+                 controlled stop, {from}.",
                 num(self.plan.timeout_s)
             ),
             _ => "The run ended.".to_owned(),
@@ -2183,6 +2342,10 @@ impl Actor {
                 tracked: by_input(&|c| c.tracked.get(i).map_or(f64::NAN, |x| f64::from(*x))),
                 phase_deg: by_input(&|c| c.phase_deg.get(i).map_or(f64::NAN, |x| f64::from(*x))),
             };
+            // The controller's own settle window at the point (its alarm and
+            // protections not judged): the outcome leaves the point out too.
+            let settling = h.settling.get(i).is_some_and(|x| *x > 0.5);
+            k.tally.push(&self.plan.config, &point, settling);
             if let Some(block) = k.levels.push(point) {
                 Self::put_levels(k, &block);
             }
@@ -2243,6 +2406,14 @@ impl Actor {
             json!({"elapsed_s": self.view.elapsed_s, "t_s": self.view.t_s,
                    "level_records": k.levels.kept, "trace_records": k.trace.kept}),
         );
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || {
+            srec::outcome(&state["end"], Some(&by), &self.plan.config, &mut k.tally)
+        });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }
@@ -2250,6 +2421,12 @@ impl Actor {
     }
 
     // ---- the controller's log -------------------------------------------------------
+
+    /// How the run log names the sender of a level change the controller made
+    /// on a level command.
+    fn level_sender(&self) -> &str {
+        self.level_by.as_deref().unwrap_or(UNNAMED_SENDER)
+    }
 
     fn forward_log_now(&mut self) {
         if let Some(svc) = self.svc.take() {
@@ -2280,6 +2457,12 @@ impl Actor {
                         if *passed { "passed" } else { "held" }
                     ),
                 )),
+                // The commanded change is logged once, by the level command.
+                EventKind::LevelChange { to_db, .. }
+                    if LevelAsk::take(&mut self.level_asked, *to_db) =>
+                {
+                    None
+                }
                 EventKind::LevelChange {
                     from_db,
                     to_db,
@@ -2287,11 +2470,11 @@ impl Actor {
                 } => (from_db != to_db).then(|| {
                     (
                         "level",
-                        format!(
-                            "level {} ({})",
-                            db(*to_db),
-                            if *auto { "schedule" } else { "operator" }
-                        ),
+                        if *auto {
+                            format!("level {} (schedule)", db(*to_db))
+                        } else {
+                            format!("level {}, from {}", db(*to_db), self.level_sender())
+                        },
                     )
                 }),
                 EventKind::ScalarAlarm { .. } => None,
@@ -2351,7 +2534,7 @@ impl Actor {
                     to_db,
                     auto,
                 } => Some(json!({"level_db": to_db, "from_db": from_db,
-                                 "by": if *auto { "schedule" } else { "operator" }})),
+                                 "by": if *auto { "schedule" } else { self.level_sender() }})),
                 EventKind::CoherenceGate {
                     band_coherence,
                     floor,
@@ -2585,7 +2768,130 @@ pub fn trip_facts(t: &TripRecord, unit: &str) -> (Value, String) {
     );
     out.insert("at_tick".into(), Value::from(t.at_tick));
     out.extend(m);
+    // The drive held at its ceiling is the cause of a low-side trip, and context
+    // for any other (bench S3a, 2026-12-04, said only "outside its abort band").
+    let words = match t.drive_ceiling_vpk {
+        Some(c) => {
+            out.insert("drive_ceiling_vpk".into(), num(super::profile::sig(c, 4)));
+            format!(
+                "{} The drive was held at its {} V ceiling.",
+                words,
+                super::profile::sig(c, 3)
+            )
+        }
+        None => words,
+    };
+    // A drive under one step of the output is a level the station cannot make: the
+    // cause of a low-side trip there (bench S6a, 2026-12-04, said only "outside its
+    // abort band").
+    let words = match (t.drive_vpk_under_step, t.output_step_v) {
+        (Some(d), Some(q)) => {
+            out.insert(
+                "drive_vpk_under_step".into(),
+                num(super::profile::sig(d, 4)),
+            );
+            out.insert("output_step_v".into(), num(super::profile::sig(q, 4)));
+            format!(
+                "{} The drive, {} pk, was under one step of the output ({}), so the output could not make it.",
+                words,
+                small_volts(d),
+                small_volts(q)
+            )
+        }
+        _ => words,
+    };
     (Value::Object(out), words)
+}
+
+/// A drive voltage in words, to three figures: in uV under a millivolt, where a
+/// DAC step lives, and in V otherwise.
+fn small_volts(v: f64) -> String {
+    if v.abs() < 1e-3 {
+        format!("{} uV", super::profile::sig(v * 1e6, 3))
+    } else {
+        format!("{} V", super::profile::sig(v, 3))
+    }
+}
+
+/// The clock a run times its law calls on. On hardware, and on a simulator paced
+/// to station time, a late call misses a real deadline whatever made it late, so
+/// it is the wall clock. On a simulator at speed 0 (as fast as the host goes)
+/// nothing waits on a call in real time, so a call is charged the law's own work,
+/// its thread's CPU time, and not the host's load (Kevin, 2026-12-04).
+fn law_clock_for(hardware: bool, sim_speed: f64) -> std::sync::Arc<dyn hertzforge_sine::LawClock> {
+    if !hardware && sim_speed <= 0.0 {
+        std::sync::Arc::new(hertzforge_sine::ThreadCpuClock)
+    } else {
+        std::sync::Arc::new(hertzforge_sine::MonotonicClock::new())
+    }
+}
+
+/// The figures against frequency. The measured value at a grid point is the latest
+/// tick whose frequency rounds to it, at that tick's frequency and level, so the
+/// profile and its bands at a point the run has been are that same tick's (kept on
+/// the grid with it). Ahead of the run, where nothing was measured, they are the
+/// profile at the present level on the grid. Before, every point drew the profile at
+/// the grid frequency and the present level, so a point measured off the grid
+/// frequency on a slope, or at a lower rung of the ladder, drew outside bands it was
+/// inside (bench, 2026-12-04). Display only: the alarms and aborts are unchanged.
+fn frequency_figures(
+    d: &SineDisplay,
+    limit_of: impl Fn(u32, &[f64]) -> Option<Vec<f64>>,
+) -> Figures {
+    let v = |x: &[f32]| x.iter().map(|y| f64::from(*y)).collect::<Vec<f64>>();
+    let c = &d.sweep;
+    let x = d.grid_hz.clone();
+    let measured_at =
+        |k: usize, y: f64| d.visited.get(k).copied().unwrap_or(false) && y.is_finite();
+    // The tick's own value where the run measured the point, the profile now elsewhere.
+    // A limit channel's abort bound at the frequency each point was measured at.
+    let at_hz: Vec<f64> = (0..x.len())
+        .map(|k| {
+            let f = c.freq_hz.get(k).map_or(f64::NAN, |y| f64::from(*y));
+            if measured_at(k, f) && f > 0.0 {
+                f
+            } else {
+                x[k]
+            }
+        })
+        .collect();
+    let spec = |now: &[f32], at_tick: &[f32]| -> Vec<f64> {
+        (0..x.len())
+            .map(|k| {
+                let t = at_tick.get(k).map_or(f64::NAN, |y| f64::from(*y));
+                if measured_at(k, t) {
+                    t
+                } else {
+                    now.get(k).map_or(f64::NAN, |y| f64::from(*y))
+                }
+            })
+            .collect()
+    };
+    Figures {
+        against_time: false,
+        visited: d.visited.clone(),
+        reference: spec(&d.reference, &c.target),
+        alarm_lo: spec(&d.alarm_lo, &c.alarm_lo),
+        alarm_hi: spec(&d.alarm_hi, &c.alarm_hi),
+        abort_lo: spec(&d.abort_lo, &c.abort_lo),
+        abort_hi: spec(&d.abort_hi, &c.abort_hi),
+        measured: v(&c.measured),
+        drive: v(&c.drive_vpk),
+        cola: c.cola_vpk.as_deref().map(v),
+        thd: v(&c.thd),
+        inputs: c
+            .inputs
+            .iter()
+            .map(|i| InputCurves {
+                index: i.channel_index,
+                tracked: v(&i.tracked),
+                phase_deg: v(&i.phase_deg),
+                limit: limit_of(i.channel_index, &at_hz),
+            })
+            .collect(),
+        x,
+        ..Figures::default()
+    }
 }
 
 #[cfg(test)]
@@ -2676,6 +2982,7 @@ mod tests {
             )),
             revision: 1,
             devices: Vec::new(),
+            by: "the test".into(),
         }
     }
 
@@ -2701,6 +3008,56 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// A law call is timed on the wall clock wherever a real deadline waits on
+    /// it, and on its thread's CPU time only on a simulator at speed 0.
+    #[test]
+    fn a_law_call_is_timed_on_cpu_time_only_on_a_simulator_at_speed_0() {
+        let waited = |hardware: bool, speed: f64| {
+            let c = law_clock_for(hardware, speed);
+            let t0 = c.now_s();
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            c.now_s() - t0
+        };
+        assert!(waited(false, 0.0) < 0.010, "speed 0 charged the wait");
+        assert!(
+            waited(false, 1.0) >= 0.030,
+            "a paced simulator did not charge the wait"
+        );
+        assert!(
+            waited(true, 0.0) >= 0.030,
+            "hardware did not charge the wait"
+        );
+        assert!(
+            waited(true, 1.0) >= 0.030,
+            "hardware did not charge the wait"
+        );
+    }
+
+    #[test]
+    fn a_level_command_keeps_its_change_until_it_lands_and_for_a_bound_only() {
+        // The change lands three chunks after the command: still the command's.
+        let mut ask = Some(LevelAsk::new(-7.0));
+        for _ in 0..3 {
+            LevelAsk::age(&mut ask);
+        }
+        assert!(
+            !LevelAsk::take(&mut ask, -6.0),
+            "another level is not the command's"
+        );
+        assert!(ask.is_some());
+        assert!(LevelAsk::take(&mut ask, -7.0));
+        assert_eq!(ask, None, "a landed change is taken once");
+        assert!(!LevelAsk::take(&mut ask, -7.0));
+        // A change that never comes is given up after the bound.
+        let mut ask = Some(LevelAsk::new(-7.0));
+        for _ in 0..LEVEL_ASK_CHUNKS {
+            LevelAsk::age(&mut ask);
+        }
+        assert!(ask.is_some(), "kept for {LEVEL_ASK_CHUNKS} chunks");
+        LevelAsk::age(&mut ask);
+        assert_eq!(ask, None);
     }
 
     #[test]
@@ -2807,6 +3164,7 @@ mod tests {
         // Nothing drives in review: a level change is refused.
         let e = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::Delta(-1.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -2817,9 +3175,19 @@ mod tests {
         })
         .unwrap();
         wait_until(&r, 30, |v| v.phase == "engaged");
-        ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: true,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!(r.shared.view().held);
-        let f = ask(&r, |reply| Cmd::GoTo { hz: 300.0, reply }).unwrap();
+        let f = ask(&r, |reply| Cmd::GoTo {
+            hz: 300.0,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!((f - 300.0).abs() < 1e-9);
         let at = r.shared.view().frequency_hz.unwrap();
         assert!(
@@ -2827,21 +3195,38 @@ mod tests {
             "a go to lands within 0.5 Hz: {at}"
         );
         // Held, the frequency stays where it is over a chunk of station time.
-        ask(&r, |reply| Cmd::Hold { on: true, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: true,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         let after = r.shared.view().frequency_hz.unwrap();
         assert!((after - at).abs() < 0.01, "{at} then {after}");
-        let e = ask(&r, |reply| Cmd::GoTo { hz: 900.0, reply }).unwrap_err();
+        let e = ask(&r, |reply| Cmd::GoTo {
+            hz: 900.0,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap_err();
         assert_eq!(e.reason, Some("out_of_band"));
-        ask(&r, |reply| Cmd::Hold { on: false, reply }).unwrap();
+        ask(&r, |reply| Cmd::Hold {
+            on: false,
+            by: "the test".into(),
+            reply,
+        })
+        .unwrap();
         assert!(!r.shared.view().held);
         let level = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(0.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap();
         assert_eq!(level, 0.0);
         let e = ask(&r, |reply| Cmd::Level {
             target: LevelTarget::To(-3.0),
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -2849,6 +3234,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "kp".into(),
             value: 0.4,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -2856,6 +3242,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "blend_w".into(),
             value: 2.0,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -2863,6 +3250,7 @@ mod tests {
         let e = ask(&r, |reply| Cmd::Adjust {
             key: "nope".into(),
             value: 1.0,
+            by: "the test".into(),
             reply,
         })
         .unwrap_err();
@@ -2871,6 +3259,7 @@ mod tests {
             ask(&r, |reply| Cmd::Adjust {
                 key: "blend_w".into(),
                 value: 0.2,
+                by: "the test".into(),
                 reply,
             })
             .unwrap(),
@@ -2925,25 +3314,151 @@ mod tests {
             c["schedule"]["full_level"] = json!({"seconds": 2});
         }));
         ask(&r, |reply| Cmd::Start { ctx: ctx(), reply }).unwrap();
-        wait_until(&r, 60, |v| v.phase == "engaged");
+        // Unpaced, the run can be past `engaged` before a poll sees it: wait for it
+        // to have engaged, in whatever phase it is now.
+        wait_until(&r, 60, |v| {
+            v.state == State::Finished
+                || matches!(v.phase, "engaged" | "full_level" | "ramping_down")
+        });
         for e in [
-            ask(&r, |reply| Cmd::Reverse { reply }).unwrap_err(),
-            ask(&r, |reply| Cmd::Jog {
-                delta_hz: 5.0,
+            ask(&r, |reply| Cmd::Reverse {
+                by: "the test".into(),
                 reply,
             })
             .unwrap_err(),
-            ask(&r, |reply| Cmd::GoTo { hz: 300.0, reply }).unwrap_err(),
+            ask(&r, |reply| Cmd::Jog {
+                delta_hz: 5.0,
+                by: "the test".into(),
+                reply,
+            })
+            .unwrap_err(),
+            ask(&r, |reply| Cmd::GoTo {
+                hz: 300.0,
+                by: "the test".into(),
+                reply,
+            })
+            .unwrap_err(),
         ] {
             assert_eq!(e.reason, Some("not_a_sweep"));
             assert_eq!(e.detail.as_ref().unwrap()["test"], "dwell");
         }
         let v = wait_until(&r, 10, |v| v.figures.is_some());
         assert!(v.figures.as_ref().is_some_and(|f| f.against_time));
+        let (log, _) = r.shared.log_since(0);
+        assert!(
+            log.iter().any(|e| e.text.ends_with("to engaged")),
+            "the run engaged: {log:?}"
+        );
         ask(&r, |reply| Cmd::Abort {
             by: "the test".into(),
             reply,
         })
         .unwrap();
+    }
+
+    /// Against frequency, a point's spec is the one its measured value was held to:
+    /// the profile and bands of the tick that wrote the point (its own frequency and
+    /// level), and the profile at the present level only ahead of the run. Red before:
+    /// a point measured at -6 dB on the ladder, or off its grid frequency on a slope,
+    /// drew the present-level bands at the grid frequency and sat outside them while
+    /// the run held it inside (the watcher, bench 2026-12-04).
+    #[test]
+    fn a_measured_point_is_drawn_against_the_spec_it_was_measured_to() {
+        use hertzforge_sine::service::display::{SineCurves, SineInputCurves};
+        let nan = f32::NAN;
+        let sweep = SineCurves {
+            freq_hz: vec![105.0, 190.0, nan],
+            level_db: vec![-6.0, -6.0, nan],
+            measured: vec![0.52, 0.88, nan],
+            target: vec![0.5, 0.9, nan],
+            alarm_lo: vec![0.45, 0.8, nan],
+            alarm_hi: vec![0.56, 1.0, nan],
+            abort_lo: vec![0.35, 0.64, nan],
+            abort_hi: vec![0.7, 1.27, nan],
+            drive_vpk: vec![0.01, 0.02, nan],
+            cola_vpk: None,
+            thd: vec![0.0, 0.0, nan],
+            settling: vec![0.0, 0.0, nan],
+            inputs: vec![SineInputCurves {
+                channel_index: 1,
+                is_control: true,
+                tracked: vec![0.52, 0.88, nan],
+                phase_deg: vec![0.0, 0.0, nan],
+                rms: vec![0.37, 0.62, nan],
+                limit: None,
+            }],
+        };
+        let d = SineDisplay {
+            grid_hz: vec![100.0, 200.0, 400.0],
+            visited: vec![true, true, false],
+            reference: vec![1.0, 2.0, 4.0],
+            alarm_lo: vec![0.9, 1.8, 3.6],
+            alarm_hi: vec![1.1, 2.2, 4.4],
+            abort_lo: vec![0.7, 1.4, 2.8],
+            abort_hi: vec![1.4, 2.8, 5.6],
+            sweep,
+            history_t_s: vec![],
+            history: SineCurves::default(),
+            identification: None,
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let f = frequency_figures(&d, |_, x| {
+            asked.borrow_mut().push(x.to_vec());
+            Some(x.iter().map(|f| f / 100.0).collect())
+        });
+        assert_eq!(f.reference[..2], [0.5f32 as f64, 0.9f32 as f64]);
+        assert_eq!(f.reference[2], 4.0, "ahead of the run: the profile now");
+        for k in 0..2 {
+            assert!(
+                f.alarm_lo[k] <= f.measured[k] && f.measured[k] <= f.alarm_hi[k],
+                "point {k}: {} drawn outside its alarm band {}..{}",
+                f.measured[k],
+                f.alarm_lo[k],
+                f.alarm_hi[k]
+            );
+            assert!(f.abort_lo[k] <= f.measured[k] && f.measured[k] <= f.abort_hi[k]);
+        }
+        assert_eq!(f.alarm_hi[2], 4.4f32 as f64);
+        assert_eq!(f.x, vec![100.0, 200.0, 400.0], "drawn on the same grid");
+        assert_eq!(
+            asked.borrow()[0],
+            vec![105.0, 190.0, 400.0],
+            "a limit is evaluated where each point was measured"
+        );
+    }
+
+    /// A trip with the drive under one output step names the drive and the step in
+    /// its words and facts (bench S6a, 2026-12-04, said only "outside its abort
+    /// band"); one without says nothing of a step.
+    #[test]
+    fn a_trip_under_one_output_step_says_the_output_could_not_make_the_drive() {
+        use hertzforge_sine::service::report::{TripKind, TripRecord};
+        let mut t = TripRecord {
+            kind: TripKind::ScalarAbort {
+                side: "low".into(),
+                measured_g: 0.00308,
+                limit_g: 0.00396,
+            },
+            at_freq_hz: 40.0,
+            at_level_db: -30.0,
+            at_tick: 900,
+            drive_ceiling_vpk: None,
+            drive_vpk_under_step: Some(30.2e-6),
+            output_step_v: Some(305.18e-6),
+        };
+        let (facts, words) = trip_facts(&t, "g");
+        assert!(
+            words.ends_with(
+                "The drive, 30.2 uV pk, was under one step of the output (305 uV), so the output could not make it."
+            ),
+            "{words}"
+        );
+        assert_eq!(facts["output_step_v"].as_f64(), Some(0.0003052));
+        assert!(facts["drive_vpk_under_step"].as_f64().is_some());
+        t.drive_vpk_under_step = None;
+        t.output_step_v = None;
+        let (facts, words) = trip_facts(&t, "g");
+        assert!(!words.contains("step"), "{words}");
+        assert!(facts.get("output_step_v").is_none());
     }
 }

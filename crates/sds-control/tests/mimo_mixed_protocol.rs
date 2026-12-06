@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::Duration;
 use support::mmix::{self, controller, opts, refused_as};
-use support::{options, serve, Client};
+use support::{logged, options, record_log, serve, Client};
 
 fn golden(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -671,6 +671,16 @@ async fn mimo_mixed_a_stop_ramps_every_part_down_and_ends_operator_stop() {
         "{}",
         end["end"]
     );
+    // The proceed and the stop name the seat holder who sent them.
+    let log = record_log(&end).await;
+    let proceed = logged(&log, "action", "proceed");
+    assert_eq!(
+        proceed["text"], "Shell (controller) reviewed the identification and proceeded",
+        "{proceed}"
+    );
+    assert_eq!(proceed["data"]["by"], "Shell (controller)", "{proceed}");
+    let last = logged(&log, "outcome", "operator_stop");
+    assert_eq!(last["data"]["by"], "Shell (controller)", "{last}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

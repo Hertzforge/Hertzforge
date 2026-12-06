@@ -321,7 +321,7 @@ def import_file(path: str | os.PathLike, format: str | None = None,
         return load(run_convert.converted(path), progress=progress)
     if os.path.isdir(path):
         raise IsADirectoryError(f'{path} is a folder, not a file')
-    if path.endswith(('.hforge', '.vdyn')):
+    if os.path.splitext(path)[1].lower() in ('.hforge', '.vdyn'):
         return load(path, progress=progress)
     if format is not None:
         for imp in _IMPORTERS:

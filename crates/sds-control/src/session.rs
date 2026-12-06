@@ -19,6 +19,28 @@ pub const HEARTBEAT: Duration = Duration::from_secs(5);
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 /// Heartbeats with nothing inbound before a connection is treated as gone.
 pub const MISSED_HEARTBEATS: u32 = 3;
+/// How a run log names the sender of a stop or an abort it was never told of. Every
+/// stop and abort carries its sender from [`Session::client_name`], so a log that
+/// reads this has lost one; it never guesses a person.
+pub const UNNAMED_SENDER: &str = "a sender the run was not told of";
+/// How a run log names the service when it stops a run nobody held control of.
+pub const ORPHAN_BY: &str = "the service (nobody held control)";
+/// How a run log names the service when it stops a run as it shuts down
+/// (`Service::shutdown`). Its safe stop says so; a safe stop by anyone else is the
+/// orphan clock's.
+pub const SHUTDOWN_BY: &str = "the service (shutting down)";
+/// The senders a run log names that are no client: the service's own stops and a
+/// sender the run was never told of (schema/PROTOCOL.md, "Run Log"). A report counts
+/// none of them as a client's action.
+pub const SERVICE_SENDERS: [&str; 3] = [ORPHAN_BY, SHUTDOWN_BY, UNNAMED_SENDER];
+
+/// Words a client sent with a command (an override's acknowledgement), with how the
+/// run log names the client that sent them ([`Session::client_name`]).
+#[derive(Clone, Debug)]
+pub struct Signed {
+    pub words: String,
+    pub by: String,
+}
 
 struct Seat {
     /// The holding connection, or `None` while its holder is absent (dropped without

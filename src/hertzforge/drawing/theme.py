@@ -3,6 +3,8 @@ to know, with none of the code that draws it."""
 
 from __future__ import annotations
 
+from typing import Any
+
 LIGHT = {
     'name': 'light',
     'scene_background': '#ffffff',
@@ -128,12 +130,26 @@ def overlay_alphas(first_role: str | None,
     return 1.0, OVERLAY_ALPHA
 
 
-#: viridis, as the nine stops everything interpolates between. One
-#: color scale, one set of numbers: the app paints a moving model by
-#: displacement on it, pyqtgraph draws its MAC grids and coherence
-#: maps on it, the app icon is drawn with it, and the report is handed
-#: these very stops rather than carrying a second copy in JavaScript —
-#: so a color means one thing wherever it appears.
-VIRIDIS = ((68, 1, 84), (71, 44, 122), (59, 81, 139), (44, 113, 142),
-           (33, 144, 141), (39, 173, 129), (92, 200, 99),
-           (170, 220, 50), (253, 231, 37))
+#: viridis, as the eleven stops everything interpolates between:
+#: matplotlib's viridis at eleven even steps, the same numbers the
+#: shell paints with (ui/src/lib/viz/colormap.ts; a test compares the
+#: two). The service colors scans and time comparisons on it, and the
+#: report is handed these very stops rather than carrying a second copy
+#: in JavaScript, so a color means one thing wherever it appears.
+VIRIDIS = ((68, 1, 84), (72, 36, 117), (65, 68, 135), (53, 95, 141),
+           (42, 120, 142), (33, 145, 140), (34, 168, 132), (68, 191, 112),
+           (122, 209, 81), (189, 223, 38), (253, 231, 37))
+
+
+def viridis_rgb(at: Any) -> Any:
+    """Positions `at`, 0 to 1 (clipped), as u8 RGB on `VIRIDIS`, an
+    (len(at), 3) array: interpolated linearly between the stops and
+    rounded, as the shell's colormap reads them. The one interpolation
+    the service colors by."""
+    import numpy as np
+
+    stops = np.asarray(VIRIDIS, dtype=float)
+    place = np.clip(np.asarray(at, dtype=float), 0.0, 1.0) * (len(stops) - 1)
+    lower = np.minimum(place.astype(int), len(stops) - 2)
+    part = (place - lower)[:, None]
+    return np.rint(stops[lower] * (1 - part) + stops[lower + 1] * part).astype(np.uint8)

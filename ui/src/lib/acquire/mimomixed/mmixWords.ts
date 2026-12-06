@@ -14,8 +14,8 @@ export { errDb, hz, partValue, PART_KIND_WORDS };
 
 export const MMIX_OUTCOME_WORDS: Record<MimoMixedOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped: Nobody Held Control',
 	aborted: 'Aborted by a Protection',
 	law_fault: 'Stopped: No Usable Drive From a Control Law',
@@ -54,7 +54,7 @@ export const MMIX_STATE_WORDS: Record<string, string> = {
 export const MMIX_END_WORDS: Record<string, string> = {
 	completed: 'Completed',
 	stopped: 'Stopped',
-	operator_abort: 'Aborted by the Operator',
+	operator_abort: 'Aborted on Command',
 	drive_vpk: 'Drive Peak Abort',
 	drive_vrms: 'Drive rms Abort',
 	drive_not_finite: 'Drive Not a Number',

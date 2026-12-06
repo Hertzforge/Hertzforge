@@ -6,8 +6,9 @@ element groups, the nodes on each side of the patch where they meet,
 and how the sides are joined, rigidly or by springs with a stiffness
 normal and shear to the surface. The links are made when a model is
 built from the geometry (`fem.Model.from_geometry`), each node of the
-first side joined to the nearest node of the second, so a set can be
-edited or deleted at any time and leaves nothing behind.
+first side tied to the point of the second side's faces it lies on
+(`links`), so a set can be edited or deleted at any time and leaves
+nothing behind.
 
 `detect` finds the patches: the nodes of one group's outer faces that
 lie on another's outer faces, within a tolerance, split into the
@@ -40,10 +41,10 @@ MODES = ('rigid', 'stiffness', 'free')
 class MatedSet:
     """Two element groups joined where their surfaces mate.
 
-    Each node of the first side is tied to the nearest node of the
-    second, in a frame of its own: along the normal of the second side's
-    surface where the node lies on it, and across it, in the surface's
-    plane (shear). Each of the two is held rigidly, by a spring, or not
+    Each node of the first side is tied to the point of the second
+    side's surface it lies on, in a frame of its own: along the normal
+    of the second side's surface where the node lies on it, and across
+    it, in the surface's plane (shear). Each of the two is held rigidly, by a spring, or not
     at all.
 
     Attributes
@@ -423,6 +424,16 @@ def _support(geometry: Any, point: np.ndarray, face: tuple,
 FACING = -0.5
 
 
+def mate_tolerance(geometry: Any, groups: Any = None) -> float:
+    """How far a node may be from another group's faces and still mate, when no
+    tolerance is given: a quarter of the finest spacing of `groups`' mesh
+    (`Geometry.node_spacing`, every group when None), since parts meshed
+    separately meet much closer than that and no two nodes of one element are;
+    `Geometry.merge_tolerance` for a mesh with no spacing to read."""
+    spacing = geometry.node_spacing(groups)
+    return 0.25 * spacing if spacing else geometry.merge_tolerance()
+
+
 def detect(geometry: Any, groups: Any = None, tolerance: float | None = None) -> list[dict]:
     """The patches where the given element groups' surfaces mate.
 
@@ -444,8 +455,7 @@ def detect(geometry: Any, groups: Any = None, tolerance: float | None = None) ->
         omitted.
     tolerance : float, optional
         How far a node may be from the other's faces, as the geometry
-        holds its coordinates; a millionth of the geometry's size when
-        omitted.
+        holds its coordinates; `mate_tolerance` of `groups` when omitted.
 
     Returns
     -------
@@ -456,7 +466,7 @@ def detect(geometry: Any, groups: Any = None, tolerance: float | None = None) ->
     from .mesh import group_skin
 
     if tolerance is None:
-        tolerance = 1e-6 * float(np.linalg.norm(np.ptp(geometry.node_xyz, axis=0)) or 1.0)
+        tolerance = mate_tolerance(geometry, groups)
     chosen = (list(geometry.group_id) if groups is None else [int(g) for g in groups])
     chosen = _solid_or_plate_groups(geometry, chosen)
     skins = {g: group_skin(geometry, g) for g in chosen}
@@ -642,11 +652,15 @@ def change(geometry: Any, mate_id: int, **fields: Any) -> MatedSet:
     `normal_mode`, `shear_mode`, `normal_stiffness`, `shear_stiffness`),
     in place; refused as `add` refuses."""
     old = find(geometry, mate_id)
+    have = set(geometry.node_id.tolist())
     for key in ('nodes_a', 'nodes_b'):
         if key in fields:
             fields[key] = tuple(dict.fromkeys(int(n) for n in fields[key]))
             if not fields[key]:
                 raise ValueError('each side of mated surfaces needs a node')
+            for n in fields[key]:
+                if n not in have:
+                    raise ValueError(f'no node {n}')
     new = replace(old, **fields)
     geometry.mates[geometry.mates.index(old)] = new
     return new

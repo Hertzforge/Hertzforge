@@ -1,8 +1,10 @@
 /**
- * The labeled axes about a model: the box at the
- * model's bounds carries tick marks and values along one edge per axis, the edge on the outside
- * of the box as seen from the camera, with the axis titled by its unit. The pane projects the
- * box's corners to the screen each frame; this places the labels on the picture.
+ * The shell's one rule for linear ticks (`niceStep`, `niceTicks`), which every linear axis it labels
+ * itself takes (bars, the coherence map, the waterfall, the 3-D axes) and the spectrum's range snaps
+ * to (`snappedRange`); and the labeled axes about a model: the box at the model's bounds carries
+ * tick marks and values along one edge per axis, the edge on the outside of the box as seen from
+ * the camera, with the axis titled by its unit. The pane projects the box's corners to the screen
+ * each frame; this places the labels on the picture.
  */
 
 /** A point on the picture, in pixels from the top left. */
@@ -11,19 +13,45 @@ export interface Point {
 	y: number;
 }
 
-/** The tick values between `lo` and `hi`, at a step of 1, 2 or 5 times a power of ten that gives about `want` of them, and the decimals they are written with. */
-export function niceTicks(lo: number, hi: number, want = 4): { values: number[]; decimals: number } {
-	if (!(hi > lo) || !Number.isFinite(lo) || !Number.isFinite(hi)) return { values: [lo], decimals: 0 };
+/**
+ * The step of 1, 2 or 5 times a power of ten nearest to dividing `lo` to `hi` into `want` parts:
+ * every linear axis the shell labels itself takes its ticks at this step. `hi` above `lo`, both
+ * finite.
+ */
+export function niceStep(lo: number, hi: number, want = 4): number {
 	const raw = (hi - lo) / want;
 	const power = 10 ** Math.floor(Math.log10(raw));
 	const unit = raw / power;
-	const step = (unit < 1.5 ? 1 : unit < 3.5 ? 2 : unit < 7.5 ? 5 : 10) * power;
+	return (unit < 1.5 ? 1 : unit < 3.5 ? 2 : unit < 7.5 ? 5 : 10) * power;
+}
+
+/** The tick values between `lo` and `hi`, at a step of 1, 2 or 5 times a power of ten that gives about `want` of them (`niceStep`), and the decimals they are written with. */
+export function niceTicks(lo: number, hi: number, want = 4): { values: number[]; decimals: number } {
+	if (!(hi > lo) || !Number.isFinite(lo) || !Number.isFinite(hi)) return { values: [lo], decimals: 0 };
+	const step = niceStep(lo, hi, want);
 	const decimals = Math.max(0, -Math.floor(Math.log10(step)));
 	const values: number[] = [];
 	for (let v = Math.ceil(lo / step - 1e-9) * step; v <= hi + step * 1e-9; v += step) {
 		values.push(Number(v.toFixed(decimals)));
 	}
 	return { values, decimals };
+}
+
+/**
+ * A linear range about data from `lo` to `hi`, padded by 4% of the span each side and snapped
+ * outward to the tick step (`niceStep`, about seven parts); data that starts at or just above
+ * zero keeps zero as its floor. A single value is padded by a tenth of itself, or by one at zero.
+ */
+export function snappedRange(lo: number, hi: number): [number, number] {
+	if (lo === hi) {
+		const pad = Math.abs(lo) * 0.1 || 1;
+		return [lo - pad, hi + pad];
+	}
+	const span = hi - lo;
+	const step = niceStep(lo, hi, 7);
+	const a = lo >= 0 && lo - span * 0.04 < 0 ? 0 : Math.floor((lo - span * 0.04) / step) * step;
+	const b = Math.ceil((hi + span * 0.04) / step) * step;
+	return [a, b];
 }
 
 /** An axis's labeled edge on the picture: the box corners it runs between, by index, and the unit direction pointing away from the box, where its labels go. */

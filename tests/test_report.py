@@ -16,7 +16,7 @@ from conftest import fixture_path
 import hertzforge
 from hertzforge import io
 from hertzforge.core.report import Report, modal_template
-from hertzforge.report import render_html
+from hertzforge.report import _report_payload, render_html
 
 
 def test_blocks_move_the_way_a_drag_drops():
@@ -148,10 +148,10 @@ def test_text_placeholders_fill_from_the_live_objects(project):
     assert f'{shapes.num_shapes} modes up to '\
            f'{float(np.max(shapes.frequency)):g} Hz.' in text
     # a reference the page cannot fill never reaches a reader: the
-    # sentence holding it is left out, and the edit page marks it
+    # sentence holding it is left out, and the shell's page marks it
     # (2026-10-28; it was printed as written)
     assert 'Unresolved' not in text and '{{' not in text
-    edited = _payload(render_html(report, objects, edit=True))['blocks'][0]
+    edited = _report_payload(report, objects, edit=True)['blocks'][0]
     assert '[no value for Time.no_such_field]' in edited['html']
     assert '[no value for Nobody.num_samples]' in edited['html']
 
@@ -161,7 +161,7 @@ def test_figure_references_follow_the_numbering(project):
     figure carries right now — insert a figure above it and the
     reference renumbers itself on the next render. A sentence citing a
     figure that is not there is left out of the reading page and marked
-    on the edit page (2026-10-27; it was left as written before, and
+    on the shell's page (2026-10-27; it was left as written before, and
     reached readers as '{{figure:...}}')."""
     report = Report('R', [
         {'kind': 'text', 'text': 'See {{figure:Auto-MAC}} and '
@@ -174,7 +174,7 @@ def test_figure_references_follow_the_numbering(project):
     assert 'See Figure 1 and Table 1.' in text
     assert 'Nothing here' not in text and 'is gone' not in text, (
         'the sentence citing a missing figure is left out')
-    edited = _payload(render_html(report, project, edit=True))
+    edited = _report_payload(report, project, edit=True)
     [html] = [b['html'] for b in edited['blocks'] if b['kind'] == 'text']
     assert 'no figure starts' in html and 'is gone' in html, (
         'the editor marks it instead')
@@ -198,27 +198,18 @@ def test_markdown_renders_and_cannot_smuggle_markup():
     assert '&lt;script&gt;' in html
 
 
-def test_edit_mode_carries_the_selection_and_the_export_never_does(project):
-    """The editor's page keeps one piece of chrome — the frame on the
-    selected block and the click that selects it (2026-09-08: every act
-    is on the bar and the pane) — and the export carries none."""
-    report = modal_template(project)
-    edited = render_html(report, project, edit=True, selected=2)
-    exported = render_html(report, project)
-    assert 'qwebchannel' in edited and '__select' in edited
-    assert '"selected": 2' in edited
-    assert 'insertbar' not in edited and 'blockbar' not in edited, \
-        'no chrome in the page: the acts are on the bar'
-    assert 'qwebchannel' not in exported and 'qrc:' not in exported
-    assert '__select' not in exported and 'selected' not in _payload(exported)
+def test_the_page_carries_no_editor(project):
+    """Every act is on the shell's bar and pane, and the shell draws its own page, so the
+    written page carries no channel to an editor and no selection."""
+    page = render_html(modal_template(project), project)
+    assert 'qwebchannel' not in page and 'qrc:' not in page and '__select' not in page
+    assert 'selected' not in _payload(page)
 
 
-def test_edit_mode_keeps_unbound_blocks_as_cards(project):
+def test_the_shells_page_keeps_unbound_blocks_as_cards(project):
     report = modal_template(project)
     report.blocks[2]['source'] = 'Nobody'
-    edited = render_html(report, project, edit=True)
-    payload = json.loads(
-        edited.split('type="application/json">')[1].split('</script>')[0])
+    payload = _report_payload(report, project, edit=True)
     kinds = [b['kind'] for b in payload['blocks']]
     assert 'unbound' in kinds, 'a slot to rebind, not a silent hole'
     assert all('index' in b for b in payload['blocks']), \
@@ -333,9 +324,30 @@ def test_the_insert_menu_offers_the_time_quantities_that_exist(project):
     assert ('time:force', 'Time (Force)') in options
     # the editor's Insert menu offers them (test_report_bar); the page
     # no longer carries an insert bar of its own
-    payload = _payload(render_html(
-        Report('R'), dict(project, Time=time), edit=True))
+    payload = _report_payload(Report('R'), dict(project, Time=time), edit=True)
     assert 'inserts' not in payload
+
+
+def test_a_plot_names_its_y_axis_with_the_quantity_and_its_unit():
+    """The page reads a label as "name [unit]" (`report.views.axis_of`); a label of the
+    unit alone was read as an axis named "G" with no unit. A complex part is named
+    before the unit, so the unit still reads."""
+    from hertzforge.core.data import Frf, TimeHistory
+    from hertzforge.report.views import axis_of
+
+    time = TimeHistory(np.linspace(0, 1, 50), np.ones((1, 50)), response_dof=['1X+'])
+    time.define_units({0: 'g'})
+    frf = Frf(np.linspace(1.0, 50.0, 50), np.full((1, 50), 1 + 1j),
+              response_dof=['1X+'], reference_dof=['2X+'],
+              ordinate_dim=['acceleration/force'])
+    blocks = _payload(render_html(Report('R', [
+        {'kind': 'plot', 'source': 'Time', 'mode': 'curves', 'caption': ''},
+        {'kind': 'plot', 'source': 'FRF', 'mode': 'curves', 'component': 'real',
+         'caption': ''}]), {'Time': time, 'FRF': frf}))['blocks']
+    assert blocks[0]['ylabel'] == 'acceleration [g]'
+    assert axis_of(blocks[0]['ylabel'], False)['unit'] == 'g'
+    assert blocks[1]['ylabel'].startswith('acceleration (real) [')
+    assert axis_of(blocks[1]['ylabel'], False)['unit'] is not None
 
 
 def test_frf_component_blocks_read_the_complex_data_four_ways(project):
@@ -593,7 +605,7 @@ def _stage_figures_of(objects, name, **extra):
 def test_the_stage_payload_is_the_apps_own_stage(project):
     """The report's 3-D figure and the app's 3-D view are one
     normalization (`viz.waterfall.stage_curves`) and one opening view
-    (`stage_basis`, derived from `place_camera`) — a figure that
+    (`stage_basis`) — a figure that
     staged its data differently would be a second picture of one
     measurement (Brandon, 2026-08-23)."""
     import numpy as np
@@ -1137,6 +1149,26 @@ def test_the_front_matter_draws_a_dof_scene_per_quantity_the_run_holds():
             if b.get('dofs')]
     assert [b['dofs'] for b in bare] == ['voltage', 'force', 'acceleration'], \
         'nothing to ask: the slots stay'
+
+
+def test_a_scalogram_of_a_channel_holding_a_nan_draws_no_figure():
+    """The transform refuses a sample that is not a number; the report
+    leaves the figure out, as it does for a record with no sample rate,
+    and the rest of the document is still built."""
+    from hertzforge.core.data import TimeHistory
+
+    t = np.arange(2048) / 1024.0
+    values = np.sin(2 * np.pi * 100.0 * t)
+    values[50] = np.nan
+    history = TimeHistory(t, values[None, :], response_dof=['101Z+'],
+                          ordinate_dim='acceleration')
+    report = Report('R', [
+        {'kind': 'plot', 'source': 'Time History', 'mode': 'scalogram',
+         'select': 'dim:acceleration', 'caption': 'Scalogram'}])
+    payload = json.loads(render_html(
+        report, {'Time History': history}).split(
+        'type="application/json">')[1].split('</script>')[0])
+    assert 'sheet' not in json.dumps(payload['blocks'])
 
 
 def test_the_scalogram_figure_says_when_it_thinned_time():

@@ -397,3 +397,49 @@ def test_they_all_agree_when_there_is_no_noise():
     levels = _levels(history)
     assert max(levels.values()) - min(levels.values()) < 1e-9
     assert abs(levels['Hv'] - 3.0) < 1e-9
+
+
+@pytest.mark.parametrize('method', TimeHistory.FRF_METHODS)
+def test_a_reference_that_recorded_nothing_is_refused_by_name(method):
+    """Read on, a dead reference gave H1 zero, H2 infinite and Hv minus
+    infinity at every line, each looking like a measurement."""
+    history, _gains = shaken(drives=1)
+    values = np.array(history.ordinate)
+    values[3] = 0.0
+    dead = TimeHistory(history.abscissa, values,
+                       response_dof=list(history.response_dof),
+                       ordinate_dim=list(history.ordinate_dim))
+    dead.averaging = history.averaging
+    with pytest.raises(ValueError, match=r'reference channel 200Z\+ \(force\) '
+                                         'recorded nothing'):
+        dead.compute_frfs(method=method)
+
+
+def _uneven():
+    """The responses captured twice and the force once."""
+    history, _gains = shaken(drives=1, samples=8192)
+    values = np.array(history.ordinate)
+    return TimeHistory(history.abscissa, np.vstack([values, values[:3]]),
+                       response_dof=[*history.response_dof,
+                                     *history.response_dof[:3]],
+                       ordinate_dim=[*history.ordinate_dim,
+                                     *history.ordinate_dim[:3]])
+
+
+def test_channels_with_unequal_captures_are_refused_by_name():
+    """A cross spectrum pairs channels frame by frame; a channel with one
+    capture against channels with two has no partner for its second.
+    numpy failed here with a shape error that named no channel."""
+    uneven = _uneven()
+    with pytest.raises(ValueError, match=r'same captures.*200Z\+ \(force\) '
+                                         r'holds 1 and 100Z\+ '
+                                         r'\(acceleration\) holds 2'):
+        uneven.compute_frfs()
+
+
+def test_a_cpsd_of_unequal_captures_is_refused_not_broadcast():
+    """One capture against two broadcast into a cross spectrum of frames
+    that never played together, with no error."""
+    with pytest.raises(ValueError, match=r'a CPSD needs every channel to '
+                                         'hold the same captures'):
+        _uneven().compute_cpsds()

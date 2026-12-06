@@ -217,3 +217,48 @@ def test_the_tag_workflow_follows_with_this_script_and_decides_with_the_tool():
     desktop = (ROOT / '.github' / 'workflows' / 'desktop.yml').read_text(encoding='utf-8')
     assert 'workflow_dispatch:' in desktop
     assert "if: startsWith(github.ref, 'refs/tags/v')" in desktop
+
+
+GIT = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import sys
+    args = sys.argv[1:]
+    if args[0] == 'show':
+        print('[project]\\nversion = "0.1.34"')
+    elif args[0] not in ('status', 'fetch'):
+        sys.exit('the stand-in git has no answer for: ' + ' '.join(args))
+    ''')
+
+
+def open_request(tmp_path, *args):
+    """Run the script (by default as a maintainer does to open a version pull
+    request) with origin/main at 0.1.34, against a `git` that answers only the
+    questions asked before the version is judged and a `gh` that answers none."""
+    for name, text in (('git', GIT), ('gh', '#!/bin/sh\nexit 3\n')):
+        tool = tmp_path / name
+        tool.write_text(text, encoding='utf-8')
+        tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
+    notes = tmp_path / 'notes.md'
+    notes.write_text('notes\n', encoding='utf-8')
+    env = {**os.environ, 'PATH': f'{tmp_path}{os.pathsep}{os.environ["PATH"]}'}
+    args = args if len(args) > 1 else (*args, str(notes))
+    return subprocess.run(['bash', str(SCRIPT), *args], env=env, cwd=tmp_path,
+                          capture_output=True, text=True, timeout=60, check=False)
+
+
+@pytest.mark.parametrize('version', ['0.1.035', '0.02.0', '01.0.0'])
+def test_a_version_with_a_leading_zero_is_refused_before_anything_is_asked(tmp_path, version):
+    # The tag workflow refuses it after the merge (tools/release_decision.py), so
+    # the pull request that would carry it is never opened.
+    for done in (open_request(tmp_path, '--check', version),
+                 open_request(tmp_path, '--follow', version),
+                 open_request(tmp_path, version)):
+        assert done.returncode == 1
+        assert f"the version '{version}' is not X.Y.Z (three numbers, no leading zeros)" \
+            in done.stderr
+
+
+def test_a_version_not_after_main_is_refused_by_the_same_rule(tmp_path):
+    done = open_request(tmp_path, '0.1.33')
+    assert done.returncode == 1
+    assert '0.1.33 is not after 0.1.34: a version only goes up' in done.stderr

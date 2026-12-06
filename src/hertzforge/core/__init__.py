@@ -4,9 +4,7 @@ The geometry, the data arrays, the shapes, the channel tables and the
 computations on them. All of it works the same in a script, in a
 notebook and in the app, because none of it depends on where it is
 used; the app displays these objects and does not hold its own copy
-of them. The guide's [The objects](../guide/objects.md) describes each
-kind of object (what it stores, where it comes from, what can be done
-with it) and links back here for the signatures.
+of them.
 """
 
 from . import fem, mesh

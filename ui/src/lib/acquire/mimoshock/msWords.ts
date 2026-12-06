@@ -24,8 +24,8 @@ import { db, type LevelStatus } from '../words';
 
 export const MS_OUTCOME_WORDS: Record<MimoShockOutcome, string> = {
 	completed: 'Completed',
-	operator_stop: 'Stopped by the Operator',
-	operator_abort: 'Aborted by the Operator',
+	operator_stop: 'Stopped on Command',
+	operator_abort: 'Aborted on Command',
 	safe_stop: 'Stopped by a Guard',
 	aborted: 'Aborted by a Protection',
 	not_converged: 'Stopped: A Level Did Not Pass',
@@ -100,9 +100,7 @@ const END_REASON_WORDS: Record<string, string> = {
 	limit_abort: 'A limit channel went over its abort peak.',
 	kinematics: "A control's velocity or displacement went over its limit.",
 	low_coherence: 'Identification held the run: a control was not measured with enough coherence.',
-	reference_out_of_band: "Identification held the run: too little of a target's energy is on lines that can be trusted.",
-	operator_stop: 'Stopped by the operator.',
-	operator_abort: 'Aborted by the operator.'
+	reference_out_of_band: "Identification held the run: too little of a target's energy is on lines that can be trusted."
 };
 
 /** The run's end in a sentence a person can act on: what happened, and where it happened. */

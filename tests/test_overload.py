@@ -30,8 +30,7 @@ from hertzforge.core.overload import (
     OVERLOADS,
     STEP_DB,
     channel_overload,
-    headroom_rows,
-    notes_for,
+    overload_check,
     range_in_unit,
     table_full_scales,
 )
@@ -364,10 +363,6 @@ def test_a_channel_with_no_range_is_not_judged(run):
     assert check.channels[1].reason == 'no range given'
     assert check.channels[1].flags() == {}
     assert check.describe().endswith('2 channels with no range.')
-    assert notes_for(check) == {1: 'no range: no range given',
-                                2: 'no range: no range given'}
-    rows = headroom_rows(check)
-    assert rows[0][0] == '1Z+' and np.isnan(rows[1][1])
 
 
 def test_one_range_serves_every_channel(run):
@@ -450,9 +445,6 @@ def test_a_channel_of_zeros_is_not_read_and_never_passes(clean):
         'All 1 channel inside their ranges, at +6 dB as well. Not read: '
         '2Z+, zero throughout: a dead channel has no peak to read against '
         'its range.')
-    assert notes_for(check) == {1: 'not read: zero throughout: a dead '
-                                   'channel has no peak to read against its '
-                                   'range'}
     alone = channel_overload(np.zeros(64), RATE, 25.0)
     assert alone.statistics is None and alone.flags() == {}
 
@@ -473,6 +465,15 @@ def test_one_sample_not_finite_is_said_and_left_out(clean):
 def test_an_empty_selection_is_refused(run):
     with pytest.raises(ValueError, match='no channel asked for'):
         run.overload_check(25.0 * G, records=[])
+
+
+def test_an_unevenly_sampled_record_is_refused_not_read_as_empty_channels(run):
+    uneven = TimeHistory(np.asarray(run.abscissa) ** 1.01, run.ordinate,
+                         response_dof=list(run.response_dof),
+                         ordinate_dim=list(run.ordinate_dim),
+                         ordinate_unit=['g'] * 3)
+    with pytest.raises(ValueError, match='^A sample rate needs evenly spaced time samples'):
+        overload_check(uneven, 25.0 * G)
 
 
 def test_a_record_whose_clock_starts_late_reads_the_same(run):

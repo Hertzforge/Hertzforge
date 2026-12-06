@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::Duration;
 use support::mmix::{self, controller, opts};
-use support::{serve, Client};
+use support::{assert_sent_by, record_log, serve, Client};
 
 async fn client() -> Client {
     let mut o = opts(Duration::from_secs(600));
@@ -157,6 +157,18 @@ async fn mimo_mixed_runs_by_hand_through_the_wire_to_a_complete_folder() {
     for word in ["level", "hold", "resume", "t2"] {
         assert!(log.contains(word), "the log never says {word}:\n{log}");
     }
+    // Every command logged names the seat holder that sent it.
+    assert_sent_by(
+        &record_log(&end).await,
+        &[
+            ("event", "arm"),
+            ("action", "level"),
+            ("action", "hold"),
+            ("action", "resume"),
+            ("action", "part"),
+        ],
+        "Shell (controller)",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -230,6 +242,11 @@ async fn mimo_mixed_switched_to_manual_reaches_full_level_by_hand_and_completes(
         log.lines()
             .any(|l| l.contains("\"mode\"") && l.contains("\"manual\"")),
         "the log never records the switch to manual:\n{log}"
+    );
+    assert_sent_by(
+        &record_log(&end).await,
+        &[("action", "mode"), ("action", "level")],
+        "Shell (controller)",
     );
 }
 

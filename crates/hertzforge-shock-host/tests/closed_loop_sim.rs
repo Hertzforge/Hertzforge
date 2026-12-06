@@ -50,11 +50,16 @@ fn config(spec: ClassicalPulseSpec) -> ClassicalTestConfig {
 }
 
 fn service(cfg: ClassicalTestConfig, plant: SimConfig, tag: &str) -> Svc {
+    noisy_service(cfg, plant, tag, 0.0)
+}
+
+/// [`service`] with `noise` EU rms per sample on the measured response.
+fn noisy_service(cfg: ClassicalTestConfig, plant: SimConfig, tag: &str, noise: f64) -> Svc {
     #[allow(deprecated)]
     let table = ChannelTable::nonuniform_default_8ch();
     let backend = plant
         .sample_rate_hz(FS)
-        .noise_level(0.0)
+        .noise_level(noise)
         .shared_clock(true)
         .build();
     let firer = BackendPulseFirer::new(
@@ -190,6 +195,61 @@ fn an_identification_error_is_corrected_within_the_first_rung() {
     assert!(n <= 8 && level == -12.0, "first pass {n} at {level}");
     assert!(n > 1, "the first pulse is the uncorrected one");
     assert_eq!(s.state(), RunState::Stopped, "{:?}", s.trip());
+}
+
+/// The first pulse on a wire through `noise` EU rms of response noise, the
+/// identification 32 s long: the identification's band-mean coherence, and the
+/// first pulse's drive peak (V) and measured over commanded peak.
+fn first_pulse_through_noise(noise: f64) -> (f64, f64, f64) {
+    let mut cfg = config(spec(ClassicalShape::HalfSine, 11.0));
+    cfg.control.as_mut().unwrap().sysid.duration_s = 32.0;
+    let s = run(noisy_service(
+        cfg,
+        SimConfig::new()
+            .resonances(Vec::new())
+            .feedthrough(1.0)
+            .seed(0x5E_ED_0C_0E),
+        &format!("noise-{noise}"),
+        noise,
+    ));
+    let data = s.report_data();
+    let coherence = data.identification.as_ref().unwrap().coherence_mean;
+    let first = &data.pulses[0];
+    (
+        coherence,
+        first.drive_vpk.unwrap(),
+        first.peak_ratio.unwrap(),
+    )
+}
+
+/// The seed's drive is the pulse through the inverse of the identified gain.
+/// Read as `sqrt(Gyy/Gxx)`, response noise puts that gain high by
+/// `1/sqrt(coherence)`, which the 0.9 per-bin floor lets through, and the first
+/// pulse plays that much low: at band coherence 0.9155 the drive was -0.445 dB
+/// and the measured peak -0.400 dB from the clean run's. The H1 estimate
+/// `|Gxy|/Gxx` is not biased by it (-0.070 and -0.027 dB).
+#[test]
+fn response_noise_does_not_lower_the_first_pulse() {
+    let (_, clean_drive, clean_peak) = first_pulse_through_noise(1e-4);
+    let (coh, drive, peak) = first_pulse_through_noise(0.017);
+    let drive_db = 20.0 * (drive / clean_drive).log10();
+    let peak_db = 20.0 * (peak / clean_peak).log10();
+    eprintln!(
+        "coherence {coh:.4}: drive {drive:.4} V pk ({drive_db:+.3} dB), \
+         peak ratio {peak:.4} ({peak_db:+.3} dB) against the clean run's"
+    );
+    assert!(
+        (0.9..0.95).contains(&coh),
+        "band coherence {coh:.4}: the case needs it over the floor and under 0.95"
+    );
+    assert!(
+        drive_db.abs() < 0.15,
+        "the first pulse's drive is {drive_db:+.3} dB from the clean run's"
+    );
+    assert!(
+        peak_db.abs() < 0.15,
+        "the first pulse's peak is {peak_db:+.3} dB from the clean run's"
+    );
 }
 
 #[test]

@@ -86,7 +86,8 @@ DIFFERENTIATED = {value: key for key, value in INTEGRATED.items()}
 DRIFT_CORNER = 2.0
 
 
-def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -> np.ndarray:
+def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None,
+                         every: int = 1) -> np.ndarray:
     """`scipy.signal.sosfiltfilt` over a record's channels, one channel
     per thread.
 
@@ -101,6 +102,15 @@ def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -
     result is written. The rows go through the threads a few at a time and
     each result is written as it comes, so a long record holds no more
     than a few filtered rows beside its input and output.
+
+    `every` keeps every `every`-th sample of each filtered row along
+    `axis`, the values of filtering and then decimating to the bit. A
+    record decimated after its filter (`resample`) is then never held
+    filtered at the full rate: only the rows in flight are, each taking
+    about three rows of working space, and for such a call at most a
+    quarter of the record's rows (and no more than eight) are in flight
+    at once, so for a record of four rows or more the working space
+    stays under the record's own size.
     """
     # Threaded on 2026-10-01 (Brandon: use the cores).
     from scipy.signal import sosfiltfilt
@@ -109,15 +119,24 @@ def threaded_sosfiltfilt(sos: Any, rows: Any, axis: int = -1, out: Any = None) -
     if rows.ndim < 2 or axis not in (-1, rows.ndim - 1) or rows.shape[0] < 2 \
             or rows.size < 1_000_000:
         result = sosfiltfilt(sos, rows, axis=axis)
+        if every > 1:
+            result = result[(slice(None),) * (axis % rows.ndim) + (slice(None, None, every),)]
         if out is None:
             return result
         out[...] = result
         return out
+
+    def one(row: np.ndarray) -> np.ndarray:
+        filtered = sosfiltfilt(sos, row)
+        # a copy, so the row filtered at the full rate is let go here
+        return filtered if every == 1 else filtered[::every].copy()
+
     pool = _filter_pool()
     step = 2 * pool._max_workers
+    if every > 1:
+        step = min(step, max(1, rows.shape[0] // 4))
     for first in range(0, rows.shape[0], step):
-        for k, row in enumerate(pool.map(lambda row: sosfiltfilt(sos, row),
-                                         rows[first:first + step]), start=first):
+        for k, row in enumerate(pool.map(one, rows[first:first + step]), start=first):
             if out is None:
                 out = np.empty((rows.shape[0], *row.shape), dtype=row.dtype)
             out[k] = row
@@ -225,8 +244,8 @@ def design(filtering: Filtering, sample_rate: float) -> Any:
     `scipy.signal.butter`.
 
     This is the one place a `Filtering` becomes a scipy design:
-    filtering a record, the response plot and the GUI previews all take
-    their sections from here, so they agree on what the settings mean.
+    filtering a record, the response plot and the service's previews all
+    take their sections from here, so they agree on what the settings mean.
     An edge at or above the Nyquist frequency raises ValueError here,
     so every caller refuses it the same way.
     """
@@ -270,6 +289,28 @@ def carrying_marks(source: Any, result: Any) -> Any:
     return result
 
 
+def refuse_non_finite(data: TimeHistory, rows: np.ndarray,
+                      records: list[int], spread: str) -> None:
+    """Raise `ValueError` naming the first record of `records` (one per
+    row of `rows`) holding a sample that is not a finite number, and the
+    sample: `spread` says what the computation would make of it. When
+    more than that one sample is not a number, the message goes on to
+    give how many there are and every record that holds one."""
+    bad = np.argwhere(~np.isfinite(rows))
+    if len(bad):
+        row, sample = (int(k) for k in bad[0])
+        i = records[row]
+        more = ''
+        if len(bad) > 1:
+            held = [records[int(k)] for k in np.unique(bad[:, 0])]
+            more = (f'; {len(bad)} samples are not numbers, in '
+                    + ', '.join(f'record {k + 1} ({data.record_label(k)})' for k in held))
+        raise ValueError(
+            f'record {i + 1} ({data.record_label(i)}) has a sample that is not a '
+            f'number (sample {sample + 1}, at {float(data.abscissa[sample]):g} s), '
+            f'which {spread}{more}')
+
+
 def filtered(data: TimeHistory, filtering: Filtering) -> TimeHistory:
     """The record through its filter, every channel, zero phase.
 
@@ -287,11 +328,8 @@ def filtered(data: TimeHistory, filtering: Filtering) -> TimeHistory:
     rate = data.sample_rate       # raises on uneven sampling, correctly
     sos = design(filtering, rate)
     rows = np.real(data.ordinate)
-    bad = np.flatnonzero(~np.isfinite(rows).all(axis=-1))
-    if len(bad):
-        raise ValueError(f'record {bad[0] + 1} ({data.record_label(int(bad[0]))}) has a sample '
-                         f'that is not a number, which the filter would spread over the '
-                         f'whole channel')
+    refuse_non_finite(data, rows, list(range(data.num_records)),
+                      'the filter would spread over the whole channel')
     result = TimeHistory(
         data.abscissa, threaded_sosfiltfilt(sos, rows), **data.record_fields())
     return carrying_marks(data, result)
@@ -340,7 +378,9 @@ def integrate(data: TimeHistory,
     Records of quantities the chain cannot take (forces, voltages,
     anything undefined) are left out of the result. A record with no
     acceleration or velocity channels is refused, as is a drift corner
-    that is not between zero and Nyquist.
+    that is not between zero and Nyquist, and a channel holding a sample
+    that is not a finite number, which the running sum would carry to
+    every later sample (and the mean removal to every sample).
     """
     from scipy.integrate import cumulative_trapezoid
     from scipy.signal import butter
@@ -356,6 +396,8 @@ def integrate(data: TimeHistory,
             f'the drift corner ({drift_corner:g} Hz) must sit between '
             f'zero and the Nyquist frequency ({rate / 2.0:g} Hz)')
     rows = np.real(data.ordinate[kept])
+    refuse_non_finite(data, rows, kept,
+                      'integrating would spread through the channel')
     if drift_corner is not None:
         rows = rows - rows.mean(axis=-1, keepdims=True)
     rows = cumulative_trapezoid(rows, dx=1.0 / rate, initial=0.0, axis=-1)

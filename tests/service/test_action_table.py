@@ -923,3 +923,39 @@ def test_modal_test_estimate_again_is_ready_only_on_a_modal_test_runs_frames(ric
     assert not found['ready']
     assert found['reason'] == 'It needs a reference and a response channel'
     assert _refusal(state.project, found['id'], {'source': frames})
+
+
+def test_drive_points_picks_the_drive_point_records_and_asks_nothing(plate, validate):
+    # the act picks in the tree what it finds, among the records picked or every record of an
+    # object picked whole, so a shape set picked next resynthesizes those records alone
+    from hertzforge.core.data import drive_point_records
+
+    name = named(plate, 'frf')
+    frf = plate.project[name]
+    found = drive_point_records(frf)
+    assert 0 < len(found) < int(frf.num_records)
+    current = column(table(plate, name, validate=validate), 'frf')
+    drive = next(r for r in current['rows'] if r['id'] == 'project.drive_points')
+    assert drive['ready'] and drive['picks'] == {name: found}
+    others = [r for r in range(int(frf.num_records)) if r not in found]
+    among = [found[0], others[0]]
+    picked = column(table(plate, name, records={name: among}), 'frf')
+    drive = next(r for r in picked['rows'] if r['id'] == 'project.drive_points')
+    assert drive['picks'] == {name: [found[0]]}, 'only those among the records picked'
+    none = column(table(plate, name, records={name: others[:2]}), 'frf')
+    drive = next(r for r in none['rows'] if r['id'] == 'project.drive_points')
+    assert not drive['ready'] and 'picks' not in drive
+    assert drive['reason'] == 'It has no drive points among the records picked'
+
+
+def test_drive_points_of_a_density_with_no_references_says_why(plate):
+    f = np.arange(0.0, 100.0, 5.0)
+    plate.project.add('Autos', Psd(f, np.ones((2, len(f))), response_dof=['1X+', '2X+'],
+                                   ordinate_dim='acceleration**2/frequency'))
+    try:
+        current = column(table(plate, 'Autos'), projects.kind_of(plate.project['Autos']))
+        drive = next(r for r in current['rows'] if r['id'] == 'project.drive_points')
+        assert not drive['ready'] and drive['reason'] == 'It has no references'
+        assert 'picks' not in drive
+    finally:
+        plate.project.remove('Autos')

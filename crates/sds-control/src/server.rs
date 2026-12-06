@@ -20,7 +20,7 @@ use crate::random::run::{self as rrun, ArmContext, Cmd, LevelTarget, RunPlan, Ru
 use crate::random::subscribe::{self, Subscription};
 use crate::random::view::{self, RunView, State, StationRef};
 use crate::random::RandomRun;
-use crate::session::{self, ConnId, Session};
+use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
 use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
 use crate::table::{self, StationContext, Table};
@@ -1591,7 +1591,7 @@ impl Service {
                 if m.is_live() {
                     m.stop(
                         crate::mimo::driver::StopOutcome::SafeStop,
-                        "the service (nobody held control)",
+                        crate::session::ORPHAN_BY,
                     );
                 }
             }
@@ -1620,7 +1620,7 @@ impl Service {
                 mimo_sine_methods::stop_mimo_sine(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1629,37 +1629,37 @@ impl Service {
                 mimo_twr_methods::stop_mimo_twr(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
             }
             if let Some(s) = playback {
-                playback_methods::stop_playback(&s, "the service (nobody held control)".into());
+                playback_methods::stop_playback(&s, crate::session::ORPHAN_BY.into());
             }
             if let Some(s) = modal {
-                modal_test_methods::end_modal_test(&s, "the service (nobody held control)".into());
+                modal_test_methods::end_modal_test(&s, crate::session::ORPHAN_BY.into());
             }
             if let Some(s) = recorder {
                 recorder_methods::stop_recorder(
                     &s,
                     false,
                     "safe_stop",
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                 );
             }
             if let Some(s) = explorer {
                 explorer_methods::stop_explorer(
                     &s,
                     hertzforge_explorer_host::StopCause::SafeStop,
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                 );
             }
             if let Some(s) = twr {
                 twr_methods::stop_twr(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1668,7 +1668,7 @@ impl Service {
                 mimo_mixed_methods::stop_mimo_mixed(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1677,7 +1677,7 @@ impl Service {
                 mixed_methods::stop_mixed(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1686,7 +1686,7 @@ impl Service {
                 sine_methods::stop_sine(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1695,7 +1695,7 @@ impl Service {
                 shock_methods::stop_shock(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1704,7 +1704,7 @@ impl Service {
                 srs_methods::stop_srs(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
@@ -1713,19 +1713,13 @@ impl Service {
                 mimo_shock_methods::stop_mimo_shock(
                     &s,
                     Some("safe_stop"),
-                    "the service (nobody held control)".into(),
+                    crate::session::ORPHAN_BY.into(),
                     false,
                 )
                 .await;
             }
             if let Some(run) = random {
-                stop_run(
-                    &run,
-                    "safe_stop",
-                    "the service (nobody held control)".into(),
-                    false,
-                )
-                .await;
+                stop_run(&run, "safe_stop", crate::session::ORPHAN_BY.into(), false).await;
             }
         }
     }
@@ -2257,6 +2251,32 @@ impl Service {
                 };
                 m.controller_lost(&format!("{name} {how}"));
             }
+            // The continuous modules keep driving with nobody in control until the
+            // orphan clock stops them. Their logs said nothing until that stop, 30 s
+            // later (bench S6, sine-0007, 2026-12-04), so the record could not show
+            // when control was lost or by whom.
+            let name = inner.session.client_name(conn.id, &conn.peer);
+            let how = if goodbye {
+                "closed its connection"
+            } else {
+                "went without a goodbye"
+            };
+            let text = format!(
+                "controller lost: {name} {how}; the run goes on, and stops with its \
+                 controlled stop in {} s unless control is claimed",
+                protocol::num(inner.session.timeout().as_secs_f64())
+            );
+            let data = json!({"action": "controller_lost", "by": name});
+            macro_rules! lost {
+                ($($run:ident),*) => {$(
+                    if let Some(s) = &inner.$run {
+                        if s.view().state.is_live() {
+                            s.shared.add_log_data("note", text.clone(), Some(data.clone()));
+                        }
+                    }
+                )*};
+            }
+            lost!(sine, random, mixed, mimo_sine, mimo_mixed);
         }
         let now = Instant::now();
         let live = inner.any_live();
@@ -2745,6 +2765,22 @@ impl Service {
                 let who = inner.session.client_name(conn.id, &conn.peer);
                 m.controller_back(&who);
             }
+            let who = inner.session.client_name(conn.id, &conn.peer);
+            let data = json!({"action": "controller_back", "by": who});
+            macro_rules! back {
+                ($($run:ident),*) => {$(
+                    if let Some(s) = &inner.$run {
+                        if s.view().state.is_live() {
+                            s.shared.add_log_data(
+                                "note",
+                                format!("controller back: {who}"),
+                                Some(data.clone()),
+                            );
+                        }
+                    }
+                )*};
+            }
+            back!(sine, random, mixed, mimo_sine, mimo_mixed);
         }
         if let Some(s) = &inner.shock {
             if s.shared.signals.held() {
@@ -3123,6 +3159,7 @@ impl Service {
             remaining_at_level_s: None,
             alarm: false,
             feasibility: None,
+            checks: None,
             end: None,
             loops: 0,
             control_rms_g: None,
@@ -3176,7 +3213,12 @@ impl Service {
     }
 
     /// What a run arms on now: the current table and the selected station.
-    fn arm_context(&self, inner: &Inner, run: &RandomRun) -> Result<ArmContext, MethodError> {
+    fn arm_context(
+        &self,
+        inner: &Inner,
+        run: &RandomRun,
+        conn: &Conn,
+    ) -> Result<ArmContext, MethodError> {
         inner.table.arm_gate()?;
         let report = table::validate(&inner.table.table, &inner.ctx());
         if !report.errors.is_empty() {
@@ -3206,6 +3248,7 @@ impl Service {
             bind: self.opts.bind.clone(),
             revision: inner.table.revision,
             devices: inner.stations.devices().to_vec(),
+            by: inner.session.client_name(conn.id, &conn.peer),
         })
     }
 
@@ -3274,13 +3317,20 @@ impl Service {
                 )
                 .with_detail(json!({ "run_id": id })));
             }
-            let ctx = self.arm_context(&inner, &run)?;
+            let ctx = self.arm_context(&inner, &run, conn)?;
             (run, ctx)
         };
         if start {
             run.ask(|reply| Cmd::Start { ctx, reply }, ARM_WAIT).await?;
             self.spawn_live(run.clone());
         } else {
+            let ack = match ack {
+                Some(words) => Some(Signed {
+                    words,
+                    by: self.sender(conn).await,
+                }),
+                None => None,
+            };
             run.ask(|reply| Cmd::Arm { ack, ctx, reply }, ARM_WAIT)
                 .await?;
         }
@@ -3353,16 +3403,20 @@ impl Service {
         inner.need_run()
     }
 
+    /// How the run log names the client on `conn` as the sender of a command: the
+    /// seat holder by the name it claimed with, anyone else by its address.
+    pub(crate) async fn sender(&self, conn: &Conn) -> String {
+        let inner = self.inner.lock().await;
+        inner.session.client_name(conn.id, &conn.peer)
+    }
+
     async fn random_proceed(&self, conn: &Conn) -> Result<Value, MethodError> {
         let run = self.controlled_run(conn).await?;
         let v = run.view();
         if v.state != State::Review {
             return Err(wrong_state(&v, "Proceeding"));
         }
-        let by = {
-            let inner = self.inner.lock().await;
-            inner.session.client_name(conn.id, &conn.peer)
-        };
+        let by = self.sender(conn).await;
         run.ask(|reply| Cmd::Proceed { by, reply }, wait_for(&run))
             .await?;
         Ok(view::state_json(Some(&run.view())))
@@ -3398,8 +3452,9 @@ impl Service {
         if !(v.state == State::Running && matches!(v.phase, "engaged" | "full_level")) {
             return Err(wrong_state(&v, "A level change"));
         }
+        let by = self.sender(conn).await;
         let level = run
-            .ask(|reply| Cmd::Level { target, reply }, wait_for(&run))
+            .ask(|reply| Cmd::Level { target, by, reply }, wait_for(&run))
             .await?;
         Ok(json!({"level_db": protocol::num(rconfig::round(level, 2))}))
     }
@@ -3425,7 +3480,8 @@ impl Service {
             return Err(wrong_state(&v, "Changing the ladder mode"));
         }
         if v.mode != mode {
-            run.ask(|reply| Cmd::Mode { mode, reply }, wait_for(&run))
+            let by = self.sender(conn).await;
+            run.ask(|reply| Cmd::Mode { mode, by, reply }, wait_for(&run))
                 .await?;
         }
         Ok(json!({"mode": view::mode_name(mode)}))

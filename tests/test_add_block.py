@@ -129,15 +129,6 @@ def test_adding_many_elements_keeps_one_family_per_block():
     assert not geometry.mixed_groups()
 
 
-def _cross(project):
-    """Two bars crossing at the origin: an X cross-section, its overlap a
-    cell of eight bricks both bars mesh."""
-    g = project.new_geometry(unit='in')
-    mesh.join(project[g], mesh.block((-2, -0.5, 0), (4, 0, 0), (0, 1, 0), (0, 0, 1),
-                                     0.5, 'a', unit='in'))
-    return g
-
-
 def test_merging_nodes_makes_elements_on_the_same_nodes_one():
     """Bars meshed apart and tied after: the merge leaves two bricks in
     every overlap cell, and makes each pair one, the earlier."""

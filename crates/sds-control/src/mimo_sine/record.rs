@@ -14,6 +14,7 @@
 use super::config::{schedule_json, test_json, tracking_json, WireMsine};
 use crate::protocol::num;
 use crate::random::record as rrec;
+use crate::record::outcome::{FullLevelClock, Judged, Outcome, Points};
 use crate::record::{tap::TapLink, ArrayValues, Begin, ResultArray, StreamSpec};
 use crate::sine::record::{profile_json, resolve_grid};
 use crate::station::{source_of, StationPlan};
@@ -23,7 +24,9 @@ use hertzforge_hal::{Caps, DiscoveredDevice};
 use hertzforge_mimo_sine::core::{reference_at, ShakerRating};
 use hertzforge_mimo_sine::records::TickRecord;
 use hertzforge_mimo_sine::service::IdentificationReport;
+use hertzforge_mimo_sine::tick::Hold;
 use hertzforge_mimo_sine::LawSetup;
+use hertzforge_mimo_sine::MimoSineSetup;
 use hertzforge_module_abi::StationClass;
 use hertzforge_sdm::C64;
 use serde_json::{json, Map, Value};
@@ -905,4 +908,88 @@ pub fn trace_result(k: &Kept, drives: &[usize], diagnostics: &[String]) -> rrec:
         ));
     }
     ("control_trace".into(), d, arrays)
+}
+
+/// What the run met at full level, counted tick by tick from the controller's
+/// own update records: each control against its alarm band about the
+/// reference it was judged at, and each limit channel against its bound.
+#[derive(Debug, Clone)]
+pub struct OutcomeTally {
+    controls: Vec<Points>,
+    limits: Vec<Points>,
+    clock: FullLevelClock,
+}
+
+impl OutcomeTally {
+    pub fn new(s: &MimoSineSetup) -> OutcomeTally {
+        OutcomeTally {
+            controls: s
+                .controls
+                .iter()
+                .map(|c| Points::new(Judged::new(Some(c.channel as u32), "control", "points")))
+                .collect(),
+            limits: s
+                .limits
+                .iter()
+                .map(|l| Points::new(Judged::new(Some(l.channel as u32), "limit", "points")))
+                .collect(),
+            clock: FullLevelClock::default(),
+        }
+    }
+
+    /// One update record; `stopping`: the controlled stop has begun.
+    pub fn push(&mut self, s: &MimoSineSetup, r: &TickRecord, stopping: bool) {
+        if !r.time_s.is_finite() {
+            return;
+        }
+        let at_full = !stopping && r.level_db.abs() < 1e-9 && r.hold != Hold::Probe;
+        // The settle windows (after engage and after a step) count as time at
+        // full level, but their updates are not judged.
+        self.clock.tick(r.time_s, at_full);
+        if !at_full || r.settling || r.hold == Hold::Engage {
+            return;
+        }
+        let f = r.frequency_hz;
+        for (c, points) in self
+            .controls
+            .iter_mut()
+            .enumerate()
+            .take(r.controls as usize)
+        {
+            let Some(ch) = s.controls.get(c) else {
+                continue;
+            };
+            let (Some(target), Some((lo, hi))) =
+                (ch.profile.target_accel_g_pk(f), ch.profile.alarm_bounds(f))
+            else {
+                continue;
+            };
+            let judged = r.judged_reference[c].norm();
+            if target > 0.0 {
+                // The band about the profile, carried onto the reference the
+                // control was judged at.
+                let scale = judged / target;
+                points.push(f, r.control[c].norm(), judged, lo * scale, hi * scale);
+            }
+        }
+        for (j, points) in self.limits.iter_mut().enumerate().take(r.limits as usize) {
+            let bound = r.limit_bound[j];
+            if bound.is_finite() && bound > 0.0 {
+                points.push(f, r.limit[j].norm(), bound, f64::NAN, bound);
+            }
+        }
+    }
+}
+
+/// The run's outcome (`end.json` `outcome`).
+pub fn outcome(end: &Value, by: Option<&str>, tally: &OutcomeTally) -> Outcome {
+    Outcome::new("mimo_sine", end)
+        .by(by)
+        .full_level_s(tally.clock.held_s())
+        .judged_on(
+            "every update at full level outside a settle window and before the controlled \
+             stop (results control_trace)",
+        )
+        .judge_all(tally.controls.iter().map(|p| p.clone().judged()))
+        .judge_all(tally.limits.iter().map(|p| p.clone().judged()))
 }

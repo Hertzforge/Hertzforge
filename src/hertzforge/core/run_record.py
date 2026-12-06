@@ -139,6 +139,17 @@ class RunRecord:
         return str(end.get('outcome', '')) if isinstance(end, Mapping) else ''
 
     @property
+    def outcome_summary(self) -> dict[str, Any] | None:
+        """The run's outcome summary (`end.json` `outcome`): the end's
+        reason, who ended it, what was met against the setup's tolerances
+        on each control and limit channel with the worst lines, the time at
+        full level and the full-level spectra it was judged on. None for a
+        run that did not end cleanly or one written before the summary was
+        kept."""
+        summary = self.end.get('outcome') if self.end is not None else None
+        return dict(summary) if isinstance(summary, Mapping) else None
+
+    @property
     def config(self) -> dict[str, Any]:
         """The setup exactly as the service accepted it."""
         config = self.setup.get('config')

@@ -312,6 +312,9 @@ pub struct StartContext {
     /// and serial numbers), for the run's record.
     pub revision: u64,
     pub devices: Vec<hertzforge_hal::DiscoveredDevice>,
+    /// The sender of the start, for its log entry (empty where a driver is only
+    /// checking a setup).
+    pub by: String,
 }
 
 /// An identification set on disk, as the protocol describes it.
@@ -406,8 +409,9 @@ pub trait MimoRunDriver: Send {
     fn handle(&self) -> Option<Arc<dyn MimoRunHandle>> {
         None
     }
-    /// Release the review hold after identification passed its gates.
-    fn proceed(&mut self) -> Result<(), MethodError>;
+    /// Release the review hold after identification passed its gates; `by` names
+    /// who asked.
+    fn proceed(&mut self, by: &str) -> Result<(), MethodError>;
     /// Engage past what holds the run (a failed gate, or a prediction over a
     /// ceiling), with the operator's own words, kept with the run. `reason` names
     /// what the operator acknowledges; `None`: whatever holds the run now. One
@@ -420,10 +424,11 @@ pub trait MimoRunDriver: Send {
         reason: Option<OverrideReason>,
     ) -> Result<(), MethodError>;
     /// Recompute the prediction during the review hold, with a changed law or law
-    /// parameters (`None`: the run's own).
+    /// parameters (`None`: the run's own); `by` names who asked.
     fn iterate_prediction(
         &mut self,
         law: Option<(LawRef, serde_json::Map<String, serde_json::Value>)>,
+        by: &str,
     ) -> Result<Prediction, MethodError>;
     /// The controlled stop (state `stopping`, then `finished`).
     fn stop(&mut self, outcome: StopOutcome, by: &str);
@@ -454,6 +459,7 @@ pub trait MimoRunDriver: Send {
         &mut self,
         _path: &std::path::Path,
         _table: &hertzforge_channel_table::ChannelTable,
+        _by: &str,
     ) -> Result<IdentificationInfo, MethodError> {
         Err(not_offered("Loading an identification set"))
     }

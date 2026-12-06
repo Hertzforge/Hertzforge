@@ -151,6 +151,30 @@ def test_the_summary_says_what_each_object_holds(plate, validate):
     assert 'banded' not in by_kind['frf']
 
 
+def test_a_bandwidth_that_is_not_a_number_is_on_lines_wherever_it_is_asked():
+    """One rule for "is this banded" (`core.report.is_banded`): a
+    bandwidth that is not a number is no band, for the tree's icon, the
+    report's bindings and the drawn shape of a curve alike. The report
+    and the plot read any bandwidth at all as a band."""
+    from hertzforge.core.data import Psd
+    from hertzforge.core.report import is_banded
+    from hertzforge.drawing.plot import drawing_shape
+
+    f = np.linspace(10.0, 100.0, 10)
+    psd = Psd(f, np.ones((1, 10)), response_dof=['1Z+'], ordinate_dim=['acceleration**2/frequency'],
+              ordinate_unit=['m**2/s**4/Hz'])
+    psd.bandwidth = float('nan')
+    assert not is_banded(psd)
+    assert drawing_shape(psd, tagged=True) == 'line'
+    project = Project()
+    project.add('Level', psd)
+    (entry,) = projects.summary(projects.OpenProject(project))['objects']
+    assert 'banded' not in entry
+    psd.bandwidth = np.full(10, 2.0)
+    assert is_banded(psd) and drawing_shape(psd, tagged=True) == 'steps'
+    assert projects.summary(projects.OpenProject(project))['objects'][0]['banded'] is True
+
+
 def test_the_server_answers_children_and_refuses_an_unknown_name():
     async def check(client, socket):
         await socket.recv()        # hello

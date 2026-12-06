@@ -89,7 +89,8 @@ class Placed:
         model: The model named or guessed for it, '' for none.
         table_model: What its rows name as the model: `model`, or its
             size written as one.
-        shape: 'Cube', 'Cylinder', or a catalog body's shape.
+        shape: 'Cube', 'Block' (a tri-axial body that is not a cube),
+            'Cylinder', or a catalog body's shape.
         size: A cube's side or a round body's diameter, in the fits'
             unit; None when nothing was measured.
         length: A round body's length along its sensing axis; None for a
@@ -252,8 +253,8 @@ def resolve(fits: Sequence[SensorFit], choices: Mapping[Any, Mapping[str, Any]] 
     -------
     placed : list of Placed
         One per fit, in order. One with a `problem` is not placed: its
-        fit has an error, its model is the other kind, or its node is
-        another sensor's.
+        fit has an error, no surface was fitted, its model is the other
+        kind, or its node is another sensor's.
     notes : list of str
         The sizes that were assumed.
 

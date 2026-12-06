@@ -74,6 +74,14 @@ use std::sync::{Arc, Mutex};
 /// the displacement moves it 6 dB.
 pub const TARGET_JUMP_DB: f64 = 1.0;
 
+/// How many of the tracking filter's settling times (at the new frequency) a step
+/// test's step to its next frequency holds the drive and keeps the band, servo-fault
+/// and kinematic aborts off, on top of the drive-to-response lag. Three settling times
+/// bring the filter within a few percent of the new reading. Narrower than the settle
+/// window a `goto` re-opens, by design (decided 2026-12-04): the window covers only the
+/// filter's re-acquisition, during which its reading is known not to be the response's.
+pub const STEP_SETTLE_TIME_CONSTANTS: f64 = 3.0;
+
 /// An operator command posted into the lock-free mailbox. `process()`
 /// drains the mailbox at every control tick, so a STOP is honored within one
 /// engine chunk.
@@ -412,6 +420,24 @@ impl StatusCell {
             s.law_values = r.law_values;
         }
     }
+}
+
+/// A level move refused because the drive it needs is under one step of the
+/// station's output: the output cannot make it, and a run asking for it reads
+/// nothing and aborts low (bench S6a, 2026-12-04). The run stays at `from_db`.
+/// Decided by Kevin, 2026-12-05.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LevelUnderStep {
+    /// The level the run is at, and stays at, dB.
+    pub from_db: f64,
+    /// The level refused, dB.
+    pub to_db: f64,
+    /// The drive the refused level needs, volts peak.
+    pub needed_vpk: f64,
+    /// One step of the output, volts.
+    pub step_v: f64,
+    /// A scheduled rung (`true`) or an operator's move.
+    pub scheduled: bool,
 }
 
 /// The stop / abort drive ramp, in dB PER SECOND.
@@ -803,6 +829,15 @@ pub struct SineProcessStep {
     /// The ladder level (dB) at the last tick, to detect a rung change and
     /// re-open the settle window.
     last_level_db: f64,
+    /// The frequency at the last control tick, to detect a step test's step to its next
+    /// frequency (NaN before the first tick).
+    last_tick_hz: f64,
+    /// Level moves the OPERATOR made (a step, jump or set that changed the rung),
+    /// counted, and the level the last one landed on. The service labels a level
+    /// change it sees as the operator's only when this moved and the level
+    /// matches; every other change is the schedule's.
+    operator_level_moves: u64,
+    operator_level_db: f64,
     /// The profile's target (g pk, at full level) at the last tick's frequency, to
     /// detect a jump in the target (a stepped sine's step across a profile break,
     /// a sweep across a break) and re-open the settle window as a rung change does.
@@ -816,6 +851,28 @@ pub struct SineProcessStep {
     /// shaker bench, 2026-12-02, the article ran 2.4 dB under the new target for
     /// about half a second).
     jump_hold_remaining: u32,
+    /// The level scale the overload mark keeps reading after a step DOWN in level,
+    /// for the settle window the step opens (NaN when none). The edge drops on the
+    /// step's tick while the article is still at the old level for the lag and the
+    /// tracker's settling; reading the new edge latched the mark on a healthy 6 dB
+    /// step (bench, 2026-12-04). The mark reads the higher edge until the window
+    /// closes, so a response over the old edge still latches it.
+    overload_hold_scale: f64,
+    /// The drive guard clamped this tick's drive to its ceiling.
+    drive_clamped: bool,
+    /// One step of the station's drive output, volts (0 when not known), and the
+    /// consecutive ticks the drive in force has been under it. A drive under one
+    /// step cannot be made (bench S6a, 2026-12-04: about 30 uV asked of the NI
+    /// 9263's 305 uV step left the output still).
+    output_step_v: f64,
+    under_step_ticks: u32,
+    under_step_after_ticks: u32,
+    /// Level moves refused because their drive would be under one output step,
+    /// not yet taken by the service (see [`LevelUnderStep`]).
+    level_refusals: Vec<LevelUnderStep>,
+    /// Whether this tick's settle window was open (the `settling` the
+    /// protections are gated on), for the display record.
+    tick_settling: bool,
     /// Whether the PREVIOUS tick was in the RSTD probe (Search/Settle/
     /// Capture). Used to detect the Capture -> Dwell transition and re-open the
     /// settle window: the probe freezes the drive off-resonance and bypasses
@@ -1051,6 +1108,15 @@ impl SineProcessStep {
         let mut b = b;
         b.ladder.set_manual(matches!(b.run_mode, RunMode::Manual));
         let start_level_db = b.ladder.level_db();
+        // The cell is read before the first tick publishes (a host's refresh on
+        // engage). Its default level of 0 dB read as the last level of any ladder
+        // ending at 0 dB, so a run starting below full showed "full level" and then
+        // "engaged" again on the next refresh (2026-12-04). It starts at the level
+        // and frequency the step starts at.
+        if let Ok(mut s) = status.inner.lock() {
+            s.level_db = start_level_db;
+            s.freq_hz = b.start_f_hz;
+        }
         let tick_s = b.control_tick_frames.max(1) as f64 / b.fs_hz;
         let display = Arc::new(DisplayCell {
             log: Mutex::new(DisplayLog::new(
@@ -1151,9 +1217,23 @@ impl SineProcessStep {
             fault_streak: 0,
             scalar_abort_streak: 0,
             settle_remaining: b.settle_ticks,
+            last_tick_hz: f64::NAN,
+            operator_level_moves: 0,
+            operator_level_db: f64::NAN,
             last_level_db: start_level_db,
             last_profile_target_g: f64::NAN,
             jump_hold_remaining: 0,
+            overload_hold_scale: f64::NAN,
+            drive_clamped: false,
+            output_step_v: 0.0,
+            under_step_ticks: 0,
+            level_refusals: Vec::new(),
+            // A quarter second, so the engage lead-in and a level ramp passing
+            // through small drives are not named.
+            under_step_after_ticks: ((0.25 * b.fs_hz) / b.control_tick_frames.max(1) as f64)
+                .ceil()
+                .max(1.0) as u32,
+            tick_settling: true,
             was_rstd_probe: false,
             tick_count: 0,
             frames_processed: 0,
@@ -1208,10 +1288,17 @@ impl SineProcessStep {
             SchedulerState::Sweep(s) => s.done(),
             SchedulerState::Dwell(d) => d.done(),
             SchedulerState::StepSine(s) => s.done(),
-            SchedulerState::Rstd(r) => matches!(
-                r.state(),
-                crate::scheduler::RstdState::Complete | crate::scheduler::RstdState::Failed
-            ),
+            // A failed search is not the schedule met: the service ends the
+            // run on it as a fault ([`Self::rstd_search_failed`]).
+            SchedulerState::Rstd(r) => matches!(r.state(), crate::scheduler::RstdState::Complete),
+        }
+    }
+
+    /// Whether the RSTD search ended without finding a resonance in its band.
+    pub fn rstd_search_failed(&self) -> bool {
+        match &self.scheduler {
+            SchedulerState::Rstd(r) => matches!(r.state(), crate::scheduler::RstdState::Failed),
+            _ => false,
         }
     }
 
@@ -1243,6 +1330,137 @@ impl SineProcessStep {
     /// The current ladder level in dB (for the service's level history).
     pub fn level_db(&self) -> f64 {
         self.ladder.level_db()
+    }
+
+    /// How many level moves the operator has made, and the level the last one
+    /// landed on (NaN before the first). See `operator_level_moves`.
+    /// Whether the drive guard clamped the last tick's drive to its ceiling.
+    pub fn drive_at_ceiling(&self) -> bool {
+        self.drive_clamped
+    }
+
+    /// The station's output step, volts, from the backend
+    /// (`hertzforge_hal::Backend::output_step_v`); `None` leaves it unknown.
+    pub fn set_output_step_v(&mut self, step: Option<f64>) {
+        self.output_step_v = step.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(0.0);
+    }
+
+    /// The drive in force and the output's step, volts, when the drive has been
+    /// under one step for a quarter second or more (and is not ramping down):
+    /// the output cannot make the drive the run is asking for.
+    pub fn drive_under_step(&self) -> Option<(f64, f64)> {
+        (self.under_step_ticks >= self.under_step_after_ticks)
+            .then_some((self.current_drive_scale, self.output_step_v))
+    }
+
+    /// Whether a move of the level DOWN to `to_db` would ask for a drive under
+    /// one output step, and if so the drive it needs (the drive in force scaled
+    /// by the move, as a level change scales it) and the step. `None` when it
+    /// would not, when the move is not down, and when nothing is known to judge
+    /// by: no step reported, no drive in force, or the drive ramping down. A move
+    /// up is never refused: it can only bring the drive nearer the step.
+    pub fn level_under_step(&self, to_db: f64) -> Option<LevelUnderStep> {
+        let from_db = self.ladder.level_db();
+        let drive = self.current_drive_scale;
+        if !(self.output_step_v > 0.0
+            && !self.ramping_down
+            && drive.is_finite()
+            && drive > 0.0
+            && to_db.is_finite()
+            && to_db < from_db - 1e-9)
+        {
+            return None;
+        }
+        let needed = drive * 10f64.powf((to_db - from_db) / 20.0);
+        (needed < self.output_step_v).then_some(LevelUnderStep {
+            from_db,
+            to_db,
+            needed_vpk: needed,
+            step_v: self.output_step_v,
+            scheduled: false,
+        })
+    }
+
+    /// The level under which the output cannot make the drive, dB: the level
+    /// in force lowered by the drive's margin over one output step. `None` when
+    /// [`Self::level_under_step`] has nothing to judge by.
+    fn drive_floor_db(&self) -> Option<f64> {
+        let drive = self.current_drive_scale;
+        (self.output_step_v > 0.0 && !self.ramping_down && drive.is_finite() && drive > 0.0)
+            .then(|| self.ladder.level_db() + 20.0 * (self.output_step_v / drive).log10())
+    }
+
+    /// The level a manual step of `delta_db` would move to, without moving.
+    pub fn level_after_step(&self, delta_db: f64) -> f64 {
+        self.ladder.level_after_step(delta_db)
+    }
+
+    /// The level moves refused since the last call (operator moves and
+    /// scheduled rungs), oldest first.
+    pub fn take_level_refusals(&mut self) -> Vec<LevelUnderStep> {
+        std::mem::take(&mut self.level_refusals)
+    }
+
+    /// The level a level command would move to, without moving.
+    fn level_for(&self, cmd: &Command) -> Option<f64> {
+        match *cmd {
+            Command::StepLevel(ddb) => Some(self.ladder.level_after_step(ddb)),
+            Command::JumpLevel(i) => self.ladder.table_db().get(i).copied(),
+            Command::SetLevelDb(db) => {
+                LadderPlan::nearest_rung(self.ladder.table_db(), db).map(|(_, l)| l)
+            }
+            _ => None,
+        }
+    }
+
+    /// Refuse a level command whose drive would be under one output step: the
+    /// level stays and the refusal is kept for the service to log. `true` when
+    /// refused.
+    fn refuse_level_under_step(&mut self, cmd: &Command) -> bool {
+        match self.level_for(cmd).and_then(|to| self.level_under_step(to)) {
+            Some(r) => {
+                self.level_refusals.push(r);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Count the ticks the drive in force has been under one output step.
+    fn note_drive_against_step(&mut self, drive: f64) {
+        let under = self.output_step_v > 0.0
+            && !self.ramping_down
+            && drive.is_finite()
+            && drive > 0.0
+            && drive < self.output_step_v;
+        self.under_step_ticks = if under {
+            self.under_step_ticks.saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    /// The drive and the step for a trip record, when the drive in force at the
+    /// trip was under one output step.
+    fn under_step_now(&self) -> (Option<f64>, Option<f64>) {
+        let d = self.current_drive_scale;
+        if self.output_step_v > 0.0 && d.is_finite() && d > 0.0 && d < self.output_step_v {
+            (Some(d), Some(self.output_step_v))
+        } else {
+            (None, None)
+        }
+    }
+
+    pub fn operator_level(&self) -> (u64, f64) {
+        (self.operator_level_moves, self.operator_level_db)
+    }
+
+    fn note_operator_level(&mut self, before: f64) {
+        let after = self.ladder.level_db();
+        if (after - before).abs() > 1e-9 {
+            self.operator_level_moves += 1;
+            self.operator_level_db = after;
+        }
     }
 
     /// Cumulative RUN FRAMES processed, in `AbortTrip.at_frame`'s numbering.
@@ -1549,6 +1767,7 @@ impl SineProcessStep {
             values: LawRecord::values_of(&self.law_buf),
         });
         self.current_drive_scale = drive;
+        self.note_drive_against_step(drive);
         if let Some(slot) = self.frame_ctx.first_mut() {
             slot.drive_scale = drive;
         }
@@ -1740,6 +1959,9 @@ impl SineProcessStep {
             at_freq_hz: f,
             at_level_db: self.ladder.level_db(),
             at_tick: self.tick_count,
+            drive_ceiling_vpk: self.drive_clamped.then_some(self.drive_guard.vpk_ceiling),
+            drive_vpk_under_step: self.under_step_now().0,
+            output_step_v: self.under_step_now().1,
         };
         self.abort.set_controlled(record);
         self.law_stopped = true;
@@ -1803,6 +2025,14 @@ impl SineProcessStep {
         let level_now = self.ladder.level_db();
         if (level_now - self.last_level_db).abs() > 1e-9 {
             self.settle_remaining = self.settle_ticks;
+            if level_now < self.last_level_db {
+                let was = 10f64.powf(self.last_level_db / 20.0);
+                self.overload_hold_scale = if self.overload_hold_scale.is_finite() {
+                    self.overload_hold_scale.max(was)
+                } else {
+                    was
+                };
+            }
             self.last_level_db = level_now;
         }
         // A jump in the profile's own target between two ticks: the drive that held
@@ -1826,6 +2056,27 @@ impl SineProcessStep {
             self.settle_remaining = self.settle_remaining.max(self.settle_ticks);
         }
         self.last_profile_target_g = profile_target;
+        // A step test's step to its next frequency. The tracking filters demodulate at
+        // the new frequency at once, but the response at the old one is still arriving
+        // for the drive-to-response lag (and for any part of the lag the tracker is not
+        // compensated for), so the reading beats and collapses before it settles on the
+        // new tone. On a shaker bench it fell 19 dB 0.18 s after a step while the article
+        // held its level, and the low-side band abort tripped. For the lag plus
+        // `STEP_SETTLE_TIME_CONSTANTS` of the filter's settling times the drive in force
+        // is held (the servo must not act on the collapse) and the band, servo-fault and
+        // kinematic aborts are off; the drive ceiling and the drive abort stay on.
+        let stepped = matches!(self.scheduler, SchedulerState::StepSine(_))
+            && self.last_tick_hz.is_finite()
+            && (f - self.last_tick_hz).abs() > 1e-9;
+        self.last_tick_hz = f;
+        if stepped {
+            let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
+            let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
+            let ticks =
+                ((lag_s + STEP_SETTLE_TIME_CONSTANTS * settling_s) / dt.max(1e-9)).ceil() as u32;
+            self.settle_remaining = self.settle_remaining.max(ticks);
+            self.jump_hold_remaining = self.jump_hold_remaining.max(ticks);
+        }
         let mut settling = self.settle_remaining > 0;
         if settling {
             self.settle_remaining -= 1;
@@ -1874,6 +2125,7 @@ impl SineProcessStep {
                 self.settle_remaining -= 1;
             }
         }
+        self.tick_settling = settling;
 
         if let Some(ratio) = target_jump.filter(|_| !rstd_probe) {
             // The law sees the scaled drive as the drive in force (and follows a
@@ -1883,7 +2135,10 @@ impl SineProcessStep {
             // `jump_hold_remaining`).
             let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
             let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
-            self.jump_hold_remaining = ((lag_s + settling_s) / dt.max(1e-9)).ceil() as u32;
+            // `max`: a step test stepping across a break has already set a longer hold.
+            self.jump_hold_remaining = self
+                .jump_hold_remaining
+                .max(((lag_s + settling_s) / dt.max(1e-9)).ceil() as u32);
         }
         let jump_held = !rstd_probe && self.jump_hold_remaining > 0;
         if jump_held {
@@ -1965,9 +2220,13 @@ impl SineProcessStep {
         let notch_binding = effective_notched;
 
         // 10. Drive Vpk guard.
+        self.drive_clamped = false;
         match self.drive_guard.check(requested) {
             DriveVerdict::Ok => {}
-            DriveVerdict::Clamped(v) => requested = v,
+            DriveVerdict::Clamped(v) => {
+                requested = v;
+                self.drive_clamped = true;
+            }
             DriveVerdict::Abort => {
                 self.trip(
                     TripKind::DriveVpk {
@@ -1982,6 +2241,7 @@ impl SineProcessStep {
             }
         }
         self.current_drive_scale = requested;
+        self.note_drive_against_step(requested);
 
         // 11. Scalar alarm/abort at the current frequency. The abort is
         //     DEBOUNCED (N consecutive out-of-band ticks) and SUPPRESSED during
@@ -2106,8 +2366,16 @@ impl SineProcessStep {
 
         // 15. Overload proxy per control channel: |tracked| beyond 95% of the
         //     abort-band high edge latches the indicator (not an abort).
+        if !settling {
+            self.overload_hold_scale = f64::NAN;
+        }
         if let Some((_, hi)) = self.profile.abort_bounds(f) {
-            let hi = hi * rung_scale;
+            let scale = if self.overload_hold_scale.is_finite() {
+                rung_scale.max(self.overload_hold_scale)
+            } else {
+                rung_scale
+            };
+            let hi = hi * scale;
             for (slot, latched) in self
                 .control_slots
                 .iter()
@@ -2252,6 +2520,21 @@ impl SineProcessStep {
         }
         // The scratch is taken BEFORE the governor is borrowed mutably: both live
         // on `self`, and the borrow checker sees the pair, not the disjointness.
+        // LOOK AHEAD on a sweep: the drive set now reaches the article after the
+        // lag and is read after the tracker settles, so the notch holds the
+        // channel under the lowest bound the sweep reaches within that time. A
+        // bound reading only the frequency the sweep is at let a step down in the
+        // limit profile through: on a shaker bench (2026-12-04) a 32 dB step at
+        // 80 Hz aborted a down sweep on its first tick below it. The limit
+        // channel's abort still reads the bound where the sweep is.
+        let ahead_hz = match &self.scheduler {
+            SchedulerState::Sweep(sw) => {
+                let settling_s = self.filters.first().map_or(0.0, |t| t.settling_s(f));
+                let lag_s = self.tracking_lag_frames as f64 / self.fs_hz;
+                f + sw.rate_hz_per_s() * (lag_s + STEP_SETTLE_TIME_CONSTANTS * settling_s)
+            }
+            _ => f,
+        };
         let mut ticks = std::mem::take(&mut self.notch_ticks_buf);
         ticks.clear();
         ticks.extend(self.limit_channels.iter().map(|lc| {
@@ -2263,7 +2546,7 @@ impl SineProcessStep {
             // tripped on the first read a hair over.)
             let limit = lc
                 .profile
-                .target_accel_g_pk(f)
+                .min_accel_g_pk_between(f, ahead_hz)
                 .filter(|v| v.is_finite() && *v > 0.0)
                 .unwrap_or(f64::INFINITY);
             let sysid_h = lc.sysid_h.as_ref().map(|(freqs, h)| interp_at(freqs, h, f));
@@ -2337,6 +2620,9 @@ impl SineProcessStep {
             at_freq_hz: f,
             at_level_db: self.ladder.level_db(),
             at_tick: self.tick_count,
+            drive_ceiling_vpk: self.drive_clamped.then_some(self.drive_guard.vpk_ceiling),
+            drive_vpk_under_step: self.under_step_now().0,
+            output_step_v: self.under_step_now().1,
         };
         self.abort.set(record);
         self.ramping_down = true;
@@ -2345,6 +2631,20 @@ impl SineProcessStep {
     /// Advance the active scheduler (and, for sweep, feed completed sweeps into
     /// the ladder). All hold/level state lives in the scheduler + ladder.
     fn advance_scheduler(&mut self, dt: f64) {
+        // A rung that would move the level down under one output step is
+        // refused (decided by Kevin, 2026-12-05): the ladder is told the floor.
+        let floor = self.drive_floor_db();
+        self.ladder.set_floor_db(floor);
+        self.advance_scheduler_inner(dt);
+        if let Some((_, to_db)) = self.ladder.take_refused_rung() {
+            if let Some(mut r) = self.level_under_step(to_db) {
+                r.scheduled = true;
+                self.level_refusals.push(r);
+            }
+        }
+    }
+
+    fn advance_scheduler_inner(&mut self, dt: f64) {
         // Read the RSTD-tracked channel's amp/phase up front so we do not borrow
         // `self` immutably while `&mut self.scheduler` is held (RSTD only).
         let (rstd_amp, rstd_phase) = self.control_channel_amp_phase();
@@ -2483,14 +2783,22 @@ impl SineProcessStep {
                     self.settle_remaining = self.settle_ticks;
                 }
             }
+            Command::StepLevel(_) | Command::JumpLevel(_) | Command::SetLevelDb(_)
+                if self.refuse_level_under_step(&cmd) => {}
             Command::StepLevel(ddb) => {
+                let before = self.ladder.level_db();
                 self.ladder.step_db(ddb);
+                self.note_operator_level(before);
             }
             Command::JumpLevel(i) => {
+                let before = self.ladder.level_db();
                 let _ = self.ladder.jump_to(i);
+                self.note_operator_level(before);
             }
             Command::SetLevelDb(db) => {
+                let before = self.ladder.level_db();
                 let _ = self.ladder.jump_to_nearest_db(db);
+                self.note_operator_level(before);
             }
             Command::SetRunMode(mode) => {
                 self.ladder.set_manual(matches!(mode, RunMode::Manual));
@@ -2645,6 +2953,11 @@ impl SineProcessStep {
                 drive_vpk,
                 cola_vpk: cola_vpk.unwrap_or(f64::NAN),
                 thd,
+                // The window, or a level change during this tick (the row
+                // carries the new level; the reading is still the old one's and
+                // the window opens on the next tick).
+                settling: self.tick_settling
+                    || (self.ladder.level_db() - self.last_level_db).abs() > 1e-9,
                 tracked: &self.tracked,
                 phase_deg: &phase_deg,
                 rms: broadband,

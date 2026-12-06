@@ -422,6 +422,28 @@ async fn manual_levels_mode_and_the_controlled_stop() {
                 .is_some_and(|l| (l + 6.0).abs() < 0.05)
     })
     .await;
+    // Each manual level change names the seat holder that sent it.
+    let log = c.ok("random.log", json!({})).await;
+    let levels: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "level")
+        .map(|e| e["text"].as_str().unwrap())
+        .filter(|t| !t.ends_with("(schedule)"))
+        .collect();
+    assert!(!levels.is_empty(), "{log}");
+    // The switch to manual is a mode command, not the operator's takeover.
+    let texts: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    support::names_no_operator(&texts);
+    for t in &levels {
+        assert!(t.ends_with(", from Shell (controller)"), "{levels:?}");
+    }
 
     // The controlled stop ramps down, then ends operator_stop.
     let stopped = c.ok("random.stop", json!({})).await;

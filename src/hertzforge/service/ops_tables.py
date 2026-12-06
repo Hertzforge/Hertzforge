@@ -16,7 +16,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .mode_pairs import FIRST_MODES, SECOND_MODES
 from .ops_project import chosen_records
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 TABLED = Param('object', 'Object', 'enum',
                options_from='objects:shape_set|channel_table|matched_modes')
@@ -99,12 +99,10 @@ def match_modes(project: Any, params: dict[str, Any]) -> list[dict]:
     # the modes picked under each set are the ones paired
     first_modes = modes_param(project[first], params.get('first_modes', ''))
     second_modes = modes_param(project[second], params.get('second_modes', ''))
-    try:
+    with core_refusals():
         name = project.match_modes(first, second, threshold=params['threshold'],
                                    first_modes=first_modes, second_modes=second_modes,
                                    name=params['name'] or 'Matched Modes')
-    except ValueError as error:
-        raise refused(str(error)) from None
     if not project[name].num_matches:
         project.remove(name)
         raise refused(f'no mode of {first} has a MAC of {params["threshold"]:g} or more '
@@ -131,10 +129,8 @@ def add_matches(project: Any, params: dict[str, Any]) -> list[dict]:
         pairs.append((int(row) - 1, int(column) - 1))
     if not pairs:
         raise refused('pick the MAC squares to keep: row,column pairs such as 1,1; 2,3')
-    try:
+    with core_refusals():
         values = project.comparison_mac(first, second)
-    except ValueError as error:
-        raise refused(str(error)) from None
     for row, column in pairs:
         if not (0 <= row < values.shape[0] and 0 <= column < values.shape[1]):
             raise refused(f'the MAC is {values.shape[0]} by {values.shape[1]}: no square '
@@ -180,10 +176,8 @@ def shape_values(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['shapes']
     dofs = params['dofs'].replace(',', ' ').split() or None
-    try:
+    with core_refusals():
         headers, rows = values_of(project[name], dofs, params['form'])
-    except ValueError as error:
-        raise refused(str(error)) from None
     title = {'shapes': f'{name}, shapes',
              'response': f'{name}, response transformation',
              'reference': f'{name}, reference transformation'}[params['form']]

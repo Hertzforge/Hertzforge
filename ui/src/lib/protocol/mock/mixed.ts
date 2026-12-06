@@ -23,7 +23,7 @@
  * here is the service's control.
  */
 
-import type { ChannelRow, DataSource, LogEntry, ReadingRow, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
+import type { ChannelRow, DataSource, LogEntry, ReadingRow, PreRunCheck, RefusalReason, RunRecordRef, Series, SpectrumView, StationRef, View } from '../types';
 import type { LawEntry } from '../mimo';
 import type {
 	MixedAlarm,
@@ -50,6 +50,7 @@ import type { SineProfile } from '../sine';
 import { binEdges } from './bins';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const TICK_MS = 50;
 const LIVE_MS = 200;
@@ -568,12 +569,16 @@ interface Run {
 	floorMeasured: number | null;
 	toneValues: Record<string, number>;
 	stopOutcome: MixedOutcome;
+	/** Who sent the stop, as the session names them. */
+	stopBy: string | null;
 	pendingTrip: MixedTrip | null;
 	alarmFlags: Set<string>;
 	identification: MixedState['identification'];
 	end: MixedEnd | null;
 	timer: ReturnType<typeof setInterval> | null;
 	lawLive: Record<string, number>;
+	/** The pre-run checks, once identification is done. */
+	checks: PreRunCheck[] | null;
 	/** The run's record, from arm on. */
 	record: RunRecordRef | null;
 }
@@ -795,7 +800,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 							tones: { id: tl.id, name: tl.name, version: tl.version, sha256: tl.sha256, misses: 0, capped: 0, live: { ...r.lawLive } }
 						}
 					: null,
-			feasibility: r.derived.feasibility,
+			feasibility: r.checks ? withChecks(r.derived.feasibility, r.checks) : r.derived.feasibility,
 			end: r.end,
 			...(r.record ? { record: { ...r.record } } : {})
 		};
@@ -876,12 +881,14 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			floorMeasured: null,
 			toneValues: {},
 			stopOutcome: 'operator_stop',
+			stopBy: null,
 			pendingTrip: null,
 			alarmFlags: new Set(),
 			identification: null,
 			end: null,
 			timer: null,
 			lawLive: Object.fromEntries((host.toneLaws().find((l) => l.id === (config.control?.law?.tones?.id ?? 'servo_blend'))?.params ?? []).filter((p) => p.kind === 'number').map((p) => [p.key, ((config.control?.law?.tones?.params ?? {}) as Record<string, number>)[p.key] ?? (p as { default: number }).default])),
+			checks: null,
 			record: null
 		};
 	}
@@ -957,6 +964,8 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			if (r.phaseT >= GATE_S) {
 				r.identification = { level_db: c.control?.pretest?.level_db ?? -20, band_coherence: 0.97, gate_coherence: c.control?.coherence_floor ?? 0.5, lag_frames: 0, trusted_frac: 0.96, passed: true };
 				addLog('gate', 'Coherence 0.97 against 0.50: passed.');
+				r.checks = mockChecks('mixed');
+				addLog('feasibility', checksLogText(r.checks));
 				if (c.control?.review_after_sysid === false) return engage(r);
 				r.state = 'review';
 				r.phase = 'awaiting_review';
@@ -982,7 +991,7 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 			if (r.level <= r.commanded - 40) {
 				const trip = r.pendingTrip;
 				if (trip) finish(r, trip.kind === 'law_fault' ? 'law_fault' : 'aborted', endMessage(r, trip), trip);
-				else finish(r, r.stopOutcome, r.stopOutcome === 'completed' ? 'The schedule finished; every part ramped down.' : r.stopOutcome === 'safe_stop' ? 'Nobody held control for the timeout; every part ramped down.' : 'Stopped by the operator; every part ramped down.');
+				else finish(r, r.stopOutcome, r.stopOutcome === 'completed' ? 'The schedule finished; every part ramped down.' : r.stopOutcome === 'safe_stop' ? 'Nobody held control for the timeout; every part ramped down.' : `Stopped by ${r.stopBy ?? 'a sender the run was not told of'}; every part ramped down.`);
 				return;
 			}
 		} else {
@@ -1604,24 +1613,25 @@ export function createMixedMock(host: MixedMockHost): MixedMock {
 				stateChanged();
 				return { key: p.key, value };
 			},
-			'mixed.stop': () => {
+			'mixed.stop': (_p, conn) => {
 				const r = needRun();
 				if (r.state === 'finished') return stateOf(r);
 				if (r.state === 'armed' || r.state === 'review' || r.state === 'configured' || r.state === 'blocked') {
-					finish(r, 'operator_stop', 'Stopped by the operator before anything played.');
+					finish(r, 'operator_stop', `Stopped by ${host.clientName(conn)} before anything played.`);
 					return stateOf(r);
 				}
 				if (r.state === 'running') {
 					r.stopOutcome = 'operator_stop';
+					r.stopBy = host.clientName(conn);
 					r.state = 'stopping';
 					r.phase = 'ramping_down';
 					stateChanged();
 				}
 				return stateOf(r);
 			},
-			'mixed.abort': () => {
+			'mixed.abort': (_p, conn) => {
 				const r = needRun();
-				if (r.state !== 'finished') finish(r, 'operator_abort', 'Aborted by the operator; the drive was cut.');
+				if (r.state !== 'finished') finish(r, 'operator_abort', `Aborted by ${host.clientName(conn)}; the drive was cut.`);
 				return stateOf(r);
 			},
 			'mixed.reset': (_p, conn) => {

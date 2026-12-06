@@ -1764,7 +1764,7 @@ def page(report: Any, objects: Mapping[str, Any], us: Any,
     criterion), its table and its figures. Empty when it carries none.
 
     A head is a text block carrying 'check_head' for `finish` to draw
-    once the page's text is rendered. On the edit page, the blocks of a
+    once the page's text is rendered. On the shell's page, the blocks of a
     check of its own carry its block's index, so a click selects it.
     """
     found = items(report, objects, object_groups)

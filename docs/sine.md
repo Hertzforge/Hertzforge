@@ -25,7 +25,11 @@ A run goes through these steps in order:
    drive and the response. A band coherence under the one asked for holds the run before anything is
    driven at test level.
 3. **Review.** With the review hold on, the run waits with the identified gain and its coherence on
-   screen. Nothing drives until the operator proceeds.
+   screen. Nothing drives until the operator proceeds. The pre-run checks are listed there too: each
+   place the test moves the target by more than 1 dB in one step (a break in the profile's table),
+   with where the identified gain predicts the response lands after the controller scales the drive
+   for the jump, and the full-level drive the identification predicts against the drive ceiling. A
+   warning does not hold the run on its own; it is in the log and the record either way.
 4. **Engage.** The control law is built from the identification, and the tone starts at the first
    level of the schedule. Its first drive is at most the identification's prediction there plus
    6 dB, and never over the drive ceiling.
@@ -243,8 +247,8 @@ clipboard.
 | Outcome | Meaning |
 |---|---|
 | Completed | The test reached its end; the drive ramped down |
-| Stopped by the operator | Stop: the drive ramped down |
-| Aborted by the operator | Abort |
+| Stopped on command | Stop: the drive ramped down |
+| Aborted on command | Abort |
 | Stopped: nobody held control | No screen held control for the timeout, or the service shut down; the drive ramped down |
 | Aborted by a protection | The control point outside its abort band, the shaker's kinematics, a limit channel outside its abort band, the drive abort, a lost control point, an input's own watchdog, or a frequency the station cannot play; or the change limits holding the law back too long, which ramps the drive down as Stop does |
 | Held at the coherence check | The identification's coherence was too low |

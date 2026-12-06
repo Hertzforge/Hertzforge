@@ -246,6 +246,20 @@ def test_a_set_is_refused_when_it_would_hold_nothing():
     assert not geometry.mates
 
 
+def test_an_edit_naming_a_node_the_geometry_lacks_is_refused_as_an_add_is():
+    project, name, geometry = _two_blocks(size_top=0.25)
+    patch, = project.detect_mated_surfaces(name, ['post', 'base'])
+    missing = int(geometry.node_id.max()) + 1
+    with pytest.raises(ValueError, match=f'no node {missing}'):
+        project.add_mated_surfaces(name, patch['groups'], [missing], patch['nodes_b'])
+    mate_id = project.add_mated_surfaces(name, patch['groups'], patch['nodes_a'],
+                                         patch['nodes_b'])
+    for side in ('nodes_a', 'nodes_b'):
+        with pytest.raises(ValueError, match=f'no node {missing}'):
+            project.edit_mated_surfaces(name, mate_id, **{side: [missing]})
+    assert mates.find(geometry, mate_id).nodes_a == tuple(patch['nodes_a'])
+
+
 def test_a_spring_sets_stiffness_is_the_ties_and_edits_in_place():
     project, name, geometry = _two_blocks(size_top=0.25)
     patch, = project.detect_mated_surfaces(name, ['post', 'base'])
@@ -388,3 +402,27 @@ def test_each_side_offers_its_surface_by_the_other_group_and_the_ring_around_it(
         'no deeper than one element below the post')
     far = mates.offered(geometry, found['groups'], reach=1e-9)
     assert len(far[0]) + len(far[1]) < len(first) + len(second)
+
+
+def test_mate_surfaces_and_the_core_take_one_default_tolerance(monkeypatch):
+    """With no tolerance typed, the pane and `mates.detect` find patches within the
+    same distance: a quarter of the finest node spacing (`mates.mate_tolerance`)."""
+    from hertzforge.service.ops_solids import OPERATIONS
+    from hertzforge.service.projects import kind_of
+
+    project, name, geometry = _two_blocks()
+    assert mates.mate_tolerance(geometry) == pytest.approx(0.25 * geometry.node_spacing())
+    asked = []
+
+    def tolerance(geometry, groups=None):
+        asked.append(groups)
+        return -1.0
+
+    monkeypatch.setattr(mates, 'mate_tolerance', tolerance)
+    assert mates.detect(geometry) == []
+    op = next(op for op in OPERATIONS if op.id == 'project.mate_surfaces')
+    values = op.resolve({'geometry': name, 'groups': ''},
+                        objects={n: kind_of(obj) for n, obj in project.items()})
+    with pytest.raises(Exception, match='no surface'):
+        op.run(project, values)
+    assert asked == [None, None]

@@ -41,6 +41,7 @@ import type {
 } from '../srs';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
@@ -709,6 +710,9 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			displacement_pk_pk_in: r.derived.reference.displacement_pk_pk_in
 		};
 		addLog('gate', 'identification done: mean coherence 0.97 in the band');
+		const checks = mockChecks('srs');
+		r.feasibility = withChecks(r.feasibility, checks);
+		addLog('feasibility', checksLogText(checks));
 		if (r.config.identification?.review ?? true) {
 			setPhase(r, 'review', 'awaiting_review');
 			addLog('state', 'holding for review');
@@ -867,9 +871,9 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 			case 'completed':
 				return 'The schedule finished.';
 			case 'operator_stop':
-				return `Stopped by ${by ?? 'the operator'}; the pulse in flight finished.`;
+				return `Stopped by ${by ?? 'a sender the run was not told of'}; the pulse in flight finished.`;
 			case 'operator_abort':
-				return `Aborted by ${by ?? 'the operator'}.`;
+				return `Aborted by ${by ?? 'a sender the run was not told of'}.`;
 			case 'safe_stop':
 				return `Nobody held control for ${host.timeoutS} s, so the run stopped.`;
 			case 'not_converged':
@@ -1220,7 +1224,7 @@ export function createSrsMock(host: SrsMockHost): SrsMock {
 				host.own(conn);
 				const r = needRun();
 				if (r.state !== 'review') wrongState(r, 'Proceeding');
-				addLog('note', 'the operator reviewed identification and proceeded');
+				addLog('note', `${host.clientName(conn)} reviewed identification and proceeded`);
 				proceed(r);
 				return stateOf(r);
 			},

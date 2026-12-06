@@ -262,8 +262,8 @@ def landing(geometry: Geometry, part: Geometry,
     """Which of `part`'s nodes fall on a node of `geometry`, and on which
     one.
 
-    This is the matching `join` does, without the join, so a reading can
-    say how many nodes a part would share before it is added.
+    This is the matching `join` does, without the join: which nodes a
+    part would share, before it is added.
 
     Parameters
     ----------
@@ -311,8 +311,6 @@ def _own_group_rows(geometry: Geometry, part: Geometry) -> np.ndarray:
 def group_families(geometry: Geometry, group_id: int) -> set[str]:
     """The element families an element group of `geometry` holds, empty
     for an element group with no elements yet."""
-    import numpy as np
-
     from .geometry import element_family
 
     mask = np.asarray(geometry.elem_group) == int(group_id)
@@ -348,8 +346,8 @@ def group_refusal(geometry: Geometry, part: Geometry) -> str | None:
 
     An element group holds one element family (`Geometry.mixed_groups`),
     so a part whose element group has the name of one that already holds
-    another family is refused. This is the one rule `join` refuses by, and
-    the Add pane checks it before it offers Add.
+    another family is refused. This is the rule `join` refuses a part's
+    element group names by.
     """
     # A plate added under the name of an element group of bricks made one
     # element group of two families, deleted whole from either family's
@@ -737,8 +735,7 @@ def tie_nodes(geometry: Geometry, followers: Any, target: Any,
               group: str | None = None) -> dict:
     """Tie each of the `followers` nodes by a rigid, massless link to the
     nearest of the `target` nodes, the links going into a rigid element
-    group as `tie` puts them: `tie` for a patch of elements, and the
-    seam between two pieces meshed at different sizes (`solids.brick_mesh`).
+    group, as `tie` puts them for a patch of elements.
 
     Parameters
     ----------
@@ -780,8 +777,12 @@ def tie_nodes(geometry: Geometry, followers: Any, target: Any,
             group_id = int(geometry.group_id[names.index(name)])
             held = geometry.group_properties.get(group_id)
             if held is not None and held.kind != 'rigid':
-                made = {'mass': 'point masses', 'spring': 'springs',
-                        'ground': 'ground'}.get(held.kind) or held.material.name
+                # a group given a thickness or a section but no material yet
+                # has no material to name
+                made = ({'mass': 'point masses', 'spring': 'springs',
+                         'ground': 'ground'}.get(held.kind)
+                        or (held.material.name if held.material is not None
+                            else 'without a material'))
                 raise ValueError(f'element group {name!r} is {made}, '
                                  'not rigid: name another for the ties')
         else:

@@ -57,6 +57,7 @@ from .core.run_record import RunRecord
 from .core.shapes import ShapeSet
 from .core.sine import SineLevelSet, SineSweepSpecification
 from .core.test_setup import TestSetup
+from .core.validate import NotFound
 from .names import display_name
 from .report.features import FeatureSelection
 
@@ -387,8 +388,14 @@ class Selection:
         time_histories: list[TimeHistory]
         transient_specification: TransientSpecification
         transient_specifications: list[TransientSpecification]
+        time_comparison: TimeComparison
+        time_comparisons: list[TimeComparison]
         shock_specification: ShockSpecification
         shock_specifications: list[ShockSpecification]
+        sine_sweep_specification: SineSweepSpecification
+        sine_sweep_specifications: list[SineSweepSpecification]
+        sine_levels: SineLevelSet
+        sine_level_sets: list[SineLevelSet]
         srs: Srs
         srs_sets: list[Srs]
         spectrum: Spectrum
@@ -527,9 +534,8 @@ class Project(dict):
     A Project is a dict from name to object, so `project['FRF']`,
     `list(project)` and `project.items()` give what the tree shows.
 
-    The desktop app holds one of these: the window's `objects`,
-    `project_type` and `active_geometry` are properties over it, and its
-    buttons call the verbs below. A project built in the app and one
+    The analysis service holds one of these for each open project, and
+    the interface's actions call the verbs below. A project built in the app and one
     built in a script are the same object, and each opens in the other.
 
     Objects are usually reached by type rather than by name, as in
@@ -565,8 +571,14 @@ class Project(dict):
         time_histories: list[TimeHistory]
         transient_specification: TransientSpecification
         transient_specifications: list[TransientSpecification]
+        time_comparison: TimeComparison
+        time_comparisons: list[TimeComparison]
         shock_specification: ShockSpecification
         shock_specifications: list[ShockSpecification]
+        sine_sweep_specification: SineSweepSpecification
+        sine_sweep_specifications: list[SineSweepSpecification]
+        sine_levels: SineLevelSet
+        sine_level_sets: list[SineLevelSet]
         srs: Srs
         srs_sets: list[Srs]
         spectrum: Spectrum
@@ -1077,7 +1089,7 @@ class Project(dict):
             The new name.
         """
         if old not in self:
-            raise KeyError(f'no object named {old!r}')
+            raise NotFound(f'no object named {old!r}')
         if new in self or new in self.unresolved:
             raise ValueError(f'name {new!r} is already in use')
         if not str(new).strip():
@@ -1136,7 +1148,7 @@ class Project(dict):
         from .io.native import fingerprint
 
         if name not in self:
-            raise KeyError(f'no object named {name!r}')
+            raise NotFound(f'no object named {name!r}')
         self.references[name] = reference
         self._reference_prints[name] = fingerprint(self[name])
 
@@ -1298,7 +1310,7 @@ class Project(dict):
             raise ValueError('linking takes two or more objects')
         missing = [name for name in names if name not in self]
         if missing:
-            raise KeyError(f'no object named {missing[0]!r}')
+            raise NotFound(f'no object named {missing[0]!r}')
         # Existing members keep their places; only genuinely new names
         # append. The first version seeded `merged` with `names` and
         # prepended what each touched group already held — which moved
@@ -1406,7 +1418,7 @@ class Project(dict):
                 else:
                     group.pop('name', None)
                 return list(group['members'])
-        raise KeyError(f'{member!r} is in no object group')
+        raise NotFound(f'{member!r} is in no object group')
 
     def object_group_of(self, name: Any) -> list[str] | None:
         """The members linked with `name`, or None.
@@ -5761,8 +5773,9 @@ class Project(dict):
             The geometry, by name or as the object itself.
         tolerance : float, optional
             How close two nodes must be to be merged, in meters (the
-            geometry holds its coordinates in meters). Defaults to a
-            millionth of the diagonal of the geometry's extent.
+            geometry holds its coordinates in meters). Defaults to
+            `Geometry.merge_tolerance`, a millionth of the diagonal of
+            the geometry's extent.
         groups : sequence of int, optional
             The element groups whose nodes are merged, by id. Every node
             of the geometry when omitted.
@@ -5786,8 +5799,7 @@ class Project(dict):
         if not isinstance(geometry, Geometry):
             raise TypeError(f'{name!r} is not a geometry')
         if tolerance is None:
-            low, high = geometry.extent
-            tolerance = 1e-6 * float(np.linalg.norm(high - low) or 1.0)
+            tolerance = geometry.merge_tolerance()
         going = {node for spot in geometry.coincident_spots(
             tolerance, groups, exclude) for node in spot[1:]}
         self._refuse_linked(name, going, 'the merge would remove — merge')
@@ -6839,8 +6851,8 @@ class Project(dict):
             The element groups, by id or name; every group of plates or
             solids when omitted.
         tolerance : float, optional
-            How far a node may be from the other's faces, in `unit`; a
-            millionth of the geometry's size when omitted.
+            How far a node may be from the other's faces, in `unit`;
+            `core.mates.mate_tolerance` when omitted.
         unit : str, default 'm'
             The unit the tolerance is in.
 
@@ -9974,15 +9986,6 @@ class Project(dict):
         return render_html(self._report(name), self, unit_system,
                            object_groups=self.object_groups, theme='light')
 
-    def _export_page(self, name: str, unit_system: Any = None) -> str:
-        """`_report_page`, refused when the report was issued and has
-        changed since (`report.identity.guard`)."""
-        from .report.identity import guard
-
-        page = self._report_page(name, unit_system)
-        guard(self._report(name), page)
-        return page
-
     def _viewer_export(self, name: str, unit_system: Any = None) -> str:
         """The report as it is exported, printed and issued: the shell's
         own page (`report.viewer.viewer_html`), light as paper is, for the
@@ -11660,8 +11663,8 @@ def _differentiable(project, obj):
 
 
 #: verb → does it apply to this object — the one applicability table,
-#: read by `Project.verbs` and by the window's bar, so the
-#: API and the interface cannot disagree about what an object offers.
+#: read by `Project.verbs`, which the service asks for the interface
+#: (`service.projects.verbs_of`), so the API and the interface cannot disagree about what an object offers.
 #: Each predicate mirrors the verb's own cheap refusals (a time history
 #: with no acceleration cannot integrate; FRFs need drive channels),
 #: never its deep ones — a predicate that re-ran the verb to answer

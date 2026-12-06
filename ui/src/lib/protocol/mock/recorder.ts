@@ -775,9 +775,9 @@ export function createRecorderMock(host: RecorderMockHost): RecorderMock {
 	function endMessage(r: Run, outcome: RecorderOutcome): string {
 		switch (outcome) {
 			case 'operator_stop':
-				return `Stopped by ${r.stopBy ?? 'the operator'}: every recording is saved.`;
+				return `Stopped by ${r.stopBy ?? 'a sender the run was not told of'}: every recording is saved.`;
 			case 'operator_abort':
-				return `Aborted by ${r.stopBy ?? 'the operator'}: every recording is saved.`;
+				return `Aborted by ${r.stopBy ?? 'a sender the run was not told of'}: every recording is saved.`;
 			case 'safe_stop':
 				return 'Nobody held control: the run stopped and every recording is saved.';
 			case 'arm_refused':

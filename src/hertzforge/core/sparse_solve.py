@@ -675,7 +675,20 @@ SUPERLU_OVER_ACCELERATE = 8.0
 
 
 def physical_memory() -> int:
-    """The machine's physical memory, in bytes."""
+    """The machine's physical memory, in bytes.
+
+    The one query of the operating system for it in the package: the
+    factorizations' guards and the import of a large stream both read
+    it. POSIX systems are read through `sysconf`, Windows through
+    `GlobalMemoryStatusEx`.
+
+    Raises
+    ------
+    OSError
+        When the operating system does not answer; the message says the
+        memory could not be read and why. A caller that guards on the
+        memory says so in its own words rather than guessing a size.
+    """
     if sys.platform == 'win32':
         class _MemoryStatus(C.Structure):
             _fields_ = [('dwLength', C.c_ulong), ('dwMemoryLoad', C.c_ulong),
@@ -687,9 +700,25 @@ def physical_memory() -> int:
 
         status = _MemoryStatus()
         status.dwLength = C.sizeof(_MemoryStatus)
-        C.windll.kernel32.GlobalMemoryStatusEx(C.byref(status))  # type: ignore[attr-defined]
+        if not C.windll.kernel32.GlobalMemoryStatusEx(C.byref(status)):  # type: ignore[attr-defined]
+            raise OSError("the machine's physical memory could not be read: "
+                          'GlobalMemoryStatusEx failed')
         return int(status.ullTotalPhys)
-    return int(os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES'))
+    try:
+        size = int(os.sysconf('SC_PAGE_SIZE')) * int(os.sysconf('SC_PHYS_PAGES'))
+    except (OSError, ValueError) as error:
+        raise OSError(f"the machine's physical memory could not be read: {error}") from None
+    if size <= 0:
+        raise OSError("the machine's physical memory could not be read: sysconf "
+                      'gave no size')
+    return size
+
+
+def memory_unread(error: OSError, guarded: str) -> ValueError:
+    """The refusal of a guard that could not read the machine's memory
+    (`physical_memory`): `error`'s words, and what was not checked
+    (`guarded`), so no size is guessed and nothing runs unchecked."""
+    return ValueError(f'{error}, so {guarded}')
 
 
 def _gigabytes(size: float) -> str:
@@ -729,7 +758,11 @@ class FactorTooLarge(ValueError):
 
 
 def _refuse_beyond_memory(needed: int, backend: str, size: int) -> None:
-    physical = physical_memory()
+    try:
+        physical = physical_memory()
+    except OSError as error:
+        raise memory_unread(error, "the factor's size cannot be checked against "
+                                   'it') from None
     if needed > MEMORY_SHARE * physical:
         raise FactorTooLarge(needed, physical, backend, size)
 
@@ -855,13 +888,16 @@ def factor_symmetric(matrix: Any) -> AccelerateFactor | PardisoFactor | SuperLUF
     Returns
     -------
     AccelerateFactor, PardisoFactor or SuperLUFactor
-        With `memory`, the bytes `factor_memory` estimated it would take.
+        With `memory`, the bytes the solver that factored it was
+        estimated to take: `factor_memory`, or SuperLU's own estimate
+        where a fast solver sized the matrix and then refused it.
 
     Raises
     ------
     FactorTooLarge
         Before anything is factored, when `factor_memory` is more than
-        `MEMORY_SHARE` of the machine's physical memory.
+        `MEMORY_SHARE` of the machine's physical memory, or SuperLU's
+        estimate is when it is left to SuperLU.
     """
     needed, backend = factor_memory(matrix)
     _refuse_beyond_memory(needed, backend, matrix.shape[0])
@@ -874,6 +910,13 @@ def factor_symmetric(matrix: Any) -> AccelerateFactor | PardisoFactor | SuperLUF
             except ValueError:
                 pass
     if factor is None:
+        # a fast solver that sized the matrix and then refused it leaves
+        # SuperLU, whose peak is several times larger: checked against its
+        # own estimate before the call that cannot be stopped, and that
+        # estimate is the one held
+        if backend != 'superlu':
+            needed = _superlu_memory(matrix)
+            _refuse_beyond_memory(needed, 'superlu', matrix.shape[0])
         factor = SuperLUFactor(matrix)
     factor.memory = needed
     return factor

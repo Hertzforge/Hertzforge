@@ -35,6 +35,56 @@
 //! always has. Two runs moved, the fast sweep and the slow bar, by at most
 //! 5.7e-15 relative on any sampled value; every run's end, trip and tick and
 //! notch counts are the same, and the other four runs byte for byte.
+//!
+//! Re-recorded for the identification's estimator: the plant gain the
+//! feedforward starts from is the H1 estimate `|Gxy|/Gxx`, not `sqrt(Gyy/Gxx)`,
+//! which response noise reads high. Every run's hash moved; on the sampled ticks
+//! the drive and the measured value moved by at most 0.054 dB (the slow bar), and
+//! every run's end, trip and tick and notch counts are the same.
+//!
+//! Re-recorded for an intended change to the run (2026-12-04): the
+//! identification burst rises from rest and falls back to it over a quarter
+//! second at each end. Every run's end, trip, tick and notch counts are the
+//! same; on the sampled ticks the drive moved at most 0.05 % relative and the
+//! servo's level at most 0.0044 dB; the first engaged tick's reading moved up
+//! to 11 % (the burst's tail no longer rings into it).
+//!
+//! Re-recorded again the same day for the engage: the engine's device prefill
+//! and its primed queue carry the tone after the lead-in instead of 0 V, in
+//! the same places, so the loop's delay is unchanged. Every run's end, trip,
+//! tick and notch counts are the same; the first engaged tick now reads the
+//! tone (its reading moved up to 1.45 times), and the slow bar's servo level
+//! is at most 0.16 dB and its drive at most 1.9 % from before on the sampled
+//! ticks.
+//!
+//! Re-recorded a third time that day for the identification burst: noise
+//! band-limited to the identification band (an octave of margin, at least a
+//! tenth of the rate wide) at its level under the drive ceiling or 0.05 V, the
+//! lower, and the feedforward offered only the bins the burst excited. Every
+//! run's end, trip, tick and notch counts are the same; on the sampled ticks the
+//! drive moved at most 0.24 %, the reading at most 0.39 % and the servo's level
+//! at most 0.021 dB.
+//!
+//! Re-recorded a fourth time that day for the identification's lag: measured by
+//! a phase transform over the bins the burst excited, which reads this plant's
+//! lag as 0 frames where the window correlation read 1. Every run's end, trip,
+//! tick and notch counts are the same; on the sampled ticks the drive and the
+//! reading moved at most 0.082 % and the servo's level at most 0.0071 dB.
+//!
+//! Re-recorded a fifth time, 2026-12-05, when the burst's 0.05 V cap went (Kevin:
+//! the level is under the drive ceiling alone). The fixtures' 1e4 V ceiling, which
+//! would now put the burst at 1 kV, is a realistic 5 V (abort 10 V; the largest
+//! drive any fixture asks is 2.01 V) with identification at -60 dB under it: the
+//! same 5 mV burst as before. The drive differs by float rounding only (at most
+//! 3e-13 %); every run's end, trip, tick and notch counts are the same.
+//!
+//! Re-recorded on merging `main`'s H1 identification (above) with this
+//! branch's changes, both in the run. Every run's end, trip, tick and notch
+//! counts are the same as on either side; on the sampled ticks, from this
+//! branch's recording the drive moved at most 0.66 %, the reading at most
+//! 0.68 % and the servo's level at most 0.097 dB, and from `main`'s the drive
+//! at most 1.9 %, the reading at most 2.3 % and the servo's level at most
+//! 0.16 dB.
 
 use hertzforge_channel_table::{Channel, ChannelRole, ChannelTable, Units};
 use hertzforge_dsp::tracking::BandwidthMode;
@@ -117,16 +167,16 @@ fn base(band: (f64, f64), rate: SweepRate, profile: SineProfile) -> SineTestConf
         feedforward: FeedforwardConfig::default(),
         notch: NotchGovernorConfig::default(),
         ladder: LadderConfig {
-            sysid_level_db: -20.0,
+            sysid_level_db: -60.0,
             start_db: 0.0,
             table_db: vec![0.0],
             per_rung: RungFor::Sweeps(1),
             full_for: RungFor::Sweeps(1),
         },
-        sysid_level_db: -20.0,
+        sysid_level_db: -60.0,
         coherence_floor: 0.5,
-        drive_vpk_ceiling: 1e4,
-        drive_vpk_abort: 1e5,
+        drive_vpk_ceiling: 5.0, // a realistic ceiling: the identification burst is under it (Kevin, 2026-12-05)
+        drive_vpk_abort: 10.0,
         fault_debounce_ticks: 0,
         kinematic_monitor: false,
         capture: CaptureConfig::default(),

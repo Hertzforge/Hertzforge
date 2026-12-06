@@ -50,6 +50,7 @@ import numpy as np
 
 from .data import NAMED_CLASSES, Bounded, Spectrum, _even_steps
 from .progress import Ticker
+from .validate import NotFound
 
 # The sweep law above was pinned
 # against the Phase A fixture's records rather than assumed from
@@ -589,7 +590,7 @@ class SineSweepSpecification:
         for tone in self.tones:
             if tone.name == name:
                 return tone
-        raise KeyError(f'no tone named {name!r}; '
+        raise NotFound(f'no tone named {name!r}; '
                        f'this specification holds {[t.name for t in self.tones]}')
 
     def span(self) -> tuple[float, float]:
@@ -846,7 +847,7 @@ class SineLevelSet:
         for level in self.levels:
             if level.tone == name:
                 return level
-        raise KeyError(f'no level for tone {name!r}; this set holds '
+        raise NotFound(f'no level for tone {name!r}; this set holds '
                        f'{self.tone_names}')
 
     def __iter__(self):
@@ -871,33 +872,6 @@ def _records(records: Any) -> list[np.ndarray]:
     if isinstance(records, np.ndarray):
         return list(np.atleast_2d(records))
     return [np.asarray(record) for record in records]
-
-
-def find_tone(records: np.ndarray, dt: float, tone: SineTone,
-              search: tuple[float, float] | None = None) -> float:
-    """Where a tone's sweep begins in a recording, in seconds, by
-    matched filter.
-
-    The reconstructed sweep is correlated against every record and the
-    correlation power summed across them. The processing gain over a
-    whole sweep is what finds a tone under a much louder random
-    excitation (measured: a correct find under +15.6 dB of random).
-    `search`, (low, high) in seconds, limits the onset when the caller
-    knows roughly where to look. A recording shorter than the sweep is
-    correlated on the half of the sweep that fits; one holding less
-    than a second of it raises ValueError, as does a search window with
-    no candidates.
-    """
-    records = _records(records)
-    score = _tone_score(records, dt, tone)
-    if search is not None:
-        lo = max(round(search[0] / dt), 0)
-        hi = min(round(search[1] / dt) + 1, len(score))
-        if lo >= hi:
-            raise ValueError(f'{tone.name}: the search window '
-                             f'{search} holds no onset candidates')
-        return float((lo + int(np.argmax(score[lo:hi]))) * dt)
-    return float(int(np.argmax(score)) * dt)
 
 
 def find_environment(records: np.ndarray, dt: float,
@@ -1626,8 +1600,9 @@ def _read_levels(signals, laid, dt, cycles, centers, chunk=None, pieces=None,
     (`_vold_kalman_whole`), the model of every tone subtracted for the
     residual, and each center inside the chunk read: the envelope's
     power less the noise power the smoothing let through, measured in
-    the residual demodulated like the tone over the center's own
-    window (`_debias` before this), the floor beside it, and whether
+    the residual demodulated `SIDE_CORNERS` filter corners above and
+    below the tone and averaged over the debiasing length, the floor
+    beside it, and whether
     the tone stood above it. Along the way the envelope's phase slope
     over the chunk's interior is fitted per tone and channel, which is
     what the clock refinement reads.

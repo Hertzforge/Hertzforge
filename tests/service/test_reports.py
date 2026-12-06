@@ -116,17 +116,81 @@ def test_a_report_over_the_socket(validate, tmp_path):
     assert unnamed['error']['code'] == 'bad_request'
 
 
+def test_the_template_a_report_starts_from_over_the_socket(validate):
+    responses = asyncio.run(_exchange([
+        ('report.templates', {'module': 'acquire', 'test': 'mimo_mixed'}),
+        ('report.templates', {'module': 'geometry'}),
+        ('report.templates', {}),
+        ('report.templates', {'module': 'acquire', 'test': 'shock'}),
+        ('report.templates', {'module': 'rail'}),
+    ]))
+    mixed, model, nothing, screen, rail = (got[-1] for got in responses)
+    validate({'module': 'acquire', 'test': 'mimo_mixed'}, 'reportTemplatesParams')
+    validate(mixed['result'], 'reportTemplatesResult')
+    assert mixed['result']['default'] == 'mixed_mode'
+    assert mixed['result']['templates'] == [list(pair) for pair in reports.TEMPLATE_LABELS]
+    assert model['result']['default'] == 'model'
+    assert nothing['result']['default'] == 'modal'
+    # the test is named as a run's manifest names it, not by the shell's screen
+    assert screen['error']['code'] == 'bad_request' and 'classical_shock' in screen['error']['message']
+    assert rail['error']['code'] == 'bad_request' and 'geometry' in rail['error']['message']
+
+
+def test_every_test_and_module_starts_from_one_rule():
+    """Every test a run can be of starts from the template its run record's
+    `run` reports it in, every template offered is one the service builds,
+    and a project holding a run record starts from `run` except from a
+    module whose report is not a test's."""
+    from typing import get_args
+
+    from hertzforge import Project
+    from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
+    from hertzforge.core.run_record import RunRecord
+    from hertzforge.core.test_setup import MODULES
+    from hertzforge.service.descriptors import Workspace
+
+    empty = Project()
+    assert set(reports.TEMPLATES) == set(TEMPLATE_BUILDERS) | {'run', 'empty'}
+    assert set(TEST_TEMPLATES) == set(MODULES), 'a test with no template of its own'
+    expected = {'random': 'random', 'mimo_random': 'mimo', 'sine': 'sine', 'mixed': 'mixed_mode',
+                'classical_shock': 'shock', 'srs': 'shock', 'twr': 'transient',
+                'mimo_shock': 'mimo_shock', 'mimo_sine': 'sine', 'mimo_twr': 'transient',
+                'mimo_mixed': 'mixed_mode', 'explorer': 'explorer', 'recorder': 'recorder',
+                'playback': 'signals', 'modal_test': 'modal'}
+    assert {test: reports.default_template(empty, 'acquire', test) for test in MODULES} == expected
+    assert reports.default_template(empty, 'acquire') == 'modal'
+    modules = {m: reports.default_template(empty, m) for m in get_args(Workspace)}
+    assert modules == {'acquire': 'modal', 'simulate': 'random', 'signals': 'signals',
+                       'sysid': 'sysid', 'random': 'random', 'shock': 'shock',
+                       'transient': 'transient', 'sine': 'sine', 'modal': 'modal',
+                       'geometry': 'model', 'specify': 'specify', 'report': 'modal'}
+    recorded = Project()
+    recorded.add('Run Record', RunRecord({'test': 'random', 'run_uid': 'u'}, {}, {}))
+    kept = {m: reports.default_template(recorded, m, 'random') for m in get_args(Workspace)}
+    assert {m for m, t in kept.items() if t != 'run'} == {'geometry', 'specify', 'signals'}
+    assert reports.default_template(recorded, None) == 'run'
+
+
 @pytest.fixture
 def edited(project):
     name = reports.generate(project, {'template': 'modal', 'name': 'R'})
     return project, name
 
 
-def test_the_editor_gives_the_edit_page_and_the_reports_pane(edited, validate):
+def test_the_editor_gives_the_reports_pane_and_renders_no_page(edited, validate, monkeypatch):
+    """The shell draws the page from `report.views`; the editor sends the pane alone, and
+    rendering a page for it is work no one reads."""
+    import hertzforge.report as report_module
+
     project, name = edited
+
+    def rendered(*_args, **_kwargs):
+        raise AssertionError('the editor rendered a page')
+
+    monkeypatch.setattr(report_module, 'render_html', rendered)
     out = reports.edit_page(project, {'name': name})
     validate(out, 'reportEditorResult')
-    assert 'hforgeReport' in out['html'] and 'qt.webChannelTransport' in out['html']
+    assert 'html' not in out and 'references' not in out
     assert out['block'] is None and out['title'] == project[name].title
     assert out['insert'][0] == ['markdown', 'Markdown']
     assert out['blocks'] == project[name].num_blocks
@@ -189,11 +253,25 @@ def test_the_title_and_marking_are_the_reports(edited):
         reports.operate(project, {'name': name, 'op': 'remove', 'at': 998})
 
 
-def test_a_selection_from_the_page_comes_back_without_the_page(edited, validate):
+def test_a_selection_from_the_page_comes_back_as_its_pane(edited, validate):
     project, name = edited
-    out = reports.edit_page(project, {'name': name, 'selected': 0, 'page': False})
+    out = reports.edit_page(project, {'name': name, 'selected': 0})
     validate(out, 'reportEditorResult')
     assert 'html' not in out and out['block']['index'] == 0
+
+
+def test_the_page_carries_the_labels_a_text_block_references(edited, validate):
+    """`report.views` gives the Reference menu its `[label, caption]` pairs, numbered as the
+    page numbers its figures and tables."""
+    project, name = edited
+    at = reports.operate(project, {'name': name, 'op': 'insert', 'kind': 'cmif', 'at': 0})['selected']
+    reports.operate(project, {'name': name, 'op': 'field', 'at': at, 'field': 'caption',
+                              'value': 'The CMIF'})
+    page = reports.page_views(project, {'name': name})
+    validate(frames.to_wire(page)[0], 'reportViewsResult')
+    assert page['references'][0] == ['Figure 1', 'The CMIF']
+    labeled = [[b['label'], b['caption']] for b in page['blocks'] if b['label']]
+    assert [pair for pair in page['references'] if pair in labeled] == page['references']
 
 
 FIELDS = {'number': 'HF-001', 'revision': 'A', 'laboratory': 'The lab', 'address': '1 Road',

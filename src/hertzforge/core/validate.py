@@ -31,10 +31,24 @@ IdArray = NDArray[np.int64]
 #: What may be handed in where an `IdArray` is stored.
 Ids = Sequence[int] | NDArray[np.integer]
 
+
+class NotFound(KeyError, ValueError):
+    """A name or id the caller gave that the object does not hold.
+
+    A KeyError, so code that looks things up by key catches it as it always
+    has, and a ValueError, so the service refuses it in the core's own words
+    like any other input the core cannot use. Its message reads as written,
+    without the quotes a KeyError puts around it.
+    """
+
+    def __str__(self) -> str:
+        return str(self.args[0]) if len(self.args) == 1 else super().__str__()
+
+
 #: A DOF string: a node id and a direction, concatenated — `'101RX+'`.
 #: Deliberately a string and not a class. A geometry has two hundred
 #: thousand nodes and a matrix of FRFs has thousands of DOFs; one object
-#: per node would be a hundred thousand Python objects where an int64
+#: per node would be two hundred thousand Python objects where an int64
 #: array is what VTK, the FFT and HDF5 all want. It is also the
 #: interchange vocabulary — UFF writes `101RX+`, and so does everything
 #: that reads a UFF — so a class would have to be unwrapped at every

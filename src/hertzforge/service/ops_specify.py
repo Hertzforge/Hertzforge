@@ -12,7 +12,7 @@ from . import views as v
 from .descriptors import Operation, Option, Param
 from .op_progress import hook
 from .ops_project import RECORDS, chosen_records
-from .protocol import refused
+from .protocol import core_refusals, refused
 from .waterfalls import axes
 
 SOURCE = Param('source', 'Measured', 'enum', options_from='objects:psd|srs')
@@ -69,12 +69,10 @@ def derive_specification(project: Any, params: dict[str, Any]) -> list[dict]:
     records, _left = waterfall_group(data, named)
     if not records:
         raise refused(f'{name} has no records to derive from')
-    try:
+    with core_refusals():
         added = project.derive_specification(
             name, records, **limit_settings(params), margin_db=params['margin_db'],
             dof=params['dof'].strip() or None, progress=hook())
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     measured = waterfall_arrays(data, records, unit_system=hz.SI, exponents=False)
     derived = waterfall_arrays(project[added], unit_system=hz.SI, exponents=False)
     lines = []

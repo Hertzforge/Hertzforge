@@ -25,7 +25,7 @@ from hertzforge import Project
 from hertzforge.core.data import TimeHistory
 from hertzforge.core.report import TEMPLATE_BUILDERS, TEST_TEMPLATES
 from hertzforge.core.run_record import RunRecord
-from hertzforge.io import run_convert
+from hertzforge.io import run_convert, run_folder
 from hertzforge.report import block_caption, render_html
 from hertzforge.report import run_records as rec
 from hertzforge.report import runs as rr
@@ -36,7 +36,7 @@ GOLDEN = os.path.join(ROOT, 'schema', 'golden', 'runs')
 #: what each golden run's record holds, as the report must say it
 EXPECTED = {
     'random': {'clause': 'clause 3.1', 'level': 0.0,
-               'levels': '-3 dB at 19.0 s, 0 dB at 21.0 s',
+               'levels': '-3 dB at 19.0 s, 0 dB at 22.0 s',
                'counts': ('11 control loops', '3 spectra kept'),
                'outcome': 'completed: Test complete: 0.5 s held at full level'},
     'mimo_random': {'clause': 'clause 4.1', 'level': None,
@@ -44,28 +44,28 @@ EXPECTED = {
                     'counts': ('3 control loops', '3 law calls'),
                     'outcome': 'completed: The run completed its time at full level'},
     'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
-             'counts': ('3 sweep passes',), 'outcome': 'completed: Test complete'},
-    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 9.0 s',
+             'counts': ('4 sweep passes',), 'outcome': 'completed: Test complete'},
+    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 11.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
                         'levels': 'no level change in the run record',
                         'counts': ('2 pulses fired', '2 pulses passed', '2 pulses logged'),
                         'outcome': 'completed: The schedule finished'},
-    'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 16.0 s',
+    'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
             'counts': ('2 pulses fired', '1 pulse passed'),
             'outcome': 'completed: The schedule finished'},
     'twr': {'clause': 'clause 4.2', 'level': 0.0,
             'levels': 'no level change in the run record',
-            'counts': ('4 plays', '1 playback play', '2 law calls'),
+            'counts': ('3 plays', '1 playback play', '1 law call'),
             'outcome': 'completed: The playback schedule finished: 1 play at full level'},
     'recorder': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('1 recording',),
-                 'outcome': 'stopped by the operator: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Shell'},
     'explorer': {'clause': 'clause 4.2', 'level': None,
                  'levels': 'no level change in the run record',
                  'counts': ('2 steering actions',),
-                 'outcome': 'stopped by the operator: Stopped by Shell'},
+                 'outcome': 'stopped on command: Stopped by Shell'},
 }
 
 
@@ -201,7 +201,7 @@ def test_the_mixed_template_shows_each_part_with_its_unit(projects):
 def test_the_explorer_template_gives_the_survey_and_steering(projects):
     _html, _blocks, text = _page(projects['explorer'], _report(projects['explorer']))
     assert '1 point (200 Hz 0 g peak); the highest 0 g peak at 200 Hz' in text
-    assert 'at 3.0 s: steer: 0.1 V pk' in text
+    assert 'at 4.0 s: steer: 0.1 V pk' in text
     assert 'channel 1 0 g rms' in text and 'measured frequency not recorded' in text
 
 
@@ -274,6 +274,19 @@ def test_the_service_picks_the_template_of_the_run(projects):
         reports.generate(Project(), {'template': 'run'})
 
 
+@pytest.mark.parametrize('name, title', [('mimo_sine', 'Sine Sweep Test Report'),
+                                         ('mimo_twr', 'Transient Test Report'),
+                                         ('mimo_mixed', 'Mixed Mode Vibration Test Report')])
+def test_a_multiple_input_run_is_reported_as_its_single_input_counterpart(tmp_path, name, title):
+    from hertzforge.service import reports
+
+    folder = str(tmp_path / name)
+    shutil.copytree(os.path.join(GOLDEN, name), folder)
+    project = Project.open(run_convert.convert(folder).path)
+    made = reports.generate(project, {'template': 'run', 'name': 'From the run'})
+    assert project[made].title == title
+
+
 # ---- falsifications: the blocks follow the record -----------------------------
 
 def _changed(project, change):
@@ -315,7 +328,82 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
                            'data': {'level_db': -6.0}})
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
-    assert 'hold at 27.0 s: running to held; trip at 28.0 s: drive over its abort' in text
+    assert 'hold at 28.0 s: running to held; trip at 29.0 s: drive over its abort' in text
+
+
+def test_the_pre_run_checks_are_neither_an_interruption_nor_an_operator_action(projects):
+    """The pre-run checks entry, even one that warns, is the controller's
+    advice at the review hold: the chronology lists it as no hold, trip,
+    alarm or operator action, and does not print it."""
+    def change(record):
+        entry = next(e for e in record.log if e['kind'] == 'feasibility'
+                     and 'checks' in (e.get('data') or {}))
+        entry['text'] = 'pre-run checks: 1 warning. The drive at full level is over its ceiling.'
+        entry['data']['checks'][0]['severity'] = 'warning'
+    project = _changed(projects['random'], change)
+    found = rec.facts(project['Run Record'])
+    listed = (*found.holds, *found.resumes, *found.trips, *found.alarms,
+              *found.overloads, *found.operator_actions)
+    assert not [e for e in listed if e.kind == 'feasibility']
+    assert any(e.kind == 'feasibility' and e.data.get('checks') for e in found.events)
+    text = rr.draft(rr.chronology(project))
+    assert 'pre-run checks' not in text and 'over its ceiling' not in text
+
+
+def test_a_level_the_schedule_changed_is_not_an_operator_action(projects):
+    # the Random record's ladder is the schedule's; a level sent by a seat
+    # holder is an action, credited to whoever sent it
+    record = projects['random']['Run Record']
+    found = rr.facts(record)
+    assert any(e.data.get('by') == 'schedule' for e in found.events)
+    assert not any(e.data.get('by') == 'schedule' for e in found.operator_actions)
+
+    def change(record):
+        record.log.append({'seq': 99, 'at_unix': record.log[-1]['at_unix'] + 1,
+                           'frame': None, 'kind': 'level',
+                           'text': 'level -3.0 dB, from Bench agent (controller)',
+                           'data': {'level_db': -3.0, 'by': 'Bench agent (controller)'}})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    assert [e.text for e in changed.operator_actions
+            if e.kind == 'level'] == ['level -3.0 dB, from Bench agent (controller)']
+
+
+def test_the_services_own_stops_are_not_operator_actions(projects):
+    # a safe stop when nobody held control, one at shutdown and a sender the run
+    # was never told of are the service's; a client's stop is an action
+    entries = [
+        ('state', 'stop began: the service (nobody held control)',
+         {'action': 'stop', 'cause': 'safe_stop', 'by': 'the service (nobody held control)'}),
+        ('operator', 'stop requested by the service (shutting down)',
+         {'action': 'stop', 'by': 'the service (shutting down)'}),
+        ('state', 'ended safe_stop: Nobody held control; the controlled stop ended the run.',
+         {'outcome': 'safe_stop', 'by': 'the service (nobody held control)'}),
+        ('state', 'stop began: a stop command from a sender the run was not told of',
+         {'action': 'stop', 'by': 'a sender the run was not told of'}),
+        ('state', 'stop began: a stop command from Bench agent (controller)',
+         {'action': 'stop', 'by': 'Bench agent (controller)'}),
+    ]
+
+    def change(record):
+        for kind, text, data in entries:
+            record.log.append({'seq': record.log[-1]['seq'] + 1,
+                               'at_unix': record.log[-1]['at_unix'] + 1, 'frame': None,
+                               'kind': kind, 'text': text, 'data': data})
+    changed = rr.facts(_changed(projects['random'], change)['Run Record'])
+    added = {text for _kind, text, _data in entries}
+    assert [e.text for e in changed.operator_actions if e.text in added] == [
+        'stop began: a stop command from Bench agent (controller)']
+
+
+def test_the_service_senders_are_the_services_own():
+    # the report's list is the one the service names in its run logs
+    with open(os.path.join(ROOT, 'crates', 'sds-control', 'src', 'session.rs'),
+              encoding='utf-8') as f:
+        session = f.read()
+    consts = dict(re.findall(r'pub const ([A-Z_]+): &str = "([^"]*)";', session))
+    names = re.search(r'pub const SERVICE_SENDERS: \[&str; \d+\] = \[([^\]]*)\];',
+                      session).group(1)
+    assert rec.SERVICE_SENDERS == {consts[n.strip()] for n in names.split(',')}
 
 
 def test_a_record_with_no_identification_leaves_the_conditioning_owed(projects):
@@ -449,3 +537,55 @@ def test_a_run_with_no_full_level_spectrum_compares_as_before(projects):
     bars = _comparison(blocks, 'RMS error by control channel')
     first = compare(spec, psd, 0, 0, scale_db=0)['difference_db']
     assert bars['values'] == [pytest.approx(first, abs=1e-3)]
+
+
+# ---- the outcome summary -------------------------------------------------------
+
+#: what each golden run's outcome summary must say in its report
+OUTCOME = {
+    'random': 'control estimate: 9 of 9 lines within -3/+3 dB, worst +0.82 dB at 120 Hz',
+    'sine': (('control composite: 12 of 12 points within -1.5/+1.5 dB, worst -0.28 dB at '
+              '312.527 Hz'),
+             ("24 points in the controller's settle window, not judged; "
+              '3.503 s at full level')),
+    'mixed': 'floor: 12 of 12 lines within -3/+3 dB, worst +0.88 dB at 336 Hz',
+    'classical_shock': ('control channel 1: 1 of 1 pulses within its tolerance, worst '
+                        'pulse 1 with 0.4% error'),
+    'srs': 'control channel 1: 7 of 7 bands within -3/+3 dB, worst +2.31 dB at 634.96 Hz',
+    'twr': (('control channel 1: 1 of 1 plays within the 5.5% rms gate, worst play 2 with '
+             '5.03% rms error'),
+            '1 earlier play at full level, not judged (1 within the gate)'),
+    'recorder': 'nothing was judged against a tolerance',
+}
+
+
+@pytest.mark.parametrize('name', sorted(OUTCOME))
+def test_the_outcome_summary_is_read_and_reported(projects, name):
+    with open(os.path.join(GOLDEN, name, 'end.json'), encoding='utf-8') as f:
+        kept = json.load(f)['outcome']
+    assert run_folder.read(os.path.join(GOLDEN, name)).outcome_summary == kept
+    project = projects[name]
+    summary = project['Run Record'].outcome_summary
+    assert summary == kept
+    assert summary['reason'] in ('completed', 'stop')
+    # Who ended it is kept for a stop, an abort or a safe stop.
+    assert (summary['by'] is not None) == (summary['reason'] == 'stop')
+    _html, _blocks, text = _page(project, _report(project))
+    met = text.split('Against its tolerances: ')[1]
+    expected = OUTCOME[name] if isinstance(OUTCOME[name], tuple) else (OUTCOME[name],)
+    for words in expected:
+        assert words in met.split(' What the record lacked')[0]
+
+
+def test_a_changed_outcome_summary_changes_what_the_report_says(projects):
+    def missed(record):
+        record.end['outcome']['judged'][0]['within'] = 7
+    text = rec.outcome_summary_text(_changed(projects['random'], missed)['Run Record'])
+    assert 'control estimate: 7 of 9 lines within' in text
+
+    def gone(record):
+        del record.end['outcome']
+    project = _changed(projects['random'], gone)
+    assert project['Run Record'].outcome_summary is None
+    _html, _blocks, text = _page(project, _report(project))
+    assert 'Against its tolerances: the outcome summary is not in the run record' in text
