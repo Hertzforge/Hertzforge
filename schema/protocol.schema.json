@@ -90,7 +90,8 @@
         "y_min": {"$ref": "#/$defs/arrayRef"},
         "shape": {"enum": ["line", "steps", "law"]},
         "edges": {"$ref": "#/$defs/arrayRef"},
-        "follows": {"type": "integer", "minimum": 0}
+        "follows": {"type": "integer", "minimum": 0},
+        "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"}
       },
       "if": {"required": ["shape"], "properties": {"shape": {"const": "steps"}}},
       "then": {"required": ["edges"]}

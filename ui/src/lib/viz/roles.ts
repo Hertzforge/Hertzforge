@@ -63,9 +63,9 @@ const FOLLOWER_DASH = ROLE_STYLES.reference.dash;
  * The look of each of a view's series. Series step through their role's colors in order; a
  * follower (`follows`, an earlier series that is not itself a follower) takes its measurement's
  * color dashed and draws just above it. A `follows`
- * that names no such series is ignored.
+ * that names no such series is ignored. A `color` the service sends replaces the role's.
  */
-export function seriesLooks(series: Pick<Series, 'role' | 'follows'>[]): SeriesLook[] {
+export function seriesLooks(series: Pick<Series, 'role' | 'follows' | 'color'>[]): SeriesLook[] {
 	const counts: Partial<Record<Role, number>> = {};
 	const looks: SeriesLook[] = [];
 	// more measured curves than the blue family has colors: each its own, along viridis, since
@@ -81,7 +81,7 @@ export function seriesLooks(series: Pick<Series, 'role' | 'follows'>[]): SeriesL
 			return;
 		}
 		const nth = (counts[s.role] = (counts[s.role] ?? -1) + 1);
-		const color = spread && s.role === 'measured' ? viridisColor(nth, measured) : undefined;
+		const color = s.color ?? (spread && s.role === 'measured' ? viridisColor(nth, measured) : undefined);
 		looks.push({ style: ROLE_STYLES[s.role] ?? ROLE_STYLES.other, colorVar: roleColorVar(s.role, nth), color, follows: false });
 	});
 	return looks;

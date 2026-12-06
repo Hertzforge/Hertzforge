@@ -58,4 +58,11 @@ describe('many measured curves', () => {
 		expect(looks[4].color).toBe(looks[1].color);
 		expect(new Set(looks.slice(0, 4).map((l) => l.color)).size).toBe(4);
 	});
+
+	it('draws a curve in the color the service sends, solid as its role is, and listed', () => {
+		const looks = seriesLooks([{ role: 'measured', color: '#2a788e' }, { role: 'measured', color: '#7ad151' }]);
+		expect(looks.map((l) => l.color)).toEqual(['#2a788e', '#7ad151']);
+		expect(looks.map((l) => l.style.dash)).toEqual([[], []]);
+		expect(looks.some((l) => l.follows)).toBe(false);
+	});
 });
