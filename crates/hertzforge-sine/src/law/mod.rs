@@ -499,6 +499,109 @@ impl LawClock for MonotonicClock {
     }
 }
 
+/// The CPU time the CALLING THREAD has used, seconds: the law's own work, without
+/// the time the host spent elsewhere while the thread waited.
+///
+/// For a law timed where nothing waits on it in real time: the law check, and a
+/// simulated run at speed 0 (as fast as the host goes). There a wall clock judged
+/// the host's load as well as the law: a law whose slowest call is 0.17 ms failed
+/// the check on one call of 2.55 ms against its 2.50 ms budget, and a run ended
+/// law_fault on three, each while the host was busy compiling (2026-12-04). On
+/// hardware, and on a simulator paced to station time, a late call misses a real
+/// deadline whatever caused it, so those keep [`MonotonicClock`]. Changing which
+/// clock a budget reads changes what that protection measures: decided by Kevin,
+/// 2026-12-04.
+///
+/// A reading is per thread: take both ends of an interval on the same thread, as
+/// [`guard::call_law`] does. Where the platform offers no thread clock it falls
+/// back to the monotonic clock.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThreadCpuClock;
+
+impl LawClock for ThreadCpuClock {
+    fn now_s(&self) -> f64 {
+        thread_cpu_s()
+    }
+}
+
+#[cfg(unix)]
+fn thread_cpu_s() -> f64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec for the call.
+    let rc = unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+    if rc != 0 {
+        return fallback_s();
+    }
+    ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+}
+
+/// On Windows the thread's cycle count, which counts exactly while the thread
+/// runs, at the rate [`cycles_per_s`] measured. `GetThreadTimes` is not used:
+/// it moves only at the scheduler's tick (about 15.6 ms), so one call read
+/// either nothing or a whole tick. The law host's sandbox keeps the same clock
+/// for its deadline (`hertzforge-law-host`, `sandbox::thread_cpu_s`).
+#[cfg(windows)]
+fn thread_cpu_s() -> f64 {
+    // The rate first: measuring it (once) spins, and that must come before
+    // the count this reading returns, not after it.
+    let Some(rate) = cycles_per_s() else {
+        return fallback_s();
+    };
+    thread_cycles().map_or_else(fallback_s, |c| c as f64 / rate)
+}
+
+#[cfg(windows)]
+fn thread_cycles() -> Option<u64> {
+    use windows_sys::Win32::System::Threading::GetCurrentThread;
+    use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
+    let mut cycles = 0u64;
+    // SAFETY: the pseudo-handle is always valid for the calling thread, and
+    // `cycles` is valid and writable.
+    let ok = unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut cycles) };
+    (ok != 0).then_some(cycles)
+}
+
+/// The thread cycle counter's rate, cycles per second, measured once against
+/// real time while the measuring thread spins. A thread gains cycles only while
+/// it runs, so a spin the scheduler interrupts reads a lower rate, never a
+/// higher one: the highest of five 2 ms spins is the rate. If anything reads
+/// low, a law is charged a little more than its time, never less. The first
+/// reading measures it, before that reading is taken, so it is never charged
+/// to an interval.
+#[cfg(windows)]
+fn cycles_per_s() -> Option<f64> {
+    use std::sync::OnceLock;
+    use std::time::Duration;
+    static RATE: OnceLock<Option<f64>> = OnceLock::new();
+    *RATE.get_or_init(|| {
+        let mut best = 0.0_f64;
+        for _ in 0..5 {
+            let (c0, t0) = (thread_cycles()?, Instant::now());
+            while t0.elapsed() < Duration::from_millis(2) {
+                std::hint::spin_loop();
+            }
+            let (c1, dt) = (thread_cycles()?, t0.elapsed().as_secs_f64());
+            best = best.max(c1.saturating_sub(c0) as f64 / dt);
+        }
+        (best > 0.0).then_some(best)
+    })
+}
+
+#[cfg(not(any(unix, windows)))]
+fn thread_cpu_s() -> f64 {
+    fallback_s()
+}
+
+#[allow(dead_code)]
+fn fallback_s() -> f64 {
+    use std::sync::OnceLock;
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    ORIGIN.get_or_init(Instant::now).elapsed().as_secs_f64()
+}
+
 /// A parameter value as the run's records hold it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -587,6 +690,58 @@ pub trait SineLawFactory: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The thread clock resolves a millisecond: a thread that spins for 1 ms of
+    /// real time is charged about 1 ms, not nothing and not a whole scheduler
+    /// tick, which a clock that moves only at the tick (about 15.6 ms on
+    /// Windows) would read. A spin the scheduler interrupts reads less, so most
+    /// of 20 spins, not all, must read near their time.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn the_thread_cpu_clock_resolves_a_millisecond() {
+        let c = ThreadCpuClock;
+        // Any one-time set-up the clock needs happens off the measurement.
+        c.now_s();
+        let mut near = 0;
+        for _ in 0..20 {
+            let (c0, t0) = (c.now_s(), Instant::now());
+            while t0.elapsed() < std::time::Duration::from_millis(1) {
+                std::hint::spin_loop();
+            }
+            let (cpu, wall) = (c.now_s() - c0, t0.elapsed().as_secs_f64());
+            if cpu > 0.5 * wall && cpu < 1.5 * wall {
+                near += 1;
+            }
+        }
+        assert!(
+            near >= 15,
+            "{near} of 20 spins were charged near their time"
+        );
+    }
+
+    /// The thread clock charges the thread's own work and not the time it
+    /// spent off the CPU: a wait reads near zero, and spinning advances it.
+    #[test]
+    fn the_thread_cpu_clock_charges_work_and_not_waiting() {
+        let c = ThreadCpuClock;
+        let t0 = c.now_s();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let waited = c.now_s() - t0;
+        assert!(waited < 0.010, "a 30 ms wait was charged {waited} s");
+        // Spin until the thread has used 20 ms of CPU; a wall-clock bound only
+        // keeps a broken clock from hanging the test.
+        let wall = Instant::now();
+        let t1 = c.now_s();
+        let mut x = 0u64;
+        while c.now_s() - t1 < 0.020 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1);
+            assert!(
+                wall.elapsed().as_secs() < 20,
+                "20 ms of work never reached the clock ({x})"
+            );
+        }
+        assert!(c.now_s() >= t1, "the clock went backwards");
+    }
 
     #[test]
     fn the_guards_default_to_the_plan_values_and_validate() {

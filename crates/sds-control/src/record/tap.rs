@@ -261,6 +261,35 @@ impl Recording {
     }
 }
 
+impl Recording {
+    /// Record `n` frames of `drive` the station accepted, up to where the drive
+    /// record ends.
+    fn record_drive(&mut self, drive: &[f32], n: usize) {
+        let keep = match &self.drive_until {
+            Some(until) => (until
+                .load(Ordering::Acquire)
+                .saturating_sub(self.drive_frames))
+            .min(n as u64) as usize,
+            None => n,
+        };
+        self.drives.push(drive, keep);
+        self.drive_frames += n as u64;
+    }
+
+    /// Record what the station wrote on its own during a stop (its shutdown
+    /// taper), after the drive it accepted from the run: it is the station's last
+    /// output, and the record would otherwise end where the run stopped writing.
+    fn record_stop_drive(&mut self) {
+        let taper = self.inner.take_stop_drive();
+        let width = self.drives.width;
+        if width == 0 || taper.len() < width {
+            return;
+        }
+        let n = taper.len() / width;
+        self.record_drive(&taper, n);
+    }
+}
+
 impl Backend for Recording {
     fn caps(&self) -> Caps {
         self.inner.caps()
@@ -288,7 +317,9 @@ impl Backend for Recording {
         self.inner.start()
     }
     fn stop(&mut self) -> Result<(), HalError> {
-        self.inner.stop()
+        let r = self.inner.stop();
+        self.record_stop_drive();
+        r
     }
     fn read_input(&mut self, out: &mut [f32]) -> Result<InputRead, HalError> {
         let r = self.inner.read_input(out)?;
@@ -301,15 +332,7 @@ impl Backend for Recording {
     }
     fn write_drive(&mut self, drive: &[f32]) -> Result<usize, HalError> {
         let n = self.inner.write_drive(drive)?;
-        let keep = match &self.drive_until {
-            Some(until) => (until
-                .load(Ordering::Acquire)
-                .saturating_sub(self.drive_frames))
-            .min(n as u64) as usize,
-            None => n,
-        };
-        self.drives.push(drive, keep);
-        self.drive_frames += n as u64;
+        self.record_drive(drive, n);
         Ok(n)
     }
     fn output_space(&mut self) -> Option<usize> {
@@ -322,6 +345,17 @@ impl Backend for Recording {
         self.inner.poll_status()
     }
     fn emergency_stop(&mut self) -> Result<(), HalError> {
-        self.inner.emergency_stop()
+        let r = self.inner.emergency_stop();
+        self.record_stop_drive();
+        r
+    }
+    /// Always empty: the station's stop drive is taken into the record here, at
+    /// the stop, so nothing above this wrapper records it a second time.
+    fn take_stop_drive(&mut self) -> Vec<f32> {
+        self.record_stop_drive();
+        Vec::new()
+    }
+    fn output_step_v(&self) -> Option<f64> {
+        self.inner.output_step_v()
     }
 }

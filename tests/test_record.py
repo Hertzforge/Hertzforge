@@ -59,6 +59,25 @@ def test_a_mode_swings_whole_cycles_of_the_app_s_own_length():
         frame_times({'motion': False}, Recording('G', fps=0))
 
 
+def test_a_length_or_cycles_that_cannot_be_played_is_refused():
+    """A length of 0 seconds once ended in a ZeroDivisionError; a length with a speed, or a
+    speed for a mode, was silently dropped; cycles of 0 made one frame."""
+    info = {'motion': True, 'samples': 4000, 'step': 1 / 5000}
+    mode = {'motion': False}
+    with pytest.raises(RecordError, match='length in seconds is above 0'):
+        frame_times(info, Recording('G', seconds=0))
+    with pytest.raises(RecordError, match='length in seconds is above 0'):
+        frame_times(mode, Recording('G', seconds=-1))
+    with pytest.raises(RecordError, match='not both'):
+        frame_times(info, Recording('G', seconds=4, speed=0.5))
+    with pytest.raises(RecordError, match='speed is for measured motion'):
+        frame_times(mode, Recording('G', speed=0.5))
+    with pytest.raises(RecordError, match='cycles a mode swings are above 0'):
+        frame_times(mode, Recording('G', cycles=0))
+    assert len(frame_times(mode, Recording('G', cycles=0, seconds=1, fps=10))) == 10, \
+        'the length takes the place of the cycles'
+
+
 def test_the_recording_opens_see_through_and_from_its_camera(plate):
     """Brandon, 2026-11-14: the fridge recorded translucent, from its own Y-up view."""
     view = animation_view(plate, Recording('Geometry', shapes='Shape Set', opacity=0.45,

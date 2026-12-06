@@ -43,7 +43,127 @@ use engine::{
     ColaState, Command, ControlSnapshot, LimitChannelSpec, SchedulerBuild, SineProcessStep,
     StepBuild, StepHandles,
 };
-pub use engine::{RunMode, RAMP_DB_PER_S};
+pub use engine::{LevelUnderStep, RunMode, RAMP_DB_PER_S};
+
+/// The reference the identification level is under, V pk: the run's drive
+/// ceiling. The burst at `level_db` never exceeds `ceiling * 10^(level_db/20)`, so
+/// it is never over the ceiling.
+///
+/// Until 2026-12-04 the reference was always 0.05 V and the log called the level
+/// "under full level", which it was not; that day it became the ceiling with a
+/// 0.05 V cap. Kevin removed the cap on 2026-12-05 ("Tie identification burst to
+/// the ceiling with no cap"): on any setup with a ceiling over 0.05 V the burst is
+/// louder than it was, by the ratio of the two. The configuration validates the
+/// ceiling as positive.
+pub fn sysid_burst_reference_vpk(drive_vpk_ceiling: f64) -> f64 {
+    drive_vpk_ceiling
+}
+
+/// How far, in octaves, the burst's band reaches past the identification band on
+/// each side: the filter's skirts are then outside the band the gate and the
+/// feedforward read.
+const SYSID_BURST_MARGIN_OCT: f64 = 1.0;
+
+/// The narrowest burst band, as a fraction of the rate. The pipeline lag is found
+/// by correlating the burst with its response, and a band-limited burst's
+/// correlation lobe is about `fs / width` frames wide: a tenth of the rate keeps
+/// it near ten frames, which the single-frame search resolves.
+const SYSID_BURST_MIN_WIDTH: f64 = 0.1;
+
+/// The band the gate and the feedforward judge the identification over: the run
+/// band, or for a dwell (a one-point band) an octave either side of its frequency.
+fn identification_band(band: (f64, f64), df: f64) -> (f64, f64) {
+    if (band.1 - band.0).abs() < 1e-6 {
+        let f = band.0.max(df);
+        (f * 0.5, f * 2.0)
+    } else {
+        band
+    }
+}
+
+/// The burst's band, Hz: the identification band with
+/// [`SYSID_BURST_MARGIN_OCT`] either side, at least [`SYSID_BURST_MIN_WIDTH`] of
+/// the rate wide, and inside (fs/1000, 0.45 fs).
+pub fn sysid_burst_band(band: (f64, f64), fs: f64) -> (f64, f64) {
+    let (lo, hi) = identification_band(band, 1.0);
+    let m = 2f64.powf(SYSID_BURST_MARGIN_OCT);
+    let floor = fs / 1000.0;
+    let top = 0.45 * fs;
+    let lo = (lo / m).max(floor);
+    let mut hi = (hi * m).min(top);
+    if hi - lo < SYSID_BURST_MIN_WIDTH * fs {
+        hi = (lo + SYSID_BURST_MIN_WIDTH * fs).min(top);
+    }
+    (lo.min(hi * 0.5), hi)
+}
+
+/// The burst: uniform white noise through a 4th-order Butterworth band-pass on
+/// [`sysid_burst_band`], its ends brought to rest ([`taper_burst_ends`]), then
+/// scaled so its largest sample is `peak_vpk`. White
+/// to Nyquist, 7 % of it fell in a dwell's band and the armature saw 8.9 g pk for
+/// a 0.25 g test (bench S1b, 2026-12-04).
+pub fn sysid_burst(n: usize, seed: u64, band: (f64, f64), fs: f64, peak_vpk: f64) -> Vec<f64> {
+    let mut rng: u64 = seed ^ 0x5EED_1234;
+    let mut white: Vec<f64> = Vec::with_capacity(n);
+    for _ in 0..n {
+        rng ^= rng << 13;
+        rng ^= rng >> 7;
+        rng ^= rng << 17;
+        white.push((rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5);
+    }
+    let (lo, hi) = sysid_burst_band(band, fs);
+    let mut drive = match hertzforge_dsp::filter::design_butterworth(
+        hertzforge_dsp::filter::FilterKind::Bandpass,
+        4,
+        lo,
+        Some(hi),
+        fs,
+    ) {
+        Ok(sections) => hertzforge_dsp::filter::filter(&sections, &white),
+        Err(_) => white,
+    };
+    // Tapered first, then scaled, so the burst's largest sample is the level
+    // exactly (the filter's settling at the head falls inside the taper).
+    taper_burst_ends(&mut drive, (SYSID_BURST_TAPER_S * fs).round() as usize);
+    let top = drive.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+    let k = if top > 0.0 { peak_vpk / top } else { 0.0 };
+    for x in drive.iter_mut() {
+        *x *= k;
+    }
+    drive
+}
+
+/// How long the identification burst takes to rise from rest and to fall back
+/// to it, s. The same quarter second as a hardware station's controlled stop.
+const SYSID_BURST_TAPER_S: f64 = 0.25;
+
+/// Bring the burst's first and last `n` frames to rest with a raised cosine, so
+/// it starts from zero and ends at zero. A burst that ended on a noise sample
+/// left the NI 9263 holding it (it cannot be set to go to 0 V when idle, and
+/// the output had run out before the park's taper could be written): +4.81 mV
+/// through review, then a step to 0 V at the engage that rang the armature to
+/// 1.33 g past the watchdog (bench S0, 2026-12-04). The taper is at most an
+/// eighth of the burst, so the identification's averages see the noise.
+fn taper_burst_ends(drive: &mut [f64], n: usize) {
+    let n = n.min(drive.len() / 8);
+    if n < 2 {
+        return;
+    }
+    let len = drive.len();
+    for k in 0..n {
+        let w = 0.5 * (1.0 - (std::f64::consts::PI * k as f64 / (n - 1) as f64).cos());
+        drive[k] *= w;
+        drive[len - 1 - k] *= w;
+    }
+}
+
+/// The largest drive the identification burst at `level_db` can play, V pk: that
+/// many dB under [`sysid_burst_reference_vpk`]. The burst is built from this
+/// (`run_sysid`), and the configuration checks it against the drive ceiling, so the
+/// two cannot drift apart.
+pub fn sysid_burst_peak_vpk(level_db: f64, drive_vpk_ceiling: f64) -> f64 {
+    10f64.powf(level_db / 20.0) * sysid_burst_reference_vpk(drive_vpk_ceiling)
+}
 use hertzforge_capture::{
     default_data_root, save_snapshot, CaptureConfig, CaptureSink, Mark, Snapshot,
 };
@@ -196,6 +316,9 @@ pub enum ServiceError {
     Plant(String),
     /// A capture/snapshot IO error.
     Io(String),
+    /// A level move refused because the drive it needs is under one step of
+    /// the output; the run stays at its level (decided by Kevin, 2026-12-05).
+    LevelUnderStep(LevelUnderStep),
 }
 
 impl std::fmt::Display for ServiceError {
@@ -205,6 +328,7 @@ impl std::fmt::Display for ServiceError {
             ServiceError::BadState(s) => write!(f, "bad state: {s}"),
             ServiceError::Plant(s) => write!(f, "plant error: {s}"),
             ServiceError::Io(s) => write!(f, "io error: {s}"),
+            ServiceError::LevelUnderStep(r) => write!(f, "{}", level_under_step_words(r)),
         }
     }
 }
@@ -335,6 +459,13 @@ pub struct SineService {
 
     // --- run bookkeeping --------------------------------------------------------
     level_history: Vec<LevelHistoryEntry>,
+    /// The step's operator level-move count when the last level change was
+    /// recorded: a change is the operator's when the count moved since.
+    operator_level_seen: u64,
+    /// Whether the drive guard held the drive at its ceiling at the last batch.
+    drive_was_at_ceiling: bool,
+    /// Whether the drive was last under one output step (logged on change).
+    drive_was_under_step: bool,
     last_snapshot: ControlSnapshot,
     tick_count: u64,
 
@@ -399,6 +530,13 @@ pub struct SineService {
     /// Set by `park_after_sysid`: the AO/AI tasks are STOPPED and the engage path
     /// must bring them back up.
     device_parked: bool,
+    /// The device has been started since the arm (`start_device`). The arm only
+    /// arms it.
+    device_started: bool,
+    /// Frames of the tone the engage wrote to the device before its start (the
+    /// lead-in, the device's lookahead). The engine is told, so it writes no
+    /// zero prefill of its own and its queue continues the tone.
+    leadin_frames: usize,
     /// Read once per block inside the sysID burst; `true` cancels it. Shared so a
     /// Stop can be raised from another thread WITHOUT the service mutex.
     sysid_cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -637,6 +775,9 @@ impl SineService {
             backend: Some(backend),
             engine: None,
             level_history: Vec::new(),
+            operator_level_seen: 0,
+            drive_was_at_ceiling: false,
+            drive_was_under_step: false,
             last_snapshot: ControlSnapshot::default(),
             tick_count: 0,
             capture: None,
@@ -657,6 +798,8 @@ impl SineService {
             surfaced_rstd_search: false,
             surfaced_rstd_setpoint: false,
             device_parked: false,
+            device_started: false,
+            leadin_frames: 0,
             sysid_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             sysid_lag_frames: 0,
             ident_trusted_frac: 0.0,
@@ -1613,7 +1756,7 @@ impl SineService {
         self.arm_inner()
     }
 
-    /// Open the station backend up to Running and enter SysId. (The step itself
+    /// Arm the station backend (the identification starts it) and enter SysId. (The step itself
     /// is built at `coherence_gate` engage, so its start frequency + level + the
     /// sysID feedforward are seeded from the sysID pass.)
     fn arm_inner(&mut self) -> Result<(), ServiceError> {
@@ -1745,14 +1888,33 @@ impl SineService {
         )
         .map_err(|reason| ServiceError::BadState(format!("arm refused: {reason}")))?;
 
+        // ARMED, NOT STARTED. The output starts with the identification
+        // (`start_device`), because an arm may be followed by a wait: a host arms,
+        // the operator reads the armed run, and starts it later. A non-regenerating
+        // output started here plays out its silence prefill during that wait and
+        // then takes nothing; on the NI bench (2026-12-04) every arm, five seconds,
+        // start faulted with "drive output accepted nothing after 0 frames".
         backend
             .arm()
             .map_err(|e| ServiceError::Plant(e.to_string()))?;
-        backend
-            .start()
-            .map_err(|e| ServiceError::Plant(e.to_string()))?;
+        self.device_started = false;
         self.backend = Some(backend);
         self.transition(RunState::SysId);
+        Ok(())
+    }
+
+    /// Start the armed device, once, right before the identification burst is
+    /// written to it (see `arm_inner`).
+    fn start_device(&mut self) -> Result<(), ServiceError> {
+        if self.device_started {
+            return Ok(());
+        }
+        self.backend
+            .as_mut()
+            .ok_or_else(|| ServiceError::BadState("not armed".into()))?
+            .start()
+            .map_err(|e| ServiceError::Plant(e.to_string()))?;
+        self.device_started = true;
         Ok(())
     }
 
@@ -2047,22 +2209,26 @@ impl SineService {
         // segments to keep the coherence + |H| estimate low-variance at the fine
         // resolution (n >= nfft * 8).
         let n = pretest_frames.max(nfft * 8);
-        // Build a low-level WHITE noise burst (bare xorshift, no shaping - the xcorr must treat it as white) as the sysID drive (in
-        // NCO-command units: the drive is recorded in drive-scale units,
-        // not volts). Reuse the sim PRNG shape via a simple LCG for determinism.
-        let sysid_scale = 10f64.powf(self.cfg.sysid_level_db / 20.0) * 0.05;
-        let mut rng: u64 = self.sysid_seed ^ 0x5EED_1234;
-        let mut drive: Vec<f64> = Vec::with_capacity(n);
-        for _ in 0..n {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            let u = (rng >> 11) as f64 / (1u64 << 53) as f64 - 0.5;
-            drive.push(u * 2.0 * sysid_scale);
-        }
+        // The burst: band-limited noise on the identification band, its level in dB
+        // under the drive ceiling (`sysid_burst`).
+        let peak = sysid_burst_peak_vpk(self.cfg.sysid_level_db, self.cfg.drive_vpk_ceiling);
+        let (burst_lo, burst_hi) = sysid_burst_band(self.band, fs);
+        let drive = sysid_burst(n, self.sysid_seed, self.band, fs, peak);
+        self.log.push(EventKind::Note {
+            text: format!(
+                "identification burst: noise band-limited to {burst_lo:.1} to {burst_hi:.1} Hz, \
+                 {} s, peak {} pk ({} dB under the {} V drive ceiling)",
+                (n as f64 / fs * 10.0).round() / 10.0,
+                volts3(peak),
+                self.cfg.sysid_level_db,
+                self.cfg.drive_vpk_ceiling
+            ),
+        });
 
         // Drive the plant burst through the backend and record the control
         // channel's response, one frame per write (frames_per_tick = 1 shape).
+        // The device starts here, with the burst ready to follow its prefill.
+        self.start_device()?;
         let response = self.drive_burst(&drive)?;
 
         // PARK THE DEVICE BEFORE THE GATE COMPUTE.
@@ -2099,7 +2265,7 @@ impl SineService {
             self.sysid_lag_frames = lag;
             self.log.push(EventKind::Note {
                 text: format!(
-                    "sysID align: record {} samples, nfft {nfft}, lag {lag} frames, peak |r| \
+                    "sysID align: record {} samples, nfft {nfft}, lag {lag} frames, peak \
                      {peak_r:.3}, searched {searched} lags; {diag}",
                     drive.len()
                 ),
@@ -2155,12 +2321,7 @@ impl SineService {
         // is degenerate `(f, f)`, so widen it to a +-1 octave window around the
         // dwell frequency so the gate assesses the plant near where the test
         // actually excites (a zero-width band gives an empty, meaningless mean).
-        let (b_lo, b_hi) = if (self.band.1 - self.band.0).abs() < 1e-6 {
-            let f = self.band.0.max(df);
-            (f * 0.5, f * 2.0)
-        } else {
-            self.band
-        };
+        let (b_lo, b_hi) = identification_band(self.band, df);
         // The DC bin was dropped, so `coh[i]` is FFT bin `i + 1` (frequency
         // `(i + 1) * df`). Convert the absolute band bins to array indices by
         // subtracting the 1-bin DC offset.
@@ -2175,11 +2336,27 @@ impl SineService {
 
         // Build the feedforward table (target = full profile in g pk). The |H| is
         // response-g per unit NCO drive command.
+        //
+        // Only the bins the burst excited are offered as evidence. Off its band the
+        // drive is nothing, |H| there is noise over nothing, and the trust floor
+        // (a fraction of the largest |H|) would be set by that noise: on a Q 50
+        // sweep it left the in-band bins untrusted and the feedforward 3.8 dB off.
+        let excited = |f: f64| f >= burst_lo && f <= burst_hi;
+        let h_ff: Vec<f64> = freqs
+            .iter()
+            .zip(&h_mag)
+            .map(|(f, h)| if excited(*f) { *h } else { f64::NAN })
+            .collect();
+        let coh_ff: Vec<f64> = freqs
+            .iter()
+            .zip(&coh)
+            .map(|(f, c)| if excited(*f) { *c } else { 0.0 })
+            .collect();
         let profile = self.cfg.profile.clone();
         let ff = FeedforwardTable::from_sysid(
             &freqs,
-            &h_mag,
-            &coh,
+            &h_ff,
+            &coh_ff,
             |f| profile.target_accel_g_pk(f),
             self.cfg.feedforward,
         )
@@ -2335,6 +2512,7 @@ impl SineService {
                 }
             }
         }
+        self.leadin_frames = written;
         self.log.push(EventKind::Note {
             text: format!(
                 "engage cold start: {written} frame(s) of REAL drive loaded before start \
@@ -2534,6 +2712,7 @@ impl SineService {
             self.transition(RunState::CoherenceHold);
             return Ok(false);
         }
+        self.note_rungs_under_step();
         if self.cfg.review_hold {
             self.log.push(EventKind::Note {
                 text: format!(
@@ -2548,6 +2727,80 @@ impl SineService {
         }
         self.engage()?;
         Ok(true)
+    }
+
+    /// Warn, at the identification, of each scheduled rung whose drive at the
+    /// identified gain would be under one step of the output somewhere in the
+    /// band: the output cannot make it there, and a rung that moves the level
+    /// down to it will be refused (decided by Kevin, 2026-12-05). The lowest
+    /// drive the rung needs is the profile's target over the identified `|H|`
+    /// at a trusted bin in the band. A station that reports no step is not
+    /// judged.
+    fn note_rungs_under_step(&mut self) {
+        let Some(step) = self
+            .backend
+            .as_ref()
+            .and_then(|b| b.output_step_v())
+            .filter(|s| s.is_finite() && *s > 0.0)
+        else {
+            return;
+        };
+        let Some(frf) = self.frf.as_ref() else {
+            return;
+        };
+        let (lo, hi) = self.band;
+        // The trusted bins the run plays: those in its band, or, for a band
+        // narrower than the grid (a dwell), the trusted bin nearest it.
+        let bins: Vec<usize> = (0..frf.freqs.len())
+            .filter(|&k| frf.trusted[k] && frf.h_mag[k].is_finite() && frf.h_mag[k] > 0.0)
+            .collect();
+        let mut played: Vec<usize> = bins
+            .iter()
+            .copied()
+            .filter(|&k| frf.freqs[k] >= lo && frf.freqs[k] <= hi)
+            .collect();
+        if played.is_empty() {
+            let mid = 0.5 * (lo + hi);
+            played.extend(bins.iter().copied().min_by(|&a, &b| {
+                (frf.freqs[a] - mid)
+                    .abs()
+                    .total_cmp(&(frf.freqs[b] - mid).abs())
+            }));
+        }
+        // The lowest drive the profile needs at 0 dB, and where.
+        let lowest = played
+            .iter()
+            .filter_map(|&k| {
+                let f = frf.freqs[k];
+                let t = self.cfg.profile.target_accel_g_pk(f)?;
+                (t.is_finite() && t > 0.0).then_some((t / frf.h_mag[k], f))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((drive_0db, at_hz)) = lowest else {
+            return;
+        };
+        let mut rungs = self.cfg.ladder.table_db.clone();
+        rungs.dedup();
+        let notes: Vec<String> = rungs
+            .iter()
+            .filter_map(|&l| {
+                let d = drive_0db * 10f64.powf(l / 20.0);
+                (d < step).then(|| {
+                    format!(
+                        "the schedule's rung at {} dB needs about {} pk at {:.2} Hz at the \
+                         identified gain, under one step of the output ({}): the output \
+                         cannot make it there, and a move down to it will be refused",
+                        l,
+                        volts3(d),
+                        at_hz,
+                        volts3(step)
+                    )
+                })
+            })
+            .collect();
+        for text in notes {
+            self.log.push(EventKind::Note { text });
+        }
     }
 
     /// Release the [`RunState::AwaitingReview`] park: build the step and engage.
@@ -2714,6 +2967,9 @@ impl SineService {
             at_freq_hz: self.start_freq(),
             at_level_db: self.cfg.ladder.start_db,
             at_tick: 0,
+            drive_ceiling_vpk: None,
+            drive_vpk_under_step: None,
+            output_step_v: None,
         };
         if let Some(step) = self.step.as_mut() {
             step.zero_drive();
@@ -3021,6 +3277,10 @@ impl SineService {
         handles
             .display
             .set_input_indices(&self.input_channel_indices(n_input));
+        // One step of the station's output, so a drive the output cannot make is
+        // named (bench S6a, 2026-12-04).
+        let mut step = step;
+        step.set_output_step_v(self.backend.as_ref().and_then(|b| b.output_step_v()));
         self.step = Some(step);
         self.handles = Some(handles);
         Ok(())
@@ -3349,7 +3609,31 @@ impl SineService {
             .backend
             .as_ref()
             .ok_or_else(|| ServiceError::BadState("not armed".into()))?;
-        self.engine = Some(Engine::new(ecfg, &self.table, backend));
+        let lookahead = backend
+            .caps()
+            .output_buffer
+            .map_or(0, |o| o.min_lookahead_frames as usize);
+        let mut engine = Engine::new(ecfg, &self.table, backend);
+        // After a lead-in the tone is already playing. The engine then wrote
+        // its device prefill (a lookahead of zeros) behind the lead-in and
+        // delivered its zero-primed queue: 2 x lookahead frames of 0 V between
+        // the lead-in and the tone. On the bench (128 frames) a 20 Hz lead-in
+        // ended at its peak, the drive fell 5.64 mV to 0 V, and the armature
+        // rang to 1.28 g past the watchdog (S0, 2026-12-04). Both now carry the
+        // tone's next frames, in order; their places and lengths, and so the
+        // loop's delay, are unchanged.
+        if self.leadin_frames > 0 && lookahead > 0 {
+            if let Some(step) = self.step.as_mut() {
+                let out_ch = out_channels.max(1);
+                let mut prefill: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
+                step.synthesize_leadin(lookahead, &mut prefill);
+                let mut queue: Vec<f32> = Vec::with_capacity(lookahead * out_ch);
+                step.synthesize_leadin(lookahead, &mut queue);
+                engine.prefill_with(prefill);
+                engine.adopt_output_queue(queue.chunks(out_ch).map(<[f32]>::to_vec).collect());
+            }
+        }
+        self.engine = Some(engine);
         Ok(())
     }
 
@@ -3441,6 +3725,9 @@ impl SineService {
                     at_freq_hz: ctx.freq_hz,
                     at_level_db: ctx.level_db,
                     at_tick: self.tick_count,
+                    drive_ceiling_vpk: None,
+                    drive_vpk_under_step: None,
+                    output_step_v: None,
                 };
                 self.finish_abort(Some(record));
                 Ok(false)
@@ -3494,6 +3781,19 @@ impl SineService {
             }
             StopReason::BackendError(m) => {
                 self.emergency_stop_guarded();
+                // The host's run signal refused the read: the run was ended on
+                // purpose and the station took the stop it was told to. Saying
+                // "backend error" here blamed the station for an operator abort.
+                if let Some(kind) = hertzforge_hal::HalError::is_run_signal(&m) {
+                    let words = if kind == "abort" {
+                        hertzforge_hal::RUN_ABORT_SIGNAL_REFUSAL
+                    } else {
+                        hertzforge_hal::RUN_STOP_SIGNAL_REFUSAL
+                    }
+                    .to_owned();
+                    self.finish(RunState::Aborted, words.clone());
+                    return Err(ServiceError::Plant(words));
+                }
                 self.finish(RunState::Aborted, format!("backend error: {m}"));
                 Err(ServiceError::Plant(format!("engine backend error: {m}")))
             }
@@ -3519,32 +3819,110 @@ impl SineService {
     /// ladder reaches its full rung; FullLevel -> Stopped when the scheduler's
     /// completion target is met. Records level history on rung changes.
     fn advance_state_between_chunks(&mut self) -> Result<(), ServiceError> {
-        let (ladder_done, scheduler_done, level_db, sweeps) = {
+        // A resonance search that found no resonance ends the run as a fault
+        // naming the search. It used to count as the schedule met: the run
+        // stopped "complete" with no dwell and nothing in the log saying why.
+        if self.step.as_ref().is_some_and(|s| s.rstd_search_failed()) {
+            let (lo, hi) = match &self.cfg.mode {
+                SineMode::Rstd(r) => r.band,
+                _ => (f64::NAN, f64::NAN),
+            };
+            return self.fault(&format!(
+                "the resonance search found no resonance between {lo} and {hi} Hz"
+            ));
+        }
+        let (ladder_done, scheduler_done, level_db, sweeps, (op_moves, op_db)) = {
             let step = self.step.as_ref().unwrap();
             (
                 step.ladder_done(),
                 step.scheduler_done(),
                 step.level_db(),
                 step.sweeps_done(),
+                step.operator_level(),
             )
         };
         // Record a level change if the ladder advanced since last snapshot.
         let last_level = self.level_history.last().map(|e| e.level_db);
         if let Some(last_db) = last_level {
             if (last_db - level_db).abs() > 1e-9 {
+                // The operator's move, when the step counted one since the last
+                // change and the level is where it landed. Before this every
+                // change was labelled the schedule's, and the host logged an
+                // operator's level twice: "(schedule)" then "(operator)" (bench
+                // S3c, 2026-12-04).
+                let auto =
+                    !(op_moves != self.operator_level_seen && (op_db - level_db).abs() <= 1e-9);
+                self.operator_level_seen = op_moves;
                 self.level_history.push(LevelHistoryEntry {
                     level_db,
-                    auto: true,
+                    auto,
                     at_tick: self.tick_count,
                 });
                 self.log.push(EventKind::LevelChange {
                     from_db: last_db,
                     to_db: level_db,
-                    auto: true,
+                    auto,
                 });
             }
         }
         let _ = sweeps;
+        // The drive guard holding the drive at its ceiling: logged when it starts
+        // and when it ends. A run held there falls short of its target with
+        // nothing else in the record saying why (bench S3a and S3b, 2026-12-04).
+        let at_ceiling = self.step.as_ref().is_some_and(|s| s.drive_at_ceiling());
+        if at_ceiling != self.drive_was_at_ceiling {
+            self.drive_was_at_ceiling = at_ceiling;
+            let f = self.step.as_ref().map_or(f64::NAN, |s| s.freq_hz());
+            self.log.push(EventKind::Note {
+                text: if at_ceiling {
+                    format!(
+                        "the drive reached its {} V ceiling at {:.2} Hz, {} dB and is held there",
+                        self.cfg.drive_vpk_ceiling, f, level_db
+                    )
+                } else {
+                    format!(
+                        "the drive came off its ceiling at {:.2} Hz, {} dB",
+                        f, level_db
+                    )
+                },
+            });
+        }
+        // Level moves the controller refused because their drive would be under
+        // one output step (decided by Kevin, 2026-12-05).
+        let refused = self
+            .step
+            .as_mut()
+            .map(|s| s.take_level_refusals())
+            .unwrap_or_default();
+        for r in refused {
+            self.log.push(EventKind::Note {
+                text: level_under_step_words(&r),
+            });
+        }
+        // A drive under one step of the output: the station cannot make it, and a
+        // run asking for it reads nothing and aborts low with no other reason in
+        // the record (bench S6a, 2026-12-04). Logged when it starts and ends.
+        let under = self.step.as_ref().and_then(|s| s.drive_under_step());
+        if under.is_some() != self.drive_was_under_step {
+            self.drive_was_under_step = under.is_some();
+            let f = self.step.as_ref().map_or(f64::NAN, |s| s.freq_hz());
+            self.log.push(EventKind::Note {
+                text: match under {
+                    Some((drive, step)) => format!(
+                        "the drive, {} pk at {:.2} Hz, {} dB, is under one step of the \
+                         output ({}): the output cannot make it",
+                        volts3(drive),
+                        f,
+                        level_db,
+                        volts3(step)
+                    ),
+                    None => format!(
+                        "the drive is back over one step of the output at {:.2} Hz, {} dB",
+                        f, level_db
+                    ),
+                },
+            });
+        }
         // FullLevel when the ladder finishes.
         if ladder_done && matches!(self.state, RunState::Engaged) {
             self.transition(RunState::FullLevel);
@@ -3874,12 +4252,32 @@ impl SineService {
         Ok(applied)
     }
     /// Manual: step the ladder level by `delta_db`.
+    ///
+    /// Refused, with the level left where it is, when the move is down and the
+    /// drive it needs is under one step of the output
+    /// ([`ServiceError::LevelUnderStep`]); the controller refuses it again on
+    /// the tick if the drive has moved since.
     pub fn step_level(&self, delta_db: f64) -> Result<(), ServiceError> {
+        if let Some(to) = self.step.as_ref().map(|s| s.level_after_step(delta_db)) {
+            self.refuse_level_under_step(to)?;
+        }
         self.post(Command::StepLevel(delta_db))
     }
-    /// Manual: jump to ladder rung `i`.
+    /// Manual: jump to ladder rung `i`. Refused as [`SineService::step_level`]
+    /// is.
     pub fn jump_to_level(&self, i: usize) -> Result<(), ServiceError> {
+        if let Some(&to) = self.cfg.ladder.table_db.get(i) {
+            self.refuse_level_under_step(to)?;
+        }
         self.post(Command::JumpLevel(i))
+    }
+    /// A level move to `to_db` refused because its drive would be under one
+    /// output step.
+    fn refuse_level_under_step(&self, to_db: f64) -> Result<(), ServiceError> {
+        match self.step.as_ref().and_then(|s| s.level_under_step(to_db)) {
+            Some(r) => Err(ServiceError::LevelUnderStep(r)),
+            None => Ok(()),
+        }
     }
     /// Command a level in dB, resolved to the NEAREST ladder rung. Returns the
     /// rung level actually applied (the echo), never the request.
@@ -3899,6 +4297,7 @@ impl SineService {
                     )))
                 },
             )?;
+        self.refuse_level_under_step(applied)?;
         self.post(Command::SetLevelDb(db))?;
         Ok(applied)
     }
@@ -4165,6 +4564,22 @@ impl SineService {
     /// Before the conversion Sine had no operator abort at all: the Tauri host's
     /// `abort` was `self.stop()`, so the panel's ABORT button issued a RAMP.
     pub fn abort(&mut self, reason: &str) -> Result<(), ServiceError> {
+        self.abort_as("operator abort", reason)
+    }
+
+    /// FAULT: the same immediate stop as [`Self::abort`], recorded as a fault.
+    ///
+    /// The host ends a run this way when something failed and nobody asked for an
+    /// abort (identification failed, the run thread failed, the service released
+    /// the run). Before this the host called `abort`, and the run log said
+    /// "operator abort: identification failed: ..." while the end said `fault`
+    /// with no one named (bench S1c, 2026-12-04). The drive path is identical:
+    /// only the recorded words differ.
+    pub fn fault(&mut self, reason: &str) -> Result<(), ServiceError> {
+        self.abort_as("fault", reason)
+    }
+
+    fn abort_as(&mut self, kind: &str, reason: &str) -> Result<(), ServiceError> {
         if matches!(self.state, RunState::Stopped | RunState::Aborted) {
             return Ok(());
         }
@@ -4173,7 +4588,7 @@ impl SineService {
         if let Some(s) = self.step.as_mut() {
             s.begin_ramp_down();
         }
-        self.finish(RunState::Aborted, format!("operator abort: {reason}"));
+        self.finish(RunState::Aborted, format!("{kind}: {reason}"));
         Ok(())
     }
 
@@ -4599,11 +5014,17 @@ impl SineTestConfig {
 /// these numbers).
 #[derive(Debug, Clone, Copy)]
 pub struct LagDiag {
-    /// Where the correlation window was anchored.
-    pub win_start: usize,
-    /// Correlation window length in frames.
-    pub w: usize,
-    /// Mean-removed RMS of the drive window / the whole response.
+    /// Segments averaged into the cross-spectrum.
+    pub segments: usize,
+    /// Segment and FFT length in frames.
+    pub n_fft: usize,
+    /// Bins the drive excited (within 40 dB of its strongest), the only bins
+    /// the phase transform weighs.
+    pub bins: usize,
+    /// The peak a decision needs: the trust floor or six noise sigmas over the
+    /// excited bins, whichever is higher.
+    pub bar: f64,
+    /// Mean-removed RMS of the drive / the response.
     pub d_rms: f64,
     pub r_rms: f64,
     /// The removed means (a large `r_mean` names DC dilution outright).
@@ -4620,14 +5041,17 @@ impl std::fmt::Display for LagDiag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{}; win {}+{}, d_rms {:.4e}, r_rms {:.4e}, d_mean {:.4e}, r_mean {:.4e}",
+            "{}; {} segments of {}, {} excited bins, bar {:.3}, d_rms {:.4e}, r_rms {:.4e}, \
+             d_mean {:.4e}, r_mean {:.4e}",
             if self.applied {
                 "APPLIED"
             } else {
                 "NO-PEAK (alignment OFF)"
             },
-            self.win_start,
-            self.w,
+            self.segments,
+            self.n_fft,
+            self.bins,
+            self.bar,
             self.d_rms,
             self.r_rms,
             self.d_mean,
@@ -4648,14 +5072,20 @@ pub fn measured_pipeline_lag_for_tests(
 }
 
 fn measured_pipeline_lag(drive: &[f64], resp: &[f64], fs_hz: f64) -> (usize, f64, usize, LagDiag) {
-    /// Normalized |r| a peak must clear to be trusted.
+    use hertzforge_dsp::fft::{fft, ifft, Cplx};
+    /// The peak a lag must clear to be trusted, at the least.
     const TRUST: f64 = 0.2;
-    /// Multiply-accumulate budget for the coarse pass.
-    const OP_BUDGET: usize = 100_000_000;
+    /// Noise sigmas over the excited bins a peak must also clear.
+    const NOISE_SIGMAS: f64 = 6.0;
+    /// A bin is excited when the drive's power there is within 40 dB of its
+    /// strongest bin.
+    const EXCITED_POWER_FLOOR: f64 = 1e-4;
 
-    let empty = LagDiag {
-        win_start: 0,
-        w: 0,
+    let mut diag = LagDiag {
+        segments: 0,
+        n_fft: 0,
+        bins: 0,
+        bar: TRUST,
         d_rms: 0.0,
         r_rms: 0.0,
         d_mean: 0.0,
@@ -4664,106 +5094,115 @@ fn measured_pipeline_lag(drive: &[f64], resp: &[f64], fs_hz: f64) -> (usize, f64
     };
     let len = drive.len().min(resp.len());
     if len < 64 {
-        return (0, 0.0, 0, empty);
-    }
-    // The lag is set by the DEVICE queue, not by the analysis block, so one
-    // second of frames is generous headroom at any nfft. Range is PHYSICAL; the
-    // correlation window is what buys estimate quality and must not be traded for
-    // range (Random tried the swap and made it worse).
-    let phys_cap = fs_hz.max(1.0) as usize;
-    // SINGLE-FRAME stride, BY CONSTRUCTION. Sine's burst is WHITE to Nyquist
-    // (run_sysid's bare xorshift; the chassis proved it - r_rms/d_rms 0.883 is
-    // exactly the full-band ZOH loss, 2026-08-08), so the xcorr lobe through
-    // the loopback is 2-3 frames and ANY coarser grid steps over the peak:
-    // the shipped band_hi-derived stride of 25 returned the max of ~2000 pure
-    // noise draws (|r| 0.043 = 4.1/sqrt(8192)) at every context while the same
-    // pair cohered at 0.990 per Welch window. Random's twin keeps its lobe
-    // formula legitimately - its pretest drive IS band-limited; Sine ported
-    // the function without its premise. There is deliberately no band
-    // parameter left to get this wrong with. Window pays for resolution:
-    // w = OP_BUDGET / evals ~= 1953 frames, noise ceiling 4.8/sqrt(1953) =
-    // 0.109, still under TRUST = 0.2; the true peak reads ~0.88 (ZOH).
-    let stride = 1usize;
-    let max_lag_wanted = phys_cap.min(len.saturating_sub(64));
-    let evals = (max_lag_wanted / stride).max(1);
-    let w = (OP_BUDGET / evals).clamp(256, 8192).min(len / 2);
-    // Anchor the window a quarter into the record, not at its head: sysID bursts
-    // ramp in, and a head-anchored window correlates mostly-attenuated drive
-    // (2026-08-08 chassis sitting: the head window + an offset-bearing response
-    // read `lag 0, peak 0.040` on a jumpered wire whose windowed coherence was
-    // 0.990). Clamp so the full lag range still fits.
-    let win_start = (len / 4).min(len.saturating_sub(w + max_lag_wanted));
-    let max_lag = max_lag_wanted.min(len.saturating_sub(win_start + w));
-    if max_lag == 0 || len < win_start + w + max_lag {
-        return (0, 0.0, 0, empty);
-    }
-    // MEAN-REMOVED correlation. Any common DC (an AI offset, drift) rides both
-    // signals and scores as confident correlation at EVERY lag - the fixture
-    // for this function measured |r| 0.75 between two genuinely unrelated
-    // streams that merely shared a -0.5 mean. Remove the means; the normalized
-    // score is then a real correlation coefficient.
-    let dwin = &drive[win_start..win_start + w];
-    let d_mean = dwin.iter().sum::<f64>() / w as f64;
-    let r_mean = resp[..len].iter().sum::<f64>() / len as f64;
-    let d_rms = (dwin
-        .iter()
-        .map(|x| (x - d_mean) * (x - d_mean))
-        .sum::<f64>()
-        / w as f64)
-        .sqrt();
-    let r_rms = (resp[..len]
-        .iter()
-        .map(|x| (x - r_mean) * (x - r_mean))
-        .sum::<f64>()
-        / len as f64)
-        .sqrt();
-    let mut diag = LagDiag {
-        win_start,
-        w,
-        d_rms,
-        r_rms,
-        d_mean,
-        r_mean,
-        applied: false,
-    };
-    if d_rms <= 0.0 || r_rms <= 0.0 {
         return (0, 0.0, 0, diag);
     }
-    let score = |lag: usize| -> f64 {
-        let mut acc = 0.0;
-        for i in 0..w {
-            acc += (dwin[i] - d_mean) * (resp[win_start + i + lag] - r_mean);
-        }
-        ((acc / w as f64) / (d_rms * r_rms)).abs()
+    // MEAN-REMOVED. Any common DC (an AI offset, drift) rides both signals; the
+    // fixture for this function measured |r| 0.75 between two unrelated streams
+    // that merely shared a -0.5 mean. The DC bin is also left out below.
+    let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
+    let rms = |x: &[f64], m: f64| {
+        (x.iter().map(|v| (v - m) * (v - m)).sum::<f64>() / x.len() as f64).sqrt()
     };
+    diag.d_mean = mean(&drive[..len]);
+    diag.r_mean = mean(&resp[..len]);
+    diag.d_rms = rms(&drive[..len], diag.d_mean);
+    diag.r_rms = rms(&resp[..len], diag.r_mean);
+    if diag.d_rms <= 0.0 || diag.r_rms <= 0.0 {
+        return (0, 0.0, 0, diag);
+    }
+    // The lag is set by the DEVICE queue, not by the analysis block, so one
+    // second of frames is generous headroom at any rate. A segment holds twice
+    // the search so a lag at its end still overlaps most of the segment.
+    let max_lag = (fs_hz.max(1.0) as usize).min(len / 4).max(1);
+    let n = (2 * max_lag)
+        .next_power_of_two()
+        .min(len.next_power_of_two() / 2)
+        .max(2);
+    let half = n / 2;
+    // THE PHASE TRANSFORM (GCC-PHAT), on the bins the drive excited.
+    //
+    // Until 2026-12-04 this was a time-domain correlation of a short drive window
+    // against the response, trusted over |r| 0.2. That floor assumes the window's
+    // samples are independent, which a white drive gave it. The burst is now
+    // band-limited (`sysid_burst`), and through a narrow resonance the response
+    // is close to one tone: on the Sim station (65536 Hz, 250 Hz at Q 20) a
+    // 1525-frame window had a handful of independent samples, and a peak 588 ms
+    // out cleared the floor; the sweep-rate check then refused the run.
+    //
+    // Averaged cross-spectrum G = sum conj(D) R over half-overlapped segments,
+    // each bin weighed by its phase alone (G / |G|), so neither the plant's
+    // resonances nor the drive's band shape the peak; only bins the drive
+    // excited take part. A pure delay of L frames puts every phase on one line
+    // and the inverse transform reads 1 at L. A plant adds its own phase, which
+    // spreads the peak and can move it by the plant's group delay (a few frames
+    // on the bench), never by the 588 ms above.
+    let mut g: Vec<Cplx> = vec![(0.0, 0.0); half + 1];
+    let mut p: Vec<f64> = vec![0.0; half + 1];
+    let mut start = 0usize;
+    let mut segments = 0usize;
+    while start + n <= len {
+        let ds: Vec<Cplx> = drive[start..start + n]
+            .iter()
+            .map(|&v| (v - diag.d_mean, 0.0))
+            .collect();
+        let rs: Vec<Cplx> = resp[start..start + n]
+            .iter()
+            .map(|&v| (v - diag.r_mean, 0.0))
+            .collect();
+        let (dk, rk) = (fft(&ds), fft(&rs));
+        for k in 1..=half {
+            let (a, b) = (dk[k], rk[k]);
+            // conj(a) * b
+            g[k].0 += a.0 * b.0 + a.1 * b.1;
+            g[k].1 += a.0 * b.1 - a.1 * b.0;
+            p[k] += a.0 * a.0 + a.1 * a.1;
+        }
+        segments += 1;
+        start += half;
+    }
+    diag.segments = segments;
+    diag.n_fft = n;
+    if segments == 0 {
+        return (0, 0.0, 0, diag);
+    }
+    let p_max = p.iter().cloned().fold(0.0f64, f64::max);
+    let mut spec: Vec<Cplx> = vec![(0.0, 0.0); n];
+    let mut bins = 0usize;
+    for k in 1..half {
+        let m = (g[k].0 * g[k].0 + g[k].1 * g[k].1).sqrt();
+        if p[k] >= EXCITED_POWER_FLOOR * p_max && m > 0.0 {
+            let w = (g[k].0 / m, g[k].1 / m);
+            spec[k] = w;
+            spec[n - k] = (w.0, -w.1);
+            bins += 1;
+        }
+    }
+    diag.bins = bins;
+    if bins == 0 {
+        return (0, 0.0, 0, diag);
+    }
+    // Normalized so a pure delay reads 1: ifft carries 1/n, and each excited bin
+    // and its mirror add 2/n at the delay.
+    let corr = ifft(&spec);
+    let scale = n as f64 / (2.0 * bins as f64);
     let mut best = (0usize, 0.0f64);
-    let mut lag = 0usize;
-    while lag < max_lag {
-        let r = score(lag);
+    for (lag, c) in corr.iter().take(max_lag).enumerate() {
+        let r = (c.0 * scale).abs();
         if r > best.1 {
             best = (lag, r);
         }
-        lag += stride;
     }
-    // Refine around the coarse winner at single-frame resolution.
-    if stride > 1 {
-        let lo = best.0.saturating_sub(stride);
-        let hi = (best.0 + stride).min(max_lag);
-        for lag in lo..hi {
-            let r = score(lag);
-            if r > best.1 {
-                best = (lag, r);
-            }
-        }
-    }
-    let searched = (max_lag / stride.max(1)).max(1);
-    if best.1 < TRUST {
+    // A peak must clear the floor AND the noise of this many bins: unrelated
+    // signals read about 1 / sqrt(2 bins) at each lag, and the search takes the
+    // largest of max_lag of them.
+    diag.bar = TRUST.max(NOISE_SIGMAS / (2.0 * bins as f64).sqrt());
+    if best.1 < diag.bar {
         // NOT decisive. Align nothing and let the gate judge the estimate as
         // measured - a confident wrong shift manufactures coherence.
-        return (0, best.1, searched, diag);
+        return (0, best.1, max_lag, diag);
     }
     diag.applied = true;
-    (best.0, best.1, searched, diag)
+    (best.0, best.1, max_lag, diag)
 }
 
 /// Human unit label for the report.
@@ -4788,3 +5227,39 @@ pub use report::{
     ChannelRow as ReportChannelRow, Event as ReportEvent, EventKind as ReportEventKind, ReportData,
     RunState as SineRunState, SineStatus as Status, TripKind, TripRecord as SineTripRecord,
 };
+
+/// A drive voltage to three figures for the words of a log note: in uV under a
+/// millivolt, where a DAC step lives, and in V otherwise.
+/// A refused level move in the log's and the refusal's words.
+fn level_under_step_words(r: &LevelUnderStep) -> String {
+    format!(
+        "{} {} dB is refused: the drive it needs, {} pk, is under one step of the \
+         output ({}), so the output could not make it; the run stays at {} dB",
+        if r.scheduled {
+            "the schedule's rung at"
+        } else {
+            "the level change to"
+        },
+        r.to_db,
+        volts3(r.needed_vpk),
+        volts3(r.step_v),
+        r.from_db
+    )
+}
+
+fn volts3(v: f64) -> String {
+    let (x, unit) = if v.abs() < 1e-3 {
+        (v * 1e6, "uV")
+    } else {
+        (v, "V")
+    };
+    if x == 0.0 || !x.is_finite() {
+        return format!("{x} {unit}");
+    }
+    let d = 2 - x.abs().log10().floor() as i32;
+    if d > 0 {
+        format!("{:.*} {unit}", d as usize, x)
+    } else {
+        format!("{:.0} {unit}", x)
+    }
+}

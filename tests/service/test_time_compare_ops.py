@@ -101,8 +101,17 @@ def test_a_window_inside_the_clock_is_scored_and_one_outside_is_refused(project)
 
 
 def test_one_history_twice_and_an_unpaired_station_are_refused_in_words(project):
-    with pytest.raises(ProtocolError, match='pick two time histories'):
+    # the core's refusal, said by the service
+    with pytest.raises(ProtocolError, match='^pick two time histories: Test alone has no '
+                                            'other set'):
         run(project, 'project.compare_time_histories', first='Test', second='Test')
+    with pytest.raises(ProtocolError, match='^pick two time histories: Test alone'):
+        run(project, 'project.compare_time_histories', first='Test', second='Test',
+            pairing='order')
+    # a history in both groups, which the core cannot see once the names are one set
+    with pytest.raises(ProtocolError, match='^pick two time histories, the test and the model$'):
+        run(project, 'project.compare_time_histories', first='Test', second='Model',
+            second_more='Test')
     t = np.arange(1000) / 1000.0
     project.add('Short Model', TimeHistory(t, [np.sin(t)], response_dof=['101X+'],
                                            ordinate_dim=['acceleration']))
@@ -419,7 +428,7 @@ def test_strac_reads_on_zero_to_two_with_one_in_the_middle(mapped):
     assert view['note'].startswith('Mean sTRAC')
     assert 'colored from 0 (purple) to 2 (yellow)' in view['note']
     # sTRAC 1 at the first station: the middle stop of the scale
-    assert view['points'][-1]['colors'][0].tolist() == [33, 144, 141]
+    assert view['points'][-1]['colors'][0].tolist() == [33, 145, 140]
 
 
 def test_a_contour_colors_the_fe_model_see_through_under_the_stations(mapped, validate):

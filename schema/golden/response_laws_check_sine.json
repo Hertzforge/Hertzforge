@@ -116,7 +116,7 @@
   "report": {
    "passed": true,
    "recorded": false,
-   "tool_version": "sine-check 2",
+   "tool_version": "sine-check 3",
    "cases": [
     {
      "name": "slow sweep",

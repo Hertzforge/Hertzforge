@@ -951,6 +951,18 @@
       "type": "object", "required": ["geometry"], "additionalProperties": false,
       "properties": {"geometry": {"type": "string", "minLength": 1}}
     },
+    "reportTemplatesParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"module": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/workspace"}]},
+                     "test": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/testSetupModule"}]}}
+    },
+    "reportTemplatesResult": {
+      "type": "object", "required": ["templates", "default"], "additionalProperties": false,
+      "properties": {
+        "templates": {"type": "array", "items": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2}},
+        "default": {"type": "string"}
+      }
+    },
     "reportGenerateResult": {
       "type": "object", "required": ["name", "project"],
       "properties": {"name": {"type": "string"}, "project": {"$ref": "#/$defs/project"}}

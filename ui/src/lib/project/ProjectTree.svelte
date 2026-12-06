@@ -12,6 +12,7 @@
 	 * which opens and closes on them, picks them all with a click (Cmd or Shift adds them, so two
 	 * groups are two sets) and names the group by a double-click; it wears no bracket.
 	 */
+	import { isMac } from '$lib/platform';
 	import type { AppState, SubName } from '$lib/app/state.svelte';
 	import type { ProjectChildren, ProjectObject, SolidRow } from '$lib/protocol/types';
 	import type { Modifiers } from './selection';
@@ -74,7 +75,6 @@
 		else if (e.key === 'ArrowLeft' && !closedFolders.has(f.key)) toggleFolder(f);
 		else if (e.key === 'F2') startFolderName(f);
 	}
-	const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 	const ROLE_WORD = { reference: 'ref', response: 'resp', monitor: 'mon' } as const;
 

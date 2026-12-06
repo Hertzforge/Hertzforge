@@ -375,7 +375,7 @@ def rattlesnake_preview(project: Any, params: dict[str, Any]) -> list[dict]:
                       [v.series(preview['dof'], 'measured', times[keep], values[keep])],
                       regions=regions)
 
-    memory = int(summary.get('memory') or 0)
+    memory = summary.get('memory')
     total = sum(s['bytes'] for s in streams)
     samples = last - first
     size = samples * kept * 8
@@ -384,6 +384,9 @@ def rattlesnake_preview(project: Any, params: dict[str, Any]) -> list[dict]:
             v.row('Time data', total / GB, 'GB', 'info')]
     if memory:
         rows.append(v.row('Machine memory', memory / GB, 'GB', 'info'))
+    else:
+        rows.append(v.row('Machine memory', 'could not be read, so the import is not '
+                          'checked against it', None, 'warn'))
     rows += [v.row('Stream', f'{s["key"]}: {s["samples"]:,} samples, {s["seconds"]:.4g} s',
                    None, 'info') for s in streams]
     rows += [v.row('Window', f'{begin:.4g} to {end:.4g} s', None, 'info'),

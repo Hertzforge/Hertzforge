@@ -40,7 +40,24 @@ def test_a_computed_psd_reads_its_records_rms(project, validate):
     wire_views([reading], validate)
     found = rows(reading)
     assert found['Gap']['status'] == 'pass' and abs(found['Gap']['value']) < 0.5
+    assert found['Verdict']['value'].startswith('Agree within')
+    assert found['Verdict']['status'] == 'pass'
     assert found['Spectrum RMS']['unit'] == found['Record RMS']['unit'] == 'm/s²'
+
+
+def test_a_gap_that_could_not_be_read_is_not_a_failure(project, validate):
+    """A record of zeros leaves no gap to judge: the reading says so in the core's words
+    (`RmsCheck.verdict`) and warns, rather than reporting a failed check."""
+    project['Time History'].ordinate[0] = 0.0
+    project.compute_psds('Time History')
+    (reading,) = run(project, 'project.rms_check')
+    wire_views([reading], validate)
+    found = rows(reading)
+    assert found['Gap']['value'] == 'not read' and found['Gap']['status'] == 'warn'
+    assert found['Verdict']['value'] == ('No gap to judge: the record is zero over the '
+                                         'span read')
+    assert found['Verdict']['status'] == 'warn'
+    assert found['Gap to the frames averaged']['value'] == 'not read'
 
 
 def test_a_psd_with_no_history_is_refused_in_the_cores_words(project):

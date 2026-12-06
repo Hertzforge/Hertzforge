@@ -904,9 +904,10 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
     by band and peak-held to a picture's width of time columns
     (`core.wavelet.scalogram_peaks`, as `core.wavelet.reading` does), the
     ridge (`core.wavelet.ridge`) and the largest magnitude, with what of
-    the range is cone of influence. The range is clamped to what the
-    record carries."""
+    the range is cone of influence. The range is brought to what the
+    record carries (`core.wavelet.lines_for`)."""
     from hertzforge.core import wavelet as cwt
+    from hertzforge.core.filters import refuse_non_finite
 
     name = params['history']
     history = project[name]
@@ -916,18 +917,17 @@ def wavelet(project: Any, params: dict[str, Any]) -> list[dict]:
     except ValueError as error:
         raise refused(str(error)) from None
     duration = len(history.abscissa) / rate
-    low, high = cwt.default_range(rate, duration)
-    low, high = params['low'] or low, params['high'] or high
-    nyquist = rate / 2.0
-    high = min(max(high, nyquist / 1000.0), nyquist * 0.98)
-    low = min(max(low, nyquist / 10000.0), high / 2.0)
     omega0, per_octave = params['omega0'], params['per_octave']
-    frequencies = cwt.log_frequencies(low, high, per_octave)
-    frequencies = frequencies[frequencies < nyquist]
-    if frequencies.size < 2:
-        raise refused(f'no frequencies this record can carry in that range; it reaches '
-                      f'{nyquist:g} Hz')
+    try:
+        low, high, frequencies = cwt.lines_for(rate, duration, params['low'], params['high'],
+                                               per_octave)
+    except ValueError as error:
+        raise refused(str(error)) from None
     values = np.real(np.asarray(history.ordinate)[row])
+    try:
+        refuse_non_finite(history, values[None, :], [row], cwt.SPREAD)
+    except ValueError as error:
+        raise refused(f'{name}: {error}') from None
     clock, magnitude = cwt.scalogram_peaks(values, rate, frequencies, omega0,
                                            columns=SCALOGRAM_COLUMNS)
     clock = clock + float(history.abscissa[0])

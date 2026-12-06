@@ -401,6 +401,9 @@ pub struct Engine {
     staged_out: Vec<f32>,
     /// Preallocated zero block for the device prefill.
     zero_block: Vec<f32>,
+    /// The caller's drive for the device prefill, in place of zeros
+    /// ([`Engine::prefill_with`]).
+    prefill_drive: Option<Vec<f32>>,
 }
 
 impl Engine {
@@ -508,6 +511,7 @@ impl Engine {
             drive_scratch,
             staged_out,
             zero_block,
+            prefill_drive: None,
         }
     }
 
@@ -863,6 +867,20 @@ impl Engine {
         self.prefilled = true;
     }
 
+    /// Write `drive` (interleaved, up to the lookahead) as the device prefill in
+    /// place of zeros, and the zeros after it.
+    ///
+    /// For a caller whose drive is already running when the engine starts:
+    /// Sine writes the tone into the device's lookahead before its start (the
+    /// engage lead-in), and the zero prefill then put a lookahead of 0 V
+    /// between the lead-in and the tone (bench S0, 2026-12-04: the drive fell
+    /// 5.64 mV to 0 V at the lead-in's end and the armature rang to 1.28 g).
+    /// The prefill keeps its place and its length, so the loop's delay is the
+    /// same; only what it plays changes.
+    pub fn prefill_with(&mut self, drive: Vec<f32>) {
+        self.prefill_drive = Some(drive);
+    }
+
     /// Adopt a previous engine's undelivered drive in place of this one's zero
     /// priming. See [`OutputDelivery::adopt_queue`].
     pub fn adopt_output_queue(&mut self, frames: Vec<Vec<f32>>) {
@@ -913,6 +931,10 @@ impl Engine {
         let out_ch = self.cfg.out_channels;
         self.zero_block.clear();
         self.zero_block.resize(want * out_ch, 0.0);
+        if let Some(d) = self.prefill_drive.take() {
+            let n = d.len().min(want * out_ch);
+            self.zero_block[..n].copy_from_slice(&d[..n]);
+        }
         let mut sent = 0usize;
         // A backend with no space semantics takes everything in one call; one with a
         // real buffer may take it in pieces. Bounded so a refusing backend cannot spin.

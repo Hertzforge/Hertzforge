@@ -279,8 +279,9 @@ is the release, and nothing after it needs a maintainer's computer.
 On every push to `main` the tag workflow (`.github/workflows/tag.yml`) reads the version the commit
 carries. `tools/release_decision.py` holds the rule: only `main` of this repository releases; a
 version whose tag `v<version>` exists is released already, so a push that leaves the version alone
-does nothing; a version with no tag is released when it is `X.Y.Z` and after the newest release, and
-is refused otherwise, which fails the run. For a version to release, the workflow makes the
+does nothing; a version with no tag is released when it is `X.Y.Z` with no leading zeros and after
+the newest release, and is refused otherwise, which fails the run. `scripts/release.sh` and
+`scripts/bump_version.py` refuse such a version by the same rule before the pull request is opened. For a version to release, the workflow makes the
 annotated tag `v<version>` on the commit and starts the desktop workflow on it by name, since a tag
 made with a workflow's own token starts no workflow. The tag carries no maintainer's signature; what
 a user installs is signed further on, the Mac apps with the Developer ID certificate and the update

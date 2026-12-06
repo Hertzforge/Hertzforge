@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.report import is_banded
 from hertzforge.project import describe
 
 from . import tree
@@ -97,7 +98,7 @@ def summary(state: OpenProject) -> dict[str, Any]:
                            in zip(labels, project.object_groups, strict=True)
                            if name in group['members']]
         entry['verbs'] = verbs_of(project, name)
-        if tree.banded(obj):
+        if is_banded(obj):
             entry['banded'] = True
         between = _between(obj)
         if between:

@@ -3,8 +3,10 @@
 Among them: the free plate (`plate`), the BARC (`barc`), the
 Frame-Wing (`frame_wing`), the BARC's removable component on a fixture
 plate (`rc_plate`), the simulated benchmark rig, a structure of the
-Open Benchmark Set (`simulated_rig`), and the low-cost physical benchmark rig
-(`physical_rig`). Each is built with this package alone
+Open Benchmark Set (`simulated_rig`), the low-cost physical benchmark rig
+(`physical_rig`), three shapes for trying the meshers on (`shapes`),
+and the free BARC's responses at sensors placed where no one measured
+(`sensor_motion`). Each is built with this package alone
 (`hertzforge.fem`, `hertzforge.mesh` and the project verbs), so every
 number they produce (geometry, mode shapes, synthesized FRFs) is
 computed by this package.
@@ -25,7 +27,8 @@ from typing import Any
 #: plate` resolves one on its own, and importing it eagerly would mean
 #: `python -m hertzforge.demo.plate` loads the module twice — which Python
 #: warns about, having already put the first copy in sys.modules.
-__all__ = ['barc', 'color_groups', 'frame_wing', 'physical_rig', 'plate', 'simulated_rig']
+__all__ = ['barc', 'color_groups', 'frame_wing', 'physical_rig', 'plate', 'rc_plate',
+           'sensor_motion', 'shapes', 'simulated_rig']
 
 
 def color_groups(geometry: Any, colors: dict[str, int]) -> None:

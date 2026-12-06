@@ -170,6 +170,19 @@ def test_nodes_narrows_the_records(tmp_path):
     assert np.allclose(data.ordinate[0], ramps()[:, 1])
 
 
+def test_nodes_narrows_the_shapes(tmp_path):
+    """The default reading is modes; `nodes` keeps only those nodes'
+    coordinates there too, rather than being dropped."""
+    path = write_exodus(tmp_path / 'modes.exo',
+                        nodal=[('DispX', ramps())])
+    result = exodus.load(path, nodes=[102])
+    assert result['shapes'].coordinate == ['102X+']
+    assert np.allclose(result['shapes'].shape_matrix[:, 0], ramps()[:, 1])
+    assert len(result['geometry'].node_id) == 3, 'the mesh stays whole'
+    with pytest.raises(ValueError, match=r'no node \[999\]'):
+        exodus.load(path, nodes=[999])
+
+
 def test_refusals_say_why(tmp_path):
     path = write_exodus(tmp_path / 'bare.exo')
     with pytest.raises(ValueError, match='no nodal or global variables'):

@@ -4,8 +4,8 @@
 //! a late one stopped within its budget plus two epoch ticks (1 ms each).
 
 use hertzforge_law_host::{
-    AnyLaw, HostConfig, LawError, LawHost, Param, ParamValue, SineHold, SineIdentification,
-    SineInputs, SineLawInstance, SineOutputRule, SineSetup,
+    AnyLaw, DeadlineClock, HostConfig, LawError, LawHost, Param, ParamValue, SineHold,
+    SineIdentification, SineInputs, SineLawInstance, SineOutputRule, SineSetup,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -294,4 +294,183 @@ fn a_spinning_sine_law_is_stopped_within_two_epoch_ticks_of_its_budget() {
         worst <= 2 * HostConfig::default().epoch_tick,
         "overshoot {worst:?}"
     );
+}
+
+/// The law check's clock: the thread's CPU time, with the check's 1 s
+/// real-time backstop.
+const CHECK_CLOCK: DeadlineClock = DeadlineClock::ThreadCpu {
+    wall_backstop: Duration::from_secs(1),
+};
+
+/// On the thread CPU clock (the law check's, decided by Kevin, 2026-12-05) a
+/// law that works past its budget is still stopped at the budget, not at the
+/// real-time backstop, and stays stopped.
+#[test]
+fn on_the_thread_cpu_clock_a_busy_sine_law_is_still_stopped_at_its_budget() {
+    let host = LawHost::new(HostConfig::default()).unwrap();
+    let mut law = instance(&host, "spin", 1);
+    assert_eq!(
+        law.deadline_clock(),
+        DeadlineClock::Wall,
+        "a new instance is on real time"
+    );
+    law.set_deadline_clock(CHECK_CLOCK);
+    let (law, r, took) = tick_once(law, TICK_BUDGET);
+    assert_eq!(
+        r,
+        Err(LawError::Deadline {
+            budget: TICK_BUDGET
+        }),
+        "stopped on its CPU budget, not the backstop"
+    );
+    assert!(
+        took >= TICK_BUDGET && took < Duration::from_secs(1),
+        "{took:?}"
+    );
+    assert!(law.is_poisoned());
+}
+
+#[cfg(unix)]
+mod paused {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// How long each pause holds the law's thread off the CPU.
+    const PAUSE: Duration = Duration::from_millis(3);
+    /// How long the thread runs between pauses, from the end of one (however
+    /// late the sleep wakes) to the next.
+    const RUN: Duration = Duration::from_micros(400);
+    /// Whether the thread is held in a pause.
+    static HELD: AtomicBool = AtomicBool::new(false);
+    /// The CPU time the law's tick works for: half its 2.5 ms budget (each
+    /// pause's delivery costs the thread a little CPU time too), and three
+    /// times what the thread runs between pauses, so several land in it.
+    const WORK_CPU_S: f64 = 1.2e-3;
+
+    extern "C" fn hold(_: libc::c_int) {
+        let ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: PAUSE.as_nanos() as libc::c_long,
+        };
+        // SAFETY: nanosleep is async-signal-safe; `ts` is valid.
+        unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
+        HELD.store(false, Ordering::SeqCst);
+    }
+
+    fn thread_cpu_s() -> f64 {
+        let mut ts = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: `ts` is a valid, writable timespec.
+        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) };
+        ts.tv_sec as f64 + ts.tv_nsec as f64 * 1e-9
+    }
+
+    struct Thread(libc::pthread_t);
+    // SAFETY: a pthread_t is an id; it is only passed to pthread_kill.
+    unsafe impl Send for Thread {}
+
+    /// Engage `law`, then one tick against a response 1 dB low with the
+    /// calling thread paused for `PAUSE`, then let run for `RUN`, over and
+    /// over from the moment the tick is called. Returns the tick's result and its real time.
+    fn paused_tick(
+        mut law: SineLawInstance,
+        budget: Duration,
+    ) -> (SineLawInstance, Result<f64, LawError>, Duration) {
+        // SAFETY: installs a handler that only sleeps; SA_RESTART so a pause
+        // does not fail an interrupted system call.
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = hold as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            sa.sa_flags = libc::SA_RESTART;
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGUSR1, &sa, std::ptr::null_mut());
+        }
+        let e = law.engage(&inputs(0, 0.0, 0.0), BUDGET).unwrap();
+        // SAFETY: pthread_self has no preconditions.
+        let me = Thread(unsafe { libc::pthread_self() });
+        let go = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (g, s) = (go.clone(), stop.clone());
+        let pauser = std::thread::spawn(move || {
+            let me = me;
+            while !g.load(Ordering::SeqCst) {
+                std::hint::spin_loop();
+            }
+            // Each pause is sent once the last has ended and the thread has run
+            // for `RUN`, timed by spinning: a sleep on a busy host wakes late.
+            while !s.load(Ordering::SeqCst) {
+                HELD.store(true, Ordering::SeqCst);
+                // SAFETY: the target thread is alive until this thread is joined.
+                unsafe { libc::pthread_kill(me.0, libc::SIGUSR1) };
+                while HELD.load(Ordering::SeqCst) && !s.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+                let t = Instant::now();
+                while t.elapsed() < RUN && !s.load(Ordering::SeqCst) {
+                    std::hint::spin_loop();
+                }
+            }
+        });
+        let t0 = Instant::now();
+        go.store(true, Ordering::SeqCst);
+        let r = law
+            .tick(&inputs(1, 10f64.powf(-1.0 / 20.0), e.drive), budget)
+            .map(|o| o.drive);
+        let took = t0.elapsed();
+        stop.store(true, Ordering::SeqCst);
+        pauser.join().unwrap();
+        (law, r, took)
+    }
+
+    /// The fixture's `work` count whose tick takes about `WORK_CPU_S` of CPU
+    /// time on this machine (median of five, unpaused).
+    fn work_for(host: &LawHost) -> i64 {
+        let mut law = instance(host, "work", 1000);
+        let e = law.engage(&inputs(0, 0.0, 0.0), BUDGET).unwrap();
+        let mut each: Vec<f64> = (1..=5)
+            .map(|k| {
+                let t0 = thread_cpu_s();
+                law.tick(&inputs(k, 1.0, e.drive), BUDGET).unwrap();
+                thread_cpu_s() - t0
+            })
+            .collect();
+        each.sort_by(f64::total_cmp);
+        ((1000.0 * WORK_CPU_S / each[2]).round() as i64).clamp(1, 100_000)
+    }
+
+    /// On the thread CPU clock a law held off the CPU by its host is not
+    /// charged for the hold: its tick, about 1.2 ms of work against a 2.5 ms
+    /// budget, answers though 3 ms pauses after every 0.4 ms it runs stretch
+    /// it well past 2.5 ms of real time. The same law, paused the same way on the real-time clock, is
+    /// stopped: the premise that the pauses land in the call.
+    #[test]
+    fn on_the_thread_cpu_clock_a_paused_sine_law_is_not_charged_for_the_pause() {
+        let host = LawHost::new(HostConfig::default()).unwrap();
+        let n = work_for(&host);
+
+        let wall = instance(&host, "work", n);
+        let (_, r, took) = paused_tick(wall, TICK_BUDGET);
+        assert_eq!(
+            r,
+            Err(LawError::Deadline {
+                budget: TICK_BUDGET
+            }),
+            "premise: paused on real time the law runs late ({took:?})"
+        );
+
+        let mut cpu = instance(&host, "work", n);
+        cpu.set_deadline_clock(CHECK_CLOCK);
+        let (law, r, took) = paused_tick(cpu, TICK_BUDGET);
+        assert!(r.is_ok(), "charged for the pauses: {r:?} after {took:?}");
+        // At most one pause can land before the call's deadline is set, so the
+        // call itself ran for more than its budget of real time.
+        assert!(
+            took > TICK_BUDGET + PAUSE,
+            "premise: the pauses held the tick past its budget ({took:?})"
+        );
+        assert!(!law.is_poisoned());
+    }
 }

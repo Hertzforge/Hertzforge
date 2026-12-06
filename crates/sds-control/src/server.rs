@@ -2257,6 +2257,32 @@ impl Service {
                 };
                 m.controller_lost(&format!("{name} {how}"));
             }
+            // The continuous modules keep driving with nobody in control until the
+            // orphan clock stops them. Their logs said nothing until that stop, 30 s
+            // later (bench S6, sine-0007, 2026-12-04), so the record could not show
+            // when control was lost or by whom.
+            let name = inner.session.client_name(conn.id, &conn.peer);
+            let how = if goodbye {
+                "closed its connection"
+            } else {
+                "went without a goodbye"
+            };
+            let text = format!(
+                "controller lost: {name} {how}; the run goes on, and stops with its \
+                 controlled stop in {} s unless control is claimed",
+                protocol::num(inner.session.timeout().as_secs_f64())
+            );
+            let data = json!({"action": "controller_lost", "by": name});
+            macro_rules! lost {
+                ($($run:ident),*) => {$(
+                    if let Some(s) = &inner.$run {
+                        if s.view().state.is_live() {
+                            s.shared.add_log_data("note", text.clone(), Some(data.clone()));
+                        }
+                    }
+                )*};
+            }
+            lost!(sine, random, mixed, mimo_sine, mimo_mixed);
         }
         let now = Instant::now();
         let live = inner.any_live();
@@ -2745,6 +2771,22 @@ impl Service {
                 let who = inner.session.client_name(conn.id, &conn.peer);
                 m.controller_back(&who);
             }
+            let who = inner.session.client_name(conn.id, &conn.peer);
+            let data = json!({"action": "controller_back", "by": who});
+            macro_rules! back {
+                ($($run:ident),*) => {$(
+                    if let Some(s) = &inner.$run {
+                        if s.view().state.is_live() {
+                            s.shared.add_log_data(
+                                "note",
+                                format!("controller back: {who}"),
+                                Some(data.clone()),
+                            );
+                        }
+                    }
+                )*};
+            }
+            back!(sine, random, mixed, mimo_sine, mimo_mixed);
         }
         if let Some(s) = &inner.shock {
             if s.shared.signals.held() {

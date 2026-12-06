@@ -718,7 +718,8 @@ class Connection:
 
     async def report_request(self, method: str, params: Any) -> dict[str, Any]:
         """Answer one `report.*` request on this connection's project."""
-        keys = {'report.generate': ('template', 'name'), 'report.render': ('name', 'theme'),
+        keys = {'report.templates': ('module', 'test'),
+                'report.generate': ('template', 'name'), 'report.render': ('name', 'theme'),
                 'report.views': ('name',),
                 'report.export': ('name', 'path', 'anyway'),
                 'report.editor': ('name', 'selected', 'theme', 'page'),
@@ -730,6 +731,8 @@ class Connection:
         call = self.service.in_worker
         async with self.project_lock:
             project = self.project.project
+            if method == 'report.templates':
+                return await call(reports.templates, project, params)
             if method == 'report.generate':
                 name = await call(reports.generate, project, params)
                 self.project.modified = True

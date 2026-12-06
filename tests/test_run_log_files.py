@@ -37,6 +37,7 @@ from hertzforge.core.run_log_files import (
     describe,
     place_at,
 )
+from hertzforge.core.run_log_model import parse_counter
 
 WHO = ('tester', 'bench')
 
@@ -480,13 +481,12 @@ def test_nothing_compared_is_never_a_pass(tmp_path):
         assert found.ok is None and 'is not in a run' in found.message
         log.correct(3, author='AB', fields={'counter': 'soon'})
         found = check_stream(log, shock)
-        assert found.ok is None and "entry #3: counter 'soon'" in found.message
+        assert found.ok is None and "entry #3: the counter 'soon'" in found.message
 
 
 @pytest.mark.parametrize('text, seconds', [
     ('1:02:03', 3723.0), ('12:30', 750.0), ('0:00:02.5', 2.5), ('750', 750.0),
-    ('750 s', 750.0), ('12.5 min', 750.0), ('1 h', 3600.0), (' 2 SEC ', 2.0),
-    ('.5', 0.5), ('90:00', 5400.0)])
+    ('750 s', 750.0), (' 2 S ', 2.0), ('90:00', 5400.0)])
 def test_a_counter_is_read_in_the_forms_typed(text, seconds):
     assert counter_seconds(text) == seconds
 
@@ -496,6 +496,20 @@ def test_a_counter_is_read_in_the_forms_typed(text, seconds):
 def test_a_counter_that_is_not_a_time_is_refused(text):
     with pytest.raises(ControllerFilesError, match=re.escape(repr(text))):
         counter_seconds(text)
+
+
+@pytest.mark.parametrize('text', ['1:02:03', '12:30', '750', '750 s', '12.5 min',
+                                  '1 h', '2 sec', '.5', '12:60', 'soon'])
+def test_the_watch_reads_a_counter_as_the_run_log_does(text):
+    """One rule for a counter: what the run log reads, the watch reads to
+    the same seconds, and what it refuses, the watch refuses."""
+    try:
+        expected = parse_counter(text)
+    except RunLogError:
+        with pytest.raises(ControllerFilesError, match=re.escape(repr(text))):
+            counter_seconds(text)
+    else:
+        assert counter_seconds(text) == expected
 
 
 def test_the_counter_reads_the_last_stop_less_the_start(tmp_path):

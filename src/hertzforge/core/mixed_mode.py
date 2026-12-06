@@ -1117,18 +1117,6 @@ def _averaging_from(history: Any, averaging: Any, start: float,
     return replace(used, frames=most)
 
 
-def _outside_by_chance(dof: float, db: float) -> float:
-    """The chance that a line averaged to `dof` degrees of freedom, its
-    truth on the reference, reads more than `db` dB from it either way:
-    the chi-square's two tails, computed directly so a small share keeps
-    its digits."""
-    from scipy.special import gammainc, gammaincc
-
-    half = 0.5 * max(float(dof), 1e-6)
-    return float(gammainc(half, half * 10.0 ** (-float(db) / 10.0))
-                 + gammaincc(half, half * 10.0 ** (float(db) / 10.0)))
-
-
 def _judge_floor(spec, channel, residual_psd, lines_kept, floor_db):
     """The floor judged as a comparison is (`compliance.judge`): the
     reference, and the reference moved `floor_db` either way, against the
@@ -1412,6 +1400,7 @@ def judge_mixed(history: Any, specification: Any, tones: Any = None, *,
     from scipy.stats import binom
 
     from ..units import UNKNOWN
+    from .chance import chance_outside
     from .compliance import rms, units_check
     from .sine import find_environment
     from .sine_tracking import SineTracking
@@ -1509,7 +1498,7 @@ def judge_mixed(history: Any, specification: Any, tones: Any = None, *,
     count = int(judged.sum())
     # what chance puts outside the line tolerance at each line's degrees
     # of freedom, and the most that may be outside before the lines fail
-    chance = _outside_by_chance(dof_line, floor_db)
+    chance = float(chance_outside(dof_line, -floor_db, floor_db).total)
     allowed = int(binom.ppf(FLOOR_CHANCE, count, chance))
     share = float(np.mean((tone_lines | band_held)[written]))
     floor_row = FloorRow(

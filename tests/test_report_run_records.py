@@ -43,7 +43,7 @@ EXPECTED = {
                     'levels': 'no level change in the run record',
                     'counts': ('3 control loops', '3 law calls'),
                     'outcome': 'completed: The run completed its time at full level'},
-    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
+    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
              'counts': ('3 sweep passes',), 'outcome': 'completed: Test complete'},
     'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 9.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
@@ -272,6 +272,19 @@ def test_the_service_picks_the_template_of_the_run(projects):
     assert project[name].title == 'Recording Report'
     with pytest.raises(ProtocolError, match='no run record'):
         reports.generate(Project(), {'template': 'run'})
+
+
+@pytest.mark.parametrize('name, title', [('mimo_sine', 'Sine Sweep Test Report'),
+                                         ('mimo_twr', 'Transient Test Report'),
+                                         ('mimo_mixed', 'Mixed Mode Vibration Test Report')])
+def test_a_multiple_input_run_is_reported_as_its_single_input_counterpart(tmp_path, name, title):
+    from hertzforge.service import reports
+
+    folder = str(tmp_path / name)
+    shutil.copytree(os.path.join(GOLDEN, name), folder)
+    project = Project.open(run_convert.convert(folder).path)
+    made = reports.generate(project, {'template': 'run', 'name': 'From the run'})
+    assert project[made].title == title
 
 
 # ---- falsifications: the blocks follow the record -----------------------------

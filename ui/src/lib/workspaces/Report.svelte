@@ -14,7 +14,7 @@
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 	import { untrack } from 'svelte';
 	import ActionTable from './ActionTable.svelte';
-	import { defaultTemplate, TEMPLATES } from '$lib/report/templates';
+	import { testOfScreen } from '$lib/report/templates';
 
 	interface Props {
 		app: AppState;
@@ -38,17 +38,22 @@
 		if (a.reading && r.name) void r.show(r.name);
 	});
 
-	// the template of the module the person came from, unless they choose another
-	// read once, as the module opens: choosing another module later does not change the choice here
-	let template = $state<string>(
-		untrack(() =>
-			defaultTemplate(
-				app.lastModule,
-				app.tests.screen,
-				(app.project.summary?.objects ?? []).some((o) => o.kind === 'run_record')
-			)
-		)
-	);
+	// the template of the module the person came from, unless they choose another; the module is
+	// read once, as this one opens, so choosing another module later does not change the choice here
+	const from = untrack(() => ({ module: app.lastModule, test: testOfScreen(app.tests.screen) }));
+	let offered = $state<[string, string][]>([]);
+	let template = $state('');
+	let askingTemplates = false;
+	$effect(() => {
+		if (!app.analysis.isOpen || !app.project.summary || offered.length || askingTemplates) return;
+		askingTemplates = true;
+		void r.templates(from.module, from.test).then((res) => {
+			askingTemplates = false;
+			if (!res) return;
+			offered = res.templates;
+			template = res.default;
+		});
+	});
 	let inserting = $state('markdown');
 	const ed = $derived(r.editor);
 	const block = $derived(ed?.block ?? null);
@@ -142,9 +147,9 @@
 			{:else}
 				<label class="lbl" for="report-template">Template</label>
 				<select id="report-template" class="field" bind:value={template} data-testid="report-template">
-					{#each TEMPLATES as [value, label] (value)}<option {value}>{label}</option>{/each}
+					{#each offered as [value, label] (value)}<option {value}>{label}</option>{/each}
 				</select>
-				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template)} disabled={r.busy !== null || !app.analysis.isOpen}>
+				<button class="btn primary sm go" data-testid="report-generate" onclick={() => r.generate(template)} disabled={r.busy !== null || !app.analysis.isOpen || !template}>
 					Generate Report
 				</button>
 			{/if}

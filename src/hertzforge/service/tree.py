@@ -25,8 +25,6 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-import numpy as np
-
 #: the quantities the shell has a glyph for, as `known_dim` names them
 QUANTITIES = frozenset((
     'length', 'strain', 'pressure', 'velocity', 'acceleration', 'force', 'temperature',
@@ -323,10 +321,3 @@ def opens(obj: Any) -> bool:
         return bool(obj.blocks)
     return isinstance(obj, (Geometry, DataArray, ShapeSet, ChannelTable, Photos,
                             SineSweepSpecification, SineLevelSet, MatchedModes))
-
-
-def banded(obj: Any) -> bool:
-    """Whether a PSD or a specification is on proportional bands, which
-    changes its icon as it changes its shape."""
-    bandwidth = getattr(obj, 'bandwidth', None)
-    return bandwidth is not None and not (isinstance(bandwidth, float) and np.isnan(bandwidth))

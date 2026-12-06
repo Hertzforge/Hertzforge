@@ -30,6 +30,7 @@ from hertzforge.core.overload import (
     OVERLOADS,
     STEP_DB,
     channel_overload,
+    overload_check,
     range_in_unit,
     table_full_scales,
 )
@@ -464,6 +465,15 @@ def test_one_sample_not_finite_is_said_and_left_out(clean):
 def test_an_empty_selection_is_refused(run):
     with pytest.raises(ValueError, match='no channel asked for'):
         run.overload_check(25.0 * G, records=[])
+
+
+def test_an_unevenly_sampled_record_is_refused_not_read_as_empty_channels(run):
+    uneven = TimeHistory(np.asarray(run.abscissa) ** 1.01, run.ordinate,
+                         response_dof=list(run.response_dof),
+                         ordinate_dim=list(run.ordinate_dim),
+                         ordinate_unit=['g'] * 3)
+    with pytest.raises(ValueError, match='^A sample rate needs evenly spaced time samples'):
+        overload_check(uneven, 25.0 * G)
 
 
 def test_a_record_whose_clock_starts_late_reads_the_same(run):

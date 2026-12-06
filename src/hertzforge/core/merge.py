@@ -248,8 +248,13 @@ def _merge_shapes(objects):
 # ---- data arrays ------------------------------------------------------------
 
 def _pairs(obj):
+    # the full channel identity (`TimeHistory.channel_key`: DOF, dimension
+    # and hint) beside the reference, so the refusals and the averaging
+    # columns agree on what one channel is: a hinted record and a declared
+    # one at a DOF are two channels
     reference = obj.reference_dof or obj.response_dof
-    return [(obj.response_dof[i], reference[i], obj.known_dim(i))
+    return [(obj.response_dof[i], reference[i], obj.ordinate_dim[i],
+             obj.dimension_hint[i])
             for i in range(obj.num_records)]
 
 
@@ -290,8 +295,14 @@ def _time_refusal(objects):
     repeat = all(keys == keysets[0] for keys in keysets[1:])
     union = set().union(*keysets)
     if not repeat and sum(len(keys) for keys in keysets) != len(union):
-        shared = next(iter(keysets[0] & set().union(*keysets[1:])))
-        alone = next(iter(union - set.intersection(*keysets)))
+        # in arrival order, and from any two histories: the first may
+        # share nothing while two later ones share a channel
+        order = [obj.channel_key(i) for obj in objects
+                 for i in range(obj.num_records)]
+        common = set.intersection(*keysets)
+        shared = next(key for key in order
+                      if sum(key in keys for keys in keysets) > 1)
+        alone = next(key for key in order if key not in common)
         return (f'the histories share {shared[0]} but not {alone[0]}: '
                 'time data merges as repeat runs (every channel shared) '
                 'or as one acquisition split across files (none shared), '
@@ -313,7 +324,7 @@ def _time_refusal(objects):
 
 
 def _merged_blocks(objects):
-    """One averaging column per repeat of a (DOF, quantity) pair.
+    """One averaging column per repeat of a channel (`channel_key`).
 
     Original block labels survive where a pair appears once; repeats are
     renumbered 'avg 1', 'avg 2', ... in arrival order, which is what two
@@ -322,22 +333,16 @@ def _merged_blocks(objects):
     totals = {}
     for obj in objects:
         for pair in _pairs(obj):
-            totals[pair[:2] + (pair[2],)] = totals.get(
-                pair[:2] + (pair[2],), 0) + 1
+            totals[pair] = totals.get(pair, 0) + 1
     if (all(count == 1 for count in totals.values())
             and all(obj.block is None for obj in objects)):
         return None
     blocks, seen = [], {}
     for obj in objects:
-        for i in range(obj.num_records):
-            key = (obj.response_dof[i], obj.known_dim(i))
-            seen[key] = seen.get(key, 0) + 1
+        for i, pair in enumerate(_pairs(obj)):
+            seen[pair] = seen.get(pair, 0) + 1
             original = obj.block[i] if obj.block is not None else None
-            repeated = totals.get(
-                (obj.response_dof[i],
-                 (obj.reference_dof or obj.response_dof)[i],
-                 obj.known_dim(i)), 1) > 1
-            blocks.append(f'avg {seen[key]}' if repeated
+            blocks.append(f'avg {seen[pair]}' if totals[pair] > 1
                           else (original or 'avg 1'))
     return blocks
 

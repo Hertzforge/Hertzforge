@@ -380,81 +380,6 @@ def uniform(shocks: Sequence[Shock], places: int = 6) -> bool:
     return len(lengths) == 1
 
 
-#: below this a duration change is jitter, not a resize
-DRAG_EPSILON = 1e-6
-
-
-def with_added(shocks: Sequence[Shock],
-               limit: float) -> tuple[Shock, ...]:
-    """The series with one more window, placed where there is room.
-
-    This is what the Add button does: the detector can miss events the
-    user knows about, below the arm threshold or close under a louder
-    neighbor. `limit` is the record's length in seconds. The new window
-    takes the median length of the series (the common length, when they
-    share one), or a tenth of `limit` when there are no windows yet. It
-    is centered in the largest stretch with no window in it, and is
-    never longer than 90 % of that stretch. With no room anywhere the series comes back unchanged.
-    The caller drags or types the new window into place from there.
-    """
-    # The Add button's rule (Brandon, 2026-08-24): the detector misses
-    # events the user knows about, and the reasoning that gave the
-    # user Remove applies the other way as well.
-    ordered = tuple(sorted(shocks, key=lambda shock: shock.start))
-    if ordered:
-        durations = sorted(shock.duration for shock in ordered)
-        length = durations[len(durations) // 2]
-    else:
-        length = limit / 10.0
-    edges = [0.0]
-    for shock in ordered:
-        edges.extend([shock.start, shock.stop])
-    edges.append(float(limit))
-    gaps = [(edges[k + 1] - edges[k], edges[k])
-            for k in range(0, len(edges), 2)]
-    width, low = max(gaps)
-    if width <= 0:
-        return ordered            # wall to wall; nothing fits anywhere
-    length = min(length, width * 0.9)
-    start = low + (width - length) / 2.0
-    return tuple(sorted(ordered + (Shock(start, length),),
-                        key=lambda shock: shock.start))
-
-
-def drag_settled(shocks: Sequence[Shock], index: int, low: float,
-                 high: float, common: bool,
-                 limit: float | None) -> tuple[Shock, ...] | None:
-    """What a drag of one window's edges means for the whole series.
-
-    `index` is the dragged window, and `low` and `high` are its new
-    edges in seconds. `common` says the series is held at one length,
-    and `limit` is the record's length in seconds, or None. The 2-D
-    regions and the 3-D stage's handles both commit through this. Only
-    the dragged window moves. A resize under a common length gives
-    every window the new length (`same_length`), since the length is an
-    analysis choice and not a measurement; a move, or any change
-    without a common length, holds the dragged window inside the gap
-    its neighbors leave (`held_apart`).
-
-    Returns the settled series, or None when the drag changed nothing
-    or asked for something the series has no room for, in which case
-    the caller puts its handles back.
-    """
-    if index >= len(shocks) or high - low <= 0:
-        return None
-    was = shocks[index]
-    moved = Shock(max(low, 0.0), high - max(low, 0.0))
-    if moved == was:
-        return None
-    edited = tuple(moved if k == index else shock
-                   for k, shock in enumerate(shocks))
-    resized = abs(moved.duration - was.duration) > DRAG_EPSILON
-    settled = (same_length(edited, moved.duration, limit)
-               if common and resized
-               else held_apart(edited, moved=index))
-    return None if settled == tuple(shocks) else settled
-
-
 def held_apart(shocks: Sequence[Shock],
                moved: int | None = None) -> tuple[Shock, ...]:
     """The windows with no two of them sharing a sample.
@@ -499,8 +424,8 @@ def same_length(shocks: Sequence[Shock], length: float,
     """Every window given `length`, in seconds, each keeping its own
     start.
 
-    This is what a resize does to a series held at one length: pulling
-    any edge sets the length for all of them. The length is capped by
+    This is what detection does to a series held at one length
+    (`find` with `common`). The length is capped by
     the closest pair of starts, and by `limit` (the record's length in
     seconds, when given) less the last start. Capping only the window
     that collided would leave the series no longer uniform, which is
@@ -582,7 +507,8 @@ def find(history: TimeHistory, hop_seconds: float = HOP_SECONDS,
     if common and len(found) > 1:
         # one length for the series: the longest, so no event is
         # truncated, capped inside the record — the reasoning is at
-        # COMMON_LENGTH, and same_length is the same rule a drag obeys
+        # COMMON_LENGTH. An edit afterward moves only the window it was
+        # aimed at (held_apart), so a dragged edge ends the common length
         found = list(same_length(found,
                                  max(s.duration for s in found),
                                  limit=samples / rate))

@@ -375,8 +375,8 @@ def burst_random_history(spectrum: Psd, *, bursts: int, sample_rate: float,
     Raises
     ------
     ValueError
-        As `random_history`, and for a burst share or taper out of range
-        or fewer than one burst.
+        As `random_history`, and for a burst share or taper out of range,
+        a burst under one sample of the frame, or fewer than one burst.
     """
     if int(bursts) < 1:
         raise ValueError('at least one burst')
@@ -389,6 +389,9 @@ def burst_random_history(spectrum: Psd, *, bursts: int, sample_rate: float,
     wanted, quantities, n, factors = _plan(spectrum, sample_rate,
                                            frame_length, dofs, correlated)
     on = round(burst * n)
+    if on < 1:
+        raise ValueError(f'a burst on for {burst:g} of a {n}-sample frame is '
+                         'under one sample, so every frame would be quiet')
     ramp = round(taper * on)
     gate = np.zeros(n)
     gate[:on] = 1.0

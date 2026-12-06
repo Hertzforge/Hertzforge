@@ -659,14 +659,15 @@ class DrivePrediction:
                         ) -> np.ndarray:
         """The coherence between two predicted drives at every line:
         one where the specification makes them copies of one another,
-        zero where it makes them independent."""
+        zero where it makes them independent, and not a number where
+        either drive is zero (`data.ordinary_coherence`)."""
+        from .data import ordinary_coherence
+
         i = self.drives.index(first) if isinstance(first, str) else int(first)
         j = (self.drives.index(second) if isinstance(second, str)
              else int(second))
         s = self.drive_csd
-        with np.errstate(divide='ignore', invalid='ignore'):
-            return (np.abs(s[:, i, j]) ** 2
-                    / np.real(s[:, i, i] * s[:, j, j])).real
+        return ordinary_coherence(s[:, i, i], s[:, j, j], s[:, i, j])
 
     @property
     def shortfall_db(self) -> np.ndarray:

@@ -240,6 +240,18 @@ def test_a_project_round_trips_through_the_vibe_file(tmp_path):
     assert isinstance(io.load(str(tmp_path / 'p.hforge')), hertzforge.Project)
 
 
+def test_an_upper_case_suffix_opens_as_a_project(tmp_path):
+    """`format_of` names a file by its suffix in any case, so
+    `import_file` reads it the same way."""
+    project = hertzforge.Project('Shouted')
+    project.add('Geometry', _geometry())
+    project.save(tmp_path / 'p.hforge')
+    (tmp_path / 'p.hforge').rename(tmp_path / 'RUN.HFORGE')
+    back = hertzforge.import_file(tmp_path / 'RUN.HFORGE')
+    assert isinstance(back, hertzforge.Project)
+    assert back.name == 'Shouted'
+
+
 def test_a_project_prints_as_its_tree():
     """Typing a project's name at a prompt answers what the tree
     answers: what is in here, how it groups, how big each piece is."""
@@ -432,6 +444,31 @@ def test_objects_are_reached_by_type_not_by_name(survey):
     assert project.basis.geometry.num_nodes == 169
     assert project.frfs == [frfs], 'the plural is always a list'
     assert project.specifications == [], 'even when there are none'
+
+
+@pytest.mark.parametrize('owner', ['Selection', 'Project'])
+def test_the_declared_kinds_are_the_kinds_served(owner):
+    """`Selection` and `Project` each declare, for an editor, the names
+    `__getattr__` serves from `KINDS`: the singular typed as the kind's
+    class and the plural as a list of it. Every kind is declared, and
+    nothing that is not one."""
+    import ast
+    import inspect
+
+    from hertzforge import project as module
+
+    tree = ast.parse(inspect.getsource(module))
+    owned = next(node for node in tree.body
+                 if isinstance(node, ast.ClassDef) and node.name == owner)
+    block = next(node for node in owned.body if isinstance(node, ast.If)
+                 and ast.unparse(node.test) == 'TYPE_CHECKING')
+    declared = {node.target.id: ast.unparse(node.annotation) for node in block.body
+                if isinstance(node, ast.AnnAssign)}
+    served = {}
+    for singular, plural, cls in module.KINDS:
+        served[singular] = cls.__name__
+        served[plural] = f'list[{cls.__name__}]'
+    assert declared == served
 
 
 def test_the_singular_says_which_ones_it_found(survey):

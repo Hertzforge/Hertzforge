@@ -14,6 +14,7 @@
 
 <script lang="ts">
 	import { copyCanvas, plotBackground } from './copyImage';
+	import { download, fileName } from './saveFile';
 	/**
 	 * Mode shape view, drawn with three.js.
 	 *
@@ -316,11 +317,7 @@
 		stream.getTracks().forEach((t) => t.stop());
 		drawer.setClearAlpha(before);
 		recording = false;
-		const link = document.createElement('a');
-		link.href = URL.createObjectURL(new Blob(pieces, { type }));
-		link.download = `${view.title.replace(/[^\w .-]+/g, '_').slice(0, 80) || 'animation'}.${type.startsWith('video/mp4') ? 'mp4' : 'webm'}`;
-		link.click();
-		setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+		download(fileName(view.title, type.startsWith('video/mp4') ? 'mp4' : 'webm', 'animation'), new Blob(pieces, { type }));
 	}
 
 	let canvasHost: HTMLDivElement;

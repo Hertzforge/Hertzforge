@@ -38,6 +38,17 @@ hertzforge-capture = { path = "../hertzforge-capture", optional = true }
 # closed-loop HOST module and must hard-refuse a backend that closes its own loop.
 hertzforge-module-abi = { path = "../hertzforge-module-abi", optional = true }
 
+# The thread CPU-time law clock (`law::ThreadCpuClock`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+] }
+
 [features]
 # The run service (`service`) and the feasibility assessment: on by default.
 # Off, the crate is the profile, the control core, the schedulers and the law

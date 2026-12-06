@@ -39,6 +39,15 @@ def test_a_record_of_nothing_at_all_is_taken_whole():
     assert detect.suggest(data).frames >= 1
 
 
+@pytest.mark.parametrize('samples, words', [(0, '0 samples'), (1, '1 sample;')])
+def test_a_record_too_short_to_hold_a_stretch_is_refused(samples, words):
+    data = TimeHistory(abscissa=np.arange(samples) / RATE, ordinate=np.zeros((2, samples)),
+                       response_dof=['101Z+', '102Z+'], ordinate_dim=['acceleration'] * 2)
+    for frame in (None, 256):
+        with pytest.raises(ValueError, match=f'^the history holds {words}'):
+            detect.analysis_window(data, frame_length=frame)
+
+
 def test_the_settled_middle_is_what_is_kept():
     """Closed-loop control does not arrive at a level at once — under
     match-trace it walks in over several frames — so the front of a

@@ -83,3 +83,19 @@ def test_the_flat_scalogram_reads_as_the_surface_does_in_the_display_system(stat
     assert picture['value_range'][1] == pytest.approx(top_si / 4.4482216, rel=1e-5)
     assert float(np.max(picture['values'])) == pytest.approx(
         float(np.nanmax(surface['z_values'])), rel=1e-4)
+
+
+def test_a_sample_that_is_not_a_number_is_refused_naming_the_set_and_channel():
+    from hertzforge.service.protocol import ProtocolError
+
+    t = np.arange(4096) / 1024.0
+    rows = np.vstack([np.sin(2 * np.pi * 50 * t), np.sin(2 * np.pi * 80 * t)])
+    rows[1, 10] = np.nan
+    project = Project()
+    project.add('Run', TimeHistory(t, rows, response_dof=['1Z+', '2Z+'],
+                                   ordinate_dim=['acceleration'] * 2))
+    op = next(o for o in OPERATIONS if o.id == 'project.wavelet')
+    values = op.resolve({'history': 'Run', 'record': 2}, objects={'Run': 'time_history'})
+    with pytest.raises(ProtocolError, match=r'^Run: record 2 \(2Z\+\) has a sample that is '
+                                            r'not a number \(sample 11, at 0\.00976562 s\)'):
+        op.run(project, values)

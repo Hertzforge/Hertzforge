@@ -4,7 +4,9 @@ that must release sits beside the ones that must not."""
 
 from __future__ import annotations
 
+import importlib.util
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -16,6 +18,22 @@ import release_decision
 from release_decision import decide
 
 TAGS = ['examples', 'v0.0.1', 'v0.1.9', 'v0.1.10', 'v0.1.32']
+ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
+
+
+@pytest.fixture
+def bump(tmp_path, monkeypatch):
+    """`scripts/bump_version.py` working on a copy of the files it writes."""
+    spec = importlib.util.spec_from_file_location('bump_version',
+                                                  ROOT / 'scripts' / 'bump_version.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    for name in (*module.TOML, *module.JSON, *module.NPM_LOCKS, *module.CARGO_LOCKS,
+                 'src/hertzforge/__init__.py'):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, tmp_path / name)
+    monkeypatch.setattr(module, 'ROOT', tmp_path)
+    return module
 
 
 def test_a_version_with_no_tag_is_released_under_its_tag():
@@ -156,3 +174,35 @@ def test_this_trees_version_is_one_the_rule_can_release():
     # The version every file states (tests/test_versions.py holds them to one) is
     # X.Y.Z, so the next bump is released and not refused.
     assert release_decision.numbers(release_decision.version_of()) is not None
+
+
+@pytest.mark.parametrize('version', ['0.1.035', '0.02.0', '01.0.0'])
+def test_the_bump_refuses_what_the_tag_workflow_refuses(bump, version):
+    # Each is after the current version and after every tag, so only the
+    # leading zero can refuse it, in both places, with the same words.
+    why = f"the version '{version}' is not X.Y.Z (three numbers, no leading zeros)"
+    assert release_decision.refusal(version) == why
+    assert decide(version, TAGS).refused and why in decide(version, TAGS).reason
+    with pytest.raises(SystemExit, match=r'X\.Y\.Z \(three numbers, no leading zeros\)'):
+        bump.bump(version)
+    assert bump.current() == release_decision.version_of()
+
+
+def test_the_bump_and_the_tag_workflow_both_refuse_a_version_that_does_not_go_up(bump):
+    current = bump.current()
+    with pytest.raises(SystemExit, match=f'{current} is not after {current}: a version only goes up'):
+        bump.bump(current)
+    assert release_decision.refusal(current, current) == (
+        f'{current} is not after {current}: a version only goes up')
+
+
+def test_the_version_rule_for_a_shell_script():
+    tool = ROOT / 'tools' / 'release_decision.py'
+    for args, code, said in ((['0.1.35', '0.1.34'], 0, ''),
+                             (['0.1.35'], 0, ''),
+                             (['0.1.34', '0.1.34'], 1, '0.1.34 is not after 0.1.34'),
+                             (['0.1.035'], 1, "'0.1.035' is not X.Y.Z")):
+        done = subprocess.run([sys.executable, str(tool), '--version-rule', *args],
+                              capture_output=True, text=True, check=False)
+        assert (done.returncode, said in done.stdout) == (code, True), args
+        assert bool(done.stdout) == bool(code), args

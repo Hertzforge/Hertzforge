@@ -9,7 +9,9 @@
    NOTICES and not read. An address that cannot be written without an
    organization's name, such as a dependency's repository, is listed in
    REFERENCES, as a hash of the exact address; it is taken out of its line
-   and the rest of the line is read as usual.
+   and the rest of the line is read as usual. One name, listed in CREDITED,
+   may stand in the credit files (CREDIT_FILES) as the source of a credited
+   concept, on a line with no hardware word (HARDWARE_WORDS).
 2. **Every Python file checked.** Every tracked Python file is in a scope of
    `check_licenses.SCOPES`, so `check_licenses.py`, run in each scope's
    installed environment, checks its imports and every package installed

@@ -66,5 +66,5 @@ def test_a_version_not_after_the_current_one_is_refused(copy):
     bump, _root = copy
     with pytest.raises(SystemExit, match='not after'):
         bump.bump(bump.current())
-    with pytest.raises(SystemExit, match='not a version'):
+    with pytest.raises(SystemExit, match='X.Y.Z'):
         bump.bump('next')

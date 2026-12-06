@@ -338,6 +338,28 @@ def test_the_insert_menu_offers_the_time_quantities_that_exist(project):
     assert 'inserts' not in payload
 
 
+def test_a_plot_names_its_y_axis_with_the_quantity_and_its_unit():
+    """The page reads a label as "name [unit]" (`report.views.axis_of`); a label of the
+    unit alone was read as an axis named "G" with no unit. A complex part is named
+    before the unit, so the unit still reads."""
+    from hertzforge.core.data import Frf, TimeHistory
+    from hertzforge.report.views import axis_of
+
+    time = TimeHistory(np.linspace(0, 1, 50), np.ones((1, 50)), response_dof=['1X+'])
+    time.define_units({0: 'g'})
+    frf = Frf(np.linspace(1.0, 50.0, 50), np.full((1, 50), 1 + 1j),
+              response_dof=['1X+'], reference_dof=['2X+'],
+              ordinate_dim=['acceleration/force'])
+    blocks = _payload(render_html(Report('R', [
+        {'kind': 'plot', 'source': 'Time', 'mode': 'curves', 'caption': ''},
+        {'kind': 'plot', 'source': 'FRF', 'mode': 'curves', 'component': 'real',
+         'caption': ''}]), {'Time': time, 'FRF': frf}))['blocks']
+    assert blocks[0]['ylabel'] == 'acceleration [g]'
+    assert axis_of(blocks[0]['ylabel'], False)['unit'] == 'g'
+    assert blocks[1]['ylabel'].startswith('acceleration (real) [')
+    assert axis_of(blocks[1]['ylabel'], False)['unit'] is not None
+
+
 def test_frf_component_blocks_read_the_complex_data_four_ways(project):
     from hertzforge.core.report import insert_options
     from hertzforge.units import DEFAULT_SYSTEM
@@ -1137,6 +1159,26 @@ def test_the_front_matter_draws_a_dof_scene_per_quantity_the_run_holds():
             if b.get('dofs')]
     assert [b['dofs'] for b in bare] == ['voltage', 'force', 'acceleration'], \
         'nothing to ask: the slots stay'
+
+
+def test_a_scalogram_of_a_channel_holding_a_nan_draws_no_figure():
+    """The transform refuses a sample that is not a number; the report
+    leaves the figure out, as it does for a record with no sample rate,
+    and the rest of the document is still built."""
+    from hertzforge.core.data import TimeHistory
+
+    t = np.arange(2048) / 1024.0
+    values = np.sin(2 * np.pi * 100.0 * t)
+    values[50] = np.nan
+    history = TimeHistory(t, values[None, :], response_dof=['101Z+'],
+                          ordinate_dim='acceleration')
+    report = Report('R', [
+        {'kind': 'plot', 'source': 'Time History', 'mode': 'scalogram',
+         'select': 'dim:acceleration', 'caption': 'Scalogram'}])
+    payload = json.loads(render_html(
+        report, {'Time History': history}).split(
+        'type="application/json">')[1].split('</script>')[0])
+    assert 'sheet' not in json.dumps(payload['blocks'])
 
 
 def test_the_scalogram_figure_says_when_it_thinned_time():

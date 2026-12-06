@@ -89,11 +89,11 @@ async function glide(locator, fx = 0.5, fy = 0.5, steps = 18) {
 	if (!box) throw new Error('No box for target');
 	await page.mouse.move(box.x + box.width * fx, box.y + box.height * fy, { steps });
 }
-async function click(id, settle = 400) {
+async function click(id, settle = 400, modifiers = []) {
 	const el = tid(id);
 	await el.scrollIntoViewIfNeeded();
 	await glide(el);
-	await el.click();
+	await el.click({ modifiers });
 	await pause(settle);
 }
 // Open an example project by its path, through the panel's path field (the desktop app's file dialog).
@@ -106,7 +106,7 @@ async function openProject(name) {
 }
 
 // ---- the walkthrough -----------------------------------------------------------------
-await page.goto(`${BASE}?theme=dark#analyze`, { waitUntil: 'networkidle' });
+await page.goto(`${BASE}?theme=dark#signals`, { waitUntil: 'networkidle' });
 await page.waitForFunction(() => /Connected/.test(document.querySelector('[data-testid="conn-analysis"]')?.textContent ?? '')
 	&& /Connected/.test(document.querySelector('[data-testid="conn-control"]')?.textContent ?? ''), null, { timeout: 20000 });
 await page.evaluate(OVERLAY);
@@ -119,8 +119,8 @@ await card('');
 await pause(700);
 
 // Shell overview
-await caption('<b>Seven workspaces, one shell.</b> Each workflow shows only its own tools.');
-for (const ws of ['acquire', 'analyze', 'modal', 'model', 'specify', 'simulate', 'report']) {
+await caption('<b>Four workspaces, one shell.</b> Control, simulation, every analysis, and the report.');
+for (const ws of ['acquire', 'simulate', 'signals', 'report']) {
 	await glide(tid(`rail-${ws}`), 0.5, 0.5, 8);
 	await pause(260);
 }
@@ -134,9 +134,9 @@ await pause(1600);
 await page.keyboard.press('Escape');
 await pause(400);
 
-// Analyze
-await click('rail-analyze', 500);
-await caption('<b>Analyze.</b> Hertzforge computes every number from a controller run file. The shell only draws.');
+// Analysis
+await click('rail-signals', 500);
+await caption('<b>Analysis.</b> Hertzforge computes every number from a controller run file. The shell only draws.');
 await openProject('plate-random-run.hforge');
 await click('object-Time History PSDs', 900);
 await page.waitForSelector('[data-testid="view-spectrum"]', { timeout: 30000 });
@@ -168,15 +168,16 @@ if (zb) {
 	await pause(700);
 }
 await caption('<b>The specification beside it.</b> Select both and the run is judged against its own limits.');
-await click('object-Specification', 900);
+await click('object-Specification', 900, ['ControlOrMeta']);
 await pause(2600);
 
-// Modal
-await click('rail-modal', 600);
+// Modal, in the same Analysis workspace: the mode rows are listed once the Modes row is opened
 await caption('<b>Modal.</b> A 74,000-triangle FE model solved by Hertzforge, animated live in the shell.');
 await openProject('frame-wing.hforge');
 await click('object-Modes', 300);
-await page.waitForSelector('[data-testid="mode-row-7"]', { timeout: 60000 });
+await click('expand-Modes', 300);
+await page.waitForSelector('[data-testid="mode-Modes-7"]', { timeout: 60000 });
+await click('mode-Modes-7', 300);
 await pause(2600);
 const canvas = tid('shape3d-canvas');
 const cb = await canvas.boundingBox();
@@ -188,8 +189,8 @@ if (cb) {
 }
 await pause(1200);
 await caption('<b>Step through modes,</b> switch to wireframe, show the undeformed shape.');
-await click('mode-row-8', 1700);
-await click('mode-row-10', 1700);
+await click('mode-Modes-8', 1700);
+await click('mode-Modes-10', 1700);
 await click('shape3d-wireframe', 1500);
 await click('shape3d-ghost', 1500);
 await click('shape3d-surface', 1200);
@@ -205,8 +206,11 @@ await glide(tid('sim-badge'), 0.5, 0.5, 16);
 await pause(7000);
 
 // Theme
+// The toggle steps dark, light, system: two more clicks from light come back to dark
+// (headless Chrome reports a light system theme).
 await caption('<b>Light and dark</b> from one set of design tokens.');
 await click('theme-toggle', 2600);
+await click('theme-toggle', 200);
 await click('theme-toggle', 1200);
 await click('sim-stop', 1200);
 await caption('');
@@ -214,7 +218,7 @@ await caption('');
 // Closing card
 await card(`<h1>Built on Two Proven Cores</h1><div class="rule"></div>
   <p>Analysis: the Python core &middot; Control: the controller's Rust engine</p>
-  <p>Next: Acquire &amp; Control, Model (FEM), Specify, Report</p>`);
+  <p>Acquire &amp; Control, Simulate, Analysis and Report in one shell</p>`);
 await pause(4200);
 await cdp.send('Page.stopScreencast');
 await browser.close();

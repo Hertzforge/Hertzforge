@@ -134,6 +134,24 @@ def test_a_preview_reads_the_runs_envelope_and_what_a_window_costs(project, vali
         run(project, 'project.rattlesnake_preview', path=str(PLATE / 'geometry.unv'))
 
 
+def test_a_preview_says_when_the_machines_memory_could_not_be_read(project, monkeypatch):
+    """Memory the system will not report is said, and the import is not
+    weighed against a size of zero."""
+    from hertzforge.core import sparse_solve
+
+    def unread():
+        raise OSError("the machine's physical memory could not be read: no answer")
+
+    monkeypatch.setattr(sparse_solve, 'physical_memory', unread)
+    _view, reading, _table = run(project, 'project.rattlesnake_preview', path=RUN, start=5.0,
+                                 stop=10.0, channels='1, 2')
+    found = rows(reading)
+    assert found['Machine memory']['value'] == ('could not be read, so the import is not '
+                                                'checked against it')
+    assert found['Machine memory']['status'] == 'warn'
+    assert found['Import size']['status'] == 'pass'
+
+
 def test_the_last_seconds_and_two_channels_import_as_that_part(project, validate):
     (reading,) = run(project, 'project.import_rattlesnake_part', path=RUN, last=4.0,
                      channels='1 104Z+')

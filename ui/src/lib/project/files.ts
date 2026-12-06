@@ -9,6 +9,7 @@
  * shell needs no Tauri package of its own and runs unchanged in a browser.
  */
 
+import { isMac } from '$lib/platform';
 import type { ExportFormat } from '$lib/protocol/types';
 
 /** What `project.open` reads as a whole project; anything else is imported into one. */
@@ -317,7 +318,7 @@ export async function discardUnsaved(title: string): Promise<boolean> {
 
 /** Whether the app has a File menu (the macOS desktop app): without one, the top bar has the buttons. */
 export function hasFileMenu(): boolean {
-	return hasNativeFiles() && typeof navigator !== 'undefined' && /Mac/.test(navigator.platform || navigator.userAgent);
+	return hasNativeFiles() && isMac;
 }
 
 /** The File menu chosen ('new', 'open', 'import', 'save', 'save-as'); returns how to stop listening. */
