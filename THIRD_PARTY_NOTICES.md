@@ -14,7 +14,6 @@ binaries.
 | libloading | ISC | NI-DAQmx dynamic loading |
 | tracing family | MIT | logging |
 | tokio / tokio-tungstenite / futures-util | MIT | hertzforge-backendd daemon and the control service |
-| hound | Apache-2.0 | WAV read/write (hertzforge-formats, Insight). NOTICE: Apache-2.0 only, not dual |
 | num-complex | MIT OR Apache-2.0 | complex numbers in the spectral density matrix stacks (hertzforge-sdm) |
 | faer, faer-traits | MIT | per-line dense linear algebra (Hermitian eigendecomposition, SVD, Cholesky, matrix products) in hertzforge-sdm |
 | faer's kernels and helpers: gemm, gemm-common, gemm-c32, gemm-c64, gemm-f32, gemm-f64, nano-gemm, nano-gemm-core, nano-gemm-c32, nano-gemm-c64, nano-gemm-f32, nano-gemm-f64, private-gemm-x86, pulp, pulp-wasm-simd-flag, dyn-stack, dyn-stack-macros, equator, equator-macro, reborrow, qd, raw-cpuid, sysctl | MIT | matrix-multiply kernels, SIMD dispatch, workspace and CPU detection under faer |
@@ -122,11 +121,7 @@ and their `LICENSE` is kept beside them, unmodified, as that license requires.
 
 ## Format specifications and reference material (consulted, not linked)
 
-Parsers in `hertzforge-formats` are written from public format specifications: UFF/UNV (the
-Universal File Format dataset specifications), MATLAB MAT-File Format (MathWorks, R2026a), MTS
-RPC-3 specification (MTS Systems), Abaqus `.fil` documentation (Dassault Systemes public
-documentation), ASAM ODS base model (highQSoft public publication), NI TDMS internal-structure
-documentation (National Instruments). The specifications themselves are not part of this repository. No third-party
+The format specifications consulted are not part of this repository. No third-party
 source code was ported into this repository. Behavioral-oracle projects consulted as
 documentation only: pyuff (MIT), pyNastran (BSD-3-Clause), MYSTRAN (MIT).
 

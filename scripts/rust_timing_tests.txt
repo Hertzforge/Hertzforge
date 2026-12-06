@@ -97,11 +97,6 @@ hertzforge-mimo-random  test:timing  a5_compute_per_loop_at_72_by_24_by_1600_lin
 # (release builds only, as above)
 hertzforge-mimo-random  test:output_seams  identification_keeps_a_real_time_output_fed_across_every_seam
 
-# A job that must still be running when the second start arrives, and a cancel
-# inside a real-time window
-hertzforge-insight  lib  jobs::tests::single_job_policy_and_lifecycle
-hertzforge-insight  lib  jobs::tests::cancel_reaches_the_worker_and_marks_failed
-
 # The law host on the real clock: a spinning law stopped within a tick of its
 # budget, and the cost of one call on a 1,000-line grid
 hertzforge-law-host  test:law_host  the_deadline_stops_a_spinning_law_within_a_tick_of_its_budget
