@@ -24,8 +24,39 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # A push to main that the merge queue made carries the very commit the queue
+  # just tested in a merge_group run of this workflow, which passed or the
+  # commit would not be on main. Testing it again doubles the load on the
+  # hosted runners the queue is waiting for, so on such a push the test jobs
+  # are left out, and `control` only builds, to keep the build the pull
+  # requests restore. Any other push (a merge made around the queue), a
+  # pull request, the queue itself, the weekly run and a run by hand test
+  # everything. When the answer cannot be had, everything runs.
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      in-queue: ${{ steps.find.outputs.in-queue }}
+    steps:
+      - name: Whether the merge queue already tested this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          n=0
+          if [ "${{ github.event_name }}" = push ]; then
+            n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=merge_group&head_sha=$GITHUB_SHA&status=success&per_page=100" \
+                --jq "[.workflow_runs[] | select(.name == \"$GITHUB_WORKFLOW\")] | length" 2>/dev/null) || n=0
+          fi
+          if [ "${n:-0}" -gt 0 ] 2>/dev/null; then in_queue=true; else in_queue=false; fi
+          echo "in-queue=$in_queue" | tee -a "$GITHUB_OUTPUT"
+
   # The hertzforge package on PyPI: its own tests and the repository's lint.
   package:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' }}
     runs-on: ubuntu-latest
     # The core suite takes about eight minutes on four workers on a recent
     # Mac; hosted runners take several times that.
@@ -98,6 +129,8 @@ jobs:
   # The analysis service (hertzforge.service) on every platform a desktop
   # build targets, in the package's own environment.
   analysis:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -138,6 +171,8 @@ jobs:
   # The shell: types, unit tests and a production build, on every platform
   # a desktop build targets.
   shell:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -174,6 +209,8 @@ jobs:
   # The NI backend loads the NI-DAQmx driver at run time, so the runners need
   # no NI software; the tests run on the Sim backend and the driverless paths.
   control:
+    needs: tested
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     # Each module adds its tests here. On windows-latest this job took 22 minutes with
     # Random and shock, 37 to 39.5 with Sine and TWR, and passed 40 with Explorer. With the
@@ -247,27 +284,34 @@ jobs:
       # extension is too long", os error 206). Every package is still checked
       # on every system.
       - name: Formatting
-        if: steps.paths.outputs.rust == 'true'
+        if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue != 'true'
         shell: bash
         run: |
           for p in $(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[].name' | tr -d '\r'); do
             cargo fmt --check -p "$p"
           done
       - name: Lint
-        if: steps.paths.outputs.rust == 'true'
+        if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue != 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # The control laws and the law host's test fixtures, built to
       # WebAssembly (the wasm32-wasip2 target rust-toolchain.toml names).
       # The test passes build them too; this step gives the build its own
       # log and verdict.
       - name: Build the guest laws
-        if: steps.paths.outputs.rust == 'true'
+        if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue != 'true'
         run: bash scripts/build_laws.sh
       # Every test whose verdict does not rest on the wall clock. The timing
       # tests (scripts/rust_timing_tests.txt) run in the `timing` job below.
       - name: Test
-        if: steps.paths.outputs.rust == 'true'
+        if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue != 'true'
         run: bash scripts/rust_tests.sh parallel
+      # The commit the queue tested: build what the tests would, for the saved
+      # build below, without running them again.
+      - name: Build for the saved build
+        if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue == 'true'
+        run: |
+          bash scripts/build_laws.sh
+          cargo build --workspace --all-targets --locked
       - name: Disk space left after the build and the tests
         if: always() && steps.paths.outputs.rust == 'true'
         run: df -h .
@@ -325,6 +369,8 @@ jobs:
   # lockfile holds every platform's packages and the check reads all of them,
   # so one runner covers the three.
   deny:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -375,6 +421,8 @@ jobs:
   # each case). The licenses of the Python packages are checked where they
   # are installed, in the package and analysis jobs (tools/check_licenses.py).
   tree:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -400,6 +448,8 @@ jobs:
   # checks the edit (the event payload keeps the description the pull request had when the
   # run started).
   drive-path:
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.outputs.in-queue != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
