@@ -27,6 +27,7 @@ use crate::protocol::{num, ErrorCode, MethodError};
 use crate::pulse::rails::{guarded, now_unix, Shared};
 use crate::random::record as rec;
 use crate::random::run::NO_FRAME;
+use crate::record::outcome;
 use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::UNNAMED_SENDER;
 use crate::station::{NiScanner, StationPlan};
@@ -370,6 +371,8 @@ struct Actor {
     run_uid: String,
     utc_offset_s: Option<i64>,
     names: Option<mrec::Names>,
+    /// What the run met at full level, for the outcome.
+    outcome_tally: Option<mrec::OutcomeTally>,
     shots: Arc<AtomicU64>,
     shots_named: usize,
     rows_recorded: u64,
@@ -429,6 +432,7 @@ pub fn spawn(
             run_uid: String::new(),
             utc_offset_s: None,
             names: None,
+            outcome_tally: None,
             shots: Arc::new(AtomicU64::new(0)),
             shots_named: 0,
             rows_recorded: 0,
@@ -2114,6 +2118,7 @@ impl Actor {
         {
             record.put_result(&name, d, arrays, None);
         }
+        self.outcome_tally = Some(mrec::OutcomeTally::new(&cfg));
         self.names = Some(names);
         self.prediction_written = false;
         self.shots_named = 0;
@@ -2282,6 +2287,9 @@ impl Actor {
         let (Some(r), Some(names)) = (self.record.as_ref(), self.names.as_ref()) else {
             return;
         };
+        if let Some(t) = self.outcome_tally.as_mut() {
+            t.push(p, names.record_len);
+        }
         let ((name, d, arrays), line) = mrec::play_result(p, &row, names, self.rows_recorded);
         r.put_result(&name, d, arrays, Some(line));
         self.rows_recorded += 1;
@@ -2345,6 +2353,16 @@ impl Actor {
                    "shots": self.shots_named}),
         );
         end.insert("engine".into(), engine_json);
+        let ended = end.get("end").cloned().unwrap_or(Value::Null);
+        let by = self
+            .shared
+            .ended_by()
+            .unwrap_or_else(|| self.stopped_by.clone());
+        let fs_hz = self.names.as_ref().map(|n| n.fs_hz);
+        let tally = self.outcome_tally.take();
+        outcome::insert(&mut end, || {
+            mrec::outcome(&ended, Some(&by), tally.as_ref(), fs_hz)
+        });
         r.finish(end);
     }
 }

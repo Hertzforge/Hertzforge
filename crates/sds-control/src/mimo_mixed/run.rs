@@ -20,6 +20,7 @@ use crate::random::backend::{Interruptible, ABORT, NONE};
 use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
+use crate::record::outcome;
 use crate::record::tap::{self, Recording};
 use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::UNNAMED_SENDER;
@@ -303,6 +304,18 @@ struct Keeping {
     kept_level: Option<f64>,
     last_t: f64,
     identified: bool,
+    /// The floor's clean lines as of the last spectra.
+    clean: Vec<bool>,
+    /// What the run met at full level, for the outcome.
+    tally: mrec::OutcomeTally,
+    /// The spectra kept as the run left full level, their clean lines and
+    /// record.
+    full_kept: Option<(Spectra, Vec<bool>, u64)>,
+    /// The floor law's own reference and alarm lines at full level, once the
+    /// floor has engaged: what the outcome judges the floor against.
+    floor_lines: Option<mrec::FloorLines>,
+    /// The last spectra were taken at full level.
+    spectra_at_full: bool,
 }
 
 /// What the timeline compares one chunk's status against.
@@ -494,6 +507,9 @@ impl Actor {
     }
 
     fn set(&mut self, state: State, phase: &'static str) {
+        if self.view.phase == "full_level" && phase == "ramping_down" {
+            self.keep_full_level();
+        }
         if self.view.phase != phase {
             self.shared.add_log_data(
                 "state",
@@ -798,6 +814,11 @@ impl Actor {
             kept_level: None,
             last_t: f64::NEG_INFINITY,
             identified: false,
+            clean: Vec::new(),
+            tally: mrec::OutcomeTally::default(),
+            full_kept: None,
+            floor_lines: None,
+            spectra_at_full: false,
         });
         let cfg = svc.config();
         self.tones = cfg
@@ -1422,7 +1443,7 @@ impl Actor {
                 }
             }
         }
-        let (g_res, _) = resid;
+        let (g_res, clean) = resid;
         let diag = |h: &hertzforge_sdm::HermitianStack, i: usize| -> Vec<f64> {
             (band.0..band.1)
                 .map(|l| {
@@ -1466,11 +1487,18 @@ impl Actor {
         };
         let frame = self.shared.station_frame.load(Ordering::Relaxed);
         if let Some(k) = self.keep.as_mut() {
+            if k.floor_lines.is_none() {
+                k.floor_lines = svc
+                    .floor_reference()
+                    .map(|r| view::floor_lines(core, r, band));
+            }
             k.spectra = Some((
                 sp.clone(),
                 level_db,
                 if frame == NO_FRAME { 0 } else { frame },
             ));
+            k.clean = clean;
+            k.spectra_at_full = self.view.phase == "full_level";
         }
         self.view.spectra = Some(Arc::new(sp));
     }
@@ -1924,6 +1952,7 @@ impl Actor {
             return;
         }
         k.last_t = st.t_s;
+        k.tally.push(st, self.view.phase == "full_level", &k.names);
         let point = LevelPoint {
             t_s: st.t_s,
             level_db: st.level_db,
@@ -1943,6 +1972,18 @@ impl Actor {
                 k.kept_level = Some(level);
             }
         }
+    }
+
+    /// Keep the spectra as the run leaves full level (the last taken there),
+    /// and hold them for the outcome; the snapshot stays for the end's.
+    fn keep_full_level(&mut self) {
+        let Some(k) = self.keep.as_mut() else { return };
+        let snapshot = k.spectra.clone();
+        k.full_kept = snapshot
+            .as_ref()
+            .map(|(d, _, _)| (d.clone(), k.clean.clone(), k.spectra_kept));
+        Self::put_spectra(k, "full_level");
+        k.spectra = snapshot;
     }
 
     fn put_spectra(k: &mut Keeping, why: &str) {
@@ -1990,6 +2031,14 @@ impl Actor {
         if let Some(block) = k.trace.rest() {
             Self::put_trace(&mut k, &block);
         }
+        // The run ended at full level: the end's spectra are the last there.
+        let last_full = (k.full_kept.is_none() && k.spectra_at_full)
+            .then(|| {
+                k.spectra
+                    .as_ref()
+                    .map(|(d, _, _)| (d.clone(), k.spectra_kept))
+            })
+            .flatten();
         Self::put_spectra(&mut k, "end");
         self.shared.detach_record();
         let state = view::state_json(Some(&self.view));
@@ -2009,6 +2058,26 @@ impl Actor {
                    "level_records": k.levels.kept, "trace_records": k.trace.kept,
                    "spectra_records": k.spectra_kept}),
         );
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || {
+            let floor = match (&k.full_kept, &last_full) {
+                (Some((d, clean, r)), _) => Some((d, clean.as_slice(), *r, "full_level")),
+                (None, Some((d, r))) => Some((d, k.clean.as_slice(), *r, "end")),
+                _ => None,
+            };
+            mrec::outcome(
+                &state["end"],
+                Some(&by),
+                &k.tally,
+                floor,
+                k.floor_lines.as_ref(),
+                &k.names,
+            )
+        });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }

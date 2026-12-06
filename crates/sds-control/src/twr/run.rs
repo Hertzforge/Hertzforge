@@ -229,6 +229,8 @@ struct Actor {
     shots_named: u64,
     /// Law calls written to the record so far.
     law_calls: usize,
+    /// For the outcome: the plays at full level, as gated.
+    full_plays: trec::OutcomeTally,
     /// The response alarm has been put in the log.
     alarm_logged: bool,
     /// The requests from the service.
@@ -254,6 +256,7 @@ pub fn spawn(
             sim_speed: plan.sim_speed,
         };
         let engine = (plan.engine)(&ctx);
+        let plan_gate_pct = plan.cfg.gate_pct;
         let mut a = Actor {
             plan,
             shared,
@@ -277,6 +280,7 @@ pub fn spawn(
             record_table: None,
             shots_named: 0,
             law_calls: 0,
+            full_plays: trec::outcome_plays(plan_gate_pct),
             alarm_logged: false,
             rx,
             deferred: VecDeque::new(),
@@ -1028,7 +1032,11 @@ impl Actor {
             }
             return;
         }
+        // A play a protection cut short has no row; at full level it is the
+        // play the test ended on.
+        trec::outcome_cut(&mut self.full_plays, &facts);
         if let Some(row) = played.row {
+            trec::outcome_push(&mut self.full_plays, &row);
             self.view.plays.done += 1;
             self.view.last_play = Some(row.clone());
             self.data.add_play(row, played.records);
@@ -1311,6 +1319,22 @@ impl Actor {
                    "law_calls": self.law_calls, "level_db": self.view.level_db,
                    "t_s": self.view.t_s}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            trec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.full_plays,
+                self.view.plays.playback,
+                self.record_grid.0,
+            )
+            .judged_index(self.control.0)
+        });
         r.finish(end);
     }
 

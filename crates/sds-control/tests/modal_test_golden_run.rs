@@ -153,6 +153,11 @@ fn normalized(folder: &Path, uid: &str, golden: bool, cut: u64) -> BTreeMap<Stri
                 );
                 set(
                     &mut v,
+                    &["outcome", "duration_s"],
+                    json!(STATION_FRAMES as f64 / 1024.0),
+                );
+                set(
+                    &mut v,
                     &["state", "end", "at_s"],
                     json!(STATION_FRAMES as f64 / 1024.0),
                 );

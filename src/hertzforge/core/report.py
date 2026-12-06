@@ -3840,6 +3840,7 @@ def run_record_block(objects: Mapping[str, Any],
              ('Levels', 'levels'), ('Holds, resumes and trips', 'interruptions'),
              ('Alarms', 'alarms'), ('Overloads', 'overloads'),
              ('Counts', 'counts'), *extra, ('Outcome', 'outcome'),
+             ('Against its tolerances', 'met'),
              ('What the record lacked', 'missing')]
     return {'kind': 'text', 'text':
             '## The Run\n\nAs the control service recorded it, in its run record. '

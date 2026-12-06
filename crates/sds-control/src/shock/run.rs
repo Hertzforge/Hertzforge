@@ -196,6 +196,8 @@ struct Actor {
     control: (u32, String),
     /// Records written to `pulse_srs` so far.
     srs_records: usize,
+    /// For the outcome: the pulses fired at full level, as judged.
+    full_pulses: crate::record::outcome::Verdicts,
     /// The table the run armed with, for the record's channels.
     record_table: Option<ChannelTable>,
 }
@@ -237,6 +239,7 @@ pub fn spawn(
             pre_frames: 0,
             control: (0, "g".into()),
             srs_records: 0,
+            full_pulses: srec::outcome_pulses(),
             record_table: None,
         };
         a.run(rx);
@@ -1144,6 +1147,7 @@ impl Actor {
         }
         let frame = self.frame();
         for (row, fig) in fired.rows.iter().zip(&fired.figures) {
+            srec::outcome_push(&mut self.full_pulses, row);
             self.label_shot(row.index as usize + 1, Some(row));
             let kin = self.engine.pulse_kinematics(row.index);
             let results = srec::pulse_results(
@@ -1190,6 +1194,21 @@ impl Actor {
             json!({"pulses_fired": self.view.pulses.fired, "pulses_passed": self.view.pulses.passed,
                    "elapsed_s": self.ended_at, "level_db": self.view.level_db}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            srec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.full_pulses,
+                Some(self.control.0),
+                self.view.pulses.fired,
+            )
+        });
         r.finish(end);
     }
 }

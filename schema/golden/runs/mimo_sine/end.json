@@ -158,6 +158,98 @@
       "trip": null
     }
   },
+  "outcome": {
+    "module": "mimo_sine",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Test complete: the schedule ran its 0.5 s of test time and every drive ramped down with the controlled stop.",
+    "duration_s": 0.55,
+    "full_level_s": 0.5,
+    "all_within": true,
+    "judged_on": "every update at full level outside a settle window and before the controlled stop (results control_trace)",
+    "judged": [
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": -0.35,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 2,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": 0.41,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 3,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": 0.31,
+            "within": true
+          }
+        ]
+      },
+      {
+        "index": 4,
+        "role": "control",
+        "basis": "points",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance_db": [
+          -1.5,
+          1.5
+        ],
+        "worst": [
+          {
+            "hz": 80.836,
+            "error_db": -0.35,
+            "within": true
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": null
+  },
   "streams": {
     "inputs": {
       "frames": 128,

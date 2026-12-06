@@ -167,6 +167,28 @@
       "at_s": 16.0
     }
   },
+  "outcome": {
+    "module": "modal_test",
+    "reason": "completed",
+    "outcome": "ended",
+    "protection": null,
+    "by": null,
+    "message": "the test was ended with the drive at zero (by Shell (controller))",
+    "duration_s": 16.0,
+    "full_level_s": null,
+    "all_within": null,
+    "judged_on": "nothing: a modal test measures with no tolerance to judge",
+    "judged": [],
+    "spectra": null,
+    "detail": {
+      "totals": {
+        "accepted": 4,
+        "taken": 4,
+        "points_measured": 1,
+        "points_planned": 1
+      }
+    }
+  },
   "streams": {
     "inputs": {
       "frames": 512,

@@ -34,6 +34,7 @@
 //! `first_frame` and `frames` are its place in the file as written, and the run
 //! names what each shot was ([`RunRecord::label_shot`]).
 
+pub mod outcome;
 pub mod tap;
 
 use serde_json::{json, Map, Value};

@@ -34,7 +34,7 @@ use crate::random::record as rrec;
 use crate::random::run::{LevelTarget, LogEntry, NO_FRAME};
 use crate::random::view::RecordRef;
 use crate::record::tap::{self, Recording};
-use crate::record::{LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
+use crate::record::{outcome, LogHandle, ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::{Signed, UNNAMED_SENDER};
 use crate::station::{self, class_name, NiScanner, StationPlan};
 use crate::table::{role_name, unit_name};
@@ -416,6 +416,8 @@ struct Keeping {
     last_dir: f64,
     pass: f64,
     identified: bool,
+    /// For the outcome: the level points at full level, as they are kept.
+    tally: srec::OutcomeTally,
 }
 
 /// The run thread's state.
@@ -1026,10 +1028,11 @@ impl Actor {
             streams: streams_off.is_none(),
             problem: None,
         });
-        let inputs = rrec::input_rows(&table)
+        let inputs: Vec<(u32, String)> = rrec::input_rows(&table)
             .into_iter()
             .map(|c| (c.index, unit_name(&c.units).to_string()))
             .collect();
+        let tally = srec::OutcomeTally::new(&self.plan.config, &inputs);
         let drive_unit = rrec::drive_rows(&table)
             .first()
             .map_or_else(|| "V".to_owned(), |c| unit_name(&c.units).to_string());
@@ -1051,6 +1054,7 @@ impl Actor {
             last_dir: 0.0,
             pass: 0.0,
             identified: false,
+            tally,
         });
         self.view.clock = Some("shared");
         self.view.station = StationRef {
@@ -2078,6 +2082,12 @@ impl Actor {
                 let (json, message) = trip_facts(&t, &self.view.control_unit);
                 self.shared
                     .add_log_data("trip", message.clone(), Some(json.clone()));
+                // The drive ramped down from the trip, still showing the level it
+                // tripped at: the outcome leaves those points out.
+                if let Some(k) = self.keep.as_mut() {
+                    k.tally
+                        .cut_after(t.at_tick as f64 * self.view.grid.tick_s());
+                }
                 self.end("aborted", "aborted", Some(json), Some(message), None);
             }
             (RunState::Aborted, None) => {
@@ -2318,6 +2328,10 @@ impl Actor {
                 tracked: by_input(&|c| c.tracked.get(i).map_or(f64::NAN, |x| f64::from(*x))),
                 phase_deg: by_input(&|c| c.phase_deg.get(i).map_or(f64::NAN, |x| f64::from(*x))),
             };
+            // The controller's own settle window at the point (its alarm and
+            // protections not judged): the outcome leaves the point out too.
+            let settling = h.settling.get(i).is_some_and(|x| *x > 0.5);
+            k.tally.push(&self.plan.config, &point, settling);
             if let Some(block) = k.levels.push(point) {
                 Self::put_levels(k, &block);
             }
@@ -2378,6 +2392,14 @@ impl Actor {
             json!({"elapsed_s": self.view.elapsed_s, "t_s": self.view.t_s,
                    "level_records": k.levels.kept, "trace_records": k.trace.kept}),
         );
+        let by = self
+            .stop
+            .as_ref()
+            .map(|(_, b)| b.clone())
+            .unwrap_or_else(|| self.ender());
+        outcome::insert(&mut end, || {
+            srec::outcome(&state["end"], Some(&by), &self.plan.config, &mut k.tally)
+        });
         if let Some(r) = self.view.record.as_mut() {
             r.problem = k.status.problem();
         }
@@ -3332,6 +3354,7 @@ mod tests {
             drive_vpk: vec![0.01, 0.02, nan],
             cola_vpk: None,
             thd: vec![0.0, 0.0, nan],
+            settling: vec![0.0, 0.0, nan],
             inputs: vec![SineInputCurves {
                 channel_index: 1,
                 is_control: true,

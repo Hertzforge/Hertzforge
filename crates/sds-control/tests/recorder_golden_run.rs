@@ -116,6 +116,10 @@ async fn golden_run() -> PathBuf {
     // The finished state is published once the record has written its end.
     assert!(folder.join("end.json").is_file(), "{folder:?}");
     assert_eq!(read_json(&folder.join("run.json"))["complete"], true);
+    // The outcome names who sent the stop.
+    let outcome = &read_json(&folder.join("end.json"))["outcome"];
+    assert_eq!(outcome["reason"], "stop", "{outcome}");
+    assert_eq!(outcome["by"], "Shell (controller)", "{outcome}");
     folder
 }
 
@@ -209,6 +213,11 @@ fn normalized(folder: &Path) -> BTreeMap<String, Vec<u8>> {
                 set(
                     &mut v,
                     &["end", "at_s"],
+                    json!(STATION_FRAMES as f64 / 1000.0),
+                );
+                set(
+                    &mut v,
+                    &["outcome", "duration_s"],
                     json!(STATION_FRAMES as f64 / 1000.0),
                 );
                 set(&mut v, &["station_frames"], json!(STATION_FRAMES));

@@ -925,13 +925,13 @@ impl PlaybackRun {
         self.shared.detach_record();
         let frames = self.shared.station_frame.load(Ordering::Relaxed);
         let frames = (frames != crate::random::run::NO_FRAME).then_some(frames);
-        record.finish(records::end_map(
-            &facts.run_uid,
-            v,
-            now_unix(),
-            frames,
-            &self.drive,
-        ));
+        let mut end = records::end_map(&facts.run_uid, v, now_unix(), frames, &self.drive);
+        let ended = end.get("end").cloned().unwrap_or(Value::Null);
+        let by = self.shared.ended_by();
+        crate::record::outcome::insert(&mut end, || {
+            records::outcome(&ended, by.as_deref(), v, &self.drive)
+        });
+        record.finish(end);
     }
 }
 

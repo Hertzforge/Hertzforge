@@ -18,6 +18,61 @@
     "level_db": 0.0,
     "t_s": 2.875
   },
+  "outcome": {
+    "module": "twr",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "The playback schedule finished: 1 play at full level.",
+    "duration_s": 2.875,
+    "full_level_s": 1.25,
+    "all_within": true,
+    "judged_on": "the last play at full level, the result the test ended with (results plays); the plays at full level before it in detail earlier_plays",
+    "judged": [
+      {
+        "index": 1,
+        "role": "control",
+        "basis": "plays",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance": {
+          "gate_rms_error_pct": 5.5
+        },
+        "worst": [
+          {
+            "play": 2,
+            "kind": "playback",
+            "gated": true,
+            "tripped": null,
+            "rms_error_pct": 5.03,
+            "peak_error_pct": 3.62,
+            "spectral_error_db": 0.16
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": {
+      "playback_plays": 1,
+      "earlier_plays": {
+        "plays": 1,
+        "within": 1,
+        "listed": [
+          {
+            "play": 1,
+            "kind": "iteration",
+            "gated": true,
+            "tripped": null,
+            "rms_error_pct": 5.04,
+            "peak_error_pct": 3.63,
+            "spectral_error_db": 0.18
+          }
+        ]
+      }
+    }
+  },
   "streams": {
     "inputs": {
       "frames": 512,

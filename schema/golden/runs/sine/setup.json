@@ -43,7 +43,7 @@
       "start_hz": 300,
       "direction": "up",
       "end": {
-        "sweeps": 2
+        "sweeps": 3
       }
     },
     "acquisition": {
@@ -60,7 +60,7 @@
         "sweeps": 1
       },
       "full_level": {
-        "sweeps": 1
+        "sweeps": 2
       }
     },
     "identification": {
@@ -153,7 +153,7 @@
       },
       "start_hz": 300,
       "direction": "up",
-      "sweeps": 2,
+      "sweeps": 3,
       "duration_s": null
     },
     "schedule": {
@@ -167,7 +167,7 @@
         "sweeps": 1
       },
       "full_level": {
-        "sweeps": 1
+        "sweeps": 2
       }
     },
     "tolerances": {
@@ -327,7 +327,7 @@
           "start_hz": 300.0,
           "initial_direction": "Up",
           "target": {
-            "Sweeps": 2
+            "Sweeps": 3
           }
         }
       },
@@ -401,7 +401,7 @@
           "Sweeps": 1
         },
         "full_for": {
-          "Sweeps": 1
+          "Sweeps": 2
         }
       },
       "sysid_level_db": -20.0,
@@ -476,7 +476,7 @@
       "peak_velocity_ips": 0.06386,
       "peak_disp_pp_in": 0.00006352
     },
-    "test_s": 3.7,
+    "test_s": 5.6,
     "identification_s": 32,
     "call_budget_s": 0.0250244,
     "stop_ramp_db_per_s": 120,

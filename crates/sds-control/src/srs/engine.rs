@@ -141,6 +141,12 @@ pub trait SrsEngine: Send {
     fn ident_record(&self) -> Option<IdentRecord> {
         None
     }
+    /// The bands the limit channels hold down on purpose, by their place on the
+    /// run's bands: the controller passes a pulse whose only bands outside the
+    /// alarm band are these, reading below the target. Empty when it does not.
+    fn limit_held_bands(&self) -> Vec<usize> {
+        Vec::new()
+    }
     /// When the device started the last pulse, as the controller stamped it once
     /// the station's clock ran: the moment the time between pulses is held from.
     /// `None` leaves the run thread its own moment of asking for the pulse.
@@ -1195,6 +1201,13 @@ impl SrsEngine for ServiceEngine {
 
     fn take_station_facts(&mut self) -> Option<StationFacts> {
         self.station_facts.take()
+    }
+
+    fn limit_held_bands(&self) -> Vec<usize> {
+        self.svc
+            .as_ref()
+            .filter(|s| s.config().control.is_some())
+            .map_or_else(Vec::new, SrsShockService::limit_held_bands)
     }
 
     fn ident_record(&self) -> Option<IdentRecord> {

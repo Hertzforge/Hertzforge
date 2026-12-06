@@ -19,6 +19,42 @@
     "law_misses": 0,
     "shots": 4
   },
+  "outcome": {
+    "module": "mimo_shock",
+    "reason": "completed",
+    "outcome": "completed",
+    "protection": null,
+    "by": null,
+    "message": "Every level passed.",
+    "duration_s": 30.0,
+    "full_level_s": null,
+    "all_within": true,
+    "judged_on": "every pulse fired at full level, by the run's verdict (results pulses)",
+    "judged": [
+      {
+        "index": null,
+        "label": "global",
+        "role": "control",
+        "basis": "pulses",
+        "judged": 1,
+        "within": 1,
+        "fraction": 1,
+        "tolerance": "the energy-weighted global SRS error inside the tolerance, and no control over its abort line, as the controller judged each pulse",
+        "worst": [
+          {
+            "pulse": 1,
+            "passed": true,
+            "global_srs_error_db": 3.66,
+            "over_test_db": 0.34
+          }
+        ]
+      }
+    ],
+    "spectra": null,
+    "detail": {
+      "pulses_fired": 2
+    }
+  },
   "streams": {
     "inputs": {
       "frames": 320,

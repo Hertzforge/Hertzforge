@@ -166,6 +166,14 @@ class RunFolder:
         """The channel table's rows as armed."""
         return list(self.table.get('rows', []))
 
+    @property
+    def outcome_summary(self) -> dict[str, Any] | None:
+        """The run's outcome summary (`end.json` `outcome`); None for a run
+        that did not end cleanly or one written before the summary was
+        kept."""
+        summary = self.end.get('outcome') if self.end is not None else None
+        return dict(summary) if isinstance(summary, dict) else None
+
 
 def folder_of(path: str | os.PathLike) -> str | None:
     """The run folder `path` names, or None when it names none: the

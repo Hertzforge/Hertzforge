@@ -220,6 +220,8 @@ struct Actor {
     shots_named: usize,
     /// The law calls the record holds.
     law_calls_recorded: usize,
+    /// For the outcome: each control at every pulse fired at full level.
+    outcome_tally: mrec::OutcomeTally,
     quiet_frames: usize,
     host_rule: Option<HostRule>,
     law_values: Vec<DiagnosticSpec>,
@@ -258,6 +260,7 @@ pub fn spawn(
             shots: Arc::new(AtomicU64::new(0)),
             shots_named: 0,
             law_calls_recorded: 0,
+            outcome_tally: mrec::OutcomeTally::default(),
             quiet_frames: 0,
             host_rule: None,
             law_values: Vec::new(),
@@ -922,6 +925,7 @@ impl Actor {
                             "warnings": report.warnings})),
             );
             // Each pulse into the record as it is judged, the last included.
+            self.outcome_tally.push(&report, self.plan.cfg.verdict);
             self.record_pulse(&report, &figures);
             self.data.add_pulse(row, figures);
             self.data.set_law(self.law_readings(&report));
@@ -1710,6 +1714,20 @@ impl Actor {
                    "law_calls": self.law_calls_recorded, "law_misses": self.view.misses,
                    "shots": self.shots_named}),
         );
+        crate::record::outcome::insert(&mut end, || {
+            let state_end = self.view.end.as_ref().map_or(Value::Null, End::to_json);
+            mrec::outcome(
+                &state_end,
+                Some(
+                    &self
+                        .shared
+                        .ended_by()
+                        .unwrap_or_else(|| self.stopped_by.clone()),
+                ),
+                &self.outcome_tally,
+                self.view.pulses.fired,
+            )
+        });
         r.finish(end);
     }
 }

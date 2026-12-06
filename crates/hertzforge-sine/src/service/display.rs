@@ -20,7 +20,7 @@
 //!
 //! # Cost on the control tick
 //!
-//! One row of `11 + 3 * inputs + limits` numbers per tick, written into
+//! One row of `12 + 3 * inputs + limits` numbers per tick, written into
 //! buffers sized when the step is built: nothing is allocated per tick. The
 //! write takes the lock with `try_lock`, so a reader copying the record out
 //! can never hold the control tick up; a tick that finds it busy is skipped,
@@ -47,7 +47,8 @@ const F_ABORT_HI: usize = 7;
 const F_DRIVE: usize = 8;
 const F_COLA: usize = 9;
 const F_THD: usize = 10;
-const N_FIXED: usize = 11;
+const F_SETTLING: usize = 11;
+const N_FIXED: usize = 12;
 
 /// One tick's numbers, borrowed from the step's own buffers.
 pub(crate) struct DisplayRow<'a> {
@@ -71,6 +72,9 @@ pub(crate) struct DisplayRow<'a> {
     pub cola_vpk: f64,
     /// THD on the control channel, a fraction.
     pub thd: f64,
+    /// Whether the controller's settle window was open on the tick (its
+    /// alarm and protections not judged).
+    pub settling: bool,
     /// Per input slot.
     pub tracked: &'a [f64],
     pub phase_deg: &'a [f64],
@@ -178,6 +182,7 @@ impl DisplayLog {
             row[F_DRIVE] = r.drive_vpk as f32;
             row[F_COLA] = r.cola_vpk as f32;
             row[F_THD] = r.thd as f32;
+            row[F_SETTLING] = if r.settling { 1.0 } else { 0.0 };
             for s in 0..self.n_in {
                 let base = N_FIXED + 3 * s;
                 row[base] = r.tracked.get(s).copied().unwrap_or(f64::NAN) as f32;
@@ -265,6 +270,7 @@ impl DisplayLog {
             drive_vpk: col(F_DRIVE),
             cola_vpk: slots.cola.then_some(cola),
             thd: col(F_THD),
+            settling: col(F_SETTLING),
             inputs,
         }
     }
@@ -379,6 +385,12 @@ pub struct SineCurves {
     pub cola_vpk: Option<Vec<f32>>,
     /// THD on the control channel, a fraction.
     pub thd: Vec<f32>,
+    /// 1 where the controller's settle window was open (after engage, a level
+    /// change, a jump in the profile's target, a jog or a go-to, and the
+    /// resonance search's probe), its alarm and protections not judged; 0
+    /// elsewhere. Against frequency, points filled in between two ticks carry
+    /// the blend of the two.
+    pub settling: Vec<f32>,
     /// Every enabled input, in table order.
     pub inputs: Vec<SineInputCurves>,
 }
@@ -429,6 +441,7 @@ mod tests {
             drive_vpk: 0.1,
             cola_vpk: f64::NAN,
             thd: 0.01,
+            settling: false,
             tracked: &[v],
             phase_deg: &[-10.0],
             rms: &[v * 0.7],

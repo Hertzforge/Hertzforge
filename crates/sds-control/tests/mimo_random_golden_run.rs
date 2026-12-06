@@ -30,8 +30,9 @@ use std::time::{Duration, Instant};
 use support::golden_runs::{compare, files, lines_at, pretty, read_json, set, write_golden};
 use support::{options, serve, Client};
 
-/// The most the golden folder may hold, bytes.
-const MOST_BYTES: usize = 64 * 1024;
+/// The most the golden folder may hold, bytes. 72 KiB: the outcome summary in
+/// `end.json` took the folder from about 61 KiB to about 65 KiB.
+const MOST_BYTES: usize = 72 * 1024;
 /// The frames of each stream the golden folder keeps.
 const CUT_FRAMES: u64 = 128;
 
@@ -134,6 +135,7 @@ fn normalized(folder: &Path, golden: bool) -> BTreeMap<String, Vec<u8>> {
                 set(&mut v, &["run_uid"], json!("golden-mimo-random"));
                 set(&mut v, &["at_unix"], json!(START_UNIX + 60.0));
                 set(&mut v, &["end", "at_s"], json!(30.0));
+                set(&mut v, &["outcome", "duration_s"], json!(30.0));
                 if !golden {
                     if let Some(streams) = v["streams"].as_object_mut() {
                         for s in streams.values_mut() {
