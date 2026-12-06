@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.core.rms_check import time_rms
 from hertzforge.core.scan_fit import (
     CYLINDER_LABEL,
     CYLINDER_RMS,
@@ -25,7 +26,7 @@ from hertzforge.drawing.viz.sensors import sensor_bodies
 
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .protocol import refused
+from .protocol import core_refusals, refused
 
 MEASURED = Param('geometry', 'Measured points', 'enum', options_from='verb:create_sensors')
 KEEP = Param('keep', 'Create the geometry and channel table', 'boolean', default=False)
@@ -50,12 +51,17 @@ ON_SURFACE, AT_LIMIT, FAR = (63, 185, 80), (210, 153, 34), (248, 81, 73)
 
 def _colors(distance: np.ndarray, limit: float) -> np.ndarray:
     """A color per point from how far it lies from its surface: green on
-    it, amber at `limit`, red at twice `limit` and beyond."""
+    it, amber at `limit`, red at twice `limit` and beyond. A point whose distance
+    is not a number keeps the unfitted color."""
     stops = np.asarray((ON_SURFACE, AT_LIMIT, FAR), dtype=float)
-    at = np.clip(np.abs(distance) / (2 * limit), 0.0, 1.0) * (len(stops) - 1)
+    read = np.isfinite(distance)
+    # a NaN cast to an int is 0 on arm64 and the lowest int on x86-64, so it is kept out
+    at = np.clip(np.abs(np.where(read, distance, 0.0)) / (2 * limit), 0.0, 1.0) * (len(stops) - 1)
     lower = np.minimum(at.astype(int), len(stops) - 2)
     part = (at - lower)[:, None]
-    return np.rint(stops[lower] * (1 - part) + stops[lower + 1] * part).astype(np.uint8)
+    colors = np.rint(stops[lower] * (1 - part) + stops[lower + 1] * part).astype(np.uint8)
+    colors[~read] = UNFITTED
+    return colors
 
 
 def _fit_row(fit: Any, scale: float) -> list[str]:
@@ -92,7 +98,7 @@ def _set_rows(scan: Any, fits: dict, scale: float) -> list[tuple[str | None, lis
         sensor = parsed[0] if parsed else None
         distance = (residuals(fits[sensor], parsed[1], xyz[rows])
                     if parsed and sensor in fits else None)
-        rms = '' if distance is None else f'{float(np.sqrt(np.mean(distance ** 2))) * scale:.4f}'
+        rms = '' if distance is None else f'{time_rms(distance) * scale:.4f}'
         out.append((sensor, [name, sensor or '', surface_of(name, sensor in cylinders),
                              str(len(rows)), rms]))
     return out
@@ -165,10 +171,8 @@ def create_sensors(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.create_sensors`); without it nothing changes."""
     name = params['geometry']
     scan = project[name]
-    try:
+    with core_refusals():
         fits, notes = project.fit_sensors(name)
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     defined = scan.units_defined
     scale = 1e3 if defined else 1.0
     known = {fit.sensor for fit in fits}
@@ -227,10 +231,8 @@ def create_sensors(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['keep']:
         if not made:
             raise refused(problem or 'no accelerometer is located by its measured points')
-        try:
+        with core_refusals():
             added = project.create_sensors(name)
-        except (TypeError, ValueError) as error:
-            raise refused(str(error)) from None
         readings.append(v.row('Created', f'{added["geometry"]} and {added["channels"]}', None,
                               'pass'))
     else:
@@ -256,10 +258,8 @@ def set_sensor(project: Any, params: dict[str, Any]) -> list[dict]:
     value its column cannot hold is refused and the cell is unchanged.
     The preview is drawn again with it."""
     name = params['geometry']
-    try:
+    with core_refusals():
         fits, _notes = project.fit_sensors(name)
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     if params['row'] > len(fits):
         raise refused(f'{name} has {len(fits)} sensors; there is no row {params["row"]}')
     sensor, column, text = fits[params['row'] - 1].sensor, params['column'], params['value'].strip()
@@ -272,10 +272,8 @@ def set_sensor(project: Any, params: dict[str, Any]) -> list[dict]:
         except ValueError:
             raise refused(f'a {column} is a number; {text!r} is not') from None
         value = int(value) if column == 'node' and value == int(value) else value
-    try:
+    with core_refusals():
         project.set_sensor(name, sensor, **{column: value})
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     return create_sensors(project, {'geometry': name, 'keep': False})
 
 
@@ -286,20 +284,16 @@ def set_scan_set(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.set_scan_set`). The set is renamed, and exchanges with the
     set that held the place. The preview is drawn again with it."""
     name = params['geometry']
-    try:
+    with core_refusals():
         project.fit_sensors(name)
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     sets = list(measured_features(project[name]))
     if params['row'] > len(sets):
         raise refused(f'{name} has {len(sets)} scan sets; there is no row {params["row"]}')
     text = params['value'].strip()
     if not text:
         raise refused(f'a scan set needs a {params["column"]}')
-    try:
+    with core_refusals():
         project.set_scan_set(name, sets[params['row'] - 1], **{params['column']: text})
-    except (TypeError, ValueError) as error:
-        raise refused(str(error)) from None
     return create_sensors(project, {'geometry': name, 'keep': False})
 
 

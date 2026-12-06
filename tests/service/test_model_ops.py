@@ -364,3 +364,25 @@ def test_align_on_an_undefined_geometry_takes_its_reach_in_the_files_numbers():
     (view,) = run(project, 'project.align_meshes', geometry='Raw', reach=5.0, keep=True)
     assert view['unit'] == 'undefined'
     assert 0.5 < np.linalg.norm(project['Raw'].node_xyz - before, axis=1).max() < 5.0
+
+
+def test_the_merge_preview_and_the_merge_take_the_geometrys_one_tolerance(monkeypatch):
+    """The places marked and the nodes merged with no tolerance typed are judged by one
+    rule, `Geometry.merge_tolerance`, in the pane and in the project alike."""
+    from hertzforge.core.geometry import Geometry
+
+    project = _apart()
+    geometry = project['Geometry']
+    low, high = geometry.extent
+    assert geometry.merge_tolerance() == pytest.approx(1e-6 * np.linalg.norm(high - low))
+    rule, asked = Geometry.merge_tolerance, []
+
+    def merge_tolerance(self):
+        asked.append(self)
+        return rule(self)
+
+    monkeypatch.setattr(Geometry, 'merge_tolerance', merge_tolerance)
+    run(project, 'project.merge_coincident_nodes')
+    assert asked == [geometry], 'the preview marks the places by the rule'
+    project.merge_coincident_nodes('Geometry')
+    assert asked == [geometry, geometry], 'the merge takes the rule'

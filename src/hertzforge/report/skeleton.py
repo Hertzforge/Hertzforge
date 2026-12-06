@@ -439,7 +439,7 @@ def arrange(built: Sequence[dict[str, Any]],
     head (its heading and the author's words, or the owed card) and
     then what falls under it; and last the end mark. A head carries
     `skeleton` for `finish` to draw once the text is rendered. On the
-    edit page, a head carries the index of the section's block, or
+    shell's page, a head carries the index of the section's block, or
     'section:<key>' while it has none, so a click on it opens it.
     """
     entries = []

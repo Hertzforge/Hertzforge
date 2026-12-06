@@ -98,6 +98,7 @@ from .shaker import (
     finite,
     sentence,
 )
+from .validate import NotFound
 
 if TYPE_CHECKING:                                    # pragma: no cover
     from .data import TimeHistory
@@ -388,7 +389,7 @@ class ReplicationFit:
         for case in self.cases:
             if np.isclose(case.cutoff, cutoff):
                 return case
-        raise KeyError(f'{cutoff:g} Hz is not one of the candidate '
+        raise NotFound(f'{cutoff:g} Hz is not one of the candidate '
                        'cutoffs ('
                        + ', '.join(f'{c.cutoff:g}' for c in self.cases)
                        + ' Hz)')

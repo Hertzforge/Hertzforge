@@ -2517,56 +2517,6 @@ HOST.querySelectorAll('section .tablewrap').forEach(
 _JS = _JS_PAGE + _JS_BODY
 
 
-_EDIT_CSS = """
-.unbound { border: 1px dashed var(--faint); border-radius: 6px;
-           padding: .8rem; color: var(--faint); }
-/* the one piece of chrome the editor's page keeps: which block the
-   bar and the pane are acting on. A state of the view, not an act. */
-section { border-radius: 6px; }
-section.selected { outline: 2px solid var(--accent); outline-offset: 8px; }
-"""
-
-_EDIT_JS = r"""
-/* The editor's page does two things the export's does not: it frames
-   the selected block, and it says which block was clicked. Every act
-   — insert, move, delete, a caption, the text — is on the application's
-   bar and pane (Brandon, 2026-09-08), so nothing else crosses the
-   channel and the exported file never carried any of this. */
-new QWebChannel(qt.webChannelTransport, channel => {
-  const bridge = channel.objects.bridge;
-  // the figures' copy buttons send their image through here rather
-  // than the view's own clipboard (`copyCanvas`)
-  window.__bridge = bridge;
-  const sections = Array.from(document.querySelectorAll('section'));
-  window.__select = index => {
-    sections.forEach((s, position) => {
-      const block = DATA.blocks[position];
-      s.classList.toggle('selected', !!block && block.index === index);
-    });
-  };
-  sections.forEach((s, position) => {
-    s.addEventListener('click', () => {
-      const block = DATA.blocks[position];
-      if (!block || block.index === undefined) return;
-      window.__select(block.index);
-      bridge.apply(JSON.stringify({ op: 'select', at: block.index,
-                                    scroll: window.scrollY }));
-    });
-  });
-  // a click on the page outside every block clears the selection —
-  // the bar and the pane go back to the report's own (Brandon,
-  // 2026-09-08: "I am not able to de-select it")
-  document.addEventListener('click', event => {
-    if (event.target.closest('section')) return;
-    window.__select(-1);
-    bridge.apply(JSON.stringify({ op: 'select', at: null,
-                                  scroll: window.scrollY }));
-  });
-  window.__select(DATA.selected === undefined ? -1 : DATA.selected);
-});
-"""
-
-
 # ---- the figure renderer: the page's viewers as a script of their own ----
 #
 # A host page with a strict Content-Security-Policy runs no inline

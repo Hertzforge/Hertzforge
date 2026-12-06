@@ -70,6 +70,7 @@ from .run_log import (
     check_fields,
 )
 from .run_log_export import ALL, _selected
+from .validate import NotFound
 
 #: the kinds of test: the project types, so a report's template follows
 #: from one word, and Functional and Other
@@ -401,7 +402,7 @@ class Projection:
         for found in self.checks:
             if found.name == name:
                 return found
-        raise KeyError(f'no {name!r} check; the checks are: '
+        raise NotFound(f'no {name!r} check; the checks are: '
                        + ', '.join(check.name for check in self.checks))
 
     def __str__(self) -> str:
@@ -762,7 +763,7 @@ class Test:
         for run in self.runs:
             if run.number == number:
                 return run
-        raise KeyError(f'test {self.number} has no run {number}')
+        raise NotFound(f'test {self.number} has no run {number}')
 
 
 @dataclass(frozen=True)

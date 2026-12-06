@@ -493,17 +493,22 @@ def block_views(built: Mapping[str, Any], block: Mapping[str, Any] | None = None
 
 
 def page_blocks(report: Any, objects: Mapping[str, Any], unit_system: Any = None,
-                object_groups: Any = None) -> list[dict[str, Any]]:
+                object_groups: Any = None,
+                labels: list[tuple[str, str]] | None = None) -> list[dict[str, Any]]:
     """The report as the shell's page draws it: each drawn block its
     `kind` ('text' with its `html`, 'figure' with its `views`, or
     'unbound' with what it was), its number (`label`), `caption`, `note`
     and the index of the report block it came from (`block`), so an edit
-    reaches the block whichever of its figures was clicked."""
+    reaches the block whichever of its figures was clicked. `labels`,
+    when given, is filled as `render_html` fills it: (label, caption) for
+    every numbered figure and table, what the editor's Reference menu
+    offers."""
     from ..units import DEFAULT_SYSTEM
     from . import _report_payload
 
     us = unit_system or DEFAULT_SYSTEM
-    payload = _report_payload(report, objects, us, edit=True, object_groups=object_groups)
+    payload = _report_payload(report, objects, us, edit=True, object_groups=object_groups,
+                              labels=labels)
     length = us.label_text('length')
     out = []
     staged: set[int] = set()

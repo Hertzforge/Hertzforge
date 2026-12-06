@@ -88,6 +88,35 @@ def test_an_impulse_from_a_channel_table_and_a_kind_it_does_not_make():
         run(project, 'project.generate_signal', source='Table', kind='sine')
 
 
+
+def test_the_rms_of_a_generated_record_is_the_cores(monkeypatch):
+    """The RMS row is `rms_check.time_rms` of the first record, which leaves a sample that
+    is not a number out, as every other reading of a record's rms does."""
+    import functools
+
+    from hertzforge.core.rms_check import time_rms
+
+    generate = hertzforge.Project.generate_signal
+
+    @functools.wraps(generate)
+    def with_a_gap(self, *args, **kwargs):
+        added = generate(self, *args, **kwargs)
+        self[added].ordinate[0, 10] = np.nan
+        return added
+
+    monkeypatch.setattr(hertzforge.Project, 'generate_signal', with_a_gap)
+    project = hertzforge.Project()
+    project.add('Table', ChannelTable({
+        'channel': [1], 'node': ['1'], 'direction': ['X+'], 'unit': ['N'],
+        'role': ['reference'], 'channel_type': ['force']}))
+    *_views, reading = run(project, 'project.generate_signal', source='Table',
+                           kind='impulse', sample_rate=8192.0, duration=0.5, peak=2.0,
+                           width=0.002)
+    made = project[rows(reading)['Added']['value']]
+    value = rows(reading)[f'RMS, {made.record_label(0)}']['value']
+    assert np.isfinite(value) and value == pytest.approx(time_rms(made.ordinate[0]))
+
+
 # ---- SRS Synthesis ----------------------------------------------------------------
 
 def _shock_project():
@@ -236,6 +265,25 @@ def test_the_ers_and_fds_are_the_cores_and_a_test_is_set_against_it(validate):
         run(project, 'project.fatigue', source='PSD (2)', duration=60.0)
 
 
+def test_the_exaggeration_drawn_is_judged_by_the_drawing_rule(monkeypatch):
+    """The test's exaggeration factors on the log axis of the time-compression plot are
+    the ones `views.can_draw` keeps."""
+    from hertzforge.service import views
+
+    seen = []
+    rule = views.can_draw
+
+    def can_draw(values, above_zero=False):
+        seen.append(np.array(values, dtype=float))
+        return rule(values, above_zero)
+
+    monkeypatch.setattr(views, 'can_draw', can_draw)
+    project = opened('random_spectra.nc4')
+    views_ = run(project, 'project.fatigue', source='Specification', duration=60.0,
+                 test='PSD', test_record=1, test_duration=30.0)
+    (line,) = [line for line in views_[2]['series'] if line['role'] == 'reference']
+    assert any(values.size > 2 and set(line['x']) <= set(values) for values in seen)
+
 # ---- Drive Prediction -------------------------------------------------------------
 
 def test_drives_are_predicted_through_the_frf(validate):
@@ -257,6 +305,27 @@ def test_drives_are_predicted_through_the_frf(validate):
     assert rows(reading)['Verdict']['status'] == ('pass' if prediction.fits else 'fail')
     with pytest.raises(ProtocolError, match='no cross term'):
         run(project, 'project.drive_prediction', frf='FRF', specification='Specification')
+
+
+
+def test_the_lines_a_prediction_misses_are_shaded_as_the_other_checks_shade_them(monkeypatch):
+    """The missed lines are shaded by the rule the conditioning and realizability views
+    use (`_span_regions`): each run widened by half a line, a line at 0 Hz, which a log
+    axis cannot draw, left out."""
+    from hertzforge.core.drive_prediction import DrivePrediction
+    from hertzforge.service.ops_generate import _span_regions
+
+    monkeypatch.setattr(DrivePrediction, 'missed',
+                        lambda self, control=None: np.ones(len(self.frequency), bool))
+    project = opened('random_spectra.nc4')
+    project.convert_to_specification('PSD')
+    _drives, middle, _reading = run(project, 'project.drive_prediction', frf='FRF',
+                                    specification='PSD', drive_limit=5.0)
+    f = np.asarray(project['FRF'].abscissa, dtype=float)
+    assert f[0] == 0.0
+    regions = middle['regions']
+    assert regions == _span_regions(f, np.ones(f.size, bool), regions[0]['label'])
+    assert len(regions) == 1 and regions[0]['x0'] > 0.0
 
 
 # ---- Notch Prediction -------------------------------------------------------------

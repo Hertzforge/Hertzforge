@@ -17,12 +17,11 @@ afterwards; the report itself is drawn again by the Report workspace.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
 from typing import Any
 
 from . import views as v
 from .descriptors import Operation, Option, Param
-from .protocol import refused
+from .protocol import core_refusals, refused, refusing
 
 REPORT = Param('report', 'Report', 'enum', options_from='objects:report')
 #: named `source` so the feature switches open on the report's own state
@@ -37,18 +36,6 @@ SPECIFICATION_PICKS = Param('specification_records', 'Records (blank: all)', 'st
                             default='')
 NUMBER = Param('number', 'Finding', 'string', default='')
 SEARCH = Param('search', 'Also look in', 'string', default='')
-
-
-def _core(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    """`call` with a refusal of the core's said in its own words."""
-    try:
-        return call(*args, **kwargs)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
-    except OSError as error:
-        where = f': {error.filename}' if error.filename else ''
-        raise refused(f'{error.strerror or error}{where}') from None
-
 
 def _words(text: str) -> str:
     return text.strip()
@@ -129,11 +116,11 @@ def report_features(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['source']
     if params['preset'] != 'custom':
-        chosen = _core(project.report_features, name, preset=params['preset'])
+        chosen = refusing(project.report_features, name, preset=params['preset'])
     else:
         wanted = {key for key in FEATURES if params[key]}
         held = set(enabled(project[name]))
-        chosen = _core(project.report_features, name,
+        chosen = refusing(project.report_features, name,
                        enable=[key for key in FEATURES if key in wanted - held],
                        disable=[key for key in FEATURES if key in held - wanted])
     return [_features_reading(name, chosen.enabled, chosen.notes)]
@@ -192,7 +179,7 @@ def report_requirement(project: Any, params: dict[str, Any]) -> list[dict]:
     # the channels picked under the measured PSD or the specification, else the ones typed
     channels = (_picked_dofs(project, params)
                 or params['dofs'].replace(',', ' ').split())
-    index = _core(
+    index = refusing(
         project.report_requirement, params['report'], params['specification'],
         params['measured'], params['document'],
         [(low, high, -params['below_db'], params['above_db'])],
@@ -261,9 +248,9 @@ def report_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     if params['remove']:
         if number is None:
             raise refused('name the finding to remove, such as D-1')
-        _core(project.report_finding, name, number, remove=True)
+        refusing(project.report_finding, name, number, remove=True)
     else:
-        _core(project.report_finding, name, number,
+        refusing(project.report_finding, name, number,
               kind=None if number else params['kind'], **fields)
     return _register(project, name)
 
@@ -281,7 +268,7 @@ def draft_finding_fact(project: Any, params: dict[str, Any]) -> list[dict]:
     picked = _picked_dofs(project, params)
     if len(picked) > 1:
         raise refused('a fact is read at one channel: pick one')
-    text = _core(project.draft_finding_fact, name, number, params['measured'],
+    text = refusing(project.draft_finding_fact, name, number, params['measured'],
                  params['specification'], (picked[0] if picked else _words(params['dof'])) or None,
                  limits=params['limits'])
     return [v.reading(f'Draft of {number}', [v.row('Draft', text, None, 'info')]),
@@ -300,7 +287,7 @@ def draft_finding_from_requirement(project: Any, params: dict[str, Any]) -> list
         raise refused('name the finding the draft is for, such as D-1')
     row = _words(params['criterion'])
     criterion: int | str = int(row) if row.isdigit() else row
-    text = _core(project.draft_finding_from_requirement, name, number, params['measured'],
+    text = refusing(project.draft_finding_from_requirement, name, number, params['measured'],
                  params['specification'], criterion)
     return [v.reading(f'Draft of {number}', [v.row('Draft', text, None, 'info')]),
             *_register(project, name)]
@@ -312,7 +299,7 @@ def draft_findings_from_run_log(project: Any, params: dict[str, Any]) -> list[di
     the register (`Project.draft_findings_from_run_log`); nothing enters
     the register until a draft is accepted."""
     name = params['report']
-    lines = _core(project.draft_findings_from_run_log, name, params['run_log'])
+    lines = refusing(project.draft_findings_from_run_log, name, params['run_log'])
     return [v.reading(f'From {params["run_log"]}',
                       [v.row('', line, None, 'info') for line in lines]),
             *_register(project, name)]
@@ -333,11 +320,11 @@ def accept_finding(project: Any, params: dict[str, Any]) -> list[dict]:
     if discard and fact is not None:
         raise refused(f'{number}: a discarded draft takes no fact')
     if params['offered'] == 'run_log':
-        _core(project.accept_logged_finding, name, number, fact=fact, discard=discard)
+        refusing(project.accept_logged_finding, name, number, fact=fact, discard=discard)
     elif discard:
-        _core(project.report_finding, name, number, discard=True)
+        refusing(project.report_finding, name, number, discard=True)
     else:
-        _core(project.report_finding, name, number, fact=fact, accept=True)
+        refusing(project.report_finding, name, number, fact=fact, accept=True)
     return _register(project, name)
 
 
@@ -393,7 +380,7 @@ def report_check_block(project: Any, params: dict[str, Any]) -> list[dict]:
     typed name=value."""
     bindings = {key: _words(params[key]) for key in
                 ('source', 'measured', 'specification', 'shapes') if _words(params[key])}
-    index = _core(project.report_check_block, params['report'], params['check'],
+    index = refusing(project.report_check_block, params['report'], params['check'],
                   **bindings, **_settings(params['settings']))
     return [_check_reading(project, params['report'], index)]
 
@@ -403,7 +390,7 @@ def report_check(project: Any, params: dict[str, Any]) -> list[dict]:
     issued, a line per section (`Project.report_check`, what Export
     lists); the flash report's owed lines with that feature on."""
     name = params['report']
-    lines = _core(project.report_check, name)
+    lines = refusing(project.report_check, name)
     rows = ([v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
              else v.row('', line, None, 'warn') for line in lines]
             or [v.row('Owed', 'nothing: every section says something', None, 'pass')])
@@ -418,7 +405,7 @@ def _calibration(project: Any, report: str) -> list[dict]:
     (`Project.report_calibration`)."""
     from hertzforge.core.calibration import EXPIRED, IN_DATE, LAPSES
 
-    found = _core(project.report_calibration, report)
+    found = refusing(project.report_calibration, report)
     status = {IN_DATE: 'pass', EXPIRED: 'fail', LAPSES: 'fail'}
     rows = [v.row(f'Channel {each.channel}, {each.key[0]}', each.words, None,
                   status.get(each.status, 'info')) for each in found.channels]
@@ -434,7 +421,7 @@ def report_test_date(project: Any, params: dict[str, Any]) -> list[dict]:
     them. An empty first day clears the dates."""
     name = params['report']
     start = _words(params['start'])
-    _core(project.report_test_date, name, start or None, _words(params['end']) or None)
+    refusing(project.report_test_date, name, start or None, _words(params['end']) or None)
     if not start:
         return [v.reading(f'Calibration of {name}',
                           [v.row('Test dates', 'cleared: nothing to judge against', None,
@@ -452,10 +439,10 @@ def report_calibration(project: Any, params: dict[str, Any]) -> list[dict]:
 
     name = params['report']
     views = _calibration(project, name)
-    text = _core(project.report_calibration_text, name)
+    text = refusing(project.report_calibration_text, name)
     if params['insert']:
         held = words(project[name], 'setup')
-        _core(project.report_section, name, 'setup', f'{held}\n\n{text}' if held else text)
+        refusing(project.report_section, name, 'setup', f'{held}\n\n{text}' if held else text)
     return views + _markdown(f'Equipment list offered to Setup and Method of {name}', text)
 
 
@@ -476,9 +463,9 @@ def report_prediction(project: Any, params: dict[str, Any]) -> list[dict]:
     name, measured = params['report'], params['measured']
     held = project[measured]
     level: float | None = params['level']
-    if isinstance(held, Frf) or _core(level_run, held, None)[0] is not None:
+    if isinstance(held, Frf) or refusing(level_run, held, None)[0] is not None:
         level = None
-    index = _core(project.report_prediction, name, measured, params['predictions'],
+    index = refusing(project.report_prediction, name, measured, params['predictions'],
                   level=level, caption=params['caption'])
     out = []
     for block in build(project[name].blocks[index], project, hz.SI, project.object_groups) or ():
@@ -540,7 +527,7 @@ def report_run_identity(project: Any, params: dict[str, Any]) -> list[dict]:
                 value = float(value.removesuffix('dB').strip())
             except ValueError:
                 pass
-        _core(project.set_run_identity, params['history'], **{field: value})
+        refusing(project.set_run_identity, params['history'], **{field: value})
     return [_runs_table(project, name)]
 
 
@@ -549,7 +536,7 @@ def report_runs(project: Any, params: dict[str, Any]) -> list[dict]:
     does not draw on yet, each figure bound to that run's own objects
     (`Project.report_runs`, Results for Every Run)."""
     name = params['report']
-    lines = _core(project.report_runs, name)
+    lines = refusing(project.report_runs, name)
     return [v.reading(f'Results for every run of {name}',
                       [v.row('', line, None, 'info') for line in lines]),
             _runs_table(project, name)]
@@ -562,7 +549,7 @@ def report_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
     its time at level and the interruptions found on the running RMS.
     The section stays owed until the draft is accepted."""
     name = params['report']
-    text = _core(project.report_chronology, name, window_s=params['window'],
+    text = refusing(project.report_chronology, name, window_s=params['window'],
                  drop_db=params['drop'], min_s=params['shortest'])
     return _markdown(f'Chronology drafted for {name}, not yet accepted', text)
 
@@ -574,7 +561,7 @@ def accept_chronology(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.report.skeleton import words
 
     name = params['report']
-    _core(project.accept_chronology, name, _words(params['text']) or None)
+    refusing(project.accept_chronology, name, _words(params['text']) or None)
     return _markdown(f'Chronology of {name}', words(project[name], 'chronology'))
 
 
@@ -600,7 +587,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
             if not said:
                 raise refused(f'{item!r}: write an opinion as who: what was said')
             opinions.append((by.strip(), text.strip()))
-    _core(project.report_flash, name,
+    refusing(project.report_flash, name,
           **{key: _words(params[key]) for key in LABELS if _words(params[key])},
           opinions=opinions, opinions_none=OPINIONS_NONE[params['opinions_none']])
     page = held(project[name])
@@ -610,7 +597,7 @@ def report_flash(project: Any, params: dict[str, Any]) -> list[dict]:
     if page.get('opinions_none'):
         rows.append(v.row('Opinions', 'none given', None, 'info'))
     rows += [v.row(*line.split(': ', 1), None, 'warn') if ': ' in line
-             else v.row('', line, None, 'warn') for line in _core(project.report_check, name)]
+             else v.row('', line, None, 'warn') for line in refusing(project.report_check, name)]
     return [v.reading(f'Flash report {name}', rows)]
 
 
@@ -635,7 +622,7 @@ def index_file(project: Any, params: dict[str, Any]) -> list[dict]:
     path = _words(params['path'])
     if not path:
         raise refused('name the file to index by its path')
-    _core(project.index_file, path, _words(params['holds']) or None, role=params['role'])
+    refusing(project.index_file, path, _words(params['holds']) or None, role=params['role'])
     return _index(project)
 
 
@@ -646,7 +633,7 @@ def unindex_file(project: Any, params: dict[str, Any]) -> list[dict]:
     name = _words(params['file'])
     if not name:
         raise refused('name the file to take out of the index')
-    _core(project.unindex_file, name)
+    refusing(project.unindex_file, name)
     return _index(project)
 
 
@@ -658,7 +645,7 @@ def verify_data_index(project: Any, params: dict[str, Any]) -> list[dict]:
     from hertzforge.core.data_index import CHANGED, MATCHES, NOT_FOUND
     from hertzforge.report.data_index import checked
 
-    lines = _core(project.verify_data_index, _list(params['search']))
+    lines = refusing(project.verify_data_index, _list(params['search']))
     status = {MATCHES: 'pass', CHANGED: 'fail', NOT_FOUND: 'fail'}
     rows = [v.row(entry.name, entry.status, None, status.get(entry.status, 'info'))
             for entry in project.data_index]
@@ -687,7 +674,7 @@ def export_report_template(project: Any, params: dict[str, Any]) -> list[dict]:
         path += SUFFIX
     if Path(path).parent == folder:
         folder.mkdir(parents=True, exist_ok=True)
-    _core(project.export, name, path)
+    refusing(project.export, name, path)
     rows = [v.row('Saved', path, None, 'pass'),
             v.row('Generate Report', 'offers it as ' + Path(path).name[:-len(SUFFIX)]
                   if Path(path).parent == folder
@@ -705,7 +692,7 @@ def generate_from_template(project: Any, params: dict[str, Any]) -> list[dict]:
     if not template:
         saved = ', '.join(name for name, _path in saved_templates()) or 'none saved'
         raise refused(f'name a saved template ({saved}) or a .hftemplate file')
-    made = _core(project.generate_report, template, name=_words(params['name']) or 'Report')
+    made = refusing(project.generate_report, template, name=_words(params['name']) or 'Report')
     report = project[made]
     rows = [v.row('Report', made, None, 'pass'),
             v.row('Blocks', float(report.num_blocks), None, 'info'),
@@ -735,8 +722,8 @@ def reports_from_runs(project: Any, params: dict[str, Any]) -> list[dict]:
     folder = os.path.expanduser(_words(params['folder']))
     path = (folder if folder.endswith(('/', os.sep)) else folder + os.sep) if folder else None
     kinds = None if params['kind'] == 'auto' else dict.fromkeys(runs, params['kind'])
-    chosen = [kinds[run] if kinds else _core(report_kind, run) for run in runs]
-    written = _core(run_report, runs, path, kinds=kinds, last=params['last'] or None,
+    chosen = [kinds[run] if kinds else refusing(report_kind, run) for run in runs]
+    written = refusing(run_report, runs, path, kinds=kinds, last=params['last'] or None,
                     geometry=os.path.expanduser(_words(params['geometry'])) or None,
                     marking=_words(params['marking']) or None)
     written = written if isinstance(written, list) else [written]
@@ -783,7 +770,7 @@ def attach_run_log(project: Any, params: dict[str, Any]) -> list[dict]:
     path = os.path.expanduser(_words(params['path']))
     if not path:
         raise refused('name the run log by its path')
-    name = _core(project.attach_run_log, path, params['test'] or None, params['upto'] or None,
+    name = refusing(project.attach_run_log, path, params['test'] or None, params['upto'] or None,
                  name=_words(params['name']) or None)
     return _extract(project, name)
 
@@ -794,7 +781,7 @@ def refresh_run_log(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.refresh_run_log`); refused when the log is another log or
     has changed under the extract."""
     name = params['run_log']
-    _core(project.refresh_run_log, name, params['upto'] or None)
+    refusing(project.refresh_run_log, name, params['upto'] or None)
     return _extract(project, name)
 
 
@@ -803,7 +790,7 @@ def detach_run_log(project: Any, params: dict[str, Any]) -> list[dict]:
     (`Project.detach_run_log`); attaching the same log, test and entry
     brings back the same entries."""
     name = params['run_log']
-    extract = _core(project.detach_run_log, name)
+    extract = refusing(project.detach_run_log, name)
     return [v.reading(f'{name} taken out', [
         v.row('Run log', extract.path, None, 'info'),
         v.row('Test', float(extract.test), None, 'info'),
@@ -815,7 +802,7 @@ def index_run_log_files(project: Any, params: dict[str, Any]) -> list[dict]:
     names to the data index, each checked against the SHA-256 the log
     records (`Project.index_run_log_files`), looking in the folders
     given, then beside the log and the project file."""
-    lines = _core(project.index_run_log_files, params['run_log'], search=_list(params['search']))
+    lines = refusing(project.index_run_log_files, params['run_log'], search=_list(params['search']))
     rows = [v.row(*line.split(': ', 1), None,
                   'pass' if line.endswith(': indexed.') else 'warn') if ': ' in line
             else v.row('', line, None, 'info') for line in lines]
@@ -847,10 +834,8 @@ def report_identity(project: Any, params: dict[str, Any]) -> list[dict]:
             fields[field.key] = [person.strip() for person in given.split(',') if person.strip()]
         else:
             fields[field.key] = given
-    try:
+    with core_refusals():
         project.report_identity(name, **fields)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     rows = [v.row(field.label, ', '.join(value(report, field.key))
                   if field.key == 'authorized' else value(report, field.key) or 'not entered',
                   None, 'info' if value(report, field.key) or not field.required else 'warn')
@@ -873,11 +858,9 @@ def amend_report(project: Any, params: dict[str, Any]) -> list[dict]:
     name = params['source']
     change = {key: params[key].strip() for key in ('where', 'was', 'now', 'reason')
               if params[key].strip()}
-    try:
+    with core_refusals():
         project.amend_report(name, [change], revision=params['revision'].strip(),
                              number=params['number'].strip() or None)
-    except (ValueError, TypeError) as error:
-        raise refused(str(error)) from None
     report = project[name]
     rows = [v.row('Status', value(report, 'status'), None, 'info'),
             v.row('Revision', value(report, 'revision'), None, 'info'),
