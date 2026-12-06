@@ -108,6 +108,10 @@ SHOWN_LIVE = frozenset({'project.wavelet', 'project.color_element_shapes',
                         'project.play_element_shapes', 'project.shocks', 'project.cmif',
                         # a comparison's Scores: it keeps a window only when it is changed
                         'project.set_time_comparison_window'})
+#: forms that open as their object is picked alone, beside the views it draws, so the settings
+#: behind those views are at hand without a click: the views come first with the defaults, and
+#: the form is where they are changed (Brandon, 2026-12-06)
+OPENS = frozenset({'project.set_time_comparison_window'})
 #: readings of one record that ask which, by name, when more than one is in play: the records
 #: picked under the object, or all of them when it is picked whole
 CHOOSES_RECORD = frozenset({'project.wavelet'})
@@ -984,6 +988,8 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
             more['live'] = True
         if op.id in SHOWN_LIVE:
             more['shows'] = True
+        if op.id in OPENS and len(names) == 1 and not where:
+            more['opens'] = True
         said = more.pop('verb', None)
         rows.append({**_op_row(op, fill=fill, **more), **({'verb': said} if said else {})})
     if where == 'solid' and part and len(verbs.picked_ids(part)) == 1:

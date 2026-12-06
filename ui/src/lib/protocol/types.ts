@@ -845,6 +845,8 @@ export interface ActionRow {
 	live?: true;
 	/** A live form that only reads: it runs as it opens, and again after each change and each new pick, with no Apply (Wavelet). */
 	shows?: true;
+	/** Opens as its object is picked alone, with no click, beside the views the selection draws (a comparison's Scores). */
+	opens?: true;
 	/** Export: the formats this object can be written in. */
 	formats?: ExportFormat[];
 	/** The words a param's options read in this row, by param and option value (Project's directions, named after the two sets); for a param with no options of its own, the options it offers (Wavelet's records). */

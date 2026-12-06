@@ -203,11 +203,14 @@ def test_the_action_table_offers_trac_beside_two_histories_and_scores_for_a_comp
         project):
     rows = _rows(action_table(project, ['Test', 'Model'], {}))
     assert rows['TRAC Overlay']['ready']
+    assert not any(row.get('opens') for row in rows.values())
     assert rows['TRAC Overlay']['fill']['first'] == 'Test'
     name = project.compare_time_histories('Test', 'Model')
     rows = _rows(action_table(project, [name], {}))
     assert rows['Scores']['id'] == 'project.set_time_comparison_window'
     assert rows['Scores']['live'] and rows['Scores']['shows'] and rows['Edit Pairs']['ready']
+    # its form opens as the comparison is picked, beside the views it draws; nothing else does
+    assert [verb for verb, row in rows.items() if row.get('opens')] == ['Scores']
     # it is drawn as it opens, so it opens on the window held, not on a field's default
     held = project[name]
     assert (rows['Scores']['fill']['start'], rows['Scores']['fill']['stop']) == (

@@ -91,7 +91,9 @@ it to draw those stations together. The comparison is derived from its two sourc
 marked out of date when either one changes and Recompute works it out again from the same pairs,
 keeping its window; it follows a source that is renamed.
 
-Scores, in the action table, is the comparison's form. TRAC start and TRAC end set the scoring
+Scores is the comparison's form, and it opens in the action table as soon as the comparison is
+picked, so the views come up with their settings beside them; Back closes it until something else
+is picked. TRAC start and TRAC end set the scoring
 window in seconds, kept on the comparison as they are typed or as the window's edges are dragged
 on the plot. Geometry correlation says how the scores are drawn on the geometry the comparison is
 linked with (Off, TRAC or sTRAC points, contour or smooth contour), and FEM overlay picks a finite

@@ -76,7 +76,7 @@ import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/p
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { theme } from '$lib/theme/theme.svelte';
 import { readConfig, type ShellConfig } from './config';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
 export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
@@ -145,6 +145,8 @@ class AnalyzeState {
 	private joined: string | null = null;
 	private showSeq = 0;
 	private actionSeq = 0;
+	/** The selection a row that `opens` was last opened for: closed with Back, it stays closed until the selection changes. */
+	private openedFor: string | null = null;
 
 	constructor(private readonly app: AppState) {
 		app.analysis.on('op.progress', (data) => {
@@ -520,6 +522,14 @@ class AnalyzeState {
 				const row = current?.rows.find((r) => r.id === this.opId && r.ready);
 				if (row) this.followRow(row);
 				else this.closeForm();
+			}
+			// a form that opens with its object (a comparison's Scores) is opened once per selection,
+			// so the views come with their settings beside them and Back is not undone by a pick
+			const picked = JSON.stringify(selection.objects);
+			if (picked !== this.openedFor) {
+				this.openedFor = picked;
+				const opens = current?.rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
+				if (opens && current && !this.formOpen) void this.perform(opens, current);
 			}
 		} catch (err) {
 			if (seq === this.actionSeq) this.actions = null;
