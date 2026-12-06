@@ -98,6 +98,19 @@ async fn poll_state(c: &mut Client, wait: Duration, pred: impl Fn(&Value) -> boo
     }
 }
 
+/// A station frame the run had reached by the time this is called, or later: the
+/// count in a state published two updates after the call's first read (the first
+/// update may have been taken before the call).
+async fn frames_stated_after_now(c: &mut Client) -> u64 {
+    let frames = |s: &Value| s["station_frames"].as_u64();
+    let mut seen = frames(&c.ok("recorder.state", json!({})).await);
+    for _ in 0..2 {
+        let s = poll_state(c, LONG, |s| frames(s).is_some() && frames(s) != seen).await;
+        seen = frames(&s);
+    }
+    seen.unwrap()
+}
+
 fn read_json(p: &Path) -> Value {
     serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap()
 }
@@ -269,7 +282,12 @@ async fn recorder_sim_manual_recordings_carry_their_pre_windows() {
     let s = r.c.ok("recorder.state", json!({})).await;
     assert_eq!(s["phase"], "monitoring");
     r.c.ok("recorder.arm", json!({})).await;
-    r.c.pump(Duration::from_millis(300)).await;
+    // The second arm's station frame lies between the cut's next frame and a frame
+    // count the run states after the arm: the pre-window is the frames between it
+    // and the record, however many the wall clock let the run read.
+    let arm_after = last + 1;
+    let arm_before = frames_stated_after_now(&mut r.c).await;
+    r.c.pump(Duration::from_millis(100)).await;
     let rec2 = r.c.ok("recorder.record", json!({})).await;
     r.c.pump(Duration::from_millis(500)).await;
     r.c.ok("recorder.cut", json!({})).await;
@@ -323,9 +341,22 @@ async fn recorder_sim_manual_recordings_carry_their_pre_windows() {
     let two = &list["recordings"][1];
     let short = two["pre_frames"].as_u64().unwrap();
     assert_eq!(two["pre_frames_asked"], 12_800);
+    let record2 = rec2["station_frame"].as_u64().unwrap();
+    let (lo, hi) = (
+        record2.saturating_sub(arm_before).min(12_800),
+        (record2 - arm_after).min(12_800),
+    );
     assert!(
-        (3840 - 512..=3840 + 1024).contains(&short),
-        "0.3 s of pre-window, give or take a batch: {short}"
+        (lo..=hi).contains(&short),
+        "the frames from the second arm to its record: {short} outside {lo}..={hi}"
+    );
+    assert!(
+        short < 12_800,
+        "a short pre-window, under the 1 s asked: {short}"
+    );
+    assert_eq!(
+        two["first_station_frame"].as_u64().unwrap(),
+        record2 - short
     );
     assert_eq!(rec2["pre_frames"].as_u64().unwrap(), short);
 }

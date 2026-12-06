@@ -22,7 +22,9 @@ use crate::record::{ProblemFn, RecordOptions, RecordStatus, RunRecord};
 use crate::session::UNNAMED_SENDER;
 use crate::station::{self, NiScanner, StationPlan};
 use hertzforge_channel_table::ChannelTable;
-use hertzforge_recorder::service::{EndCause, Mark, RecState, RecStatus};
+use hertzforge_recorder::service::{
+    EndCause, Mark, RecState, RecStatus, RecordingBegun, SessionRecording,
+};
 use hertzforge_recorder::RecorderService;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -915,7 +917,7 @@ impl RecorderRun {
         // The facts of the log's mark entries, by their place in the log, until written.
         let mut mark_data: HashMap<u64, (Value, u64)> = HashMap::new();
         let mut declared: Vec<String> = Vec::new();
-        let mut known_recording: Option<String> = None;
+        let mut began_logged = 0usize;
         let mut saved_logged = 0usize;
         let mut driver_warnings = 0u64;
         loop {
@@ -928,12 +930,13 @@ impl RecorderRun {
                 driver_warnings += 1;
                 self.shared.add_log("note", format!("driver: {w}"));
             }
-            let (st, fs, floor, marks, spectra, frf, saved, stats) = {
+            let (st, fs, floor, marks, begun, spectra, frf, saved, stats) = {
                 let mut s = self.handoff.take(svc);
                 let st = s.status(free.unwrap_or(0));
                 let fs = s.actual_rate_hz();
                 let floor = s.floor_bytes();
                 let marks: Vec<Mark> = s.marks()[marks_sent..].to_vec();
+                let begun: Vec<RecordingBegun> = s.begun()[began_logged..].to_vec();
                 let acq_df = fs
                     / f64::from(self.wire.analysis.decimation as u32)
                     / self.wire.analysis.block as f64;
@@ -941,7 +944,17 @@ impl RecorderRun {
                 let frf = s.frf();
                 let saved = s.report_data().recordings;
                 let stats = s.row_stats();
-                (st, fs, floor, marks, (acq_df, spectra), frf, saved, stats)
+                (
+                    st,
+                    fs,
+                    floor,
+                    marks,
+                    begun,
+                    (acq_df, spectra),
+                    frf,
+                    saved,
+                    stats,
+                )
             };
             // Marks to the log, each entry with the mark's own facts for the record.
             if !marks.is_empty() {
@@ -953,42 +966,26 @@ impl RecorderRun {
                     mark_data.insert(seq, (data, mark_frame(m)));
                 }
             }
-            let now_name = st.recording.as_ref().map(|r| r.name.clone());
-            if now_name != known_recording {
-                if let Some(r) = &st.recording {
-                    self.shared.add_log(
-                        "recording",
-                        format!(
-                            "{} began at station frame {}{}",
-                            r.name,
-                            r.trigger_station_frame,
-                            if r.pre_frames > 0 {
-                                format!(" (pre-window {} frames)", r.pre_frames)
-                            } else {
-                                String::new()
-                            }
-                        ),
-                    );
+            // Each recording's begin, then its save, in the order they happened. The
+            // service lists every recording begun, so one that begins and is saved
+            // between two passes is logged as begun all the same.
+            let mut b = 0usize;
+            loop {
+                let next_saved = saved.get(saved_logged);
+                // A save is logged once its recording's begin is.
+                let saved_first =
+                    next_saved.is_some_and(|r| !begun[b..].iter().any(|n| n.name == r.name));
+                if let (false, Some(n)) = (saved_first, begun.get(b)) {
+                    self.shared.add_log("recording", began_words(n));
+                    b += 1;
+                } else if let Some(r) = next_saved {
+                    self.shared.add_log("recording", saved_words(r, fs));
+                    saved_logged += 1;
+                } else {
+                    break;
                 }
-                known_recording = now_name;
             }
-            for r in &saved[saved_logged..] {
-                self.shared.add_log(
-                    "recording",
-                    format!(
-                        "{} saved: {} frames, {} s, {}",
-                        r.name,
-                        r.frames,
-                        num(round(r.frames as f64 / fs.max(1e-9), 3)),
-                        if r.gaps.is_empty() {
-                            "no gaps".to_owned()
-                        } else {
-                            format!("{} gap(s)", r.gaps.len())
-                        }
-                    ),
-                );
-            }
-            saved_logged = saved.len();
+            began_logged += b;
             // Every recording begun is declared in the manifest as a stream, in the order
             // they began (one begun and saved between two passes included).
             let mut begun: Vec<String> = saved.iter().map(|r| r.name.clone()).collect();
@@ -1390,6 +1387,35 @@ fn put_outcome(end: &mut serde_json::Map<String, Value>, by: Option<&str>) {
 /// The state's `end`, for `end.json`.
 fn view_end_json(v: &RecorderView) -> Value {
     v.end.as_ref().map_or(Value::Null, End::to_json)
+}
+
+/// A recording's begin in words, for the log.
+fn began_words(r: &RecordingBegun) -> String {
+    format!(
+        "{} began at station frame {}{}",
+        r.name,
+        r.trigger_station_frame,
+        if r.pre_frames > 0 {
+            format!(" (pre-window {} frames)", r.pre_frames)
+        } else {
+            String::new()
+        }
+    )
+}
+
+/// A saved recording in words, for the log, at the station's rate `fs`.
+fn saved_words(r: &SessionRecording, fs: f64) -> String {
+    format!(
+        "{} saved: {} frames, {} s, {}",
+        r.name,
+        r.frames,
+        num(round(r.frames as f64 / fs.max(1e-9), 3)),
+        if r.gaps.is_empty() {
+            "no gaps".to_owned()
+        } else {
+            format!("{} gap(s)", r.gaps.len())
+        }
+    )
 }
 
 /// The station frame a mark was made at.

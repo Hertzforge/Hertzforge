@@ -108,19 +108,25 @@ impl Seen {
 
     /// An ask, the bring-up, the wait if any, then the device's start.
     fn ask_then_start(&self) -> Instant {
-        self.asked.lock().unwrap().push(Instant::now());
-        std::thread::sleep(self.bring_up);
+        let asked = Instant::now();
+        self.asked.lock().unwrap().push(asked);
+        on_time(asked + self.bring_up);
         let last = self.started.lock().unwrap().last().copied();
         if let (Some(floor), Some(last)) = (self.floor, last) {
-            let due = last + floor;
-            let now = Instant::now();
-            if due > now {
-                std::thread::sleep(due - now);
-            }
+            on_time(last + floor);
         }
         let t = Instant::now();
         self.started.lock().unwrap().push(t);
         t
+    }
+}
+
+/// Wait until `t`, to the clock: the modelled device keeps its own time. A sleep
+/// does not: on a Mac whose timers are coalesced a 120 ms sleep took 225 to 270 ms
+/// at a load of 1, which made the device late and the test measure the host.
+fn on_time(t: Instant) {
+    while Instant::now() < t {
+        std::thread::yield_now();
     }
 }
 
