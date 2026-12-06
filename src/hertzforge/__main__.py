@@ -7,7 +7,9 @@ animation as one page that plays offline (`hertzforge.animation`), and ``hertzfo
 PROJECT -o VIDEO --geometry NAME ...`` records it to an MP4 with no window open
 (`hertzforge.record`), and ``hertzforge still PROJECT -o PICTURE --geometry NAME --dofs ...``
 draws it with DOFs as arrows to a PNG (`hertzforge.still`), or with ``--data``, ``--shapes`` or
-``--strain-stress`` one frame of its animation (`hertzforge.record.picture`)."""
+``--strain-stress`` one frame of its animation (`hertzforge.record.picture`), and ``hertzforge
+figure PROJECT -o PICTURE --data NAME ...`` draws a plot of data to a PNG, as the app draws it
+(`hertzforge.figure`)."""
 
 import argparse
 from collections.abc import Callable
@@ -168,6 +170,31 @@ def main(argv: list[str] | None = None) -> int:
     still.add_argument("--scale", type=float, default=1.0,
                        help="times the app's own amplitude (default 1)")
     _coloring_arguments(still)
+    figure = commands.add_parser(
+        "figure",
+        help="draw a plot of data, as the app's report draws it, to a PNG with no window open")
+    figure.add_argument("project", help="the project file (.hforge)")
+    figure.add_argument("-o", "--output", required=True, help="the picture to write (.png)")
+    figure.add_argument("--data", required=True, help="the data plotted")
+    figure.add_argument("--specification", help="the specification the data is drawn against")
+    figure.add_argument("--channel", help="the one control channel of a comparison to draw")
+    figure.add_argument("--mode", default="curves",
+                        choices=("curves", "stage", "cmif", "mac", "map"),
+                        help="the plot's reading (default curves)")
+    figure.add_argument("--channels", nargs="+", metavar="DOF",
+                        help="the records of the data to keep, by response DOF (as 101Z+)")
+    figure.add_argument("--component", default="magnitude",
+                        choices=("magnitude", "phase", "real", "imag"),
+                        help="how a plot of complex data reads (default magnitude)")
+    figure.add_argument("--max-points", type=int,
+                        help="the most points a curve keeps, every peak and dip kept")
+    figure.add_argument("--caption", default="", help="a line written under the plot")
+    figure.add_argument("--size", default="1000x600",
+                        help="WIDTHxHEIGHT in CSS pixels (default 1000x600)")
+    figure.add_argument("--scale", type=float, default=2.0,
+                        help="device pixels to a CSS pixel, from 0.5 to 4 (default 2)")
+    figure.add_argument("--theme", default="light", choices=("dark", "light"),
+                        help="the app's dark or light look (default light)")
     args, rest = parser.parse_known_args(argv)
     if args.command == "convert-run":
         if rest:
@@ -197,6 +224,10 @@ def main(argv: list[str] | None = None) -> int:
         if rest:
             parser.error(f"unrecognized arguments: {' '.join(rest)}")
         return _still(args)
+    if args.command == "figure":
+        if rest:
+            parser.error(f"unrecognized arguments: {' '.join(rest)}")
+        return _figure(args)
     if args.command == "serve":
         from hertzforge.service.__main__ import main as serve
 
@@ -314,6 +345,39 @@ def _open_app() -> int:
     except KeyboardInterrupt:
         return 0
     print("The browser tab was closed; Hertzforge stopped.", flush=True)
+    return 0
+
+
+def _figure(args: argparse.Namespace) -> int:
+    """`hertzforge figure`: the project opened and the plot drawn in headless Chrome."""
+    from hertzforge.figure import FigureError, save_figure
+    from hertzforge.project import Project
+
+    try:
+        width, height = (int(part) for part in args.size.lower().split("x"))
+    except ValueError:
+        print(f"hertzforge figure: the size is WIDTHxHEIGHT, as 1000x600, not {args.size!r}")
+        return 1
+    try:
+        project = Project.open(args.project)
+    except (OSError, ValueError) as error:
+        print(f"hertzforge figure: {error}")
+        return 1
+    missing = [n for n in (args.data, args.specification) if n is not None and n not in project]
+    if missing:
+        print(f"hertzforge figure: the project has no object named {missing[0]!r}")
+        return 1
+    try:
+        out = save_figure(
+            args.output, project[args.data],
+            specification=project[args.specification] if args.specification else None,
+            channel=args.channel, mode=args.mode, name=args.data, caption=args.caption,
+            theme=args.theme, channels=args.channels, max_points=args.max_points,
+            component=args.component, width=width, height=height, scale=args.scale)
+    except FigureError as error:
+        print(f"hertzforge figure: {error}")
+        return 1
+    print(f"wrote {out}")
     return 0
 
 
