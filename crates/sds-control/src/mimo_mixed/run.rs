@@ -389,6 +389,32 @@ fn engage_refusal(e: &MimoMixedError, v: &MimoMixedView) -> MethodError {
     }
 }
 
+/// The clocks a run times its laws' calls on: the floor law's, then the tone
+/// laws'. The tone laws are Sine laws and take Sine's rule
+/// ([`crate::sine::run::law_clock_for`]): on hardware, and on a simulator paced
+/// to station time, a late call misses a real deadline, so it is the wall clock;
+/// on a simulator at speed 0 nothing waits on a call in real time, so a call is
+/// charged its thread's CPU time and not the host's load. Found: on a busy host
+/// a speed-0 run ended `law_fault` on one tone call over its 2.5 ms budget, a
+/// call the host had kept off the CPU. The budgets do not change, nor does
+/// either clock on hardware or a paced simulator.
+///
+/// The floor law keeps the wall clock everywhere: the built-in MIMO laws split
+/// their per-line work over scoped threads, so its calling thread's CPU time
+/// would not charge that work.
+fn law_clocks_for(
+    hardware: bool,
+    sim_speed: f64,
+) -> (
+    Arc<dyn hertzforge_random::service::law::LawClock>,
+    Arc<dyn hertzforge_sine::LawClock>,
+) {
+    (
+        Arc::new(hertzforge_random::service::law::MonotonicClock::new()),
+        crate::sine::run::law_clock_for(hardware, sim_speed),
+    )
+}
+
 fn arm_refused(words: impl std::fmt::Display) -> MethodError {
     refuse("arm_refused", format!("The run cannot arm: {words}"))
 }
@@ -693,6 +719,8 @@ impl Actor {
             laws,
         )
         .map_err(|e| arm_refused(&e).with_detail(json!({"reason": e.name()})))?;
+        let (floor_clock, tone_clock) = law_clocks_for(hardware, self.plan.sim_speed);
+        svc = svc.with_law_clocks(floor_clock, tone_clock);
         if !hardware {
             svc = svc.with_block_frames(hertzforge_hal::default_block_frames(wire.fs_hz));
         }
@@ -2101,5 +2129,38 @@ impl Actor {
                 .add_log_data("note", e.clone(), Some(json!({"source": "controller"})));
         }
         self.forwarded = events.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::law_clocks_for;
+
+    /// The tone laws' calls are timed on the wall clock wherever a real deadline
+    /// waits on them, and on their thread's CPU time only on a simulator at speed
+    /// 0; the floor law's are timed on the wall clock everywhere.
+    #[test]
+    fn a_tone_law_call_is_timed_on_cpu_time_only_on_a_simulator_at_speed_0() {
+        let waited = |hardware: bool, speed: f64| {
+            let (floor, tones) = law_clocks_for(hardware, speed);
+            let (f0, t0) = (floor.now_s(), tones.now_s());
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            (floor.now_s() - f0, tones.now_s() - t0)
+        };
+        for (hardware, speed) in [(false, 0.0), (false, 1.0), (true, 0.0), (true, 1.0)] {
+            let (floor, tones) = waited(hardware, speed);
+            assert!(
+                floor >= 0.030,
+                "the floor did not charge the wait (hardware {hardware}, speed {speed})"
+            );
+            if !hardware && speed <= 0.0 {
+                assert!(tones < 0.010, "speed 0 charged a tone call the wait");
+            } else {
+                assert!(
+                    tones >= 0.030,
+                    "a tone call was not charged the wait (hardware {hardware}, speed {speed})"
+                );
+            }
+        }
     }
 }

@@ -2818,7 +2818,10 @@ fn small_volts(v: f64) -> String {
 /// it is the wall clock. On a simulator at speed 0 (as fast as the host goes)
 /// nothing waits on a call in real time, so a call is charged the law's own work,
 /// its thread's CPU time, and not the host's load (Kevin, 2026-12-04).
-fn law_clock_for(hardware: bool, sim_speed: f64) -> std::sync::Arc<dyn hertzforge_sine::LawClock> {
+pub(crate) fn law_clock_for(
+    hardware: bool,
+    sim_speed: f64,
+) -> std::sync::Arc<dyn hertzforge_sine::LawClock> {
     if !hardware && sim_speed <= 0.0 {
         std::sync::Arc::new(hertzforge_sine::ThreadCpuClock)
     } else {
