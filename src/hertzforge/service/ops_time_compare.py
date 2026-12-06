@@ -27,6 +27,8 @@ from typing import Any
 
 import numpy as np
 
+from hertzforge.drawing.theme import VIRIDIS
+
 from . import views as v
 from .descriptors import Operation, Option, Param
 from .ops_project import picked_records, picks_param
@@ -96,10 +98,16 @@ def _number(value: float | None) -> str:
     return '' if value is None else f'{value:.3f}'
 
 
-def _trace(name: str, x: np.ndarray, y: np.ndarray, follows: int | None = None) -> dict:
+def _hex(rgb: tuple[int, int, int]) -> str:
+    return '#{:02x}{:02x}{:02x}'.format(*rgb)
+
+
+def _trace(name: str, x: np.ndarray, y: np.ndarray, follows: int | None = None,
+           color: str | None = None) -> dict:
     from hertzforge.decimate import peak_decimate
 
-    return v.series(name, 'measured', *peak_decimate(x, y, TRACE_POINTS), follows=follows)
+    return v.series(name, 'measured', *peak_decimate(x, y, TRACE_POINTS), follows=follows,
+                    color=color)
 
 
 def side_label(project: Any, names: list[str]) -> str:
@@ -174,12 +182,19 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
     stations = [k for k in stations if 0 <= k < count] or [0]
     first, second = labels
     lines: list[dict] = []
+    # one station: the test's trace and the model's in two solid colors far apart on the
+    # viridis scale, so they differ in lightness as well as hue and read apart with any color
+    # vision; several: each station a color of its own, its model dashed in it. The fourth stop,
+    # not the third: the third's dark blue was lost on the dark theme's background
+    alone = len(stations) == 1
+    test_color, model_color = (_hex(VIRIDIS[4]), _hex(VIRIDIS[8])) if alone else (None, None)
     for k in stations[:DRAWN]:
         a, _i, b, _j = data.pairs[k]
         lines.append(_trace(f'{data.response_dof[2 * k]} {a}', data.abscissa,
-                            data.ordinate[2 * k]))
+                            data.ordinate[2 * k], color=test_color))
         lines.append(_trace(f'{data.response_dof[2 * k + 1]} {b}', data.abscissa,
-                            data.ordinate[2 * k + 1], follows=len(lines) - 1))
+                            data.ordinate[2 * k + 1], color=model_color,
+                            follows=None if alone else len(lines) - 1))
     unit = unit_text(str(data.ordinate_dim[2 * stations[0]]))
     if len(stations) == 1:
         row = rows[stations[0]]
@@ -188,7 +203,7 @@ def comparison_views(title: str, data: Any, stations: list[int], labels: tuple[s
     else:
         heading = f'{min(len(stations), DRAWN)} of {len(stations)} picked stations'
     window = v.region(data.start, data.stop, 'span', 'Scoring window', drag)
-    plot = v.spectrum(f'{heading}, {first} solid and {second} dashed',
+    plot = v.spectrum(heading if alone else f'{heading}, {first} solid and {second} dashed',
                       v.axis('Time', 's', 'linear'), v.axis('Amplitude', unit, 'linear'),
                       lines, link='time', regions=[window])
     cells = []
@@ -333,7 +348,9 @@ def scores_reading(project: Any, name: str, params: dict[str, Any], op: str,
                    base: dict[str, Any]) -> list[dict]:
     """A saved comparison's Scores: its scores on the geometry it is
     linked with as `params['correlation']` says (`score_map`), over the
-    FEM overlay when one is picked, then its reading (`comparison_views`).
+    FEM overlay when one is picked, then its reading (`comparison_views`),
+    without the summary when the scores are drawn, since the map's title
+    and note give the mean and the stations scored.
     `op` with `base` is what a row picked in the table, a station clicked
     on the geometry and the window dragged on the plot run, so each keeps
     the settings the reading was drawn with."""
@@ -372,9 +389,10 @@ def scores_reading(project: Any, name: str, params: dict[str, Any], op: str,
                       {'points': 'points', 'contour': 'nearest', 'smooth': 'smooth'}[draw], fem,
                       current=current, pick=(op, held))
     shown['pane'] = 'comparison.geometry'
-    # drawn across the top of the traces and the stage, the table and summary beside them
+    # drawn across the top of the traces and the stage, the table beside them
     shown['place'] = 'top'
-    return [shown, *views]
+    # the map's title and note give the mean and the stations scored, so the summary goes
+    return [shown, *views[:-1]]
 
 
 def time_comparison(project: Any, params: dict[str, Any]) -> list[dict]:
@@ -551,7 +569,6 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
     station `current` is drawn larger, and with `pick` (an operation and
     its params) a click on a station runs it with the station's `node`."""
     from hertzforge.core.time_compare import scores, spread_scores, station_positions
-    from hertzforge.drawing.theme import VIRIDIS
 
     from .mesh import drawn_mesh
     from .ops_geometry import _drawn
@@ -613,8 +630,11 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
         layers.append({'xyz': np.ascontiguousarray(where[at:at + 1], np.float32),
                        'colors': colors[at:at + 1], 'size': PICKED_SIZE})
     view['points'] = [*view.get('points', []), *layers]
-    said = (f'Mean {label} {float(values[scored].mean()):.3f} over {int(scored.sum())} '
-            f'station{"s" * (int(scored.sum()) != 1)}' if scored.any() else
+    # with the summary gone from Scores, the note is where the count of stations scored is read
+    count = int(scored.sum())
+    of = f' of {len(found)}' if count < len(found) else ''
+    said = (f'Mean {label} {float(values[scored].mean()):.3f} over {count}{of} '
+            f'station{"s" * (count != 1 or bool(of))}' if scored.any() else
             f'No station has a {label}')
     said += f'; colored from {low:.3g} (purple) to {high:.3g} (yellow), unscored gray'
     missing = len(rows) - len(found)
@@ -622,7 +642,7 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
         said += f'; {missing} station{"s" * (missing != 1)} not on {geometry_name}'
     view['note'] = said + '.'
     view['legend'] = {'title': label, 'low': float(low), 'high': float(high),
-                      'colors': [f'#{r:02x}{g:02x}{b:02x}' for r, g, b in VIRIDIS]}
+                      'colors': [_hex(rgb) for rgb in VIRIDIS]}
     if pick is not None:
         # one row a node, since a click picks a node and the service steps through its stations
         nodes: list[int] = []

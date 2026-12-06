@@ -81,7 +81,7 @@ hidden: a time comparison's traces are titled with the station drawn.
  "y":{"label":"PSD","unit":"g²/Hz","scale":"log"|"linear"},
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
-            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0}],
+            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
@@ -134,6 +134,11 @@ specification's band edges are dragged (`project.set_band_edge`).
 `follows` (optional) is the index, in this view's `series`, of the measurement a curve follows:
 a model's prediction of it, such as an FRF synthesized from fitted modes. A follower is drawn
 dashed in its measurement's color, above it, and left out of the legend. It names an earlier series that is not itself a follower.
+
+`color` (optional, `#rrggbb`) draws a curve in that color instead of its role's, keeping the role's
+line style; a color the user gives the line in the legend still wins. A time comparison sends the
+test's trace and the model's of one station in two colors far apart on the viridis scale, both
+solid, so the two differ in lightness as well as hue and read apart with any color vision.
 
 `shape` (optional, default `line`) says how the points mean to be drawn, and the service that
 computed the data decides it. Spectral content is plotted the way it is calculated:

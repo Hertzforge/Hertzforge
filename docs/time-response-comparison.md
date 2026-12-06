@@ -76,8 +76,10 @@ and a double-click names the group. The group listed first in
 the tree is the test; Swap test and model makes the other one the test, which changes sTRAC and the
 RMS ratio and leaves TRAC alone. The form opens
 on its preview: the score table, one row a station with its TRAC, sTRAC, correlation and RMS
-ratio; the first station's two traces, the test solid and the model dashed, with the scoring
-window marked; and the summary. Pick a row in the table to draw that station. Turn off Score the
+ratio; the first station's two traces, both solid, the test's in teal and the model's in
+green, two colors far enough apart in lightness to read apart with any color vision, with the
+scoring window marked; and the summary. Several stations drawn together each take a color of
+their own, the model's trace dashed in it. Pick a row in the table to draw that station. Turn off Score the
 whole shared clock to give the window as TRAC start and TRAC end, in seconds.
 
 Apply adds a Time Response Comparison to the project: the paired traces on their shared clock,
@@ -108,7 +110,8 @@ view gives the scale. Click a station to draw its traces and select its row in t
 node that holds more than one station steps to the next on each click.
 
 With the geometry drawn, the reading puts it across the top, the traces and the stage under it, and
-the score table and summary in a column beside them. Each pane has a Hide button that folds it to
+the score table in a column beside them. The summary is left out, since the view's title gives the
+mean and its note how many stations were scored. Each pane has a Hide button that folds it to
 its title so the others in its column take the room: hide the traces or the stage to give the
 geometry the height, and it stays hidden as other stations are picked.
 

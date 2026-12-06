@@ -112,6 +112,8 @@ export interface Series {
 	y_min?: NumericArray;
 	/** Index of the series this one follows: a model's prediction of that measurement. */
 	follows?: number;
+	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */
+	color?: string;
 }
 
 export type SeriesShape = 'line' | 'steps' | 'law';
