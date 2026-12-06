@@ -270,8 +270,9 @@ so each control's line-by-line rms error holds steady at 1.5 dB there, with ever
 time and no trip. The zero-drive law fails every case (the envelope
 ends each run), and a law whose drive is refused fails with that reason.
 
-In the application, import the file and choose "Check before hardware" (`laws.check` on the
-protocol). From a checkout of the repository the same check runs from the command line:
+The application imports a law without checking it: an imported law is listed as not checked and
+runs on the simulator only until a check of its file has passed. The check is `laws.check` on the
+protocol; from a checkout of the repository the same check runs from the command line:
 
 ```
 cargo run --release -p sds-control --example law_check -- path/to/law.wasm

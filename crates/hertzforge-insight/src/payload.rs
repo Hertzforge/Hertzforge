@@ -104,20 +104,27 @@ fn series_of(rec: &FunctionRecord, x_len: usize, decimate: bool) -> SeriesPayloa
     }
 }
 
+/// The x of each decimated column: midway between the first and last
+/// abscissa of the samples `decimator::minmax` reduces into it (the same
+/// index buckets). Spacing columns evenly over the span instead would
+/// misplace every column of a log-spaced or explicit grid.
+fn bucket_x(xs: &[f64], cols: usize) -> Vec<f64> {
+    let n = xs.len();
+    (0..cols)
+        .map(|c| {
+            let lo = c * n / cols;
+            let hi = ((c + 1) * n / cols).max(lo + 1).min(n);
+            0.5 * (xs[lo] + xs[hi - 1])
+        })
+        .collect()
+}
+
 /// Native payload for one function.
 pub fn native(id: u64, rec: &FunctionRecord) -> TracePayload {
     let n = rec.ordinate.len();
     let decimate = n > DECIMATE_ABOVE && !rec.ordinate.is_complex();
     let x = if decimate {
-        // Envelope columns need a matching x: bucket centers over the span.
-        let cols = DECIMATE_ABOVE / 8;
-        let (lo, hi) = (
-            rec.abscissa.first().unwrap_or(0.0),
-            rec.abscissa.last().unwrap_or(0.0),
-        );
-        (0..cols)
-            .map(|i| lo + (hi - lo) * (i as f64 + 0.5) / cols as f64)
-            .collect()
+        bucket_x(&rec.abscissa.values(), DECIMATE_ABOVE / 8)
     } else {
         rec.abscissa.values()
     };
@@ -153,11 +160,7 @@ pub fn aligned(
     if decimate {
         // SHARED buckets: decimate every series with the same column count so
         // envelopes stay column-aligned.
-        let cols = DECIMATE_ABOVE / 8;
-        let (lo, hi) = (x[0], x[x.len() - 1]);
-        let bx: Vec<f64> = (0..cols)
-            .map(|i| lo + (hi - lo) * (i as f64 + 0.5) / cols as f64)
-            .collect();
+        let bx = bucket_x(&x, DECIMATE_ABOVE / 8);
         let series = members
             .iter()
             .map(|m| {
@@ -220,6 +223,45 @@ mod tests {
             }
             _ => panic!("expected Native"),
         }
+    }
+
+    /// A decimated column sits where its samples are on a log-spaced grid,
+    /// in the native payload and the aligned one.
+    #[test]
+    fn decimated_columns_follow_a_log_spaced_grid() {
+        let n = 200_000;
+        let xs: Vec<f64> = (0..n)
+            .map(|i| 10f64.powf(4.0 * i as f64 / (n - 1) as f64))
+            .collect();
+        let spike = 150_000;
+        let mut v = vec![0.0; n];
+        v[spike] = 1.0;
+        let rec = mk(FunctionKind::Psd, Abscissa::Explicit(xs.clone()), v, "log");
+        let at_spike = |x: &[f64], series: &SeriesPayload| {
+            let maxs = series.maxs.as_ref().unwrap();
+            let col = maxs.iter().position(|m| *m == 1.0).unwrap();
+            x[col]
+        };
+        let TracePayload::Native { x, series, .. } = native(1, &rec) else {
+            panic!("expected Native")
+        };
+        let got = at_spike(&x, &series);
+        assert!(
+            (got / xs[spike] - 1.0).abs() < 0.01,
+            "{got} vs {}",
+            xs[spike]
+        );
+        let TracePayload::Aligned { x, series, .. } =
+            aligned("cs", xs.clone(), "Hz", &[&rec]).unwrap()
+        else {
+            panic!("expected Aligned")
+        };
+        let got = at_spike(&x, &series[0]);
+        assert!(
+            (got / xs[spike] - 1.0).abs() < 0.01,
+            "{got} vs {}",
+            xs[spike]
+        );
     }
 
     #[test]

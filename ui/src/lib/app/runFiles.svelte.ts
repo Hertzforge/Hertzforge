@@ -66,8 +66,8 @@ export function deleteQuestion(plan: Pick<RunDeletePlan, 'folder' | 'project_fil
 }
 
 /**
- * Each module's state request, the states in which its run is live, and its name in words: the
- * modules the desktop app's read-only probe asks about. A module the service does not have is idle.
+ * Each module's state request, the states in which its run is live, and its name in words: every
+ * module whose state the control service answers. A module the service does not have is idle.
  */
 export const MODULE_STATES: readonly (readonly [string, readonly string[], string])[] = [
 	['random.state', ['armed', 'running', 'review', 'stopping'], 'a Random test'],
@@ -80,6 +80,8 @@ export const MODULE_STATES: readonly (readonly [string, readonly string[], strin
 	['mimo_shock.state', ['armed', 'running', 'review', 'stopping'], 'a MIMO Shock test'],
 	['mimo_sine.state', ['armed', 'running', 'review', 'stopping'], 'a MIMO Sine test'],
 	['mimo_twr.state', ['armed', 'running', 'review', 'held', 'stopping'], 'a MIMO TWR test'],
+	['mimo_mixed.state', ['armed', 'running', 'review', 'stopping'], 'a MIMO Mixed Mode test'],
+	['playback.state', ['starting', 'running', 'stopping'], 'a Playback run'],
 	['explorer.state', ['starting', 'running', 'stopping'], 'an Explorer run'],
 	['recorder.state', ['starting', 'running', 'stopping'], 'a Recorder run'],
 	['modal_test.state', ['starting', 'idle', 'armed', 'captured', 'measuring', 'stopping', 'point_done'], 'a Modal Test']

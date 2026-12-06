@@ -214,7 +214,10 @@ impl Service {
             let out = reprocess::reprocess(&source, reference.as_ref(), p)?;
             all_warnings.extend(out.warnings);
             let ids = self.session.adopt(out.records);
-            for &id in &ids {
+            // One entry per recipe run, under its first product's id: a load
+            // re-runs the recipe once and maps the later products (FRF then
+            // coherence) to the ids that follow it.
+            if let Some(&id) = ids.first() {
                 let rec = self.session.get(id).unwrap();
                 self.derived.push(ManifestDerived {
                     id,
@@ -356,33 +359,23 @@ impl Service {
                 .get(tid.0)
                 .ok_or_else(|| format!("tolerance {} vanished", tid.0))?;
             let r = compare::align_pair(primary, t)?;
-            if role.contains("lo") {
+            // Match the role's suffix: a name such as "global-hi" contains
+            // "lo" but is a high limit.
+            if role == "lo" || role.ends_with("-lo") {
                 lo = Some(r);
             } else {
                 hi = Some(r);
             }
         }
-        let verdict = match (&hi, &lo) {
-            (Some(h), l) => {
-                let (outcome, margin, at) = compare::verdict_against(h, l.as_ref());
-                Some(Verdict {
-                    outcome,
-                    margin_db: margin,
-                    worst_at: at,
-                })
-            }
-            (None, Some(l)) => {
-                let (outcome, margin, at) = compare::verdict_against(l, None);
-                // lo-only: margin sign flips are handled inside verdict_against
-                // only for the lo argument; a lone lo trace checks as hi with
-                // inverted sense - disclose instead of silently mislabeling.
-                Some(Verdict {
-                    outcome,
-                    margin_db: margin.map(|m| -m),
-                    worst_at: at,
-                })
-            }
-            (None, None) => None,
+        let verdict = if hi.is_none() && lo.is_none() {
+            None
+        } else {
+            let (outcome, margin, at) = compare::verdict_against(hi.as_ref(), lo.as_ref());
+            Some(Verdict {
+                outcome,
+                margin_db: margin,
+                worst_at: at,
+            })
         };
         Ok(CompareRun {
             primary: primary_id.0,
@@ -839,6 +832,127 @@ mod tests {
         assert_eq!(svc2.session.layout.panes[0].traces.len(), 1);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A reprocess with two products (FRF and coherence) comes back from a
+    /// saved session as those two records, each under its own id.
+    #[test]
+    fn two_product_reprocess_reloads_once() {
+        let root =
+            std::env::temp_dir().join(format!("hertzforge_insight_frf_{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let fs = 4096.0;
+        let n = 1 << 14;
+        let time = |name: &str, gain: f64| {
+            let v: Vec<f64> = (0..n)
+                .map(|i| {
+                    let t = i as f64 / fs;
+                    gain * (2.0 * std::f64::consts::PI * 100.0 * t).sin()
+                        + 0.3 * gain * (2.0 * std::f64::consts::PI * 317.0 * t).sin()
+                })
+                .collect();
+            let mut rec = crate::tests::mk(
+                FunctionKind::TimeHistory,
+                hertzforge_data::Abscissa::Even {
+                    start: 0.0,
+                    step: 1.0 / fs,
+                    n,
+                },
+                v,
+                name,
+            );
+            rec.unit_abscissa = hertzforge_data::units::unit("s").unwrap();
+            rec
+        };
+        let (refr, resp) = (time("base 1Z+", 1.0), time("head 101Z+", 2.0));
+        let path = root.join("pair.unv");
+        std::fs::write(&path, uff::write_file(&[&refr, &resp], "pair").unwrap()).unwrap();
+        let mut svc = Service::new(root.clone());
+        let (mut noop, never) = hertzforge_formats::sync_ctx();
+        let ids = svc
+            .import(
+                &ImportRequest {
+                    path: path.display().to_string(),
+                    csv_options: None,
+                    big_file_ack: false,
+                },
+                &mut noop,
+                &never,
+            )
+            .unwrap()
+            .ids;
+        let (products, _) = svc
+            .reprocess(
+                &ids[1..],
+                &ReprocessParams {
+                    kind: reprocess::ReprocessKind::FrfH1,
+                    nfft: 2048,
+                    reference: Some(ids[0]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(products.len(), 2);
+        let coherence = svc.session.meta(products[1]).unwrap().kind;
+        svc.session.layout.panes.push(crate::PaneState {
+            mode: "coherence".into(),
+            traces: vec![FnId(products[1])],
+            compare_set: None,
+            log_x: true,
+            log_y: false,
+        });
+        svc.save_session("frf").unwrap();
+        let mut svc2 = Service::new(root.clone());
+        let warnings = svc2.load_session("frf").unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            svc2.session.len(),
+            4,
+            "two time records, the FRF and its coherence"
+        );
+        let shown = svc2.session.layout.panes[0].traces[0];
+        assert_eq!(svc2.session.meta(shown.0).unwrap().kind, coherence);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A set with only a low limit is judged against it as a low limit, and a
+    /// role whose name merely contains "lo" stays a high limit.
+    #[test]
+    fn low_limit_alone_is_judged_as_a_low_limit() {
+        let mut svc = Service::new(std::env::temp_dir().join("hertzforge_insight_lo_only"));
+        let meas = crate::tests::mk(
+            FunctionKind::Psd,
+            hertzforge_data::Abscissa::Even {
+                start: 20.0,
+                step: 5.0,
+                n: 100,
+            },
+            vec![0.04; 100],
+            "meas",
+        );
+        let id = svc.session.adopt(vec![meas])[0];
+        let mut judge = |role: &str, offset_db: f64| {
+            let tol = svc.promote_tolerance(id, role, offset_db).unwrap();
+            svc.session.compare_sets.insert(
+                "s".into(),
+                CompareSet {
+                    name: "s".into(),
+                    members: vec![FnId(id)],
+                    reference: Some(FnId(id)),
+                    tolerances: vec![(FnId(tol), role.into())],
+                },
+            );
+            svc.run_compare("s").unwrap().verdict.unwrap()
+        };
+        let under = judge("limit-lo", -6.0);
+        assert_eq!(under.outcome, compare::CompareOutcome::Pass);
+        assert!((under.margin_db.unwrap() - 6.0).abs() < 0.01, "{under:?}");
+        let over = judge("limit-lo", 6.0);
+        assert_eq!(over.outcome, compare::CompareOutcome::Fail);
+        assert!((over.margin_db.unwrap() + 6.0).abs() < 0.01, "{over:?}");
+        let hi = judge("global-hi", 6.0);
+        assert_eq!(hi.outcome, compare::CompareOutcome::Pass);
+        assert!((hi.margin_db.unwrap() - 6.0).abs() < 0.01, "{hi:?}");
     }
 
     #[test]

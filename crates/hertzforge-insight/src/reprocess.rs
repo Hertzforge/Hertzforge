@@ -112,6 +112,12 @@ fn validate(p: &ReprocessParams, n_samples: usize) -> Result<(), String> {
     if matches!(p.kind, ReprocessKind::Srs) && !(p.srs_q >= 1.0 && p.srs_q <= 200.0) {
         return Err(format!("SRS Q must be 1..200 (got {})", p.srs_q));
     }
+    if matches!(p.kind, ReprocessKind::Srs) && !matches!(p.srs_ppo, 1 | 3 | 6 | 12) {
+        return Err(format!(
+            "SRS points per octave must be 1, 3, 6 or 12 (got {})",
+            p.srs_ppo
+        ));
+    }
     Ok(())
 }
 
@@ -514,6 +520,23 @@ mod tests {
         ] {
             assert!(reprocess(&src, None, &p).is_err(), "{p:?}");
         }
+    }
+
+    /// The SRS grid has four spacings; any other request is refused rather
+    /// than computed at twelfth octaves under the requested value's name.
+    #[test]
+    fn srs_refuses_points_per_octave_it_cannot_compute() {
+        let src = time_rec(8192.0, 16384);
+        let p = ReprocessParams {
+            kind: ReprocessKind::Srs,
+            srs_ppo: 24,
+            ..Default::default()
+        };
+        let err = reprocess(&src, None, &p)
+            .err()
+            .expect("srs_ppo 24 is refused");
+        assert!(err.contains("points per octave"), "{err}");
+        assert!(err.contains("got 24"), "{err}");
     }
 
     #[test]

@@ -503,24 +503,26 @@ fn align_complex(
     })
 }
 
-/// Tolerance check: measured vs a hi (and optionally lo) limit trace, both
-/// already aligned via `align_pair` against the SAME measured primary.
+/// Tolerance check: measured vs a hi limit trace, a lo limit trace, or both,
+/// each already aligned via `align_pair` against the SAME measured primary.
 /// Margin = min over valid lines of (limit_hi - meas) and (meas - limit_lo)
 /// in dB; negative margin = exceedance = Fail.
 pub fn verdict_against(
-    meas_vs_hi: &CompareResult,
+    meas_vs_hi: Option<&CompareResult>,
     meas_vs_lo: Option<&CompareResult>,
 ) -> (CompareOutcome, Option<f64>, Option<f64>) {
     let mut worst: Option<(f64, f64)> = None; // (margin_db, at)
-    for (i, e) in meas_vs_hi.err_db.iter().enumerate() {
-        if e.is_nan() {
-            continue;
-        }
-        // err_db = meas vs limit: positive means meas ABOVE hi-limit -> margin
-        // is -err.
-        let margin = -*e;
-        if worst.map(|(m, _)| margin < m).unwrap_or(true) {
-            worst = Some((margin, meas_vs_hi.grid[i]));
+    if let Some(hi) = meas_vs_hi {
+        for (i, e) in hi.err_db.iter().enumerate() {
+            if e.is_nan() {
+                continue;
+            }
+            // err_db = meas vs limit: positive means meas ABOVE hi-limit ->
+            // margin is -err.
+            let margin = -*e;
+            if worst.map(|(m, _)| margin < m).unwrap_or(true) {
+                worst = Some((margin, hi.grid[i]));
+            }
         }
     }
     if let Some(lo) = meas_vs_lo {
@@ -644,7 +646,7 @@ mod tests {
         hi.role = Some("limit-hi".into());
         let r = align_pair(&meas, &hi).unwrap();
         assert_eq!(r.method, RegridMethod::ProfileEvaluation);
-        let (out, margin, at) = verdict_against(&r, None);
+        let (out, margin, at) = verdict_against(Some(&r), None);
         assert_eq!(out, CompareOutcome::Pass);
         assert!((margin.unwrap() - 3.0103).abs() < 0.01, "{margin:?}");
         assert!(at.is_some());
@@ -653,7 +655,7 @@ mod tests {
         v[40] = 0.2;
         let meas2 = mk(FunctionKind::Psd, even(20.0, 5.0, 100), v, "meas2");
         let r2 = align_pair(&meas2, &hi).unwrap();
-        let (out2, margin2, at2) = verdict_against(&r2, None);
+        let (out2, margin2, at2) = verdict_against(Some(&r2), None);
         assert_eq!(out2, CompareOutcome::Fail);
         assert!(margin2.unwrap() < 0.0);
         assert!((at2.unwrap() - (20.0 + 5.0 * 40.0)).abs() < 1e-9);
