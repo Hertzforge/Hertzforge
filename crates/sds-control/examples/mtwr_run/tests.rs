@@ -3,7 +3,8 @@
 //! never overwritten; the model the law was given is written as its block says, per case
 //! volt, and is the structure's own response under `--ideal-frf`; the first drive's ratio is
 //! the engine's check; the station's own delay is what the run file says; a run the engine
-//! holds for coherence ends `coherence_hold` with no play.
+//! holds for coherence ends `coherence_hold` with no play, whether or not its prediction then
+//! fails; any other failed identification stays `refused_by_engine`.
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -868,6 +869,52 @@ fn a_run_held_for_coherence_ends_coherence_hold_with_no_play() {
         );
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+#[test]
+fn a_run_held_for_coherence_whose_prediction_then_fails_ends_coherence_hold() {
+    // Noise 100 times stronger: no control reaches its coherence, the engine sets the
+    // hold, and the prediction it forms next is refused (nothing identified in the
+    // band), so the identification returns an error with the run held.
+    let (root, mut case) = coherence_fixture("coherence-err", "widened");
+    case["run"]["noise"] = json!({"rms": 0.1, "seed": 3});
+    let (exit, v) = run_json(&root, &case);
+    let o = &v["outcome"];
+    assert_eq!(exit, 1, "{o}");
+    assert_eq!(o["class"], "coherence_hold", "{o}");
+    assert_eq!(o["plays"], 0, "{o}");
+    assert_eq!(v["plays"].as_array().expect("plays").len(), 0);
+    let trusted = v["identification"]["trusted_pct"]
+        .as_array()
+        .expect("trusted_pct")
+        .clone();
+    let h = &o["coherence_hold"];
+    assert_eq!(h["controls"], json!(["c01", "c02"]), "{h}");
+    assert_eq!(h["trusted_pct"], json!(trusted), "{h}");
+    let detail = o["detail"].as_str().expect("detail");
+    assert!(detail.contains("the prediction was refused"), "{detail}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_identification_that_fails_without_the_hold_stays_refused_by_engine() {
+    // No output responds and there is no noise: the engine refuses the identification
+    // before it takes a model, so it never sets the coherence hold.
+    let (root, mut case) = fixture("silent");
+    let mut st = structure_json();
+    for m in st["modes"].as_array_mut().expect("modes") {
+        m["output_shape"] = json!([0.0, 0.0, 0.0]);
+    }
+    let sb = serde_json::to_vec(&st).expect("a JSON value");
+    std::fs::write(root.join("structure.json"), &sb).expect("structure written");
+    case["structure"]["sha256"] = json!(sha256_hex(&sb));
+    let (exit, v) = run_json(&root, &case);
+    let o = &v["outcome"];
+    assert_eq!(exit, 1, "{o}");
+    assert_eq!(o["class"], "refused_by_engine", "{o}");
+    assert_eq!(o.get("coherence_hold"), Some(&Value::Null), "{o}");
+    assert_eq!(o["plays"], 0, "{o}");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

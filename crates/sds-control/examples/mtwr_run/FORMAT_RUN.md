@@ -143,7 +143,11 @@ Every value in force is in the run file (`settings.engine_config`).
   identification, the engine's `MIN_TRUSTED_SHARE`): the engine holds the run and drives nothing
   more until a reset, under either guard. The runner reads the hold from the engine's state
   (held, in its coherence hold) right after the identification and ends the run there with
-  outcome `coherence_hold` (exit 1), with no play tried. `outcome.coherence_hold` names the
+  outcome `coherence_hold` (exit 1), with no play tried. The engine can set the hold and then
+  refuse the prediction it forms from that model, so the identification returns an error with
+  the run held; that run also ends `coherence_hold`, with the engine's error at the end of
+  `outcome.detail`. Any other error of the identification ends `refused_by_engine` (or
+  `station_fault` where the station ended it). `outcome.coherence_hold` names the
   controls under the floor and gives their trusted shares; `identification.trusted_pct` gives
   every control's.
 
@@ -287,7 +291,7 @@ Drives are in the case's volts (Units); levels are dB of each control's referenc
 
 | Key | What |
 |---|---|
-| `class` | `completed` (full level passed); `not_passed` (full level played to its last allowed play without a pass); `rung_not_left` (a lower rung was not left: the rung rule spent its plays, or the rung's best play was over the bound a rung may be left at); `diverged` (the rung rule's divergence end, or the setup's divergence count); `tripped` (a guard ended the run; `guard` names it); `law_fault`; `station_fault`; `held` (the prediction held the run and the case does not judge against the reachable reference); `coherence_hold` (the identification did not reach its coherence: a control has under the engine's floor of trusted lines in the band, so the engine holds the run until a reset and no play is made); `refused_by_engine` (the engine refused the setup, the arm or the identification) |
+| `class` | `completed` (full level passed); `not_passed` (full level played to its last allowed play without a pass); `rung_not_left` (a lower rung was not left: the rung rule spent its plays, or the rung's best play was over the bound a rung may be left at); `diverged` (the rung rule's divergence end, or the setup's divergence count); `tripped` (a guard ended the run; `guard` names it); `law_fault`; `station_fault`; `held` (the prediction held the run and the case does not judge against the reachable reference); `coherence_hold` (the identification did not reach its coherence: a control has under the engine's floor of trusted lines in the band, so the engine holds the run until a reset and no play is made, also when the engine then refused the prediction); `refused_by_engine` (the engine refused the setup, the arm or the identification, without the coherence hold) |
 | `reached_end` | `class` is `completed` or `not_passed`; the exit status is 0 exactly when this is true |
 | `engine_outcome`, `reason`, `detail` | The engine's own (`completed`, `not_converged`, `safe_stop`, `aborted`, `law_fault`, `fault`; its stable reason; its words); null where the engine did not end the run |
 | `guard` | The trip's kind for a guard's end (`envelope`, `drive_vpk`, `input_overload`, `response_lost`, `alignment`, `unseen_share`, `unseen_peak`, `limit_peak`, `limit_rms`, `station`); else null |
