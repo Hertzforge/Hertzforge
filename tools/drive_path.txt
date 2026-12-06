@@ -121,9 +121,6 @@ desktop/src                         starts and ends the control service; on quit
 
 # Reads, writes and analyses data; opens no output and cannot stop a run
 crates/hertzforge-recorder          records inputs only: drive rows stripped, no output channel, capture-only arm gate
-crates/hertzforge-formats           file readers and writers for recorded data
-crates/hertzforge-data              data containers for recorded and analysed data
-crates/hertzforge-insight           offline analysis of recorded runs
 crates/hertzforge-buildinfo         the build stamp a run's provenance carries
 crates/hertzforge-demo              a demonstration bound to the simulator; nothing in the product depends on it
 # The suite's protocol: one contract for both services. Its control part is

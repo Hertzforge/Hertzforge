@@ -47,7 +47,7 @@ allow-wildcard-paths = true
 deny = [
   # Copyleft crates that are the likely accidental picks in their niches, refused by
   # name so a `cargo add` fails at once whatever their license field says.
-  { crate = "wav" },              # LGPL-3.0 and unmaintained; `hound` (Apache-2.0) is used
+  { crate = "wav" },              # LGPL-3.0 and unmaintained
   { crate = "nastran" },          # GPL-3.0
   { crate = "nastran-pch2csv" },  # LGPL-3.0
   { crate = "gmsh-sys" },         # wraps GPL Gmsh

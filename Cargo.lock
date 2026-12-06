@@ -935,14 +935,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hertzforge-data"
-version = "0.1.43"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "hertzforge-demo"
 version = "0.1.43"
 dependencies = [
@@ -979,18 +971,6 @@ dependencies = [
  "hertzforge-hal-sim",
  "hertzforge-module-abi",
  "serde",
-]
-
-[[package]]
-name = "hertzforge-formats"
-version = "0.1.43"
-dependencies = [
- "hertzforge-capture",
- "hertzforge-channel-table",
- "hertzforge-data",
- "hound",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1033,18 +1013,6 @@ dependencies = [
  "hertzforge-hal",
  "hertzforge-ipc",
  "hertzforge-module-abi",
-]
-
-[[package]]
-name = "hertzforge-insight"
-version = "0.1.43"
-dependencies = [
- "hertzforge-capture",
- "hertzforge-data",
- "hertzforge-dsp",
- "hertzforge-formats",
- "serde",
- "serde_json",
 ]
 
 [[package]]
@@ -1892,12 +1860,6 @@ dependencies = [
  "hertzforge-twr",
  "serde_json",
 ]
-
-[[package]]
-name = "hound"
-version = "3.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 
 [[package]]
 name = "http"
