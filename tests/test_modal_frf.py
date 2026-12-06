@@ -284,29 +284,45 @@ def test_they_are_saved_and_read_back_with_their_units(tmp_path):
 @pytest.mark.parametrize('synthesized', ['displacement', 'velocity',
                                          'acceleration'])
 @pytest.mark.parametrize('measured', ['length', 'velocity', 'acceleration'])
-def test_at_the_channels_they_are_the_sets_own_synthesis(synthesized, measured):
-    """Whatever the modal FRFs answer in, each row answers in what its
-    channel measures, and a channel read negative is the negative."""
+def test_at_the_channels_they_keep_the_modal_frfs_quantity(synthesized, measured):
+    """The channels give the DOFs, not the quantity: whatever a channel
+    measures, its row is in the modal FRFs' own quantity, the set's own
+    synthesis at that DOF, 0 Hz included; and a channel read negative is the
+    negative."""
     shapes, _, _ = _model()
     modal = synthesize_modal_frfs(shapes, 1024.0, 512, synthesized)
     out, report = frfs_at_channels(modal, shapes, ['1X+'],
                                    [('2X-', measured), ('1X+', measured)])
     assert out.response_dof == ['2X-', '1X+']
     assert out.reference_dof == ['1X+', '1X+']
-    assert out.ordinate_dim == [f'{measured}/force'] * 2
+    assert out.ordinate_dim == [f'{PHYSICAL[synthesized]}/force'] * 2
     assert report.dropped == [] and report.shared[PHYSICAL[synthesized]] == [
         'M1', 'M2']
-    power = {'length': 0, 'velocity': 1, 'acceleration': 2}[measured]
-    f = modal.abscissa[1:]
+    power = POWER[synthesized]
+    f = modal.abscissa
+    assert f[0] == 0.0
     exact = shapes.synthesize_frf(f, ['2X-', '1X+'], ['1X+', '1X+'],
                                   power=power)
-    assert np.allclose(out.ordinate[:, 1:], exact, rtol=1e-12, atol=0)
+    assert np.allclose(out.ordinate, exact, rtol=1e-12, atol=0)
     assert np.allclose(exact[0], -shapes.synthesize_frf(
         f, ['2X+'], ['1X+'], power=power)[0], rtol=1e-14, atol=0)
-    lowered = power < POWER[synthesized]
-    assert np.isnan(out.ordinate[0, 0]) == lowered, (
-        'turned down to a lower quantity, 0 Hz divides by zero: nan, '
-        'never a number that looks right')
+
+
+def test_displacement_at_an_accelerometer_is_the_static_flexibility_at_0_hz():
+    """Modal displacement FRFs expanded to an accelerometer's DOF hold the
+    static deflection at 0 Hz, sum_r phi_jr phi_kr / omega_r^2 for a
+    mass-normalized set, where acceleration would be zero there."""
+    shapes, _, _ = _model()
+    modal = synthesize_modal_frfs(shapes, 1024.0, 512, 'displacement')
+    out, _ = frfs_at_channels(modal, shapes, ['1X+'], [('2X+', 'acceleration')])
+    phi = np.real(np.asarray(shapes.shape_matrix))
+    j, k = shapes.coordinate.index('2X+'), shapes.coordinate.index('1X+')
+    omega = 2 * np.pi * np.asarray(shapes.frequency, dtype=float)
+    static = float(np.sum(phi[:, j] * phi[:, k] / omega ** 2))
+    assert out.ordinate_dim == ['length/force']
+    assert static != 0.0
+    assert np.isclose(out.ordinate[0, 0].real, static, rtol=1e-12, atol=0)
+    assert abs(out.ordinate[0, 0].imag) < 1e-12 * abs(static)
 
 
 def test_picked_records_sum_those_modes_alone():
@@ -393,7 +409,7 @@ def test_units_follow_the_modal_frfs():
     modal = synthesize_modal_frfs(bare, 1024.0, 64, 'velocity')
     out, _ = frfs_at_channels(modal, bare, ['1X+'], [('2X+', 'length')])
     assert out.ordinate_dim == [UNKNOWN]
-    assert out.dimension_hint == ['length/force']
+    assert out.dimension_hint == ['velocity/force']
 
 
 def test_each_mode_against_itself_expands_through_the_set_too():
@@ -438,13 +454,13 @@ def test_the_verb_expands_modal_frfs_at_a_tables_channels():
     frfs = project[made]
     assert frfs.response_dof == ['2X-', '1X+']
     assert frfs.reference_dof == ['1X+', '1X+']
-    assert frfs.ordinate_dim == ['acceleration/force', 'velocity/force']
+    assert frfs.ordinate_dim == ['acceleration/force'] * 2, 'the modal FRFs\' quantity at a velocity channel too'
     report = frfs.transform_report
     assert report.basis == 'Modes' and report.projection == {}
     assert report.skipped == {'temperature': 1}
     f = frfs.abscissa[1:]
     assert np.allclose(frfs.ordinate[1, 1:], shapes.synthesize_frf(
-        f, ['1X+'], ['1X+'], power=1)[0], rtol=1e-12, atol=0)
+        f, ['1X+'], ['1X+'], power=2)[0], rtol=1e-12, atol=0)
     assert made in project.object_group_of('Channels')
     assert "project.expand('Modes Modal FRFs', 'Channels')" in project.journal
     assert project.stale() == {}
@@ -456,7 +472,7 @@ def test_the_verb_expands_modal_frfs_at_a_tables_channels():
     assert made in project.stale(), 'its modal FRFs changed under it'
     project.refresh(made)
     assert np.allclose(project[made].ordinate[1, 1:], damped.synthesize_frf(
-        f, ['1X+'], ['1X+'], power=1)[0], rtol=1e-12, atol=0)
+        f, ['1X+'], ['1X+'], power=2)[0], rtol=1e-12, atol=0)
     project['Channels'] = _table(direction=['X+', 'X+', 'X+', 'X+'])
     assert made in project.stale(), 'its channels changed'
 
