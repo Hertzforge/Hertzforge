@@ -242,17 +242,32 @@ def test_a_collection_while_serving_walks_only_what_the_session_made():
 @pytest.mark.timing
 @pytest.mark.xdist_group('serving')
 def test_the_event_loop_is_not_held_up_for_long(validate):
-    seen = {}
-    collect, check_all = _checked_after(validate)
+    # The bar is on the wall clock, and on a hosted macOS runner (three cores in a virtual
+    # machine) the host can take the CPU from the loop's thread for longer than the bar with
+    # nothing in the service to cause it (169 ms once, its garbage collection 0 ms). So the
+    # session is run up to three times and judged on its best run. Work done on the loop holds
+    # it on every run, so a service that blocks the loop still fails; the loop's own thread
+    # time has its bar in test_smoke.
+    def one_run():
+        seen = {}
+        collect, check_all = _checked_after(validate)
 
-    async def check(client, socket):
-        await _study(client, socket, collect, seen)
+        async def check(client, socket):
+            await _study(client, socket, collect, seen)
 
-    lag = asyncio.run(_session(check))
-    check_all()
-    print(f'longest event-loop stall {lag["held"] * 1000:.1f} ms')
-    assert lag['held'] < 0.1, (f'event loop held for {lag["held"]:.3f} s; its longest garbage '
-                               f'collection took {lag["collecting"]:.3f} s')
+        lag = asyncio.run(_session(check))
+        check_all()
+        return lag
+
+    runs = []
+    while len(runs) < 3 and (not runs or runs[-1]['held'] >= 0.1):
+        runs.append(one_run())
+    lag = min(runs, key=lambda run: run['held'])
+    each = ', '.join(f'{run["held"] * 1000:.1f}' for run in runs)
+    print(f'longest event-loop stall {lag["held"] * 1000:.1f} ms, best of {len(runs)} ({each} ms)')
+    assert lag['held'] < 0.1, (f'event loop held for {lag["held"]:.3f} s on the best of '
+                               f'{len(runs)} runs; its longest garbage collection took '
+                               f'{lag["collecting"]:.3f} s')
 
 
 #: Run in a fresh interpreter (argv: HEAVY and the plate folder, as JSON):
