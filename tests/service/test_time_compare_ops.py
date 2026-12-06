@@ -570,6 +570,8 @@ def test_scores_draw_the_linked_geometry_first_its_stations_pickable(mapped, val
     np.testing.assert_array_equal(shown['lines'], [[2, 3]])  # the rig's beam, past the two
     # the current station drawn larger than the rest
     assert [layer['size'] for layer in shown['points'][-2:]] == [14, 24]
+    # the scores are balls, not the squares a geometry's loose nodes are drawn as
+    assert [layer.get('shape') for layer in shown['points'][-2:]] == ['sphere', 'sphere']
     np.testing.assert_array_equal(shown['points'][-1]['xyz'], [[0, 0, 0]])
     second, _notes = show._alone(mapped, NAME, [2, 3])
     np.testing.assert_array_equal(second[0]['points'][-1]['xyz'], [[1, 0, 0]])

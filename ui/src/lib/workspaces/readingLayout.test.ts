@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { View } from '$lib/protocol/types';
-import { clickDraws, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
+import { clickDraws, columnShare, dragDivider, lonePlot, PANE_MIN, shownForms, topColumns, twoForms } from './readingLayout';
 
 const SOURCE = readFileSync(fileURLToPath(new URL('./Analyze.svelte', import.meta.url)), 'utf-8');
 const STYLE = SOURCE.slice(SOURCE.indexOf('<style>'), SOURCE.indexOf('</style>'));
@@ -130,3 +130,65 @@ describe('a click in a 3-D view the selection shows', () => {
 	});
 });
 
+
+describe('a divider between two panes', () => {
+	const heights = [400, 200, 150];
+	const grows = [3, 2, 2];
+
+	it('trades height between the pane above and the one below, the others kept', () => {
+		const w = dragDivider(heights, grows, 0, -100);
+		const px = w.map((g) => (g * 750) / 7);
+		expect(px[0]).toBeCloseTo(300);
+		expect(px[1]).toBeCloseTo(300);
+		expect(px[2]).toBeCloseTo(150);
+	});
+
+	it('keeps the sum of the weights, so a pane with no weight of its own opens at its default share', () => {
+		const w = dragDivider(heights, grows, 1, 40);
+		expect(w.reduce((s, g) => s + g, 0)).toBeCloseTo(7);
+	});
+
+	it('stops a pane at its least height, from either side', () => {
+		const up = dragDivider(heights, grows, 0, -1000).map((g) => (g * 750) / 7);
+		expect(up[0]).toBeCloseTo(PANE_MIN);
+		expect(up[1]).toBeCloseTo(600 - PANE_MIN);
+		const down = dragDivider(heights, grows, 0, 1000).map((g) => (g * 750) / 7);
+		expect(down[1]).toBeCloseTo(PANE_MIN);
+	});
+
+	it('splits two panes too short for the least height evenly instead of growing them', () => {
+		const w = dragDivider([100, 60], [1, 1], 0, 50);
+		expect(w[0]).toBeCloseTo(1);
+		expect(w[1]).toBeCloseTo(1);
+	});
+});
+
+describe('the divider between the columns', () => {
+	it('gives the main column the width left of it, within a fifth of either side', () => {
+		expect(columnShare(700, 100, 1000)).toBeCloseTo(0.6);
+		expect(columnShare(0, 100, 1000)).toBe(0.2);
+		expect(columnShare(2000, 100, 1000)).toBe(0.8);
+	});
+});
+
+describe('the dividers in the layout', () => {
+	it('show only where the panes share the frame, not stacked on a narrow one', () => {
+		expect(topLevel('.divider')['display']).toBe('none');
+		expect(topLevel('.coledge')['display']).toBe('none');
+		const wide = STYLE.slice(STYLE.indexOf('@container (min-width: 900px)'));
+		expect(wide).toMatch(/\.divider,\s*\.coledge\s*\{\s*display: block;/);
+	});
+
+	it('size a pane by its weight in the wide layout, over the defaults of every kind of pane', () => {
+		const wide = STYLE.slice(STYLE.indexOf('@container (min-width: 900px)'));
+		expect(wide).toMatch(/\.svviews\.top \.tcol > \.view\.pane\.sized:has\(\.pbody\) \{\s*flex: var\(--grow\) 1 0px;/);
+		// after the side table's rule, which it must outrank or tie
+		expect(wide.indexOf('.view.pane.sized')).toBeGreaterThan(wide.indexOf('.tcol.side > .view.table'));
+		expect(wide).toContain('minmax(0, var(--main-fr, 3fr)) minmax(0, var(--side-fr, 2fr))');
+	});
+
+	it('are drawn in both layouts that place a 3-D view across the top', () => {
+		expect(SOURCE.match(/data-testid="divider-columns"/g)).toHaveLength(2);
+		expect(SOURCE.match(/class="divider"/g)).toHaveLength(2);
+	});
+});

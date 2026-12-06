@@ -47,3 +47,26 @@ export function clickDraws(view: View, views: View[]): boolean {
 	const op = view.pick.op;
 	return views.some((v) => v.view === 'table' && v.select?.op === op);
 }
+
+/** The least height, in pixels, a pane keeps when the divider beside it is dragged. */
+export const PANE_MIN = 120;
+
+/**
+ * The flex weights of a column's panes after the divider under pane `i` moves `dy` pixels: the
+ * pane above and the one below trade height, neither going under `min`, and the others keep
+ * theirs. The weights keep the sum of `grows`, the weights the panes had, so a pane with no weight
+ * of its own (one folded while the others were sized) opens again at its default share.
+ */
+export function dragDivider(heights: number[], grows: number[], i: number, dy: number, min = PANE_MIN): number[] {
+	const pair = heights[i] + heights[i + 1];
+	const above = Math.min(Math.max(heights[i] + dy, Math.min(min, pair / 2)), pair - Math.min(min, pair / 2));
+	const sized = heights.map((h, k) => (k === i ? above : k === i + 1 ? pair - above : h));
+	const total = sized.reduce((s, h) => s + h, 0);
+	const sum = grows.reduce((s, g) => s + g, 0);
+	return sized.map((h) => (h * sum) / total);
+}
+
+/** The main column's share of the width when the divider between the columns is dragged to `x`. */
+export function columnShare(x: number, left: number, width: number): number {
+	return Math.min(0.8, Math.max(0.2, (x - left) / width));
+}

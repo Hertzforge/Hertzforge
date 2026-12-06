@@ -9,7 +9,7 @@
 	import type { View, Workspace } from '$lib/protocol/types';
 	import ProjectPanel from '$lib/project/ProjectPanel.svelte';
 	import ActionTable from './ActionTable.svelte';
-	import { clickDraws, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
+	import { clickDraws, columnShare, dragDivider, lonePlot, shownForms, topColumns, twoForms } from './readingLayout';
 	import Icon from '$lib/shell/Icon.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 
@@ -75,6 +75,74 @@
 		window.addEventListener('pointermove', move);
 		window.addEventListener('pointerup', up);
 	}
+
+	// the panes under a 3-D view placed across the top are sized by dragging the dividers between
+	// them: a weight per pane, by its key, and the main column's share of the width, remembered
+	const SIZES_KEY = 'hertzforge.paneSizes';
+	function rememberedSizes(): { grow: Record<string, number>; main: number | null } {
+		try {
+			return { grow: {}, main: null, ...JSON.parse(localStorage.getItem(SIZES_KEY) ?? '{}') };
+		} catch {
+			return { grow: {}, main: null };
+		}
+	}
+	let paneGrow = $state(rememberedSizes().grow);
+	let mainShare = $state(rememberedSizes().main);
+	function keepSizes() {
+		try {
+			localStorage.setItem(SIZES_KEY, JSON.stringify({ grow: paneGrow, main: mainShare }));
+		} catch {
+			// kept for this session only
+		}
+	}
+	function follow(e: PointerEvent, move: (m: PointerEvent) => void) {
+		e.preventDefault();
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			keepSizes();
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	}
+	/** Drag the divider under a pane: it and the pane below trade height. */
+	function dragPanes(e: PointerEvent) {
+		const above = (e.currentTarget as HTMLElement).previousElementSibling as HTMLElement;
+		const panes = [...above.parentElement!.querySelectorAll<HTMLElement>(':scope > .view[data-pane]')].filter((p) => parseFloat(getComputedStyle(p).flexGrow) > 0 && p.querySelector('.pbody'));
+		const heights = panes.map((p) => p.getBoundingClientRect().height);
+		const grows = panes.map((p) => parseFloat(getComputedStyle(p).flexGrow));
+		const i = panes.indexOf(above);
+		const start = e.clientY;
+		follow(e, (m) => {
+			const sized = dragDivider(heights, grows, i, m.clientY - start);
+			paneGrow = { ...paneGrow, ...Object.fromEntries(panes.map((p, k) => [p.dataset.pane!, sized[k]])) };
+		});
+	}
+	/** Drag the divider between the columns. */
+	function dragColumns(e: PointerEvent) {
+		const frame = (e.currentTarget as HTMLElement).closest('.svviews') as HTMLElement;
+		const box = frame.getBoundingClientRect();
+		follow(e, (m) => (mainShare = columnShare(m.clientX, box.left, box.width)));
+	}
+	/** A double click on a divider puts its panes back at their default sizes. */
+	function resetPanes(e: MouseEvent) {
+		const column = (e.currentTarget as HTMLElement).parentElement!;
+		const keys = new Set([...column.querySelectorAll<HTMLElement>(':scope > .view[data-pane]')].map((p) => p.dataset.pane!));
+		paneGrow = Object.fromEntries(Object.entries(paneGrow).filter(([k]) => !keys.has(k)));
+		keepSizes();
+	}
+	function resetColumns() {
+		mainShare = null;
+		keepSizes();
+	}
+	/**
+	 * Whether a divider goes under a pane: it is open, and so is a pane below it in its column, past
+	 * any folded to their titles; neither is a summary, which keeps its own height.
+	 */
+	const divides = (v: View, below: View[], folded: (v: View) => boolean) => {
+		const next = below.find((w) => !folded(w));
+		return !folded(v) && !!next && v.view !== 'reading' && next.view !== 'reading';
+	};
 
 	// a settings form opens on what its source object holds, and follows it when the source changes
 	$effect(() => a.followSource());
@@ -155,20 +223,24 @@
 				{/snippet}
 				{#if top}
 					<!-- the 3-D view placed across the top of the plots, the tables and readings beside them, each a pane that folds to its title as a selection's panes do -->
-					<div class="svviews top" data-testid="panes-top">
+					<div class="svviews top" data-testid="panes-top" style:--main-fr={mainShare === null ? null : `${mainShare}fr`} style:--side-fr={mainShare === null ? null : `${1 - mainShare}fr`}>
 						{#each [top.main, top.side] as column, c (c)}
 							<div class="tcol" class:side={c === 1}>
-								{#each column as i (i)}
+								{#each column as i, k (i)}
 									{@const v = readViews[i]}
 									{@const folded = a.folded.includes(paneKey(v))}
-									<div class="view pane {v.view}" data-testid="pane-{v.view}">
+									<div class="view pane {v.view}" class:sized={paneGrow[paneKey(v)] !== undefined} style:--grow={paneGrow[paneKey(v)]} data-pane={paneKey(v)} data-testid="pane-{v.view}">
 										<header class="phead">
 											<h4>{v.title}</h4>
 											<button class="btn ghost sm" aria-expanded={!folded} data-testid="fold-{paneKey(v)}" title={folded ? 'Show the pane' : 'Fold the pane to its title, so the others have the frame'} onclick={() => a.toggleFolded(paneKey(v))}>{folded ? 'Show' : 'Hide'}</button>
 										</header>
 										{#if !folded}<div class="pbody">{@render readView(v, i, true)}</div>{/if}
 									</div>
+									{#if divides(v, column.slice(k + 1).map((j) => readViews[j]), (w) => a.folded.includes(paneKey(w)))}
+										<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {v.title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(v)}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+									{/if}
 								{/each}
+								{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
 							</div>
 						{/each}
 					</div>
@@ -265,7 +337,7 @@
 					{@const folds = (v: View) => views.length > 1 && (!!top || v.view !== 'shape3d')}
 					{#snippet pane(v: View, i: number)}
 						{@const headed = views.length > 1 || shapes || v.view === 'matrix' || (v.view === 'shape3d' && !!(offers?.arrows || offers?.sensors || (offers?.arrow_roles.length ?? 0) > 1 || (offers?.drives.length ?? 0) > 1))}
-						<div class="view pane {v.view}" data-testid="pane-{v.view}">
+						<div class="view pane {v.view}" class:sized={top && paneGrow[paneKey(v)] !== undefined} style:--grow={top ? paneGrow[paneKey(v)] : undefined} data-pane={paneKey(v)} data-testid="pane-{v.view}">
 							{#if headed && offers}
 								<!-- the pane's own header: its title and the controls that read this view; a lone view with nothing to set leaves its title to the frame -->
 								<header class="phead">
@@ -350,10 +422,16 @@
 					{/snippet}
 					{#if top}
 						<!-- a 3-D view placed across the top: the plots under it down the main column, the tables and readings beside them; a pane folded leaves its share to the others in its column -->
-						<div class="svviews top" data-testid="panes-top">
+						<div class="svviews top" data-testid="panes-top" style:--main-fr={mainShare === null ? null : `${mainShare}fr`} style:--side-fr={mainShare === null ? null : `${1 - mainShare}fr`}>
 							{#each [top.main, top.side] as column, c (c)}
 								<div class="tcol" class:side={c === 1}>
-									{#each column as i (i)}{@render pane(views[i], i)}{/each}
+									{#each column as i, k (i)}
+										{@render pane(views[i], i)}
+										{#if divides(views[i], column.slice(k + 1).map((j) => views[j]), isFolded)}
+											<div class="divider" role="separator" aria-orientation="horizontal" aria-label="Height of {views[i].title}" title="Drag to size the panes; double-click for their default sizes" data-testid="divider-{paneKey(views[i])}" onpointerdown={dragPanes} ondblclick={resetPanes}></div>
+										{/if}
+									{/each}
+									{#if c === 0}<div class="coledge" role="separator" aria-orientation="vertical" aria-label="Width of the columns" title="Drag to size the columns; double-click for their default sizes" data-testid="divider-columns" onpointerdown={dragColumns} ondblclick={resetColumns}></div>{/if}
 								</div>
 							{/each}
 						</div>
@@ -728,6 +806,49 @@
 		min-height: 0;
 	}
 
+	/* the dividers sit in the gaps between the panes and between the columns, and only where the
+	   panes share the frame's height (the wide layout); stacked, each pane keeps its own height */
+	.tcol {
+		position: relative;
+	}
+
+	.divider {
+		position: relative;
+		flex: none;
+		height: 0;
+		margin-top: calc(-1 * var(--sp-3));
+		display: none;
+	}
+
+	.divider::before,
+	.coledge {
+		content: '';
+		position: absolute;
+		z-index: 3;
+	}
+
+	.divider::before {
+		left: 0;
+		right: 0;
+		top: calc(var(--sp-3) / 2 - 4px);
+		height: 8px;
+		cursor: row-resize;
+	}
+
+	.coledge {
+		top: 0;
+		bottom: 0;
+		right: calc(-1 * var(--sp-3) / 2 - 4px);
+		width: 8px;
+		cursor: col-resize;
+		display: none;
+	}
+
+	.divider:hover::before,
+	.coledge:hover {
+		background: var(--blue-line);
+	}
+
 	.svviews.top .tcol > .view {
 		flex: none;
 		height: auto;
@@ -746,9 +867,14 @@
 		/* the 3-D view and the plots under it share the main column's height, the 3-D view the
 		   larger share; the table beside them takes what the summary leaves and scrolls inside it */
 		.svviews.top {
-			grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+			grid-template-columns: minmax(0, var(--main-fr, 3fr)) minmax(0, var(--side-fr, 2fr));
 			grid-template-rows: minmax(0, 1fr);
 			overflow: hidden;
+		}
+
+		.divider,
+		.coledge {
+			display: block;
 		}
 
 		.svviews.top .tcol > .view:has(.pbody),
@@ -768,6 +894,11 @@
 
 		.svviews.top .tcol.side > .view.reading:has(.pbody) {
 			flex: none;
+		}
+
+		/* a pane sized by its divider: its weight of the column's height */
+		.svviews.top .tcol > .view.pane.sized:has(.pbody) {
+			flex: var(--grow) 1 0px;
 		}
 	}
 

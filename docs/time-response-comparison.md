@@ -103,7 +103,7 @@ off its form, and its summary says to link one.
 ## Scores on the geometry
 
 Link the comparison with the test's geometry and its reading opens with the scores drawn on it,
-titled with the average: each station a point at its node, colored by its TRAC from 0 to 1 on the
+titled with the average: each station a shaded ball at its node, the same size on screen at any zoom, colored by its TRAC from 0 to 1 on the
 app's color scale. A station with no score is gray, the picked station is drawn larger, and the
 note gives the mean over the stations scored and how many stations are not on the geometry. sTRAC
 is colored about its ideal of 1, out to the station farthest from 1 and never narrower than 0.95
@@ -115,7 +115,11 @@ With the geometry drawn, the reading puts it across the top, the traces and the 
 the score table in a column beside them. The summary is left out, since the view's title gives the
 mean and its note how many stations were scored. Each pane has a Hide button that folds it to
 its title so the others in its column take the room: hide the traces or the stage to give the
-geometry the height, and it stays hidden as other stations are picked.
+geometry the height, and it stays hidden as other stations are picked. Where the frame is wide
+enough for the two columns, the panes are sized by dragging the dividers between them, and the
+columns by dragging the one between the columns; a double click on a divider puts its panes back at
+their default sizes. The sizes are kept for the next time the comparison is picked. On a narrow
+frame the panes are stacked at fixed heights and the frame scrolls.
 
 A finite element model of the same structure, in the same frame, picked as FEM overlay, is drawn
 gray and see-through under the points. A contour colors the model instead: each of its nodes takes

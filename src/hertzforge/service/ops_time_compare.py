@@ -623,12 +623,13 @@ def score_map(project: Any, name: str, geometry_name: str, key: str, draw: str, 
                 ends = xyz[used[lines].reshape(-1)]
                 view['segments'] = [{'xyz': np.ascontiguousarray(ends, np.float32),
                                      'color': list(UNSCORED)}]
+    # drawn as balls, which read as markers on a surface where a square reads as a pixel of it
     layers = [{'xyz': np.ascontiguousarray(where, np.float32), 'colors': colors,
-               'size': POINT_SIZE}]
+               'size': POINT_SIZE, 'shape': 'sphere'}]
     if current in found:
         at = found.index(current)
         layers.append({'xyz': np.ascontiguousarray(where[at:at + 1], np.float32),
-                       'colors': colors[at:at + 1], 'size': PICKED_SIZE})
+                       'colors': colors[at:at + 1], 'size': PICKED_SIZE, 'shape': 'sphere'})
     view['points'] = [*view.get('points', []), *layers]
     # with the summary gone from Scores, the note is where the count of stations scored is read
     count = int(scored.sum())

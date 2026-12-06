@@ -321,9 +321,10 @@ export interface Shape3DView {
 	 * Free points over the model in its own coordinates, in layers: the nodes of a geometry that no
 	 * line or face is drawn through (measured points, a cloud from a laser scan, nodes alone).
 	 * `xyz` f32 [P, 3], `colors` u8 [P, 3] each point's sRGB, `size` the point's width on screen
-	 * in pixels. They stay put and are framed with the model.
+	 * in pixels. They stay put and are framed with the model. A layer of `shape: 'sphere'` draws each
+	 * point as a shaded ball of that width instead of a square (a time comparison's scores).
 	 */
-	points?: { xyz: Float32Array; colors: Uint8Array; size: number }[];
+	points?: { xyz: Float32Array; colors: Uint8Array; size: number; shape?: 'sphere' }[];
 	/**
 	 * Free line segments over the model in its own coordinates, in layers: `xyz` f32 [2K, 3], segment k
 	 * from row 2k to row 2k + 1, and one sRGB `color` per layer. They stay put, are drawn over the

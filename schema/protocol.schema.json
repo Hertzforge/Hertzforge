@@ -332,7 +332,8 @@
           "type": "object", "required": ["xyz", "colors", "size"],
           "properties": {
             "xyz": {"$ref": "#/$defs/arrayRef"}, "colors": {"$ref": "#/$defs/arrayRef"},
-            "size": {"type": "number", "exclusiveMinimum": 0}
+            "size": {"type": "number", "exclusiveMinimum": 0},
+            "shape": {"const": "sphere"}
           }
         }},
         "segments": {"type": "array", "items": {
