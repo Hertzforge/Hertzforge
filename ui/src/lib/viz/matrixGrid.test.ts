@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { packedCoherence } from '$lib/protocol/mimo';
 import type { SdmView, SpectrumView } from '$lib/protocol/types';
 import {
 	cellAtPoint,
@@ -185,6 +186,23 @@ describe('what each cell draws', () => {
 		expect(steppedCellView(view(own), 'coh').series[0].edges).toBe(own);
 		const psd = view();
 		expect(steppedCellView(psd, 'psd')).toBe(psd);
+	});
+
+	it("a coherence cell reads the core's rule: undefined where an autospectrum is zero, held at one", () => {
+		const sdm = block(2, 3);
+		const re = sdm.measured!.re.slice();
+		const im = sdm.measured!.im.slice();
+		// packed per line: G00, G01, G11. Line 1: G11 zero (an undriven channel); line 2: |G01|^2 a hair over G00 G11.
+		re[3 * 1 + 2] = 0;
+		im[3 * 2 + 1] = Math.sqrt(re[3 * 2] * re[3 * 2 + 2]) * (1 + 1e-12);
+		const cell = gridCells(2, 'coh_phase', { ...sdm, measured: { re, im } }, [null, null]).find((c) => c.r === 0 && c.c === 1)!;
+		const y = cell.curves.find((cv) => cv.role === 'measured')!.y;
+		expect(y[0]).toBeCloseTo(0.25, 12);
+		expect(y[1], 'not a coherence of zero').toBeNaN();
+		expect(y[2]).toBe(1);
+		expect(packedCoherence(re, im, 2, 1, 0, 1)).toBeNaN();
+		expect(packedCoherence(re, im, 2, 0, 0, 1)).toBe(y[0]);
+		expect(packedCoherence(F([NaN, 0, 1]), F([0, 0, 0]), 2, 0, 0, 1), 'a sample that is not a number').toBeNaN();
 	});
 
 	it('edges sit between the centers, geometrically on a log axis', () => {

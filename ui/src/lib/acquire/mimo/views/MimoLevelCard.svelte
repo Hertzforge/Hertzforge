@@ -9,13 +9,13 @@
 	import type { MimoStatus } from '$lib/protocol/mimo';
 	import StatusMark from '$lib/viz/StatusMark.svelte';
 	import { formatDb, formatNumber } from '$lib/viz/format';
-	import { bandClass, DEFAULT_BAND, type RowBand } from '$lib/viz/scales';
+	import { bandClass, type RowBand } from '$lib/viz/scales';
 	import { clock } from '../../words';
 	import { mimoLevelStatus } from './words';
 
 	interface Props {
 		status: MimoStatus | null;
-		bands?: RowBand[];
+		bands?: (RowBand | undefined)[];
 		compact?: boolean;
 	}
 	let { status, bands = [], compact = false }: Props = $props();
@@ -29,8 +29,8 @@
 		let worst: { i: number; e: number } | null = null;
 		errors.forEach((e, i) => {
 			if (!Number.isFinite(e)) return;
-			const k = bandClass(e, bands[i] ?? DEFAULT_BAND);
-			if (k >= 1) alarm++;
+			const k = bandClass(e, bands[i]);
+			if (k !== null && k >= 1) alarm++;
 			if (k === 2) abort++;
 			if (!worst || Math.abs(e) > Math.abs(worst.e)) worst = { i, e };
 		});

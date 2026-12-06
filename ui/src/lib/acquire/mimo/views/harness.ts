@@ -19,7 +19,7 @@ export interface HarnessOptions {
 	page?: string | null;
 	compact?: boolean;
 	geometry?: MimoGeometry | null;
-	bands?: RowBand[];
+	bands?: (RowBand | undefined)[];
 }
 
 export function mountRunView(o: HarnessOptions): MimoViewsState {
