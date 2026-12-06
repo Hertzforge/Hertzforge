@@ -30,7 +30,7 @@
 		end?: Snippet;
 		onpopout?: (pageId: string) => boolean;
 		geometry?: MimoGeometry | null;
-		bands?: RowBand[];
+		bands?: (RowBand | undefined)[];
 		ceilings?: number[] | null;
 		diagnostics?: LawEntry['diagnostics'];
 		compact?: boolean;

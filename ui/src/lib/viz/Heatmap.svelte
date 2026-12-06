@@ -14,7 +14,7 @@
 	import { formatDb, formatFixed, formatTick } from './format';
 	import { abortRuns, cellAt, labelStride, rasterize, rowOrder, summaries, type HeatMode } from './heatmap';
 	import { logTicks } from './logTicks';
-	import { BAND_WORDS, bandClass, DEFAULT_BAND, errorGradient, sequentialGradient, type RowBand } from './scales';
+	import { bandWords, errorGradient, sequentialGradient, type RowBand } from './scales';
 
 	interface Props {
 		view: HeatmapView | null;
@@ -51,9 +51,9 @@
 	const cellW = $derived(Math.max(0, width - LEFT - RIGHT));
 	const bodyH = $derived(rows * rowPx);
 	const tk = $derived<'light' | 'dark'>(theme.resolved);
-	/** The legend shows the band of the row under the cursor (rows may differ), else the first row's. */
-	const firstBand = $derived((view?.row_bands[cursor ? ord[cursor.row] : 0] as RowBand | undefined) ?? DEFAULT_BAND);
-	const gradient = $derived(mode === 'error' ? errorGradient(firstBand, tk) : sequentialGradient(tk));
+	/** The legend shows the band of the row under the cursor (rows may differ), else the first row's; none for a row the service sent no band for. */
+	const firstBand = $derived(view?.row_bands[cursor ? ord[cursor.row] : 0] as RowBand | undefined);
+	const gradient = $derived(mode !== 'error' ? sequentialGradient(tk) : firstBand ? errorGradient(firstBand, tk) : '');
 
 	/** What the cursor reads, in words and numbers. */
 	const reading = $derived.by(() => {
@@ -62,8 +62,8 @@
 		const label = view.rows.ticks[r];
 		const f = view.x_values[cursor.col];
 		const v = view.values[r * cols + cursor.col];
-		const band = (view.row_bands[r] as RowBand | undefined) ?? DEFAULT_BAND;
-		const value = !Number.isFinite(v) ? 'no value' : mode === 'error' ? `${formatDb(v, 2)}, ${BAND_WORDS[bandClass(v, band)]}` : `${formatFixed(v, 3)}`;
+		const band = view.row_bands[r] as RowBand | undefined;
+		const value = !Number.isFinite(v) ? 'no value' : mode === 'error' ? `${formatDb(v, 2)}, ${bandWords(v, band)}` : `${formatFixed(v, 3)}`;
 		return { label, f, value, row: r };
 	});
 
@@ -370,7 +370,7 @@
 			{/if}
 		</div>
 		<div class="legend" aria-label="Color scale">
-			{#if mode === 'error'}
+			{#if mode === 'error' && firstBand}
 				<span class="lab">{formatDb(-2 * Math.max(firstBand.abort_db[0], firstBand.abort_db[1]), 0)}</span>
 				<span class="bar" style:background={gradient}></span>
 				<span class="lab">{formatDb(2 * Math.max(firstBand.abort_db[0], firstBand.abort_db[1]), 0)}</span>
