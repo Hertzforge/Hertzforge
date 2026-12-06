@@ -45,7 +45,8 @@
   "alarm": false,
   "feasibility": {
    "verdict": "not_evaluated",
-   "message": "No shaker was given, so the profile was not checked against shaker ratings."
+   "message": "No shaker was given, so the profile was not checked against shaker ratings.",
+   "checks": null
   },
   "end": {
    "outcome": "aborted",

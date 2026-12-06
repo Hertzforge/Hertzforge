@@ -957,6 +957,7 @@ impl Actor {
         self.forward_log_now();
         self.ident_facts();
         self.keep_identification();
+        self.prerun_checks();
         match gate {
             Err(e) => self.fault(&format!("the coherence gate failed: {e}")),
             Ok(false) => {
@@ -988,6 +989,18 @@ impl Actor {
                 }
             }
         }
+    }
+
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let checks = crate::prerun::mixed::for_run(&self.plan.core, &self.plan.derived);
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(Arc::new(checks));
     }
 
     fn ident_facts(&mut self) {

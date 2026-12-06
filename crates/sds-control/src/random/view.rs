@@ -248,6 +248,8 @@ pub struct RunView {
     pub remaining_at_level_s: Option<f64>,
     pub alarm: bool,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     pub loops: u64,
     pub control_rms_g: Option<f64>,
@@ -321,9 +323,9 @@ pub fn state_json(v: Option<&RunView>) -> Value {
     m.insert("alarm".into(), Value::from(v.alarm));
     m.insert(
         "feasibility".into(),
-        v.feasibility.as_ref().map_or(
-            Value::Null,
-            |(verdict, message)| json!({"verdict": verdict, "message": message}),
+        crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
         ),
     );
     m.insert(

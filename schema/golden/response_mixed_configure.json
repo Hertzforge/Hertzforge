@@ -292,7 +292,8 @@
    },
    "feasibility": {
     "verdict": "pass",
-    "message": "The test is within the shaker's ratings."
+    "message": "The test is within the shaker's ratings.",
+    "checks": null
    },
    "end": null
   },

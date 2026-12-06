@@ -47,6 +47,7 @@ import type {
 } from '../sine';
 import type { ShockMockHost } from './shock';
 import { MockError, type MockConnection, type MockMethod } from './socket';
+import { checksLogText, mockChecks, withChecks } from './prerun';
 
 const G_IPS2 = 386.089;
 const TICK_MS = 50;
@@ -897,6 +898,9 @@ export function createSineMock(host: SineMockHost): SineMock {
 		const id = r.config.identification ?? {};
 		r.identification = { level_db: id.level_db ?? -20, band_coherence: 0.98, gate_coherence: id.gate_coherence ?? 0.5, lag_frames: 0, trusted_frac: 0.97, passed: 0.98 >= (id.gate_coherence ?? 0.5) };
 		addLog('gate', 'identification done: band coherence 0.98');
+		const checks = mockChecks('sine', r.config.limits.drive_vpk_ceiling);
+		r.feasibility = withChecks(r.feasibility, checks);
+		addLog('feasibility', checksLogText(checks));
 		if (!r.identification.passed) {
 			end(r, 'held', 'coherence_hold', null);
 			return;

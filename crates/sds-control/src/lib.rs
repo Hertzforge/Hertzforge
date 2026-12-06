@@ -34,6 +34,7 @@
 //! - [`playback`]: Playback, a drive file played open loop on every drive it maps
 //!   to, every input and drive recorded: its configuration, the file's check and the run.
 //! - [`laws`]: the control-law catalog on the wire.
+//! - [`prerun`]: the pre-run checks a run takes when its identification is done.
 //! - [`server`]: the WebSocket service, loopback only.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
@@ -52,6 +53,7 @@ pub mod mimo_twr;
 pub mod mixed;
 pub mod modal_test;
 pub mod playback;
+pub mod prerun;
 pub mod profiles;
 pub mod protocol;
 pub mod pulse;

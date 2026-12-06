@@ -301,6 +301,14 @@ describe('a Random run', () => {
 		const started = await c.request<RandomState>('random.start');
 		expect([started.state, started.phase]).toEqual(['running', 'sysid']);
 		await until(() => states.at(-1)?.state === 'review');
+		// The review hold carries the pre-run checks beside the verdict, and the log has them.
+		const held = states.at(-1) as RandomState;
+		expect(held.feasibility?.verdict).toBe('not_evaluated');
+		expect(held.feasibility?.checks?.map((k) => [k.code, k.severity])).toEqual([
+			['uncorrected_lines', 'info'],
+			['drive_headroom', 'info']
+		]);
+		expect(logs.filter((l) => l.kind === 'feasibility').map((l) => l.text)).toContain('pre-run checks: no warnings');
 		expect((await refusal(c.request('random.level', { delta_db: 1 }))).reason).toBe('manual_mode_required');
 		await c.request('random.proceed');
 		await until(() => states.at(-1)?.state === 'finished');

@@ -382,6 +382,8 @@ pub struct ShockView {
     pub law: Option<LawRef>,
     pub misses: u32,
     pub feasibility: Option<(&'static str, String)>,
+    /// The pre-run checks, once the identification is done.
+    pub checks: Option<std::sync::Arc<Vec<crate::prerun::Check>>>,
     pub end: Option<End>,
     /// The fire in flight: frames delivered of expected.
     pub fire: Option<(u64, u64)>,
@@ -457,9 +459,10 @@ pub fn state_json(v: Option<&ShockView>) -> Value {
             "sha256": if l.sha256.is_empty() { Value::Null } else { Value::from(l.sha256.as_str()) },
             "misses": v.misses,
         })),
-        "feasibility": v.feasibility.as_ref().map_or(Value::Null, |(verdict, message)| {
-            json!({"verdict": verdict, "message": message})
-        }),
+        "feasibility": crate::prerun::feasibility_json(
+            v.feasibility.as_ref(),
+            v.checks.as_deref().map(Vec::as_slice),
+        ),
         "end": v.end.as_ref().map_or(Value::Null, End::to_json),
     });
     if let (Some(r), Value::Object(m)) = (&v.record, &mut out) {
@@ -1004,6 +1007,7 @@ pub fn configured_view(
         law: Some(law),
         misses: 0,
         feasibility: None,
+        checks: None,
         end: None,
         fire: None,
         streaming: false,

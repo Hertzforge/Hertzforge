@@ -286,7 +286,8 @@ ABORTED_STATE = {
     'remaining_at_level_s': None, 'alarm': False,
     'feasibility': {'verdict': 'not_evaluated',
                     'message': 'No shaker was given, so the profile was not checked against '
-                               'shaker ratings.'},
+                               'shaker ratings.',
+                    'checks': None},
     'end': {'outcome': 'aborted',
             'message': 'Envelope abort: 14 lines outside the abort band, worst +7.2 dB, '
                        'at 0.0 dB.',
@@ -1165,7 +1166,8 @@ SHOCK_RUNNING = _shock_state(
     prediction={'drive_vpk': 0.4, 'drive_vpk_ceiling': 0.5, 'drive_vpk_abort': 0.8,
                 'response_peak_g': 20.1, 'velocity_pk_ips': 27.3, 'displacement_pk_pk_in': 0.69},
     last_pulse=SHOCK_ROW,
-    feasibility={'verdict': 'pass', 'message': "The pulse is within the shaker's ratings."})
+    feasibility={'verdict': 'pass', 'message': "The pulse is within the shaker's ratings.",
+                 'checks': None})
 
 #: The live frame mid-fire: a pulse playing at -6 dB.
 SHOCK_LIVE = {
@@ -1578,7 +1580,8 @@ SRS_RUNNING = _srs_state(
                 'response_peak_g': 72.1, 'velocity_pk_ips': 14.1, 'displacement_pk_pk_in': 0.031},
     notch={'notched_bands': 2, 'worst_before_db': 3.1, 'worst_after_db': -0.6, 'converged': True},
     last_pulse=SRS_ROW,
-    feasibility={'verdict': 'pass', 'message': "The pulse is within the shaker's ratings."})
+    feasibility={'verdict': 'pass', 'message': "The pulse is within the shaker's ratings.",
+                 'checks': None})
 
 SRS_LIVE = {
     'run_id': 'srs-0004', 'source': 'SIM', 'state': 'running', 'phase': 'firing',
@@ -1999,7 +2002,7 @@ SINE_RUNNING = _sine_state(
                     'lag_frames': 0, 'trusted_frac': 0.97, 'passed': True},
     law={'id': 'servo_blend', 'name': 'Servo blend', 'version': '0.1.0', 'sha256': None,
          'misses': 0, 'capped_ticks': 2, 'live': {'blend_w': 0.5}},
-    feasibility=SINE_FEASIBILITY,
+    feasibility={**SINE_FEASIBILITY, 'checks': None},
     record={'folder': '/home/operator/Hertzforge_Data/20261101-142233_sine_sine-0003',
             'streams': 'on', 'problem': None})
 
@@ -2496,7 +2499,7 @@ TWR_RUNNING = _twr_state(
                     'coverage': 0.999267, 'lag_frames': 41, 'lag_source': 'measured',
                     'passed': True},
     prediction={'drive_vpk': 0.25, 'drive_vpk_ceiling': 0.5, 'level_db': 0},
-    last_play=TWR_LAST_PLAY, feasibility=TWR_FEASIBILITY)
+    last_play=TWR_LAST_PLAY, feasibility={**TWR_FEASIBILITY, 'checks': None})
 
 TWR_HEAD = {
     'run_id': 'twr-0003', 'source': 'SIM', 'state': 'running', 'phase': 'playing',
@@ -2895,7 +2898,8 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                    'feasibility': {'verdict': 'pass',
                                                                    'message': 'The test is within '
                                                                               "the shaker's "
-                                                                              'ratings.'},
+                                                                              'ratings.',
+                                                                   'checks': None},
                                                    'end': None},
                                          'derived': {'band_hz': [20, 2000],
                                                      'grid': {'fs_hz': 8192,
@@ -3391,7 +3395,8 @@ MIXED_BUILT_TEXT = {'response_mixed_configure': {'type': 'response',
                                                   'live': {'blend_w': 0.5}}},
                                 'feasibility': {'verdict': 'pass',
                                                 'message': "The test is within the shaker's "
-                                                           'ratings.'},
+                                                           'ratings.',
+                                                'checks': None},
                                 'end': None,
                                 'record': {'folder': '/home/operator/Hertzforge_Data/'
                                                      '20261101-142233_mixed_mixed-0002',

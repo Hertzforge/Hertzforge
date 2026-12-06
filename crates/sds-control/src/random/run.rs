@@ -1010,6 +1010,7 @@ impl Actor {
         let coherence = svc.band_coherence();
         let state = svc.state();
         self.forward_log_now();
+        self.prerun_checks();
         match gate {
             Err(e) => self.after_error(&e.to_string(), "the coherence gate failed"),
             Ok(_) if state == RunState::CoherenceHold => {
@@ -1038,6 +1039,26 @@ impl Actor {
                 self.engaged();
             }
         }
+    }
+
+    /// The pre-run checks, once the identification is done: into the state beside
+    /// the arm's verdict, and into the log (so the record) whole.
+    fn prerun_checks(&mut self) {
+        let (Some(svc), Some(lines)) = (self.svc.as_ref(), self.view.lines.as_ref()) else {
+            return;
+        };
+        let checks = crate::prerun::random::for_run(
+            svc,
+            lines,
+            &self.plan.config.control,
+            self.view.grid.df_hz,
+        );
+        self.shared.add_log_data(
+            "feasibility",
+            crate::prerun::log_text(&checks),
+            Some(crate::prerun::log_data(&checks)),
+        );
+        self.view.checks = Some(Arc::new(checks));
     }
 
     /// The operator's abort: its request in the log, naming who sent it, then the

@@ -36,22 +36,22 @@ GOLDEN = os.path.join(ROOT, 'schema', 'golden', 'runs')
 #: what each golden run's record holds, as the report must say it
 EXPECTED = {
     'random': {'clause': 'clause 3.1', 'level': 0.0,
-               'levels': '-3 dB at 19.0 s, 0 dB at 21.0 s',
+               'levels': '-3 dB at 19.0 s, 0 dB at 22.0 s',
                'counts': ('11 control loops', '3 spectra kept'),
                'outcome': 'completed: Test complete: 0.5 s held at full level'},
     'mimo_random': {'clause': 'clause 4.1', 'level': None,
                     'levels': 'no level change in the run record',
                     'counts': ('3 control loops', '3 law calls'),
                     'outcome': 'completed: The run completed its time at full level'},
-    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
+    'sine': {'clause': 'clause 3.2', 'level': 0.0, 'levels': '0 dB at 18.0 s',
              'counts': ('4 sweep passes',), 'outcome': 'completed: Test complete'},
-    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 10.0 s',
+    'mixed': {'clause': 'clause 3.4', 'level': 0.0, 'levels': '0 dB at 11.0 s',
               'counts': (), 'outcome': 'completed: Test complete: the schedule finished'},
     'classical_shock': {'clause': 'clause 4.2', 'level': 0.0,
                         'levels': 'no level change in the run record',
                         'counts': ('2 pulses fired', '2 pulses passed', '2 pulses logged'),
                         'outcome': 'completed: The schedule finished'},
-    'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 16.0 s',
+    'srs': {'clause': 'clause 4.2', 'level': 0.0, 'levels': '0 dB at 17.0 s',
             'counts': ('2 pulses fired', '1 pulse passed'),
             'outcome': 'completed: The schedule finished'},
     'twr': {'clause': 'clause 4.2', 'level': 0.0,
@@ -328,7 +328,26 @@ def test_a_trip_and_a_hold_in_the_log_are_interruptions(projects):
                            'data': {'level_db': -6.0}})
     project = _changed(projects['random'], change)
     text = rr.draft(rr.chronology(project))
-    assert 'hold at 27.0 s: running to held; trip at 28.0 s: drive over its abort' in text
+    assert 'hold at 28.0 s: running to held; trip at 29.0 s: drive over its abort' in text
+
+
+def test_the_pre_run_checks_are_neither_an_interruption_nor_an_operator_action(projects):
+    """The pre-run checks entry, even one that warns, is the controller's
+    advice at the review hold: the chronology lists it as no hold, trip,
+    alarm or operator action, and does not print it."""
+    def change(record):
+        entry = next(e for e in record.log if e['kind'] == 'feasibility'
+                     and 'checks' in (e.get('data') or {}))
+        entry['text'] = 'pre-run checks: 1 warning. The drive at full level is over its ceiling.'
+        entry['data']['checks'][0]['severity'] = 'warning'
+    project = _changed(projects['random'], change)
+    found = rec.facts(project['Run Record'])
+    listed = (*found.holds, *found.resumes, *found.trips, *found.alarms,
+              *found.overloads, *found.operator_actions)
+    assert not [e for e in listed if e.kind == 'feasibility']
+    assert any(e.kind == 'feasibility' and e.data.get('checks') for e in found.events)
+    text = rr.draft(rr.chronology(project))
+    assert 'pre-run checks' not in text and 'over its ceiling' not in text
 
 
 def test_a_level_the_schedule_changed_is_not_an_operator_action(projects):

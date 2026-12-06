@@ -183,6 +183,11 @@ pub trait ShockEngine: Send {
     fn ident_record(&self) -> Option<IdentRecord> {
         None
     }
+    /// The pre-run checks, once the identification is done (on the review hold,
+    /// or where the run would have held for it).
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        vec![crate::prerun::none_apply("this run's engine")]
+    }
     /// Pulse `index`'s kinematics as the pulse store measured them.
     fn pulse_kinematics(&self, _index: u64) -> Option<PulseKinematics> {
         None
@@ -1300,6 +1305,35 @@ impl ShockEngine for ServiceEngine {
         self.station_facts.take()
     }
 
+    fn prerun_checks(&self) -> Vec<crate::prerun::Check> {
+        // A run with no closed loop (no identification, or no reference on the
+        // pulse's grid) has nothing to check, and says so.
+        let none = || {
+            vec![crate::prerun::none_apply(
+                "this run: it has no identification to check the pulse against",
+            )]
+        };
+        let (Some(svc), Some(cfg)) = (self.svc.as_ref(), self.cfg.as_deref()) else {
+            return none();
+        };
+        let (Some(v), Some((reference, _, _))) = (svc.identification_view(), svc.grid_reference())
+        else {
+            return none();
+        };
+        let ident = crate::prerun::shock::IdentLines {
+            df_hz: v.df_hz,
+            coherence: &v.coherence,
+            band_hz: cfg.band_hz,
+        };
+        vec![crate::prerun::shock::pulse_coverage(
+            reference,
+            svc.fs_hz(),
+            &v.trusted,
+            &ident,
+            cfg.min_band_energy,
+        )]
+    }
+
     fn ident_record(&self) -> Option<IdentRecord> {
         let svc = self.svc.as_ref()?;
         let cfg = self.cfg.as_deref()?;
@@ -1379,5 +1413,29 @@ impl ShockEngine for ServiceEngine {
 
     fn take_bring_ups(&mut self) -> Vec<(u64, hertzforge_shock_common::BringUp)> {
         std::mem::take(&mut self.bring_ups)
+    }
+}
+
+#[cfg(test)]
+mod prerun_tests {
+    use super::*;
+
+    /// With no identification to read (no closed loop), the service engine's
+    /// checks say none applies rather than coming back empty.
+    #[test]
+    fn an_engine_with_no_identification_says_no_check_applies() {
+        let e = ServiceEngine::new(EngineContext {
+            signals: Signals::default(),
+            progress: Arc::new(Progress::default()),
+            sim_speed: 0.0,
+        });
+        let checks = e.prerun_checks();
+        assert_eq!(checks.len(), 1);
+        assert_eq!(checks[0].code, "none_apply");
+        assert!(
+            checks[0].message.contains("no identification"),
+            "{}",
+            checks[0].message
+        );
     }
 }

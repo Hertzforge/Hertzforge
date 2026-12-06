@@ -23,7 +23,10 @@ A run goes through these steps in order:
    coherence) on the pulse's own grid, and marks the lines it trusts. A mean coherence under the
    floor, or trusted lines that cover too little of the reference, holds the run before any pulse.
 3. **Review.** With the review hold on, the run waits with the identified system on screen. Nothing
-   fires until the operator proceeds.
+   fires until the operator proceeds. The pre-run check is listed there too: how much of the
+   pulse's energy lies on lines the identification trusts, and where the rest lies. The controller
+   does not drive the other lines at all, so the pulse is missing that energy for the whole run. A warning does not hold the run on its own; it is in the log and the record
+   either way.
 4. **Seed.** The control law builds the first drive from the identified system. The controller
    predicts the full-level drive and its response; a drive predicted over the drive abort ends the
    run before anything fires.
