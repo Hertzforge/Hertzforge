@@ -83,5 +83,11 @@
 		.flip {
 			display: none;
 		}
+
+		/* paper has no cursor to read out and no button to copy a plot with */
+		.viewer :global(.copyimg),
+		.viewer :global(.xread) {
+			display: none;
+		}
 	}
 </style>

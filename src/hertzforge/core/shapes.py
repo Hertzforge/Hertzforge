@@ -518,6 +518,31 @@ class ShapeSet:
         self._sort_by_frequency()
 
 
+    def plot_mac(self, path: str | os.PathLike, **options: Any) -> str:
+        """Draw this set's auto-MAC to a PNG with no window open, as a report's MAC figure
+        draws it.
+
+            shapes.plot_mac('mac.png')
+
+        The same picture as ``hertzforge.save_figure(path, self, mode='mac', **options)``.
+
+        Parameters
+        ----------
+        path : str or os.PathLike
+            Where the .png goes.
+        **options : Any
+            `hertzforge.save_figure`'s keywords: `caption`, `theme`, `width`, `height`,
+            `scale` and the rest.
+
+        Returns
+        -------
+        str
+            The path written.
+        """
+        from ..figure import save_figure
+
+        return save_figure(path, self, **{'mode': 'mac', **options})
+
     def set_description(self, mode: int, text: str) -> None:
         """Write free text against one mode, as the mode table's
         Description column takes it.
