@@ -195,6 +195,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="device pixels to a CSS pixel, from 0.5 to 4 (default 2)")
     figure.add_argument("--theme", default="light", choices=("dark", "light"),
                         help="the app's dark or light look (default light)")
+    figure.add_argument("--grid", action="store_true",
+                        help="lay every control channel out as a table of plots, a row a node "
+                             "and a column a direction")
     args, rest = parser.parse_known_args(argv)
     if args.command == "convert-run":
         if rest:
@@ -373,7 +376,8 @@ def _figure(args: argparse.Namespace) -> int:
             specification=project[args.specification] if args.specification else None,
             channel=args.channel, mode=args.mode, name=args.data, caption=args.caption,
             theme=args.theme, channels=args.channels, max_points=args.max_points,
-            component=args.component, width=width, height=height, scale=args.scale)
+            component=args.component, width=width, height=height, scale=args.scale,
+            grid=args.grid)
     except FigureError as error:
         print(f"hertzforge figure: {error}")
         return 1

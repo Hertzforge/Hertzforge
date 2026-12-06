@@ -168,3 +168,105 @@ def test_the_command_draws_a_history_from_a_project(tmp_path, capsys):
                  '--scale', '1', '--theme', 'dark']) == 0
     assert f'wrote {out}' in capsys.readouterr().out
     assert _png_size(out) == (480, 300)
+
+
+def test_a_grid_lays_every_control_channel_out_by_node_and_direction():
+    psd, spec = _pair(dofs=('101X+', '101Y+', '101Z+', '102Z+'))
+    block = figure_block(psd, specification=spec, grid=True)
+    assert block['grid']['columns'] == ['X', 'Y', 'Z']
+    assert [row['label'] for row in block['grid']['rows']] == ['Node 101', 'Node 102']
+    placed = [p['view'] for row in block['grid']['rows'] for cell in row['cells'] for p in cell]
+    assert sorted(placed) == list(range(len(block['views']))) and len(placed) == 4
+    figure = _page_figure(figure_page(block, 1200, 700, 'light'))
+    assert figure['grid'] == block['grid']
+
+
+def test_a_grid_with_one_channel_is_refused():
+    psd, spec = _pair(dofs=('101X+', '101Y+'))
+    with pytest.raises(FigureError, match='leave out the channel'):
+        figure_block(psd, specification=spec, channel='101X+', grid=True)
+
+
+def test_without_a_grid_the_page_carries_none():
+    psd, spec = _pair()
+    figure = _page_figure(figure_page(figure_block(psd, specification=spec), 800, 500, 'light'))
+    assert 'grid' not in figure
+
+
+def test_the_data_draws_itself_through_save_figure(monkeypatch):
+    import hertzforge.figure
+
+    called = {}
+
+    def drawn(path, data, **options):
+        called.update(path=path, data=data, options=options)
+        return str(path)
+
+    monkeypatch.setattr(hertzforge.figure, 'save_figure', drawn)
+    history = _history()
+    assert history.plot('h.png', channels=['2Z+']) == 'h.png'
+    assert called == {'path': 'h.png', 'data': history, 'options': {'channels': ['2Z+']}}
+
+
+def test_a_shape_set_draws_its_mac_through_save_figure(monkeypatch):
+    import hertzforge.figure
+    from hertzforge.core.shapes import ShapeSet
+
+    called = {}
+    monkeypatch.setattr(hertzforge.figure, 'save_figure',
+                        lambda path, data, **options: called.update(options) or str(path))
+    ShapeSet.plot_mac(object.__new__(ShapeSet), 'mac.png', theme='dark')
+    assert called == {'mode': 'mac', 'theme': 'dark'}
+
+
+@pytest.mark.parametrize('views', [[], [{}], [{'title': 'no kind'}], 'spectrum'])
+def test_views_without_a_kind_are_refused(tmp_path, views):
+    from hertzforge.figure import save_views
+
+    with pytest.raises(FigureError, match='each with its kind'):
+        save_views(tmp_path / 'v.png', views)
+
+
+def test_the_command_takes_a_grid(tmp_path, capsys):
+    psd, spec = _pair(dofs=('101X+', '101Y+'))
+    project = hertzforge.Project('Figure')
+    project.add('Response', psd)
+    project.add('Spec', spec)
+    path = tmp_path / 'p.hforge'
+    project.save(path)
+    assert main(['figure', str(path), '-o', str(tmp_path / 'g.png'), '--data', 'Response',
+                 '--specification', 'Spec', '--channel', '101X+', '--grid']) == 1
+    assert 'leave out the channel' in capsys.readouterr().out
+
+
+def test_a_grid_and_a_reading_draw_to_pngs(tmp_path):
+    _chrome()
+    from hertzforge.figure import save_views
+
+    psd, spec = _pair(dofs=('101X+', '101Y+', '101Z+', '102Z+'))
+    grid = Path(psd.plot(tmp_path / 'grid.png', specification=spec, grid=True, width=900,
+                         height=600, scale=1))
+    assert _png_size(grid) == (900, 600)
+    views = figure_block(psd, specification=spec, channel='101Z+')['views']
+    reading = Path(save_views(tmp_path / 'views.png', views, width=500, height=300, scale=1))
+    assert _png_size(reading) == (500, 300)
+
+
+def test_a_report_prints_to_a_pdf(tmp_path):
+    _chrome()
+    from hertzforge.core.report import Report
+
+    psd, spec = _pair()
+    project = hertzforge.Project('Figure')
+    project.add('Response', psd)
+    project.add('Spec', spec)
+    project.add('Printed', Report('Printed', [
+        {'kind': 'text', 'text': 'A paragraph.'},
+        {'kind': 'plot', 'source': 'Response', 'specification': 'Spec', 'channel': '101Z+',
+         'caption': 'Control'}], marking=''))
+    out = Path(project.export_report_pdf('Printed', tmp_path / 'r.pdf'))
+    data = out.read_bytes()
+    assert data.startswith(b'%PDF')
+    # Letter paper, 612 by 792 points
+    assert b'/MediaBox [0 0 612 792]' in data
+    assert len(data) > 20_000

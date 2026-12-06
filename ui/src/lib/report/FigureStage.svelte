@@ -7,7 +7,7 @@
 	 * `window.__hertzforgeRecorder`, and the picture is taken of the whole page.
 	 */
 	import { onMount, tick } from 'svelte';
-	import type { View } from '$lib/protocol/types';
+	import type { ReportPageBlock, View } from '$lib/protocol/types';
 	import SpectrumPane from '$lib/viz/SpectrumPane.svelte';
 	import ViewRenderer from '$lib/viz/ViewRenderer.svelte';
 
@@ -23,8 +23,10 @@
 	interface Props {
 		views: View[];
 		setup: FigureSetup;
+		/** A table of plots, a row a node and a column a direction, as the report page lays it out. */
+		grid?: ReportPageBlock['grid'];
 	}
-	let { views, setup }: Props = $props();
+	let { views, setup, grid }: Props = $props();
 	let stage = $state<HTMLDivElement | null>(null);
 
 	/** How long a plot may take to lay out its canvas before the picture gives up on it. */
@@ -57,22 +59,53 @@
 	});
 </script>
 
+<!-- the words for a plot's shaded zones and marks, under it, as the report page writes them -->
+{#snippet zoneKey(view: View)}
+	{#if view.view === 'spectrum' && view.key?.length}
+		<p class="key">
+			{#each view.key as [code, words] (code)}<span class="keyed"><i class="swatch {code}"></i>{words}</span>{/each}
+		</p>
+	{/if}
+{/snippet}
+
+{#snippet pane(view: View)}
+	{#if view.view === 'spectrum'}
+		<!-- a picture has no cursor to read out and no button to copy it with -->
+		<SpectrumPane {view} showTitle={false} minHeight={120} readout={false} copyButton={false} />
+	{:else}
+		<ViewRenderer {view} showTitle={false} minHeight={120} whole />
+	{/if}
+{/snippet}
+
 <div class="stage" bind:this={stage} style:width="{setup.width}px" style:height="{setup.height}px" data-testid="figure-stage">
-	{#each views as view, i (i)}
-		<div class="view">
-			{#if view.view === 'spectrum'}
-				<!-- a picture has no cursor to read out and no button to copy it with -->
-				<SpectrumPane {view} showTitle={false} minHeight={120} readout={false} copyButton={false} />
-			{:else}
-				<ViewRenderer {view} showTitle={false} minHeight={120} whole />
-			{/if}
+	{#if grid}
+		<!-- a table of plots: a row a node, a column a direction (`ReportPage`'s grid) -->
+		<div class="plotgrid" data-testid="figure-grid" style:--columns={Math.max(1, grid.columns.length)} style:--rows={Math.max(1, grid.rows.length)}>
+			<div class="corner"></div>
+			{#each grid.columns as column, c (c)}<div class="colhead">{column}</div>{/each}
+			{#each grid.rows as row, r (r)}
+				<div class="rowhead">{row.label}</div>
+				{#each row.cells as cell, c (c)}
+					<div class="cell">
+						{#each cell as placed (placed.view)}
+							{@const view = views[placed.view]}
+							{#if view}
+								<div class="view">{@render pane(view)}</div>
+								{@render zoneKey(view)}
+								<p class="celltitle"><b>{placed.caption}</b>{placed.note ? ` (${placed.note})` : ''}</p>
+							{/if}
+						{/each}
+					</div>
+				{/each}
+			{/each}
 		</div>
-		{#if view.view === 'spectrum' && view.key?.length}
-			<p class="key">
-				{#each view.key as [code, words] (code)}<span class="keyed"><i class="swatch {code}"></i>{words}</span>{/each}
-			</p>
-		{/if}
-	{/each}
+	{:else}
+		{#each views as view, i (i)}
+			<!-- a reading's rows and a table take the height they need; a plot the rest -->
+			<div class="view" class:sized={view.view === 'reading' || view.view === 'table' || view.view === 'bars'}>{@render pane(view)}</div>
+			{@render zoneKey(view)}
+		{/each}
+	{/if}
 	{#if setup.caption}<p class="caption">{setup.caption}</p>{/if}
 	{#if setup.note}<p class="note">{setup.note}</p>{/if}
 </div>
@@ -102,8 +135,43 @@
 		flex-direction: column;
 	}
 
+	.view.sized {
+		flex: none;
+	}
+
+	/* the rows share the stage's height, as the views do outside a grid */
+	.plotgrid {
+		flex: 1 1 0;
+		min-height: 0;
+		display: grid;
+		grid-template-columns: max-content repeat(var(--columns), minmax(0, 1fr));
+		grid-template-rows: max-content repeat(var(--rows), minmax(0, 1fr));
+		gap: var(--sp-1) var(--sp-3);
+	}
+
+	.colhead {
+		font-weight: 650;
+		text-align: center;
+		font-size: var(--text-xs);
+	}
+
+	.rowhead {
+		align-self: center;
+		font-weight: 650;
+		white-space: nowrap;
+		font-size: var(--text-xs);
+	}
+
+	.cell {
+		min-width: 0;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+	}
+
 	.key,
 	.caption,
+	.celltitle,
 	.note {
 		margin: 2px 0 0;
 		font-size: var(--text-xs);
