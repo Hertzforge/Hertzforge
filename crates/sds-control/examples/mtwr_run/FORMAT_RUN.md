@@ -38,8 +38,9 @@ work.
 
 Exit status: `0` the run reached the end of its ladder (full level passed, or full level played
 to its last allowed play without a pass); `1` the run ended any other way: a guard tripped, it
-diverged, a lower rung was not left, the law faulted, the station failed, or the prediction held
-it (the run folder is written in every such case); `2` the case was refused (nothing is written).
+diverged, a lower rung was not left, the law faulted, the station failed, the prediction held
+it, or the identification did not reach its coherence (the run folder is written in every such
+case); `2` the case was refused (nothing is written).
 One exception to "nothing is written": if writing a file of the run folder fails after the
 run (a full disk, say), the program also ends with `2` and names the file; the folder may then
 hold part of the run and is not a run.
@@ -104,6 +105,7 @@ differs from the Python loop" below. `default` is the product's defaults through
 | The setup's divergence count (`divergence_plays`) | 3 | 1000 (in effect off; the rung rule's own divergence end still applies) |
 | Unseen drive's stops (`unseen_*_pct`) | the protocol's defaults | off (the testbed has none) |
 | Prediction hold | ends the run (`held`) | answered `judge_reachable` for each held control (above); the testbed has none |
+| Coherence hold | ends the run (`coherence_hold`) | ends the run (`coherence_hold`): the engine has no answer to it but a reset |
 | Gate, ladder, rung rule, law misses, identification, alignment, response-loss and input-overload checks | the protocol's defaults | unchanged (gate 10 %, the ladder and 8 plays a rung, the rung rule `when_settled`: the testbed's) |
 
 Every value in force is in the run file (`settings.engine_config`).
@@ -137,6 +139,17 @@ Every value in force is in the run file (`settings.engine_config`).
   the pass and the rung rule use). The held controls are then judged against their reachable
   reference; the others against their reference. `prediction` in the run file gives the
   reading either way (`held`, `held_controls`, `hold_answered`, `judged_reachable_controls`).
+- A coherence hold (a control with under half of the band's lines trusted after the
+  identification, the engine's `MIN_TRUSTED_SHARE`): the engine holds the run and drives nothing
+  more until a reset, under either guard. The runner reads the hold from the engine's state
+  (held, in its coherence hold) right after the identification and ends the run there with
+  outcome `coherence_hold` (exit 1), with no play tried. The engine can set the hold and then
+  refuse the prediction it forms from that model, so the identification returns an error with
+  the run held; that run also ends `coherence_hold`, with the engine's error at the end of
+  `outcome.detail`. Any other error of the identification ends `refused_by_engine` (or
+  `station_fault` where the station ended it). `outcome.coherence_hold` names the
+  controls under the floor and gives their trusted shares; `identification.trusted_pct` gives
+  every control's.
 
 ## Where this producer differs from the Python loop
 
@@ -278,7 +291,7 @@ Drives are in the case's volts (Units); levels are dB of each control's referenc
 
 | Key | What |
 |---|---|
-| `class` | `completed` (full level passed); `not_passed` (full level played to its last allowed play without a pass); `rung_not_left` (a lower rung was not left: the rung rule spent its plays, or the rung's best play was over the bound a rung may be left at); `diverged` (the rung rule's divergence end, or the setup's divergence count); `tripped` (a guard ended the run; `guard` names it); `law_fault`; `station_fault`; `held` (the prediction held the run and the case does not judge against the reachable reference); `refused_by_engine` (the engine refused the setup, the arm or the identification) |
+| `class` | `completed` (full level passed); `not_passed` (full level played to its last allowed play without a pass); `rung_not_left` (a lower rung was not left: the rung rule spent its plays, or the rung's best play was over the bound a rung may be left at); `diverged` (the rung rule's divergence end, or the setup's divergence count); `tripped` (a guard ended the run; `guard` names it); `law_fault`; `station_fault`; `held` (the prediction held the run and the case does not judge against the reachable reference); `coherence_hold` (the identification did not reach its coherence: a control has under the engine's floor of trusted lines in the band, so the engine holds the run until a reset and no play is made, also when the engine then refused the prediction); `refused_by_engine` (the engine refused the setup, the arm or the identification, without the coherence hold) |
 | `reached_end` | `class` is `completed` or `not_passed`; the exit status is 0 exactly when this is true |
 | `engine_outcome`, `reason`, `detail` | The engine's own (`completed`, `not_converged`, `safe_stop`, `aborted`, `law_fault`, `fault`; its stable reason; its words); null where the engine did not end the run |
 | `guard` | The trip's kind for a guard's end (`envelope`, `drive_vpk`, `input_overload`, `response_lost`, `alignment`, `unseen_share`, `unseen_peak`, `limit_peak`, `limit_rms`, `station`); else null |
@@ -294,6 +307,7 @@ Drives are in the case's volts (Units); levels are dB of each control's referenc
 | `ends_in_gate` | The last full-level play has every control at or under the gate |
 | `exposure_worst_db` | The largest short-time and peak exposure of any play at any channel (below) |
 | `first_drive_ratio` | Engine. When the engine's first-drive check refused the first drive (the run ends `law_fault` before any play), each control's ratio that check read (`plays[k].first_drive_ratio`); else null |
+| `coherence_hold` | Engine. When the run ends `coherence_hold`: `floor_pct` (the engine's floor on a control's trusted share, percent: 50), `controls` (the controls under it, by name, in `structure.controls` order) and `trusted_pct` (each one's share of the band's lines trusted, as `identification.trusted_pct` gives it); else null |
 
 #### `plays[k]`
 
