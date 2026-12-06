@@ -901,7 +901,12 @@ figure is); `offers` says which of them the selection can take (`flat` for a
 data object, `complex` for complex frequency data, `coherence_map` for a coherence alone). A
 frequency axis is made linear or log on the plot itself, as the stage's is. A
 `shape3d` that reads at a line carries `cursor: "frequency"`, and its plot carries `link: "frequency"`,
-so the plot's cursor moves the line. A `waterfall` may say its opening `facing` (a coherence opens on
+so the plot's cursor moves the line. Such a shape is a picture, scaled on the view, unless the
+view carries `true_shape`: then each mode's shape is the true response at that line, in
+`true_shape.unit` in the connection's units and named by `true_shape.label` (an ODS of one quantity in units, and the response to a
+force, per unit force), and `length` says the values are lengths, so a magnification of 1 draws them
+as they are over the nodes. A swept shape paused stops at its fullest deflection, the shape's real
+part. A `waterfall` may say its opening `facing` (a coherence opens on
 the map, `top`). Data objects on one abscissa quantity (frequency, time) show together, on one stage or
 one flat plot, each curve named `object: record`: the records picked in each when any are picked,
 in place of any reading of the whole objects, and every record of an object picked whole. An object

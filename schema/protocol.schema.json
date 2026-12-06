@@ -312,6 +312,8 @@
         "node_ids": {"$ref": "#/$defs/arrayRef"},
         "home": {"type": "object", "properties": {"eye": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "up": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "frame": {"type": "object", "required": ["lo", "hi"], "properties": {"lo": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}, "hi": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3}}}}, "dependentRequired": {"up": ["eye"], "eye": ["up"]}},
         "cursor": {"const": "frequency"},
+        "true_shape": {"type": "object", "required": ["unit", "label"], "additionalProperties": false,
+          "properties": {"unit": {"type": "string"}, "label": {"type": "string"}, "length": {"const": true}}},
         "arrows": {
           "type": "object", "required": ["tails", "directions", "axes", "length", "labels", "inward"],
           "properties": {

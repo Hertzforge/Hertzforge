@@ -81,7 +81,7 @@
 	import { coincidentGroups, nodeCaption } from './coincident';
 	import { playheadGroup, playheads } from './cursor';
 	import { advance, movedNodes, NORMAL_SPEED, sampleAt, sampleCount, SPEEDS, writeFrame } from './motion';
-	import { alignedShape, followed, nodeTravel } from './shape';
+	import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, sweep } from './shape';
 	import { COMPONENTS, legendValues, modeTensors, motionTensors, scalars, scaleAt, signed } from './stress';
 	import { gizmoAxes, gizmoReading, gridStep, stillFramed, idList, markedBy, markedShapes, modelPlane, nearestEdge, nearestNode, numbered, pickClicks, placedPoint, setTriangles, toggledSurface } from './pick';
 	import { isAdding, setAdding } from './editMode.svelte';
@@ -454,6 +454,42 @@
 		amplitudeMax = Math.min(1000, Math.max(0.1, value / perUnit));
 		if (amplitude > amplitudeMax) amplitude = amplitudeMax;
 	}
+	/**
+	 * A true shape's farthest travel, the node it is at and every node's travel, in
+	 * `view.true_shape.unit`: what the readout, the hover caption and the legend say, whatever the
+	 * drawing's magnification.
+	 */
+	let truth = $state<{ peak: number; node: number; travel: Float32Array } | null>(null);
+	/** The farthest true travel in the view's length, when the true shape is lengths: the slider then magnifies it. */
+	const trueLength = $derived(view.true_shape?.length && truth && truth.peak > 0 ? truth.peak : null);
+	/** The slider's top typed as a magnification; held as a multiple of `AMP_UNIT` up to 1000, as a length is. */
+	function setMagnificationMax(text: string) {
+		const value = Number(text);
+		if (!Number.isFinite(value) || !(value > 0) || !trueLength) return;
+		amplitudeMax = Math.min(1000, (value * trueLength) / perAmplitude);
+		if (amplitude > amplitudeMax) amplitude = amplitudeMax;
+	}
+	/** Draw the shape as it truly moves, a magnification of 1, on a slider that runs to 2. */
+	function trueSize() {
+		if (!trueLength) return;
+		amplitude = trueLength / perAmplitude;
+		amplitudeMax = Math.min(1000, 2 * amplitude);
+	}
+	/** A node's true travel and its real part's components (the paused frame), for the hover caption. */
+	function trueAt(n: number): string {
+		if (!truth || !view.true_shape || !current || n >= truth.travel.length) return '';
+		const r = current.shape;
+		const parts = ['x', 'y', 'z'].map((axis, k) => `${axis} ${formatNumber(r[3 * n + k], 3)}`).join(', ');
+		return `: ${formatNumber(truth.travel[n], 4)} ${view.true_shape.unit} (${parts})`;
+	}
+	/** Play, or pause: a swept shape paused stops at its fullest deflection (`PEAK_PHASE`), the frame it is paused to be read at. */
+	function togglePlay() {
+		playing = !playing;
+		if (!playing && !motion) {
+			phase = PEAK_PHASE;
+			dirty = true;
+		}
+	}
 	let fps = $state<number | null>(null);
 	let failure = $state<string | null>(null);
 
@@ -733,6 +769,8 @@
 		else (shapeImagAttr.array as Float32Array).fill(0);
 		const travel = new Float32Array(re.length / 3);
 		maxMag = nodeTravel(re, im, travel) || 1;
+		const far = furthest(travel);
+		truth = view.true_shape && far >= 0 ? { peak: travel[far], node: far, travel } : null;
 		const colors = colorAttr.array as Float32Array;
 		const rgb: [number, number, number] = [0, 0, 0];
 		for (let n = 0; n < travel.length; n++) paint(colors, n, travel[n] / maxMag, rgb);
@@ -1515,8 +1553,9 @@
 			// Re(shape exp(i (theta - pi/2))): a real shape starts at rest and swings as sin(theta)
 			const scale = peak / maxMag;
 			const theta = 2 * Math.PI * phase;
-			re = scale * Math.sin(theta);
-			im = scale * Math.cos(theta);
+			const [s, c] = sweep(phase);
+			re = scale * s;
+			im = scale * c;
 			if (stressMesh && stress && current) {
 				// the stress is the mode's own, at this point of its cycle: the amplitude only magnifies the drawing
 				const at = `${mode}:${theta}`;
@@ -1961,7 +2000,7 @@
 	function onKey(e: KeyboardEvent) {
 		if (e.target instanceof HTMLInputElement || e.metaKey || e.ctrlKey || e.altKey) return;
 		const k = e.key.toLowerCase();
-		if (k === ' ') playing = !playing;
+		if (k === ' ') togglePlay();
 		else if (k === 'w') wireframe = !wireframe;
 		else if (k === 'g') ghost = !ghost;
 		else if (k === 'r') resetView();
@@ -1982,13 +2021,15 @@
 			? `${stress.label}${stress.unit ? ` (${stress.unit})` : ''}${stress.stated ? ', stated scale' : ''}`
 			: motion
 				? `${motion.quantity}${motion.value_unit ? ` (${motion.value_unit})` : ''}`
-				: `Displacement (${display.unit})`
+				: view.true_shape
+					? `${view.true_shape.label} (${view.true_shape.unit})`
+					: `Displacement (${display.unit})`
 	);
 
 	const legendTicks = $derived(
 		stressShown && stress
 			? legendValues(stress.max[motion ? 0 : Math.min(Math.max(0, mode), stress.max.length - 1)] ?? stress.max[0], signed(stress.scalar)).map((v) => formatNumber(v, 3))
-			: [0, 0.5, 1].map((t) => formatNumber(motion ? t * motion.peak : t * peak * display.factor, 3))
+			: [0, 0.5, 1].map((t) => formatNumber(motion ? t * motion.peak : truth && view.true_shape ? t * truth.peak : t * peak * display.factor, 3))
 	);
 </script>
 
@@ -2068,7 +2109,7 @@
 			<button
 				class="btn icon sm"
 				data-testid="shape3d-play"
-				onclick={() => (playing = !playing)}
+				onclick={togglePlay}
 				aria-pressed={playing}
 				title={playing ? 'Pause (Space)' : 'Play (Space)'}
 				aria-label={playing ? 'Pause' : 'Play'}
@@ -2079,16 +2120,30 @@
 					<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3.2v9.6L12.6 8z" fill="currentColor" /></svg>
 				{/if}
 			</button>
-			<label class="amp">
-				<span class="lbl">Amplitude</span>
-				<input type="range" data-testid="shape3d-amplitude" min="0" max={amplitudeMax} step="any" bind:value={amplitude} aria-valuetext="Amplitude {formatFixed(amplitude, 3)}, peak {formatFixed(peak * display.factor, 3)} {display.unit}" />
-				<span class="ampval num">{formatFixed(peak * display.factor, 3)} {display.unit}</span>
-			</label>
-			<label class="scale" title="The slider's top: the peak deflection at its right end">
-				<span class="lbl">to</span>
-				<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
-				<span class="lbl">{display.unit}</span>
-			</label>
+			{#if trueLength}
+				<!-- a true shape in lengths: the slider magnifies it, 1 drawing it as it truly moves -->
+				<label class="amp">
+					<span class="lbl">Magnify</span>
+					<input type="range" data-testid="shape3d-amplitude" min="0" max={amplitudeMax} step="any" bind:value={amplitude} aria-valuetext="Magnified {formatFixed(magnification(peak, trueLength), 3)} times" />
+					<span class="ampval num" data-testid="shape3d-magnification">×{formatFixed(magnification(peak, trueLength), 3)}</span>
+				</label>
+				<label class="scale" title="The slider's top: the magnification at its right end">
+					<span class="lbl">to ×</span>
+					<input class="field mono num" data-testid="shape3d-magnify-max" type="number" min="0" step="any" value={Number(magnification(amplitudeMax * perAmplitude, trueLength).toPrecision(3))} onchange={(e) => setMagnificationMax(e.currentTarget.value)} aria-label="The slider's top, the magnification at its right end" />
+				</label>
+				<button class="btn ghost sm" data-testid="shape3d-true-size" title="Draw the shape as it truly moves: a magnification of 1" onclick={trueSize}>1×</button>
+			{:else}
+				<label class="amp">
+					<span class="lbl">Amplitude</span>
+					<input type="range" data-testid="shape3d-amplitude" min="0" max={amplitudeMax} step="any" bind:value={amplitude} aria-valuetext="Amplitude {formatFixed(amplitude, 3)}, peak {formatFixed(peak * display.factor, 3)} {display.unit}" />
+					<span class="ampval num">{formatFixed(peak * display.factor, 3)} {display.unit}</span>
+				</label>
+				<label class="scale" title="The slider's top: the peak deflection at its right end">
+					<span class="lbl">to</span>
+					<input class="field mono num" data-testid="shape3d-amplitude-max" type="number" min="0" step="any" value={Number(topPeak.toPrecision(3))} onchange={(e) => setAmplitudeMax(e.currentTarget.value)} aria-label="The slider's top, the peak deflection at its right end" />
+					<span class="lbl">{display.unit}</span>
+				</label>
+			{/if}
 			{/if}
 			<div class="seg" role="radiogroup" aria-label="Surface style">
 				<button role="radio" data-testid="shape3d-surface" aria-checked={!wireframe} class:on={!wireframe} onclick={() => (wireframe = false)} title="Surface (W)">Surface</button>
@@ -2171,6 +2226,7 @@
 				{/if}
 				<span class="m">{current.label ?? `Mode ${current.index}`}</span>
 				<span class="num">{formatFixed(current.frequency_hz, 4)} Hz</span>
+				{#if truth && view.true_shape}<span class="num" data-testid="shape3d-true-peak">peak {formatNumber(truth.peak, 4)} {view.true_shape.unit} at {caption(truth.node)}</span>{/if}
 				{#if current.damping != null}<span class="num dim">{formatFixed(current.damping * 100, 3)} % damping</span>{/if}
 				{#if shown}
 					<span class="ov" data-testid="shape3d-overlay"
@@ -2221,7 +2277,7 @@
 
 			<div class="stats num" aria-live="off">
 				{#if hovered !== null && !pick}
-					<span class="hovercap" data-testid="shape3d-hover">{caption(hovered)}</span>
+					<span class="hovercap" data-testid="shape3d-hover">{caption(hovered)}{trueAt(hovered)}</span>
 				{/if}
 				<span class="fps" data-testid="shape3d-fps" class:paused={!playing}>{playing ? (fps === null ? '-- fps' : `${fps} fps`) : 'Paused'}</span>
 				<span>{formatCount(nodeCount)} nodes</span>

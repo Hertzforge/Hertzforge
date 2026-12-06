@@ -88,8 +88,11 @@ def test_modal_frfs_a_force_and_a_geometry_show_the_response_to_that_force(state
     at_zero = deflection.offsets(0.0).copy()
     expected = at_zero - 1j * deflection.offsets(np.pi / 2)
     assert np.abs(drawn.real).max() > np.abs(drawn.imag).max(), 'fullest at phase zero'
-    assert np.abs(drawn).max() == pytest.approx(np.abs(expected).max())
-    assert np.abs(drawn).max() == pytest.approx(1.0, abs=1e-6), 'each line at full scale'
+    # the true response per unit force, not a picture at full scale: the view scales the drawing
+    assert np.abs(expected).max() == pytest.approx(1.0)
+    assert np.abs(drawn).max() == pytest.approx(deflection.scale, rel=1e-5)
+    assert deflection.scale < 1e-3, 'meters per newton, far from the full scale of 1'
+    assert stage['true_shape'] == {'unit': 'm/N', 'label': 'Displacement', 'length': True}
 
 
 def test_the_elastic_records_show_the_static_shape_at_zero_hertz(state, validate):
@@ -103,7 +106,7 @@ def test_the_elastic_records_show_the_static_shape_at_zero_hertz(state, validate
                 prefs={'line': 0.0}, validate=validate)
     mode = out['views'][0]['modes'][0]
     assert mode['label'] == 'ODS at 0 Hz'
-    assert np.abs(np.asarray(mode['shape'])).max() == pytest.approx(1.0, abs=1e-6)
+    assert np.abs(np.asarray(mode['shape'])).max() > 0
     assert f'{len(elastic)} mode shapes of Modes' in out['note']
     # only the modes kept are plotted beside it
     assert sum(len(curve['series']) for curve in out['views'][1:]) == len(elastic)
@@ -258,3 +261,85 @@ def test_the_line_asked_for_is_kept_when_the_force_is_moved(state):
     for drive in ('505Z+', '101Z+'):
         out = shown(state, 'Modal FRFs', 'Two', 'Plate', prefs={'drive': drive, 'line': line})
         assert out['views'][0]['modes'][0]['frequency_hz'] == pytest.approx(line)
+
+
+def _static(state, stage, elastic):
+    """The static deflection per unit force at 101Z+ the view should draw, at every node it
+    draws, written out from the shapes: u_j = Σ_r φ_jr φ_kr / (m_r ω_r²) over `elastic`."""
+    shapes = state.project['Modes']
+    phi = np.asarray(shapes.shape_matrix)[elastic]
+    omega = 2 * np.pi * np.asarray(shapes.frequency)[elastic]
+    mass = np.asarray(shapes.modal_mass)[elastic]
+    k = list(shapes.coordinate).index('101Z+')
+    u = (phi * (phi[:, k] / (mass * omega**2))[:, None]).sum(axis=0)
+    rows = {int(node): row for row, node in enumerate(stage['node_ids'])}
+    out = np.zeros((len(rows), 3))
+    for j, dof in enumerate(shapes.coordinate):
+        direction = dof.lstrip('0123456789')
+        if direction[:-1] not in ('X', 'Y', 'Z'):
+            continue  # a rotation moves no node
+        node, axis = int(dof[:-len(direction)]), 'XYZ'.index(direction[0])
+        if node in rows:
+            out[rows[node], axis] = u[j] * (1 if dof[-1] == '+' else -1)
+    return out
+
+
+def test_the_static_deflection_is_the_flexibility_of_the_modes_kept(state, validate):
+    elastic = _elastic(state)
+    out = shown(state, 'Modal FRFs', 'Force', 'Plate', records={'Modal FRFs': elastic},
+                prefs={'line': 0.0}, validate=validate)
+    stage = out['views'][0]
+    mode = stage['modes'][0]
+    truth = _static(state, stage, elastic)
+    assert np.abs(truth).max() > 0
+    np.testing.assert_allclose(mode['shape'], truth, rtol=1e-4, atol=1e-6 * np.abs(truth).max())
+    imag = np.abs(np.asarray(mode.get('shape_imag', 0.0))).max()
+    assert imag < 1e-6 * np.abs(truth).max(), 'a static deflection is real'
+    assert stage['true_shape']['unit'] == 'm/N'
+    # the note says what is left out, and that at the force it can only be larger
+    assert (f'the static deflection of the {len(elastic)} modes kept: a mode left out would '
+            f'add to it, and at 101Z+ itself only make it larger') in out['note']
+
+
+def test_leaving_modes_out_makes_the_deflection_at_the_force_smaller(state):
+    elastic = _elastic(state)
+    at_drive = []
+    for kept in (elastic[:4], elastic):
+        stage = shown(state, 'Modal FRFs', 'Force', 'Plate', records={'Modal FRFs': kept},
+                      prefs={'line': 0.0})['views'][0]
+        row = list(stage['node_ids']).index(101)
+        at_drive.append(float(stage['modes'][0]['shape'][row, 2]))
+    assert 0 < at_drive[0] < at_drive[1]
+
+
+def test_a_true_shape_is_put_in_the_display_units_with_its_nodes(state):
+    from hertzforge.service import display_units
+
+    elastic = _elastic(state)
+    stage = shown(state, 'Modal FRFs', 'Force', 'Plate', records={'Modal FRFs': elastic},
+                  prefs={'line': 0.0})['views'][0]
+    si = np.asarray(stage['modes'][0]['shape']).copy()
+    nodes = np.asarray(stage['nodes']).copy()
+    display_units.convert([stage], 'in-slinch-lbf-s')
+    assert stage['unit'] == 'in' and stage['true_shape']['unit'] == 'in/lbf'
+    np.testing.assert_allclose(stage['nodes'], nodes / 0.0254, rtol=1e-6)
+    # meters per newton to inches per pound-force: 1 m/N is 175.1 in/lbf
+    np.testing.assert_allclose(stage['modes'][0]['shape'], si / 0.0254 * 4.4482216152605,
+                               rtol=1e-5)
+
+
+def test_modal_frfs_in_acceleration_are_true_but_not_lengths(validate):
+    built = plate.build(4)
+    solved = built.eigensolution(num_modes=12)
+    held = projects.new({'title': 'Plate'})
+    project = held.project
+    project.add('Plate', built.geometry())
+    project.add('Modes', ShapeSet(solved.frequency, np.full(solved.num_shapes, 0.02),
+                                  solved.coordinate, solved.shape_matrix,
+                                  modal_mass=solved.modal_mass, mass_unit='kg'))
+    project.link('Plate', 'Modes')
+    project.synthesize_modal_frfs('Modes', sample_rate=4096.0, frame_length=64,
+                                  quantity='acceleration', name='Modal FRFs')
+    project.add('Force', _table())
+    stage = shown(held, 'Modal FRFs', 'Force', 'Plate', validate=validate)['views'][0]
+    assert stage['true_shape'] == {'unit': '(m/s²)/N', 'label': 'Acceleration'}
