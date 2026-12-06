@@ -684,3 +684,23 @@ hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_slow_answer_on_a_sma
 hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_the_stop_bound_holds_with_the_effective_budget_on_a_small_cover
 hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_an_operator_cancel_ends_the_wait_for_answers_after_a_whole_play
 hertzforge-shock-host  test:mimo_twr_play_watch  mimo_twr_a_watch_is_not_called_after_a_fire_its_station_failed_has_returned
+
+# Tests that failed at random on the hosted runners between 2026-11-22 and 2026-12-06, in
+# merge-queue runs, on pushes to main or on more than one branch, each time on the wall clock
+# under the runner's load: a law call over its 2.5 ms budget or a seed over its 250 ms one
+# (law_fault, over_budget), a simulated station's play cut short as Late, or a check that took
+# longer than its bound. The failure that removed a pull request from the merge queue is the
+# cost; the verdicts are not loosened.
+sds-control  test:mimo_mixed_protocol  mimo_mixed_the_check_in_each_role_clears_that_role_on_a_hardware_station
+sds-control  test:mimo_mixed_protocol  mimo_mixed_a_dropped_controller_ends_in_the_safe_stop
+sds-control  test:mimo_mixed_protocol  mimo_mixed_the_shutdown_ends_a_driving_run_with_its_ramp
+sds-control  test:mimo_mixed_sim_run  mimo_mixed_runs_its_schedule_to_completion_at_full_level
+sds-control  test:mimo_mixed_sim_run  mimo_mixed_runs_by_hand_through_the_wire_to_a_complete_folder
+sds-control  test:mimo_twr_sim_run  mimo_twr_a_law_fault_a_station_fault_and_an_engine_error_each_end_the_run_by_name
+sds-control  test:mimo_twr_sim_run  mimo_twr_a_panic_on_the_run_thread_ends_the_run_by_name_and_the_next_run_completes
+sds-control  test:mimo_twr_sim_run  mimo_twr_the_default_subscription_brings_the_live_frame_back
+sds-control  test:mimo_twr_sim_run  mimo_twr_the_operator_steps_the_manual_ladder_down_up_and_to_a_rung
+sds-control  test:mimo_sine_law_check  mimo_sine_a_case_line_carries_the_law_call_times
+sds-control  test:mimo_sine_law_check  mimo_sine_check_followed_poles_through_the_service
+sds-control  test:mimo_sine_sim_run  mimo_sine_a_dwell_on_the_linear_four_by_four_completes_under_matrix
+hertzforge-sine-laws  test:law_file_check  on_the_checks_cpu_clock_a_busy_law_file_still_fails_and_the_same_file_behaving_passes
