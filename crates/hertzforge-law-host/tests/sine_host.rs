@@ -451,8 +451,20 @@ mod paused {
         let host = LawHost::new(HostConfig::default()).unwrap();
         let n = work_for(&host);
 
-        let wall = instance(&host, "work", n);
-        let (_, r, took) = paused_tick(wall, TICK_BUDGET);
+        // The pauses come from another thread, which a busy host (a hosted CI
+        // runner with three cores) may not run in time: a tick can then finish
+        // with no pause in it, which says nothing about either clock. Such a
+        // tick is taken again, up to `ATTEMPTS` times, and the premise is
+        // still asserted on the last.
+        const ATTEMPTS: usize = 5;
+        let (mut r, mut took) = (Ok(0.0), Duration::ZERO);
+        for _ in 0..ATTEMPTS {
+            let wall = instance(&host, "work", n);
+            (_, r, took) = paused_tick(wall, TICK_BUDGET);
+            if r.is_err() || took > TICK_BUDGET {
+                break;
+            }
+        }
         assert_eq!(
             r,
             Err(LawError::Deadline {
@@ -461,9 +473,18 @@ mod paused {
             "premise: paused on real time the law runs late ({took:?})"
         );
 
-        let mut cpu = instance(&host, "work", n);
-        cpu.set_deadline_clock(CHECK_CLOCK);
-        let (law, r, took) = paused_tick(cpu, TICK_BUDGET);
+        let mut paused = None;
+        for _ in 0..ATTEMPTS {
+            let mut cpu = instance(&host, "work", n);
+            cpu.set_deadline_clock(CHECK_CLOCK);
+            let (law, r, took) = paused_tick(cpu, TICK_BUDGET);
+            let held = took > TICK_BUDGET + PAUSE;
+            paused = Some((law, r, took));
+            if held {
+                break;
+            }
+        }
+        let (law, r, took) = paused.unwrap();
         assert!(r.is_ok(), "charged for the pauses: {r:?} after {took:?}");
         // At most one pause can land before the call's deadline is set, so the
         // call itself ran for more than its budget of real time.
