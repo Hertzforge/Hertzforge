@@ -72,15 +72,19 @@ def figure_block(data: Any, *, specification: Any = None, channel: str | None = 
     return block
 
 
-def figure_page(block: dict[str, Any], width: int, height: int, theme: str) -> str:
+def figure_page(block: dict[str, Any], width: int, height: int, theme: str,
+                fit: bool = False) -> str:
     """The report viewer's page with the figure `block`'s views alone on it, `width` by
-    `height` CSS pixels, in the `light` or `dark` theme, ready for a browser to draw."""
+    `height` CSS pixels, in the `light` or `dark` theme, ready for a browser to draw. With
+    `fit` the stage grows to its content and `height` is what its plots share."""
     from .report.viewer import DATA, THEMES, viewer_page
     from .service import frames
 
     if theme not in THEMES:
         raise FigureError(f'the theme is light or dark, not {theme!r}')
     setup: dict[str, Any] = {'width': int(width), 'height': int(height)}
+    if fit:
+        setup['fit'] = True
     if block.get('caption'):
         setup['caption'] = str(block['caption'])
     if block.get('note'):
@@ -98,9 +102,10 @@ def figure_page(block: dict[str, Any], width: int, height: int, theme: str) -> s
 
 
 def draw(page: str, output: str | os.PathLike, width: int, height: int,
-         scale: float = 2.0) -> Path:
+         scale: float = 2.0, fit: bool = False) -> Path:
     """`page` drawn in headless Chrome at `width` by `height` CSS pixels and `scale` device
-    pixels to each, and the whole of it written to `output`, a PNG; its path."""
+    pixels to each, and the whole of it written to `output`, a PNG; its path. With `fit` the
+    picture is as tall as the figure stage grew, up to `MAX_SIDE` device pixels."""
     from .record import _Chrome, find_chrome, opened
 
     chrome = find_chrome()
@@ -115,6 +120,17 @@ def draw(page: str, output: str | os.PathLike, width: int, height: int,
                          {'width': int(width), 'height': int(height),
                           'deviceScaleFactor': float(scale), 'mobile': False})
             opened(browser, path)
+            if fit:
+                grown = browser.evaluate(
+                    "Math.ceil(document.querySelector('[data-testid=figure-stage]')"
+                    ".getBoundingClientRect().height)")
+                height = max(int(height), min(int(grown or 0), int(MAX_SIDE / float(scale))))
+                browser.call('Emulation.setDeviceMetricsOverride',
+                             {'width': int(width), 'height': height,
+                              'deviceScaleFactor': float(scale), 'mobile': False})
+                # the page laid out again at the new height before it is captured
+                browser.evaluate('new Promise((r) => requestAnimationFrame(() => '
+                                 'requestAnimationFrame(() => r(true))))')
             shot = browser.call('Page.captureScreenshot', {
                 'format': 'png', 'fromSurface': True,
                 'clip': {'x': 0, 'y': 0, 'width': int(width), 'height': int(height),
@@ -190,7 +206,7 @@ def print_pdf(page: str, output: str | os.PathLike) -> Path:
 
 def save_views(path: str | os.PathLike, views: Sequence[Mapping[str, Any]], *,
                caption: str = '', theme: str = 'light', width: int = 1000, height: int = 600,
-               scale: float = 2.0) -> str:
+               scale: float = 2.0, fit: bool = True) -> str:
     """Draw views the analysis service made to a PNG with no window open.
 
         from hertzforge.service import projects
@@ -202,8 +218,9 @@ def save_views(path: str | os.PathLike, views: Sequence[Mapping[str, Any]], *,
         hertzforge.figure.save_views('confidence.png', views)
 
     Any reading the app shows is a list of the shell's views (`View`), and the figure stage
-    draws them as the app does, one under another: a plot takes the height left over, and a
-    reading's rows or a table take the height they need. `save_figure` is this for the plot a
+    draws them as the app does, one under another: a reading's rows or a table take the height
+    they need. With `fit` (the default) the picture grows to hold them all and the plots share
+    `height`; without it the picture is `height` tall and the plots take what the rows leave. `save_figure` is this for the plot a
     report's figure block draws.
 
     Parameters
@@ -219,9 +236,12 @@ def save_views(path: str | os.PathLike, views: Sequence[Mapping[str, Any]], *,
     width : int, default 1000
         The picture's width in CSS pixels; at least 160.
     height : int, default 600
-        The picture's height in CSS pixels; at least 120.
+        The picture's height in CSS pixels, or with `fit` the height its plots share; at
+        least 120.
     scale : float, default 2
         Device pixels to a CSS pixel, from 0.5 to 4.
+    fit : bool, default True
+        Grow the picture to hold every row of a reading.
 
     Returns
     -------
@@ -240,7 +260,8 @@ def save_views(path: str | os.PathLike, views: Sequence[Mapping[str, Any]], *,
                           'kind (`view`)')
     width, height = _checked_size(width, height, scale)
     block = {'views': [dict(v) for v in views], 'caption': caption}
-    return str(draw(figure_page(block, width, height, theme), path, width, height, scale))
+    return str(draw(figure_page(block, width, height, theme, fit), path, width, height, scale,
+                    fit))
 
 
 def _checked_size(width: Any, height: Any, scale: Any) -> tuple[int, int]:

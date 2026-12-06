@@ -248,7 +248,8 @@ def test_a_grid_and_a_reading_draw_to_pngs(tmp_path):
                          height=600, scale=1))
     assert _png_size(grid) == (900, 600)
     views = figure_block(psd, specification=spec, channel='101Z+')['views']
-    reading = Path(save_views(tmp_path / 'views.png', views, width=500, height=300, scale=1))
+    reading = Path(save_views(tmp_path / 'views.png', views, width=500, height=300, scale=1,
+                              fit=False))
     assert _png_size(reading) == (500, 300)
 
 
@@ -270,3 +271,28 @@ def test_a_report_prints_to_a_pdf(tmp_path):
     # Letter paper, 612 by 792 points
     assert b'/MediaBox [0 0 612 792]' in data
     assert len(data) > 20_000
+
+
+def test_a_fitted_page_says_so_and_a_plain_one_does_not():
+    block = figure_block(_history())
+    assert _page_figure(figure_page(block, 800, 400, 'light', fit=True))['setup']['fit'] is True
+    assert 'fit' not in _page_figure(figure_page(block, 800, 400, 'light'))['setup']
+
+
+def test_a_reading_grows_to_hold_its_rows(tmp_path):
+    _chrome()
+    from hertzforge.figure import save_views
+
+    psd, spec = _pair()
+    views = figure_block(psd, specification=spec, channel='101Z+')['views']
+    # thirty rows a plot of 120 px cannot hold beside them
+    rows = [{'view': 'reading', 'title': 'Rows', 'rows': [
+        {'label': f'Row {k}', 'text': f'{k}', 'unit': None, 'status': 'info'}
+        for k in range(30)]}]
+    grown = Path(save_views(tmp_path / 'grown.png', views + rows, width=600, height=300,
+                            scale=1))
+    fixed = Path(save_views(tmp_path / 'fixed.png', views + rows, width=600, height=300,
+                            scale=1, fit=False))
+    assert _png_size(fixed) == (600, 300)
+    width, height = _png_size(grown)
+    assert width == 600 and height > 600

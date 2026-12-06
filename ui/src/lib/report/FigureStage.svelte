@@ -18,6 +18,11 @@
 		caption?: string;
 		/** What the figure's maker says under it: a thinned curve, a channel left out. */
 		note?: string;
+		/**
+		 * Grow to the content, `height` then being the height each plot is given rather than the
+		 * stage's: a reading's rows run as long as they need, and the picture is taken of all of it.
+		 */
+		fit?: boolean;
 	}
 
 	interface Props {
@@ -33,6 +38,10 @@
 	const DRAW_MS = 20000;
 
 	const frame = () => new Promise((r) => requestAnimationFrame(() => r(null)));
+
+	const sized = (view: View) => view.view === 'reading' || view.view === 'table' || view.view === 'bars';
+	/** With `fit`, the height each plot gets: the given height shared by the plots, at least 220. */
+	const plotHeight = $derived(Math.max(220, Math.floor(setup.height / Math.max(1, views.filter((v) => !sized(v)).length))));
 
 	/** Every plot's canvas laid out at a size above zero: what uPlot does once it has drawn. */
 	function drawn(): boolean {
@@ -77,7 +86,7 @@
 	{/if}
 {/snippet}
 
-<div class="stage" bind:this={stage} style:width="{setup.width}px" style:height="{setup.height}px" data-testid="figure-stage">
+<div class="stage" class:fit={setup.fit} bind:this={stage} style:width="{setup.width}px" style:height={setup.fit ? undefined : `${setup.height}px`} data-testid="figure-stage">
 	{#if grid}
 		<!-- a table of plots: a row a node, a column a direction (`ReportPage`'s grid) -->
 		<div class="plotgrid" data-testid="figure-grid" style:--columns={Math.max(1, grid.columns.length)} style:--rows={Math.max(1, grid.rows.length)}>
@@ -102,7 +111,7 @@
 	{:else}
 		{#each views as view, i (i)}
 			<!-- a reading's rows and a table take the height they need; a plot the rest -->
-			<div class="view" class:sized={view.view === 'reading' || view.view === 'table' || view.view === 'bars'}>{@render pane(view)}</div>
+			<div class="view" class:sized={sized(view)} style:height={setup.fit && !sized(view) ? `${plotHeight}px` : undefined}>{@render pane(view)}</div>
 			{@render zoneKey(view)}
 		{/each}
 	{/if}
@@ -135,8 +144,14 @@
 		flex-direction: column;
 	}
 
-	.view.sized {
+	.view.sized,
+	.fit .view {
 		flex: none;
+	}
+
+	/* grown to its content: it scrolls no part of itself away */
+	.stage.fit {
+		position: absolute;
 	}
 
 	/* the rows share the stage's height, as the views do outside a grid */
