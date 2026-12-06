@@ -88,6 +88,7 @@
 	import { mark, marked } from './marks.svelte';
 	import { formatCount, formatFixed, formatNumber } from './format';
 	import { amplitudeUnit, linearColors, span as pointSpan } from './points';
+	import { sphereSprite } from './sphere';
 	import { looseRows, splitOnFaces } from './edges';
 	import { homeFit, homePose as poseOf } from './fit';
 	import { StageCamera, isSquare, lookAtFace, turnView } from './projection';
@@ -558,6 +559,16 @@
 	let bodies: Mesh | null = null;
 	/** The view's `points` layers: the nodes no line or face is drawn through, which stay put. */
 	let pointLayers: Points[] = [];
+	/** The sprite a layer of `shape: 'sphere'` draws its points with, made on first use. */
+	let ball: DataTexture | null = null;
+	function ballTexture(): DataTexture {
+		if (!ball) {
+			ball = new DataTexture(sphereSprite(), 64, 64, RGBAFormat, UnsignedByteType);
+			ball.magFilter = ball.minFilter = LinearFilter;
+			ball.needsUpdate = true;
+		}
+		return ball;
+	}
 	/** The view's `segments` layers: free line segments, each layer in its own color, which stay put. */
 	let segmentLayers: LineSegments2[] = [];
 	let bodyShapeAttr: BufferAttribute | null = null;
@@ -1066,7 +1077,8 @@
 			const g = new BufferGeometry();
 			g.setAttribute('position', new BufferAttribute(layer.xyz, 3));
 			g.setAttribute('color', new BufferAttribute(linearColors(layer.colors), 3));
-			const cloud = new Points(g, plain(new PointsMaterial({ size: layer.size, sizeAttenuation: false, vertexColors: true })));
+			const sphere = layer.shape === 'sphere' ? { map: ballTexture(), alphaTest: 0.5 } : {};
+			const cloud = new Points(g, plain(new PointsMaterial({ size: layer.size, sizeAttenuation: false, vertexColors: true, ...sphere })));
 			cloud.frustumCulled = false;
 			pointLayers.push(cloud);
 			scene.add(cloud);
@@ -1717,6 +1729,7 @@
 		orientation?.dispose();
 		bodies?.geometry.dispose();
 		for (const cloud of pointLayers) cloud.geometry.dispose();
+		ball?.dispose();
 		for (const drawn of segmentLayers) drawn.geometry.dispose();
 		frameGroup?.traverse((o) => {
 			if (o instanceof Mesh || o instanceof LineSegments) {
@@ -2172,6 +2185,15 @@
 	<div class="bottom">
 		{#if colors && legend}
 			<div class="legend" aria-label="Color legend">{@render legend()}</div>
+		{:else if view.legend}
+			<!-- the scale the service colored the view on (a comparison's scores), through the colors it used -->
+			<div class="legend" aria-label="Color legend">
+				<div class="ltitle" data-testid="shape3d-legend-title">{view.legend.title}</div>
+				<div class="bar" data-testid="shape3d-legend-bar" style:background="linear-gradient(to right, {view.legend.colors.join(', ')})"></div>
+				<div class="ticks num" data-testid="shape3d-legend-ticks">
+					{#each [view.legend.low, (view.legend.low + view.legend.high) / 2, view.legend.high] as t, i (i)}<span>{formatNumber(t, 3)}</span>{/each}
+				</div>
+			</div>
 		{:else if (moves || stressShown) && colored}
 		<div class="legend" aria-label="Color legend">
 			<div class="ltitle" data-testid="shape3d-legend-title">{legendTitle}</div>

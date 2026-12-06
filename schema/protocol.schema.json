@@ -90,7 +90,8 @@
         "y_min": {"$ref": "#/$defs/arrayRef"},
         "shape": {"enum": ["line", "steps", "law"]},
         "edges": {"$ref": "#/$defs/arrayRef"},
-        "follows": {"type": "integer", "minimum": 0}
+        "follows": {"type": "integer", "minimum": 0},
+        "color": {"type": "string", "pattern": "^#[0-9a-f]{6}$"}
       },
       "if": {"required": ["shape"], "properties": {"shape": {"const": "steps"}}},
       "then": {"required": ["edges"]}
@@ -100,6 +101,7 @@
       "properties": {
         "view": {"const": "spectrum"},
         "title": {"type": "string"},
+        "pane": {"type": "string"},
         "x": {"$ref": "#/$defs/axis"},
         "y": {"$ref": "#/$defs/axis"},
         "series": {"type": "array", "items": {"$ref": "#/$defs/series"}},
@@ -252,6 +254,7 @@
       "properties": {
         "view": {"const": "reading"},
         "title": {"type": "string"},
+        "pane": {"type": "string"},
         "rows": {
           "type": "array",
           "items": {
@@ -282,6 +285,17 @@
       "properties": {
         "view": {"const": "shape3d"},
         "title": {"type": "string"},
+        "pane": {"type": "string"},
+        "place": {"const": "top"},
+        "legend": {
+          "type": "object", "required": ["title", "low", "high", "colors"], "additionalProperties": false,
+          "properties": {
+            "title": {"type": "string"},
+            "low": {"type": "number"},
+            "high": {"type": "number"},
+            "colors": {"type": "array", "items": {"type": "string", "pattern": "^#[0-9a-f]{6}$"}, "minItems": 2}
+          }
+        },
         "unit": {"type": "string"},
         "nodes": {"$ref": "#/$defs/arrayRef"},
         "lines": {"$ref": "#/$defs/arrayRef"},
@@ -318,7 +332,8 @@
           "type": "object", "required": ["xyz", "colors", "size"],
           "properties": {
             "xyz": {"$ref": "#/$defs/arrayRef"}, "colors": {"$ref": "#/$defs/arrayRef"},
-            "size": {"type": "number", "exclusiveMinimum": 0}
+            "size": {"type": "number", "exclusiveMinimum": 0},
+            "shape": {"const": "sphere"}
           }
         }},
         "segments": {"type": "array", "items": {
@@ -474,6 +489,7 @@
       "properties": {
         "view": {"const": "waterfall"},
         "title": {"type": "string"},
+        "pane": {"type": "string"},
         "facing": {"enum": ["perspective", "top", "front"]},
         "x": {"$ref": "#/$defs/axis"},
         "z": {"$ref": "#/$defs/axis"},
@@ -595,6 +611,7 @@
       "properties": {
         "view": {"const": "table"},
         "title": {"type": "string"},
+        "pane": {"type": "string"},
         "columns": {"type": "array", "items": {"type": "string"}},
         "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
         "nested": {"type": "array", "items": {"anyOf": [{"$ref": "#/$defs/tableView"}, {"type": "null"}]}},
@@ -635,7 +652,8 @@
             "op": {"type": "string"},
             "params": {"type": "object"},
             "param": {"type": "string"},
-            "column": {"type": "integer", "minimum": 0}
+            "column": {"type": "integer", "minimum": 0},
+            "current": {"type": "string"}
           }
         }
       }
@@ -834,6 +852,7 @@
         "picks": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "integer", "minimum": 0}}},
         "live": {"const": true},
         "shows": {"const": true},
+        "opens": {"const": true},
         "formats": {"type": "array", "items": {
           "type": "object", "required": ["value", "label", "suffix"], "additionalProperties": false,
           "properties": {"value": {"type": "string"}, "label": {"type": "string"}, "suffix": {"type": "string"}}

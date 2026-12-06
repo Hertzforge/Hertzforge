@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AppState } from '$lib/app/state.svelte';
+import { AppState, paneKey } from '$lib/app/state.svelte';
 import { readConfig } from '$lib/app/config';
 import { RequestError } from '$lib/protocol/client.svelte';
-import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary } from '$lib/protocol/types';
+import type { ActionColumn, ActionRow, OperationDescriptor, ProjectSummary, View } from '$lib/protocol/types';
 
 // The real state class with the service stubbed. `followPreview()` is called by hand where the
 // `$effect` in Analyze.svelte would run it again: what it does given the state is proved here,
@@ -781,6 +781,83 @@ describe('a reading drawn as its form opens', () => {
 	});
 });
 
+describe('a form that opens with its object', () => {
+	// Brandon, 2026-12-06: the views open straight away with the results, and the settings behind
+	// them sit in the action pane to be changed, with no click to reach them (a comparison's Scores)
+	const scores = {
+		id: 'project.set_time_comparison_window',
+		title: 'Scores',
+		workspace: 'transient',
+		modules: ['transient'],
+		outputs: ['shape3d', 'reading'],
+		params: [
+			{ name: 'source', label: 'Comparison', type: 'enum', options_from: 'objects:time_comparison' },
+			{ name: 'start', label: 'Start', type: 'number', default: 0 },
+			{ name: 'stop', label: 'Stop', type: 'number', default: 1 }
+		]
+	} as unknown as OperationDescriptor;
+
+	function picked(opens: boolean) {
+		const app = new AppState(readConfig('?analysis=ws://127.0.0.1:1&control=ws://127.0.0.1:1'));
+		app.workspace = 'transient';
+		const runs: Sent[] = [];
+		const row = { id: scores.id, verb: 'Scores', kind: 'run', ready: true, modules: ['transient'], live: true, shows: true, ...(opens ? { opens: true } : {}), fill: { source: 'C', start: '0', stop: '0.5' } } as unknown as ActionRow;
+		const held = { ...summary, objects: [...summary.objects, { name: 'C', kind: 'time_comparison', records: 3, groups: [], verbs: [] }] } as unknown as ProjectSummary;
+		const request = vi.fn(async (method: string, params: Sent) => {
+			if (method === 'op.run') {
+				runs.push(params);
+				return { views: [{ view: 'reading', title: 'scores', rows: [] }], project: held };
+			}
+			if (method === 'project.actions') return { table: { columns: [{ kinds: ['time_comparison'], current: true, rows: [row] }] } };
+			if (method === 'project.show') return { title: 'shown', views: [], note: '' };
+			return {};
+		});
+		(app.analysis as unknown as { request: unknown }).request = request;
+		Object.defineProperty(app.analysis, 'isOpen', { get: () => true });
+		app.catalog = { operations: [scores] } as never;
+		app.project.summary = held;
+		app.project.selection = { objects: ['C'], records: {}, part: null, anchor: 'C' };
+		return { app, a: app.analyze, runs };
+	}
+
+	it('opens its form as its object is picked, and draws with what it holds', async () => {
+		const { a, runs } = picked(true);
+		await a.loadActions();
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+		expect(a.opId).toBe(scores.id);
+		await vi.waitFor(() => expect(runs.map((r) => r.params?.stop)).toEqual([0.5]));
+	});
+
+	it('opens nothing for a row that does not say so', async () => {
+		const { a, runs } = picked(false);
+		await a.loadActions();
+		expect(a.formOpen).toBe(false);
+		expect(runs).toEqual([]);
+	});
+
+	it('stays closed after Back until another selection is picked', async () => {
+		const { app, a } = picked(true);
+		await a.loadActions();
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+		a.closeForm();
+		app.project.selection = { objects: ['C'], records: { C: [1] }, part: null, anchor: 'C' };
+		await a.loadActions();
+		expect(a.formOpen, 'a station picked under it does not undo Back').toBe(false);
+		app.project.selection = { objects: [], records: {}, part: null, anchor: null } as never;
+		await a.loadActions();
+		app.project.selection = { objects: ['C'], records: {}, part: null, anchor: 'C' };
+		await a.loadActions();
+		await vi.waitFor(() => expect(a.formOpen).toBe(true));
+	});
+
+	it('opens nothing in a module that does not offer it', async () => {
+		const { app, a } = picked(true);
+		app.workspace = 'report';
+		await a.loadActions();
+		expect(a.formOpen).toBe(false);
+	});
+});
+
 describe('a finished run opened in Analysis', () => {
 	const runObjects = ['Channel Table', 'inputs', 'drives', 'Specification', 'Run Record'].map((name) => ({ name, kind: 'time_history', records: 1, groups: ['run'], verbs: [] }));
 	function runApp(start: ProjectSummary | null) {
@@ -1268,6 +1345,31 @@ describe('a row picked in a table the selection shows', () => {
 		const views = (made.a.shown as unknown as { views: { title: string; rows?: unknown }[] }).views;
 		expect(views.map((v) => v.title)).toEqual(['station 2', 'scores', 'summary 2']);
 		expect(views[1].rows).toEqual([['1'], ['2']]);
+	});
+});
+
+// A station clicked on a time comparison's geometry in what the selection shows drew nothing: the
+// shell ran a 3-D view's click only on a form's reading.
+describe('a click in the 3-D view the selection shows', () => {
+	it("runs the view's pick with what was clicked and draws every view answered", async () => {
+		const made = make();
+		const sent: unknown[] = [];
+		(made.app.analysis as unknown as { request: unknown }).request = vi.fn(async (method: string, params: unknown) => {
+			sent.push([method, params]);
+			return { views: [{ view: 'shape3d', title: 'map 2' }, { view: 'table', title: 'scores 2', columns: [], rows: [] }] };
+		});
+		made.a.shown = { title: 'C', note: '', views: [{ view: 'shape3d', title: 'map 1' }, { view: 'table', title: 'scores 1', columns: [], rows: [] }] } as never;
+		await made.a.pickInShown({ op: 'project.time_comparison', params: { comparison: 'C', node: '' } }, { node: '7' });
+		expect(sent).toEqual([['op.run', { op: 'project.time_comparison', params: { comparison: 'C', node: '7' } }]]);
+		const views = (made.a.shown as unknown as { views: { title: string }[] }).views;
+		expect(views.map((v) => v.title)).toEqual(['map 2', 'scores 2']);
+	});
+});
+
+describe('the key a pane is folded by', () => {
+	it("is the service's name for the pane, or else what its title lists", () => {
+		expect(paneKey({ view: 'spectrum', title: '2641Z-: TRAC 0.878', pane: 'comparison.traces' } as unknown as View)).toBe('comparison.traces');
+		expect(paneKey({ view: 'table', title: 'Nodes of Plate' } as unknown as View)).toBe('Nodes');
 	});
 });
 

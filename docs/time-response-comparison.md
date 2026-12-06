@@ -76,8 +76,10 @@ and a double-click names the group. The group listed first in
 the tree is the test; Swap test and model makes the other one the test, which changes sTRAC and the
 RMS ratio and leaves TRAC alone. The form opens
 on its preview: the score table, one row a station with its TRAC, sTRAC, correlation and RMS
-ratio; the first station's two traces, the test solid and the model dashed, with the scoring
-window marked; and the summary. Pick a row in the table to draw that station. Turn off Score the
+ratio; the first station's two traces, both solid, the test's in teal and the model's in
+green, two colors far enough apart in lightness to read apart with any color vision, with the
+scoring window marked; and the summary. Several stations drawn together each take a color of
+their own, the model's trace dashed in it. Pick a row in the table to draw that station. Turn off Score the
 whole shared clock to give the window as TRAC start and TRAC end, in seconds.
 
 Apply adds a Time Response Comparison to the project: the paired traces on their shared clock,
@@ -89,7 +91,9 @@ it to draw those stations together. The comparison is derived from its two sourc
 marked out of date when either one changes and Recompute works it out again from the same pairs,
 keeping its window; it follows a source that is renamed.
 
-Scores, in the action table, is the comparison's form. TRAC start and TRAC end set the scoring
+Scores is the comparison's form, and it opens in the action table as soon as the comparison is
+picked, so the views come up with their settings beside them; Back closes it until something else
+is picked. TRAC start and TRAC end set the scoring
 window in seconds, kept on the comparison as they are typed or as the window's edges are dragged
 on the plot. Geometry correlation says how the scores are drawn on the geometry the comparison is
 linked with (Off, TRAC or sTRAC points, contour or smooth contour), and FEM overlay picks a finite
@@ -99,12 +103,23 @@ off its form, and its summary says to link one.
 ## Scores on the geometry
 
 Link the comparison with the test's geometry and its reading opens with the scores drawn on it,
-titled with the average: each station a point at its node, colored by its TRAC from 0 to 1 on the
+titled with the average: each station a shaded ball at its node, the same size on screen at any zoom, colored by its TRAC from 0 to 1 on the
 app's color scale. A station with no score is gray, the picked station is drawn larger, and the
 note gives the mean over the stations scored and how many stations are not on the geometry. sTRAC
 is colored about its ideal of 1, out to the station farthest from 1 and never narrower than 0.95
-to 1.05, so a set of gains close to 1 still shows which stations are off. Click a station to draw
-its traces; a node that holds more than one station steps to the next on each click.
+to 1.05, so a set of gains close to 1 still shows which stations are off. A color bar under the
+view gives the scale. Click a station to draw its traces and select its row in the score table; a
+node that holds more than one station steps to the next on each click.
+
+With the geometry drawn, the reading puts it across the top, the traces and the stage under it, and
+the score table in a column beside them. The summary is left out, since the view's title gives the
+mean and its note how many stations were scored. Each pane has a Hide button that folds it to
+its title so the others in its column take the room: hide the traces or the stage to give the
+geometry the height, and it stays hidden as other stations are picked. Where the frame is wide
+enough for the two columns, the panes are sized by dragging the dividers between them, and the
+columns by dragging the one between the columns; a double click on a divider puts its panes back at
+their default sizes. The sizes are kept for the next time the comparison is picked. On a narrow
+frame the panes are stacked at fixed heights and the frame scrolls.
 
 A finite element model of the same structure, in the same frame, picked as FEM overlay, is drawn
 gray and see-through under the points. A contour colors the model instead: each of its nodes takes

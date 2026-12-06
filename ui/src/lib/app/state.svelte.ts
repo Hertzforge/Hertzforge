@@ -75,7 +75,7 @@ import { defaultValues, hasObjectsFor, objectKinds, objectVerb, reconcile, resca
 import { baseName, confirmFirst, desktopRunFiles, printsInBrowser } from '$lib/project/files';
 import { RunLogState } from '$lib/runlog/store.svelte';
 import { readConfig, type ShellConfig } from './config';
-import { ANALYSIS, canOpen, isWorkspace, moduleOf, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
+import { ANALYSIS, canOpen, isWorkspace, moduleOf, offeredIn, shownWorkspaces, STUDIES, type WorkspaceInfo } from './workspaces';
 
 /** The options a row offers by name for a param that has none of its own, valued as the param is typed. */
 export function offered(param: ParamDescriptor, words: Record<string, string>): ParamOption[] {
@@ -144,6 +144,8 @@ class AnalyzeState {
 	private joined: string | null = null;
 	private showSeq = 0;
 	private actionSeq = 0;
+	/** The selection a row that `opens` was last opened for: closed with Back, it stays closed until the selection changes. */
+	private openedFor: string | null = null;
 
 	constructor(private readonly app: AppState) {
 		app.analysis.on('op.progress', (data) => {
@@ -519,6 +521,14 @@ class AnalyzeState {
 				const row = current?.rows.find((r) => r.id === this.opId && r.ready);
 				if (row) this.followRow(row);
 				else this.closeForm();
+			}
+			// a form that opens with its object (a comparison's Scores) is opened once per selection,
+			// so the views come with their settings beside them and Back is not undone by a pick
+			const picked = JSON.stringify(selection.objects);
+			if (picked !== this.openedFor) {
+				this.openedFor = picked;
+				const opens = current?.rows.find((r) => r.opens && r.ready && offeredIn(r, this.app.workspace));
+				if (opens && current && !this.formOpen) void this.perform(opens, current);
 			}
 		} catch (err) {
 			if (seq === this.actionSeq) this.actions = null;
@@ -987,6 +997,19 @@ class AnalyzeState {
 		}
 	}
 
+	/** A click in the 3-D view of what the selection shows (a station on a time comparison's geometry): its operation runs with what was clicked, and the views answered take the selection's. */
+	async pickInShown(pick: { op: string; params: Record<string, unknown> }, patch: Record<string, unknown>): Promise<void> {
+		const was = this.shown;
+		if (!was) return;
+		try {
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: pick.op, params: { ...pick.params, ...patch } }, { timeoutMs: RUN_TIMEOUT_MS });
+			if (this.shown !== was) return;
+			this.shown = { ...was, views: res.views };
+		} catch (err) {
+			this.runError = message(err);
+		}
+	}
+
 	/**
 	 * The gimbal on what the selection shows (a solid picked in the tree) let go: its operation
 	 * runs, and the selection is shown again, the gimbal where the solid now is.
@@ -1285,6 +1308,11 @@ function readFolded(): string[] {
 /** What a table lists, the part of its title before " of ": the key it is folded by. */
 export function foldKey(title: string): string {
 	return title.split(' of ')[0];
+}
+
+/** The key a pane is folded by: the name the service gives it (`pane`), or what its title lists. */
+export function paneKey(view: View): string {
+	return 'pane' in view && view.pane ? view.pane : foldKey(view.title);
 }
 
 /** A value typed into a column shown in the display units, taken back to SI as the column's `to_si` says. */

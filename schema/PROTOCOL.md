@@ -67,6 +67,12 @@ error from the hardware and Random methods carries a `reason` (see "Refusals" be
 Every result and every live event carries `views`, a list the shell renders with its shared viz
 kit. Services never send pixels and the shell never computes the numbers.
 
+When a selection shows several views, or a reading holds a 3-D view with a `place`, each view is a
+pane with a Hide button that folds it to its title so the others take the frame. The shell
+remembers a fold by the view's `pane` (optional, a string), or else by its title up to " of ". A
+view whose title follows what is picked sends a `pane`, so a pick does not open a pane that was
+hidden: a time comparison's traces are titled with the station drawn.
+
 **`spectrum`** (also used for any x-y line data)
 
 ```
@@ -75,7 +81,7 @@ kit. Services never send pixels and the shell never computes the numbers.
  "y":{"label":"PSD","unit":"g²/Hz","scale":"log"|"linear"},
  "series":[{"name":"...","role":"measured"|"reference"|"tolerance"|"abort"|"limit"|"drive"|"other",
             "x":{"$array":..},"y":{"$array":..},
-            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0}],
+            "shape":"line"|"steps"|"law", "edges":{"$array":..}, "follows":0, "color":"#2a788e"}],
  "link":"frequency",
  "regions":[{"x0":0.5,"x1":0.9,"kind":"frame"|"cut","label":"..."}],
  "handles":[{"series":0,"x":100.0,"decibels":3.0,"label":"...","op":"...","params":{...}}]}
@@ -128,6 +134,11 @@ specification's band edges are dragged (`project.set_band_edge`).
 `follows` (optional) is the index, in this view's `series`, of the measurement a curve follows:
 a model's prediction of it, such as an FRF synthesized from fitted modes. A follower is drawn
 dashed in its measurement's color, above it, and left out of the legend. It names an earlier series that is not itself a follower.
+
+`color` (optional, `#rrggbb`) draws a curve in that color instead of its role's, keeping the role's
+line style; a color the user gives the line in the legend still wins. A time comparison sends the
+test's trace and the model's of one station in two colors far apart on the viridis scale, both
+solid, so the two differ in lightness as well as hue and read apart with any color vision.
 
 `shape` (optional, default `line`) says how the points mean to be drawn, and the service that
 computed the data decides it. Spectral content is plotted the way it is calculated:
@@ -260,6 +271,12 @@ pick's `to_si` (`[scale, offset]`, absent where the view's unit is already meter
 
 A `shape3d` with `opacity` (below 1) opens with its surface that see-through, so places marked on
 surfaces inside the model show; the view's own slider changes it after.
+
+A `shape3d` colored by a value carries `legend` (`{"title","low","high","colors"}`): the shell draws
+a color bar titled `title`, running through `colors` (`#rrggbb`, evenly spaced) from `low` to
+`high`, the scale the service colored the view with. A time comparison's scores on its geometry
+send one. With `"place":"top"` the 3-D view is drawn across the top of the plots that come with
+it, the tables and readings in a column beside them, in place of the 3-D view down the left.
 
 A `point` click sends `x`, `y` and `z` in the view's unit: where it lands on the model's surface,
 on the model's plane when the model is flat, or else at the depth of the node nearest it. A
@@ -582,7 +599,10 @@ that are not tables take the places of the ones beside the table. The coordinate
 it: `project.view_entities` with `cs`, which puts the arrows and rings (`gizmo`) on the system of
 the row picked. A time comparison's score table has it too, with no `edit`: its rows are picked
 though nothing in them is typed, and `station` draws that station's two traces over each other
-(`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one). Typing in the row's origin or rotation cells and dragging the arrows and rings do
+(`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one).
+`current` (optional) is the cell in `column` of the row the views answered are drawn for: the shell
+selects that row without running `op` again, so a station clicked on the geometry is the row
+highlighted. Typing in the row's origin or rotation cells and dragging the arrows and rings do
 the same thing, and each answers with the table and the gizmo where the system now is. A click in
 the view places a node or a coordinate system only in the views of `project.add_node` and
 `project.add_coordinate_system`, which preview; the table's views carry no `pick` for them. A
@@ -938,7 +958,8 @@ from each model's catalog shape and size, `nodes` f32 [P, 3] in the geometry's c
 `project.sensors` draws its view's sensors the same way. A geometry's nodes that no line, face or solid element
 uses are drawn as `points`: a list of layers, each `xyz` f32 [P, 3] in the view's coordinates,
 `colors` u8 [P, 3] (sRGB) and `size`, a point's width on screen in pixels. The points stay put and
-are framed with the model. Free line segments over the model are `segments`, a list of layers, each `xyz`
+are framed with the model. A layer with `"shape": "sphere"` draws each point as a shaded ball of
+that width instead of a square; a time comparison's scores are drawn so. Free line segments over the model are `segments`, a list of layers, each `xyz`
 f32 [2K, 3] in the view's coordinates (segment k from row 2k to row 2k + 1) and one `color` [r, g, b]
 (sRGB); they stay put, are drawn over the surface and are framed with the model. Project onto Basis
 DOFs draws the node pairs its projection matched this way. A node in a one-node element takes the element's color, so the points
@@ -1022,7 +1043,7 @@ operation that reads an object whole whatever is picked under it says why in the
 
 The first column has `"current": true` and is the selection; each other column is the selection with one
 more object of the last type in its `kinds`, `"*"` meaning any object. A row is
-`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
+`{"id","verb","kind","ready","reason"?,"modules"?,"fill"?,"candidates"?,"part"?,"omit"?,"instant"?,"picks"?,"live"?,"shows"?,"opens"?,"labels"?,"formats"?,"under"?,"open"?}`. `kind` is `group`
 for a row that is not an action and holds the ones `under` it, `default`
 for what the selection draws by itself (`id` starting `show.`), `run` for an operation (`id` is the
 operation's) or another of a lone shape set's views (`id` starting `show.`), and `self` for an act on the selection that is not an operation (`id` starting
@@ -1047,7 +1068,7 @@ geometry named Geometry (then Geometry (2) and on) in the display system's lengt
 `unit` names another, and the shell picks it; so is New Channel Table, named Channel Table. A row with `picks`, records by object, runs nothing: the shell picks those records in the tree and shows the selection. Drive Points on an FRF or a density has it, the records measured at their own reference among those picked (every record when the object is picked whole), and is not ready, with its reason, when there are none. One solid picked offers its shape's Add as `Edit`, with
 `"live": true` and `fill` holding the solid's own values (lengths in the display units) and its id in
 `solid`; run with `solid` set, an Add changes that solid instead of adding one, only what differs from
-it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
+it, and a live form is run each time a changed field is left, with no Apply button. Averaging's row is live too: each change to its form is stored on the time history as it is made. So is Truncation's, whose operation also `commits`: a changed field left, or its span let go on the plot, stores the span (run with `keep` false), and its form keeps an Apply button, which runs it with `keep` true and adds the truncated history. A row with `"opens": true` is opened by the shell as soon as its object is picked alone, with no click, so its settings sit beside the views the selection draws (a time comparison's Scores); closed with Back, it stays closed until another selection is picked. A live row with `"shows": true` is a reading that changes nothing (Wavelet): the shell runs it as its form opens, again each time a changed field is left, and again when a change of picks fills it differently. Edit Solid stays for
 booleans and patterns. A solid added, edited or picked is drawn in the view's `bodies`, in its own
 color, with the gimbal (`gizmo`) on it. A row's `omit` names params its form leaves out, because the tree's picks fill them (above) or because they
 do not apply to what is picked: Set Properties on element groups with no shells is not asked for a

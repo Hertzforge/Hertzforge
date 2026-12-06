@@ -112,6 +112,8 @@ export interface Series {
 	y_min?: NumericArray;
 	/** Index of the series this one follows: a model's prediction of that measurement. */
 	follows?: number;
+	/** A color the service gives the curve (#rrggbb), in place of its role's; its line style stays the role's. */
+	color?: string;
 }
 
 export type SeriesShape = 'line' | 'steps' | 'law';
@@ -119,6 +121,8 @@ export type SeriesShape = 'line' | 'steps' | 'law';
 export interface SpectrumView {
 	view: 'spectrum';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	x: Axis;
 	y: Axis;
 	series: Series[];
@@ -205,6 +209,8 @@ export interface ReadingRow {
 export interface ReadingView {
 	view: 'reading';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	rows: ReadingRow[];
 }
 
@@ -274,6 +280,12 @@ export interface ElementValues {
 export interface Shape3DView {
 	view: 'shape3d';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
+	/** 'top': drawn across the top of the plots that come with it, the tables and readings in a column beside them. */
+	place?: 'top';
+	/** A color bar: `title`, and `colors` evenly spaced from `low` to `high`, the scale the view was colored on. */
+	legend?: { title: string; low: number; high: number; colors: string[] };
 	unit: string;
 	/** f32 [N, 3]. */
 	nodes: Float32Array;
@@ -309,9 +321,10 @@ export interface Shape3DView {
 	 * Free points over the model in its own coordinates, in layers: the nodes of a geometry that no
 	 * line or face is drawn through (measured points, a cloud from a laser scan, nodes alone).
 	 * `xyz` f32 [P, 3], `colors` u8 [P, 3] each point's sRGB, `size` the point's width on screen
-	 * in pixels. They stay put and are framed with the model.
+	 * in pixels. They stay put and are framed with the model. A layer of `shape: 'sphere'` draws each
+	 * point as a shaded ball of that width instead of a square (a time comparison's scores).
 	 */
-	points?: { xyz: Float32Array; colors: Uint8Array; size: number }[];
+	points?: { xyz: Float32Array; colors: Uint8Array; size: number; shape?: 'sphere' }[];
 	/**
 	 * Free line segments over the model in its own coordinates, in layers: `xyz` f32 [2K, 3], segment k
 	 * from row 2k to row 2k + 1, and one sRGB `color` per layer. They stay put, are drawn over the
@@ -443,6 +456,8 @@ export interface WaterfallView {
 	/** The view it opens in; a coherence opens on the map, seen from above. */
 	facing?: 'perspective' | 'top' | 'front';
 	view: 'waterfall';
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	title: string;
 	x: Axis;
 	z: Axis;
@@ -569,6 +584,8 @@ export interface SdmView {
 export interface TableView {
 	view: 'table';
 	title: string;
+	/** The name the shell remembers this pane's fold by, where its title follows what is picked; else the title up to " of ". */
+	pane?: string;
 	columns: string[];
 	/** One cell per column, as text. */
 	rows: string[][];
@@ -587,7 +604,14 @@ export interface TableView {
 	 * and the views it answers with that are not tables take the others' places (a coordinate
 	 * system's row puts the arrows and rings on it).
 	 */
-	select?: { op: string; params: Record<string, unknown>; param: string; column: number };
+	select?: {
+		op: string;
+		params: Record<string, unknown>;
+		param: string;
+		column: number;
+		/** The cell in `column` of the row the views answered are drawn for: selected without running `op` again. */
+		current?: string;
+	};
 	/** The rows selected are marked, each by its cell in `column`, with every view of the same `link` (a 3-D view's nodes). */
 	marks?: { link: string; column: number };
 }
@@ -824,6 +848,8 @@ export interface ActionRow {
 	live?: true;
 	/** A live form that only reads: it runs as it opens, and again after each change and each new pick, with no Apply (Wavelet). */
 	shows?: true;
+	/** Opens as its object is picked alone, with no click, beside the views the selection draws (a comparison's Scores). */
+	opens?: true;
 	/** Export: the formats this object can be written in. */
 	formats?: ExportFormat[];
 	/** The words a param's options read in this row, by param and option value (Project's directions, named after the two sets); for a param with no options of its own, the options it offers (Wavelet's records). */

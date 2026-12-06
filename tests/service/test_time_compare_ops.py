@@ -57,7 +57,10 @@ def test_the_preview_scores_every_station_draws_the_first_and_adds_nothing(proje
     assert [view['view'] for view in views] == ['spectrum', 'waterfall', 'table', 'reading']
     plot, _stage, table, reading = views
     assert [s['name'] for s in plot['series']] == ['101X+ Test', '101X+ Model']
-    assert plot['series'][1]['follows'] == 0
+    # the test's trace and the model's in two solid colors far apart on viridis, both listed
+    assert [(s.get('color'), s.get('follows')) for s in plot['series']] == [('#2a788e', None),
+                                                                             ('#7ad151', None)]
+    assert 'dashed' not in plot['title']
     assert plot['title'].startswith('101X+: TRAC 1.000, sTRAC -0.500')
     assert plot['y']['unit'] == 'm/s²'
     assert plot['regions'] == [{'x0': 0.0, 'x1': 0.999, 'kind': 'span',
@@ -155,7 +158,7 @@ def test_apply_saves_the_comparison_and_draws_its_reading(project, validate):
     assert table['select'] == {'op': 'project.time_comparison',
                                'params': {'comparison': 'Time Response Comparison',
                                           'correlation': 'trac_points', 'fem': '', 'node': ''},
-                               'param': 'station', 'column': 0}
+                               'param': 'station', 'column': 0, 'current': '1'}
 
 
 def test_a_saved_comparison_picked_in_the_tree_draws_the_stations_picked_under_it(project,
@@ -174,6 +177,10 @@ def test_a_saved_comparison_picked_in_the_tree_draws_the_stations_picked_under_i
     assert [s['name'] for s in both[0]['series']] == ['101X+ Test', '101X+ Model',
                                                       '102Z- Test', '102Z- Model']
     assert both[0]['title'].startswith('2 of 2 picked stations')
+    # several stations: each its own color, its model dashed in it
+    assert [s.get('follows') for s in both[0]['series']] == [None, 0, None, 2]
+    assert not any('color' in s for s in both[0]['series'])
+    assert both[0]['title'].endswith('Test solid and Model dashed')
 
 
 def test_scoring_window_is_kept_and_the_form_opens_on_it(project):
@@ -196,11 +203,14 @@ def test_the_action_table_offers_trac_beside_two_histories_and_scores_for_a_comp
         project):
     rows = _rows(action_table(project, ['Test', 'Model'], {}))
     assert rows['TRAC Overlay']['ready']
+    assert not any(row.get('opens') for row in rows.values())
     assert rows['TRAC Overlay']['fill']['first'] == 'Test'
     name = project.compare_time_histories('Test', 'Model')
     rows = _rows(action_table(project, [name], {}))
     assert rows['Scores']['id'] == 'project.set_time_comparison_window'
     assert rows['Scores']['live'] and rows['Scores']['shows'] and rows['Edit Pairs']['ready']
+    # its form opens as the comparison is picked, beside the views it draws; nothing else does
+    assert [verb for verb, row in rows.items() if row.get('opens')] == ['Scores']
     # it is drawn as it opens, so it opens on the window held, not on a field's default
     held = project[name]
     assert (rows['Scores']['fill']['start'], rows['Scores']['fill']['stop']) == (
@@ -293,7 +303,7 @@ def test_every_history_of_two_groups_picked_offers_trac_with_each_group_a_set():
                            'first_records': '', 'second_records': ''}
     assert set(row['omit']) == set(row['fill'])
     plot, _stage, table, reading = run(project, 'project.compare_time_histories', **row['fill'])
-    assert plot['title'].endswith('test.unv solid and model.unv dashed')
+    assert [s['name'] for s in plot['series']] == ['1X+ Test 1X+', '1X+ Model 1X+']
     assert [cells[1] for cells in table['rows']] == ['1X+', '2X+', '3X+']
     assert reading['title'] == 'Preview: test.unv against model.unv'
 
@@ -304,7 +314,7 @@ def test_swap_makes_the_second_group_the_test():
     _plot, _stage, before, _reading = run(project, 'project.compare_time_histories', **fill)
     plot, _stage, table, _reading = run(project, 'project.compare_time_histories', **fill,
                                         swap=True)
-    assert plot['title'].endswith('model.unv solid and test.unv dashed')
+    assert [s['name'] for s in plot['series']] == ['1X+ Model 1X+', '1X+ Test 1X+']
     # TRAC, the correlation's square, is the same either way; sTRAC and the RMS ratio are not
     assert [row[3] for row in table['rows']] == [row[3] for row in before['rows']]
     assert (before['rows'][0][4], table['rows'][0][4]) == ('-0.500', '-2.000')
@@ -437,6 +447,11 @@ def test_the_map_draws_each_station_colored_by_its_score_titled_with_the_mean(ma
     assert view['note'] == (f'Mean TRAC {np.mean(traces):.3f} over 2 stations; colored from 0 '
                             f'(purple) to 1 (yellow), unscored gray.')
     assert 'element_colors' not in view and 'pick' not in view
+    # the color bar runs through the colors the stations were drawn with, on the same scale
+    assert view['legend']['title'] == 'TRAC'
+    assert (view['legend']['low'], view['legend']['high']) == (0.0, 1.0)
+    assert view['legend']['colors'][0] == '#440154'
+    assert view['legend']['colors'][-1] == '#fde725'
 
 
 def test_strac_is_centered_on_one_out_to_the_largest_gain_error(mapped):
@@ -447,6 +462,8 @@ def test_strac_is_centered_on_one_out_to_the_largest_gain_error(mapped):
     # sTRAC 1 at the first station and 0.5 at the second: 1 is the middle of 0.5 to 1.5
     assert view['title'] == 'Average sTRAC: 0.750'
     assert 'colored from 0.5 (purple) to 1.5 (yellow)' in view['note']
+    assert view['legend']['title'] == 'sTRAC'
+    assert (view['legend']['low'], view['legend']['high']) == pytest.approx((0.5, 1.5))
     assert view['points'][-1]['colors'].tolist() == [[33, 145, 140], [68, 1, 84]]
     assert score_scale('strac', np.array([0.9, 1.24, np.nan])) == pytest.approx((0.76, 1.24))
     # near-perfect gains are not stretched across the whole scale by their scatter
@@ -539,8 +556,8 @@ def test_scores_draw_the_linked_geometry_first_its_stations_pickable(mapped, val
     mapped.link('Rig', NAME)
     views, _notes = show._alone(mapped, NAME, [])
     wire_views(views, validate)
-    assert [view['view'] for view in views] == ['shape3d', 'spectrum', 'waterfall', 'table',
-                                                'reading']
+    # the map's title and note give the mean and the stations scored, so no summary
+    assert [view['view'] for view in views] == ['shape3d', 'spectrum', 'waterfall', 'table']
     shown = views[0]
     assert shown['pick'] == {'op': 'project.time_comparison',
                              'params': {'comparison': NAME, 'correlation': 'trac_points',
@@ -553,9 +570,38 @@ def test_scores_draw_the_linked_geometry_first_its_stations_pickable(mapped, val
     np.testing.assert_array_equal(shown['lines'], [[2, 3]])  # the rig's beam, past the two
     # the current station drawn larger than the rest
     assert [layer['size'] for layer in shown['points'][-2:]] == [14, 24]
+    # the scores are balls, not the squares a geometry's loose nodes are drawn as
+    assert [layer.get('shape') for layer in shown['points'][-2:]] == ['sphere', 'sphere']
     np.testing.assert_array_equal(shown['points'][-1]['xyz'], [[0, 0, 0]])
     second, _notes = show._alone(mapped, NAME, [2, 3])
     np.testing.assert_array_equal(second[0]['points'][-1]['xyz'], [[1, 0, 0]])
+
+
+def test_scores_name_their_panes_and_put_the_geometry_across_the_top(mapped):
+    mapped.link('Rig', NAME)
+    views = scores(mapped)
+    assert [view.get('pane') for view in views] == [
+        'comparison.geometry', 'comparison.traces', 'comparison.stage', 'comparison.scores']
+    assert views[0]['place'] == 'top'
+    # the panes keep their names when the station and the window change their titles
+    other = scores(mapped, station=2, start=0.1)
+    assert other[1]['title'] != views[1]['title'] and other[3]['title'] != views[3]['title']
+    assert [view.get('pane') for view in other] == [view.get('pane') for view in views]
+    # a comparison with no geometry has no 3-D view to place, and its panes keep their names
+    off = scores(mapped, correlation='off')
+    assert [view.get('pane') for view in off] == ['comparison.traces', 'comparison.stage',
+                                                  'comparison.scores', 'comparison.summary']
+
+
+def test_the_table_says_which_row_the_views_are_drawn_for(twice):
+    views = run(twice, 'project.time_comparison', comparison=NAME, node='2')
+    assert views[3]['select']['current'] == '3'
+    first = run(twice, 'project.time_comparison', comparison=NAME, station=2)
+    assert first[3]['select']['current'] == '2'
+    # several stations drawn: no one row is the current one
+    several, _notes = show._alone(twice, NAME, [0, 2])
+    assert several[1]['title'].startswith('2 of 2 picked stations')
+    assert 'current' not in several[3]['select']
 
 
 def test_each_geometry_correlation_draws_what_it_names(mapped):
@@ -647,3 +693,14 @@ def test_scores_keep_a_window_only_when_it_changes(mapped):
     scores(mapped, start=0.1, stop=0.5, correlation='off')
     assert (mapped[NAME].start, mapped[NAME].stop) == (0.1, 0.5)
     assert mapped.journal[-1] == f"project.set_time_comparison_window('{NAME}', 0.1, 0.5)"
+
+
+def test_the_map_says_how_many_of_its_stations_are_scored(mapped):
+    mapped['Model'].ordinate[1] = 0.0
+    mapped.compare_time_histories('Test', 'Model')
+    name = list(mapped)[-1]
+    mapped.link('Rig', name)
+    shown = run(mapped, 'project.time_comparison', comparison=name)[0]
+    assert shown['view'] == 'shape3d'
+    assert shown['note'].startswith('Mean TRAC 1.000 over 1 of 2 stations;')
+

@@ -191,3 +191,15 @@ export function removedIds(known: readonly (readonly string[] | undefined)[], co
 export function pickable(view: Pick<TableView, 'edit' | 'select'>, canEdit: boolean, canPickRows: boolean): boolean {
 	return (canEdit && !!view.edit) || (canPickRows && !!view.select);
 }
+
+/**
+ * The row to select for a table's `select.current`, the row the views beside it are drawn for:
+ * null when no row is current, when the one row selected is it already, or when no row holds it.
+ */
+export function currentRow(view: Pick<TableView, 'select'>, rows: (string[] | undefined)[], selected: { r0: number; r1: number } | null): number | null {
+	const pick = view.select;
+	if (pick?.current === undefined) return null;
+	if (selected && selected.r0 === selected.r1 && rows[selected.r0]?.[pick.column] === pick.current) return null;
+	const row = rows.findIndex((cells) => cells?.[pick.column] === pick.current);
+	return row < 0 ? null : row;
+}

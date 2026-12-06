@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DRAWN_FROM, drawnRows, flagOn, scrollFor, tableHtml, TALLEST } from './table';
-import { blockText, fillTargets, numeric, openedAtFirst, parseTsv, pasteTargets, pickable, removedIds, spanned, tableText, toggled } from './table';
+import { blockText, currentRow, fillTargets, numeric, openedAtFirst, parseTsv, pasteTargets, pickable, removedIds, spanned, tableText, toggled } from './table';
 
 describe('table', () => {
 	it('reads numbers as numbers and words as words', () => {
@@ -151,4 +151,17 @@ describe('pickable', () => {
 		expect(pickable({ edit }, false, true)).toBe(false);
 		expect(pickable({}, true, true)).toBe(false);
 	});
+
+	// a station clicked on a comparison's geometry draws its traces; the table beside them selects
+	// that station's row, which it is told by `select.current`, not by a row picked in it
+	it("selects the row the views beside it are drawn for, and leaves a selection that is that row", () => {
+		const view = { select: { op: 'o', params: {}, param: 'station', column: 0, current: '3' } };
+		const rows = [['1', 'a'], ['2', 'b'], ['3', 'c']];
+		expect(currentRow(view, rows, null)).toBe(2);
+		expect(currentRow(view, rows, { r0: 0, r1: 0 })).toBe(2);
+		expect(currentRow(view, rows, { r0: 2, r1: 2 })).toBeNull();
+		expect(currentRow({ select: { ...view.select, current: '9' } }, rows, null)).toBeNull();
+		expect(currentRow({ select: { op: 'o', params: {}, param: 'station', column: 0 } }, rows, null)).toBeNull();
+	});
 });
+
