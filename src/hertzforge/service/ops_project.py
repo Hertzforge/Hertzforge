@@ -625,6 +625,15 @@ def expand(project: Any, params: dict[str, Any]) -> list[dict]:
         rows.append(v.row('Gauges', f'{len(gauges)} strain channel'
                           f'{"" if len(gauges) == 1 else "s"} read on {report.basis}\'s model',
                           None, 'info'))
+    if report.flexibility_of:
+        held = project[report.flexibility_of]
+        rows.append(v.row('Residual', f'added: the modes {report.flexibility_of} does not hold '
+                          f'(above {float(np.max(held.frequency)):.4g} Hz), from its model', None,
+                          'info'))
+    elif project.has_residual(str(report.basis)):
+        rows.append(v.row('Residual', f'not added: {source} was synthesized without it; pick '
+                          'the Residual under the set when synthesizing to carry it', None,
+                          'info'))
     if projection:
         rows.append(v.row('Shapes', f'projected: {projection.get("matched")} of '
                           f'{projection.get("total")} channels matched a node', None, 'info'))

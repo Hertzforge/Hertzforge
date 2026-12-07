@@ -22,6 +22,7 @@ else shows each object on its own, and the note says what was left out.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -1265,17 +1266,23 @@ def _driven_selection(project: Any, objects: list[str], records: dict[str, list[
 
 
 def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
-            prefs: dict[str, Any]) -> tuple[list[dict], list[str]] | None:
+            prefs: dict[str, Any], residual: Iterable[str] = ()
+            ) -> tuple[list[dict], list[str]] | None:
     """Modal FRFs, a channel table with a force reference and a geometry: the operating
     deflection shape of a force at that reference. At the line the plot's frequency line stands on, each
     mode's shape scaled by its modal FRF and its shape value at the drive, summed
     (`Project.driven_modes`), at every DOF the shape set has on the geometry, so no FRF
     is made for any of them (`deform.ModalOdsDeflection`). The records picked are the
     modes included: without the rigid-body modes, displacement at 0 Hz is the elastic
-    static deflection. `prefs.drive` picks among several force references. None for any
-    other selection."""
+    static deflection of the modes kept. Modal FRFs that carry their set's residual add it,
+    picked whole or with their Residual (`residual` names those whose Residual is picked):
+    one more row of the deflection, the residual column at the drive, whose coordinate is
+    (i omega)^p in the modal FRFs' quantity, so at 0 Hz in displacement the shape is the
+    whole model's static deflection. `prefs.drive` picks among several force references.
+    None for any other selection."""
     from hertzforge.core.geometry import point_extent
-    from hertzforge.deform import modal_ods_deflection
+    from hertzforge.core.modal_frf import MOTION_POWERS
+    from hertzforge.deform import ModalOdsDeflection, modal_ods_deflection
     from hertzforge.drawing.viz.geometry import (
         dof_arrow_length,
         dof_arrow_solids,
@@ -1298,6 +1305,26 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
         deflection = modal_ods_deflection(geometry, project[basis], driven)
     except (TypeError, ValueError) as refusal:
         return [], [f'{modal}: {refusal}']
+    with_residual = (project.modal_residual(modal) == basis
+                     and (picked is None or modal in set(residual)))
+    left_out = ''
+    if with_residual:
+        try:
+            kept, column = project._residual_columns(basis, table, [drive])
+        except ValueError as refusal:
+            kept, left_out = [], f'the residual is not added: {refusal}'
+        if kept:
+            shapes = project[basis]
+            turn = (2j * np.pi * np.asarray(driven.lines, dtype=float)) ** MOTION_POWERS[
+                driven.quantity]
+            deflection = ModalOdsDeflection(
+                geometry, shapes.coordinate,
+                np.vstack([np.real(np.asarray(shapes.shape_matrix))[driven.modes],
+                           column[:, 0][np.newaxis, :]]),
+                np.vstack([driven.coordinates, turn[np.newaxis, :]]))
+        elif not left_out:
+            left_out = f'the residual is not added: {drive} matched no node of the model'
+        with_residual = bool(kept)
     if not len(deflection.rows):
         return [], [f'{modal}: {basis} has no DOF on {geometry_name}']
     if deflection.peak == 0.0:
@@ -1320,11 +1347,17 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
     label = f'ODS at {frequency:.4g} Hz'
     count = len(driven.modes)
     notes = [(f'the response to a force at {drive}: {count} mode shape{"s" * (count != 1)} of '
-             f'{basis} scaled by their modal FRFs and summed')]
+             f'{basis} scaled by their modal FRFs and summed'
+             + (', with the residual of the modes it does not hold' if with_residual else ''))]
+    if left_out:
+        notes.append(left_out)
     if not deflection.line_defined:
         # displacement at 0 Hz with a rigid-body mode among the modes is unbounded
         label += ': no shape, a mode is unbounded here'
         notes.append(f'no shape at {frequency:.4g} Hz: a mode is unbounded there')
+    elif true and frequency == 0.0 and driven.quantity == 'length' and with_residual:
+        notes.append(f'the static deflection of the whole model: the {count} '
+                     f'mode{"s" * (count != 1)} kept and the residual of the modes not solved')
     elif true and frequency == 0.0 and driven.quantity == 'length':
         # each mode left out adds φ_k²/(m ω²) ≥ 0 at the force's own DOF
         notes.append(f'the static deflection of the {count} mode{"s" * (count != 1)} kept: a '
@@ -1783,9 +1816,11 @@ def _offers(project: Any, objects: list[str], prefs: dict[str, Any],
 
 
 def show(project: Any, objects: list[str], records: dict[str, list[int]],
-         part: dict[str, Any] | None, prefs: dict[str, Any] | None = None) -> dict[str, Any]:
+         part: dict[str, Any] | None, prefs: dict[str, Any] | None = None,
+         residual: Iterable[str] = ()) -> dict[str, Any]:
     """What `objects` show together: `{'title', 'views', 'note', 'offers'}`,
-    read as `prefs` ask (`PREFS`)."""
+    read as `prefs` ask (`PREFS`). `residual` names the objects whose Residual item is
+    picked, taken out of `records` (`tree.residual_picks`)."""
     prefs = {**PREFS, **(prefs or {})}
     notes: list[str] = []
     views: list[dict] = []
@@ -1802,7 +1837,7 @@ def show(project: Any, objects: list[str], records: dict[str, list[int]],
                 views, notes = paired
         elif len(objects) in (3, 4) and (played := _three_played(project, objects, records)):
             views, notes = played
-        elif (driven := _driven(project, objects, records, prefs)) is not None:
+        elif (driven := _driven(project, objects, records, prefs, residual)) is not None:
             views, notes = driven
         elif len(objects) == 3:
             compared = _compared(project, objects, prefs)

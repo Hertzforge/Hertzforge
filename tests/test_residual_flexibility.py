@@ -182,3 +182,88 @@ def test_a_set_with_no_record_of_its_solve_is_read_on_its_geometrys_model():
     project.link('Thicker', 'Unlinked')
     with pytest.raises(ValueError, match='not the modes of Thicker as it stands'):
         project.residual_flexibility('Unlinked', ['18Z+'])
+
+
+# ---- added where the forces are known: Expand at a channel table --------------------
+
+
+def _channels(**changes):
+    columns = {'channel': [1, 2, 3, 4],
+               'node': ['18', '18', '1', '33'],
+               'direction': ['Z+', 'Z+', 'Z+', 'Z-'],
+               'role': ['reference', 'response', 'response', 'response'],
+               'unit': ['N', 'g', 'g', 'g'],
+               'channel_type': ['force', 'acceleration', 'acceleration', 'acceleration']}
+    columns.update(changes)
+    return hertzforge.ChannelTable(columns)
+
+
+def _expanded(project, shapes, quantity, residual):
+    elastic = [k for k, f in enumerate(project[shapes].frequency) if f > 0.0]
+    modal = project.synthesize_modal_frfs(shapes, sample_rate=512.0, frame_length=64,
+                                          quantity=quantity, modes=elastic, residual=residual)
+    return project[project.expand(modal, 'Channels')]
+
+
+@pytest.mark.parametrize('quantity, power', [('displacement', 0), ('acceleration', 2)])
+def test_expand_adds_it_turned_into_the_modal_frfs_quantity(quantity, power):
+    project, shapes = _solved()
+    project.add('Channels', _channels())
+    plain = _expanded(project, shapes, quantity, residual=False)
+    full = _expanded(project, shapes, quantity, residual=True)
+    assert full.transform_report.flexibility_of == shapes
+    assert plain.transform_report.flexibility_of is None
+    assert full.response_dof == ['18Z+', '1Z+', '33Z-'] == plain.response_dof
+    out = _left_out(project, shapes)
+    phi = np.asarray(out.shape_matrix)
+    where = list(out.coordinate)
+    rows = [where.index(d) for d in ('18Z+', '1Z+', '33Z+')]
+    truth = _flexibility(phi[:, rows], phi[:, [where.index('18Z+')]], out.frequency)[:, 0]
+    truth[2] = -truth[2]                                  # 33Z- reads the other way
+    omega = 2 * np.pi * full.abscissa
+    turn = (1j * omega) ** power
+    added = full.ordinate - plain.ordinate
+    assert _close(added, truth[:, np.newaxis] * turn[np.newaxis, :], 1e-7)
+    if power == 0:
+        # at 0 Hz, the elastic modes and the residual are the model's static deflection
+        static = Model.from_geometry(project['Plate']).static_deflections(['18Z+'])
+        dofs = Model.from_geometry(project['Plate']).dof_strings()
+        expected = static[[dofs.index('18Z+'), dofs.index('1Z+'), dofs.index('33Z+')], 0]
+        expected[2] = -expected[2]
+        assert _close(full.ordinate[:, 0].real, expected, 1e-8)
+
+
+def test_expand_with_the_residual_reads_no_strain_gauge():
+    project, shapes = _solved()
+    project.add('Channels', _channels(channel_type=['force', 'acceleration', 'acceleration',
+                                                    'strain'], unit=['N', 'g', 'g', 'ue']))
+    modal = project.synthesize_modal_frfs(shapes, sample_rate=512.0, frame_length=64,
+                                          residual=True)
+    with pytest.raises(ValueError, match='not read at a strain gauge'):
+        project.expand(modal, 'Channels')
+
+
+def test_at_a_test_geometry_expand_adds_it_through_the_modes_projection():
+    project, shapes = _solved()
+    project.link('Plate', shapes)
+    test = hertzforge.Geometry(
+        node_id=[101, 102], node_xyz=[[0.401, 0.2, 0.0], [1.0, 0.601, 0.0]],
+        node_disp_cs=[5, 0], cs_id=[5], cs_type=[0], cs_name=['turned'],
+        cs_matrix=[[[0, 0, 1], [0, 1, 0], [-1, 0, 0], [0, 0, 0]]])
+    test.define_units('m')
+    project.add('Test', test)
+    project.add('Channels', hertzforge.ChannelTable({
+        'channel': [1, 2, 3], 'node': ['101', '101', '102'], 'direction': ['X+', 'X+', 'Z-'],
+        'role': ['reference', 'response', 'response'], 'unit': ['N', 'g', 'g'],
+        'channel_type': ['force', 'acceleration', 'acceleration']}))
+    project.link('Test', 'Channels')
+    plain = _expanded(project, shapes, 'acceleration', residual=False)
+    full = _expanded(project, shapes, 'acceleration', residual=True)
+    target = ShapeSet([], [], ['101X+', '102Z-'], np.zeros((0, 2)))
+    seen, _report = project_shapes(_left_out(project, shapes), project['Plate'], target, test)
+    phi = np.asarray(seen.shape_matrix)
+    truth = _flexibility(phi, phi[:, [0]], seen.frequency)[:, 0]
+    omega = 2 * np.pi * full.abscissa
+    assert full.response_dof == ['101X+', '102Z-']
+    assert _close(full.ordinate - plain.ordinate,
+                  -truth[:, np.newaxis] * omega[np.newaxis, :] ** 2, 1e-7)

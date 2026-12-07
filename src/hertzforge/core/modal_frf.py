@@ -320,7 +320,8 @@ def driven_modes(modal: Frf, shapes: ShapeSet, drive: str,
 def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
                      responses: Sequence[tuple[str, str]],
                      records: Sequence[int] | None = None,
-                     strains: Mapping[str, Any] | None = None
+                     strains: Mapping[str, Any] | None = None,
+                     residual: ShapeSet | None = None
                      ) -> tuple[Frf, TransformReport]:
     """Physical FRFs between channels, from modal FRFs and the shapes at
     those channels:
@@ -357,6 +358,13 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
         each of the set's modes (`Project.gauge_strains`), which takes
         the place of the shape's row. A strain channel with none is
         dropped and reported.
+    residual : ShapeSet, optional
+        The set's residual flexibility at the same DOFs as `shapes`
+        (`Project.residual_flexibility`): shape k the deflection under a
+        unit force at the reference its description names. Each FRF then
+        gains it, turned into the modal FRFs' quantity: G in
+        displacement, i omega G in velocity, -omega^2 G in acceleration.
+        Not read at a strain channel.
 
     Returns
     -------
@@ -368,8 +376,10 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
     ------
     ValueError
         As `modal_matrix`; if a modal coordinate is past the set's last
-        mode; if a response measures something other than a motion; or
-        if no response or no reference is on a DOF the set covers.
+        mode; if a response measures something other than a motion; if
+        no response or no reference is on a DOF the set covers; or, with
+        a residual, if a response is a strain or a reference has no
+        residual column.
     """
     modes, matrix, quantity, known = modal_matrix(modal, records)
     if modes[-1] >= shapes.num_shapes:
@@ -379,6 +389,9 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
                if measured not in MOTION_POWERS and measured != 'strain']
     if outside:
         raise ValueError(f'a response measures {outside[0]}, not a motion or a strain')
+    if residual is not None and any(measured == 'strain' for _dof, measured in responses):
+        raise ValueError('the residual is not read at a strain gauge: leave the Residual out, '
+                         'or the strain channels')
     report = TransformReport()
     columns, phi_f = _columns(shapes, list(references), report)
     # a strain channel reads its gauge's strain per mode, not a shape's DOF:
@@ -408,6 +421,18 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
     phi_f = np.real(np.asarray(phi_f))[:, modes]
     physical = phi_u @ matrix @ phi_f.T                    # lines × nu × nf
     omega = 2.0 * np.pi * modal.abscissa
+    if residual is not None:
+        # nearly flat below the modes it stands for: constant in displacement, and turned
+        # into a rate as the modal FRFs are
+        turn = (1j * omega) ** MOTION_POWERS[quantity]
+        which = {str(dof): k for k, dof in enumerate(residual.description)}
+        missing = [reference for reference in columns if reference not in which]
+        if missing:
+            raise ValueError(f'the residual has no column for a force at {missing[0]}')
+        at = [which[reference] for reference in columns]
+        for a, (dof, _measured) in enumerate(rows):
+            _kept, flexibility = _columns(residual, [dof], TransformReport())
+            physical[:, a, :] += turn[:, np.newaxis] * np.real(flexibility[0])[at]
     values, response_dof, reference_dof, dims, hints = [], [], [], [], []
     for a, (dof, measured) in enumerate(rows):
         # a gauge reads a strain, which has no rate to keep: its shape row is a

@@ -911,12 +911,12 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
 
     from .tree import residual_picks
 
-    picked, _residual = residual_picks(state.project,
-                                       {str(k): list(v) for k, v in records.items()})
+    picked, residual = residual_picks(state.project,
+                                      {str(k): list(v) for k, v in records.items()})
     # a view changes nothing, so its mesh is drawn once, and kept for the next view
     with drawing_once():
         return showing.show(state.project, list(objects), picked,
-                            dict(part) if part else None, dict(prefs))
+                            dict(part) if part else None, dict(prefs), residual)
 
 
 def actions(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]:

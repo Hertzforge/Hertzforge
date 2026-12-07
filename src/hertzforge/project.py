@@ -4940,7 +4940,11 @@ class Project(dict):
         the quantity is chosen once, where the modal FRFs are made. A
         strain channel is a gauge on the model the set was solved on
         (`gauge_strains`), and its row is strain per force from modal FRFs
-        of any quantity, turned as a displacement is. When the set and the table are each linked
+        of any quantity, turned as a displacement is. Modal FRFs that carry
+        their set's residual flexibility (`synthesize_modal_frfs` with
+        `residual`) add it to every FRF, read at the channels as the modes
+        are (`residual_flexibility`): G in displacement, -omega^2 G in
+        acceleration, and no strain channel is read with it. When the set and the table are each linked
         to a geometry and the geometries differ, the shapes are taken at
         the channels as Project onto Basis DOFs takes them, nearest node
         within `tolerance`; otherwise the set's own DOFs are read. A
@@ -5156,7 +5160,18 @@ class Project(dict):
         flexibility from (`residual_flexibility`): it was solved here on a
         geometry still in the project, or is linked to a geometry with
         element group properties. Nothing is solved or checked; the tree
-        reads it to offer a set's Residual item."""
+        reads it to offer a set's Residual item.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The shape set, by name or as the object itself.
+
+        Returns
+        -------
+        bool
+            True when `residual_flexibility` can be asked of the set.
+        """
         name = self.name_of(shapes)
         if not isinstance(self.get(name), ShapeSet) or isinstance(self[name], ElementShapeSet):
             return False
@@ -5170,7 +5185,18 @@ class Project(dict):
         """The shape set whose residual flexibility modal FRFs carry, by
         name: their set, when Synthesize Modal FRFs was asked to include it
         (`synthesize_modal_frfs` with `residual`). None otherwise, or when
-        the set no longer has a model behind it."""
+        the set no longer has a model behind it.
+
+        Parameters
+        ----------
+        modal : str or object
+            The modal FRFs, by name or as the object itself.
+
+        Returns
+        -------
+        str or None
+            The name of the shape set whose residual they carry.
+        """
         name = self.name_of(modal)
         entry = self.provenance.get(name) or {}
         if entry.get('verb') != 'synthesize_modal_frfs' or not entry['params'].get('residual'):
@@ -5202,56 +5228,67 @@ class Project(dict):
             '(Solve Modes) and is not linked to a geometry with element group '
             'properties, so there is no model to take its residual from')
 
+    def _residual_columns(self, shapes: str, table: str | None, references: Sequence[str], *,
+                          tolerance: float = 0.02, distance: float | None = None
+                          ) -> tuple[list[str], np.ndarray]:
+        """(the references kept, the residual flexibility under a unit force at
+        each, at every DOF of the set): the forces a channel table's
+        reference channels put on the model the set was solved on.
+
+        With no table, or a table on the set's own geometry, the forces act at
+        the reference DOFs. On another geometry each reference channel's force
+        acts at the model node its test node is matched to (as
+        `channel_shapes` matches them), along the channel's direction; a
+        reference with no matched node is left out, as the modes leave it.
+        """
+        from .deform import dof_directions
+
+        modes = self[shapes]
+        pair = None if table is None else self._table_geometries(shapes, table)
+        if pair is None:
+            return list(references), self.residual_flexibility(shapes, references)
+        theirs, home = pair
+        _projected_modes, report = self.channel_shapes(
+            shapes, table, tolerance=tolerance, distance=distance)
+        nearest = dict(report['pairs'])
+        test, model = self[home], self[theirs]
+        rows, directions, used = dof_directions(test, list(references))
+        kept, loads = [], []
+        for dof, row, direction in zip(np.asarray(references)[used], rows, directions,
+                                       strict=True):
+            node = nearest.get(int(test.node_id[row]))
+            if node is None:
+                continue
+            axes = [f'{node}{axis}+' for axis in 'XYZ']
+            _rows, along, moved = dof_directions(model, axes)
+            kept.append(str(dof))
+            loads.append([(axis, float(np.dot(direction, along[k])))
+                          for k, axis in enumerate(np.asarray(axes)[moved])])
+        wanted = list(dict.fromkeys(axis for load in loads for axis, _w in load))
+        if not loads:
+            return [], np.zeros((len(modes.coordinate), 0))
+        unit = self.residual_flexibility(shapes, wanted)
+        index = {axis: k for k, axis in enumerate(wanted)}
+        return kept, np.column_stack([sum(weight * unit[:, index[axis]] for axis, weight in load)
+                                      for load in loads])
+
     def _residual_at_table(self, shapes: str, table: str, references: Sequence[str], *,
                            tolerance: float = 0.02,
                            distance: float | None = None) -> ShapeSet:
         """The residual flexibility of a solved set as shapes read at a
-        channel table: shape k is the response to a unit force at
-        `references[k]`, at the DOFs `channel_shapes` gives the modes.
-
-        On the set's own geometry the forces act at the reference DOFs. On
-        another geometry each reference channel's force acts at the model
-        node its test node is matched to, along the channel's direction,
-        and the deflections are projected onto the channels as the modes
-        are, so modes and residual are read through one matching. A
-        reference with no matched node is left out, as the modes leave it.
-        """
+        channel table: shape k is the response to a unit force at the k-th
+        reference kept (its description), at the DOFs `channel_shapes` gives
+        the modes, so modes and residual are read through one matching
+        (`_residual_columns`)."""
         from .core.correlate import project_shapes
-        from .deform import dof_directions
 
         modes = self[shapes]
-        pair = self._table_geometries(shapes, table)
-        if pair is None:
-            columns = self.residual_flexibility(shapes, references)
-            kept = list(references)
-        else:
-            theirs, home = pair
-            _projected_modes, report = self.channel_shapes(
-                shapes, table, tolerance=tolerance, distance=distance)
-            nearest = dict(report['pairs'])
-            test, model = self[home], self[theirs]
-            rows, directions, used = dof_directions(test, list(references))
-            kept, loads = [], []
-            for dof, row, direction in zip(np.asarray(references)[used], rows, directions,
-                                           strict=True):
-                node = nearest.get(int(test.node_id[row]))
-                if node is None:
-                    continue
-                axes = [f'{node}{axis}+' for axis in 'XYZ']
-                _rows, along, moved = dof_directions(model, axes)
-                kept.append(str(dof))
-                loads.append([(axis, float(np.dot(direction, along[k])))
-                              for k, axis in enumerate(np.asarray(axes)[moved])])
-            wanted = list(dict.fromkeys(axis for load in loads for axis, _w in load))
-            unit = (self.residual_flexibility(shapes, wanted) if wanted
-                    else np.zeros((len(modes.coordinate), 0)))
-            index = {axis: k for k, axis in enumerate(wanted)}
-            columns = np.column_stack(
-                [sum(weight * unit[:, index[axis]] for axis, weight in load)
-                 for load in loads]) if loads else np.zeros((len(modes.coordinate), 0))
+        kept, columns = self._residual_columns(shapes, table, references,
+                                               tolerance=tolerance, distance=distance)
         residual = ShapeSet(frequency=np.zeros(len(kept)), damping=np.zeros(len(kept)),
                             coordinate=list(modes.coordinate), shape_matrix=columns.T,
                             description=kept, mass_unit=modes.mass_unit)
+        pair = self._table_geometries(shapes, table)
         if pair is None:
             return residual
         dofs = list(dict.fromkeys(d for d in self[table].dof_strings() if d))
@@ -12631,6 +12668,11 @@ def _at_channels(project, source, params):
     if not responses:
         raise ValueError(f'{table!r} has no response or monitor channel '
                          'measuring a motion or a strain')
+    carried = project.modal_residual(source)
+    if carried is not None and any(kind == 'strain' for _dof, kind in responses):
+        raise ValueError(f'{source!r} carries the residual of {carried!r}, which is not read '
+                         'at a strain gauge: synthesize the modal FRFs without the Residual, '
+                         'or expand at a table with no strain channel')
     strains, gauges = {}, None
     if any(kind == 'strain' for _dof, kind in responses):
         # each strain channel a gauge on the model the set was solved on
@@ -12638,8 +12680,20 @@ def _at_channels(project, source, params):
             basis, table, tolerance=params.get('tolerance', 0.02),
             distance=params.get('distance'))
         strains = {dof: values[:, k] for k, dof in enumerate(read)}
+    residual = None
+    if carried is not None:
+        # the modal FRFs carry their set's residual (Synthesize with the Residual picked):
+        # the forces are known here, so it is read at the channels the modes are read at
+        if carried != basis:
+            raise ValueError(f'{source!r} carries the residual of {carried!r}, and its records '
+                             f'are modes of {basis!r}')
+        residual = project._residual_at_table(
+            basis, table, references, tolerance=params.get('tolerance', 0.02),
+            distance=params.get('distance'))
     result, report = frfs_at_channels(modal, shapes, references, responses,
-                                      records=params.get('records'), strains=strains)
+                                      records=params.get('records'), strains=strains,
+                                      residual=residual)
+    report.flexibility_of = carried
     if gauges is not None:
         report.dropped += [dof for dof in gauges['dropped'] if dof not in report.dropped]
     # a channel the projection could not reach is not in the projected

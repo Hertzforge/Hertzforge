@@ -124,3 +124,84 @@ def test_delete_leaves_the_residual_and_refuses_it_alone():
         projects.delete_parts(state, {'parts': {'Plate Modes': [SOLVED]}})
     projects.delete_parts(state, {'parts': {'Plate Modes': [SOLVED - 1, SOLVED]}})
     assert state.project['Plate Modes'].num_shapes == SOLVED - 1
+
+
+# ---- the response to a force, and Expand's reading -------------------------------------
+
+
+def _driven_state():
+    """Displacement modal FRFs of the elastic modes, made with the residual, and a channel
+    table with a force at 8Z+ on the plate's own geometry."""
+    import hertzforge
+
+    state = _state()
+    project = state.project
+    elastic = [k for k, f in enumerate(project['Plate Modes'].frequency) if f > 0.0]
+    modal = project.synthesize_modal_frfs('Plate Modes', sample_rate=256.0, frame_length=64,
+                                          quantity='displacement', modes=elastic,
+                                          residual=True)
+    project.add('Force', hertzforge.ChannelTable({
+        'channel': [1, 2], 'node': ['8', '13'], 'direction': ['Z+', 'Z+'],
+        'role': ['reference', 'response'], 'unit': ['N', 'g'],
+        'channel_type': ['force', 'acceleration']}))
+    return state, modal, len(elastic)
+
+
+def _at_0_hz(state, modal, records):
+    out = projects.show(state, {'objects': [modal, 'Force', 'Plate'], 'records': records,
+                                'part': None, 'prefs': {'line': 0.0}})
+    stage = out['views'][0]
+    return out['note'], stage, np.asarray(stage['modes'][0]['shape'])
+
+
+def _static(state, stage):
+    """The model's static deflection under a unit force at 8Z+, at the drawn nodes."""
+    model = fem.Model.from_geometry(state.project['Plate'])
+    static = model.static_deflections(['8Z+'])[:, 0]
+    dofs = model.dof_strings()
+    return np.array([[static[dofs.index(f'{node}{axis}+')] for axis in 'XYZ']
+                     for node in stage['node_ids']])
+
+
+def test_picked_whole_the_response_at_0_hz_is_the_whole_models_static_deflection(validate):
+    state, modal, count = _driven_state()
+    note, stage, shape = _at_0_hz(state, modal, {})
+    truth = _static(state, stage)
+    assert np.abs(truth).max() > 0
+    np.testing.assert_allclose(shape, truth, rtol=1e-6, atol=1e-7 * np.abs(truth).max())
+    assert stage['true_shape']['unit'] == 'm/N'
+    assert (f'the static deflection of the whole model: the {count} modes kept and the '
+            'residual of the modes not solved') in note
+    assert 'with the residual of the modes it does not hold' in note
+
+
+def test_the_residual_is_in_the_response_only_when_picked_with_the_records():
+    state, modal, _count = _driven_state()
+    note, stage, without = _at_0_hz(state, modal, {modal: [0, 1]})
+    assert 'whole model' not in note and 'a mode left out would add to it' in note
+    note, _stage, with_it = _at_0_hz(state, modal, {modal: [0, 1, _count]})
+    assert 'with the residual of the modes it does not hold' in note
+    residual = state.project.residual_flexibility('Plate Modes', ['8Z+'])[:, 0]
+    dofs = list(state.project['Plate Modes'].coordinate)
+    added = np.array([[residual[dofs.index(f'{node}{axis}+')] for axis in 'XYZ']
+                      for node in stage['node_ids']])
+    np.testing.assert_allclose(with_it - without, added, rtol=1e-6,
+                               atol=1e-7 * np.abs(added).max())
+
+
+def test_expand_says_whether_the_residual_was_added():
+    from hertzforge.service.ops_project import OPERATIONS as PROJECT
+
+    expand = next(op for op in PROJECT if op.id == 'project.expand')
+    state, modal, count = _driven_state()
+    project = state.project
+    plain = project.synthesize_modal_frfs('Plate Modes', sample_rate=256.0, frame_length=64,
+                                          modes=list(range(SOLVED - count, SOLVED)))
+    for source, said in ((modal, 'added: the modes Plate Modes does not hold'),
+                         (plain, f'not added: {plain} was synthesized without it')):
+        values = expand.resolve({'source': source, 'shapes': 'Force'},
+                                objects={n: projects.kind_of(o) for n, o in project.items()},
+                                verbs={n: projects.verbs_of(project, n) for n in project})
+        views = expand.run(project, values)
+        reading = {row['label']: row['value'] for row in views[1]['rows']}
+        assert reading['Residual'].startswith(said)
