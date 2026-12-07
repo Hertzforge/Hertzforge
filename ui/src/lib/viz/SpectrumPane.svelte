@@ -21,7 +21,7 @@
 	import { glyphBox, windowStrips, draggedSpan, framesText, previewFrames, railShare, windowGlyph, windowGradient, type DragPart } from './frames';
 	import type { Region } from '$lib/protocol/types';
 	import { alignSeries, valueAt } from './align';
-	import { cursors, playheadGroup, playheads } from './cursor';
+	import { cursors, playheadGroup, playheads, withinData } from './cursor';
 	import { formatFixed, formatTick } from './format';
 	import { decadeStride, logRange, logTicks, mantissasFor } from './logTicks';
 	import { drawBox, drawMarker, haloText, labelRows, markerSvgPath, type Area, type BoxRow } from './paneDraw';
@@ -546,7 +546,7 @@
 			const moved = pressedAt === null ? 0 : Math.abs(e.clientX - pressedAt);
 			pressedAt = null;
 			if (!plot || !onPick || moved > 3) return;
-			onPick(plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x'));
+			onPick(withinData(plot.posToVal(e.clientX - plot.over.getBoundingClientRect().left, 'x'), view.series));
 		});
 		if (xFixed) plot.setScale('x', { min: xFixed[0], max: xFixed[1] });
 		else if (kept) plot.setScale('x', kept);
@@ -940,12 +940,12 @@
 		const report = (ev: PointerEvent, done: boolean) => {
 			if (!plot || !markerLine) return;
 			const box = (markerLine.parentElement ?? plot.over).getBoundingClientRect();
-			const left = Math.min(box.width, Math.max(0, ev.clientX - box.left));
+			const x = withinData(plot.posToVal(Math.min(box.width, Math.max(0, ev.clientX - box.left)), 'x'), view.series);
 			// no dead band: any movement up or down is the damping (Brandon, 2026-11-14, to try)
 			const moved = { x: ev.clientX !== fromX, y: ev.clientY !== fromY };
-			if (moved.x) markerLine.style.left = `${left}px`;
+			if (moved.x) markerLine.style.left = `${plot.valToPos(x, 'x')}px`;
 			const fraction = Math.min(1, Math.max(0, (ev.clientY - box.top) / box.height));
-			onMarkerDrag?.(plot.posToVal(left, 'x'), fraction, moved, done);
+			onMarkerDrag?.(x, fraction, moved, done);
 		};
 		const move = (ev: PointerEvent) => report(ev, false);
 		const stop = () => {

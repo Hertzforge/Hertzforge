@@ -4929,11 +4929,14 @@ class Project(dict):
         Modal FRFs with a channel table in place of the set give the
         physical FRFs between the table's channels instead: each
         response and monitor channel against each reference channel,
-        through the set the modal FRFs are of (`modal_basis`). Each row
-        answers in what its channel measures, turned from the modal FRFs'
-        quantity by (iω)^p; a strain channel is a gauge on the model the
-        set was solved on (`gauge_strains`), its strain per force turned as
-        a displacement is. When the set and the table are each linked
+        through the set the modal FRFs are of (`modal_basis`). The table
+        gives the DOFs, not the quantity: modal displacement FRFs give
+        displacement FRFs at every motion channel, accelerometers
+        included, and modal acceleration FRFs give acceleration FRFs, so
+        the quantity is chosen once, where the modal FRFs are made. A
+        strain channel is a gauge on the model the set was solved on
+        (`gauge_strains`), and its row is strain per force from modal FRFs
+        of any quantity, turned as a displacement is. When the set and the table are each linked
         to a geometry and the geometries differ, the shapes are taken at
         the channels as Project onto Basis DOFs takes them, nearest node
         within `tolerance`; otherwise the set's own DOFs are read. A

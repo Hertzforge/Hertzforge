@@ -386,9 +386,10 @@ class OdsDeflection(Deflection):
     Every line is drawn at full scale: the pattern is normalized by its
     own largest record, so an anti-resonance shows its shape as clearly
     as a peak. How large the response is at that line is shown by the
-    plot's curve. The pattern's overall phase is also rotated so that
-    phase zero is its fullest deflection, since a steady state has no
-    time origin.
+    plot's curve, and `scale` is what the pattern was divided by, so the
+    true values are the offsets times `scale`. The pattern's overall
+    phase is also rotated so that phase zero is its fullest deflection,
+    since a steady state has no time origin.
     """
 
     def __init__(self, geometry: Geometry, dofs: Sequence[str],
@@ -435,6 +436,8 @@ class OdsDeflection(Deflection):
         # each line at its own full scale: the shape is the answer here,
         # the amplitude is the curve on the plot
         strongest = float(np.abs(column).max(initial=0.0))
+        # the true values are the pattern times this; not a number where the line has no shape
+        self.scale: float = strongest if strongest else 1.0
         if strongest:
             column = column / strongest
         # a steady state has no time origin, so the pattern's global

@@ -342,9 +342,13 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
         The force channels' DOFs, the columns.
     responses : sequence of tuple of (str, str)
         Each response channel's DOF and what it measures:
-        'acceleration', 'velocity', 'length' or 'strain'. Each row is
-        turned from the modal FRFs' quantity into its own by (iw)^p, a
-        strain as a displacement is; where that divides by zero
+        'acceleration', 'velocity', 'length' or 'strain'. The channels
+        give the DOFs, not the quantity: a motion channel's row is in the
+        modal FRFs' own quantity, so modal displacement FRFs give
+        displacement FRFs at an accelerometer and modal acceleration
+        FRFs give acceleration FRFs. A strain channel's row is strain per
+        force whatever the modal FRFs are in, turned from their quantity
+        by (iw)^-p as a displacement would be; where that divides by zero
         frequency, the line is nan.
     records : sequence of int, optional
         Which modal records; all of them when omitted.
@@ -406,13 +410,16 @@ def frfs_at_channels(modal: Frf, shapes: ShapeSet, references: Sequence[str],
     omega = 2.0 * np.pi * modal.abscissa
     values, response_dof, reference_dof, dims, hints = [], [], [], [], []
     for a, (dof, measured) in enumerate(rows):
-        step = MOTION_POWERS.get(measured, 0) - MOTION_POWERS[quantity]
+        # a gauge reads a strain, which has no rate to keep: its shape row is a
+        # displacement's, so modal FRFs of a rate are turned back down to it
+        gauge = measured == 'strain'
+        step = -MOTION_POWERS[quantity] if gauge else 0
         with np.errstate(divide='ignore', invalid='ignore'):
             factor = (1j * omega) ** step
         if step < 0:
             factor[omega == 0.0] = np.nan
         # a record never says strain: a strain has no dimension
-        dim = f'{record_quantity(measured)}/force'
+        dim = f'{record_quantity(measured if gauge else quantity)}/force'
         for b, reference in enumerate(columns):
             values.append(physical[:, a, b] * factor)
             response_dof.append(dof)

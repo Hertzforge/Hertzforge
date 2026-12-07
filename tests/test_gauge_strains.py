@@ -210,6 +210,32 @@ def test_expand_answers_a_strain_channel_with_its_strain_per_force():
     assert np.allclose(frfs.ordinate[1, 1:], want, rtol=1e-10, atol=0)
 
 
+def test_a_strain_channel_stays_strain_per_force_from_modal_displacement_frfs():
+    """The motion channels follow the modal FRFs' quantity and a gauge does
+    not: from modal displacement FRFs the accelerometer's row is a
+    displacement and the gauge's is still its strain per force, the same as
+    from modal acceleration FRFs."""
+    project, modes = _project()
+    shapes = project[modes]
+    project.add('Channels', hertzforge.ChannelTable({
+        'channel': [1, 2, 3], 'node': ['8', '3', '3'], 'direction': ['Z+', 'X+', 'X+'],
+        'role': ['reference', 'response', 'response'], 'unit': ['N', 'm/s**2', ''],
+        'channel_type': ['force', 'acceleration', 'strain']}))
+    project.link('Cells', 'Channels')
+    made = {}
+    for quantity in ('displacement', 'acceleration'):
+        modal = project.synthesize_modal_frfs(modes, sample_rate=40000.0, frame_length=256,
+                                              quantity=quantity)
+        made[quantity] = project[project.expand(modal, 'Channels')]
+    frfs = made['displacement']
+    assert frfs.ordinate_dim == ['length/force', 'dimensionless/force']
+    f = frfs.abscissa[1:]
+    assert np.allclose(frfs.ordinate[0, 1:], shapes.synthesize_frf(
+        f, ['3X+'], ['8Z+'], power=0)[0], rtol=1e-10, atol=0)
+    assert np.allclose(frfs.ordinate[1, 1:], made['acceleration'].ordinate[1, 1:],
+                       rtol=1e-10, atol=0)
+
+
 def test_project_onto_a_table_leaves_a_strain_channel_out_and_says_so():
     """A shape set holds displacements: a strain channel's node and direction
     given a displacement would read as a gauge that is not one. One sharing

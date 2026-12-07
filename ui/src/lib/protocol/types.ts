@@ -305,6 +305,12 @@ export interface Shape3DView {
 	/** The shape is read at a line of the plot it is shown with; that plot's cursor moves it. */
 	cursor?: 'frequency';
 	/**
+	 * The modes' shapes are the true response, in `unit`, not a picture (an ODS in units, the
+	 * response to a force per unit force), `label` what they are ('Displacement'); `length` when
+	 * they are lengths, drawn as they are at a magnification of 1.
+	 */
+	true_shape?: { unit: string; label: string; length?: true };
+	/**
 	 * DOF arrows over the model in its own coordinates, solids that stay put: `tails` [A, 3] where
 	 * each starts, `directions` [A, 3] the unit vector it points along, `axes` [A] the DOF's own
 	 * axis (0 X, 1 Y, 2 Z), which picks its color, and the one `length`. `labels` names each

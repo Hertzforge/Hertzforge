@@ -1192,6 +1192,25 @@ def _swept(deflection: Any) -> np.ndarray:
     return at_zero - 1j * deflection.offsets(np.pi / 2)
 
 
+def _true_shape(dimension: str) -> dict[str, Any]:
+    """A `shape3d` view's `true_shape` for shapes whose values are of `dimension`, in SI:
+    their unit, what they are (`label`, as the color legend names them), and `length` when they are lengths (per a unit of their reference, as a
+    displacement per unit force), drawn as they are at a magnification of 1."""
+    import hertzforge as hz
+
+    quantity = dimension.split('/')[0]
+    out: dict[str, Any] = {'unit': hz.SI.label_text(dimension),
+                           'label': 'Displacement' if quantity == 'length' else quantity.capitalize()}
+    if quantity == 'length':
+        out['length'] = True
+    return out
+
+
+#: what a modal coordinate per unit force answers in, as the dimension of the response it gives
+_PER_FORCE = {'length': 'length/force', 'velocity': 'velocity/force',
+              'acceleration': 'acceleration/force'}
+
+
 def _modal_frf_records(data: Any, picks: list[int]) -> list[int] | None:
     """The records of modal FRFs a selection reads, every one when none is picked; None
     when `data` is not an FRF or a record read is not a mode against a mode."""
@@ -1294,7 +1313,10 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
     shape = np.zeros((drawn_rows.size, 3), dtype=complex)
     at = drawn[deflection.rows]
     kept = at >= 0
-    shape[at[kept]] = _swept(deflection)[kept]
+    # the true response per unit force: the drawing is scaled on the view, the values are not
+    true = (driven.known and geometry.units_defined and deflection.line_defined
+            and driven.quantity in _PER_FORCE)
+    shape[at[kept]] = _swept(deflection)[kept] * (deflection.scale if true else 1.0)
     label = f'ODS at {frequency:.4g} Hz'
     count = len(driven.modes)
     notes = [(f'the response to a force at {drive}: {count} mode shape{"s" * (count != 1)} of '
@@ -1303,6 +1325,10 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
         # displacement at 0 Hz with a rigid-body mode among the modes is unbounded
         label += ': no shape, a mode is unbounded here'
         notes.append(f'no shape at {frequency:.4g} Hz: a mode is unbounded there')
+    elif true and frequency == 0.0 and driven.quantity == 'length':
+        # each mode left out adds φ_k²/(m ω²) ≥ 0 at the force's own DOF
+        notes.append(f'the static deflection of the {count} mode{"s" * (count != 1)} kept: a '
+                     f'mode left out would add to it, and at {drive} itself only make it larger')
     if not np.all(kept):
         notes.append(f'{int((~kept).sum())} moving nodes are not drawn')
     title = f'{modal} on {geometry_name}'
@@ -1312,6 +1338,8 @@ def _driven(project: Any, objects: list[str], records: dict[str, list[int]],
                       triangles=triangles, lines=lines, normalization='unscaled',
                       node_ids=np.asarray(geometry.node_id)[drawn_rows],
                       cursor='frequency')
+    if true:
+        stage['true_shape'] = _true_shape(_PER_FORCE[driven.quantity])
     # the one arrow is the force: modal coordinates are at no node. The drive is a DOF of
     # the table's geometry: when the table is linked to one, the shapes were read at its
     # node's place (`Project.channel_shapes`), so the arrow is that node's place and
@@ -1404,11 +1432,17 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
     shape = np.zeros((drawn_rows.size, 3), dtype=complex)
     at = drawn[deflection.rows]
     kept = at >= 0
+    # an ODS of one quantity, in units, is sent at its true values: the drawing is scaled
+    # on the view. An envelope, a principal shape or a shape relative to a reference has no
+    # one true scale, and stays a picture
+    dimensions = {str(data.ordinate_dim[i]) for i in records}
+    true = (not envelope and flavor == 'ODS' and column is None and geometry.units_defined
+            and len(dimensions) == 1 and 'unknown' not in dimensions)
     if envelope:
         shape[at[kept]] = deflection.offsets(0.0)[kept]
         label = f'Envelope at {frequency:.4g} Hz'
     else:
-        shape[at[kept]] = _swept(deflection)[kept]
+        shape[at[kept]] = _swept(deflection)[kept] * (deflection.scale if true else 1.0)
         label = f'{flavor} at {frequency:.4g} Hz'
     if not np.all(kept):
         notes.append(f'{int((~kept).sum())} moving nodes are not drawn')
@@ -1419,6 +1453,8 @@ def _pattern(project: Any, geometry_name: str, data_name: str, picks: list[int],
                       triangles=triangles, lines=lines, normalization='unscaled',
                       node_ids=np.asarray(geometry.node_id)[drawn_rows],
                       cursor='frequency')
+    if true:
+        stage['true_shape'] = _true_shape(dimensions.pop())
     curves = _run(project, 'project.plot', data=data_name, records=picks_text(records),
                   component=prefs['component'])
     for curve in curves:

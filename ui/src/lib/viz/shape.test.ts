@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alignedShape, followed, nodeTravel, STILL } from './shape';
+import { alignedShape, followed, furthest, magnification, nodeTravel, PEAK_PHASE, STILL, sweep } from './shape';
 
 /** The largest distance from the origin of re cos(t) - im sin(t), found by sweeping t. */
 function swept(re: number[], im: number[]): number {
@@ -61,5 +61,31 @@ describe('followed', () => {
 		const out = new Float32Array(9).fill(9);
 		followed(source, new Uint32Array([1, STILL, 0]), out);
 		expect(Array.from(out)).toEqual([4, 5, 6, 0, 0, 0, 1, 2, 3]);
+	});
+});
+
+describe('a swept shape paused', () => {
+	it('stops where the real part is drawn whole and the imaginary part not at all', () => {
+		const [re, im] = sweep(PEAK_PHASE);
+		expect(re).toBeCloseTo(1, 12);
+		expect(im).toBeCloseTo(0, 12);
+	});
+
+	it('starts a real shape at rest', () => {
+		expect(sweep(0)[0]).toBeCloseTo(0, 12);
+	});
+});
+
+describe('the node that travels furthest', () => {
+	it('is the largest travel, and none when nothing moves', () => {
+		expect(furthest(new Float32Array([0.1, 3, 2]))).toBe(1);
+		expect(furthest(new Float32Array([0, 0]))).toBe(-1);
+	});
+});
+
+describe('a true shape magnified', () => {
+	it('is 1 when the drawing moves the farthest node as far as it truly goes', () => {
+		expect(magnification(2.5e-4, 2.5e-4)).toBe(1);
+		expect(magnification(0.5, 2.5e-4)).toBeCloseTo(2000);
 	});
 });
