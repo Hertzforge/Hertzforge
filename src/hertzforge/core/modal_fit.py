@@ -403,13 +403,15 @@ class ModalFitSession:
     def adopt(self, shapes: ShapeSet) -> None:
         """Start the fit from an existing shape set's modes.
 
-        This is how a published fit is edited. A shape set holds the
-        frequency, damping, shape and description of each mode, which is
-        everything the session keeps for a confirmed mode. Shapes are
-        matched to this session's DOFs by DOF, sign applied. A shape set
-        does not store the order its modes were confirmed in, so the
-        adopted modes are replayed in frequency order. A new suggestion is
-        made afterward.
+        This is how a published fit is edited, or one fitted elsewhere and
+        imported. A shape set holds the frequency, damping, shape, modal mass
+        and description of each mode. Shapes are matched to this session's
+        DOFs by DOF, sign applied. Each mode's participation, which the set
+        does not hold, is fitted to the measurement with its pole and shape
+        held (`_fit_participation`), so the residual is the one the set and
+        the FRFs give, wherever the set came from. A shape set does not store
+        the order its modes were confirmed in, so the adopted modes are
+        replayed in frequency order. A new suggestion is made afterward.
 
         A complex set makes the session fit complex modes (`set_complex`),
         each mode carried with its own modal A; a real set, real ones. What
@@ -487,7 +489,104 @@ class ModalFitSession:
                                    float(shapes.damping[m])))
         self.modes.sort(key=lambda mode: mode['frequency'])
         self.confirmed.sort()
+        self._fit_participation()
         self.suggest()
+
+    def _fit_participation(self) -> None:
+        """Fit each adopted mode's participation to the measurement, its pole and shape held.
+
+        A shape set holds a mode's frequency, damping, shape and modal mass, and nothing
+        else, whichever program fitted it. Read on its own, a mode participates as its shape
+        at the references says, which is the reciprocal model: residues phi phi^T / m. A fit
+        here keeps each reference's participation apart from the shape (`_participation`),
+        because measured FRFs are not reciprocal (a force gauge's calibration, a shaker's
+        interaction with the structure), and the residual it draws is the one that
+        participation gives. Edited from its published set, the same fit drew a residual
+        larger than the one it was published with, larger even than before Refine, and
+        refining again did not bring it back. So each adopted mode's participation is the
+        least squares answer on the measurement, the same for a set fitted here or imported:
+        the residual of a set depends only on the set and the FRFs.
+
+        The lines and the coupling are Refine's (`_bands`, `_clusters`): modes whose bands
+        overlap are solved together, on the measurement less the other modes, three sweeps
+        so each cluster's background is the others' fitted participation. Each reference is
+        its own small solve, one unknown per mode (two, real and imaginary, for a complex
+        mode), its equations weighted by the coherence weights when the fit has them. A mode
+        outside the measured band, or with no motion at the responses, keeps the
+        participation its shape gives, since the measurement says nothing of it.
+        """
+        if not self.modes:
+            return
+        responses, references = len(self.responses), len(self.references)
+        low, high = self.frequencies[0], self.frequencies[-1]
+        fitted = [low <= mode['frequency'] <= high
+                  and np.any(mode['shape'][:responses]) for mode in self.modes]
+        for mode in self.modes:
+            mode['participation'] = np.asarray(self._participation(mode), dtype=(
+                np.complex128 if self.complex_modes else np.float64))
+        bands = self._bands()
+        clusters = [[r for r in members if fitted[r]] for members in self._clusters(bands)]
+        clusters = [members for members in clusters if members]
+        unknowns = 2 if self.complex_modes else 1
+        for _sweep in range(3):
+            for members in clusters:
+                lines = np.arange(min(bands[r][0] for r in members),
+                                  max(bands[r][1] for r in members))
+                target = self.matrix[lines].copy()
+                for r, mode in enumerate(self.modes):
+                    if r not in members:
+                        target -= np.einsum('fc,cjk->fjk', self._basis(mode, self.omega[lines]),
+                                            self._mode_flat(mode))
+                root = (np.ones((len(lines), responses)) if self.weights is None
+                        else np.sqrt(self.weights[lines]))
+                columns = []
+                for r in members:
+                    basis = self._basis(self.modes[r], self.omega[lines])
+                    shape = self.modes[r]['shape'][:responses]
+                    if not self.complex_modes:
+                        columns.append(basis[:, :1] * shape[None, :])
+                        continue
+                    columns.append(basis[:, :1] * shape.real + basis[:, 1:] * shape.imag)
+                    columns.append(-basis[:, :1] * shape.imag + basis[:, 1:] * shape.real)
+                design = np.stack([c * root for c in columns], axis=-1).reshape(
+                    len(lines) * responses, -1)
+                design = np.concatenate([design.real, design.imag])
+                # every reference at once: one design, a right-hand side each
+                rhs = (target * root[:, :, None]).reshape(len(lines) * responses, references)
+                solved = np.linalg.lstsq(design, np.concatenate([rhs.real, rhs.imag]),
+                                         rcond=None)[0]
+                for m, r in enumerate(members):
+                    part = solved[m * unknowns:(m + 1) * unknowns]
+                    self.modes[r]['participation'] = (
+                        part[0] if unknowns == 1 else part[0] + 1j * part[1])
+        self._residual = None
+        self._cmif = None
+        self._trusted_cmif = None
+        self._qmif = {}
+
+    def _bands(self) -> list[tuple[int, int]]:
+        """Each confirmed mode's lines, (first, past the last): 3 zeta f either side of its
+        frequency, at least two lines, within the measurement."""
+        bands = []
+        for mode in self.modes:
+            index = int(np.argmin(np.abs(self.frequencies - mode['frequency'])))
+            half_width = 3.0 * mode['damping'] * mode['frequency']
+            reach = max(round(half_width / self._spacing(index)), 2)
+            bands.append((max(index - reach, 0),
+                          min(index + reach + 1, len(self.frequencies))))
+        return bands
+
+    def _clusters(self, bands: list[tuple[int, int]]) -> list[list[int]]:
+        """The confirmed modes in runs whose bands overlap, by index, in frequency order."""
+        clusters, current = [], [0]
+        for r in range(1, len(bands)):
+            if bands[r][0] <= max(bands[i][1] for i in current):
+                current.append(r)
+            else:
+                clusters.append(current)
+                current = [r]
+        clusters.append(current)
+        return clusters
 
     # ---- the residual -------------------------------------------------------
 
@@ -551,8 +650,9 @@ class ModalFitSession:
         participation to its own response value, and that reciprocal form is not what the
         least squares fitted: on the plate it differed from the fit by up to 46 %, and the
         residual rose with each mode confirmed after the eighth. The residual, the synthesis
-        and Refine use the fit; the published set carries the shapes. An adopted mode has
-        no fit of its own and participates as its shape says.
+        and Refine use the fit; the published set carries the shapes. An adopted mode's
+        participation is fitted when it is adopted (`_fit_participation`); before that, and
+        for a mode the measurement says nothing of, it participates as its shape says.
         """
         if 'participation' in mode:
             return mode['participation']
@@ -1577,14 +1677,7 @@ class ModalFitSession:
         if not self.modes:
             return 0
         self.refined += 1
-        bands = []
-        for mode in self.modes:
-            index = int(np.argmin(np.abs(self.frequencies
-                                         - mode['frequency'])))
-            half_width = 3.0 * mode['damping'] * mode['frequency']
-            reach = max(round(half_width / self._spacing(index)), 2)
-            bands.append((max(index - reach, 0),
-                          min(index + reach + 1, len(self.frequencies))))
+        bands = self._bands()
         # (lines, columns), every mode's own terms (`_basis`: one column a
         # real mode, two a complex one), the 0 Hz line of a rigid one included
         scalars = np.concatenate([self._basis(mode) for mode in self.modes], axis=1)
@@ -1615,14 +1708,7 @@ class ModalFitSession:
         # alone came back 1.2 % and 4.0 % off beside a 75 Hz mode
         # (2026-10-11): the pair's residues absorbed the third mode's
         # tail. Overlapping bands make each cluster one run of lines.
-        clusters, current = [], [0]
-        for r in range(1, count):
-            if bands[r][0] <= max(bands[i][1] for i in current):
-                current.append(r)
-            else:
-                clusters.append(current)
-                current = [r]
-        clusters.append(current)
+        clusters = self._clusters(bands)
 
         refined = [(mode['frequency'], mode['damping'], {}) for mode in self.modes]
         for members in clusters:
