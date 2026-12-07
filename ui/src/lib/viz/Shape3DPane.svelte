@@ -77,7 +77,7 @@
 	import { TransformControls } from 'three/addons/controls/TransformControls.js';
 	import type { Shape3DView } from '$lib/protocol/types';
 	import { AXIS_COLORS, AXIS_HEX } from './pick';
-	import { arrowMatrices, arrowMesh, cubeFaceUnder, drawViewCube, labelPlaces, labelPoints, moveArrows, placeCubeLetters, riddenOffsets, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
+	import { arrowMatrices, arrowMesh, cubeFaceUnder, drawViewCube, labelPlaces, labelPoints, moveArrows, nodeNow, placeCubeLetters, riddenOffsets, triadScene, turnArrowPaths, turnArrowUnder } from './arrows';
 	import type { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 	import type { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 	import { fixedWideLines, wideLines } from './wideLines';
@@ -1438,8 +1438,14 @@
 		}
 		const w = Math.max(1, canvasHost.clientWidth);
 		const h = Math.max(1, canvasHost.clientHeight);
+		// each number rides its node as the shape moves it, as a following arrow does
+		const real = shapeAttr?.array ?? [];
+		const imag = shapeImagAttr?.array ?? [];
+		const re = uniforms.uRe.value;
+		const im = uniforms.uIm.value;
 		const place = (n: number): [number, number, boolean] => {
-			corner.set(view.nodes[3 * n], view.nodes[3 * n + 1], view.nodes[3 * n + 2]).project(camera);
+			const [x, y, z] = nodeNow(view.nodes, real, imag, re, im, n);
+			corner.set(x, y, z).project(camera);
 			return [((corner.x + 1) / 2) * w, ((1 - corner.y) / 2) * h, corner.z > -1 && corner.z < 1];
 		};
 		let drawn = '';
