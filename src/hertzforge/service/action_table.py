@@ -139,6 +139,7 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.compute_modal_responses': {'modes': 'shapes', 'records': 'source'},
           'project.plan_instrumentation': {'modes': 'source'},
           'project.extract_sine': {'records': 'source'},
+          'project.cmif': {'records': 'frf', 'modes': 'shapes'},
           # one channel read against a reference: the measured object's record
           'project.spec_chance': {'record': 'spectrum'},
           'project.signature': {'record': 'before'},
