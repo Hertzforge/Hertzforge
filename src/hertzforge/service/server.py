@@ -149,6 +149,8 @@ PRELOAD = (
     'hertzforge.core.modal_fit',
     'hertzforge.core.modal_test',
     'hertzforge.core.partial_coherence',
+    # the residual a modal FRFs' response to a force adds
+    'hertzforge.core.modal_frf',
     # solving a model's modes
     'hertzforge.core.sparse_solve',
     # imported inside the readers and solvers, at first use (pandas by the

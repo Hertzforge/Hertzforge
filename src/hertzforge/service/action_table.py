@@ -20,6 +20,7 @@ from . import projects, verbs
 from .actions import _fill, _object_params, _placed
 from .descriptors import Operation, Param
 from .parsing import ALL_PICKED, picks_text
+from .tree import residual_index
 
 #: what two objects draw together, the table of `show._pair`'s branches
 #: (tests/service/test_action_table.py holds the two to each other)
@@ -151,6 +152,11 @@ PICKED = {'project.synthesize_modal_frfs': {'modes': 'source'},
           'project.match_modes': _TWO_SETS,
           'project.projection_overlay': _TWO_SETS,
                 'project.mac': _TWO_SETS}
+
+#: the actions that read an object's Residual item, by the param naming the object: its
+#: `residual` param is filled from the tree, true when the Residual is picked or the object is
+#: selected whole and has one (`tree.residual_index`), and left off the form
+RESIDUAL = {'project.synthesize_modal_frfs': 'source'}
 
 #: the actions that take an object whole whatever is picked under it, and why: every other
 #: action reads what is picked (`PICKED`, `PICKED_LISTS`)
@@ -718,7 +724,8 @@ def _merge_row(project: Any, op: Operation, names: list[str],
 
 
 def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
-             part: dict[str, Any] | None) -> dict[str, Any]:
+             part: dict[str, Any] | None, residual: frozenset[str] = frozenset()
+             ) -> dict[str, Any]:
     from .ops_files import export_formats
     from .server import OPERATIONS
 
@@ -828,6 +835,19 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 # breakpoint's row is a breakpoint.
                 fill['picked'] = picks_text(picked) if picked else ALL_PICKED
                 unasked += ['picked', getattr(op.run, 'picked_key', 'record')]
+        holder = fill.get(RESIDUAL.get(op.id, ''))
+        if holder is not None:
+            # the Residual is read with the modes: picked under the object, or the object
+            # selected whole when it has one; picked alone it has no modes to go with
+            if holder in residual and not records.get(holder):
+                rows.append(_op_row(op, 'Pick the modes to go with the Residual, or the '
+                                        'object whole', fill=fill))
+                continue
+            carried = holder in residual or (
+                not records.get(holder) and residual_index(project, holder) is not None)
+            # a row's fill is text, a boolean's 'true' or 'false' (`Param.coerce`)
+            fill['residual'] = 'true' if carried else 'false'
+            unasked.append('residual')
         if where in ('mate', 'solid', 'group') and part:
             # what is picked in the tree is what the row acts on
             picked = verbs.picked_ids(part)
@@ -1373,9 +1393,12 @@ def _together_column(project: Any, geometry: str, part: dict[str, Any], where: s
 
 
 def action_table(project: Any, objects: list[str], records: dict[str, list[int]],
-                 part: dict[str, Any] | None = None) -> dict[str, Any]:
+                 part: dict[str, Any] | None = None,
+                 residual: Iterable[str] = ()) -> dict[str, Any]:
     """`{'columns': [...]}`: the selection's column first, then one for each
-    object that could be added, then one for any object at all."""
+    object that could be added, then one for any object at all. `residual`
+    names the objects whose Residual item is picked (`tree.residual_picks`),
+    taken out of `records`."""
     verbs_of = {name: projects.verbs_of(project, name) for name, _obj in project.items()}
     every: list[Chosen] = [(name, projects.kind_of(obj), verbs_of[name]) for name, obj in project.items()]
     by_name = {c[0]: c for c in every}
@@ -1383,7 +1406,7 @@ def action_table(project: Any, objects: list[str], records: dict[str, list[int]]
     by_kind: dict[str, list[Chosen]] = {}
     for item in every:
         by_kind.setdefault(item[1], []).append(item)
-    current = _current(project, chosen, records, part)
+    current = _current(project, chosen, records, part, frozenset(residual))
     columns = [current]
     where = verbs.part_key(part)
     if chosen and where:

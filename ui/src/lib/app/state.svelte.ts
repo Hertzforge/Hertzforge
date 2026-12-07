@@ -746,7 +746,8 @@ class AnalyzeState {
 		let changed = false;
 		for (const [key, text] of Object.entries(entry.fill)) {
 			const type = op.params.find((p) => p.name === key)?.type;
-			const value = type === 'integer' || type === 'number' ? Number(text) : text;
+			// a row fills its params as text: a number's digits, a boolean's 'true' or 'false'
+			const value = type === 'integer' || type === 'number' ? Number(text) : type === 'boolean' ? text === 'true' : text;
 			if (values[key] !== value) {
 				values[key] = value;
 				changed = true;

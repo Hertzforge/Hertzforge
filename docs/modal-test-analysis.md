@@ -3,7 +3,8 @@
 A Modal Test run opens in the analysis side as every run does: open the run, or its project
 file, and the run is converted (`hertzforge.io.run_convert`). This page says what the run
 becomes, how a roving hammer survey reaches the modal fit, what the impact windows do to
-the fitted damping, and how a measurement is estimated again.
+the fitted damping, how a measurement is estimated again, and how FRFs built from a model's
+modes carry the modes the solve did not reach.
 
 ## What A Run Becomes
 
@@ -90,6 +91,43 @@ references, the exponential window on every channel, or a shaker window, the blo
 frames chosen. The results are added beside the frames; the run's own FRFs are not changed.
 A dead reference, a window that removes the pulse, a block longer than the frames, too few
 frames for the references and frames that are not finite are refused.
+
+## The Residual Of The Modes Not Solved
+
+A shape set solved on a model (Solve Modes) holds only the modes up to where the solve
+stopped. FRFs built from those modes leave out what every higher mode adds, and below those
+modes that part is nearly a constant flexibility: the residual. In the tree the set ends its
+list of modes with a Residual item. Synthesize Modal FRFs carries the residual when the set is
+picked whole, or when its Residual is picked with the modes, and the reading says whether it
+was carried. The residual is the model's static deflection under a unit force less the static
+deflection of the set's elastic modes. A free model has no static answer to an unbalanced
+force, so the force is balanced by the model's inertia, and the residual is then the sum over
+the modes above the set's last.
+
+Modal FRFs that carry the residual add it wherever they are read. Expand to Physical Responses
+at a channel table adds it at every response channel for each force channel, as a
+displacement, or turned into velocity or acceleration as the modal FRFs are, and its reading
+has a Residual row that says whether it was added. The response view at 0 Hz in displacement
+is then the static deflection of the whole model, and the note says so; without the residual
+it is the static deflection of the modes kept, which is smaller at the force's own DOF. When
+the table is on a test geometry, each force acts at the matched model node along the
+channel's direction, and the residual is read at the test geometry through the same
+projection as the modes. A strain channel does not read the residual, so a table with one is
+refused for modal FRFs that carry it.
+
+The first residual of a set takes as long as a static solve of its model: about 14 s and
+5.5 GB on the RC plate. It is kept for each force DOF after that, so the next Expand or view
+of the same force is quick. A set made by Project onto Basis DOFs has no Residual item yet,
+since the residual is not followed back through the projection to the model.
+
+From Python:
+
+```python
+residual = project.residual_flexibility('RC Plate Modes', ['3Z+'])   # one column per force
+modal = project.synthesize_modal_frfs('RC Plate Modes', sample_rate=2048.0, frame_length=2048,
+                                      residual=True)
+expanded = project.expand(modal, 'RC Plate Channels')
+```
 
 ## References
 

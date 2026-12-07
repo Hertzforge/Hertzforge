@@ -650,6 +650,10 @@ class Project(dict):
         #: offers (Brandon, 2026-08-23: explicit, never automatic —
         #: a report must not rewrite itself).
         self.provenance: dict[str, dict[str, Any]] = dict(provenance or {})
+        #: each solved set's residual flexibility columns, by force DOF, with the digest of
+        #: the set and the geometry they were computed from: {set: (digest, {dof: column})}.
+        #: Not saved; a column is computed again in the next session when it is asked for
+        self._residuals: dict[str, tuple[str, dict[str, np.ndarray]]] = {}
         #: how the DOFs of each pair of shape sets on two geometries (or a shape set and a
         #: geometry it is not on) are mapped onto each other, set by DOF Mapping and read by
         #: every comparison of the pair, Reduce and Expand (`set_projection`): {(a, b):
@@ -4936,7 +4940,11 @@ class Project(dict):
         the quantity is chosen once, where the modal FRFs are made. A
         strain channel is a gauge on the model the set was solved on
         (`gauge_strains`), and its row is strain per force from modal FRFs
-        of any quantity, turned as a displacement is. When the set and the table are each linked
+        of any quantity, turned as a displacement is. Modal FRFs that carry
+        their set's residual flexibility (`synthesize_modal_frfs` with
+        `residual`) add it to every FRF, read at the channels as the modes
+        are (`residual_flexibility`): G in displacement, -omega^2 G in
+        acceleration, and no strain channel is read with it. When the set and the table are each linked
         to a geometry and the geometries differ, the shapes are taken at
         the channels as Project onto Basis DOFs takes them, nearest node
         within `tolerance`; otherwise the set's own DOFs are read. A
@@ -5063,6 +5071,249 @@ class Project(dict):
             self.link(table, added)
         return added
 
+    def residual_flexibility(self, shapes: Any, forces: Sequence[str]) -> np.ndarray:
+        """What the modes a solved shape set does not reach add to the
+        response to a unit force: its residual flexibility, at every DOF of
+        the set, one column per force.
+
+            G_res = G_static - sum over the set's elastic modes of phi phi^T / (m omega^2)
+
+        G_static is the static deflection of the model the set was solved
+        on (`fem.Model.static_deflections`). A free model has no static
+        answer to an unbalanced force, so the force is balanced by inertia
+        and G_static is the sum over every elastic mode the model has; with
+        a support it is the plain static deflection. Either way G_res is the
+        sum over the modes above the set's last, the flexibility the set
+        leaves out. Below those modes it barely changes with frequency: a
+        displacement FRF gains G_res, an acceleration FRF -omega^2 G_res.
+
+        The model is built from the geometry the set was solved on (Solve
+        Modes), or for a set with no record of its solve the geometry it is
+        linked to, as the geometry stands, and the set's modes are checked to
+        be that model's modes first. A column is computed once per force DOF
+        and kept while the set and the geometry are unchanged; the forces
+        asked for at once share one factorization.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The shape set, by name or as the object itself.
+        forces : sequence of str
+            Where each unit force acts, as DOFs of the set ('101Z+'). A
+            force read negative ('101Z-') gives the negative column.
+
+        Returns
+        -------
+        ndarray
+            One column per force, rows in the order of the set's DOFs, in
+            the set's length per force (m/N for a model in SI units).
+
+        Raises
+        ------
+        ValueError
+            If the set was not solved here on a geometry that is still in
+            the project and is linked to no geometry with element group
+            properties, if its modes are not the modes of that geometry's
+            model as it stands (a changed material, thickness or mesh), or
+            as `fem.Model.static_deflections`: a force on no DOF of the
+            model, or a model whose factor will not fit in memory.
+        """
+        from .core.fem import Model
+
+        name = self.name_of(shapes)
+        modes = self[name]
+        if not isinstance(modes, ShapeSet):
+            raise TypeError(f'{name!r} is not a shape set')
+        geometry = self._solved_on(name)
+        digest = _model_digest(modes, self[geometry])
+        held = self._residuals.get(name)
+        if held is None or held[0] != digest:
+            held = self._residuals[name] = (digest, {})
+        columns = held[1]
+        signs, unsigned = [], []
+        for force in forces:
+            force = str(force)
+            if force[-1:] not in ('+', '-'):
+                raise ValueError(f'the force {force!r} has no direction sign')
+            signs.append(-1.0 if force.endswith('-') else 1.0)
+            unsigned.append(force[:-1] + '+')
+        missing = [dof for dof in dict.fromkeys(unsigned) if dof not in columns]
+        if missing:
+            model = Model.from_geometry(self[geometry], name=geometry)
+            _check_solved_on(model, modes, name, geometry)
+            static = model.static_deflections(missing)
+            phi = np.real(np.asarray(modes.shape_matrix))
+            elastic = np.asarray(modes.frequency) > 0.0
+            phi = phi[elastic]
+            weight = 1.0 / (np.asarray(modes.modal_mass)[elastic]
+                            * (2.0 * np.pi * np.asarray(modes.frequency)[elastic]) ** 2)
+            where = {dof: k for k, dof in enumerate(modes.coordinate)}
+            at = [where[dof] for dof in missing]
+            kept = phi.T @ (phi[:, at] * weight[:, np.newaxis])
+            for j, dof in enumerate(missing):
+                columns[dof] = static[:, j] - kept[:, j]
+        return np.column_stack([sign * columns[dof]
+                                for sign, dof in zip(signs, unsigned, strict=True)])
+
+    def has_residual(self, shapes: Any) -> bool:
+        """Whether a shape set has a model behind it to take its residual
+        flexibility from (`residual_flexibility`): it was solved here on a
+        geometry still in the project, or is linked to a geometry with
+        element group properties. Nothing is solved or checked; the tree
+        reads it to offer a set's Residual item.
+
+        Parameters
+        ----------
+        shapes : str or object
+            The shape set, by name or as the object itself.
+
+        Returns
+        -------
+        bool
+            True when `residual_flexibility` can be asked of the set.
+        """
+        name = self.name_of(shapes)
+        if not isinstance(self.get(name), ShapeSet) or isinstance(self[name], ElementShapeSet):
+            return False
+        try:
+            self._solved_on(name)
+        except ValueError:
+            return False
+        return True
+
+    def modal_residual(self, modal: Any) -> str | None:
+        """The shape set whose residual flexibility modal FRFs carry, by
+        name: their set, when Synthesize Modal FRFs was asked to include it
+        (`synthesize_modal_frfs` with `residual`). None otherwise, or when
+        the set no longer has a model behind it.
+
+        Parameters
+        ----------
+        modal : str or object
+            The modal FRFs, by name or as the object itself.
+
+        Returns
+        -------
+        str or None
+            The name of the shape set whose residual they carry.
+        """
+        name = self.name_of(modal)
+        entry = self.provenance.get(name) or {}
+        if entry.get('verb') != 'synthesize_modal_frfs' or not entry['params'].get('residual'):
+            return None
+        source = entry.get('source')
+        return source if source in self and self.has_residual(source) else None
+
+    def _solved_on(self, name: str) -> str:
+        """The geometry a shape set was solved on, by name; ValueError
+        naming why when there is none to build its model from.
+
+        Solve Modes records it. A set with no such record (from a file
+        written before it was kept, or solved by script and added) is taken
+        to be of the geometry it is linked to when that geometry has element
+        group properties; whichever way the geometry is found, the set's
+        modes are checked against its model before they are used."""
+        entry = self.provenance.get(name) or {}
+        if entry.get('verb') == 'solve_modes':
+            geometry = entry.get('source')
+            if geometry not in self or not isinstance(self[geometry], Geometry):
+                raise ValueError(f'{name} was solved on {geometry!r}, which is no longer '
+                                 'in the project')
+            return geometry
+        linked = self._linked_geometry(name)
+        if linked is not None and self[linked].group_properties:
+            return linked
+        raise ValueError(
+            f'{name} was not solved from a finite element model in this project '
+            '(Solve Modes) and is not linked to a geometry with element group '
+            'properties, so there is no model to take its residual from')
+
+    def _residual_columns(self, shapes: str, table: str | None, references: Sequence[str], *,
+                          tolerance: float = 0.02, distance: float | None = None
+                          ) -> tuple[list[str], np.ndarray]:
+        """(the references kept, the residual flexibility under a unit force at
+        each, at every DOF of the set): the forces a channel table's
+        reference channels put on the model the set was solved on.
+
+        With no table, or a table on the set's own geometry, the forces act at
+        the reference DOFs. On another geometry each reference channel's force
+        acts at the model node its test node is matched to (as
+        `channel_shapes` matches them), along the channel's direction; a
+        reference with no matched node is left out, as the modes leave it.
+        """
+        from .deform import dof_directions
+
+        modes = self[shapes]
+        pair = None if table is None else self._table_geometries(shapes, table)
+        if pair is None:
+            return list(references), self.residual_flexibility(shapes, references)
+        theirs, home = pair
+        _projected_modes, report = self.channel_shapes(
+            shapes, table, tolerance=tolerance, distance=distance)
+        nearest = dict(report['pairs'])
+        test, model = self[home], self[theirs]
+        rows, directions, used = dof_directions(test, list(references))
+        kept, loads = [], []
+        for dof, row, direction in zip(np.asarray(references)[used], rows, directions,
+                                       strict=True):
+            node = nearest.get(int(test.node_id[row]))
+            if node is None:
+                continue
+            axes = [f'{node}{axis}+' for axis in 'XYZ']
+            _rows, along, moved = dof_directions(model, axes)
+            kept.append(str(dof))
+            loads.append([(axis, float(np.dot(direction, along[k])))
+                          for k, axis in enumerate(np.asarray(axes)[moved])])
+        wanted = list(dict.fromkeys(axis for load in loads for axis, _w in load))
+        if not loads:
+            return [], np.zeros((len(modes.coordinate), 0))
+        unit = self.residual_flexibility(shapes, wanted)
+        index = {axis: k for k, axis in enumerate(wanted)}
+        return kept, np.column_stack([sum(weight * unit[:, index[axis]] for axis, weight in load)
+                                      for load in loads])
+
+    def _residual_at_table(self, shapes: str, table: str, references: Sequence[str], *,
+                           tolerance: float = 0.02,
+                           distance: float | None = None) -> ShapeSet:
+        """The residual flexibility of a solved set as shapes read at a
+        channel table: shape k is the response to a unit force at the k-th
+        reference kept (its description), at the DOFs `channel_shapes` gives
+        the modes, so modes and residual are read through one matching
+        (`_residual_columns`)."""
+        from .core.correlate import project_shapes
+
+        modes = self[shapes]
+        kept, columns = self._residual_columns(shapes, table, references,
+                                               tolerance=tolerance, distance=distance)
+        residual = ShapeSet(frequency=np.zeros(len(kept)), damping=np.zeros(len(kept)),
+                            coordinate=list(modes.coordinate), shape_matrix=columns.T,
+                            description=kept, mass_unit=modes.mass_unit)
+        pair = self._table_geometries(shapes, table)
+        if pair is None:
+            return residual
+        dofs = list(dict.fromkeys(d for d in self[table].dof_strings() if d))
+        target = ShapeSet([], [], dofs, np.zeros((0, len(dofs))))
+        projected, _report = project_shapes(residual, self[pair[0]], target, self[pair[1]],
+                                            tolerance=tolerance, distance=distance)
+        projected.description = kept
+        return projected
+
+    def _linked_geometry(self, name: str) -> str | None:
+        """The geometry in an object's group, by name; None when it is linked
+        to none (no fallback to the active geometry)."""
+        for member in self.object_group_of(name) or ():
+            if isinstance(self.get(member), Geometry):
+                return member
+        return None
+
+    def _table_geometries(self, shapes: str, table: str) -> tuple[str, str] | None:
+        """(the set's geometry, the table's) when each is linked to one and
+        they differ, so the set is projected onto the table; else None."""
+        theirs, home = self._linked_geometry(shapes), self._linked_geometry(table)
+        if theirs is None or home is None or theirs == home:
+            return None
+        return theirs, home
+
     def channel_shapes(self, shapes: Any, table: Any, *,
                        tolerance: float = 0.02,
                        distance: float | None = None) -> tuple[ShapeSet, dict]:
@@ -5099,16 +5350,10 @@ class Project(dict):
 
         shapes, table = self.name_of(shapes), self.name_of(table)
         set_obj, table_obj = self[shapes], self[table]
-
-        def linked_geometry(name):
-            for member in self.object_group_of(name) or ():
-                if isinstance(self.get(member), Geometry):
-                    return member
-            return None
-
-        theirs, home = linked_geometry(shapes), linked_geometry(table)
-        if theirs is None or home is None or theirs == home:
+        pair = self._table_geometries(shapes, table)
+        if pair is None:
             return set_obj, {}
+        theirs, home = pair
         dofs = list(dict.fromkeys(d for d in table_obj.dof_strings() if d))
         target = ShapeSet([], [], dofs, np.zeros((0, len(dofs))))
         return project_shapes(set_obj, self[theirs], target, self[home],
@@ -5631,6 +5876,7 @@ class Project(dict):
                               frame_length: int,
                               quantity: str = 'acceleration',
                               modes: Sequence[int] | None = None,
+                              residual: bool = False,
                               name: str | None = None) -> str:
         """Synthesize each mode's own FRF from a shape set (Synthesize
         Modal FRFs), as a new object beside the set.
@@ -5657,6 +5903,12 @@ class Project(dict):
         modes : sequence of int, optional
             Which modes, by index in the set from zero; all of them when
             omitted.
+        residual : bool, default False
+            Carry the set's residual flexibility, what the modes its solve
+            did not reach add (`residual_flexibility`): the result records
+            it (`modal_residual`), and Expand to Physical Responses adds it
+            where the forces are known. The records themselves are the
+            modes' alone. The set needs a model behind it (`has_residual`).
         name : str, optional
             What to call the result. Defaults to the set's name followed
             by 'Modal FRFs'.
@@ -5674,7 +5926,8 @@ class Project(dict):
         ValueError
             As `core.modal_frf.synthesize_modal_frfs`: a complex set, a
             mode not in the set, a quantity it does not know, or a sample
-            rate or frame length that gives no lines.
+            rate or frame length that gives no lines; or a residual asked of
+            a set with no model behind it, naming why.
         """
         source = self.name_of(shapes)
         params: dict[str, Any] = {'sample_rate': float(sample_rate),
@@ -5682,6 +5935,11 @@ class Project(dict):
                                   'quantity': quantity}
         if modes is not None:
             params['modes'] = sorted({int(k) for k in modes})
+        if residual:
+            if not isinstance(self[source], ShapeSet):
+                raise TypeError(f'{source!r} is not a shape set')
+            self._solved_on(source)
+            params['residual'] = True
         return self._derive(source, _synthesized(self, source, params),
                             name or f'{source} Modal FRFs',
                             recipe=('synthesize_modal_frfs', params))
@@ -12410,6 +12668,11 @@ def _at_channels(project, source, params):
     if not responses:
         raise ValueError(f'{table!r} has no response or monitor channel '
                          'measuring a motion or a strain')
+    carried = project.modal_residual(source)
+    if carried is not None and any(kind == 'strain' for _dof, kind in responses):
+        raise ValueError(f'{source!r} carries the residual of {carried!r}, which is not read '
+                         'at a strain gauge: synthesize the modal FRFs without the Residual, '
+                         'or expand at a table with no strain channel')
     strains, gauges = {}, None
     if any(kind == 'strain' for _dof, kind in responses):
         # each strain channel a gauge on the model the set was solved on
@@ -12417,8 +12680,20 @@ def _at_channels(project, source, params):
             basis, table, tolerance=params.get('tolerance', 0.02),
             distance=params.get('distance'))
         strains = {dof: values[:, k] for k, dof in enumerate(read)}
+    residual = None
+    if carried is not None:
+        # the modal FRFs carry their set's residual (Synthesize with the Residual picked):
+        # the forces are known here, so it is read at the channels the modes are read at
+        if carried != basis:
+            raise ValueError(f'{source!r} carries the residual of {carried!r}, and its records '
+                             f'are modes of {basis!r}')
+        residual = project._residual_at_table(
+            basis, table, references, tolerance=params.get('tolerance', 0.02),
+            distance=params.get('distance'))
     result, report = frfs_at_channels(modal, shapes, references, responses,
-                                      records=params.get('records'), strains=strains)
+                                      records=params.get('records'), strains=strains,
+                                      residual=residual)
+    report.flexibility_of = carried
     if gauges is not None:
         report.dropped += [dof for dof in gauges['dropped'] if dof not in report.dropped]
     # a channel the projection could not reach is not in the projected
@@ -12482,6 +12757,44 @@ def _on_solids(project, obj) -> bool:
     lookup = obj._dof_lookup()
     return all(f'{int(node)}{axis}' in lookup for row in (rows[0], rows[-1])
                for node in geometry.elem_conn[row] for axis in 'XYZ')
+
+
+def _model_digest(shapes, geometry) -> str:
+    """The digest of what a solved set's residual is computed from: the
+    modes, and the geometry's model with what its elements are made of,
+    density and thickness included, which the element digest leaves out."""
+    import hashlib
+
+    digest = hashlib.blake2b(digest_size=16)
+    digest.update((_elements_digest(shapes, geometry) or '').encode())
+    digest.update(np.ascontiguousarray(shapes.modal_mass).tobytes())
+    digest.update(repr(sorted((geometry.group_properties or {}).items())).encode())
+    return digest.hexdigest()
+
+
+def _check_solved_on(model, modes, name, geometry) -> None:
+    """ValueError unless each elastic mode of `modes` is a mode of `model`:
+    its Rayleigh quotient the mode's frequency and its mass the modal mass,
+    each to a part in 1e6. A residual from a model the modes were not solved
+    on would subtract the wrong sum."""
+    if list(modes.coordinate) != model.dof_strings():
+        raise ValueError(f'{name} does not have the DOFs of the model of {geometry} as it '
+                         'stands: solve its modes again')
+    mass, stiffness = model.sparse_matrices()
+    elastic = np.flatnonzero(np.asarray(modes.frequency) > 0.0)
+    if not len(elastic):
+        return
+    phi = model._out_of_displacement_frames(
+        np.real(np.asarray(modes.shape_matrix))[elastic].T)
+    m = np.einsum('ij,ij->j', phi, mass @ phi)
+    k = np.einsum('ij,ij->j', phi, stiffness @ phi)
+    omega2 = (2.0 * np.pi * np.asarray(modes.frequency)[elastic]) ** 2
+    expected = np.asarray(modes.modal_mass)[elastic]
+    if (np.any(np.abs(m - expected) > 1e-6 * expected)
+            or np.any(np.abs(k / m - omega2) > 1e-6 * omega2)):
+        raise ValueError(f'the modes of {name} are not the modes of {geometry} as it stands '
+                         '(a material, thickness, section or the mesh changed since they '
+                         'were solved): solve its modes again')
 
 
 def _elements_digest(shapes, geometry) -> str | None:

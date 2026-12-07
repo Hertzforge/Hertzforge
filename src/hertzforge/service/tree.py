@@ -53,6 +53,37 @@ def record_icon(data: Any, index: int) -> str:
     return ''
 
 
+def residual_index(project: Any, name: str) -> int | None:
+    """The pick index of an object's Residual item: one past its last mode
+    or record, for a shape set with a model behind it and for modal FRFs that
+    carry one; None for anything else."""
+    from hertzforge.core.data import DataArray
+    from hertzforge.core.shapes import ShapeSet
+
+    obj = project.get(name)
+    if isinstance(obj, ShapeSet) and project.has_residual(name):
+        return int(obj.num_shapes)
+    if isinstance(obj, DataArray) and project.modal_residual(name):
+        return int(obj.num_records)
+    return None
+
+
+def residual_picks(project: Any, records: dict[str, list[int]]
+                   ) -> tuple[dict[str, list[int]], set[str]]:
+    """The picks with each Residual item taken out, and the objects whose
+    Residual was picked. Every reading of the picks but the residual's own
+    sees the modes and records alone, so no index past the last reaches
+    them."""
+    kept, residual = {}, set()
+    for name, picks in records.items():
+        index = residual_index(project, name) if picks else None
+        if index is not None and index in picks:
+            residual.add(name)
+            picks = [i for i in picks if i != index]
+        kept[name] = list(picks)
+    return kept, residual
+
+
 def grid(data: Any) -> dict[str, Any]:
     """A data object's records. A row is a DOF and a quantity:
     two channels can sit at one point, but a volt and a newton never share
@@ -226,7 +257,11 @@ def children(project: Any, name: str) -> dict[str, Any]:
     if isinstance(obj, Geometry):
         return _geometry(obj)
     if isinstance(obj, DataArray):
-        return grid(obj)
+        held = grid(obj)
+        if project.modal_residual(name):
+            # modal FRFs that carry their set's residual list it after their modes
+            held['residual'] = True
+        return held
     from hertzforge.core.element_shapes import ElementShapeSet
 
     if isinstance(obj, ElementShapeSet):
@@ -237,11 +272,16 @@ def children(project: Any, name: str) -> dict[str, Any]:
             for k in range(int(obj.num_shapes))]}
     if isinstance(obj, ShapeSet):
         descriptions = list(getattr(obj, 'description', None) or [])
-        return {'kind': 'modes', 'modes': [
+        held = {'kind': 'modes', 'modes': [
             {'index': k + 1, 'frequency': float(obj.frequency[k]),
              'damping': float(obj.damping[k]),
              'description': str(descriptions[k]) if k < len(descriptions) else ''}
             for k in range(int(obj.num_shapes))]}
+        if project.has_residual(name):
+            # a set with a model behind it ends with its Residual, picked as the index
+            # after its last mode (`residual_picks`)
+            held['residual'] = True
+        return held
     if isinstance(obj, ChannelTable):
         types = [t if isinstance(t, str) else '' for t in obj.frame['channel_type']]
         return {'kind': 'channels', 'channels': [
