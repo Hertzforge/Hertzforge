@@ -114,6 +114,7 @@ pub fn options(
         keep_table: false,
         mimo_sine_law_budget: Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET),
         mimo_mixed_check_clocks: Some(stopped_check_clocks()),
+        mimo_twr_watch_budget: Some(hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET),
     }
 }
 

@@ -317,6 +317,18 @@ pub struct ServiceOptions {
     /// law's engage, where one late call stops the run, failed a case with nothing
     /// wrong in it. So the wire tests pass a stopped clock.
     pub mimo_mixed_check_clocks: Option<hertzforge_mimo_mixed_laws::MimoMixedCheckClocks>,
+    /// The budget each MIMO TWR play's watch asks for on the simulator, in place
+    /// of the default 100 ms (`None`: the default). The budget is counted on the
+    /// wall clock, and the simulator runs as fast as it is read, so there it
+    /// judges only how busy the host is: a loaded machine that woke the watch
+    /// 100 ms late ended a play as `Late` with nothing wrong in it. So the wire
+    /// tests pass `hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET` by name, which the
+    /// firer clamps to what the simulator's output covers
+    /// ([`crate::station::TWR_SIM_COVER_FRAMES`] less one block). It is given to a
+    /// run only on the simulator, and the engine refuses it on a hardware station
+    /// (`hertzforge_mimo_twr::MimoTwrEngine::set_watch_budget`). The service
+    /// leaves it `None`.
+    pub mimo_twr_watch_budget: Option<Duration>,
 }
 
 /// The simulated MIMO driver ([`crate::mimo::sim::SimulatedMimoDriver`]) at `speed`
@@ -380,6 +392,7 @@ impl Default for ServiceOptions {
             keep_table: false,
             mimo_sine_law_budget: None,
             mimo_mixed_check_clocks: None,
+            mimo_twr_watch_budget: None,
         }
     }
 }
