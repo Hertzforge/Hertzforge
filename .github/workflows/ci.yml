@@ -306,12 +306,15 @@ jobs:
         if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue != 'true'
         run: bash scripts/rust_tests.sh parallel
       # The commit the queue tested: build what the tests would, for the saved
-      # build below, without running them again.
+      # build below, without running them again. `cargo test --no-run`, not
+      # `cargo build --all-targets`: the guest laws are cdylibs whose exports
+      # are named for their WIT world (`hertzforge:control-law/...`), and a
+      # native link of them fails on every system. Their test binaries link.
       - name: Build for the saved build
         if: steps.paths.outputs.rust == 'true' && needs.tested.outputs.in-queue == 'true'
         run: |
           bash scripts/build_laws.sh
-          cargo build --workspace --all-targets --locked
+          cargo test --workspace --no-run --locked
       - name: Disk space left after the build and the tests
         if: always() && steps.paths.outputs.rust == 'true'
         run: df -h .
