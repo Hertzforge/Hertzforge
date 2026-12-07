@@ -33,8 +33,10 @@ Hertzforge is written by Brandon Zwink, Kevin Cross and the contributors listed 
      thing is worth more than the adjective. Keep it in alphabetical order by
      surname so nobody has to read a ranking into the order. -->
 
-*Nobody yet. This page was written before there was anyone on it, so that the policy would be
-settled before the first case rather than decided about a particular person.*
+- **Matt McDowell**, for the idea behind the project tree.
+- **David Soine**, for reading a structure's true deflection under a force, down to its static
+  deflection at 0 Hz with the residual flexibility of the modes left out: the idea was his, and
+  he asked for it, reviewed it and tested it. He also tests Hertzforge on Windows.
 
 
 ## Organizations
