@@ -245,6 +245,13 @@ POLISH_STEPS = 12
 #: above it to widen that gap. Eight is cheap: Lanczos computes them
 #: nearly for free and the polish is a few extra solves.
 LANCZOS_GUARD = 8
+
+#: the static deflection's iteration stops when a step moves no degree of
+#: freedom by more than this share of the largest deflection, and gives up
+#: after `STATIC_STEPS`: at 0.1 Hz, the softest suspension a test stands on,
+#: a step contracts by 1 / (1 + 0.01), and 4000 of them by 5e-18
+STATIC_SETTLED = 1e-12
+STATIC_STEPS = 4000
 #: the eigen stage's length on the bar is an estimate — shift-invert
 #: Lanczos solves with the factor a few times per mode it is asked
 #: for — and the bar is kept short of full until the stage ends
@@ -1122,6 +1129,38 @@ def polish_modes(stiffness: Any, mass: Any, sigma: float, vectors: np.ndarray,
             break
     order = np.argsort(eigenvalues, kind='stable')
     return eigenvalues[order], vectors[:, order], residuals[order]
+
+
+def nearest_modes(factor: Any, stiffness: Any, mass: Any, sigma: float, count: int,
+                  solve: Callable[[np.ndarray], np.ndarray] | None = None,
+                  ticker: Any = None) -> tuple[np.ndarray, np.ndarray]:
+    """The `count` modes of K phi = lambda M phi nearest the shift `sigma`,
+    as (eigenvalues, vectors), with `factor` the factorization of
+    (K - sigma M): by block Lanczos (`block_lanczos_modes`), and by
+    ARPACK (`scipy.sparse.linalg.eigsh`) when the block basis does not
+    converge, with a warning, so a model is not left unsolved. `solve`
+    is the shifted solve ARPACK applies, `factor.solve` when omitted."""
+    import warnings
+
+    from scipy.sparse.linalg import LinearOperator, eigsh
+
+    def arpack():
+        shifted_inverse = LinearOperator(factor.shape, dtype=float,
+                                         matvec=solve or (lambda v: factor.solve(np.asarray(v, dtype=float))))
+        return eigsh(stiffness, k=count, M=mass, sigma=sigma, which='LM',
+                     OPinv=shifted_inverse)
+
+    # the block method (2026-10-19), ARPACK behind it
+    if SPARSE_EIGENSOLVER != 'block':
+        return arpack()
+    try:
+        eigenvalues, vectors, _claimed = block_lanczos_modes(
+            factor, mass, sigma, count, ticker=ticker)
+        return eigenvalues, vectors
+    except NotConverged as why:
+        warnings.warn(f'the block Lanczos did not converge ({why}); '
+                      'solving by ARPACK instead', stacklevel=3)
+        return arpack()
 
 
 class NotConverged(Exception):
@@ -2797,6 +2836,113 @@ class Model:
                         mass_unit='kg',
                         comment=comment)
 
+    def static_deflections(self, forces: Sequence[str], fixed: Sequence[str] = (),
+                           ticker: Any = None) -> np.ndarray:
+        """The elastic static deflection under a unit force at each of
+        `forces`, at every degree of freedom.
+
+        On a model that is held (`fixed`, ground points), this is K^-1 f.
+        A free model has no static answer to an unbalanced force, so the
+        force is balanced by the inertia of the motions that strain nothing
+        (inertia relief) and the deflection is the part that strains: the
+        one mass-orthogonal to those motions. That is exactly the sum over
+        every elastic mode of phi phi^T f / omega^2, the static flexibility
+        a modal sum approaches as modes are added, and what it lacks with
+        the modes it holds is the residual flexibility of the rest.
+
+        It is solved on the system the sparse eigensolution solves
+        (`scaled_system`), with its factor of K - sigma M, so it fits
+        wherever Solve Modes fits and is refused where that factor is
+        (`sparse_solve.FactorTooLarge`). The motions that strain nothing
+        are the modes nearest the shift that `_strains_nothing` and
+        `_strains_no_element` call rigid, as the eigensolution calls them,
+        so a part that floats free of the rest is relieved too. The
+        deflection is then found by iterating u = P (K - sigma M)^-1
+        (f + |sigma| M u), P the projection off those motions, which
+        contracts by |sigma| / (omega_1^2 + |sigma|) per step: 1 / (1 +
+        f1^2) for a first elastic mode of f1 Hz.
+
+        Parameters
+        ----------
+        forces : sequence of str
+            Where each unit force acts and which way, '201X+' or
+            '201X-', in the node's displacement frame as the shapes are
+            written.
+        fixed : sequence of str
+            Degrees of freedom to ground, as `eigensolution` takes them;
+            the same ones it was solved with.
+        ticker : Ticker, optional
+            Passed to `sparse_matrices`.
+
+        Returns
+        -------
+        numpy.ndarray
+            (num_dof, len(forces)), rows in `dof_strings` order and each
+            node in its displacement frame, as `eigensolution` writes its
+            shapes: length per force in the model's units.
+
+        Raises
+        ------
+        ValueError
+            If a force names a degree of freedom the model does not have,
+            or one that is held; or if the iteration does not settle.
+        """
+        import re
+
+        from .sparse_solve import factor_symmetric
+
+        index = {dof: k for k, dof in enumerate(self.dof_strings())}
+        load = np.zeros((self.num_dof, len(forces)))
+        for j, force in enumerate(forces):
+            parsed = re.fullmatch(r'(.+?)(R?[XYZ])([+-])', str(force).strip())
+            row = None if parsed is None else index.get(f'{parsed[1]}{parsed[2]}+')
+            if row is None:
+                raise ValueError(f'the model has no degree of freedom {force}')
+            load[row, j] = -1.0 if parsed[3] == '-' else 1.0
+        load = self._out_of_displacement_frames(load)
+        reduced_k, reduced_m, transform, scale, sigma, stiffness = \
+            self.scaled_system(fixed, ticker)
+        reduced_f = scale @ (transform.T @ load)
+        held = ~np.any(np.abs(reduced_f) > 0.0, axis=0)
+        if held.any():
+            raise ValueError(f'{forces[int(np.flatnonzero(held)[0])]} is held: '
+                             'no force acts there')
+        factor = factor_symmetric((reduced_k - sigma * reduced_m).tocsc())
+        size = reduced_m.shape[0]
+        # the motions that strain nothing, as the eigensolution finds them:
+        # more modes asked for while every one found is still such a motion
+        count = 6 + LANCZOS_GUARD
+        while True:
+            count = min(count, size - 1)
+            _eigenvalues, vectors = nearest_modes(factor, reduced_k, reduced_m, sigma, count)
+            _eigenvalues, vectors, _residuals = polish_modes(
+                reduced_k, reduced_m, sigma, vectors, count, factor=factor)
+            full = transform @ (scale @ vectors)
+            still = _strains_nothing(full, stiffness)
+            if still.any():
+                still[still] = self._strains_no_element(full[:, still])
+            if still.sum() < count - LANCZOS_GUARD // 2 or count >= size - 1:
+                break
+            count *= 2
+        rigid = _m_orthonormal(vectors[:, still], reduced_m)[0] if still.any() \
+            else np.zeros((size, 0))
+
+        def relieved(vectors):
+            return vectors - rigid @ (rigid.T @ (reduced_m @ vectors))
+
+        balanced = reduced_f - reduced_m @ (rigid @ (rigid.T @ reduced_f))
+        deflection = relieved(factor.solve(balanced))
+        for _step in range(STATIC_STEPS):
+            following = relieved(factor.solve(balanced - sigma * (reduced_m @ deflection)))
+            change = np.abs(following - deflection).max(axis=0)
+            deflection = following
+            if np.all(change <= STATIC_SETTLED * np.abs(deflection).max(axis=0)):
+                break
+        else:
+            raise ValueError(f'the static deflection did not settle in {STATIC_STEPS} steps: '
+                             'the first elastic mode is too near 0 Hz for this solve')
+        return self._in_displacement_frames(np.asarray(transform @ (scale @ deflection)))
+
     def _strains_no_element(self, shapes: np.ndarray) -> np.ndarray:
         """Which of these modes (one per column, at every degree of
         freedom) strain no element: in each element, the energy is under
@@ -2863,6 +3009,25 @@ class Model:
             at = 6 * rows[:, None] + first + np.arange(3)
             full[at] = np.einsum('nij,njm->nim', rotations, full[at])
         return full
+
+    def _out_of_displacement_frames(self, local):
+        """`_in_displacement_frames` undone: each node in
+        `displacement_frames` written back in global components,
+        `global = R^T @ local`."""
+        if not self.displacement_frames:
+            return local
+        index = {node: k for k, node in enumerate(self._nodes)}
+        held = [(index[node], rotation)
+                for node, rotation in self.displacement_frames.items()
+                if node in index]
+        if not held:
+            return local
+        rows = np.array([k for k, _rotation in held], dtype=np.int64)
+        rotations = np.array([rotation for _k, rotation in held])
+        for first in (0, 3):
+            at = 6 * rows[:, None] + first + np.arange(3)
+            local[at] = np.einsum('nji,njm->nim', rotations, local[at])
+        return local
 
     def _dense_modes(self, fixed, ticker=None):
         """(eigenvalues, shapes at every DOF, stiffness) solved whole."""
@@ -3010,10 +3175,6 @@ class Model:
         ARPACK's Lanczos behind it; residuals is None. A model whose factor
         will not fit in memory is solved by `_iterative_modes` instead,
         and its residuals are each mode's."""
-        import warnings
-
-        from scipy.sparse.linalg import LinearOperator, eigsh
-
         from .sparse_solve import FactorTooLarge, factor_symmetric
 
         if num_modes is None and maximum_frequency is None:
@@ -3074,25 +3235,8 @@ class Model:
                 ticker.tick()
             return factor.solve(np.asarray(vector, dtype=float))
 
-        def arpack(count):
-            shifted_inverse = LinearOperator(factor.shape, matvec=solve,
-                                             dtype=float)
-            return eigsh(reduced_k, k=count, M=reduced_m, sigma=sigma,
-                         which='LM', OPinv=shifted_inverse)
-
         def nearest(count):
-            # the block method (2026-10-19), ARPACK behind it: a model
-            # the block basis does not converge is not left unsolved
-            if SPARSE_EIGENSOLVER != 'block':
-                return arpack(count)
-            try:
-                eigenvalues, vectors, _claimed = block_lanczos_modes(
-                    factor, reduced_m, sigma, count, ticker=ticker)
-                return eigenvalues, vectors
-            except NotConverged as why:
-                warnings.warn(f'the block Lanczos did not converge ({why}); '
-                              'solving by ARPACK instead', stacklevel=3)
-                return arpack(count)
+            return nearest_modes(factor, reduced_k, reduced_m, sigma, count, solve, ticker)
 
         limit = (None if maximum_frequency is None
                  else (2.0 * np.pi * float(maximum_frequency)) ** 2)
