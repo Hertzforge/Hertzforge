@@ -9,5 +9,9 @@ review, test data, papers) are in [`ACKNOWLEDGMENTS.md`](ACKNOWLEDGMENTS.md).
 - **Callum Hammill** ([caldhammill-ux](https://github.com/caldhammill-ux)): the time-response
   comparison, test and model time responses paired station by station and scored with the time
   response assurance criterion (TRAC), from his contribution to Visual Dynamics.
+- **Matt McDowell** ([McDude-Abides](https://github.com/McDude-Abides)): a faster sparse
+  eigensolution, which counts the modes below a frequency before it solves to that frequency and
+  holds each BLAS thread pool to a share of the CPUs while it runs,
+  from his contribution to Visual Dynamics.
 
 A merged pull request adds its author here, with one line saying what they wrote.

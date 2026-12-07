@@ -85,15 +85,18 @@
   <p>Hertzforge is written by Brandon Zwink, Kevin Cross and the contributors listed in the
     repository's <a href="https://github.com/Hertzforge/Hertzforge/blob/main/CONTRIBUTORS.md">CONTRIBUTORS.md</a>,
     each of whom holds the copyright in what they wrote.</p>
-  <ul>
+  <ul class="authors">
     <li><strong>Brandon Zwink</strong>: the analysis core, the interface and the desktop app.</li>
     <li><strong>Kevin Cross</strong>: data acquisition and control.</li>
     <li><strong>Callum Hammill</strong>: the time-response comparison, test and model time responses paired station by station and scored with the time response assurance criterion (TRAC).</li>
+    <li><strong>Matt McDowell</strong>: a faster sparse eigensolution, which counts the modes below a frequency before it solves to that frequency and holds each BLAS thread pool to a share of the CPUs while it runs.</li>
   </ul>
 
   <h2>With Thanks To</h2>
-  <p class="empty">Nobody yet. This page was written before there was anyone on it, so that the
-    policy would be settled before the first case rather than decided about a particular person.</p>
+  <ul class="thanks">
+    <li><strong>Matt McDowell</strong>, for the idea behind the project tree.</li>
+    <li><strong>David Soine</strong>, for reading a structure's true deflection under a force, down to its static deflection at 0 Hz with the residual flexibility of the modes left out: the idea was his, and he asked for it, reviewed it and tested it. He also tests Hertzforge on Windows.</li>
+  </ul>
 
   <h2>Organizations</h2>
   <p class="empty">Nothing yet.</p>
