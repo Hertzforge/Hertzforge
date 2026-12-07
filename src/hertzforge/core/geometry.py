@@ -1001,13 +1001,19 @@ class Geometry:
         """
         return np.isin(np.asarray(node_ids), self.node_id)
 
-    def missing_dofs(self, dofs: Sequence[str]) -> list[str]:
+    def missing_dofs(self, dofs: Sequence[str],
+                     nodes: ArrayLike | None = None) -> list[str]:
         """The DOF strings whose node this geometry does not define.
 
         Parameters
         ----------
         dofs : sequence of str
             The degrees of freedom to check, such as '101Z+'.
+        nodes : array-like of int, optional
+            Each DOF's node, -1 where it names none, when the caller keeps
+            them parsed: a shape set keeps its own (`ShapeSet.dof_nodes`),
+            and a model's millions of DOFs parsed one at a time here took
+            longer than the shell waits for an answer.
 
         Returns
         -------
@@ -1016,11 +1022,12 @@ class Geometry:
             any DOF that names no node. A data object with such DOFs
             is not compatible with this geometry.
         """
-        from .data import parse_dof
+        if nodes is None:
+            from .data import parse_dof
 
-        nodes = [parse_dof(dof)[0] for dof in dofs]
-        known = self.contains_nodes([-1 if n is None else n for n in nodes])
-        return [dof for dof, present in zip(dofs, known) if not present]
+            nodes = [-1 if n is None else n for n in (parse_dof(dof)[0] for dof in dofs)]
+        known = self.contains_nodes(nodes)
+        return [dofs[i] for i in np.flatnonzero(~known)]
 
     @property
     def units_defined(self) -> bool:

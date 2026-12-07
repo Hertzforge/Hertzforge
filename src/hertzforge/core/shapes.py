@@ -593,6 +593,12 @@ class ShapeSet:
         self._parsed_kept = (held, len(held), parsed)
         return parsed
 
+    @property
+    def dof_nodes(self) -> np.ndarray:
+        """Each DOF's node number, -1 where the DOF names none, parsed once
+        while the DOF list is the same one (`_parsed_dofs`)."""
+        return self._parsed_dofs()[0]
+
     def auto_mac(self) -> np.ndarray:
         """The MAC of every mode against every other mode; the diagonal is 1."""
         return mac_matrix(self.shape_matrix)
