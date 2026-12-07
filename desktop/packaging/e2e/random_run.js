@@ -4,12 +4,12 @@
 //
 //   1. Both services connected, as the window opened.
 //   2. Two example projects (HERTZFORGE_E2E_FILES: the plate random run, then the
-//      free plate model, from scripts/make_examples.py) dropped on the window as a
-//      person drops them: Random shows the run's PSDs from the tree, Modal the
-//      model's modes (the bundled Python alone).
-//   3. Acquire & Control: take control, the simulator, a channel table, a short
-//      bench profile and schedule, apply, arm, start, proceed past the review hold,
-//      and the run completes.
+//      free plate model, from scripts/make_examples.py) dropped on Analysis as a
+//      person drops them: the run's PSDs drawn from the tree, then the model's
+//      modes listed under it (the bundled Python alone).
+//   3. Acquire & Control: take control, the simulator chosen in Configure, a
+//      channel table, a short bench profile and schedule, apply, arm, start,
+//      proceed past the review hold, and the run completes.
 //   4. A display page in a window of its own.
 //   5. A second run starts, and while it drives the app is told to quit, the path
 //      closing the window takes. The run must end with its controlled stop before
@@ -82,23 +82,26 @@
 		const remote = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => !/^(tauri|http:\/\/(tauri|ipc)\.localhost|ipc|ws:\/\/127\.0\.0\.1|data|blob):/.test(u));
 		check('nothing loaded from the network', remote.length === 0, remote.join(', '));
 
-		// 2. Random and Modal, on the example projects and the bundled Python.
+		// 2. Analysis, on the example projects and the bundled Python.
 		const files = window.__HERTZFORGE_E2E_FILES__ ?? [];
 		check('the two example files are named', files.length === 2, files.join(', '));
 		const [runFile, modelFile] = files;
 		const drop = (p) => window.__TAURI__.event.emitTo({ kind: 'Webview', label: 'main' }, 'tauri://drag-drop', { paths: [p], position: { x: 40, y: 40 } });
-		await click('rail-random');
+		await click('rail-signals');
 		await drop(runFile);
 		await until('the plate run in the tree', () => visible(tid('object-Time History PSDs')), 120000);
 		await click('object-Time History PSDs');
-		await until('the PSDs drawn', () => visible(tid('selection-view')) && q('[data-testid="selection-view"] [data-testid="view-spectrum"]'), 120000);
-		check('Random: the plate random run opens and its PSDs are shown', true, text('selection-view').slice(0, 60));
-		await click('rail-modal');
+		// the 3-D stage by default, the flat plot when the person chose it last
+		const drawn = '[data-testid="selection-view"] :is([data-testid="view-waterfall"], [data-testid="view-spectrum"])';
+		await until('the PSDs drawn', () => visible(tid('selection-view')) && visible(q(drawn)), 120000);
+		check('Analysis: the plate random run opens and its PSDs are shown', true, text('selection-view').slice(0, 60));
+		// a project dropped on a project with nothing changed in it opens in its place
 		await drop(modelFile);
 		await until('the plate model in the tree', () => visible(tid('object-Modes')), 120000);
-		await click('object-Modes');
-		await until('the modes of the plate', () => visible(tid('mode-row-7')), 120000);
-		check('Modal: the plate model opens and shows its modes', true, text('mode-row-7'));
+		await click('expand-Modes');
+		// modes 1 to 6 of the free plate are its rigid-body modes; 7 is the first elastic one
+		await until('the modes of the plate', () => visible(tid('mode-Modes-7')), 120000);
+		check('Analysis: the plate model opens and lists its modes', true, text('mode-Modes-7'));
 
 		// 3. Acquire & Control: one Random run on the simulator, to completion.
 		await click('rail-acquire');
@@ -107,11 +110,14 @@
 		await until('the run bar', () => tid('session-role'));
 		await click('claim');
 		await until('control', () => tid('session-role')?.getAttribute('data-role') === 'controller');
-		await tab('station');
+		// the station every test type runs on is chosen in Configure
+		await click('configure-open');
 		await click('station-sim');
 		if (tid('station-use')) await click('station-use');
 		await until('the simulator in use', () => /simulat/i.test(text('station-current')));
 		check('station: the simulator', true, text('station-current'));
+		await click('configure-back');
+		await tab('station');
 		await fill('#ch-0-sens', 1000);
 		await fill('#ch-0-range', 5);
 		await fill('#ch-1-range', 1);
@@ -147,7 +153,14 @@
 		await until('applied', () => tid('setup-status')?.getAttribute('data-status') === 'applied');
 		await verb('act-arm');
 		await until('armed', () => stateOf() === 'armed');
-		check('armed on the simulator, labeled SIM', visible(tid('sim-badge')) && !tid('live-badge'));
+		// The run screens carry no station badge; Configure says which station the
+		// armed run drives, and fails this check for anything but the simulator.
+		await click('configure-open');
+		await until('the station in use', () => visible(tid('station-current')));
+		const station = text('station-current');
+		check('armed on the simulator', /\bSimulator\b/.test(station) && !/NI-DAQmx/.test(station), station);
+		await click('configure-back');
+		await until('back on the armed run', () => stateOf() === 'armed' && visible(tid('proceed-to-run')));
 		await click('proceed-to-run');
 		await until('the Run step', () => visible(tid('run-view')));
 		await verb('act-start');
