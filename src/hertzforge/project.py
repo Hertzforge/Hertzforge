@@ -5151,6 +5151,33 @@ class Project(dict):
         return np.column_stack([sign * columns[dof]
                                 for sign, dof in zip(signs, unsigned, strict=True)])
 
+    def has_residual(self, shapes: Any) -> bool:
+        """Whether a shape set has a model behind it to take its residual
+        flexibility from (`residual_flexibility`): it was solved here on a
+        geometry still in the project, or is linked to a geometry with
+        element group properties. Nothing is solved or checked; the tree
+        reads it to offer a set's Residual item."""
+        name = self.name_of(shapes)
+        if not isinstance(self.get(name), ShapeSet) or isinstance(self[name], ElementShapeSet):
+            return False
+        try:
+            self._solved_on(name)
+        except ValueError:
+            return False
+        return True
+
+    def modal_residual(self, modal: Any) -> str | None:
+        """The shape set whose residual flexibility modal FRFs carry, by
+        name: their set, when Synthesize Modal FRFs was asked to include it
+        (`synthesize_modal_frfs` with `residual`). None otherwise, or when
+        the set no longer has a model behind it."""
+        name = self.name_of(modal)
+        entry = self.provenance.get(name) or {}
+        if entry.get('verb') != 'synthesize_modal_frfs' or not entry['params'].get('residual'):
+            return None
+        source = entry.get('source')
+        return source if source in self and self.has_residual(source) else None
+
     def _solved_on(self, name: str) -> str:
         """The geometry a shape set was solved on, by name; ValueError
         naming why when there is none to build its model from.
@@ -5812,6 +5839,7 @@ class Project(dict):
                               frame_length: int,
                               quantity: str = 'acceleration',
                               modes: Sequence[int] | None = None,
+                              residual: bool = False,
                               name: str | None = None) -> str:
         """Synthesize each mode's own FRF from a shape set (Synthesize
         Modal FRFs), as a new object beside the set.
@@ -5838,6 +5866,12 @@ class Project(dict):
         modes : sequence of int, optional
             Which modes, by index in the set from zero; all of them when
             omitted.
+        residual : bool, default False
+            Carry the set's residual flexibility, what the modes its solve
+            did not reach add (`residual_flexibility`): the result records
+            it (`modal_residual`), and Expand to Physical Responses adds it
+            where the forces are known. The records themselves are the
+            modes' alone. The set needs a model behind it (`has_residual`).
         name : str, optional
             What to call the result. Defaults to the set's name followed
             by 'Modal FRFs'.
@@ -5855,7 +5889,8 @@ class Project(dict):
         ValueError
             As `core.modal_frf.synthesize_modal_frfs`: a complex set, a
             mode not in the set, a quantity it does not know, or a sample
-            rate or frame length that gives no lines.
+            rate or frame length that gives no lines; or a residual asked of
+            a set with no model behind it, naming why.
         """
         source = self.name_of(shapes)
         params: dict[str, Any] = {'sample_rate': float(sample_rate),
@@ -5863,6 +5898,11 @@ class Project(dict):
                                   'quantity': quantity}
         if modes is not None:
             params['modes'] = sorted({int(k) for k in modes})
+        if residual:
+            if not isinstance(self[source], ShapeSet):
+                raise TypeError(f'{source!r} is not a shape set')
+            self._solved_on(source)
+            params['residual'] = True
         return self._derive(source, _synthesized(self, source, params),
                             name or f'{source} Modal FRFs',
                             recipe=('synthesize_modal_frfs', params))

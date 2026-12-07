@@ -962,8 +962,15 @@ export type ProjectChildren =
 			icons: string[];
 			/** The records whose units are not declared. */
 			undefined: number[];
+			/** Modal FRFs that carry their set's residual: a Residual row after the records, picked as the index after the last record. */
+			residual?: boolean;
 	  }
-	| { kind: 'modes'; modes: { index: number; frequency: number; damping: number; description: string }[] }
+	| {
+			kind: 'modes';
+			modes: { index: number; frequency: number; damping: number; description: string }[];
+			/** A set with a model behind it: a Residual row after the modes, picked as the index after the last mode. */
+			residual?: boolean;
+	  }
 	| { kind: 'channels'; channels: { dof: string; quantity: string }[] }
 	| { kind: 'photos'; photos: string[] }
 	| { kind: 'matches'; matches: { first: number; second: number; mac: number }[] }

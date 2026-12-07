@@ -621,6 +621,15 @@ def delete_parts(state: OpenProject | None, params: Mapping[str, Any]) -> None:
             for name, picks in parts.items())):
         raise bad_request('project.delete_parts needs "parts", an object\'s name to the '
                           'indices picked in it')
+    from .tree import residual_picks
+
+    # a Residual is the model's, not an item of the object: picked with modes or records it
+    # is left out, and picked alone there is nothing to delete
+    parts, residual = residual_picks(state.project, {str(k): list(v) for k, v in parts.items()})
+    alone = sorted(name for name in residual if not parts[name])
+    if alone:
+        raise refused(f'the Residual of {alone[0]} is the flexibility of the modes the solve did '
+                      'not reach, not an item of it: there is nothing to delete')
     kinds = {'photos': Photos, 'shapes': ShapeSet, 'channel_table': ChannelTable,
              'data': DataArray}
     counts = {'photos': 'num_photos', 'shapes': 'num_shapes', 'channel_table': 'num_channels',
@@ -900,10 +909,13 @@ def show(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, Any]
         raise bad_request('project.show "coherence_reading" is curves or map')
     from hertzforge.drawing.viz.geometry import drawing_once
 
+    from .tree import residual_picks
+
+    picked, _residual = residual_picks(state.project,
+                                       {str(k): list(v) for k, v in records.items()})
     # a view changes nothing, so its mesh is drawn once, and kept for the next view
     with drawing_once():
-        return showing.show(state.project, list(objects),
-                            {str(k): list(v) for k, v in records.items()},
+        return showing.show(state.project, list(objects), picked,
                             dict(part) if part else None, dict(prefs))
 
 
@@ -924,8 +936,11 @@ def actions(state: OpenProject | None, params: Mapping[str, Any]) -> dict[str, A
     part = params.get('part')
     if part is not None and not isinstance(part, Mapping):
         raise bad_request('project.actions "part" names a part of a geometry in the tree')
-    return acting.actions(state.project, list(objects),
-                          {str(k): [int(i) for i in v] for k, v in records.items()}, part)
+    from .tree import residual_picks
+
+    picked, residual = residual_picks(
+        state.project, {str(k): [int(i) for i in v] for k, v in records.items()})
+    return acting.actions(state.project, list(objects), picked, part, residual)
 
 
 def define_units(state: OpenProject | None, params: Mapping[str, Any]) -> list[int]:

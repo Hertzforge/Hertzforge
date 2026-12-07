@@ -492,6 +492,17 @@
 	</div>
 {/snippet}
 
+<!-- the modes a solve did not reach, picked with the modes as the index after the last -->
+{#snippet residualRow(name: string, index: number, range: number[][] | undefined)}
+	<div class="sub" class:picked={picked(name, index)} role="treeitem" aria-selected={picked(name, index)} tabindex="-1" data-testid="residual-{name}"
+		title="The flexibility of the modes the solve did not reach, from the model. Picked with the modes, or with the object picked whole, it is included."
+		onclick={(e) => p.clickRecord(name, index, mods(e), range)} onkeydown={(e) => e.key === 'Enter' && p.clickRecord(name, index)}>
+		<Glyph name="mode" of="child" parent="shape_set" size={14} />
+		<span class="label">Residual</span>
+		<span class="dim desc">the modes not solved</span>
+	</div>
+{/snippet}
+
 {#snippet subField(what: string, current: string)}
 	<input
 		class="field rename"
@@ -773,9 +784,13 @@
 							</tbody>
 						</table>
 					</div>
+					{#if kids.residual}
+						{@render residualRow(o.name, kids.icons.length, undefined)}
+					{/if}
 				{:else if kids.kind === 'modes'}
+					{@const order = [...kids.modes.map((m) => m.index - 1), ...(kids.residual ? [kids.modes.length] : [])]}
 					{#each kids.modes as mode (mode.index)}
-						<div class="sub" class:picked={picked(o.name, mode.index - 1)} role="treeitem" aria-selected={picked(o.name, mode.index - 1)} tabindex="-1" data-testid="mode-{o.name}-{mode.index}" onclick={(e) => p.clickRecord(o.name, mode.index - 1, mods(e), column(kids.modes.map((m) => m.index - 1)))} ondblclick={() => startSub(o.name, 'mode', mode.index, mode.description)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'mode', mode.index, mode.description), () => p.clickRecord(o.name, mode.index - 1))}>
+						<div class="sub" class:picked={picked(o.name, mode.index - 1)} role="treeitem" aria-selected={picked(o.name, mode.index - 1)} tabindex="-1" data-testid="mode-{o.name}-{mode.index}" onclick={(e) => p.clickRecord(o.name, mode.index - 1, mods(e), column(order))} ondblclick={() => startSub(o.name, 'mode', mode.index, mode.description)} onkeydown={(e) => subKey(e, () => startSub(o.name, 'mode', mode.index, mode.description), () => p.clickRecord(o.name, mode.index - 1))}>
 							<Glyph name="mode" of="child" parent="shape_set" size={14} />
 							<span class="label mono">M{mode.index}</span>
 							<span class="num">{mode.frequency.toPrecision(5)} Hz</span>
@@ -783,6 +798,9 @@
 							{#if naming(o.name, 'mode', mode.index)}{@render subField(`mode ${mode.index}`, mode.description)}{:else if mode.description}<span class="dim desc" title={mode.description}>{mode.description}</span>{/if}
 						</div>
 					{/each}
+					{#if kids.residual}
+						{@render residualRow(o.name, kids.modes.length, column(order))}
+					{/if}
 				{:else if kids.kind === 'channels'}
 					{#each kids.channels as channel, i (i)}
 						<div class="sub" class:picked={picked(o.name, i)} role="treeitem" aria-selected={picked(o.name, i)} tabindex="-1" data-testid="channel-{o.name}-{i}" onclick={(e) => p.clickRecord(o.name, i, mods(e), column(kids.channels.map((_, k) => k)))} ondblclick={() => startSub(o.name, 'channel', i, channel.dof, (to) => p.renameDof(o.name, channel.dof, to, channel.quantity))} onkeydown={(e) => subKey(e, () => startSub(o.name, 'channel', i, channel.dof, (to) => p.renameDof(o.name, channel.dof, to, channel.quantity)), () => p.clickRecord(o.name, i))}>

@@ -858,7 +858,13 @@ its `solids` (a boolean's operands as its `children`) and its `mates`; a data ob
 `rows` of a DOF and a quantity (a time history's with a `role`), `columns` of what tells one record
 from another (reference DOFs, capture labels, or one blank), `cells` of record indices (-1 for a
 hole), one icon key per record in `icons` (a quantity, two as `response/reference`, or empty for
-the object's own icon) and the records whose units are `undefined`; a shape set lists its `modes`;
+the object's own icon) and the records whose units are `undefined`; a shape set lists its `modes`.
+A shape set with a model behind it, and modal FRFs that carry such a set's residual, add
+`residual: true`: the tree ends their list with a Residual row, the flexibility of the modes the
+solve did not reach, picked as the index one past the last mode or record. The service takes that
+index out of the picks before anything else reads them, and an action that reads the residual
+(Synthesize Modal FRFs) has its `residual` param filled from it: true when the Residual is picked or
+the object is selected whole;
 a channel table its `channels`, and a sine specification or level set its control DOFs the same
 way; photographs their names; matched modes their `matches`; any other object that holds a
 structure lists it as `items`, each a `label` and a `detail` (a prediction's channel and what is

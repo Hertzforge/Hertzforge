@@ -1816,3 +1816,22 @@ describe('the report editor', () => {
 		expect(sent.map((s) => s.method)).toEqual(['report.operate', 'report.views']);
 	});
 });
+
+describe('a row filling a boolean', () => {
+	it("reads the text 'true' or 'false' as on or off, as the numbers are read from their digits", () => {
+		const { app, a } = make();
+		const synthesize = {
+			id: 'project.synthesize_modal_frfs',
+			title: 'Synthesize Modal FRFs',
+			workspace: 'modal',
+			modules: ['modal'],
+			outputs: ['reading'],
+			params: [{ name: 'residual', label: 'Residual', type: 'boolean', default: false }, { name: 'frame_length', label: 'Frame', type: 'integer', default: 8 }]
+		} as unknown as OperationDescriptor;
+		app.catalog = { operations: [addBlock, editSolid, synthesize] } as never;
+		a.pickAction({ id: synthesize.id, fill: { residual: 'true', frame_length: '16' } });
+		expect(a.currentValues).toMatchObject({ residual: true, frame_length: 16 });
+		a.pickAction({ id: synthesize.id, fill: { residual: 'false' } });
+		expect(a.currentValues.residual).toBe(false);
+	});
+});
