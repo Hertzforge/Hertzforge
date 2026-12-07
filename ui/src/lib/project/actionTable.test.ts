@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ActionRow, ActionTable } from '$lib/protocol/types';
-import { columnsFor, kindWords, moreIn, nestedRows } from './actionTable';
+import { columnsFor, columnWords, hiddenBelow, kindWords, moreIn, nestedRows } from './actionTable';
 
 const row = (verb: string, more: Partial<ActionRow> = {}): ActionRow => ({
 	id: `project.${verb.toLowerCase()}`,
@@ -114,5 +114,20 @@ describe('rows under the row they work from', () => {
 	it('reads a row under its holder without the holder\'s own words', () => {
 		const six: ActionRow[] = [{ id: 'group.auto_compute', verb: 'Auto Compute', kind: 'group', ready: true }, row('Auto Compute Random', { id: 'project.work_up_random', under: 'group.auto_compute' }), row('Predict', { under: 'group.auto_compute' })];
 		expect(nestedRows(six, () => true).map((r) => r.label)).toEqual(['Auto Compute', 'Random', 'Predict']);
+	});
+});
+
+describe('the stacked columns', () => {
+	it('names a combination column by what it adds', () => {
+		expect(columnWords({ kinds: ['geometry', 'time_history'], rows: [] })).toBe('with time history');
+		expect(columnWords({ kinds: ['geometry', '*'], rows: [] })).toBe('with any object');
+		expect(columnWords({ kinds: ['geometry'], parts: ['group', 'group'], rows: [] })).toBe('with another element group');
+		expect(columnWords({ kinds: ['geometry'], parts: ['part:node', 'part:node'], rows: [] })).toBe('with another node');
+	});
+
+	it('counts the columns whose heading starts below the pane, or shows less than 8 px of itself', () => {
+		expect(hiddenBelow(400, [0, 120, 391, 392, 600])).toBe(2);
+		expect(hiddenBelow(400, [0, 120, 391])).toBe(0);
+		expect(hiddenBelow(400, [])).toBe(0);
 	});
 });
