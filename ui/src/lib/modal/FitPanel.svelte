@@ -237,6 +237,7 @@
 				guides={crossings}
 				marks={modeLines}
 				onMarkerDrag={dragCursor}
+				markerDamping
 				onPick={moveTo}
 				onRange={keepCursorInView}
 				rangeOn={(series) => series.role === 'measured' && series.follows === undefined}

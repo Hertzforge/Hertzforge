@@ -65,6 +65,8 @@
 		guides?: number[];
 		/** The marker can be dragged: `x` where it is, `fraction` of the way down the plot. `done` on release. */
 		onMarkerDrag?: (x: number, fraction: number, moved: { x: boolean; y: boolean }, done: boolean) => void;
+		/** The marker's drag up and down sets a damping, so its grip says so; otherwise it only moves across. */
+		markerDamping?: boolean;
 		/** A handle let go at `decibels`. */
 		onhandle?: (handle: SpectrumHandle, decibels: number) => void;
 
@@ -132,6 +134,7 @@
 		marker = null,
 		guides = [],
 		onMarkerDrag,
+		markerDamping = false,
 		onhandle,
 		onspan,
 		onspanmove,
@@ -521,8 +524,10 @@
 				// it read as a grid line (Brandon, 2026-11-14)
 				markerLine.classList.add('draggable');
 				const grip = document.createElement('div');
-				grip.className = 'marker-grip';
-				grip.title = 'Drag across to move the cursor, up and down to set the damping';
+				grip.className = markerDamping ? 'marker-grip damping' : 'marker-grip';
+				grip.title = markerDamping
+					? 'Drag across to move the cursor, up and down to set the damping'
+					: 'Drag to move the line';
 				// the line's own drag, not the plot's zoom
 				grip.addEventListener('mousedown', (e) => e.stopPropagation());
 				grip.addEventListener('click', (e) => e.stopPropagation());
@@ -1940,10 +1945,11 @@
 	}
 
 	.plot :global(.playline) {
+		--handle: #e69f00;
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		width: 9px;
+		width: 14px;
 		transform: translateX(-50%);
 		cursor: ew-resize;
 		z-index: 1;
@@ -1955,9 +1961,9 @@
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		left: 3.5px;
+		left: 6px;
 		width: 2px;
-		background: #e69f00;
+		background: var(--handle);
 	}
 
 	.plot :global(.band-handle) {
@@ -2074,35 +2080,46 @@
 		right: -7px;
 	}
 
-	.plot :global(.region .grip::after) {
+	/* every line dragged across the plot (a span's edge, the cursor, the playback line) has the
+	   same tab at its middle, so each reads as a thing to take hold of, in the line's own color */
+	.plot :global(.region .grip::after),
+	.plot :global(.marker-grip::after),
+	.plot :global(.playline::after) {
 		content: '';
 		position: absolute;
-		left: 4px;
+		left: 3px;
 		top: calc(50% - 16px);
 		width: 6px;
 		height: 32px;
 		border-radius: 3px;
-		background: var(--region-frame-edge);
+		background: var(--handle, var(--region-frame-edge));
 		border: 1px solid var(--line-2);
 	}
 
-	.plot :global(.region .grip:hover::after) {
-		background: var(--blue-2);
+	.plot :global(.region .grip:hover::after),
+	.plot :global(.marker-grip:hover::after),
+	.plot :global(.playline:hover::after) {
+		background: color-mix(in srgb, var(--handle, var(--region-frame-edge)) 65%, white);
 	}
 
 	.plot :global(.region.drag:hover) {
 		background: var(--region-frame);
 	}
 
+	/* a 14px strip centered on the 2px line, as a span's grip is */
 	.plot :global(.marker-grip) {
 		position: absolute;
 		top: 0;
 		bottom: 0;
-		left: -5px;
-		width: 10px;
-		cursor: move;
+		left: -8px;
+		width: 14px;
+		cursor: ew-resize;
 		pointer-events: auto;
 		touch-action: none;
+	}
+
+	.plot :global(.marker-grip.damping) {
+		cursor: move;
 	}
 
 	.plot :global(.guide) {
@@ -2124,8 +2141,9 @@
 	}
 
 	.plot :global(.marker.draggable) {
-		margin-left: -1.5px;
-		border-left: 3px solid #e5534b;
+		--handle: #e5534b;
+		margin-left: -1px;
+		border-left: 2px solid var(--handle);
 	}
 
 	.spectrum.quiet .plot :global(.u-cursor-x),
