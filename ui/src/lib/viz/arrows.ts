@@ -95,6 +95,18 @@ export function riddenOffsets(follow: ArrayLike<number>, shape: ArrayLike<number
 	return out;
 }
 
+/**
+ * Where row `n` of `nodes` is now: where it rests plus `re` times the shape and `im` times its
+ * imaginary part there, as an arrow that follows the node goes (`riddenOffsets`); where it rests
+ * when the shape has no such row.
+ */
+export function nodeNow(nodes: ArrayLike<number>, shape: ArrayLike<number>, shapeImag: ArrayLike<number>, re: number, im: number, n: number): [number, number, number] {
+	const at: [number, number, number] = [nodes[3 * n], nodes[3 * n + 1], nodes[3 * n + 2]];
+	if (3 * n + 2 >= shape.length || 3 * n + 2 >= shapeImag.length) return at;
+	for (let c = 0; c < 3; c++) at[c] += re * shape[3 * n + c] + im * shapeImag[3 * n + c];
+	return at;
+}
+
 /** Move each arrow of a mesh from where it rests by its offset. */
 export function moveArrows(mesh: InstancedMesh, rest: Matrix4[], offsets: ArrayLike<number>): void {
 	const matrix = new Matrix4();
