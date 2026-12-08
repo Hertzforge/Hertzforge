@@ -409,7 +409,7 @@ FILE_KIND = {'.afu': 1, '.ati': 4, '.ash': 9}
 
 #: hertzforge class name -> UFF 58 function type for the writer
 _WRITE_TYPES = {'TimeHistory': 1, 'Frf': 4, 'Coherence': 6, 'Psd': 9,
-                'Spectrum': 12}
+                'Spectrum': 12, 'MultipleCoherence': 26}
 
 
 def _pack_direction_code(text):
@@ -609,8 +609,8 @@ def _write_data_code(dim):
 
 
 def handles_functions(obj: object) -> bool:
-    """Whether `obj` writes to an `.afu`: an FRF, coherence, PSD or
-    spectrum; a time history goes to `.ati` instead."""
+    """Whether `obj` writes to an `.afu`: an FRF, coherence, multiple
+    coherence, PSD or spectrum; a time history goes to `.ati` instead."""
     from ..core.data import TimeHistory
     return (type(obj).__name__ in _WRITE_TYPES
             and not isinstance(obj, TimeHistory))

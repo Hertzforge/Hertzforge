@@ -105,3 +105,23 @@ def test_leg1_shapes_round_trip_with_the_modal_quad(tmp_path):
         'complex modal mass survives whole')
     assert np.allclose(back.modal_damping, s.modal_damping, rtol=1e-5)
     assert back.comment == ['one', 'two']
+
+
+def test_a_multiple_coherence_round_trips_as_one_with_no_reference(tmp_path):
+    from hertzforge.core.data import MultipleCoherence
+    from hertzforge.io.adf import BLOCK
+
+    f = np.arange(16) * 2.0
+    values = np.array([np.linspace(0.0, 1.0, 16), np.linspace(1.0, 0.2, 16)])
+    multiple = MultipleCoherence(f, values, response_dof=['3Z+', '5X-'])
+    path = tmp_path / 'm.afu'
+    hertzforge.export_file(multiple, str(path), format='adf_functions')
+    back = hertzforge.import_file(str(path))
+    assert type(back) is MultipleCoherence
+    assert back.response_dof == ['3Z+', '5X-']
+    assert back.reference_dof is None
+    assert np.allclose(back.abscissa, f)
+    assert np.allclose(np.asarray(back.ordinate), values, rtol=1e-6, atol=1e-7)
+    # the first record's header, after block 0, block 1 and the directory
+    raw = path.read_bytes()
+    assert int(np.frombuffer(raw, '<i4', 1, 3 * BLOCK + 16)[0]) == 26
