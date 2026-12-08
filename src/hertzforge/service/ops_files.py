@@ -240,6 +240,11 @@ def save_as(project: Any, params: dict[str, Any]) -> list[dict]:
         if chosen == 'exodus' and kind_of(obj) != 'geometry':
             geometry_name, extras['geometry'] = _exodus_geometry(project, name, obj)
             rows.append(v.row('On geometry', geometry_name, None, 'info'))
+        if chosen == 'excel':
+            found = project.geometry_for(name)
+            rows.append(v.row('Directions from', 'no geometry: the direction columns are left out'
+                              if found is None else found[0], None,
+                              'info' if found is not None else 'warn'))
         if chosen == 'escdf':
             extras['created_by'] = params['creator'].strip() or None
             rows.append(v.row('Creator', params['creator'].strip() or 'the login name',

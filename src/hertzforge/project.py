@@ -8590,7 +8590,10 @@ class Project(dict):
             tree. Every one when omitted.
         **kwargs
             Passed through to the exporter. An Exodus file's `geometry`
-            may be the object or its name, as the journal writes it.
+            may be the object or its name, as the journal writes it. A
+            channel table's is the geometry its direction columns are
+            read from in an Excel workbook, the one its window uses
+            (`geometry_for`) when omitted.
 
         Returns
         -------
@@ -8602,6 +8605,10 @@ class Project(dict):
         name = self.name_of(name)
         if isinstance(kwargs.get('geometry'), str):
             kwargs['geometry'] = self[kwargs['geometry']]
+        if isinstance(self[name], ChannelTable) and 'geometry' not in kwargs:
+            found = self.geometry_for(name)
+            if found is not None:
+                kwargs['geometry'] = found[1]
         export_file(self[name].kept(records) if records is not None else self[name],
                     str(path), unit_system=unit_system, **kwargs)
         return str(path)
