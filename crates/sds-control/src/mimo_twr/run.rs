@@ -80,9 +80,6 @@ pub struct ArmContext {
     pub gate_class: StationClass,
     /// The sender of the arm or the start, for its log entries.
     pub by: String,
-    /// The watch budget a run on the simulator asks for in place of the
-    /// default ([`crate::server::ServiceOptions::mimo_twr_watch_budget`]).
-    pub sim_watch_budget: Option<std::time::Duration>,
 }
 
 /// A request to the run thread.
@@ -1183,11 +1180,6 @@ impl Actor {
             links: Some((inputs_link, drives_link)),
         };
         engine.set_law_check(chosen.check.clone());
-        if let (false, Some(b)) = (hardware, ctx.sim_watch_budget) {
-            engine
-                .set_watch_budget(b)
-                .map_err(|e| refuse("arm_refused", format!("The run could not be built: {e}.")))?;
-        }
         let table = ctx.table.clone();
         engine.arm(backend, ctx.table, class).map_err(|e| {
             refuse(

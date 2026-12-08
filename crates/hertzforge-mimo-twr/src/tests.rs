@@ -1060,11 +1060,9 @@ fn mimo_twr_a_drive_sample_that_is_not_finite_is_over_every_ceiling() {
     assert_eq!(checked_peak(&[f64::NEG_INFINITY]), f64::INFINITY);
 }
 
-/// A station path that records whether anything was fired, and every watch
-/// budget asked of it: at the arm, and each fired watch's.
+/// A station path that records whether anything was fired.
 struct Recorded {
     fired: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    budgets: std::sync::Arc<std::sync::Mutex<Vec<std::time::Duration>>>,
 }
 
 impl crate::shot::ShotPath for Recorded {
@@ -1078,7 +1076,6 @@ impl crate::shot::ShotPath for Recorded {
     }
     fn set_quiet_frames(&mut self, _frames: usize) {}
     fn watch_budget(&self, requested: std::time::Duration) -> Result<std::time::Duration, String> {
-        self.budgets.lock().unwrap().push(requested);
         Ok(requested)
     }
     fn fire(
@@ -1086,9 +1083,8 @@ impl crate::shot::ShotPath for Recorded {
         _drive: &[f64],
         _n_drive: usize,
         _cancel: Option<&std::sync::atomic::AtomicBool>,
-        watch: hertzforge_shock_host::service::firer::InputWatch,
+        _watch: hertzforge_shock_host::service::firer::InputWatch,
     ) -> Result<hertzforge_shock_host::service::firer::WatchedShot, String> {
-        self.budgets.lock().unwrap().push(watch.budget());
         self.fired.store(true, std::sync::atomic::Ordering::SeqCst);
         Err("the test station plays nothing".into())
     }
@@ -1136,43 +1132,9 @@ fn config_2x2() -> (MimoTwrConfig, ReferenceSet) {
 /// An engine of two controls and two drives, each drive's ceiling 1 V,
 /// armed on a station path that records whether it fired.
 fn armed_on_record() -> (MimoTwrEngine, std::sync::Arc<std::sync::atomic::AtomicBool>) {
-    let (e, fired, _) = armed_on_record_with(None);
-    (e, fired)
-}
-
-type Budgets = std::sync::Arc<std::sync::Mutex<Vec<std::time::Duration>>>;
-
-/// [`armed_on_record`] with `budget` set before the arm, and the watch
-/// budgets the station path was asked for.
-fn armed_on_record_with(
-    budget: Option<std::time::Duration>,
-) -> (
-    MimoTwrEngine,
-    std::sync::Arc<std::sync::atomic::AtomicBool>,
-    Budgets,
-) {
-    let (mut e, t) = two_by_two();
-    if let Some(b) = budget {
-        e.set_watch_budget(b).unwrap();
-    }
-    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let budgets = Budgets::default();
-    e.arm_with(
-        Box::new(Recorded {
-            fired: std::sync::Arc::clone(&fired),
-            budgets: std::sync::Arc::clone(&budgets),
-        }),
-        &t,
-    )
-    .unwrap();
-    (e, fired, budgets)
-}
-
-/// The engine of [`armed_on_record`], not yet armed, and its table.
-fn two_by_two() -> (MimoTwrEngine, hertzforge_channel_table::ChannelTable) {
     use hertzforge_channel_table::{Channel, ChannelRole as TableRole, ChannelTable};
     let (c, reference) = config_2x2();
-    let e = MimoTwrEngine::new(
+    let mut e = MimoTwrEngine::new(
         c,
         std::sync::Arc::new(reference),
         std::sync::Arc::new(Silent),
@@ -1193,68 +1155,15 @@ fn two_by_two() -> (MimoTwrEngine, hertzforge_channel_table::ChannelTable) {
         ch.role = role;
         t.channels.push(ch);
     }
-    (e, t)
-}
-
-/// The watch budget set before the arm is the one the arm checks against the
-/// station and the one every play's watch asks for; with none set, both are
-/// the default 100 ms.
-#[test]
-fn mimo_twr_the_watch_budget_set_before_the_arm_is_what_every_play_s_watch_asks_for() {
-    use hertzforge_shock_host::service::firer::DEFAULT_WATCH_BUDGET;
-    use std::time::Duration;
-    let len = 256;
-    for (set, asked) in [
-        (None, DEFAULT_WATCH_BUDGET),
-        (Some(Duration::from_secs(1)), Duration::from_secs(1)),
-    ] {
-        let (mut e, _, budgets) = armed_on_record_with(set);
-        for _ in 0..2 {
-            let plan = e.watch_plan(None);
-            let _ = e.fire(&vec![0.25; 2 * len], len, plan);
-        }
-        // The arm's check, then each of two plays: its station's budget and
-        // its watch's.
-        assert_eq!(*budgets.lock().unwrap(), vec![asked; 5], "{set:?}");
-    }
-}
-
-/// A watch budget is for the simulator, whose time does not pass while the
-/// host is busy: a run given one is refused at its arm on a hardware station,
-/// by name, and arms on the simulator.
-#[test]
-fn mimo_twr_a_watch_budget_is_refused_at_the_arm_on_a_hardware_station() {
-    use hertzforge_module_abi::StationClass;
-    use std::time::Duration;
-    for class in [StationClass::NiSimulated, StationClass::NiReal] {
-        let (mut e, t) = two_by_two();
-        e.set_watch_budget(Duration::from_secs(1)).unwrap();
-        let backend = hertzforge_hal_sim::SimConfig::new().build();
-        let err = e.arm(Box::new(backend), t, class).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("a watch budget other than the default is for the simulator only"),
-            "{class:?}: {err}"
-        );
-        assert_eq!(e.state().0, RunState::Configured, "{class:?}");
-    }
-    let (mut e, t) = two_by_two();
-    e.set_watch_budget(Duration::from_secs(1)).unwrap();
-    let backend = hertzforge_hal_sim::SimConfig::new()
-        .min_lookahead_frames(4096)
-        .build();
-    e.arm(Box::new(backend), t, StationClass::HertzforgeSim)
-        .unwrap();
-    assert_eq!(e.state().0, RunState::Armed);
-}
-
-/// The budget is set before the arm, and not after it.
-#[test]
-fn mimo_twr_a_watch_budget_after_the_arm_is_refused() {
-    let (mut e, _, _) = armed_on_record_with(None);
-    assert!(e
-        .set_watch_budget(std::time::Duration::from_secs(1))
-        .is_err());
+    let fired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    e.arm_with(
+        Box::new(Recorded {
+            fired: std::sync::Arc::clone(&fired),
+        }),
+        &t,
+    )
+    .unwrap();
+    (e, fired)
 }
 
 #[test]
