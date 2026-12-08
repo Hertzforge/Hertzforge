@@ -46,7 +46,6 @@ use hertzforge_shock_host::BackendPulseFirer;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 /// A whole-record law call: the laws crate's `call_whole` (it splits the
 /// call into segments when the setup has them, checks each answer by name
@@ -237,9 +236,6 @@ pub struct MimoTwrEngine {
     play_records: LawRecordRing<PlayRecord>,
     /// What the law check changes in the run.
     perturbation: CheckPerturbation,
-    /// The budget each play's watch asks for in place of
-    /// [`DEFAULT_WATCH_BUDGET`] ([`Self::set_watch_budget`]); simulator only.
-    watch_budget: Option<Duration>,
     /// The last drive that was played, at full level, and the rung it was
     /// played at: what the unseen drive's hold offers to play again, at that
     /// rung.
@@ -580,7 +576,6 @@ impl MimoTwrEngine {
             pending_call: None,
             play_records: LawRecordRing::new(PLAY_RECORDS_HELD),
             perturbation: CheckPerturbation::default(),
-            watch_budget: None,
         })
     }
 
@@ -605,28 +600,6 @@ impl MimoTwrEngine {
         }
         self.perturbation = p;
         Ok(())
-    }
-
-    /// Ask each play's watch for `budget` instead of [`DEFAULT_WATCH_BUDGET`],
-    /// before the run is armed; the station still clamps it to its output
-    /// cover. The budget is counted on the wall clock while the simulator
-    /// runs as fast as it is read, so on the simulator it judges only how
-    /// busy the host is: a deterministic harness there passes
-    /// `hertzforge_engine::TEST_RELAX_COMPUTE_BUDGET` by name, so a watch a
-    /// loaded machine wakes late does not end a play. A run so changed is
-    /// refused at its arm on a hardware station, where the default is the
-    /// deadline.
-    pub fn set_watch_budget(&mut self, budget: Duration) -> Result<(), EngineError> {
-        if self.state != RunState::Configured {
-            return Err(self.wrong_state());
-        }
-        self.watch_budget = Some(budget);
-        Ok(())
-    }
-
-    /// The budget each play's watch asks for.
-    fn asked_watch_budget(&self) -> Duration {
-        self.watch_budget.unwrap_or(DEFAULT_WATCH_BUDGET)
     }
 
     /// Time law calls on `clock` instead of the monotonic clock.
@@ -859,11 +832,6 @@ impl MimoTwrEngine {
                 "a run changed for the law check plays on the simulator only",
             ));
         }
-        if station.is_hardware() && self.watch_budget.is_some() {
-            return Err(cfg_err(
-                "a watch budget other than the default is for the simulator only",
-            ));
-        }
         self.check_table(&table)?;
         let firer = BackendPulseFirer::new(backend, table, station)
             .map_err(|e| EngineError::Station(e.to_string()))?;
@@ -893,7 +861,7 @@ impl MimoTwrEngine {
                 facts.fs_hz
             )));
         }
-        if let Err(e) = shot.watch_budget(self.asked_watch_budget()) {
+        if let Err(e) = shot.watch_budget(DEFAULT_WATCH_BUDGET) {
             let _ = shot.stop();
             return Err(EngineError::Station(e));
         }
@@ -1112,9 +1080,10 @@ impl MimoTwrEngine {
                 None => WatchVerdict::Continue,
             }
         });
-        let asked = self.asked_watch_budget();
         let shot = self.shot.as_mut().expect("a play implies an armed station");
-        let budget = shot.watch_budget(asked).unwrap_or(asked);
+        let budget = shot
+            .watch_budget(DEFAULT_WATCH_BUDGET)
+            .unwrap_or(DEFAULT_WATCH_BUDGET);
         let res = shot.fire(
             &inter,
             nd,
