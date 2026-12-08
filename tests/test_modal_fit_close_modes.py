@@ -14,7 +14,7 @@ import pytest
 
 import hertzforge
 from hertzforge.core.data import Frf
-from hertzforge.core.modal_fit import ModalFitSession
+from hertzforge.core.modal_fit import ModalFitSession, adoptable_records
 from hertzforge.core.shapes import ShapeSet, cross_mac, shared_columns
 
 #: 150 and 2800 Hz lie outside the fitted band and leave their tails in it
@@ -205,3 +205,124 @@ def test_reference_only_rides_the_project_file(tmp_path):
     back = hertzforge.Project.open(tmp_path / 'fit.hforge')
     assert back['Fit'].reference_only == ['2Z-']
     assert back['Plain'].reference_only == []
+
+
+# ---- Edit Fit: each mode's participation fitted to the measurement -----------
+
+#: each shaker's force read this far off: measured FRFs are not reciprocal
+CALIBRATION = {'201Z+': 1.0, '202Z+': 1.35, '203Z+': 0.8}
+
+
+def _miscalibrated(noise=0.0):
+    """(truth, FRF) of the plant with each drive's column scaled by its
+    shaker's calibration, so a residue is phi_i phi_j c_j, not phi_i phi_j,
+    plus complex noise at `noise` of the mean magnitude."""
+    truth, frf = _plant()
+    rows = np.asarray(frf.ordinate) * np.array(
+        [CALIBRATION[ref] for ref in frf.reference_dof])[:, None]
+    if noise:
+        rng = np.random.default_rng(7)
+        rows = rows + noise * np.abs(rows).mean() * (
+            rng.standard_normal(rows.shape) + 1j * rng.standard_normal(rows.shape))
+    return truth, Frf(frf.abscissa, rows, response_dof=list(frf.response_dof),
+                      reference_dof=list(frf.reference_dof))
+
+
+def _refined(frf, complex_modes=False):
+    session = ModalFitSession(frf)
+    session.set_complex(complex_modes)
+    for _ in range(5):
+        session.suggest()
+        session.confirm()
+    session.refine_residues()
+    return session
+
+
+def _in_band(session):
+    band = (session.frequencies >= BOUNDS[0]) & (session.frequencies <= BOUNDS[1])
+    return session.residual_singular_values()[0][band]
+
+
+def test_a_refined_fit_saved_and_edited_again_draws_the_residual_it_had(tmp_path):
+    """A refined fit is published, the project saved and opened, and the set
+    edited again: the residual is the one the fit had. The set holds only
+    frequency, damping, shape and modal mass, and read as phi phi^T alone on
+    FRFs that are not reciprocal, the residual came back larger than before
+    Refine (2124 against 1811 refined) and its CMIF peaked nearly ten times
+    higher than the refined one."""
+    _truth, frf = _miscalibrated(noise=0.02)
+    fit = _refined(frf)
+    project = hertzforge.Project('edit fit')
+    project.add('FRF', frf)
+    project.add('Modes', fit.shape_set())
+    project.save(tmp_path / 'fit.hforge')
+    back = hertzforge.Project.open(tmp_path / 'fit.hforge')
+    edited = ModalFitSession(back['FRF'])
+    edited.adopt(back['Modes'])
+    refined, reopened = (float(np.linalg.norm(s.residual_matrix())) for s in (fit, edited))
+    assert reopened == pytest.approx(refined, rel=1e-3)
+    before, after = _in_band(fit), _in_band(edited)
+    assert np.max(np.abs(after - before)) < 0.03 * np.max(before)
+
+
+def test_a_complex_fit_edited_again_has_no_larger_a_residual():
+    """A complex mode's participation is fitted in its real and imaginary
+    parts. The least squares is not Refine's choice, which is made on the
+    CMIF, so the curve may move a little; the residual is no larger."""
+    _truth, frf = _miscalibrated(noise=0.02)
+    fit = _refined(frf, complex_modes=True)
+    edited = ModalFitSession(frf)
+    edited.adopt(fit.shape_set())
+    assert edited.complex_modes
+    refined, reopened = (float(np.linalg.norm(s.residual_matrix())) for s in (fit, edited))
+    assert reopened <= refined * 1.001
+    before, after = _in_band(fit), _in_band(edited)
+    assert np.max(np.abs(after - before)) < 0.15 * np.max(before)
+
+
+def test_an_imported_set_takes_each_shakers_calibration_into_its_participation():
+    """A set made somewhere else, here the plant's own modes, is edited on
+    FRFs with two shakers miscalibrated. Each mode's participation at a drive
+    is its shape there times that shaker's calibration, which only the
+    measurement can say; 150 Hz lies below the first line and keeps the
+    participation its shape gives. Its tail, on that reciprocal
+    participation, is off by each shaker's error in the next mode's band, so
+    the modes above come back within 1e-3 of their largest participation
+    rather than to round-off."""
+    truth, frf = _miscalibrated()
+    session = ModalFitSession(frf)
+    session.adopt(truth)
+    for mode in session.modes:
+        at_drives = np.array([mode['shape'][session.coordinate.index(dof)]
+                              for dof in session.references])
+        if mode['frequency'] < session.frequencies[0]:
+            assert np.array_equal(mode['participation'], at_drives)
+            continue
+        expected = at_drives * np.array([CALIBRATION[dof] for dof in session.references])
+        np.testing.assert_allclose(mode['participation'], expected, rtol=0,
+                                   atol=1e-3 * np.max(np.abs(expected)),
+                                   err_msg=f'{mode["frequency"]} Hz')
+
+
+def test_a_mode_with_no_motion_at_the_responses_keeps_its_shapes_participation():
+    """The drives measured only as references: a mode that moves no response
+    is not solved for, since the measurement says nothing of it, and keeps
+    the participation its shape gives at the drives. Solved, it came out
+    zero."""
+    truth, frf = _miscalibrated()
+    rows = [k for k, dof in enumerate(frf.response_dof) if dof in RESPONSE_ONLY]
+    frf = Frf(frf.abscissa, np.asarray(frf.ordinate)[rows],
+              response_dof=[frf.response_dof[k] for k in rows],
+              reference_dof=[frf.reference_dof[k] for k in rows])
+    still = ShapeSet(truth.frequency, truth.damping, truth.coordinate,
+                     truth.shape_matrix.copy())
+    quiet = int(np.argmin(np.abs(still.frequency - 1950.5)))
+    still.shape_matrix[quiet, [still.coordinate.index(dof) for dof in RESPONSE_ONLY]] = 0.0
+    session = ModalFitSession(frf, adoptable_records(frf, still))
+    session.adopt(still)
+    mode = next(m for m in session.modes if m['frequency'] == pytest.approx(1950.5))
+    at_drives = np.array([still.shape_matrix[quiet, still.coordinate.index(dof)]
+                          for dof in session.references])
+    assert np.any(at_drives)
+    np.testing.assert_allclose(mode['participation'], at_drives)
+    assert all(np.all(np.isfinite(m['participation'])) for m in session.modes)
