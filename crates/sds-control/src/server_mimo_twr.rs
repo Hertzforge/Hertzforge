@@ -459,6 +459,7 @@ impl Service {
             devices,
             gate_class,
             by,
+            sim_watch_budget: self.opts.mimo_twr_watch_budget,
         })
     }
 
