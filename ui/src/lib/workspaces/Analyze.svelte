@@ -219,7 +219,7 @@
 						onnested={(edit, row, column, value) => a.editReadingCell(edit, row, column, value)}
 						onremove={v.view === 'table' && v.edit?.remove ? (ids) => a.removeReadingRows(v.edit!.remove!, ids) : undefined}
 						onrows={v.view === 'table' && v.more ? (start, count) => a.moreRows(v.more!, start, count) : undefined}
-						onrowpick={v.view === 'table' && v.select ? (id) => a.pickReadingRow(v.select!, id) : undefined} />
+						onrowpick={v.view === 'table' && v.select ? (id, more) => a.pickReadingRow(v.select!, id, more) : undefined} />
 				{/snippet}
 				{#if top}
 					<!-- the 3-D view placed across the top of the plots, the tables and readings beside them, each a pane that folds to its title as a selection's panes do -->
@@ -407,7 +407,7 @@
 									onedit={v.view === 'table' && v.edit ? (row, column, value) => a.editShownCell(i, v.edit!, row, column, value) : undefined}
 									onremove={v.view === 'table' && v.edit?.remove ? (ids) => a.removeShownRows(v.edit!.remove!, ids) : undefined}
 									onrows={v.view === 'table' && v.more ? (start, count) => a.moreRows(v.more!, start, count) : undefined}
-									onrowpick={v.view === 'table' && v.select ? (id) => a.pickShownRow(v.select!, id) : undefined}
+									onrowpick={v.view === 'table' && v.select ? (id, more) => a.pickShownRow(v.select!, id, more) : undefined}
 									ongizmo={v.view === 'shape3d' && v.gizmo ? (act, patch) => a.dragOnSelection(act, patch) : undefined}
 									onpick={v.view === 'shape3d' && clickDraws(v, views) ? (patch) => a.pickInShown(v.pick!, patch) : undefined}
 									onparams={v.view === 'waterfall' && v.quantities ? (patch) => { if (typeof patch.quantity === 'string') a.setPref('quantity', patch.quantity); } : undefined}

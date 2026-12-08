@@ -203,3 +203,33 @@ export function currentRow(view: Pick<TableView, 'select'>, rows: (string[] | un
 	const row = rows.findIndex((cells) => cells?.[pick.column] === pick.current);
 	return row < 0 ? null : row;
 }
+
+/**
+ * The rows riding with a table's pivot (`select.with`) after a click on `row`: Cmd (Ctrl) adds the
+ * row's id or takes it out, Shift takes the rows from the pivot's to it. The pivot never rides, and
+ * a row with no id is passed over.
+ */
+export function riding(riders: string[], pivot: string | null, ids: (string | undefined)[], row: number, how: 'toggle' | 'range'): string[] {
+	const id = ids[row];
+	if (pivot === null || id === undefined) return riders;
+	if (how === 'toggle') {
+		if (id === pivot) return riders;
+		return riders.includes(id) ? riders.filter((r) => r !== id) : [...riders, id];
+	}
+	const from = ids.indexOf(pivot);
+	if (from < 0) return riders;
+	const [a, b] = from < row ? [from, row] : [row, from];
+	const out: string[] = [];
+	for (let r = a; r <= b; r++) {
+		const cell = ids[r];
+		if (cell !== undefined && cell !== pivot) out.push(cell);
+	}
+	return out;
+}
+
+/** How a row of a table with a pivot (`select.with`) is highlighted: the pivot's, a rider's, or neither. */
+export function rideMark(id: string | undefined, pivot: string | null, riders: string[], whole: boolean): 'pivot' | 'rider' | null {
+	if (id === undefined || pivot === null) return null;
+	if (id === pivot) return 'pivot';
+	return whole || riders.includes(id) ? 'rider' : null;
+}

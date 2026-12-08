@@ -655,7 +655,15 @@
             "params": {"type": "object"},
             "param": {"type": "string"},
             "column": {"type": "integer", "minimum": 0},
-            "current": {"type": "string"}
+            "current": {"type": "string"},
+            "with": {"type": "string"},
+            "current_with": {"type": "array", "items": {"type": "string"}},
+            "legend": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 2},
+            "toggle": {
+              "type": "object", "required": ["param", "label", "on"], "additionalProperties": false,
+              "properties": {"param": {"type": "string"}, "label": {"type": "string"},
+                             "on": {"type": "boolean"}}
+            }
           }
         }
       }

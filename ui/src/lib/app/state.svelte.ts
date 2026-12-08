@@ -1241,15 +1241,15 @@ class AnalyzeState {
 
 	/**
 	 * One row picked in an action's table that says what a row picked does (`select`): its operation
-	 * runs with the row's id, and the views answered that are not tables take the places of the ones
+	 * runs with the row's id and the params the table adds (`more`: the rows riding with it), and the views answered that are not tables take the places of the ones
 	 * beside the table, which stays as it is with its selection.
 	 */
-	async pickReadingRow(select: NonNullable<TableView['select']>, id: string): Promise<void> {
+	async pickReadingRow(select: NonNullable<TableView['select']>, id: string, more: Record<string, unknown> = {}): Promise<void> {
 		const was = this.reading;
 		if (!was) return;
 		const number = Number(id);
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
 			if (this.reading !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;
@@ -1260,12 +1260,12 @@ class AnalyzeState {
 	}
 
 	/** A row picked in a table the selection shows (a time comparison's scores): its `select` runs, and the views answered that are not tables take the places of the ones beside the table. */
-	async pickShownRow(select: NonNullable<TableView['select']>, id: string): Promise<void> {
+	async pickShownRow(select: NonNullable<TableView['select']>, id: string, more: Record<string, unknown> = {}): Promise<void> {
 		const was = this.shown;
 		if (!was) return;
 		const number = Number(id);
 		try {
-			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
+			const res = await this.app.analysis.request<OpResult>('op.run', { op: select.op, params: { ...select.params, ...more, [select.param]: Number.isFinite(number) ? number : id } }, { timeoutMs: RUN_TIMEOUT_MS });
 			if (this.shown !== was) return;
 			const others = res.views.filter((v) => v.view !== 'table');
 			let k = 0;

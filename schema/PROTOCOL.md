@@ -602,7 +602,16 @@ though nothing in them is typed, and `station` draws that station's two traces o
 (`project.compare_time_histories` for the preview, `project.time_comparison` for a saved one).
 `current` (optional) is the cell in `column` of the row the views answered are drawn for: the shell
 selects that row without running `op` again, so a station clicked on the geometry is the row
-highlighted. Typing in the row's origin or rotation cells and dragging the arrows and rings do
+highlighted. With `with` (optional), the row picked first is the pivot and the rows added to it
+with Cmd (Ctrl) or Shift ride along: the shell runs `op` with the pivot's cell as `param` and the
+others' cells, as runs ('3 5-7'), as `with`, and draws the pivot's row and the riding rows in two
+highlights, with `legend` (the pivot's words, then the riders') above the table. `current_with` is
+the riding rows' cells the views answered are drawn for, beside `current`. `toggle`
+(`{"param","label","on"}`, optional) is a check box above the table: changing it runs `op` again
+with `param` set to it. The coordinate systems' table has both: the systems riding with the pivot
+(`together`), or with Whole geometry (`whole`) every system and the nodes placed in none, move with
+it as one rigid body when its arrows and rings are dragged (`Geometry.move_coordinate_systems`).
+Typing in the row's origin or rotation cells and dragging the arrows and rings do
 the same thing, and each answers with the table and the gizmo where the system now is. A click in
 the view places a node or a coordinate system only in the views of `project.add_node` and
 `project.add_coordinate_system`, which preview; the table's views carry no `pick` for them. A

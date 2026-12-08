@@ -15,7 +15,9 @@
 	 * the value goes to every cell of it (Batch Edit). Delete clears the block, or, in a table whose rows
 	 * are the entities themselves (a geometry's nodes or elements), removes its rows. In a table with
 	 * `marks`, Cmd (Ctrl)-click adds a row to the rows marked or takes it from them, and Delete then
-	 * removes the rows marked. Cmd or Ctrl+C copies
+	 * removes the rows marked. In a table with `select.with` (a geometry's coordinate systems), the
+	 * row picked is the pivot, and Cmd (Ctrl)-click or Shift-click adds rows that ride along with it,
+	 * each kind in its own highlight, with the legend and `select.toggle` above the rows. Cmd or Ctrl+C copies
 	 * it, and tab-separated text pasted sets the cells it covers. The square at the selection's
 	 * corner is the fill handle: dragged, it repeats the block down, up or across; double-clicked,
 	 * down to the last row. Each value goes through the table's own operation, so one it refuses
@@ -26,7 +28,7 @@
 	import Self from './TablePane.svelte';
 	import { mark, marked, markedRow } from './marks.svelte';
 	import { markedBy } from './pick';
-	import { blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, spanned, tableHtml, tableText, toggled, type Block } from './table';
+	import { blockText, currentRow, DRAWN_FROM, drawnRows, fillTargets, scrollFor, flagOn, inside, numeric, openedAtFirst, parseTsv, pickable, pasteTargets, removedIds, rideMark, riding, spanned, tableHtml, tableText, toggled, type Block } from './table';
 
 	interface Props {
 		view: TableView;
@@ -39,8 +41,8 @@
 		onrows?: (start: number, count: number) => Promise<string[][]>;
 		/** A cell typed into the table under an opened row (`view.nested`), with that table's own `edit`; resolves as `onedit`. */
 		onnested?: (edit: TableEdit, row: number, column: string, value: string) => Promise<string | null>;
-		/** A table with `select`: one row picked, by its cell in the column `select` names. */
-		onrowpick?: (id: string) => void;
+		/** A table with `select`: one row picked, by its cell in the column `select` names, with the params it adds (`select.with`, `select.toggle`). */
+		onrowpick?: (id: string, more?: Record<string, unknown>) => void;
 		/** Drawn whole, as a report page shows it: every row, no scrolling, each row one line of text. */
 		whole?: boolean;
 	}
@@ -159,13 +161,62 @@
 	const block = $derived(anchor && focus ? spanned(anchor, focus) : null);
 	// one row picked in a table that says what a row picked does (`view.select`): said once a row
 	let rowPicked: string | null = null;
+	// in a table with `select.with`, the row picked is the pivot and the rows added with Cmd or Shift
+	// ride along (`riders`), or every row with the toggle on (`everyRow`)
+	const rides = $derived(!!view.select?.with && !!onrowpick);
+	let riders = $state<string[]>([]);
+	let everyRow = $state(false);
+	let pivot = $state<string | null>(null);
+	/** The pick run with what rides along: the riders as runs in `select.with`, and the toggle. */
+	function runPick(id: string) {
+		const pick = view.select;
+		if (!pick || !onrowpick) return;
+		if (!pick.with) return onrowpick(id);
+		const more: Record<string, unknown> = { [pick.with]: riders.join(', ') };
+		if (pick.toggle) more[pick.toggle.param] = everyRow;
+		onrowpick(id, more);
+	}
+	/** A row pressed with the pointer: in a table with a pivot only a click moves it, so Enter moving down after a cell typed does not. */
+	let pressed = false;
 	$effect(() => {
 		const pick = view.select;
 		if (!pick || !onrowpick || !block || block.r0 !== block.r1 || dragging) return;
 		const id = known[block.r0]?.[pick.column];
 		if (id === undefined || id === rowPicked) return;
+		if (untrack(() => rides) && !pressed) return;
+		pressed = false;
 		rowPicked = id;
-		onrowpick(id);
+		untrack(() => {
+			pivot = id;
+			riders = [];
+			runPick(id);
+		});
+	});
+	/** Cmd (Ctrl)- or Shift-click in a table with `select.with`: the row rides with the pivot, or stops. */
+	function ride(row: number, how: 'toggle' | 'range') {
+		const pick = view.select!;
+		riders = riding(riders, pivot, known.map((cells) => cells?.[pick.column]), row, how);
+		if (pivot !== null) runPick(pivot);
+	}
+	function setWhole(on: boolean) {
+		everyRow = on;
+		if (pivot !== null) runPick(pivot);
+	}
+	// the riders and the toggle the views answered are drawn for: taken as said, or, from a row typed
+	// into, which does not know them, sent again so the arrows and rings carry them
+	$effect(() => {
+		const pick = view.select;
+		if (!pick?.with || !onrowpick) return;
+		untrack(() => {
+			if (pick.current === undefined) return;
+			if (pick.current_with !== undefined) {
+				pivot = pick.current;
+				riders = pick.current_with;
+				everyRow = pick.toggle?.on ?? false;
+			} else if (pick.current === pivot && (riders.length || everyRow)) {
+				runPick(pivot);
+			}
+		});
 	});
 	// the row the views beside the table are drawn for (`select.current`), picked somewhere else (a
 	// station clicked on the geometry): selected here without running the pick again
@@ -176,6 +227,7 @@
 			const row = currentRow(view, known, block);
 			if (row === null) return;
 			rowPicked = current;
+			pivot = current;
 			anchor = { row, col: 0 };
 			focus = { row, col: 0 };
 			reveal(row, true);
@@ -350,10 +402,23 @@
 
 	function down(e: PointerEvent, row: number, col: number) {
 		if (e.button !== 0 || editing) return;
+		if (rides && pivot !== null && (e.metaKey || e.ctrlKey)) {
+			// the pivot keeps the selection, so the row added does not become the pivot
+			ride(row, 'toggle');
+			grid?.focus();
+			return;
+		}
+		if (rides && pivot !== null && e.shiftKey) {
+			ride(row, 'range');
+			select(row, col, true);
+			dragging = 'select';
+			return;
+		}
 		if ((e.metaKey || e.ctrlKey) && view.marks) {
 			toggleMark(row, col);
 			return;
 		}
+		pressed = true;
 		select(row, col, e.shiftKey);
 		dragging = 'select';
 	}
@@ -390,6 +455,8 @@
 	function released() {
 		const wasFill = dragging === 'fill';
 		dragging = null;
+		// the pick the press made has run once the views settle; a later Enter or arrow is no press
+		if (pressed) void tick().then(() => (pressed = false));
 		if (wasFill && block && fillTo) {
 			const targets = fillTargets(known, block, fillTo.row, fillTo.col, keys);
 			const to = fillTo;
@@ -439,6 +506,15 @@
 			{copied ? 'Copied' : 'Copy'}
 		</button>
 	</header>
+	{#if rides && view.select?.legend}
+		<div class="legend" data-testid="table-legend" title="Click a row to make it the pivot. Cmd-click (Ctrl-click) a row to add it or take it out; Shift-click adds the rows from the pivot to it.">
+			<span class="key"><span class="chip pivot" aria-hidden="true"></span>{view.select.legend[0]}</span>
+			<span class="key"><span class="chip rider" aria-hidden="true"></span>{view.select.legend[1]}</span>
+			{#if view.select.toggle}
+				<label class="key whole"><input type="checkbox" checked={everyRow} onchange={(e) => setWhole(e.currentTarget.checked)} data-testid="table-toggle" />{view.select.toggle.label}</label>
+			{/if}
+		</div>
+	{/if}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="scroll" class:long class:whole class:typed={!!view.edit} bind:this={grid} onscroll={scrolled} tabindex={onedit && view.edit ? 0 : undefined} role={onedit && view.edit ? 'grid' : undefined}
 		aria-label={onedit && view.edit ? `${view.title}, editable` : undefined} onkeydown={gridKey} onpaste={paste} data-testid="table-grid">
@@ -452,7 +528,8 @@
 				{#if long && span.before > 0}<tr class="spacer" aria-hidden="true" style:height="{span.before}px"><td colspan={view.columns.length}></td></tr>{/if}
 				{#each drawn as row, k (span.first + k)}
 					{@const r = long ? span.first + k : k}
-					<tr class:marked={!!markedIds?.has(row[view.marks?.column ?? 0])}>
+					{@const ridden = rides ? rideMark(row[view.select?.column ?? 0], pivot, riders, everyRow) : null}
+					<tr class:marked={!!markedIds?.has(row[view.marks?.column ?? 0])} class:pivot={ridden === 'pivot'} class:rider={ridden === 'rider'} data-ride={ridden ?? undefined}>
 						{#each row as cell, i (i)}
 							{@const opens = i === 0 && !!view.nested?.[r]}
 							{#if editing && editing.row === r && editing.col === i}
@@ -626,6 +703,66 @@
 	}
 	tr.marked td {
 		background: color-mix(in srgb, var(--blue-weak) 55%, transparent);
+	}
+
+	/* a table with a pivot: the pivot's row amber, the rows riding with it blue, as the legend says */
+	tr.pivot td,
+	.chip.pivot {
+		background: color-mix(in srgb, var(--amber-line) 40%, transparent);
+	}
+
+	tr.pivot td.picked {
+		background: color-mix(in srgb, var(--amber-line) 60%, transparent);
+	}
+
+	tr.pivot td:first-child {
+		box-shadow: inset 3px 0 0 var(--amber-line);
+	}
+
+	tr.rider td,
+	.chip.rider {
+		background: color-mix(in srgb, var(--blue-line) 40%, transparent);
+	}
+
+	tr.rider td:first-child {
+		box-shadow: inset 3px 0 0 var(--blue-line);
+	}
+
+	.chip.pivot {
+		border-color: var(--amber-line);
+	}
+
+	.chip.rider {
+		border-color: var(--blue-line);
+	}
+
+	.legend {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.3em 1em;
+		padding: 0 0 0.4em;
+		font-size: 0.85em;
+		color: var(--text-2);
+	}
+
+	.legend .key {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4em;
+	}
+
+	.legend .chip {
+		display: inline-block;
+		width: 1.4em;
+		height: 0.9em;
+		border-radius: 2px;
+		border: 1px solid;
+	}
+
+	.legend .whole {
+		margin-left: auto;
+		color: var(--text-1);
 	}
 
 	td.picked {
