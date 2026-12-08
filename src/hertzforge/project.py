@@ -834,7 +834,10 @@ class Project(dict):
         objects, each is named by its type the way the tree shows it (a
         reader's key such as 'Modal_frf' becomes 'FRF'), and if one of
         them is a channel table they are all linked into one group named
-        for the file ('run3.mat').
+        for the file ('run3.mat'). So are several time histories from one
+        file, and a model's file that gives one geometry and the shapes or
+        data on it (an Exodus file's mesh and modes), unless the link is
+        refused (`link`), when they come in unlinked.
 
         A file that records what kind of test it was sets the project
         type. A controller's save records which environment ran, and
@@ -951,10 +954,18 @@ class Project(dict):
             # A file of several measurements, each its own time history
             # (a UNV file's trace pairs), is one set of them too: the group
             # is what a time comparison takes the file's histories by
+            # A model's file that carries its mesh and the shapes or data on
+            # it (Exodus, UNV) is one model, and is linked unless the file's
+            # own objects do not fit its geometry; the compatibility check
+            # then marks them as it marks any object that does not fit.
             histories = sum(isinstance(obj, TimeHistory) for obj in result.values())
+            geometries = sum(isinstance(obj, Geometry) for obj in result.values())
             if len(added) > 1 and (histories > 1 or any(
                     isinstance(obj, ChannelTable) for obj in result.values())):
                 self.link(*added, name=os.path.basename(str(path)))
+            elif len(added) > 1 and geometries == 1:
+                with contextlib.suppress(ValueError):
+                    self.link(*added, name=os.path.basename(str(path)))
         else:
             added = [self.add(display_name(type(result).__name__), result)]
             if large:
