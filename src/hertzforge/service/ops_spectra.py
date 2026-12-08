@@ -31,6 +31,7 @@ from .ops_specify import (
     K,
     limit_settings,
 )
+from .parsing import parse_optional_picks
 from .protocol import core_refusals, refused
 from .waterfalls import unit_text
 
@@ -615,7 +616,10 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     (`drawing.plot.cmif_curves`, the matrix of
     `core.matrix_checks.frf_matrix`), one curve per singular value; or with `indicator` "qmif"
     those of its quadrature part, the QMIF, whose peaks stand sharper where modes are nearly
-    real. Values numerically zero are left out. Records "1-8"; blank for every record."""
+    real. Values numerically zero are left out. Records "1-8"; blank for every record. With a
+    shape set (`shapes`, picked with the FRF), the set's resynthesis of each singular value
+    follows it dashed, as Edit Fit draws them (`fitting.resynthesized_indicators`); the
+    modes picked under the set limit the synthesis."""
     import hertzforge as hz
     from hertzforge.drawing.plot import cmif_curves
 
@@ -626,6 +630,13 @@ def cmif(project: Any, params: dict[str, Any]) -> list[dict]:
     records = (chosen_records(params['records'], frf.num_records)
                if params['records'].strip() else None)
     indicator = params.get('indicator', 'cmif')
+    if params.get('shapes'):
+        from .fitting import resynthesized_indicators
+
+        modes = parse_optional_picks(params.get('modes', ''),
+                                     project[params['shapes']].num_shapes, 'mode')
+        return [resynthesized_indicators(project, name, records, params['shapes'], modes,
+                                         indicator)]
     label = indicator.upper()
     with core_refusals():
         singular, x = cmif_curves(frf, records, hz.SI, indicator)
@@ -675,6 +686,9 @@ def drive_points(project: Any, params: dict[str, Any]) -> list[dict]:
                        lines, link='frequency')]
 
 
+RESYNTHESIZED = Param('shapes', 'Resynthesized from', 'enum', options_from='objects:shape_set',
+                      default='')
+RESYNTHESIZED_MODES = Param('modes', 'Modes, blank for all', 'string', default='')
 INDICATOR = Param('indicator', 'Indicator', 'enum', default='cmif',
                   options=(Option('cmif', 'CMIF'), Option('qmif', 'QMIF')))
 
@@ -734,8 +748,11 @@ OPERATIONS = (
         id='project.cmif', title='Mode Indicators', workspace='modal',
         summary='The singular values of an FRF matrix at every line; peaks mark the '
                 'modes. QMIF takes the quadrature part alone, whose peaks stand sharper '
-                'where modes are nearly real. Records "1-8"; blank for every record.',
-        params=(FRF, RECORDS, INDICATOR), outputs=('spectrum',), run=cmif),
+                'where modes are nearly real. Records "1-8"; blank for every record. '
+                'Picked with a shape set, the set\'s resynthesis follows each curve, as '
+                'Edit Fit draws it.',
+        params=(FRF, RECORDS, RESYNTHESIZED, RESYNTHESIZED_MODES, INDICATOR),
+        outputs=('spectrum',), run=cmif),
     Operation(
         id='project.drive_points', title='Drive Points', workspace='modal',
         summary='Only the drive-point FRFs, response and reference at one node and '

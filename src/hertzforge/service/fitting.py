@@ -381,14 +381,8 @@ def _view(fit: Fit) -> dict[str, Any]:
     f = session.frequencies
     unit = unit_text(frf.known_dim(session.rows[0])) if frf.num_records else None
     label = session.indicator.upper()
-    measured = fit.measured[session.indicator]
-    lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
-             for k in range(len(measured))]
-    synthesized = session.synthesis_singular_values()
-    if synthesized is not None:
-        for k in range(min(len(synthesized), len(measured))):
-            lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
-                                  *_finite(f, synthesized[k]), follows=k))
+    lines = _indicator_lines(label, f, fit.measured[session.indicator],
+                             session.synthesis_singular_values())
     if fit.residual and session.modes:
         residual = session.residual_singular_values()
         floor = residual.max() * 1e-10
@@ -400,6 +394,58 @@ def _view(fit: Fit) -> dict[str, Any]:
     if curve is not None and len(curve[0]):
         lines.append(v.series('Pending mode', 'reference', *_finite(*curve)))
     return v.spectrum(f'{fit.frf}: {label}', v.axis('Frequency', 'Hz', 'linear'),
+                      v.axis(label, unit, 'log'), lines, link='frequency')
+
+
+def _indicator_lines(label: str, f: np.ndarray, measured: np.ndarray,
+                     synthesized: np.ndarray | None) -> list[dict]:
+    """Each measured singular value of the indicator solid, and the synthesis's following
+    it dashed in its color: the fit's view and Mode Indicators on an FRF and a shape set
+    draw the comparison alike."""
+    lines = [v.series(f'{label} {k + 1}', 'measured', *_finite(f, measured[k]))
+             for k in range(len(measured))]
+    if synthesized is not None:
+        for k in range(min(len(synthesized), len(measured))):
+            lines.append(v.series(f'{label} {k + 1}, synthesized', 'measured',
+                                  *_finite(f, synthesized[k]), follows=k))
+    return lines
+
+
+def resynthesized_indicators(project: Any, frf_name: str, records: list[int] | None,
+                             shapes_name: str, modes: list[int] | None,
+                             indicator: str) -> dict[str, Any]:
+    """Mode Indicators on an FRF with a shape set: the FRF's CMIF or QMIF and the set's
+    resynthesis of it, as Edit Fit draws them, with no fit open.
+
+    The set is read as Edit Fit reads it (`ModalFitSession.adopt`): on the records it says
+    something about (`adoptable_records`), each mode's participation fitted to the FRFs
+    with its pole and shape held, weighted by the coherence the project would weight a fit
+    by (`Project.fit_coherence`). So the curves are the ones Edit Fit opens on, for a set
+    fitted here or imported. `modes` (picked under the set) limit the synthesis to them;
+    `records` (picked under the FRF) limit the matrix."""
+    from hertzforge.core.modal_fit import ModalFitSession, adoptable_records, fit_refusal
+
+    frf = project[frf_name]
+    with core_refusals():
+        shapes = project[shapes_name].kept(modes)
+        why = fit_refusal(frf, records, shapes)
+    if why:
+        raise refused(why)
+    with core_refusals():
+        records = adoptable_records(frf, shapes, records)
+        coherence = project.fit_coherence(frf_name, records)
+        session = ModalFitSession(frf, records=records, coherence=(
+            None if coherence is None else project[coherence]))
+        session.set_indicator(indicator)
+        session.adopt(shapes)
+    label = indicator.upper()
+    lines = _indicator_lines(label, session.frequencies,
+                             session.measured_singular_values()[:CMIF_LINES],
+                             session.synthesis_singular_values(include_preview=False))
+    count = shapes.num_shapes
+    unit = unit_text(frf.known_dim(session.rows[0]))
+    return v.spectrum(f'{label} of {frf_name} with {shapes_name} resynthesized from {count} '
+                      f'mode{"s" * (count != 1)}', v.axis('Frequency', 'Hz', 'linear'),
                       v.axis(label, unit, 'log'), lines, link='frequency')
 
 
