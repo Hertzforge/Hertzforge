@@ -246,7 +246,7 @@ def test_a_part_of_a_geometry_brings_its_own_verbs(plate):
     # a system is slid and turned in its Edit, by its row or its arrows and rings
     assert verbs_in(systems) == ['Plot', 'Edit', 'Add System']
     edit = row(systems, 'Edit')
-    assert edit['fill']['cs'] == 0 and 'cs' in edit['omit']
+    assert edit['fill']['cs'] == -1 and 'cs' in edit['omit']
 
 
 SHAPES = ['Add Block', 'Add Cylinder', 'Add Cone', 'Add Sphere', 'Add Section', 'Add Plate',

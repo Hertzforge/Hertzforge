@@ -617,6 +617,18 @@ export interface TableView {
 		column: number;
 		/** The cell in `column` of the row the views answered are drawn for: selected without running `op` again. */
 		current?: string;
+		/**
+		 * The rows added to the one picked with Cmd (Ctrl) or Shift ride along: the row picked first is the
+		 * pivot, and `op` runs with the riders' cells, as runs, in this param (a coordinate system's
+		 * table: the systems that move with the one the arrows and rings are on).
+		 */
+		with?: string;
+		/** The riders' cells the views answered are drawn for, beside `current`. */
+		current_with?: string[];
+		/** What the pivot's highlight and the riders' mean, in that order, said above the table. */
+		legend?: [string, string];
+		/** A check box above the table: changing it runs `op` again with `param` set to it (Whole geometry). */
+		toggle?: { param: string; label: string; on: boolean };
 	};
 	/** The rows selected are marked, each by its cell in `column`, with every view of the same `link` (a 3-D view's nodes). */
 	marks?: { link: string; column: number };
