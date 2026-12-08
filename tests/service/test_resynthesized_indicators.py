@@ -1,8 +1,8 @@
 """Mode Indicators on an FRF picked with a shape set: the FRF's CMIF or QMIF
 with the set's resynthesis of it following each curve, as Edit Fit draws
-them, with no fit open. The set is read as Edit Fit reads it, each mode's
-participation fitted to the FRFs, so a set fitted here and one imported
-compare alike."""
+them, with no fit open. The set is drawn as it resynthesizes the FRFs
+(`ShapeSet.synthesize_frf`), as Edit Fit draws it, so a set fitted here and
+one imported compare alike."""
 
 from __future__ import annotations
 
@@ -62,9 +62,8 @@ def test_an_frf_and_a_shape_set_picked_offer_mode_indicators_resynthesized(valid
 
 
 def test_the_curves_are_the_ones_edit_fit_opens_on():
-    """Two shakers miscalibrated: read as phi phi^T alone the resynthesis
-    would miss by their error; read as Edit Fit reads the set, it is Edit
-    Fit's own synthesis, curve for curve."""
+    """Two shakers miscalibrated, with noise: the curves are Edit Fit's own,
+    curve for curve."""
     truth, frf = _miscalibrated(noise=0.02)
     state = _state(frf, truth)
     view = _run(state, _row(state))
@@ -109,19 +108,22 @@ def test_a_set_with_no_value_at_the_frfs_dofs_is_refused_with_the_cause():
         _run(state, {'fill': {'frf': 'FRF', 'shapes': 'Modes', 'records': '', 'modes': ''}})
 
 
-def test_on_frfs_that_are_not_reciprocal_the_true_modes_still_resynthesize_them():
-    """Read as phi phi^T alone, the plant's own modes miss FRFs whose shakers
-    are miscalibrated by 35 % and 20 %; with each mode's participation fitted
-    they give the measured CMIF back at every mode's peak. Judged at the
-    peaks: between modes near 300 Hz the 150 Hz mode's tail, on the
-    participation its shape gives since it lies below the first line, is
-    off by a tenth where the CMIF is low."""
+def test_on_frfs_that_are_not_reciprocal_the_set_is_drawn_as_it_resynthesizes():
+    """The plant's own modes on FRFs whose shakers are miscalibrated by 35 % and 20 %: the
+    dashed curve is the CMIF of the set's resynthesis, phi phi^T, which misses the measured
+    CMIF at the peaks by what the calibration did, rather than a fit that hides it."""
+    from test_modal_fit_close_modes import _resynthesis
+
+    from hertzforge.core.modal_fit import ModalFitSession
+
     truth, frf = _miscalibrated()
     state = _state(frf, truth)
     view = _run(state, _row(state))
     curves = _curves(view)
     lines = np.asarray(view['series'][0]['x'], dtype=float)
-    for frequency in (418.1, 1125.4, 1190.7, 1216.0, 1950.5):
-        at = int(np.argmin(np.abs(lines - frequency)))
-        assert curves['CMIF 1, synthesized'][at] == pytest.approx(curves['CMIF 1'][at],
-                                                                  rel=1e-3), f'{frequency} Hz'
+    session = ModalFitSession(frf)
+    textbook = np.linalg.svd(_resynthesis(session, truth), compute_uv=False)[:, 0]
+    assert np.array_equal(lines, session.frequencies)
+    np.testing.assert_allclose(curves['CMIF 1, synthesized'], textbook, rtol=1e-9)
+    at = int(np.argmin(np.abs(lines - 418.1)))
+    assert abs(curves['CMIF 1, synthesized'][at] / curves['CMIF 1'][at] - 1.0) > 0.05
