@@ -213,3 +213,30 @@ def test_a_universal_files_auto_spectrum_is_named_not_guessed(tmp_path):
     with pytest.warns(ImportNote, match=r'2 records of function type 2 \(auto spectrum\)'):
         back = hertzforge.import_file(str(path))
     assert type(back) is Frf
+
+
+
+@pytest.mark.parametrize('code', [0, 1, 999])
+def test_a_coherence_reads_as_dimensionless_whatever_its_data_type(tmp_path, code):
+    """I-DEAS writes a coherence with data type 0 (unknown). A coherence is dimensionless
+    by definition, so it is not left for a person to confirm as an untyped record is."""
+    from hertzforge.core.data import Coherence, MultipleCoherence
+    from hertzforge.io import adf
+
+    f = np.arange(16) * 2.0
+    values = np.array([np.linspace(0.0, 1.0, 16), np.linspace(1.0, 0.5, 16)])
+    coherence = Coherence(f, values, response_dof=['3Z+', '4Z+'], reference_dof=['1Z+', '1Z+'])
+    for function_type, kind in ((6, Coherence), (26, MultipleCoherence)):
+        records = []
+        for k in range(2):
+            record = adf._function_record(coherence, k, k + 1)
+            header = np.frombuffer(record['header'], '<i4').copy()
+            header[4] = function_type
+            header[19] = code               # the numerator's data type
+            record['header'] = header.tobytes()
+            records.append(record)
+        path = tmp_path / f'{kind.__name__}.afu'
+        adf._assemble(str(path), adf.FILE_KIND['.afu'], records)
+        back = hertzforge.import_file(str(path))
+        assert type(back) is kind
+        assert back.ordinate_unit == ['dimensionless', 'dimensionless']

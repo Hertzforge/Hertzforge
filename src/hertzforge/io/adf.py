@@ -77,7 +77,9 @@ def load(path: str | os.PathLike) -> Any:
     there is one and in a dict keyed by function name, as `unv.load`
     keys them ('time', 'frf', 'psd' and so on), when there are several. A record whose data type is
     Unknown or General is read unit-less, with its ordinate units label
-    kept as a hint, because the label is free text and is often wrong.
+    kept as a hint, because the label is free text and is often wrong. A
+    coherence is the exception: it is dimensionless by definition, and is
+    read so whatever its data type.
 
     Raises ValueError when the file is not an ADF or its directory has
     no records.
@@ -295,7 +297,9 @@ def _apply_unit_labels(objects, functions):
 
     for code, name in _58_NAMES.items():
         obj = objects.get(name)
-        if obj is None:
+        # a coherence is a ratio of like quantities, dimensionless whatever its
+        # data type says, so there is nothing for a person to confirm
+        if obj is None or name in ('coherence', 'multiple_coherence'):
             continue
         entries = [f for f in functions if f['function_type'] == code]
         for k, entry in enumerate(entries):
