@@ -125,3 +125,91 @@ def test_a_multiple_coherence_round_trips_as_one_with_no_reference(tmp_path):
     # the first record's header, after block 0, block 1 and the directory
     raw = path.read_bytes()
     assert int(np.frombuffer(raw, '<i4', 1, 3 * BLOCK + 16)[0]) == 26
+
+
+def _typed_file(path, objects_and_types):
+    """An .afu of the records of each object, each written as the function type given,
+    as I-DEAS writes types hertzforge does not (an auto spectrum is type 2)."""
+    from hertzforge.io import adf
+
+    records = []
+    for obj, function_type in objects_and_types:
+        for k in range(obj.num_records):
+            record = adf._function_record(obj, k, len(records) + 1)
+            header = np.frombuffer(record['header'], '<i4').copy()
+            header[4] = function_type
+            record['header'] = header.tobytes()
+            records.append(record)
+    adf._assemble(str(path), adf.FILE_KIND['.afu'], records)
+
+
+def _auto_spectra():
+    from hertzforge.core.data import Psd
+
+    f = np.arange(17) * 8.0
+    return Psd(f, np.array([np.linspace(1e-3, 2e-3, 17), np.linspace(4e-2, 1e-2, 17)]),
+               response_dof=['302Z-', '100Z+'], ordinate_dim='acceleration',
+               ordinate_unit='m/s**2')
+
+
+def test_an_ideas_auto_spectrum_reads_as_a_density(tmp_path):
+    from hertzforge.core.data import Psd
+
+    spectra = _auto_spectra()
+    _typed_file(tmp_path / 'auto.afu', [(spectra, 2)])
+    _typed_file(tmp_path / 'psd.afu', [(spectra, 9)])
+    back = hertzforge.import_file(str(tmp_path / 'auto.afu'))
+    density = hertzforge.import_file(str(tmp_path / 'psd.afu'))
+    assert type(back) is Psd
+    assert back.response_dof == ['302Z-', '100Z+']
+    assert np.allclose(back.abscissa, spectra.abscissa)
+    assert np.allclose(np.asarray(back.ordinate), np.asarray(spectra.ordinate), rtol=1e-6)
+    # read exactly as the same records written as power spectral density
+    assert back.ordinate_dim == density.ordinate_dim == ['acceleration', 'acceleration']
+    assert back.ordinate_unit == density.ordinate_unit
+
+
+def test_records_of_a_type_no_class_holds_are_named_not_dropped(tmp_path):
+    from hertzforge.core.data import Frf
+    from hertzforge.io.notes import ImportNote
+
+    up = np.arange(1, 18, dtype=float)
+    frf = Frf(np.arange(17) * 8.0, np.array([up * 0.01 + 1j * up[::-1] * 0.02]),
+              response_dof=['9X+'], reference_dof=['1Z+'], ordinate_dim='acceleration/force',
+              ordinate_unit='m/s**2', reference_unit='N')
+    _typed_file(tmp_path / 'mixed.afu', [(frf, 4), (_auto_spectra(), 3)])
+    with pytest.warns(ImportNote, match=r'not read: 2 records of function type 3 '
+                                        r'\(cross spectrum\)'):
+        back = hertzforge.import_file(str(tmp_path / 'mixed.afu'))
+    assert type(back) is Frf and back.response_dof == ['9X+']
+
+
+def test_a_file_of_nothing_readable_is_refused_with_what_it_holds(tmp_path):
+    _typed_file(tmp_path / 'cross.afu', [(_auto_spectra(), 3)])
+    with pytest.raises(ValueError, match=r'cross.afu: nothing in the file is read: it holds 2 records '
+                                         r'of function type 3 \(cross spectrum\)'):
+        hertzforge.import_file(str(tmp_path / 'cross.afu'))
+
+
+def test_a_universal_files_auto_spectrum_is_named_not_guessed(tmp_path):
+    """Other programs write a universal file's type 2 too, not always per Hz, so it is not
+    read as a density the way an I-DEAS ADF's is."""
+    from hertzforge.core.data import Frf
+    from hertzforge.io.notes import ImportNote
+
+    path = tmp_path / 'auto.unv'
+    up = np.arange(1, 18, dtype=float)
+    frf = Frf(np.arange(17) * 8.0, np.array([up * 0.01 + 1j * up[::-1] * 0.02]),
+              response_dof=['9X+'], reference_dof=['1Z+'], ordinate_dim='acceleration/force',
+              ordinate_unit='m/s**2', reference_unit='N')
+    hertzforge.export_file(frf, str(tmp_path / 'frf.unv'), format='unv')
+    hertzforge.export_file(_auto_spectra(), str(tmp_path / 'psd.unv'), format='unv')
+    psd = (tmp_path / 'psd.unv').read_text().splitlines()
+    # record 6 of each dataset 58: the function type comes first, here 9 made 2
+    for k, line in enumerate(psd):
+        if line.startswith('    9         '):
+            psd[k] = '    2' + line[5:]
+    path.write_text((tmp_path / 'frf.unv').read_text() + '\n'.join(psd) + '\n')
+    with pytest.warns(ImportNote, match=r'2 records of function type 2 \(auto spectrum\)'):
+        back = hertzforge.import_file(str(path))
+    assert type(back) is Frf

@@ -27,7 +27,9 @@ Datasets read:
   `ordinate_unit` is given, and keeps the quantity's name as a hint.
   Records are grouped by function type into one data object per type,
   and records of one type with different abscissas go into separate
-  objects. Other function types are skipped. Time histories whose ID
+  objects. Records of other function types are not read: the
+  import says which, counted by type, and refuses a file that holds
+  nothing else. Time histories whose ID
   line says 'Response Time Trace' or 'Reference Time Trace' are one
   measurement's two channels, exported as two records that both carry
   the measurement's DOF as their response and the reference DOF in the
@@ -68,11 +70,13 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from ..units import UnitSystem
 
 import re
+import warnings
 
 import numpy as np
 
 from ..core.data import direction_code
 from ..core.geometry import ELEMENT_TYPES, pen_up_runs, to_global, to_local
+from .notes import ImportNote
 from .sniffing import text_head
 
 _FLOAT = re.compile(r'[-+]?(?:\d*\.?\d+(?:[DdEe][-+]?\d+)?|nan|inf(?:inity)?)', re.IGNORECASE)
@@ -108,6 +112,18 @@ _58_DATA_TYPES = {
 # one reference, 26 is one response against all of them at once.
 _58_NAMES = {1: 'time', 4: 'frf', 6: 'coherence', 9: 'psd', 12: 'spectrum',
              24: 'srs', 26: 'multiple_coherence'}
+
+#: dataset 58's function types by name, to say which records a file holds that are not read
+_58_TYPE_WORDS = {
+    0: 'general', 1: 'time response', 2: 'auto spectrum', 3: 'cross spectrum',
+    4: 'frequency response function', 5: 'transmissibility', 6: 'coherence',
+    7: 'auto-correlation', 8: 'cross-correlation', 9: 'power spectral density',
+    10: 'energy spectral density', 11: 'probability density function', 12: 'spectrum',
+    13: 'cumulative frequency distribution', 14: 'peaks valley', 15: 'stress/cycles',
+    16: 'strain/cycles', 17: 'orbit', 18: 'mode indicator function', 19: 'force pattern',
+    20: 'partial power', 21: 'partial coherence', 22: 'eigenvalue', 23: 'eigenvector',
+    24: 'shock response spectrum', 25: 'finite impulse response filter',
+    26: 'multiple coherence', 27: 'order function', 28: 'phase compensation'}
 
 EXTENSIONS = ('.unv', '.uff', '.uf')
 
@@ -661,6 +677,12 @@ def _build_data_objects(functions, factors, ordinate_unit,
     out = {}
     pairs = _trace_pairs(functions)
     functions = [f for f in functions if not _is_trace(f)]
+    unread = _unread_types(functions)
+    if unread and len(unread) < len(functions) + len(pairs):
+        # once dropped without a word, which read a file of FRFs and auto spectra as its
+        # FRFs alone and left no sign the spectra were there; a file of nothing else is
+        # refused by its reader, which says what it passed over
+        warnings.warn(ImportNote(f'not read: {_unread_said(unread)}'), stacklevel=4)
     for code, name in _58_NAMES.items():
         typed = [f for f in functions if f['function_type'] == code]
         if not typed:
@@ -700,6 +722,22 @@ def _build_data_objects(functions, factors, ordinate_unit,
         data.roles = {(data.response_dof[0], data.ordinate_dim[0]): 'response',
                       (data.response_dof[1], data.ordinate_dim[1]): 'reference'}
     return out
+
+
+def _unread_types(functions: list[dict]) -> list[dict]:
+    """The function records of a type no hertzforge class holds."""
+    return [f for f in functions if f['function_type'] not in _58_NAMES]
+
+
+def _unread_said(unread: list[dict]) -> str:
+    """The records not read, counted by type: '69 records of function type 2 (auto
+    spectrum)'."""
+    counts: dict[int, int] = {}
+    for entry in unread:
+        counts[entry['function_type']] = counts.get(entry['function_type'], 0) + 1
+    return ', '.join(
+        f'{count} record{"s" * (count != 1)} of function type {code}'
+        f' ({_58_TYPE_WORDS.get(code, "unknown")})' for code, count in sorted(counts.items()))
 
 
 #: the ID lines that mark a time history as one side of a measurement's pair
