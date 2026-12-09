@@ -133,5 +133,7 @@ schema/PROTOCOL.md                  the suite's protocol, for both services; its
 schema/golden                       test frames every codec is checked against
 schema/make_golden.py               writes the test frames
 schema/make_golden_drive.py         writes the golden drive folder; the control service checks every drive file again before it arms
+schema/interface.json               the protocol description, generated from the services' code; tests and clients read it, the services never do
+schema/make_interface.py            writes the description's analysis part from the analysis service's operations
 src/hertzforge                      the analysis service and the Python package; it has no route to a drive
 ui                                  the shell: a client of the control service, never the only protection (invariant 4)
