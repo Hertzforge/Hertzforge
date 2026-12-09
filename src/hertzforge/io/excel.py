@@ -5,7 +5,10 @@ spreadsheet holds, so it has a spreadsheet format. Every column is
 written in order under the header the window and the report use, the
 'channel' column and other integer columns as numbers and the rest as
 text, with drop-down lists for the columns that have fixed choices and a
-unit list that follows each channel's type. Units in a channel table
+unit list that follows each channel's type. Given the geometry the
+channels are measured on, the direction columns the window shows beside
+the table follow (Unit X, Y and Z, Nearest Axis and Angle to Axis); they
+are derived, so reading the sheet back drops them. Units in a channel table
 are labels, not values, so there is nothing to convert, and
 `unit_system` is accepted and not used.
 
@@ -141,14 +144,29 @@ def _add_validation(sheet: Any, table: ChannelTable,
         rule.add(f'{letter}2:{letter}{last}')
 
 
+def _derived(table: ChannelTable, row: int, geometry: Any) -> list[Any]:
+    """The direction columns' cells for one row, as numbers where they are
+    numbers, to the decimals the window shows; blank where the geometry
+    cannot place the channel."""
+    from ..core.channel_table import DERIVED_COLUMNS
+
+    vector, axis, angle = table.orientation(row, geometry)
+    if vector is None:
+        return [None] * len(DERIVED_COLUMNS)
+    # round(-0.0001, 3) is -0.0, which a sheet shows as -0
+    return [round(float(v), 3) + 0.0 for v in vector] + [axis, round(float(angle), 1)]
+
+
 def save(table: ChannelTable, path: str | os.PathLike, unit_system: UnitSystem | None = None,
-         **_kwargs: Any) -> None:
+         *, geometry: Any = None, **_kwargs: Any) -> None:
     """Write a channel table to `path` as a one-sheet workbook.
 
     Every column goes out under the header the window uses, integer columns
     as numbers, with drop-down lists on the columns that have fixed choices
-    and each column widened to its longest entry. `unit_system` is accepted
-    and not used: a channel table's units are labels.
+    and each column widened to its longest entry. With `geometry`, the
+    geometry the channels are measured on, the direction columns follow
+    (`ChannelTable.orientation`), as in the window. `unit_system` is
+    accepted and not used: a channel table's units are labels.
     """
     from openpyxl import Workbook
     from openpyxl.utils import get_column_letter
@@ -160,17 +178,18 @@ def save(table: ChannelTable, path: str | os.PathLike, unit_system: UnitSystem |
     # the same headers the window and the report use — one spelling for
     # one table, wherever it is read. The parenthetical units come back
     # through `canonical_name`, which strips them.
-    from ..core.channel_table import title_of
+    from ..core.channel_table import DERIVED_COLUMNS, title_of
 
-    sheet.append([title_of(name) for name in names])
+    derived = list(DERIVED_COLUMNS) if geometry is not None else []
+    sheet.append([title_of(name) for name in names + derived])
     for cell in sheet[1]:
         cell.font = cell.font.copy(bold=True)
     for row in range(table.num_channels):
-        sheet.append([_cell(table, name, row) for name in names])
+        sheet.append([_cell(table, name, row) for name in names]
+                     + (_derived(table, row, geometry) if derived else []))
     _add_validation(sheet, table, names)
-    for i, name in enumerate(names, start=1):
-        widest = max([len(name)] + [len(str(table[name][r]))
-                                    for r in range(table.num_channels)])
+    for i, column in enumerate(sheet.iter_cols(values_only=True), start=1):
+        widest = max(len('' if value is None else str(value)) for value in column)
         sheet.column_dimensions[get_column_letter(i)].width = widest + 3
     book.save(str(path))
 
