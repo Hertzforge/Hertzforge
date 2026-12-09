@@ -29,7 +29,7 @@ fn module_of(method: &str) -> &str {
 }
 
 /// A drive verb that begins a run: the one an approval is used by.
-fn begins_run(method: &str) -> bool {
+pub(super) fn begins_run(method: &str) -> bool {
     method.ends_with(".arm") || method.ends_with(".start")
 }
 
@@ -137,23 +137,110 @@ impl Service {
         ))
     }
 
-    /// The agent's start was carried out: its approval's run is used.
-    pub(super) async fn approval_used(&self, client_name: &str, method: &str, digest: &str) {
+    /// Refused `start_pending` while an agent's start waits for the station.
+    pub(super) async fn no_start_pending(&self, method: &str) -> Result<(), MethodError> {
+        let inner = self.inner.lock().await;
+        match &inner.session.approvals.pending {
+            Some(p) => Err(bad(
+                "start_pending",
+                format!(
+                    "An agent's start of {} is waiting for the station; {method} waits for \
+                     its answer. A take-back or a stop is taken at once.",
+                    p.module
+                ),
+                json!({"method": method, "module": p.module}),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Before an agent's start is carried out, under the seat's lock: the start is
+    /// pending, so the lock can be let go while the station is made ready. A second
+    /// start meanwhile is refused `start_pending`.
+    pub(super) async fn begin_start(
+        &self,
+        method: &str,
+        uses: &Option<String>,
+    ) -> Result<(), MethodError> {
+        let mut inner = self.inner.lock().await;
+        let under = inner.session.hand_off_key();
+        let a = &mut inner.session.approvals;
+        if let Some(p) = &a.pending {
+            return Err(bad(
+                "start_pending",
+                format!("A start of {} is under way; wait for its answer.", p.module),
+                json!({"method": method, "module": p.module}),
+            ));
+        }
+        a.pending = Some(approvals::Pending {
+            module: module_of(method).to_owned(),
+            digest: uses.clone(),
+            under,
+        });
+        Ok(())
+    }
+
+    /// After an agent's start was carried out (`done`), the station ready: the
+    /// approval and the hand-off it was checked under must still stand, or the run
+    /// is stopped at once and the start refused `approval_void`. When they stand,
+    /// the approval's run is used.
+    pub(super) async fn finish_start(
+        &self,
+        client_name: &str,
+        method: &str,
+        done: bool,
+    ) -> Result<(), MethodError> {
         let module = module_of(method);
         let mut inner = self.inner.lock().await;
+        let key = inner.session.hand_off_key();
+        let pending = inner.session.approvals.pending.take();
+        if !done {
+            return Ok(());
+        }
+        let standing = pending.as_ref().is_some_and(|p| {
+            p.module == module
+                && p.under == key
+                && (p.digest.is_some()
+                    || inner
+                        .session
+                        .approvals
+                        .in_force_for(module, module_live(&inner, module)))
+        });
+        if !standing {
+            let by = format!("{client_name}'s start, its approval void");
+            self.safe_stop_all(inner, &by).await;
+            return Err(bad(
+                "approval_void",
+                format!(
+                    "The approval {method} was checked against was voided (a take-back, \
+                     a change of the setup, the table or the station) before the run \
+                     began; the run was stopped."
+                ),
+                json!({"method": method, "module": module}),
+            ));
+        }
+        if let Some(digest) = pending.and_then(|p| p.digest) {
+            self.use_approval(&mut inner, client_name, method, &digest);
+        }
+        Ok(())
+    }
+
+    /// The agent's start was carried out: its approval's run is used.
+    fn use_approval(&self, inner: &mut Inner, client_name: &str, method: &str, digest: &str) {
+        let module = module_of(method);
         let Some(used) = inner.session.approvals.start(module, digest) else {
             return;
         };
         // A start was carried out: the run began, even one so short that it is over
         // already. An arm counts once the run is live.
-        if method.ends_with(".start") || module_live(&inner, module) {
+        if method.ends_with(".start") || module_live(inner, module) {
             inner.session.approvals.seen_live();
         }
         let data = json!({"id": used.id, "run": used.run, "left": used.left, "module": module,
                           "digest": digest, "method": method, "by": client_name});
         self.emit("seat.approval_used", data.clone());
         note_live(
-            &inner,
+            inner,
             format!(
                 "{client_name} started {module} under approval {} (run {}; {} left)",
                 used.id,
@@ -162,7 +249,7 @@ impl Service {
             ),
             json!({"action": "approval_used", "by": client_name, "id": used.id, "run": used.run}),
         );
-        self.session_changed(&inner);
+        self.session_changed(inner);
     }
 
     pub(super) async fn marks(&self) -> Marks {
@@ -221,31 +308,37 @@ impl Service {
         let Some(reason) = reason else {
             return;
         };
+        let starting = inner.session.approvals.pending.is_some();
         let ids = inner.session.approvals.void_all();
-        if ids.is_empty() {
-            return;
+        if !ids.is_empty() {
+            self.emit(
+                "seat.approval_void",
+                json!({"ids": ids, "reason": reason, "by": by}),
+            );
+            note_live(
+                &inner,
+                format!("{} voided: {reason} ({by})", ids.join(", ")),
+                json!({"action": "approval_void", "ids": ids, "by": by}),
+            );
+            self.session_changed(&inner);
         }
-        self.emit(
-            "seat.approval_void",
-            json!({"ids": ids, "reason": reason, "by": by}),
-        );
-        note_live(
-            &inner,
-            format!("{} voided: {reason} ({by})", ids.join(", ")),
-            json!({"action": "approval_void", "ids": ids, "by": by}),
-        );
-        self.session_changed(&inner);
+        if starting {
+            // An agent's start under way on what was just voided: stopped now.
+            self.safe_stop_all(inner, &by).await;
+        }
     }
 
     /// The requests and the approval in force belong to the hand-off they were made
     /// under: once the seat is taken back, handed off again or returned, they are
-    /// void, and the event says so.
-    pub(super) fn hand_off_void(&self, inner: &mut Inner, by: &str) {
+    /// void, and the event says so. True when an agent's start under way was among
+    /// them: the caller stops it.
+    pub(super) fn hand_off_void(&self, inner: &mut Inner, by: &str) -> bool {
         let key = inner.session.hand_off_key();
         let a = &mut inner.session.approvals;
         if a.under.is_none() || a.under == key {
-            return;
+            return false;
         }
+        let starting = a.pending.is_some();
         let reason = if key.is_none() {
             "the agent's hand-off ended"
         } else {
@@ -254,7 +347,7 @@ impl Service {
         a.under = None;
         let ids = a.void_all();
         if ids.is_empty() {
-            return;
+            return starting;
         }
         self.emit(
             "seat.approval_void",
@@ -266,13 +359,17 @@ impl Service {
             json!({"action": "approval_void", "ids": ids, "by": by}),
         );
         self.session_changed(inner);
+        starting
     }
 
-    /// After a call: the approvals of a hand-off that is over are void.
+    /// After a call: the approvals of a hand-off that is over are void, and an
+    /// agent's start under way on them is stopped.
     pub(super) async fn after_seat(&self, conn: &Conn) {
         let mut inner = self.inner.lock().await;
         let by = who(&inner, conn);
-        self.hand_off_void(&mut inner, &by);
+        if self.hand_off_void(&mut inner, &by) {
+            self.safe_stop_all(inner, &by).await;
+        }
     }
 
     /// `seat.request`: an agent client at level 3 asks to run (the setup configured
@@ -373,7 +470,7 @@ impl Service {
         let by = agent_name(client);
         let key = inner.session.hand_off_key();
         if inner.session.approvals.under != key {
-            self.hand_off_void(&mut inner, &by);
+            let _ = self.hand_off_void(&mut inner, &by);
         }
         inner.session.approvals.under = key;
         let r = inner

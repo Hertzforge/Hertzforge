@@ -21,7 +21,7 @@ use crate::random::run::{self as rrun, ArmContext, Cmd, LevelTarget, RunPlan, Ru
 use crate::random::subscribe::{self, Subscription};
 use crate::random::view::{self, RunView, State, StationRef};
 use crate::random::RandomRun;
-use crate::seat::{self, Class};
+use crate::seat_protected;
 use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
 use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
@@ -1638,142 +1638,87 @@ impl Service {
             self.session_changed(&inner);
         }
         self.seat_tick(&mut inner, live, &open);
-        self.hand_off_void(&mut inner, "the service");
-        if e.safe_stop {
-            if let Some(m) = inner.mimo.clone() {
-                if m.is_live() {
-                    m.stop(
-                        crate::mimo::driver::StopOutcome::SafeStop,
-                        crate::session::ORPHAN_BY,
-                    );
-                }
+        let starting = self.hand_off_void(&mut inner, "the service");
+        if e.safe_stop || starting {
+            self.safe_stop_all(inner, crate::session::ORPHAN_BY).await;
+        }
+    }
+
+    /// The safe stop of every live run, as when nobody holds control: `by` names
+    /// who stopped them in the runs' logs. Takes the lock on the service's state and
+    /// lets it go before it waits on the runs.
+    async fn safe_stop_all(&self, inner: tokio::sync::MutexGuard<'_, Inner>, by: &str) {
+        if let Some(m) = inner.mimo.clone() {
+            if m.is_live() {
+                m.stop(crate::mimo::driver::StopOutcome::SafeStop, by);
             }
-            let shock = inner.shock.clone().filter(|s| s.view().state.is_live());
-            let srs = inner.srs.clone().filter(|s| s.view().state.is_live());
-            let mshock = inner
-                .mimo_shock
-                .clone()
-                .filter(|s| s.view().state.is_live());
-            let sine = inner.sine.clone().filter(|s| s.view().state.is_live());
-            let msine = inner.mimo_sine.clone().filter(|s| s.view().state.is_live());
-            let mtwr = inner.mimo_twr.clone().filter(|s| s.view().state.is_live());
-            let mixed = inner.mixed.clone().filter(|s| s.view().state.is_live());
-            let mmixed = inner
-                .mimo_mixed
-                .clone()
-                .filter(|s| s.view().state.is_live());
-            let twr = inner.twr.clone().filter(|s| s.view().state.is_live());
-            let explorer = inner.explorer.clone().filter(|s| s.view().state.is_live());
-            let recorder = inner.recorder.clone().filter(|s| s.view().state.is_live());
-            let playback = inner.playback.clone().filter(|s| s.view().state.is_live());
-            let modal = inner.modal_test.clone().filter(|s| s.view().is_live());
-            let random = inner.random.clone();
-            drop(inner);
-            if let Some(s) = msine {
-                mimo_sine_methods::stop_mimo_sine(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mtwr {
-                mimo_twr_methods::stop_mimo_twr(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = playback {
-                playback_methods::stop_playback(&s, crate::session::ORPHAN_BY.into());
-            }
-            if let Some(s) = modal {
-                modal_test_methods::end_modal_test(&s, crate::session::ORPHAN_BY.into());
-            }
-            if let Some(s) = recorder {
-                recorder_methods::stop_recorder(
-                    &s,
-                    false,
-                    "safe_stop",
-                    crate::session::ORPHAN_BY.into(),
-                );
-            }
-            if let Some(s) = explorer {
-                explorer_methods::stop_explorer(
-                    &s,
-                    hertzforge_explorer_host::StopCause::SafeStop,
-                    crate::session::ORPHAN_BY.into(),
-                );
-            }
-            if let Some(s) = twr {
-                twr_methods::stop_twr(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mmixed {
-                mimo_mixed_methods::stop_mimo_mixed(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mixed {
-                mixed_methods::stop_mixed(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = sine {
-                sine_methods::stop_sine(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = shock {
-                shock_methods::stop_shock(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = srs {
-                srs_methods::stop_srs(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(s) = mshock {
-                mimo_shock_methods::stop_mimo_shock(
-                    &s,
-                    Some("safe_stop"),
-                    crate::session::ORPHAN_BY.into(),
-                    false,
-                )
-                .await;
-            }
-            if let Some(run) = random {
-                stop_run(&run, "safe_stop", crate::session::ORPHAN_BY.into(), false).await;
-            }
+        }
+        let shock = inner.shock.clone().filter(|s| s.view().state.is_live());
+        let srs = inner.srs.clone().filter(|s| s.view().state.is_live());
+        let mshock = inner
+            .mimo_shock
+            .clone()
+            .filter(|s| s.view().state.is_live());
+        let sine = inner.sine.clone().filter(|s| s.view().state.is_live());
+        let msine = inner.mimo_sine.clone().filter(|s| s.view().state.is_live());
+        let mtwr = inner.mimo_twr.clone().filter(|s| s.view().state.is_live());
+        let mixed = inner.mixed.clone().filter(|s| s.view().state.is_live());
+        let mmixed = inner
+            .mimo_mixed
+            .clone()
+            .filter(|s| s.view().state.is_live());
+        let twr = inner.twr.clone().filter(|s| s.view().state.is_live());
+        let explorer = inner.explorer.clone().filter(|s| s.view().state.is_live());
+        let recorder = inner.recorder.clone().filter(|s| s.view().state.is_live());
+        let playback = inner.playback.clone().filter(|s| s.view().state.is_live());
+        let modal = inner.modal_test.clone().filter(|s| s.view().is_live());
+        let random = inner.random.clone();
+        drop(inner);
+        if let Some(s) = msine {
+            mimo_sine_methods::stop_mimo_sine(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mtwr {
+            mimo_twr_methods::stop_mimo_twr(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = playback {
+            playback_methods::stop_playback(&s, by.into());
+        }
+        if let Some(s) = modal {
+            modal_test_methods::end_modal_test(&s, by.into());
+        }
+        if let Some(s) = recorder {
+            recorder_methods::stop_recorder(&s, false, "safe_stop", by.into());
+        }
+        if let Some(s) = explorer {
+            explorer_methods::stop_explorer(
+                &s,
+                hertzforge_explorer_host::StopCause::SafeStop,
+                by.into(),
+            );
+        }
+        if let Some(s) = twr {
+            twr_methods::stop_twr(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mmixed {
+            mimo_mixed_methods::stop_mimo_mixed(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mixed {
+            mixed_methods::stop_mixed(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = sine {
+            sine_methods::stop_sine(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = shock {
+            shock_methods::stop_shock(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = srs {
+            srs_methods::stop_srs(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(s) = mshock {
+            mimo_shock_methods::stop_mimo_shock(&s, Some("safe_stop"), by.into(), false).await;
+        }
+        if let Some(run) = random {
+            stop_run(&run, "safe_stop", by.into(), false).await;
         }
     }
 
@@ -2376,22 +2321,36 @@ impl Service {
         params: &Map<String, Value>,
         flags: CallFlags,
     ) -> Result<(Value, Arrays), MethodError> {
-        // Reads, plans, notes and stops never wait behind another call.
-        let serial = seat::classify(method).is_some_and(|m| {
-            !matches!(
-                seat::call_class(m, params),
-                Class::Read | Class::Note | Class::Plan | Class::Stop
-            )
-        });
-        let _serial = if serial {
+        // The seat's verbs, reads, plans, notes and whatever stops or resets a run
+        // never wait behind another call (seat_protected::serialized).
+        let mut serial = if seat_protected::serialized(method, params) {
             Some(self.seat_serial.lock().await)
         } else {
             None
         };
+        if serial.is_some() {
+            // While an agent's start waits for the station, nothing that changes
+            // what it starts from or drives is taken.
+            if let Err(e) = self.no_start_pending(method).await {
+                if let Some(client) = &conn.agent {
+                    self.agent_refused(client, method, &e).await;
+                }
+                return Err(e);
+            }
+        }
         let before = self.marks().await;
         let answer = match &conn.agent {
-            Some(client) => self.agent_call(conn, client, method, params, flags).await,
-            None => self.dispatch(conn, method, params).await,
+            Some(client) => {
+                self.agent_call(conn, client, method, params, flags, &mut serial)
+                    .await
+            }
+            None => {
+                // A start waits for the station without the lock.
+                if approval_methods::begins_run(method) {
+                    serial.take();
+                }
+                self.dispatch(conn, method, params).await
+            }
         };
         if let Ok((result, _)) = &answer {
             let setup = self.keep_baseline(method, params, result);

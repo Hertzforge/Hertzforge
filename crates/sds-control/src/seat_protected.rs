@@ -420,6 +420,32 @@ pub const RUN_INPUTS: &[(&str, Option<&str>)] = &[
     ("channels.apply", None),
 ];
 
+/// Whether a call is taken under the seat's lock, one at a time with the others
+/// that change what a run starts from or drive it: every class but read, plan, note
+/// and stop, and a plan that changes a run's inputs or is a person's only in its form
+/// (`laws.check` with `path`). Never the seat's own verbs (take-back, claim,
+/// approvals) and never what stops or resets a run (`*.reset`, `sim.stop`).
+pub fn serialized(method: &str, params: &serde_json::Map<String, Value>) -> bool {
+    use crate::seat::{self, Class};
+    let Some(m) = seat::classify(method) else {
+        return false;
+    };
+    let class = seat::call_class(m, params);
+    if matches!(class, Class::Stop | Class::Seat)
+        || method.ends_with(".reset")
+        || method == "sim.stop"
+    {
+        return false;
+    }
+    let person_form = seat::PERSON_PARAMS
+        .iter()
+        .any(|(pm, p)| *pm == method && params.get(*p).is_some_and(|v| !v.is_null()));
+    if changes_run_inputs(method, params) || person_form {
+        return true;
+    }
+    !matches!(class, Class::Read | Class::Note | Class::Plan)
+}
+
 /// Whether this call changes a run's inputs without a configure.
 pub fn changes_run_inputs(method: &str, params: &serde_json::Map<String, Value>) -> bool {
     RUN_INPUTS
@@ -782,6 +808,47 @@ mod tests {
             table_changes(&before, &after),
             vec!["channels[1]", "channels[1]"]
         );
+    }
+
+    #[test]
+    fn the_seats_lock_takes_what_changes_a_run_and_never_a_seat_verb_or_a_stop() {
+        let p = |v: Value| v.as_object().cloned().unwrap();
+        let none = p(json!({}));
+        for m in [
+            "random.configure",
+            "random.start",
+            "channels.set",
+            "station.select",
+            "twr.reference.import",
+            "mimo_random.identification.load",
+        ] {
+            assert!(serialized(m, &none), "{m}");
+        }
+        assert!(
+            serialized("laws.check", &p(json!({"path": "/x"}))),
+            "laws.check with a path imports a law"
+        );
+        assert!(!serialized("laws.check", &none), "a plan");
+        assert!(
+            !serialized("random.configure", &p(json!({"dry_run": true}))),
+            "a dry run"
+        );
+        for m in [
+            "seat.take_back",
+            "seat.hand_off",
+            "session.claim",
+            "seat.approve",
+            "seat.decline",
+            "seat.setup_ready",
+            "random.abort",
+            "random.stop",
+            "twr.reset",
+            "random.reset",
+            "sim.stop",
+            "random.state",
+        ] {
+            assert!(!serialized(m, &none), "{m}");
+        }
     }
 
     #[test]

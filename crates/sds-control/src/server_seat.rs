@@ -128,6 +128,7 @@ impl Service {
         method: &str,
         params: &Map<String, Value>,
         flags: CallFlags,
+        serial: &mut Option<tokio::sync::MutexGuard<'_, ()>>,
     ) -> Result<(Value, Arrays), MethodError> {
         // A configure applying the next approved run's own setup carries the
         // person's approval, for that request only.
@@ -148,14 +149,31 @@ impl Service {
                 return Err(e);
             }
         };
+        // A start is pending while the station is made ready, without the seat's
+        // lock, so a take-back or a stop never waits behind it; it is checked again
+        // before its approval is used.
+        let starting =
+            super::approval_methods::begins_run(method) && super::DRIVE_METHODS.contains(&method);
+        if starting {
+            if let Err(e) = self.begin_start(method, &uses).await {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+            serial.take();
+        }
         let answer = self.dispatch(conn, method, params).await;
+        if starting {
+            if let Err(e) = self
+                .finish_start(&agent_name(client), method, answer.is_ok())
+                .await
+            {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        }
         match &answer {
             Err(e) if e.code == ErrorCode::Refused => self.agent_refused(client, method, e).await,
             Ok((result, _)) => {
-                if let Some(digest) = &uses {
-                    self.approval_used(&agent_name(client), method, digest)
-                        .await;
-                }
                 self.agent_started(conn, method).await;
                 self.agent_answered(conn, method, params, result).await
             }
@@ -366,7 +384,7 @@ impl Service {
 
     /// Tell every connection an agent's call was refused, and write it to a live
     /// run's log.
-    async fn agent_refused(&self, client: &AgentClient, method: &str, e: &MethodError) {
+    pub(super) async fn agent_refused(&self, client: &AgentClient, method: &str, e: &MethodError) {
         let by = agent_name(client);
         let reason = e.reason.unwrap_or("refused");
         let inner = self.inner.lock().await;

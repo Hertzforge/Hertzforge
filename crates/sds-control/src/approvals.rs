@@ -144,6 +144,21 @@ pub struct Approvals {
     /// The hand-off the requests were made under: the agent client and the seat's
     /// lease for that hand-off. A take-back or another hand-off voids them.
     pub under: Option<(String, String)>,
+    /// An agent's start checked and under way, the station not yet ready: what it
+    /// was checked against. Anything that voids the approvals clears it, and the
+    /// start is then stopped (schema/PROTOCOL.md, "Approvals").
+    pub pending: Option<Pending>,
+}
+
+/// An agent's start between its check and the drive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pending {
+    pub module: String,
+    /// The setup's digest when the start uses an approval; `None` under the
+    /// approval of the run in force.
+    pub digest: Option<String>,
+    /// The hand-off it was checked under.
+    pub under: Option<(String, String)>,
 }
 
 fn refused(reason: &'static str, message: String, detail: Value) -> MethodError {
@@ -280,6 +295,7 @@ impl Approvals {
 
     /// Every request voided (a setup, channel table or station change); their ids.
     pub fn void_all(&mut self) -> Vec<String> {
+        self.pending = None;
         let mut ids: Vec<String> = self.requests.drain(..).map(|r| r.id).collect();
         if let Some(f) = self.in_force.take() {
             if !ids.contains(&f.id) {
