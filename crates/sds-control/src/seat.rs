@@ -151,7 +151,7 @@ const fn person_seat(name: &'static str) -> Method {
     }
 }
 
-use Class::{PersonOnly, Plan, Prepare, Read, Run, Seat, Stop};
+use Class::{Note, PersonOnly, Plan, Prepare, Read, Run, Seat, Stop};
 
 /// Every method the control service serves, with its class. Kept in the order of
 /// the service's method list (`server::METHODS`), then the verbs the service
@@ -478,6 +478,15 @@ pub const TABLE: &[Method] = &[
     // The seat's hand-off and take-back: a person's verbs.
     person_seat("seat.hand_off"),
     person_seat("seat.take_back"),
+    // Approvals: an agent at level 3 asks; any person connection decides.
+    m("seat.request", Run),
+    m("seat.answer", Note),
+    person_seat("seat.approve"),
+    person_seat("seat.decline"),
+    person_seat("seat.why"),
+    person_seat("seat.setup_ready"),
+    // A run's end and folder, for an agent on another computer.
+    m("run.outcome", Read),
 ];
 
 /// Calls a person alone may make in one form: the method with this member set
@@ -556,6 +565,11 @@ pub struct Standing<'a> {
     pub level: Option<Level>,
     /// The stop condition that suspended the agent's run-class verbs, if one has.
     pub suspended: Option<&'a str>,
+    /// Gate 2 ("Setup is ready") stands.
+    pub setup_ready: bool,
+    /// A person's approval is in force (a run under one, or one approved and not
+    /// used up).
+    pub approved: bool,
 }
 
 /// Decide an agent's call of `method` in class `class` (from [`call_class`]; the
@@ -578,8 +592,7 @@ pub fn decide(
                 json!({"method": method, "class": class.name()}),
             ))
         }
-        Class::AmplifierPower => {
-            // Gate 2 ("Setup is ready") is not built yet, so it is never cleared.
+        Class::AmplifierPower if !standing.setup_ready => {
             return Err(refuse(
                 "amplifier_before_gate_2",
                 "An agent may not switch amplifier power before a person has cleared Gate 2 \
@@ -640,7 +653,7 @@ pub fn decide(
                    "level": level_json}),
         ));
     }
-    if class == Class::Run {
+    if matches!(class, Class::Run | Class::AmplifierPower) {
         if let Some(condition) = standing.suspended {
             return Err(refuse(
                 "stop_condition",
@@ -651,6 +664,13 @@ pub fn decide(
                 json!({"method": method, "condition": condition}),
             ));
         }
+    }
+    if class == Class::AmplifierPower && !standing.approved {
+        return Err(refuse(
+            "not_approved",
+            "Amplifier power needs a person's approval in force (seat.request, seat.approve).",
+            json!({"method": method, "class": class.name()}),
+        ));
     }
     Ok(())
 }
@@ -888,6 +908,8 @@ mod tests {
         Standing {
             level: Some(level),
             suspended: None,
+            setup_ready: false,
+            approved: false,
         }
     }
 
@@ -926,11 +948,51 @@ mod tests {
     }
 
     #[test]
+    fn amplifier_power_waits_for_gate_2_then_needs_level_3_and_an_approval() {
+        let none = Map::new();
+        let amp = |level, setup_ready, approved| {
+            decide(
+                "amp.on",
+                Class::AmplifierPower,
+                &none,
+                Standing {
+                    level,
+                    suspended: None,
+                    setup_ready,
+                    approved,
+                },
+            )
+            .map_err(|e| e.reason.unwrap())
+        };
+        for level in Level::ALL {
+            // Before Gate 2: refused at every level, approved or not.
+            assert_eq!(
+                amp(Some(level), false, true),
+                Err("amplifier_before_gate_2")
+            );
+            assert_eq!(
+                amp(Some(level), false, false),
+                Err("amplifier_before_gate_2")
+            );
+            // After Gate 2: level 3 and an approval in force.
+            let want = match level {
+                Level::Run => Ok(()),
+                _ => Err("level_too_low"),
+            };
+            assert_eq!(amp(Some(level), true, true), want, "{level:?}");
+        }
+        assert_eq!(amp(Some(Level::Run), true, false), Err("not_approved"));
+        assert_eq!(amp(None, true, true), Err("not_controller"));
+    }
+
+    #[test]
     fn an_agent_without_the_seat_only_reads_and_a_stop_condition_suspends_run_verbs() {
         let none = Map::new();
         let away = Standing {
             level: None,
             suspended: None,
+            setup_ready: false,
+            approved: false,
         };
         assert!(decide("random.state", Class::Read, &none, away).is_ok());
         let e = decide("random.abort", Class::Stop, &none, away).unwrap_err();
@@ -938,6 +1000,8 @@ mod tests {
         let held = Standing {
             level: Some(Level::Run),
             suspended: Some("hold"),
+            setup_ready: false,
+            approved: false,
         };
         let e = decide("random.level", Class::Run, &none, held).unwrap_err();
         assert_eq!(e.reason, Some("stop_condition"));

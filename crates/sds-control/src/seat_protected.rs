@@ -574,16 +574,16 @@ pub fn checks_of(answer: &Value) -> Value {
     }
 }
 
+/// The protected list of a configure method, if it has one.
+pub fn of(method: &str) -> Option<&'static Protected> {
+    PROTECTED.iter().find(|p| p.method == method)
+}
+
 /// The setup method of a module (`random` -> `random.configure`), if it has one.
 pub fn of_module(module: &str) -> Option<&'static Protected> {
     PROTECTED
         .iter()
         .find(|p| p.method.split('.').next() == Some(module))
-}
-
-/// The protected list of a configure method, if it has one.
-pub fn of(method: &str) -> Option<&'static Protected> {
-    PROTECTED.iter().find(|p| p.method == method)
 }
 
 /// The protected members `new` changes from `old` (`None`: no configuration, the

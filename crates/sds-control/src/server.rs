@@ -64,6 +64,8 @@ mod mixed_methods;
 #[path = "server_sine.rs"]
 mod sine_methods;
 
+#[path = "server_approvals.rs"]
+mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
 #[path = "server_seat.rs"]
@@ -244,7 +246,8 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.undo, modal_test.clear_point, modal_test.target_from_hit, modal_test.drive_start, \
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
-    sim.start, sim.stop, sim.state, seat.hand_off and seat.take_back";
+    sim.start, sim.stop, sim.state, seat.hand_off, seat.take_back, seat.request, \
+    seat.approve, seat.decline, seat.why, seat.answer, seat.setup_ready and run.outcome";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -1050,10 +1053,11 @@ pub struct Service {
     /// The highest level the site allows an agent client ([`SeatOff`] unless the
     /// station setting says otherwise).
     site_ceiling: std::sync::RwLock<Arc<dyn SiteCeiling>>,
+    /// The pre-run checks the last accepted setup of each setup method answered
+    /// (the warning stop condition, `seat.request`).
+    checks: std::sync::Mutex<HashMap<&'static str, Value>>,
     /// Each module's configuration as last configured, by configure method: what
     /// an agent's configure is held to (`crate::seat_protected`).
-    /// The pre-run checks the last accepted setup of each setup method answered.
-    checks: std::sync::Mutex<HashMap<&'static str, Value>>,
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
 }
 
@@ -1409,7 +1413,7 @@ impl Service {
             holder: inner.session.holder_conn(),
             controller: inner.session.controller_view(),
             orphan_s: protocol::opt_num(inner.session.orphan_s(Instant::now(), live)),
-            seat: Box::new(self.usable_level(inner, inner.session.seat_members())),
+            seat: Box::new(self.usable_level(inner, inner.session.changed_members())),
         }));
     }
 
@@ -2364,12 +2368,14 @@ impl Service {
         params: &Map<String, Value>,
         flags: CallFlags,
     ) -> Result<(Value, Arrays), MethodError> {
+        let before = self.marks().await;
         let answer = match &conn.agent {
             Some(client) => self.agent_call(conn, client, method, params, flags).await,
             None => self.dispatch(conn, method, params).await,
         };
         if let Ok((result, _)) = &answer {
-            self.keep_baseline(method, params, result);
+            let setup = self.keep_baseline(method, params, result);
+            self.after_change(conn, method, setup, before).await;
         }
         answer
     }
@@ -2499,6 +2505,12 @@ impl Service {
 
             "seat.hand_off" => self.seat_hand_off(conn, params).await,
             "seat.take_back" => self.seat_take_back(conn, params).await,
+            "seat.request" => self.seat_request(conn, params).await,
+            "seat.approve" | "seat.decline" | "seat.why" | "seat.setup_ready" => {
+                self.seat_decide(conn, method, params).await
+            }
+            "seat.answer" => self.seat_answer(conn, params).await,
+            "run.outcome" => self.run_outcome(conn, params).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,

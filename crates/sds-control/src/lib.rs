@@ -43,6 +43,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent_client;
+pub mod approvals;
 pub mod codec;
 pub mod explorer;
 pub mod laws;
