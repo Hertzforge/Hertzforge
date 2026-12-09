@@ -988,6 +988,44 @@ def _enveloped(data: Any, picks: list[int]) -> tuple[list[int], list[str]]:
     return records, notes
 
 
+#: points each record's trace under an animation is drawn with, its peaks kept
+MOTION_TRACE_POINTS = 4000
+#: points the traces under an animation share when the records are many
+MOTION_PLOT_POINTS = 240_000
+#: the most values an animation is sent (32 MB as f32). A page played 18 million, a
+#: 5-minute record of 12 channels, and died on 74 million, the same record at 20 minutes
+MOTION_VALUES = 8_000_000
+
+
+def _played_traces(data: Any, played: Any, abscissa: np.ndarray, values: np.ndarray) -> list[dict]:
+    """The records an animation plays as the curves of the plot under it: each thinned to
+    the points a plot draws, every peak kept, and inside a zoomed plot's span the samples
+    themselves (`hertzforge.decimate`). Sent whole, a long record was hundreds of megabytes
+    in one message and millions of points a curve, which a page cannot draw."""
+    from hertzforge.decimate import peak_decimate_rows
+
+    budget = max(64, min(MOTION_TRACE_POINTS, MOTION_PLOT_POINTS // max(1, len(played))))
+    return [v.series(data.record_label(i), 'measured', x, y)
+            for i, (x, y) in zip(played, peak_decimate_rows(abscissa, values, budget))]
+
+
+def _frames(data_name: str, abscissa: np.ndarray, values: np.ndarray
+            ) -> tuple[float, np.ndarray, list[str]]:
+    """What an animation is sent of `values` (records, samples): (the time between the
+    samples sent, the samples as f32, what to say about it). A clip of more than
+    `MOTION_VALUES` values is sent as one sample in every few, evenly, so each frame is
+    still the record at an instant, and the note says how many are left out."""
+    step = float(abscissa[1] - abscissa[0]) if abscissa.size > 1 else 0.0
+    every = -(-values.size // MOTION_VALUES)
+    if every <= 1:
+        return step, np.ascontiguousarray(values, np.float32), []
+    return (step * every, np.ascontiguousarray(values[:, ::every], np.float32),
+            [(f'the animation plays 1 sample in {every}: {data_name} has {values.shape[1]:,} '
+              f'samples of {values.shape[0]} records, more than an animation is sent. The plot '
+              'under it draws every sample where it is zoomed in, and a part of the record '
+              'cut out with Truncation plays sample by sample')])
+
+
 def _three_played(project: Any, objects: list[str], records: dict[str, list[int]]
                   ) -> tuple[list[dict], list[str]] | None:
     """A geometry, a shape set and modal coordinates selected together: the coordinates
@@ -1049,6 +1087,7 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
     sums them and forms the scalar each frame (`element_values`). None when the records are
     not modal coordinates."""
     from hertzforge.core.validate import modal_coordinate
+    from hertzforge.decimate import drawing_span
     from hertzforge.deform import modal_deflection
 
     from .ops_element_shapes import with_rows
@@ -1074,7 +1113,9 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
     dim = data.known_dim(played[0]).removeprefix('modal_')
     drawn_rows, triangles, lines, drawn = _drawn_rows(geometry)
     field = None
-    if coloring is not None:
+    # a zoomed plot asks for its samples again and takes the plot alone from the answer
+    spanned = drawing_span() is not None
+    if coloring is not None and not spanned:
         try:
             field = _element_field(project, geometry, basis, data_name, played, dim, values,
                                    coloring)
@@ -1092,21 +1133,23 @@ def _modal_motion(project: Any, geometry_name: str, data_name: str, picks: list[
     plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
                       v.axis(f'Modal {quantity}', unit_text(data.known_dim(played[0])) or None,
                              'linear'),
-                      [v.series(data.record_label(i), 'measured', abscissa, values[d])
-                       for d, i in enumerate(played)], link='time')
+                      _played_traces(data, played, abscissa, values), link='time')
+    if spanned:
+        return [_mesh_alone(title, geometry, drawn_rows, triangles, lines), plot], notes
+    step, sent, said = _frames(data_name, abscissa, values)
     stage = v.shape3d(
         title, 'm' if geometry.units_defined else 'undefined',
         np.asarray(geometry.node_xyz, dtype=float)[drawn_rows], [], triangles=triangles,
         lines=lines, node_ids=np.asarray(geometry.node_id)[drawn_rows], link='time',
-        motion={'label': 'Time', 'unit': 's', 'start': float(abscissa[0]),
-                'step': float(abscissa[1] - abscissa[0]) if abscissa.size > 1 else 0.0,
+        motion={'label': 'Time', 'unit': 's', 'start': float(abscissa[0]), 'step': step,
                 'quantity': dim.capitalize(), 'value_unit': unit_text(dim) or '',
                 'node': drawn[deflection.rows[shown]].astype(np.uint32),
                 'direction': np.empty((0, 3), dtype=np.float32),
                 'modes': np.ascontiguousarray(fields, np.float32),
-                'values': np.ascontiguousarray(values, np.float32),
+                'values': sent,
                 'peak': deflection.peak_magnitude})
     notes.append(f'{len(played)} mode shapes of {basis} scaled by the record and summed')
+    notes += said
     if field is not None:
         stage['element_values'] = field
         scale = 'stated' if field.get('stated') else "the clip's largest"
@@ -1145,6 +1188,7 @@ def _motion(project: Any, geometry_name: str, data_name: str, picks: list[int]
     """A time history played back on a geometry, sample by sample, with
     the records it plays as a plot under it, the two sharing the `time`
     link (as `modal_run.motion` plays a survey's capture)."""
+    from hertzforge.decimate import drawing_span
     from hertzforge.deform import TimeDeflection, dof_directions
 
     from .waterfalls import unit_text
@@ -1164,24 +1208,36 @@ def _motion(project: Any, geometry_name: str, data_name: str, picks: list[int]
     abscissa = np.asarray(data.abscissa, dtype=float)
     value_unit = unit_text(data.known_dim(records[0])) or ''
     title = f'{data_name} on {geometry_name}'
+    plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
+                      v.axis(quantity.capitalize(), value_unit or None, 'linear'),
+                      _played_traces(data, played, abscissa, values), link='time')
+    if drawing_span() is not None:
+        # a zoomed plot asks for its samples again and takes the plot alone from the answer
+        return [_mesh_alone(title, geometry, drawn_rows, triangles, lines), plot], notes
+    step, sent, said = _frames(data_name, abscissa, values)
     extra: dict[str, Any] = {'link': 'time', 'motion': {
-        'label': 'Time', 'unit': 's', 'start': float(abscissa[0]),
-        'step': float(abscissa[1] - abscissa[0]) if abscissa.size > 1 else 0.0,
+        'label': 'Time', 'unit': 's', 'start': float(abscissa[0]), 'step': step,
         'quantity': quantity.capitalize(), 'value_unit': value_unit,
         'node': drawn[rows[shown]].astype(np.uint32),
         'direction': np.asarray(directions, dtype=np.float32)[shown],
-        'values': np.ascontiguousarray(values, np.float32),
+        'values': sent,
         'peak': TimeDeflection(geometry, list(np.asarray(dofs)[used][shown]),
                                values).peak_magnitude}}
-    plot = v.spectrum(title, v.axis('Time', 's', 'linear'),
-                      v.axis(quantity.capitalize(), value_unit or None, 'linear'),
-                      [v.series(data.record_label(i), 'measured', abscissa, values[d])
-                       for d, i in enumerate(played)], link='time')
     stage = v.shape3d(title, 'm' if geometry.units_defined else 'undefined',
                       np.asarray(geometry.node_xyz, dtype=float)[drawn_rows], [],
                       triangles=triangles, lines=lines,
                       node_ids=np.asarray(geometry.node_id)[drawn_rows], **extra)
-    return [stage, plot], notes
+    return [stage, plot], notes + said
+
+
+def _mesh_alone(title: str, geometry: Any, drawn_rows: Any, triangles: Any, lines: Any) -> dict:
+    """The stage of an animation with nothing to play, which stands in its place in the
+    answer to a zoomed plot's request: the shell takes the plot from that answer and keeps
+    the stage it has, so the record's samples are not sent again with every zoom."""
+    return v.shape3d(title, 'm' if geometry.units_defined else 'undefined',
+                     np.asarray(geometry.node_xyz, dtype=float)[drawn_rows], [],
+                     triangles=triangles, lines=lines,
+                     node_ids=np.asarray(geometry.node_id)[drawn_rows])
 
 
 def _swept(deflection: Any) -> np.ndarray:
