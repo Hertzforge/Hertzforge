@@ -24,6 +24,7 @@
  */
 
 import type {
+	AgentSeatState,
 	Alarm,
 	BandDb,
 	ChannelRow,
@@ -130,6 +131,8 @@ export interface ControlServerOptions {
 	/** The simulator's inputs and outputs (default 8 and 1), so a larger channel table can be seen. */
 	simInputs?: number;
 	simOutputs?: number;
+	/** The station's agent seat, carried in `session.state` and `session.changed` when given (a service from before the seat carries none). */
+	agentSeat?: AgentSeatState;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -947,7 +950,8 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	function sessionChanged() {
 		const controller = seatView();
 		const orphan_s = orphanS();
-		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s });
+		const agent = options.agentSeat ? { agent_seat: options.agentSeat } : {};
+		for (const c of connections) c.emit('session.changed', { role: seat?.conn === c ? 'controller' : 'observer', controller, orphan_s, ...agent });
 	}
 
 	function armSeatClock() {
@@ -2170,7 +2174,8 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 				controller: seatView(),
 				orphan_s: orphanS(),
 				heartbeat_s: HEARTBEAT_S,
-				timeout_s: timeoutS
+				timeout_s: timeoutS,
+				...(options.agentSeat ? { agent_seat: options.agentSeat } : {})
 			}),
 			'session.claim': (params, conn) => {
 				if (params.name !== undefined && (typeof params.name !== 'string' || !params.name)) refuse('bad_request', 'bad_params', '"name" must be a non-empty string.', { param: 'name' });

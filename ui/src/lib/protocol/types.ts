@@ -1300,6 +1300,12 @@ export interface ControllerSeat {
 	present: boolean;
 }
 
+/** The station's agent seat: on or off, and the site's ceiling level (0 while off). */
+export interface AgentSeatState {
+	enabled: boolean;
+	ceiling: number;
+}
+
 export interface SessionState {
 	role: SessionRole;
 	controller: ControllerSeat | null;
@@ -1307,6 +1313,8 @@ export interface SessionState {
 	orphan_s: number | null;
 	heartbeat_s: number;
 	timeout_s: number;
+	/** Absent from a service from before the agent seat. */
+	agent_seat?: AgentSeatState;
 }
 
 export interface SessionClaimResult {
@@ -1327,6 +1335,8 @@ export interface SessionChanged {
 	role: SessionRole;
 	controller: ControllerSeat | null;
 	orphan_s: number | null;
+	/** Absent from a service from before the agent seat. */
+	agent_seat?: AgentSeatState;
 }
 
 // --- stations ------------------------------------------------------------------------------

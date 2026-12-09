@@ -14,7 +14,9 @@
 import { regresses } from './runOrder';
 import { untrack } from 'svelte';
 import type { ServiceClient } from '$lib/protocol/client.svelte';
+import { SEAT_OFF, agentSeatOf } from '$lib/agent/seat';
 import type {
+	AgentSeatState,
 	ChannelRole,
 	ChannelRow,
 	ChannelsSetResult,
@@ -215,6 +217,8 @@ export class AcquireState {
 
 	// ---- session ----------------------------------------------------------------------------
 	session = $state.raw<SessionState | null>(null);
+	/** The station's agent seat; every agent control is shown through `$lib/agent/seat`'s gate. */
+	agentSeat = $state.raw<AgentSeatState>(SEAT_OFF);
 	/** When the unattended run will be stopped (ms since the epoch), or null. */
 	orphanDeadline = $state<number | null>(null);
 	lease = $state<string | null>(null);
@@ -570,6 +574,7 @@ export class AcquireState {
 
 	private setSession(s: SessionState) {
 		this.session = s;
+		this.agentSeat = agentSeatOf(s.agent_seat);
 		this.orphanDeadline = s.orphan_s === null ? null : Date.now() + s.orphan_s * 1000;
 	}
 
@@ -577,6 +582,7 @@ export class AcquireState {
 	private onSession(d: SessionChanged) {
 		const was = this.role;
 		if (this.session) this.session = { ...this.session, role: d.role, controller: d.controller, orphan_s: d.orphan_s };
+		if (d.agent_seat !== undefined) this.agentSeat = agentSeatOf(d.agent_seat);
 		this.orphanDeadline = d.orphan_s === null ? null : Date.now() + d.orphan_s * 1000;
 		// A screen that let go on purpose dropped its lease first; any other loss is news.
 		if (was === 'controller' && d.role !== 'controller' && this.lease !== null) {

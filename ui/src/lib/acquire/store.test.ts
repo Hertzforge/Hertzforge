@@ -8,6 +8,7 @@ import { createControlServer, type ControlServerOptions } from '$lib/protocol/mo
 import { mockSocketFactory, type MockConnection, type MockServer } from '$lib/protocol/mock/socket';
 import { defaultSetup, type SetupDraft } from './setup';
 import { AcquireState } from './store.svelte';
+import { SEAT_OFF, agentControlsShown } from '$lib/agent/seat';
 
 const until = async (cond: () => boolean, ms = 8000) => {
 	const t0 = Date.now();
@@ -488,5 +489,43 @@ describe('reconnecting', () => {
 		expect(a.acq.tableChange?.changes).toEqual(['Channel 1: range changed.']);
 		a.client.close();
 		b.client.close();
+	});
+});
+
+describe('the agent seat', () => {
+	/** What a screen of today reads of the session, with the seat's member left out. */
+	const seen = (acq: AcquireState) => ({
+		role: acq.role,
+		controller: acq.session?.controller,
+		orphan_s: acq.session?.orphan_s,
+		heartbeat_s: acq.session?.heartbeat_s,
+		timeout_s: acq.session?.timeout_s,
+		actions: acq.actions.apply.reason
+	});
+
+	it('is off, and gates every agent control, when the service does not say', async () => {
+		const a = await screen(createControlServer({ speed: 10 }));
+		expect(a.acq.agentSeat).toEqual(SEAT_OFF);
+		expect(agentControlsShown(a.acq.agentSeat)).toBe(false);
+		expect(await a.acq.claim()).toBe(true);
+		expect(a.acq.agentSeat).toEqual(SEAT_OFF);
+	});
+
+	it('follows the service, and leaves what the screens read as it was', async () => {
+		const off = await screen(createControlServer({ speed: 10, agentSeat: { enabled: false, ceiling: 0 } }));
+		const on = await screen(createControlServer({ speed: 10, agentSeat: { enabled: true, ceiling: 2 } }));
+		const old = await screen(createControlServer({ speed: 10 }));
+		expect(off.acq.agentSeat).toEqual(SEAT_OFF);
+		expect(agentControlsShown(off.acq.agentSeat)).toBe(false);
+		expect(on.acq.agentSeat).toEqual({ enabled: true, ceiling: 2 });
+		expect(agentControlsShown(on.acq.agentSeat)).toBe(true);
+		expect(seen(on.acq)).toEqual(seen(old.acq));
+		expect(seen(off.acq)).toEqual(seen(old.acq));
+
+		for (const s of [off, on, old]) expect(await s.acq.claim()).toBe(true);
+		await until(() => on.acq.session?.controller?.name === 'Shell on bench-pc' && old.acq.session?.controller?.name === 'Shell on bench-pc');
+		expect(on.acq.agentSeat).toEqual({ enabled: true, ceiling: 2 });
+		expect(seen(on.acq)).toEqual(seen(old.acq));
+		expect(seen(off.acq)).toEqual(seen(old.acq));
 	});
 });
