@@ -1,0 +1,569 @@
+"""The asynchronous client: one sds/1 connection to the control or the analysis service.
+
+`Client` opens the WebSocket, reads the `hello` the server sends first and refuses any
+protocol but `sds/1` (`schema/PROTOCOL.md`, "Transport"), then answers each `call` with the
+response carrying its id. Frames are read and written by the analysis service's own codec
+(`hertzforge.service.frames`), so a binary response arrives with its arrays as read-only numpy
+arrays, and a request whose params hold numpy arrays goes out as a binary frame. An error
+response is raised as `ServiceError`, carrying the `code`, `reason`, `message` and `detail`
+the service sent.
+
+Events reach every connection. `events(...)` is an asynchronous iterator over the ones whose
+topic matches (a name, or a pattern such as `random.*`); `on(...)` calls a function for each.
+
+The services ping each connection and count any inbound frame as a sign of life; the
+WebSocket library answers those pings itself, so the client sends nothing for the heartbeat.
+It pings the service in turn, so a service that has gone is noticed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import fnmatch
+import hashlib
+import inspect
+import itertools
+import logging
+import ssl as _ssl
+from collections import deque
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import EllipsisType
+from typing import Any, Self
+
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidURI
+
+from hertzforge.service import frames
+from hertzforge.service.protocol import PROTOCOL
+
+#: the control service's address on the station (people's listener)
+CONTROL_URL = 'ws://127.0.0.1:8792/'
+#: the analysis service's address
+ANALYSIS_URL = 'ws://127.0.0.1:8791/'
+log = logging.getLogger(__name__)
+
+#: the address each service is found at by default
+URLS = {'control': CONTROL_URL, 'analysis': ANALYSIS_URL}
+
+#: the longest a call waits for its response by default, in seconds
+CALL_TIMEOUT_S = 120.0
+#: events kept for an iterator that is not read; the oldest go first, counted in `dropped`
+EVENT_BUFFER = 1000
+
+
+class ServiceError(Exception):
+    """An error response from the service.
+
+    `code` is one of the protocol's error codes (`bad_request`, `unknown_method`, `not_found`,
+    `refused`, `internal`), `reason` the stable name a program branches on (None when the
+    service gave none), `message` the words a person can act on, and `detail` the facts behind
+    it (an empty dict when none). `method` is the method the request named."""
+
+    def __init__(self, code: str, message: str, reason: str | None = None,
+                 detail: Mapping[str, Any] | None = None, method: str | None = None) -> None:
+        """Hold an error as the service sent it; `method` is the request's method."""
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.reason = reason
+        self.detail: dict[str, Any] = dict(detail or {})
+        self.method = method
+
+    def to_dict(self) -> dict[str, Any]:
+        """The error as the protocol spells it, with the method it answered."""
+        return {'code': self.code, 'reason': self.reason, 'message': self.message,
+                'detail': self.detail, 'method': self.method}
+
+    def __str__(self) -> str:
+        """The message, with the reason (or the code) before it."""
+        return f'{self.reason or self.code}: {self.message}'
+
+
+class ConnectionProblem(ConnectionError):
+    """The service could not be reached, did not greet as `sds/1`, or the connection was lost
+    with requests outstanding."""
+
+
+@dataclass(frozen=True)
+class Hello:
+    """The `hello` the server sent: `protocol` (always `sds/1` once accepted), `service`
+    (`control` or `analysis`), `version`, and `interface` (the interface version, major.minor,
+    or None from a service that does not send it). `raw` is the whole message, members the
+    client does not know yet included."""
+
+    protocol: str
+    service: str
+    version: str
+    interface: str | None
+    raw: dict[str, Any] = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Event:
+    """One event: its `topic`, its `seq` (None when the service sent none) and its `data`
+    (numpy arrays in place when it came in a binary frame)."""
+
+    topic: str
+    seq: int | None
+    data: Any
+
+
+def tls_context(cert: str | Path | None = None, key: str | Path | None = None,
+                server_cert: str | Path | None = None) -> _ssl.SSLContext:
+    """A TLS 1.3 client context for a `wss://` listener.
+
+    `cert` and `key` are this client's certificate and private key (PEM), presented when the
+    listener asks for one; `key` may be left out when the key is in the `cert` file.
+    `server_cert` pins the listener's own certificate (PEM): only that certificate is trusted,
+    the system's authorities are not, and `Client` also checks after the handshake that the
+    certificate presented is that very one. A pinned certificate names no host name the client
+    can rely on (an agent computer reaches a station by its address), so host names are not
+    checked when one is pinned. Without `server_cert` the system's authorities and the host
+    name are checked as usual."""
+    if server_cert is not None:
+        context = _ssl.SSLContext(_ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = _ssl.CERT_REQUIRED
+        context.load_verify_locations(cafile=str(server_cert))
+    else:
+        context = _ssl.create_default_context()
+    context.minimum_version = _ssl.TLSVersion.TLSv1_3
+    if cert is not None:
+        context.load_cert_chain(str(cert), str(key) if key is not None else None)
+    elif key is not None:
+        raise ValueError('a client key was given without its certificate')
+    return context
+
+
+def certificate_sha256(path: str | Path) -> str:
+    """The SHA-256 of the first certificate in a PEM file, over its DER bytes, as hex."""
+    text = Path(path).read_text(encoding='ascii')
+    begin = text.find('-----BEGIN CERTIFICATE-----')
+    end = text.find('-----END CERTIFICATE-----', begin)
+    if begin < 0 or end < 0:
+        raise ValueError(f'{path} holds no PEM certificate')
+    der = _ssl.PEM_cert_to_DER_cert(text[begin:end + len('-----END CERTIFICATE-----')])
+    return hashlib.sha256(der).hexdigest()
+
+
+def topic_matches(topic: str, patterns: tuple[str, ...]) -> bool:
+    """Whether `topic` is one of `patterns` (shell-style: `random.*` matches every Random
+    topic); no patterns match every topic."""
+    return not patterns or any(fnmatch.fnmatchcase(topic, p) for p in patterns)
+
+
+class EventStream:
+    """The events whose topics match, as an asynchronous iterator; it ends when the stream is
+    closed or the connection goes. Events not read yet are kept, at most `EVENT_BUFFER`; past
+    that the oldest are dropped and counted in `dropped`."""
+
+    def __init__(self, client: Client, patterns: tuple[str, ...],
+                 buffer: int = EVENT_BUFFER) -> None:
+        """A stream of `client`'s events whose topics match `patterns`."""
+        self._client = client
+        self.patterns = patterns
+        self._queue: deque[Event] = deque()
+        self._buffer = buffer
+        self._ready = asyncio.Event()
+        self._closed = False
+        self.dropped = 0
+
+    def _put(self, event: Event) -> None:
+        if len(self._queue) >= self._buffer:
+            self._queue.popleft()
+            self.dropped += 1
+        self._queue.append(event)
+        self._ready.set()
+
+    def close(self) -> None:
+        """Stop the stream: the iterator ends once the events already kept are read."""
+        self._closed = True
+        self._ready.set()
+        self._client._streams.discard(self)
+
+    def __aiter__(self) -> EventStream:
+        """The stream is its own iterator."""
+        return self
+
+    async def __anext__(self) -> Event:
+        """The next matching event, waiting for it."""
+        while not self._queue:
+            if self._closed:
+                raise StopAsyncIteration
+            self._ready.clear()
+            await self._ready.wait()
+        return self._queue.popleft()
+
+    async def next(self, timeout: float | None = None) -> Event | None:
+        """The next matching event, or None when none comes within `timeout` seconds or the
+        stream has ended."""
+        try:
+            return await asyncio.wait_for(self.__anext__(), timeout)
+        except (TimeoutError, StopAsyncIteration):
+            return None
+
+    async def __aenter__(self) -> Self:
+        """Use the stream in `async with`; it closes on leaving."""
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """Close the stream."""
+        self.close()
+
+
+class Subscription:
+    """A function called for each matching event (`Client.on`); `cancel()` stops it."""
+
+    def __init__(self, client: Client, patterns: tuple[str, ...],
+                 callback: Callable[[Event], Any]) -> None:
+        """Call `callback` with each of `client`'s events whose topic matches `patterns`."""
+        self._client = client
+        self.patterns = patterns
+        self.callback = callback
+
+    def cancel(self) -> None:
+        """Stop calling the function."""
+        self._client._callbacks.discard(self)
+
+
+class Client:
+    """One sds/1 connection, to the control service (default) or the analysis service.
+
+    Use it as `async with Client(url) as c:` or call `await c.open()` and `await c.close()`.
+    `ssl` is a context for a `wss://` address (`tls_context`); `cert`, `key` and `server_cert`
+    build one in its place, `server_cert` also pinning the listener's certificate.
+    `service`, when given, is the service the `hello` must name (`control` or `analysis`).
+    `timeout` is how long each call waits for its response, in seconds, unless a call says
+    otherwise."""
+
+    def __init__(self, url: str = CONTROL_URL, *, ssl: _ssl.SSLContext | None = None,
+                 cert: str | Path | None = None, key: str | Path | None = None,
+                 server_cert: str | Path | None = None, service: str | None = None,
+                 timeout: float | None = CALL_TIMEOUT_S, open_timeout: float = 10.0) -> None:
+        """Describe the connection; nothing is opened until `open`."""
+        if ssl is None and (cert is not None or key is not None or server_cert is not None):
+            ssl = tls_context(cert, key, server_cert)
+        if ssl is not None and not url.startswith('wss://'):
+            raise ValueError(f'a TLS context needs a wss:// address, not {url}')
+        self.url = url
+        self.ssl = ssl
+        self.pin = certificate_sha256(server_cert) if server_cert is not None else None
+        self.service = service
+        self.timeout = timeout
+        self.open_timeout = open_timeout
+        self.hello: Hello | None = None
+        #: the lease of the last claim this client made, presented again to resume it
+        self.lease: str | None = None
+        #: the name the last claim gave
+        self.name: str | None = None
+        self._socket: ClientConnection | None = None
+        self._reader: asyncio.Task[None] | None = None
+        self._ids = itertools.count(1)
+        self._pending: dict[int, tuple[str, asyncio.Future[Any]]] = {}
+        self._streams: set[EventStream] = set()
+        self._callbacks: set[Subscription] = set()
+        self._lost: str | None = None
+        #: frames the client could not read (FrameError text), kept for a caller to look at
+        self.unreadable: list[str] = []
+
+    # -- the connection --------------------------------------------------------------------
+
+    async def open(self) -> Hello:
+        """Connect, read the server's `hello` and check it. Refused (`ConnectionProblem`)
+        when the service cannot be reached, when its first message is not a `hello`, when its
+        protocol is not exactly `sds/1`, when it is not the service asked for, or when a pinned
+        certificate does not match the one presented."""
+        try:
+            self._socket = await connect(self.url, ssl=self.ssl, max_size=None,
+                                         compression=None, open_timeout=self.open_timeout)
+        except (OSError, InvalidHandshake, InvalidURI, TimeoutError) as error:
+            raise ConnectionProblem(f'could not connect to {self.url}: {error}') from error
+        try:
+            self._check_pin()
+            first = await asyncio.wait_for(self._socket.recv(), self.open_timeout)
+            self.hello = self._check_hello(frames.decode(first))
+        except BaseException:
+            await self._socket.close()
+            self._socket = None
+            raise
+        self._lost = None
+        self._reader = asyncio.create_task(self._read(), name=f'sds/1 reader {self.url}')
+        return self.hello
+
+    def _check_pin(self) -> None:
+        if self.pin is None:
+            return
+        assert self._socket is not None
+        tls = self._socket.transport.get_extra_info('ssl_object')
+        der = tls.getpeercert(binary_form=True) if tls is not None else None
+        seen = hashlib.sha256(der).hexdigest() if der else None
+        if seen != self.pin:
+            raise ConnectionProblem(
+                f'{self.url} presented a certificate (SHA-256 {seen}) that is not the pinned one '
+                f'({self.pin})')
+
+    def _check_hello(self, message: dict[str, Any]) -> Hello:
+        if message.get('type') != 'hello':
+            raise ConnectionProblem(f'{self.url} did not greet with hello; its first message '
+                                    f'was of type {message.get("type")!r}')
+        if message.get('protocol') != PROTOCOL:
+            raise ConnectionProblem(f'{self.url} speaks {message.get("protocol")!r}; this '
+                                    f'client speaks {PROTOCOL} only')
+        if self.service is not None and message.get('service') != self.service:
+            raise ConnectionProblem(f'{self.url} is the {message.get("service")} service, not '
+                                    f'the {self.service} service')
+        interface = message.get('interface')
+        return Hello(protocol=message['protocol'], service=str(message.get('service')),
+                     version=str(message.get('version')),
+                     interface=None if interface is None else str(interface), raw=message)
+
+    async def close(self) -> None:
+        """Close the connection (a clean close, which the control service takes as a
+        goodbye: a seat this client held is free at once)."""
+        socket, self._socket = self._socket, None
+        if socket is not None:
+            await socket.close()
+        if self._reader is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._reader
+            self._reader = None
+
+    async def reconnect(self, resume: bool = True) -> Hello:
+        """Open a new connection to the same address; with `resume`, a seat this client held
+        is claimed again with its lease (`session.claim`), which the control service accepts
+        within its timeout after a drop."""
+        await self.close()
+        hello = await self.open()
+        if resume and self.lease is not None:
+            await self.claim(self.name, resume=True)
+        return hello
+
+    @property
+    def connected(self) -> bool:
+        """Whether the connection is open."""
+        return self._socket is not None and self._lost is None
+
+    async def __aenter__(self) -> Self:
+        """Open on entering `async with`."""
+        await self.open()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """Close on leaving."""
+        await self.close()
+
+    async def _read(self) -> None:
+        assert self._socket is not None
+        why = 'the connection closed'
+        try:
+            async for frame in self._socket:
+                try:
+                    message = frames.decode(frame)
+                except frames.FrameError as error:
+                    self.unreadable.append(str(error))
+                    continue
+                kind = message.get('type')
+                if kind == 'response':
+                    self._answer(message)
+                elif kind == 'event':
+                    await self._dispatch(Event(str(message.get('topic')), message.get('seq'),
+                                               message.get('data')))
+        except ConnectionClosed as closed:
+            why = f'the connection closed ({closed})'
+        finally:
+            self._lost = why
+            for method, future in self._pending.values():
+                if not future.done():
+                    future.set_exception(ConnectionProblem(
+                        f'{method}: {why} before the service answered'))
+            self._pending.clear()
+            for stream in list(self._streams):
+                stream.close()
+
+    def _answer(self, message: dict[str, Any]) -> None:
+        entry = self._pending.pop(message.get('id'), None)
+        if entry is None:
+            return
+        method, future = entry
+        if future.done():
+            return
+        error = message.get('error')
+        if error is not None:
+            future.set_exception(ServiceError(
+                str(error.get('code', 'internal')), str(error.get('message', '')),
+                error.get('reason'), error.get('detail'), method))
+        else:
+            future.set_result(message.get('result', {}))
+
+    async def _dispatch(self, event: Event) -> None:
+        for stream in list(self._streams):
+            if topic_matches(event.topic, stream.patterns):
+                stream._put(event)
+        for subscription in list(self._callbacks):
+            if topic_matches(event.topic, subscription.patterns):
+                try:
+                    done = subscription.callback(event)
+                    if inspect.isawaitable(done):
+                        await done
+                except Exception as error:    # a caller's function never ends the reader
+                    log.exception('the function called for %s failed', event.topic)
+                    self.unreadable.append(f'callback for {event.topic} failed: {error!r}')
+
+    # -- requests and events ---------------------------------------------------------------
+
+    async def call(self, method: str, params: Mapping[str, Any] | None = None, *,
+                   timeout: float | None | EllipsisType = ...) -> Any:
+        """Send one request and return its `result`. An error response raises
+        `ServiceError`; a connection that is not open or goes before the answer raises
+        `ConnectionProblem`; no answer within `timeout` seconds (the client's own when left
+        out, none when None) raises `TimeoutError`. Params holding numpy arrays go in a binary
+        frame."""
+        if self._socket is None or self._lost is not None:
+            raise ConnectionProblem(f'{method}: not connected to {self.url}'
+                                    + (f' ({self._lost})' if self._lost else ''))
+        ident = next(self._ids)
+        future: asyncio.Future[Any] = asyncio.get_running_loop().create_future()
+        self._pending[ident] = (method, future)
+        frame = frames.pack({'type': 'request', 'id': ident, 'method': method,
+                             'params': dict(params or {})})
+        try:
+            await self._socket.send(frame)
+        except ConnectionClosed as closed:
+            self._pending.pop(ident, None)
+            raise ConnectionProblem(f'{method}: the connection closed ({closed})') from None
+        wait = self.timeout if timeout is ... else timeout
+        try:
+            return await asyncio.wait_for(future, wait)
+        except TimeoutError:
+            self._pending.pop(ident, None)
+            raise TimeoutError(f'{method}: no answer from {self.url} in {wait:g} s') from None
+
+    def events(self, *topics: str, buffer: int = EVENT_BUFFER) -> EventStream:
+        """An asynchronous iterator over the events whose topics match `topics` (every event
+        when none is given). Events are kept from this call on, so subscribe before the call
+        that causes them."""
+        stream = EventStream(self, tuple(topics), buffer)
+        self._streams.add(stream)
+        if self._lost is not None:
+            stream.close()
+        return stream
+
+    def on(self, topics: str | tuple[str, ...],
+           callback: Callable[[Event], Awaitable[Any] | Any]) -> Subscription:
+        """Call `callback(event)` for each event whose topic matches `topics` (a name, a
+        pattern, or a tuple of them; an empty tuple matches every event). An async function is
+        awaited. A function that raises is noted in `unreadable` and keeps its subscription."""
+        patterns = (topics,) if isinstance(topics, str) else tuple(topics)
+        subscription = Subscription(self, patterns, callback)
+        self._callbacks.add(subscription)
+        return subscription
+
+    # -- the control seat (Controller and Observers) ---------------------------------------
+
+    async def session_state(self) -> dict[str, Any]:
+        """`session.state`: this connection's role, who holds control, the orphan countdown
+        and the heartbeat and timeout in seconds."""
+        return await self.call('session.state')
+
+    async def claim(self, name: str | None = None, lease: str | None = None, *,
+                    resume: bool = True) -> dict[str, Any]:
+        """`session.claim`: take control under `name`. With `resume` and no `lease` given, the
+        lease of this client's last claim is presented, so a claim after a drop resumes the
+        seat (`resumed` true in the answer). The lease the service answers with is kept."""
+        params: dict[str, Any] = {}
+        if name is not None:
+            params['name'] = name
+        if lease is None and resume:
+            lease = self.lease
+        if lease is not None:
+            params['lease'] = lease
+        result = await self.call('session.claim', params)
+        self.lease = result.get('lease', lease)
+        self.name = name
+        return result
+
+    async def release(self) -> dict[str, Any]:
+        """`session.release`: give control back; the lease is forgotten."""
+        result = await self.call('session.release')
+        self.lease = None
+        return result
+
+    # -- the agent seat --------------------------------------------------------------------
+    # Each needs a station whose control service has the agent seat; on one without it the
+    # service answers `unknown_method`. The params are passed as given.
+
+    async def seat_hand_off(self, to: str, level: int, scope: str | Mapping[str, Any],
+                            stop_on: list[str] | None = None, **params: Any) -> dict[str, Any]:
+        """`seat.hand_off` (needs a station with the agent seat; from the person holding the
+        seat): hand the seat to the connected agent client `to` at `level` (0 to 3, at most both
+        ceilings), for `scope` (this run, a series, or until taken back), stopping on
+        `stop_on` (such as any pre-run warning, or every review hold). Further params go as
+        given."""
+        params.update(to=to, level=level, scope=scope)
+        if stop_on is not None:
+            params['stop_on'] = stop_on
+        return await self.call('seat.hand_off', params)
+
+    async def seat_take_back(self, **params: Any) -> dict[str, Any]:
+        """`seat.take_back` (needs a station with the agent seat; from any person connection):
+        take the seat back from an agent, with no agent consent; a live run keeps running under
+        the person."""
+        return await self.call('seat.take_back', params)
+
+    async def seat_request(self, **params: Any) -> dict[str, Any]:
+        """`seat.request` (needs a station with the agent seat; from an agent at level 3): ask
+        a person to approve a run or a series on the module's configured setup, which the
+        request binds by digest with its pre-run checks. Params go as given (such as `module`
+        and, for a series, its `runs`)."""
+        return await self.call('seat.request', params)
+
+    async def seat_approve(self, request: Any, **params: Any) -> dict[str, Any]:
+        """`seat.approve` (needs a station with the agent seat; a person connection only):
+        approve the request named `request`."""
+        params['request'] = request
+        return await self.call('seat.approve', params)
+
+    async def seat_decline(self, request: Any, reason: str | None = None,
+                           **params: Any) -> dict[str, Any]:
+        """`seat.decline` (needs a station with the agent seat; a person connection only):
+        decline the request named `request`, with the person's `reason` when given."""
+        params['request'] = request
+        if reason is not None:
+            params['reason'] = reason
+        return await self.call('seat.decline', params)
+
+    async def seat_why(self, request: Any, question: str | None = None,
+                       **params: Any) -> dict[str, Any]:
+        """`seat.why` (needs a station with the agent seat; a person connection only): ask the
+        agent why, about the request named `request`, in the person's `question` when given."""
+        params['request'] = request
+        if question is not None:
+            params['question'] = question
+        return await self.call('seat.why', params)
+
+    async def seat_setup_ready(self, **params: Any) -> dict[str, Any]:
+        """`seat.setup_ready` (needs a station with the agent seat; a person's seat verb): say
+        the setup is ready (Gate 2). Any channel or station change clears it."""
+        return await self.call('seat.setup_ready', params)
+
+    # -- the analysis service --------------------------------------------------------------
+
+    async def catalog(self) -> list[dict[str, Any]]:
+        """`catalog.list` (analysis service): the descriptor of every operation it offers."""
+        return (await self.call('catalog.list'))['operations']
+
+    async def run_op(self, op: str, params: Mapping[str, Any] | None = None, *,
+                     preview: bool | None = None, span: Any = None,
+                     timeout: float | None | EllipsisType = ...) -> dict[str, Any]:
+        """`op.run` (analysis service): run the operation `op` on this connection's project
+        with `params`; `preview` and `span` as the protocol has them. Answers `{"views",
+        "project"}`, the views' arrays as numpy arrays."""
+        request: dict[str, Any] = {'op': op, 'params': dict(params or {})}
+        if preview is not None:
+            request['preview'] = preview
+        if span is not None:
+            request['span'] = span
+        return await self.call('op.run', request, timeout=timeout)
