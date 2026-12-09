@@ -520,3 +520,32 @@ async fn idle_sockets_from_one_address_cannot_hold_more_than_its_cap() {
         .expect("served once the idle sockets are gone");
     assert_eq!(hello["type"], "hello", "{hello}");
 }
+
+/// The setting is read on a thread of its own: with every thread of the blocking
+/// pool taken (as hanging path checks could take them), a change of the file is
+/// still read and the seat follows it.
+#[test]
+fn the_setting_is_read_while_the_blocking_pool_is_full() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let (hold, held) = std::sync::mpsc::channel::<()>();
+        let (taken, mut took) = tokio::sync::oneshot::channel::<()>();
+        let blocker = tokio::task::spawn_blocking(move || {
+            let _ = taken.send(());
+            let _ = held.recv();
+        });
+        (&mut took).await.unwrap();
+        let st = Station::new("full-pool").await;
+        let bench = identity("bench box");
+        st.set(st.on(free_port(), &[("bench box", &bench, 1)]))
+            .await;
+        assert!(st.service.seat_summary().enabled, "the seat came on");
+        drop(hold);
+        blocker.await.unwrap();
+    });
+}

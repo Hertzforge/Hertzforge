@@ -2383,10 +2383,19 @@ impl Service {
         params: &Map<String, Value>,
         flags: CallFlags,
     ) -> Result<(Value, Arrays), MethodError> {
-        // An agent's path into the seat folder is refused `seat_folder` before its
-        // level is looked at, so that the answer is the same whatever the method.
+        // The agent holding the seat is refused a path into the seat folder
+        // `seat_folder` before its level is looked at, so the answer is the same
+        // whatever the classified method. The gate's cheap refusals (an agent not
+        // holding the seat, a method the table does not class) come first, so the
+        // file system is looked at only for the holder; `dispatch` guards every
+        // call it carries out the same way.
         if let Some(client) = &conn.agent {
-            if let Err(e) = self.refuse_seat_paths(method, params).await {
+            let holds = self.inner.lock().await.session.holder_conn() == Some(conn.id);
+            let checked = holds && crate::seat::classify(method).is_some();
+            if let Err(e) = match checked {
+                true => self.refuse_seat_paths(method, params).await,
+                false => Ok(()),
+            } {
                 self.agent_refused(client, method, &e).await;
                 return Err(e);
             }

@@ -446,3 +446,43 @@ async fn a_live_run_held_when_the_setting_drops_the_agent_resumes_under_the_pers
     st.set(st.setting(false, port, &[(AGENT, &bench, 3)])).await;
     resumed_and_completed(&mut p, &run).await;
 }
+
+/// The gate's cheap refusals come before the seat-folder check: an agent not holding
+/// the seat, or naming a method the table does not class, is refused for that, and
+/// the file system is looked at only for the holder, who is refused `seat_folder`
+/// whatever the classified method. A read sent without the seat is still refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_gates_cheap_refusals_come_before_the_seat_folder_check() {
+    let st = Station::new("order").await;
+    let bench = identity(AGENT);
+    let port = free_port();
+    st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
+    let mut p = Client::connect(st.person).await;
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    p.ok("station.select", json!({"kind": "sim"})).await;
+    let mut a = st.agent(port, &bench).await.expect("connects");
+    let inside = st.dir.join("seat.json").display().to_string();
+    let configure = json!({"config": {"title": inside}});
+
+    let e = refused(&mut a, "random.configure", configure.clone()).await;
+    assert_eq!(e["reason"], "not_controller", "{e}");
+    let e = refused(&mut a, "no.such_method", json!({"path": inside})).await;
+    assert_eq!(e["reason"], "unclassified", "{e}");
+    // A read the agent may send without the seat names a path outside the data
+    // root: refused, by the data-root rule or the folder's guard.
+    let e = refused(&mut a, "session.state", json!({"path": inside})).await;
+    assert!(
+        e["reason"] == "path_outside_data_root" || e["reason"] == "seat_folder",
+        "{e}"
+    );
+
+    hand_off(&mut p, 1).await;
+    for (method, params) in [
+        ("random.configure", configure),
+        ("random.start", json!({"path": inside})),
+        ("session.state", json!({"path": inside})),
+    ] {
+        let e = refused(&mut a, method, params).await;
+        assert_eq!(e["reason"], "seat_folder", "{method}: {e}");
+    }
+}

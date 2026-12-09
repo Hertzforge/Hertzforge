@@ -16,6 +16,11 @@ use tokio::sync::watch;
 /// refused ([`Service::refuse_seat_paths`]).
 pub const GUARD_WAIT: Duration = Duration::from_secs(5);
 
+/// How many seat-folder checks may run on the blocking pool at once.
+pub const GUARD_CHECKS: usize = 8;
+
+static GUARD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(GUARD_CHECKS);
+
 /// What the seat-folder check of a call's paths found.
 #[derive(Debug, PartialEq, Eq)]
 enum Guarded {
@@ -36,6 +41,31 @@ async fn guard_within(
         Ok(Ok(true)) => Guarded::Reaches,
         Ok(Err(_)) | Err(_) => Guarded::Unchecked,
     }
+}
+
+/// Run the check `check` on the blocking pool under one of `slots`, within `wait`
+/// in all (the wait for a slot included). The slot is held until the check's
+/// blocking work really ends, so a file system that hangs ties up at most as many
+/// of the pool's threads as there are slots, never all of them; a check that finds
+/// no slot in time is [`Guarded::Unchecked`].
+async fn guard_limited(
+    slots: &'static tokio::sync::Semaphore,
+    wait: Duration,
+    check: impl FnOnce() -> bool + Send + 'static,
+) -> Guarded {
+    let deadline = tokio::time::Instant::now() + wait;
+    let Ok(Ok(slot)) = tokio::time::timeout_at(deadline, slots.acquire()).await else {
+        return Guarded::Unchecked;
+    };
+    let task = tokio::task::spawn_blocking(move || {
+        let _slot = slot;
+        check()
+    });
+    guard_within(
+        deadline.saturating_duration_since(tokio::time::Instant::now()),
+        task,
+    )
+    .await
 }
 
 /// Ends when the seat setting no longer admits the connection's agent client `agent`
@@ -122,8 +152,11 @@ impl Service {
             return Ok(());
         }
         let live = live.clone();
-        let check = tokio::task::spawn_blocking(move || found.iter().any(|t| live.guards(t)));
-        match guard_within(GUARD_WAIT, check).await {
+        let guarded = guard_limited(&GUARD_SLOTS, GUARD_WAIT, move || {
+            found.iter().any(|t| live.guards(t))
+        })
+        .await;
+        match guarded {
             Guarded::Clear => Ok(()),
             Guarded::Reaches => Err(MethodError::named(
                 ErrorCode::Refused,
@@ -191,5 +224,40 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
         let failed = tokio::task::spawn_blocking(|| -> bool { panic!("the check failed") });
         assert_eq!(guard_within(wait, failed).await, Guarded::Unchecked);
+    }
+
+    /// Checks that hang hold their slots: no more than the slots' number run at once,
+    /// and one that finds no slot in time is refused without starting.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hanging_checks_take_at_most_their_slots_of_the_blocking_pool() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        let (release, hold) = std::sync::mpsc::channel::<()>();
+        let hold = Arc::new(std::sync::Mutex::new(hold));
+        let wait = Duration::from_millis(300);
+        let mut checks = Vec::new();
+        for _ in 0..10 {
+            let hold = hold.clone();
+            checks.push(tokio::spawn(guard_limited(&SLOTS, wait, move || {
+                let n = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+                MOST.fetch_max(n, Ordering::SeqCst);
+                let _ = hold.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                RUNNING.fetch_sub(1, Ordering::SeqCst);
+                false
+            })));
+        }
+        let t0 = std::time::Instant::now();
+        for c in checks {
+            assert_eq!(c.await.unwrap(), Guarded::Unchecked);
+        }
+        assert!(t0.elapsed() < Duration::from_secs(2), "{:?}", t0.elapsed());
+        assert!(
+            MOST.load(Ordering::SeqCst) <= 3,
+            "{} ran at once",
+            MOST.load(Ordering::SeqCst)
+        );
+        drop(release);
     }
 }

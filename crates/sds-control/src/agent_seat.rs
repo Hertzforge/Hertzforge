@@ -268,17 +268,30 @@ pub fn spawn(
         let mut last: Option<SeatSummary> = None;
         let mut bound: Option<Bound> = None;
         let mut last_error: Option<String> = None;
-        loop {
-            let p = paths.clone();
-            let l = live.clone();
-            let read = move || {
+        // The setting is read on a thread of its own, every `poll`: never on the
+        // blocking pool, which a hanging file system under a call's path checks
+        // could fill. It ends when this task does.
+        let (reads, mut read) = tokio::sync::mpsc::channel::<SeatSummary>(1);
+        let (p, l) = (paths.clone(), live.clone());
+        let reader = std::thread::Builder::new()
+            .name("seat setting".into())
+            .spawn(move || loop {
                 l.refresh_identities();
-                SeatSummary::of(seat::read(&p))
-            };
-            let summary = match tokio::task::spawn_blocking(read).await {
-                Ok(s) => s,
-                Err(e) => SeatSummary::off(Some(format!("the setting could not be read: {e}"))),
-            };
+                if reads
+                    .blocking_send(SeatSummary::of(seat::read(&p)))
+                    .is_err()
+                {
+                    return;
+                }
+                std::thread::sleep(poll);
+            });
+        if let Err(e) = reader {
+            let why = format!("the setting could not be read: {e}");
+            live.set(SeatSummary::off(Some(why.clone())));
+            eprintln!("sds-control: {why}");
+            return;
+        }
+        while let Some(summary) = read.recv().await {
             let changed = last.as_ref() != Some(&summary);
             if changed {
                 live.set(summary.clone());
@@ -313,7 +326,6 @@ pub fn spawn(
                     }
                 }
             }
-            tokio::time::sleep(poll).await;
         }
     })
 }

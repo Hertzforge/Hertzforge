@@ -372,6 +372,22 @@ async fn no_protocol_method_changes_the_seat_setting() {
     let mut reconnects = 0usize;
     for method in &methods {
         for (set, params) in &sets {
+            // The seat-folder answer is the holder's: a call the walk made earlier
+            // (session.release, a reconnect) may have given the seat back, and a
+            // caller without it is refused before its paths are looked at.
+            if set.ends_with("paths") {
+                let st = agent
+                    .call("session.state", json!({}), Duration::from_secs(5))
+                    .await;
+                if st.is_some_and(|st| st["result"]["role"] != "controller") {
+                    c.ok("session.claim", json!({"name": "Walker"})).await;
+                    c.ok(
+                        "seat.hand_off",
+                        json!({"to": "bench box", "level": 0, "scope": "until_taken_back"}),
+                    )
+                    .await;
+                }
+            }
             match agent
                 .call(method, params.clone(), Duration::from_secs(5))
                 .await
