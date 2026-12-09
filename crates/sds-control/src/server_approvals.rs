@@ -75,7 +75,16 @@ fn person_name(inner: &Inner, conn: &Conn, params: &Map<String, Value>) -> Strin
         .filter(|s| !s.trim().is_empty())
     {
         Some(n) => n.trim().to_owned(),
-        None => inner.session.client_name(conn.id, &conn.peer),
+        None => who(inner, conn),
+    }
+}
+
+/// How the session names a connection, and the person who handed the seat to an
+/// agent by the name they held it under.
+fn who(inner: &Inner, conn: &Conn) -> String {
+    match inner.session.agent_seat() {
+        Some(s) if s.handed_by.conn == conn.id => s.handed_by.name.clone(),
+        _ => inner.session.client_name(conn.id, &conn.peer),
     }
 }
 
@@ -122,7 +131,7 @@ impl Service {
         let digest = self.current_digest(module);
         let inner = self.inner.lock().await;
         let a = &inner.session.approvals;
-        if a.in_force_for(module) {
+        if a.in_force_for(module, module_live(&inner, module)) {
             return Ok(None);
         }
         if begins_run(method) {
@@ -148,6 +157,11 @@ impl Service {
         let Some(used) = inner.session.approvals.start(module, digest) else {
             return;
         };
+        // A start was carried out: the run began, even one so short that it is over
+        // already. An arm counts once the run is live.
+        if method.ends_with(".start") || module_live(&inner, module) {
+            inner.session.approvals.seen_live();
+        }
         let data = json!({"id": used.id, "run": used.run, "left": used.left, "module": module,
                           "digest": digest, "method": method, "by": client_name});
         self.emit("seat.approval_used", data.clone());
@@ -183,7 +197,7 @@ impl Service {
         before: Marks,
     ) {
         let mut inner = self.inner.lock().await;
-        let by = inner.session.client_name(conn.id, &conn.peer);
+        let by = who(&inner, conn);
         let table = inner.table.revision != before.revision;
         let station = inner.stations.selected_json() != before.station;
         let mut reason = None;
@@ -207,7 +221,7 @@ impl Service {
                 );
                 note_live(
                     &inner,
-                    format!("Setup is ready cleared: {why} ({by})"),
+                    format!("Gate 2 cleared: {why} ({by})"),
                     json!({"action": "setup_ready", "ready": false, "by": by}),
                 );
                 self.session_changed(&inner);
@@ -367,14 +381,17 @@ impl Service {
                 } else {
                     a.clear_ready()
                 };
-                let word = if ready { "set" } else { "cleared" };
                 if !changed {
                     return Ok(json!({"ready": ready, "changed": false}));
                 }
                 (
                     "seat.setup_ready",
                     json!({"ready": ready, "by": by, "reason": Value::Null}),
-                    format!("Setup is ready {word} by {by}"),
+                    if ready {
+                        format!("{by} marked the setup ready (Gate 2)")
+                    } else {
+                        format!("{by} cleared the setup's readiness (Gate 2)")
+                    },
                 )
             }
             "seat.approve" => {

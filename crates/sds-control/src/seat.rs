@@ -681,8 +681,8 @@ pub enum Scope {
     /// Until the run that is live, or the next one, ends: the seat then returns to
     /// the person who handed it off.
     Run,
-    /// A series of runs (the approvals that bound a series end it; until they are
-    /// built it lasts as `until_taken_back`).
+    /// A series of runs: it ends when the last run of an approved series ends, or
+    /// as `until_taken_back` while no series is approved.
     Series,
     /// Until a person takes it back or the agent releases it.
     UntilTakenBack,

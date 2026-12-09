@@ -277,8 +277,13 @@ impl Approvals {
 
     /// Every request voided (a setup, channel table or station change); their ids.
     pub fn void_all(&mut self) -> Vec<String> {
-        self.in_force = None;
-        self.requests.drain(..).map(|r| r.id).collect()
+        let mut ids: Vec<String> = self.requests.drain(..).map(|r| r.id).collect();
+        if let Some(f) = self.in_force.take() {
+            if !ids.contains(&f.id) {
+                ids.push(f.id);
+            }
+        }
+        ids
     }
 
     /// The approved request whose next run carries exactly this setup for `method`:
@@ -329,13 +334,25 @@ impl Approvals {
     }
 
     /// The module's run started under an approval and not yet ended.
-    pub fn in_force_for(&self, module: &str) -> bool {
-        self.in_force.as_ref().is_some_and(|f| f.module == module)
+    /// `live`: the module's run is live now. A run seen live and live no more has
+    /// ended, whether or not the clock has ticked since.
+    pub fn in_force_for(&self, module: &str, live: bool) -> bool {
+        self.in_force
+            .as_ref()
+            .is_some_and(|f| f.module == module && (live || !f.seen_live))
     }
 
     /// An approval stands: a run under one, or an approved request not used up.
     pub fn any_approved(&self) -> bool {
         self.in_force.is_some() || self.requests.iter().any(|r| r.state == State::Approved)
+    }
+
+    /// The run in force was seen live (its start was carried out), so its end is
+    /// told apart from a run that has not begun.
+    pub fn seen_live(&mut self) {
+        if let Some(f) = self.in_force.as_mut() {
+            f.seen_live = true;
+        }
     }
 
     /// The orphan clock's tick: the run in force has ended once it has been seen
@@ -450,10 +467,16 @@ mod tests {
         assert!(!a.can_start("shock", &d), "another module");
         let used = a.start("random", &d).unwrap();
         assert_eq!((used.run, used.left), (0, 0));
-        assert!(a.in_force_for("random"));
+        assert!(a.in_force_for("random", false), "armed, not yet live");
         assert!(
             a.start("random", &d).is_none(),
             "a run approval is used once"
+        );
+        a.seen_live();
+        assert!(a.in_force_for("random", true));
+        assert!(
+            !a.in_force_for("random", false),
+            "ended before the clock's tick"
         );
         // The run goes live and ends: nothing is in force.
         assert!(a.tick(&|_| true).is_none());
@@ -461,7 +484,24 @@ mod tests {
             !a.tick(&|_| false).unwrap().ends_series,
             "a run, not a series"
         );
-        assert!(!a.in_force_for("random"));
+        assert!(!a.in_force_for("random", true));
+    }
+
+    #[test]
+    fn voiding_names_the_approval_of_the_run_in_force() {
+        let mut a = Approvals::default();
+        a.set_ready("Operator");
+        let s = step("random", json!({"x": 1}), false);
+        let d = s.digest.clone();
+        let id = a
+            .request(Kind::Run, "Bench agent", None, vec![s])
+            .id
+            .clone();
+        a.approve(&id, "Operator").unwrap();
+        a.start("random", &d).unwrap();
+        assert!(a.requests.is_empty(), "the run request is used up");
+        assert_eq!(a.void_all(), vec![id]);
+        assert!(!a.in_force_for("random", true));
     }
 
     #[test]
