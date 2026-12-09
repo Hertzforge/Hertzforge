@@ -1815,7 +1815,7 @@ the station's administrator, and the client's own.
 |---|---|
 | `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
 | `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), starting or stopping the simulator's source (`sim.start`, `sim.stop`), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
-| `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once its symlinks are followed. A person's calls are not checked. `detail.param` names the member. |
+| `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once every symlink along it is followed, a dangling one included (a link to a file not yet written outside the folder is outside). A person's calls are not checked. `detail.param` names the member. |
 | `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
 | `amplifier_before_gate_2` | Switching amplifier power before a person has cleared the station's "Setup is ready" gate (Gate 2, `seat.setup_ready`). After it, amplifier power needs level 3 and an approval in force (`not_approved` without one). No method switches amplifier power yet; the class is kept for one. |
 | `agent_cannot_claim` | `session.claim` by an agent client, other than resuming its own seat with its lease. |
@@ -1920,10 +1920,19 @@ changes; a run's inputs change without a configure (`mimo_random.identification.
 under ends (a take-back, the seat's return, another hand-off). The run in force goes on, but its
 drive verbs are no longer the agent's (`not_approved`). Declined requests are gone.
 
-The service takes calls that change the setup, drive, or decide for the seat (every class but
-read, plan, note and stop) one at a time, from the seat's check through the call to its effect on
+The service takes calls that change the setup or drive (every class but read, plan, note, stop and
+the seat's own verbs, and also a plan that changes a run's inputs or is a person's in its form,
+`laws.check` with a `path`) one at a time, from the seat's check through the call to its effect on
 the approvals, so an agent's start is checked against the setup the module will run and never one a
-configure in flight is about to replace. Reads, plans and stops never wait behind them.
+configure in flight is about to replace. The seat's verbs (`seat.*`, `session.claim`), reads, plans,
+stops and what resets a run (`*.reset`, `sim.stop`) never wait behind them.
+
+A start does not hold them up while its station is made ready. An agent's start is checked, marked
+pending, and the station waited for; meanwhile every other such call is refused `start_pending`
+(a take-back or a stop is taken at once). Anything that voids the approvals while the start is
+pending (a take-back, say) stops the run at once, before it drives, and the start is refused
+`approval_void`; so is a start whose approval or hand-off no longer stands when the station is
+ready. Only then is the approval used.
 
 **`run.outcome`** (read, at any level) answers the module's last run: its `state`, its record's
 `folder`, and `end` as the record's `end.json` says (null, with `complete` false, until the record
