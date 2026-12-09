@@ -1801,7 +1801,7 @@ connection is a person's, and nothing in this section changes what a person's co
 | 0 | `observe` | read state, events and run records (as any observer), and stop or abort |
 | 1 | `plan` | run the checks that change nothing: a `dry_run` configure or table edit, previews, the reference and profile checks, `laws.check` |
 | 2 | `prepare` | configure, set the channel table, save and load sets, import a TWR or MIMO TWR reference (it writes the reference store), reset and clear |
-| 3 | `run` | arm, start, proceed, change the level or mode, and the other verbs that drive |
+| 3 | `run` | arm, start, proceed, change the level or mode, and the other verbs that drive; ask for a run (`seat.request`). A start needs a person's approval (Approvals, below). |
 
 The service classes every method it serves this way (read, plan, prepare, run, stop, seat,
 person-only), and refuses an agent client any method outside that table. Each level includes
@@ -1814,10 +1814,10 @@ the station's administrator, and the client's own.
 | Reason | What |
 |---|---|
 | `protected_setting` | A configure, setup or table edit that changes an abort limit, a drive ceiling, clipping, or a protection that stops a run (divergence aborts, law budgets and misses, drive-change caps, monitors, the review holds) from what was last configured, or from the defaults when nothing was. In the channel table: a row's `enabled`, `interface`, `units`, `sensitivity_mv_per_eu`, `range_max`, `polarity`, `role`, `control_group`, `abort` or `physical`, and adding or removing a row; a row's description and analysis columns are not protected. `detail.fields` names each changed member by its path (`channels[0].role`, `channels[2]` for a whole row). |
-| `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), and the seat verbs below. |
+| `person_only` | An override or exclusion at a review hold (`mimo_random.override`, `mimo_random.exclude`, `mimo_mixed.override`), answering a MIMO TWR hold, applying a restored table, importing a law (`laws.import`, and `laws.check` with a `path`, which imports the file first, in every module's form), selecting the station (moving between the simulator and hardware), and the seat verbs below that are a person's (all but `seat.request` and `seat.answer`). |
 | `path_outside_data_root` | Naming a file or folder, to read or to write, anywhere but inside the service's data or records folder: every `path`, `folder` and `pair_path` member at any depth of an agent's params (imports, loads, saves, laws, references, tables, identification sets, a recording to play back, a setup's file reference). The path must be absolute, without `..`, and resolve inside the folder once its symlinks are followed. A person's calls are not checked. `detail.param` names the member. |
 | `hold_change` | Going on at a hold with changed terms: `mimo_shock.proceed` or `mimo_sine.proceed` with an `acknowledge`, `mimo_random.iterate_prediction` with a `law`. |
-| `amplifier_before_gate_2` | Switching amplifier power before a person has cleared the station's "Setup is ready" gate. No method switches amplifier power yet; the class is kept for one. |
+| `amplifier_before_gate_2` | Switching amplifier power before a person has cleared the station's "Setup is ready" gate (Gate 2, `seat.setup_ready`). After it, amplifier power needs level 3 and an approval in force (`not_approved` without one). No method switches amplifier power yet; the class is kept for one. |
 | `agent_cannot_claim` | `session.claim` by an agent client, other than resuming its own seat with its lease. |
 | `unclassified` | A method the service's table does not class. |
 
@@ -1835,7 +1835,7 @@ needs); without the seat, `not_controller`.
 `level` is 0 to 3 and at most both ceilings (refused `above_site_ceiling`,
 `above_client_ceiling`; `agent_not_connected` when no such client is connected). `scope` is `run`
 (until the live run, or the next one the agent starts, ends; the seat then returns to the person
-who handed it off, and that run's log says so), `series` (until taken back, for now), or `until_taken_back`. `stop_on` lists `warning` (any
+who handed it off, and that run's log says so), `series` (until the last run of an approved series ends, or until taken back), or `until_taken_back`. `stop_on` lists `warning` (any
 warning in what the agent's configure, setup, arm or start returned, and, when the agent sends a
 run-class method, any warning in the module's pre-run checks as they stand: the last setup's
 answer, whoever sent it, and the state's feasibility verdict and checks) and `hold` (the run at a
@@ -1872,6 +1872,69 @@ Hand-offs, take-backs and an agent's release of the seat are written to a live r
 naming who acted. MIMO Random's run log is the controller's own and has no way in for a note from
 the service, so a MIMO Random run has no such entries; the events go out all the same. Adding one
 is a change to the MIMO controller's log, filed as a follow-up.
+
+**Approvals.** An agent client at level 3 starts a run only under a person's approval of that run,
+on the setup the person saw.
+
+| Method | Params | Result |
+|---|---|---|
+| `seat.request` | `{"kind":"run","module","config","note"}` or `{"kind":"series","runs":[{"module","config"}],"note"}` (`config` and `note` optional) | the request |
+| `seat.approve` | `{"id","name"}` (`name` optional) | the `seat.approved` event's data |
+| `seat.decline` | `{"id","reason","name"}` (`reason`, `name` optional) | the `seat.declined` event's data |
+| `seat.why` | `{"id","question","name"}` (`name` optional) | the `seat.why` event's data |
+| `seat.answer` | `{"id","text"}` | the `seat.answer` event's data |
+| `seat.setup_ready` | `{"ready","name"}` (both optional; `ready` defaults to true) | the `seat.setup_ready` event's data, or `{"ready","changed":false}` when it already stood so |
+| `run.outcome` | `{"module"}` | `{"module","state","folder","complete","end"}` |
+
+`seat.request` and `seat.answer` are the agent client's (a person's is refused `agent_only`);
+`seat.request` needs the seat at level 3. The others are a person's, from any person's
+connection, holding the seat or observing (an agent's is refused `person_only`); `name` names the
+person in the events and the log, else the session's name for them is used. A request is
+`{"id","kind","agent","note","state","approved_by","runs","questions"}`: `state` is `pending` or
+`approved`, each run is `{"module","digest","checks","used"}` and each question
+`{"by","question","answer"}`. A run request binds the setup the module is configured with now, or
+the `config` it carries; a series binds each run's `config`, in order. `digest` is the SHA-256, in
+hex, of `{"module","setup"}` as canonical JSON (object members sorted by name at every depth);
+`checks` are the run's pre-run checks as its last setup answered them, with `protected_changes`
+naming the protected settings the run's setup changes.
+
+**Gate 2.** `seat.setup_ready` is a person's word that the station is set up for the run: the
+fixture, the cables, the amplifier. `seat.approve` is refused `setup_not_ready` until it is set,
+and `not_pending` for a request already approved; a request that is gone is `no_such_request`.
+Any change of the channel table or the station clears Gate 2.
+
+**Starts.** An agent's start (`*.arm`, `*.start`) is refused `not_approved` unless an approved
+request has an unused run for that module whose `digest` is the setup configured now. The start
+uses that run; a run request is then gone, and a series' runs are used in order. Until the run
+that started ends, the module's other drive verbs are the agent's under it. For a series the agent
+configures each run's setup in turn: a configure carrying exactly the next run's setup is passed as
+the person approved it, protected settings and all; any other setup is checked as usual. A `series`
+hand-off ends when the last run of an approved series ends.
+
+**Voiding.** A setup configured other than the next approved one, a channel table change or a
+station change voids every request, pending and approved, and the approval of the run in force:
+that run goes on, but its drive verbs are no longer the agent's (`not_approved`). Approvals stand
+across a take-back and a new hand-off. Declined requests are gone.
+
+**`run.outcome`** (read, at any level) answers the module's last run: its `state`, its record's
+`folder`, and `end` as the record's `end.json` says (null, with `complete` false, until the record
+has ended), so an agent client on another computer needs no access to the station's disk.
+
+`session.state` and `session.changed` carry, beside their usual members, once there is a request
+or Gate 2 has been set: `setup_ready` (true or false), `requests` (the requests not yet used up,
+declined or voided) and `approval_in_force` (null, or `{"id","module"}` of the run started under
+an approval and not yet ended).
+
+**Events**, each to every connection, and each a `note` in a live run's log naming who sent it:
+
+- `seat.request`: `{"request","by"}`.
+- `seat.approved`: `{"id","by","request"}`; `seat.declined`: `{"id","by","reason"}`.
+- `seat.why`: `{"id","by","question"}`; `seat.answer`: `{"id","by","text"}`.
+- `seat.setup_ready`: `{"ready","by","reason"}`; `reason` is null when a person set or cleared it,
+  else what cleared it (`the channel table changed`, `the station changed`).
+- `seat.approval_used`: `{"id","run","left","module","digest","method","by"}`; `run` is the index
+  of the run used, `left` how many runs of the request are left.
+- `seat.approval_void`: `{"ids","reason","by"}`, what voided them and who made the change.
 
 ### Stations
 
