@@ -62,6 +62,22 @@ impl Service {
         }
     }
 
+    /// While an agent holds the seat, the `level` that `session.state` and
+    /// `session.changed` carry is the one its calls are held to now: the hand-off's,
+    /// at most the site's and the client's ceilings. `handed_level` is the level
+    /// handed off.
+    pub(super) fn usable_level(&self, inner: &Inner, mut members: Value) -> Value {
+        let Some(a) = inner.session.agent_seat() else {
+            return members;
+        };
+        if let Some(m) = members.as_object_mut().filter(|m| m.contains_key("level")) {
+            let usable = a.level.min(self.site_level()).min(a.client.ceiling);
+            m.insert("level".into(), usable.number().into());
+            m.insert("handed_level".into(), a.level.number().into());
+        }
+        members
+    }
+
     fn baselines(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Value>> {
         match self.baselines.lock() {
             Ok(b) => b,
@@ -588,9 +604,10 @@ impl Service {
             );
         }
         self.session_changed(&inner);
-        Ok(inner
+        let state = inner
             .session
-            .state(conn.id, Instant::now(), inner.any_live()))
+            .state(conn.id, Instant::now(), inner.any_live());
+        Ok(self.usable_level(&inner, state))
     }
 
     /// `seat.take_back`: any person's connection takes the seat from the agent

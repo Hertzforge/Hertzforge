@@ -1853,8 +1853,10 @@ that person is still connected; otherwise the run is stopped as when nobody hold
 `session.release` by the agent, or its clean close, returns the seat the same way.
 
 **While an agent holds the seat**, `session.state` and `session.changed` carry, beside their
-usual members: `holder_kind` (`"agent"`), `level`, `scope`, `handed_by` (the person's name),
-`stop_on` and `suspended` (null, or the stop condition met). While a person holds the seat, or
+usual members: `holder_kind` (`"agent"`), `level`, `handed_level`, `scope`, `handed_by` (the
+person's name), `stop_on` and `suspended` (null, or the stop condition met). `level` is the level
+the agent's calls are held to now: the level handed off (`handed_level`), at most the site's and
+the client's ceilings, which may have been lowered since the hand-off. While a person holds the seat, or
 nobody does, those members are absent and the messages are as above. A run log names an agent
 client by its name and `(agent)`, "Bench agent (agent)".
 

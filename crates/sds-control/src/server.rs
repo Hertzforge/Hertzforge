@@ -1409,7 +1409,7 @@ impl Service {
             holder: inner.session.holder_conn(),
             controller: inner.session.controller_view(),
             orphan_s: protocol::opt_num(inner.session.orphan_s(Instant::now(), live)),
-            seat: Box::new(inner.session.seat_members()),
+            seat: Box::new(self.usable_level(inner, inner.session.seat_members())),
         }));
     }
 
@@ -2450,9 +2450,10 @@ impl Service {
 
             "session.state" => {
                 let inner = self.inner.lock().await;
-                Ok(inner
+                let state = inner
                     .session
-                    .state(conn.id, Instant::now(), inner.any_live()))
+                    .state(conn.id, Instant::now(), inner.any_live());
+                Ok(self.usable_level(&inner, state))
             }
             "session.claim" => self.session_claim(conn, params).await,
             "session.release" => {

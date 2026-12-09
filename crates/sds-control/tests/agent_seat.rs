@@ -521,3 +521,48 @@ async fn a_run_scope_ends_with_its_run_and_a_hold_suspends_the_agents_run_verbs(
     let r = a.ok("random.abort", json!({})).await;
     assert_eq!(r["phase"], "aborted");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_level_shown_is_the_one_the_agent_is_held_to_after_the_site_lowers_its_ceiling() {
+    let schema = Schema::load();
+    let (svc, people, agents) = service(Duration::from_secs(30)).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &manual()).await;
+    let handed = hand_off(&mut p, 3, "until_taken_back", json!([])).await;
+    assert_eq!(
+        (&handed["level"], &handed["handed_level"]),
+        (&json!(3), &json!(3)),
+        "{handed}"
+    );
+
+    svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Plan)));
+    for c in [&mut p, &mut a] {
+        let s = c.ok("session.state", json!({})).await;
+        schema.assert_valid(&s, Some("sessionState"));
+        assert_eq!(
+            (&s["level"], &s["handed_level"]),
+            (&json!(1), &json!(3)),
+            "{s}"
+        );
+    }
+    // The agent's call is held to the level shown.
+    let e = a.call_raw("random.start", json!({})).await;
+    assert_eq!(e["error"]["reason"], "level_too_low", "{e}");
+
+    // A session.changed (the agent drops) shows the same.
+    p.events.clear();
+    drop(a);
+    let i = p
+        .wait_for("the agent's seat kept", LONG, |e| {
+            e.topic() == "session.changed" && e.data()["controller"]["present"] == false
+        })
+        .await;
+    let d = p.events[i].data().clone();
+    schema.assert_valid(&d, Some("sessionChanged"));
+    assert_eq!(
+        (&d["level"], &d["handed_level"]),
+        (&json!(1), &json!(3)),
+        "{d}"
+    );
+}
