@@ -81,10 +81,13 @@ def module(name: str) -> Module:
 def read_outcome(state: Mapping[str, Any], wait_s: float = 10.0) -> tuple[Any, str]:
     """(the outcome summary in the run folder's `end.json`, where it came from). `where` is
     `end.json` when it was read, `no_record` when the state names no folder, and `unreachable`
-    when the folder is not on this computer or `end.json` did not appear within `wait_s`."""
+    when the folder is not on this computer or its `end.json` did not appear within
+    `wait_s`."""
     folder = (state.get('record') or {}).get('folder')
     if not folder:
         return None, 'no_record'
+    if not Path(folder).is_dir():
+        return None, 'unreachable'          # another computer's folder: nothing to wait for
     path = Path(folder) / 'end.json'
     deadline = time.monotonic() + wait_s
     while True:
