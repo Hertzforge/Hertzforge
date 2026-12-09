@@ -564,6 +564,10 @@ impl RecorderRun {
         *lock(&self.record_status) = Some(record.status());
         self.shared
             .add_log("note", format!("records in {}", folder.display()));
+        // The station's agent seat setting at the start (docs/agent-seat.md).
+        if let Some((words, facts)) = ctx.record.seat_entry() {
+            self.command_entry("seat", words, facts, None);
+        }
 
         let mut v = (*self.view()).clone();
         v.state = State::Running;

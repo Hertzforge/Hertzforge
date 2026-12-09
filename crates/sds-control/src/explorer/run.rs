@@ -596,6 +596,10 @@ impl ExplorerRun {
             .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
         })?;
         self.shared.attach_record(record.log());
+        // The station's agent seat setting at the start (docs/agent-seat.md).
+        if let Some((words, facts)) = ctx.record.seat_entry() {
+            self.shared.add_log_data("seat", words, Some(facts));
+        }
         let folder = record.folder().display().to_string();
         if let Some(why) = &streams_off {
             self.shared.add_log_data(

@@ -2481,6 +2481,10 @@ impl Actor {
             .with_detail(json!({"path": e.path.display().to_string(), "reason": e.reason}))
         })?;
         *lock(&self.shared.record_log) = Some(record.log());
+        // The station's agent seat setting at the start (docs/agent-seat.md).
+        if let Some((words, facts)) = self.opts.record.seat_entry() {
+            self.shared.record_entry("seat", words, Some(facts));
+        }
         if let Some(why) = &streams_off {
             self.shared.record_entry(
                 "record",

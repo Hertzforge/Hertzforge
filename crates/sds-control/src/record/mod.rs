@@ -74,6 +74,22 @@ pub struct RecordOptions {
     /// writer may fall behind before blocks are dropped. A simulator run unpaced
     /// goes many times faster than real time and needs more.
     pub stream_buffer_s: f64,
+    /// The station's agent seat setting as the service last read it
+    /// (`crate::agent_seat`): every run's log names it at the start
+    /// ([`RecordOptions::seat_entry`]). `None` (the default, and every test that
+    /// sets none): the service watches no setting and the log does not name one.
+    pub seat: Option<crate::seat_setting::SeatLive>,
+}
+
+impl RecordOptions {
+    /// The run log's entry for the seat setting at a run's start: its words and its
+    /// facts (`data`, with `by` null), or `None` when the service watches no setting.
+    pub fn seat_entry(&self) -> Option<(String, Value)> {
+        self.seat.as_ref().map(|s| {
+            let summary = s.get();
+            (summary.words(), summary.facts())
+        })
+    }
 }
 
 impl Default for RecordOptions {
@@ -83,6 +99,7 @@ impl Default for RecordOptions {
             free_space_floor_bytes: FREE_SPACE_FLOOR_BYTES,
             write_delay: Duration::ZERO,
             stream_buffer_s: STREAM_BUFFER_S,
+            seat: None,
         }
     }
 }

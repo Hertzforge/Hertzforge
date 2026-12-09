@@ -8,6 +8,10 @@
 //!
 //! The service listens on loopback only ([`check_loopback`]): every client is on the
 //! computer that runs the test.
+//! Agent clients are the one exception: while the station's seat setting is on, they
+//! reach the same service on a listener of their own ([`crate::agent_seat`]), over
+//! TLS with an installed certificate, and their connections carry the client
+//! ([`Conn::agent`]).
 
 use crate::agent_client::{AgentClient, SeatOff, SiteCeiling};
 use crate::codec::{self, Arrays, Frame};
@@ -22,6 +26,7 @@ use crate::random::subscribe::{self, Subscription};
 use crate::random::view::{self, RunView, State, StationRef};
 use crate::random::RandomRun;
 use crate::seat_protected;
+use crate::seat_setting::SeatSummary;
 use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
 use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
@@ -36,8 +41,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{broadcast, mpsc, Mutex};
+use tokio::net::TcpListener;
+use tokio::sync::{broadcast, mpsc, watch, Mutex};
 use tokio_tungstenite::tungstenite::Message;
 
 #[path = "server_mimo.rs"]
@@ -67,6 +72,8 @@ mod sine_methods;
 
 #[path = "server_approvals.rs"]
 mod approval_methods;
+#[path = "server_agent.rs"]
+mod agent_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
 #[path = "server_seat.rs"]
@@ -80,6 +87,7 @@ mod playback_methods;
 mod recorder_methods;
 #[path = "server_twr.rs"]
 mod twr_methods;
+pub use agent_methods::agent_connection;
 
 /// Display event topic of the `sim.*` runs.
 pub const DISPLAY_TOPIC: &str = "random.display";
@@ -187,6 +195,15 @@ pub(crate) const DRIVE_METHODS: [&str; 83] = [
     "mimo_mixed.resume",
     "mimo_mixed.part",
 ];
+
+/// The methods this service serves, each by name, as the unknown-method message
+/// lists them.
+pub fn served_methods() -> Vec<&'static str> {
+    METHODS
+        .split([',', ' '])
+        .filter(|w| !w.is_empty() && *w != "and")
+        .collect()
+}
 
 /// The methods this service serves, for the unknown-method message.
 pub(crate) const METHODS: &str = "session.state, session.claim, session.release, station.list, \
@@ -470,7 +487,8 @@ impl Out {
 pub struct Conn {
     pub id: ConnId,
     pub peer: String,
-    /// The agent client this connection arrived as; `None`: a person's connection.
+    /// The agent client this connection arrived as, on the agent listener
+    /// (`crate::agent_seat`); `None`: a person's connection.
     pub agent: Option<AgentClient>,
 }
 
@@ -1056,8 +1074,8 @@ pub struct Service {
     /// The connections now open, each with the agent client it arrived as (`None`:
     /// a person's).
     peers: std::sync::Mutex<HashMap<ConnId, Option<AgentClient>>>,
-    /// The highest level the site allows an agent client ([`SeatOff`] unless the
-    /// station setting says otherwise).
+    /// The highest level the site allows an agent client: the station's seat
+    /// setting the service watches, else [`SeatOff`].
     site_ceiling: std::sync::RwLock<Arc<dyn SiteCeiling>>,
     /// The pre-run checks the last accepted setup of each setup method answered
     /// (the warning stop condition, `seat.request`).
@@ -1131,6 +1149,12 @@ impl Service {
     }
 
     pub fn with_options(opts: ServiceOptions) -> Arc<Service> {
+        // The site's ceiling is the station's seat setting, read live, when the
+        // service watches one (`RecordOptions::seat`); otherwise the seat is off.
+        let site_ceiling: Arc<dyn SiteCeiling> = match &opts.record.seat {
+            Some(live) => Arc::new(live.clone()),
+            None => Arc::new(SeatOff),
+        };
         let (events, _) = broadcast::channel(EVENT_BUFFER);
         let (notify, notices) = mpsc::unbounded_channel();
         let (shock_notify, shock_notices) = mpsc::unbounded_channel();
@@ -1278,7 +1302,7 @@ impl Service {
             drive_gate: tokio::sync::RwLock::new(()),
             seat_serial: tokio::sync::Mutex::new(()),
             peers: std::sync::Mutex::new(HashMap::new()),
-            site_ceiling: std::sync::RwLock::new(Arc::new(SeatOff)),
+            site_ceiling: std::sync::RwLock::new(site_ceiling),
             baselines: std::sync::Mutex::new(HashMap::new()),
             checks: std::sync::Mutex::new(HashMap::new()),
         })
@@ -2366,6 +2390,7 @@ impl Service {
         method: &str,
         params: &Map<String, Value>,
     ) -> Result<(Value, Arrays), MethodError> {
+        self.refuse_seat_paths(params)?;
         let _gate = if DRIVE_METHODS.contains(&method) {
             let gate = self.drive_gate.read().await;
             if self.closing.load(Ordering::SeqCst) {
@@ -3921,7 +3946,7 @@ pub async fn serve(listener: TcpListener, service: Arc<Service>) -> std::io::Res
         let (stream, peer) = listener.accept().await?;
         let service = service.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, peer.to_string(), service, None).await {
+            if let Err(e) = connection(stream, peer.to_string(), service, None, None).await {
                 eprintln!("sds-control: connection ended: {e}");
             }
         });
@@ -3943,19 +3968,26 @@ pub async fn serve_as_agent(
         let service = service.clone();
         let client = client.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, peer.to_string(), service, Some(client)).await {
+            if let Err(e) = connection(stream, peer.to_string(), service, Some(client), None).await {
                 eprintln!("sds-control: connection ended: {e}");
             }
         });
     }
 }
 
-async fn connection(
-    stream: TcpStream,
+/// One connection, on either listener: a person's (`agent` `None`) or an agent
+/// client's, with the seat setting it is dropped by once the setting no longer
+/// admits it (`seat`; [`agent_methods::dropped_by_seat`]).
+async fn connection<S>(
+    stream: S,
     peer: String,
     service: Arc<Service>,
     agent: Option<AgentClient>,
-) -> Result<(), Box<tokio_tungstenite::tungstenite::Error>> {
+    mut seat: Option<watch::Receiver<Arc<SeatSummary>>>,
+) -> Result<(), Box<tokio_tungstenite::tungstenite::Error>>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let ws = tokio_tungstenite::accept_async(stream).await?;
     let (mut sink, mut source) = ws.split();
     sink.send(Message::Text(protocol::hello().to_string()))
@@ -4001,6 +4033,12 @@ async fn connection(
     loop {
         let msg = tokio::select! {
             m = source.next() => m,
+            _ = agent_methods::dropped_by_seat(conn.agent.as_ref(), &mut seat) => {
+                // The seat setting no longer admits this client: a goodbye, so the
+                // seat it held is free at once.
+                goodbye = true;
+                break;
+            }
             _ = ping.tick() => {
                 if last_inbound.elapsed() > heartbeat * session::MISSED_HEARTBEATS {
                     break;
