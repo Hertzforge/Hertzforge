@@ -51,6 +51,11 @@ pub trait SiteCeiling: Send + Sync {
     fn enabled(&self) -> bool {
         true
     }
+    /// Whether there is a setting to say (`session.state`'s `agent_seat` is carried
+    /// only then).
+    fn present(&self) -> bool {
+        true
+    }
 }
 
 /// The seat is off: no agent client above Observe.
@@ -61,6 +66,9 @@ impl SiteCeiling for SeatOff {
         Level::Observe
     }
     fn enabled(&self) -> bool {
+        false
+    }
+    fn present(&self) -> bool {
         false
     }
 }
@@ -77,6 +85,9 @@ impl SiteCeiling for SeatLive {
     }
     fn enabled(&self) -> bool {
         self.get().enabled
+    }
+    fn present(&self) -> bool {
+        self.get().present
     }
 }
 

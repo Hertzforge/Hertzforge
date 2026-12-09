@@ -1913,9 +1913,11 @@ client by its name and `(agent)`, "Bench agent (agent)".
 
 **The seat's setting.** `session.state` and `session.changed` (and the `session.state` that
 `seat.hand_off` answers) also carry `agent_seat`: `{"enabled","ceiling"}`, whether the station's
-agent seat is on and the site's ceiling level (0 while it is off). A `session.changed` goes to
-every connection when the setting changes. A screen shows controls that act on the agent seat only
-while `enabled` is true, and none when the member is absent (a service from before the seat).
+agent seat is on and the site's ceiling level (0 while it is off), whenever the station has a seat
+setting file, honoured or not. With no setting file the member is absent, and the messages are as
+before the seat, byte for byte. A `session.changed` goes to every connection when the setting
+changes. A screen shows controls that act on the agent seat only while `enabled` is true, and none
+when the member is absent (no setting file, or a service from before the seat).
 
 **Events.**
 

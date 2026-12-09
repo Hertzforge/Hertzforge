@@ -2516,14 +2516,13 @@ impl Service {
 
             "session.state" => {
                 let inner = self.inner.lock().await;
-                let mut state = self.usable_level(
+                let state = self.usable_level(
                     &inner,
                     inner
                         .session
                         .state(conn.id, Instant::now(), inner.any_live()),
                 );
-                state["agent_seat"] = self.agent_seat_view();
-                Ok(state)
+                Ok(self.with_agent_seat(state))
             }
             "session.claim" => self.session_claim(conn, params).await,
             "session.release" => {

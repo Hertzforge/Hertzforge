@@ -214,8 +214,31 @@ async fn an_agent_over_tls_runs_an_approved_test_and_the_person_takes_the_seat_b
     let stranger = identity("not installed");
     let port = free_port();
 
-    // The seat is off: the session says so, and nothing listens for agents.
+    // No setting file: the session is as before the seat, member for member.
     let mut p = Client::connect(st.person).await;
+    let s = p.ok("session.state", json!({})).await;
+    schema.assert_valid(&s, Some("sessionState"));
+    let keys: Vec<&str> = s.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        ["role", "controller", "orphan_s", "heartbeat_s", "timeout_s"],
+        "{s}"
+    );
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    p.ok("session.release", json!({})).await;
+    let changed: Vec<&Value> = p
+        .events
+        .iter()
+        .filter(|e| e.topic() == "session.changed")
+        .map(|e| e.data())
+        .collect();
+    assert!(!changed.is_empty());
+    for d in &changed {
+        assert!(d.get("agent_seat").is_none(), "{d}");
+    }
+
+    // A setting that is off: the session says so, and nothing listens for agents.
+    st.set(st.setting(false, port, &[(AGENT, &bench, 3)])).await;
     let s = p.ok("session.state", json!({})).await;
     schema.assert_valid(&s, Some("sessionState"));
     assert_eq!(
@@ -485,4 +508,31 @@ async fn the_gates_cheap_refusals_come_before_the_seat_folder_check() {
         let e = refused(&mut a, method, params).await;
         assert_eq!(e["reason"], "seat_folder", "{method}: {e}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removing_the_setting_file_leaves_the_session_as_before_the_seat() {
+    let st = Station::new("removed").await;
+    let bench = identity(AGENT);
+    let port = free_port();
+    st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
+    let mut p = Client::connect(st.person).await;
+    let s = p.ok("session.state", json!({})).await;
+    assert_eq!(
+        s["agent_seat"],
+        json!({"enabled": true, "ceiling": 3}),
+        "{s}"
+    );
+    p.events.clear();
+    std::fs::remove_file(st.paths.file()).unwrap();
+    let i = p
+        .wait_for("the session told", WAIT, |e| e.topic() == "session.changed")
+        .await;
+    assert!(
+        p.events[i].data().get("agent_seat").is_none(),
+        "{:?}",
+        p.events[i].data()
+    );
+    let s = p.ok("session.state", json!({})).await;
+    assert!(s.get("agent_seat").is_none(), "{s}");
 }

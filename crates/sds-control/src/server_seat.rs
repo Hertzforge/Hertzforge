@@ -653,14 +653,13 @@ impl Service {
             );
         }
         self.session_changed(&inner);
-        let mut state = self.usable_level(
+        let state = self.usable_level(
             &inner,
             inner
                 .session
                 .state(conn.id, Instant::now(), inner.any_live()),
         );
-        state["agent_seat"] = self.agent_seat_view();
-        Ok(state)
+        Ok(self.with_agent_seat(state))
     }
 
     /// `seat.take_back`: any person's connection takes the seat from the agent

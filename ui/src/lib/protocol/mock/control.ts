@@ -131,7 +131,7 @@ export interface ControlServerOptions {
 	/** The simulator's inputs and outputs (default 8 and 1), so a larger channel table can be seen. */
 	simInputs?: number;
 	simOutputs?: number;
-	/** The station's agent seat, carried in `session.state` and `session.changed` when given (a service from before the seat carries none). */
+	/** The station's agent seat, carried in `session.state` and `session.changed` when given; absent, as with no setting file (or a service from before the seat), they carry none. */
 	agentSeat?: AgentSeatState;
 }
 

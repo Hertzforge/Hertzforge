@@ -463,6 +463,9 @@ pub struct SeatSummary {
     pub clients: Vec<InstalledClient>,
     /// Why a setting file there is not honoured, in words.
     pub problem: Option<String>,
+    /// A setting file is there (honoured or not). With none, `session.state` and
+    /// `session.changed` carry no `agent_seat`, as before the seat.
+    pub present: bool,
 }
 
 impl Default for SeatSummary {
@@ -478,6 +481,7 @@ impl SeatSummary {
             site_ceiling: 0,
             listen: None,
             clients: Vec::new(),
+            present: problem.is_some(),
             problem,
         }
     }
@@ -489,7 +493,10 @@ impl SeatSummary {
             Err(why) => SeatSummary::off(Some(format!(
                 "the station's seat setting is not honoured: {why}"
             ))),
-            Ok(Some(s)) if !s.enabled => SeatSummary::off(None),
+            Ok(Some(s)) if !s.enabled => SeatSummary {
+                present: true,
+                ..SeatSummary::off(None)
+            },
             Ok(Some(s)) if !s.password_set => SeatSummary::off(Some(
                 "the station's seat setting is not honoured: it is enabled but has no admin \
                  password"
@@ -501,6 +508,7 @@ impl SeatSummary {
                 listen: Some(s.listen),
                 clients: s.clients,
                 problem: None,
+                present: true,
             },
         }
     }

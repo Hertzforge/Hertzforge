@@ -176,17 +176,31 @@ impl Service {
     /// The station's agent seat as `session.state` and `session.changed` carry it
     /// (`agent_seat`): whether it is on, and the site's ceiling level (0 while off).
     /// Every screen reads it to show agent controls only while the seat is on.
-    pub(crate) fn agent_seat_view(&self) -> Value {
+    /// `None` while there is no setting file: the messages are then as before the
+    /// seat, byte for byte.
+    pub(crate) fn agent_seat_view(&self) -> Option<Value> {
         let ceiling = self.site_ceiling_source();
+        if !ceiling.present() {
+            return None;
+        }
         let enabled = ceiling.enabled();
         let level = if enabled { ceiling.level().number() } else { 0 };
-        json!({"enabled": enabled, "ceiling": level})
+        Some(json!({"enabled": enabled, "ceiling": level}))
+    }
+
+    /// `agent_seat` added to a `session.state` answer, when there is a setting.
+    pub(super) fn with_agent_seat(&self, mut state: Value) -> Value {
+        if let Some(view) = self.agent_seat_view() {
+            state["agent_seat"] = view;
+        }
+        state
     }
 
     /// The members `session.changed` carries beside its usual ones: the agent
-    /// holder's and the approvals' (`Session::changed_members`), and `agent_seat`.
+    /// holder's and the approvals' (`Session::changed_members`), and `agent_seat`
+    /// when there is a setting.
     pub(super) fn seat_members(&self, inner: &super::Inner) -> Value {
-        let mut members = json!({"agent_seat": self.agent_seat_view()});
+        let mut members = self.with_agent_seat(json!({}));
         let holder = self.usable_level(inner, inner.session.changed_members());
         crate::session::add_members(&mut members, &holder);
         members
