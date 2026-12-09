@@ -1782,20 +1782,18 @@
     },
     "seatApproveParams": {
       "type": "object", "required": ["id"], "additionalProperties": false,
-      "properties": {"id": {"type": "string", "minLength": 1}, "name": {"type": "string", "minLength": 1}}
+      "properties": {"id": {"type": "string", "minLength": 1}}
     },
     "seatDeclineParams": {
       "type": "object", "required": ["id"], "additionalProperties": false,
       "properties": {
-        "id": {"type": "string", "minLength": 1}, "reason": {"type": "string"},
-        "name": {"type": "string", "minLength": 1}
+        "id": {"type": "string", "minLength": 1}, "reason": {"type": "string"}
       }
     },
     "seatWhyParams": {
       "type": "object", "required": ["id", "question"], "additionalProperties": false,
       "properties": {
-        "id": {"type": "string", "minLength": 1}, "question": {"type": "string"},
-        "name": {"type": "string", "minLength": 1}
+        "id": {"type": "string", "minLength": 1}, "question": {"type": "string"}
       }
     },
     "seatAnswerParams": {
@@ -1804,7 +1802,7 @@
     },
     "seatSetupReadyParams": {
       "type": "object", "additionalProperties": false,
-      "properties": {"ready": {"type": "boolean"}, "name": {"type": "string", "minLength": 1}}
+      "properties": {"ready": {"type": "boolean"}}
     },
     "seatApproved": {
       "type": "object", "required": ["id", "by", "request"], "additionalProperties": false,
