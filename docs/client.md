@@ -1,0 +1,178 @@
+# The Command-Line Client and the Python Library
+
+`hertzforge client` and the `hertzforge.client` package reach the control service and the
+analysis service over the same `sds/1` protocol the interface uses (`schema/PROTOCOL.md`).
+Anything the interface can ask a service, a script can ask too: every control method, and
+every analysis operation by name.
+
+| Service | Default address |
+|---|---|
+| control | `ws://127.0.0.1:8792/` |
+| analysis | `ws://127.0.0.1:8791/` |
+
+## The Library
+
+```python
+from hertzforge.client import SyncClient, ServiceError
+
+with SyncClient('ws://127.0.0.1:8792/', service='control') as station:
+    print(station.hello.version, station.hello.interface)   # interface: None when not sent
+    station.claim('Fatigue script')                          # take control
+    station.call('station.select', {'kind': 'sim'})
+    try:
+        station.call('random.start')
+    except ServiceError as error:
+        print(error.code, error.reason, error.message, error.detail)
+```
+
+`SyncClient` blocks; `Client` is the same thing for `asyncio`:
+
+```python
+import asyncio
+from hertzforge.client import Client, run_module
+
+async def main():
+    async with Client() as station:                 # the control service on this computer
+        await station.claim('Fatigue script')
+        result = await run_module(station, 'random', setup, proceed=True)
+        print(result['end']['outcome'], result['outcome']['all_within'])
+
+asyncio.run(main())
+```
+
+What a connection does:
+
+- **Greeting.** The server sends `hello` first. The client accepts only `protocol` `sds/1`
+  exactly, and with `service=` only that service. `hello.interface` is the interface version
+  when the service sends one.
+- **Calls.** `call(method, params)` returns the response's `result`. Responses are matched to
+  requests by id, so calls may run at once (`asyncio.gather`). Params holding numpy arrays go
+  as a binary frame, and arrays in a response come back as read-only numpy arrays, through the
+  analysis service's own frame codec. Each call waits 120 s by default (`timeout=`).
+- **Errors.** An error response raises `ServiceError` with `code`, `reason` (the name to branch
+  on), `message` (the words to show) and `detail`. A service that cannot be reached, does not
+  greet as `sds/1`, or goes while a call waits raises `ConnectionProblem`.
+- **Events.** `events('random.state', 'session.*')` is an iterator over the events whose topics
+  match (shell patterns; none given matches all). `on(topic, function)` calls a function for
+  each. Subscribe before the call that causes the events. A stream that is not read keeps the
+  latest 1000 and counts what it dropped.
+- **Heartbeat.** The services ping each connection. The WebSocket library answers those pings
+  itself, so nothing is needed from a script.
+- **Control.** `session_state()`, `claim(name)` and `release()`. A claim keeps the lease the
+  service gives; after a dropped connection, `reconnect()` claims again with it, which resumes
+  control within the service's timeout (30 s). Closing the connection gives control back.
+
+### Running a Test
+
+`run_module(client, module, setup, proceed=False)` (and `SyncClient.run`) configures a control
+module with its setup, starts it, follows its state to the end, and answers with the end, the
+pre-run checks, the run folder and the outcome summary. `module` is the name a run's record
+gives its test: `random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `explorer`,
+`recorder`, `playback`, `modal_test`, `mimo_random`, `mimo_sine`, `mimo_shock`, `mimo_twr` or
+`mimo_mixed`. The connection must hold control.
+
+A run set to hold for review stops after its identification with the pre-run checks in
+`checks`. With `proceed=True` the run goes on; without it, `run_module` answers there with
+`held` true, and the run waits for whoever holds control to proceed. If nobody does, the
+service ends it with its controlled stop once nobody has held control for its timeout.
+
+The outcome summary is read from the run folder's `end.json` (`docs/run-folder.md`, "The
+Outcome"). It is reachable only when the folder is on the computer the script runs on;
+otherwise `outcome` is null and `outcome_from` is `unreachable`, and `end` still says how the run
+ended.
+
+### Analysis Operations
+
+```python
+with SyncClient('ws://127.0.0.1:8791/', service='analysis') as analysis:
+    operations = analysis.catalog()          # every operation's descriptor
+    analysis.call('project.open', {'path': '/data/plate.hforge'})
+    result = analysis.run_op('project.time_statistics', {})
+    analysis.call('project.save', {'path': '/data/plate-checked.hforge'})
+```
+
+Each connection to the analysis service has its own project, so a series of operations on one
+project runs on one connection.
+
+### TLS
+
+For a listener that speaks TLS (`wss://`) and asks for a client certificate:
+
+```python
+station = SyncClient('wss://192.0.2.10:8793/', cert='agent.pem', key='agent.key',
+                     server_cert='station.pem')
+```
+
+`server_cert` pins the listener's certificate: it is the only one trusted, and the client
+checks after the handshake that the certificate presented is that one. Host names are not
+checked against a pinned certificate. `tls_context(cert, key, server_cert)` builds the same
+TLS 1.3 context to pass as `ssl=`.
+
+### The Agent Seat
+
+`seat_hand_off`, `seat_take_back`, `seat_request`, `seat_approve`, `seat_decline`, `seat_why`
+and `seat_setup_ready` send the agent seat's methods with the params given. They need a station
+whose control service has the agent seat; any other answers `unknown_method`.
+
+## The Command Line
+
+```
+hertzforge client [--service control|analysis] [--url URL] [--cert PEM --key PEM --server-cert PEM]
+                  [--timeout S] [--name NAME] [--text] [--arrays summary|full] COMMAND ...
+```
+
+| Command | What it does |
+|---|---|
+| `state` | The service's `hello`, and on the control service who holds control |
+| `call METHOD [--params JSON\|@file] [--claim]` | One request; `--claim` takes control first on the same connection |
+| `batch [FILE] [--claim] [--keep-going]` | One request per line (`{"method","params"}`), all on one connection, one answer per line |
+| `watch [TOPIC...] [--count N] [--seconds S]` | Events as they come, one JSON object per line |
+| `claim [--lease L] [--seconds S]` | Take control and hold it while the command runs, writing each `session.changed` |
+| `release [--lease L]` | Give control back; with the lease of a holder that dropped, resume it and release it |
+| `run MODULE --setup FILE [--proceed] [--no-claim] [--seat-wait S] [--run-timeout S]` | Configure, start, follow to the end and write the outcome |
+| `ops` | The analysis service's operations |
+| `op OP [--params JSON\|@file] [--preview]` | Run one analysis operation |
+
+Output is JSON for programs: one document per command, one line per answer for `batch` and per
+event for `watch`. `--text` writes lines for people. Arrays are written as their dtype and shape
+unless `--arrays full` asks for their values. Control belongs to a connection, and each command
+is a connection of its own, so a command that changes the station claims control itself
+(`--claim`, or `run`), and control is free again when it ends.
+
+```
+$ hertzforge client --text state
+control service 0.1.46 at ws://127.0.0.1:8792/, sds/1
+control: nobody
+
+$ hertzforge client call station.select --params '{"kind": "sim"}' --claim
+$ hertzforge client --text run random --setup random.json --proceed
+r-0002: running (sysid)
+r-0002: review (awaiting_review)
+r-0002: running (engaged)
+r-0002: running (full_level)
+r-0002: stopping (ramping_down)
+r-0002: finished (stopped)
+pre-run check drive_headroom (info): The identification predicts a full-level drive of 6.31 V rms, 10.0 dB under the drive ceiling of 20.0 V rms.
+random r-0002: completed: Test complete: 1 s held at full level.
+against its tolerances: all within; the spectra kept at full level, loop 15, record 1 of control_psd
+
+$ hertzforge client watch 'random.state' 'session.*' --count 10
+$ hertzforge client --service analysis --text ops
+```
+
+`run` claims control unless `--no-claim`, which waits up to `--seat-wait` seconds for the seat
+to be handed to its connection. Without `--proceed` it stops at the review hold, the run held,
+and exits 5.
+
+### Exit Status
+
+| Status | Meaning |
+|---|---|
+| 0 | Done; for `run`, the run ended `completed` |
+| 1 | The service answered with an error, written as `{"error": {"code","reason","message","detail","method"}}` (to standard error with `--text`) |
+| 2 | The command line was wrong |
+| 3 | The service could not be reached, did not greet as `sds/1`, or the connection was lost |
+| 4 | `run`: the run ended other than `completed` |
+| 5 | `run`: the run is held at the review hold |
+| 6 | No answer in time, or the seat was not handed over in time |
+| 130 | Interrupted |
