@@ -350,3 +350,99 @@ async fn turning_the_seat_off_or_removing_the_client_gives_the_seat_back_to_the_
         schema.assert_valid(d, Some("sessionChanged"));
     }
 }
+
+fn row(index: u32, role: &str, description: &str) -> Value {
+    let units = if role == "drive" { "V" } else { "g" };
+    json!({
+        "index": index, "enabled": true, "description": description,
+        "role": role, "physical": null, "interface": "single_ended", "iepe_bias_v": null,
+        "units": units, "sensitivity_mv_per_eu": if units == "V" { 1000 } else { 100 },
+        "range_max": if units == "V" { 10 } else { 100 }, "polarity": "positive",
+        "control_group": null,
+        "abort": {"accel_g": null, "velocity_ips": null, "displacement_mil": null}
+    })
+}
+
+/// The person starts a classical shock run (eleven pulses 0.4 s apart) and, after
+/// its first pulse, hands the seat to the agent box.
+async fn shock_handed(p: &mut Client, a: &mut AgentCalls) -> Value {
+    let cfg = json!({
+        "title": "Seat Shock",
+        "pulse": {"shape": "half_sine", "amplitude_g": 20, "duration_ms": 11},
+        "acquisition": {"fs_hz": 20480},
+        "schedule": {"mode": "auto", "levels_db": [-12, -9, -6, -3, 0], "pulses": [2, 2, 2, 2, 3]},
+        "spacing": {"cooling_s": 0.4, "settling_s": 0, "compute_s": 0},
+        "identification": {"duration_s": 0.5, "nfft": 2048, "review": false},
+        "limits": {"drive_vpk_ceiling": 0.5, "drive_vpk_abort": 0.8}
+    });
+    let run = p.ok("shock.configure", json!({"config": cfg})).await["state"]["run_id"].clone();
+    p.ok("shock.start", json!({})).await;
+    p.wait_for("the first pulse", LONG, |e| {
+        e.topic() == "shock.state" && e.data()["run_id"] == run && e.data()["pulses"]["fired"] == 1
+    })
+    .await;
+    hand_off(p, 3).await;
+    assert!(ok(a, "session.state", json!({})).await["role"] == "controller");
+    run
+}
+
+/// The run `run` was held when the agent was dropped, the seat is the person's
+/// again, and the run fires on to its end.
+async fn resumed_and_completed(p: &mut Client, run: &Value) {
+    held_by(p, "Operator").await;
+    let i = p
+        .wait_for("the run's end", LONG, |e| {
+            e.topic() == "shock.state"
+                && e.data()["run_id"] == *run
+                && e.data()["state"] == "finished"
+        })
+        .await;
+    let end = p.events[i].data().clone();
+    assert_eq!(end["end"]["outcome"], "completed", "{end}");
+    assert_eq!(end["pulses"]["fired"], 11, "{end}");
+    let log = p.ok("shock.log", json!({})).await;
+    let texts: Vec<&str> = log["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    let held = texts
+        .iter()
+        .position(|t| *t == format!("{AGENT} (agent) left control; firing is held"));
+    let back = texts
+        .iter()
+        .position(|t| *t == "Operator (controller) holds control; firing resumes");
+    assert!(
+        matches!((held, back), (Some(h), Some(b)) if h < b),
+        "held, then resumed under the person: {texts:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_run_held_when_the_setting_drops_the_agent_resumes_under_the_person() {
+    let st = Station::new("held").await;
+    let bench = identity(AGENT);
+    let port = free_port();
+    let mut p = Client::connect(st.person).await;
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    p.ok("station.select", json!({"kind": "sim"})).await;
+    let rev = p.ok("channels.get", json!({})).await["revision"].clone();
+    let rows = json!([row(1, "control", "Control"), row(2, "drive", "Shaker")]);
+    p.ok("channels.set", json!({"revision": rev, "channels": rows}))
+        .await;
+
+    // The client removed mid-run.
+    st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
+    let mut a = st.agent(port, &bench).await.expect("connects");
+    let run = shock_handed(&mut p, &mut a).await;
+    st.set(st.setting(true, port, &[])).await;
+    resumed_and_completed(&mut p, &run).await;
+
+    // The seat turned off mid-run.
+    st.set(st.setting(true, port, &[(AGENT, &bench, 3)])).await;
+    let mut a = st.agent(port, &bench).await.expect("connects again");
+    let run = shock_handed(&mut p, &mut a).await;
+    st.set(st.setting(false, port, &[(AGENT, &bench, 3)])).await;
+    resumed_and_completed(&mut p, &run).await;
+}
