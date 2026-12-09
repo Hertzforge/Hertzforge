@@ -251,6 +251,24 @@ async fn every_modules_protected_fields_are_refused_to_an_agent() {
             "control.divergence_plays",
         ),
         (
+            "twr.configure",
+            "config",
+            json!({"schedule": {"gate_pct": 90}}),
+            "schedule.gate_pct",
+        ),
+        (
+            "twr.configure",
+            "config",
+            json!({"schedule": {"on_gate_fail": "continue"}}),
+            "schedule.on_gate_fail",
+        ),
+        (
+            "explorer.configure",
+            "config",
+            json!({"slew": {"drive_db_per_s": 0.5}}),
+            "slew.drive_db_per_s",
+        ),
+        (
             "explorer.configure",
             "config",
             json!({"sweep_max_oct_per_min": 50}),
@@ -337,6 +355,11 @@ async fn the_channel_tables_protected_fields_and_the_station_are_a_persons() {
     // Moving between the simulator and hardware is a person's choice.
     let e = a.refused("station.select", json!({"kind": "sim"})).await;
     assert_eq!(e["reason"], "person_only");
+    // So is the simulator's source, started or stopped.
+    for m in ["sim.start", "sim.stop"] {
+        let e = a.refused(m, json!({})).await;
+        assert_eq!(e["reason"], "person_only", "{m}: {e}");
+    }
     p.ok("seat.take_back", json!({})).await;
 }
 

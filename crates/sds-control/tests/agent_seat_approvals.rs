@@ -157,7 +157,9 @@ async fn a_per_run_approval_is_used_by_its_one_start() {
     let ready = p.ok("seat.setup_ready", json!({})).await;
     schema.assert_valid(&ready, Some("seatSetupReady"));
     assert_eq!(ready["by"], "Operator");
-    let ok = p.ok("seat.approve", json!({"id": id})).await;
+    let ok = p
+        .ok("seat.approve", json!({"id": id, "name": "Mallory"}))
+        .await;
     schema.assert_valid(&ok, Some("seatApproved"));
     assert_eq!(ok["request"]["state"], "approved");
     assert_eq!(ok["by"], "Operator");
@@ -219,9 +221,12 @@ async fn a_series_runs_its_two_setups_in_order() {
     connected(&mut p).await;
     hand_off(&mut p, 3, "until_taken_back").await;
 
-    let first = short(1.0);
+    // Both runs widen the abort band (a protected setting); the second keeps the
+    // first's band and changes only its length.
+    let mut first = short(1.0);
+    first["profile"]["abort_db"] = json!([7, 7]);
     let mut second = short(2.0);
-    second["profile"]["abort_db"] = json!([7, 7]); // a protected setting
+    second["profile"]["abort_db"] = json!([7, 7]);
     let e = a
         .refused("random.configure", json!({"config": second}))
         .await;
@@ -237,6 +242,16 @@ async fn a_series_runs_its_two_setups_in_order() {
         .await;
     schema.assert_valid(&r, Some("seatRequest"));
     assert_eq!(r["runs"].as_array().unwrap().len(), 2);
+    // Each run's protected changes are against the run before it.
+    assert_eq!(
+        r["runs"][0]["checks"]["protected_changes"],
+        json!(["profile.abort_db"]),
+        "{r}"
+    );
+    assert!(
+        r["runs"][1]["checks"].get("protected_changes").is_none(),
+        "the second run keeps the first's band: {r}"
+    );
     p.ok("seat.setup_ready", json!({})).await;
     p.ok("seat.approve", json!({"id": r["id"]})).await;
 
@@ -331,7 +346,9 @@ async fn a_person_asks_why_and_the_agent_answers() {
     schema.assert_valid(&q, Some("seatWhy"));
     let seen = event(&mut a, "seat.why").await;
     assert_eq!(seen["question"], "why full level now?");
-    assert_eq!(seen["by"], "Reviewer");
+    // A person is named by the session, never by a name the request carries.
+    let observer = seen["by"].as_str().unwrap().to_owned();
+    assert!(observer.starts_with("an observer at "), "{seen}");
 
     let e = p
         .refused("seat.answer", json!({"id": r["id"], "text": "mine"}))
@@ -355,14 +372,36 @@ async fn a_person_asks_why_and_the_agent_answers() {
     let s = p.ok("session.state", json!({})).await;
     schema.assert_valid(&s, Some("sessionState"));
     let qs = &s["requests"][0]["questions"][0];
-    assert_eq!(qs["by"], "Reviewer");
+    assert_eq!(qs["by"], observer.as_str());
     assert_eq!(qs["answer"], "the low level passed", "{s}");
     assert_eq!(s["requests"][0]["state"], "pending");
     p.ok("seat.take_back", json!({})).await;
 }
 
+/// An approved request, ready for the agent's start.
+async fn approved_request(p: &mut Client, a: &mut Client) -> Value {
+    let r = a
+        .ok("seat.request", json!({"kind": "run", "module": "random"}))
+        .await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    r["id"].clone()
+}
+
+/// The first `seat.approval_void` `c` sees, waiting for it.
+async fn voided(c: &mut Client) -> Value {
+    let i = c
+        .wait_for("seat.approval_void", LONG, |e| {
+            e.topic() == "seat.approval_void"
+        })
+        .await;
+    let v = c.events[i].data().clone();
+    c.events.clear();
+    v
+}
+
 /// A channel table change voids the approvals and clears Gate 2, and the events
-/// say why; so does a person's change of the setup.
+/// say why; so do another setup and a change of a run's inputs without a configure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_channel_change_voids_the_approvals_and_clears_gate_2() {
     let schema = Schema::load();
@@ -372,22 +411,14 @@ async fn a_channel_change_voids_the_approvals_and_clears_gate_2() {
     configured(&mut p, &long()).await;
     connected(&mut p).await;
     hand_off(&mut p, 3, "until_taken_back").await;
-    let r = a
-        .ok("seat.request", json!({"kind": "run", "module": "random"}))
-        .await;
-    p.ok("seat.setup_ready", json!({})).await;
-    p.ok("seat.approve", json!({"id": r["id"]})).await;
 
-    // The person takes the seat back to change the table; the approval stands
-    // until the change.
-    p.ok("seat.take_back", json!({})).await;
-    let s = p.ok("session.state", json!({})).await;
-    assert_eq!(s["requests"][0]["state"], "approved", "{s}");
+    // The table: a row's description, the agent's own change, changes the table.
+    let id = approved_request(&mut p, &mut a).await;
     a.events.clear();
-    let table = p.ok("channels.get", json!({})).await;
+    let table = a.ok("channels.get", json!({})).await;
     let mut rows = table["channels"].as_array().unwrap().clone();
-    rows[0]["sensitivity_mv_per_eu"] = json!(12.5);
-    p.ok(
+    rows[0]["description"] = json!("the top of the fixture");
+    a.ok(
         "channels.set",
         json!({"revision": table["revision"], "channels": rows}),
     )
@@ -399,36 +430,70 @@ async fn a_channel_change_voids_the_approvals_and_clears_gate_2() {
         .await;
     let cleared = a.events[i].data().clone();
     schema.assert_valid(&cleared, Some("seatSetupReady"));
-    assert_eq!(cleared["ready"], false);
     assert_eq!(cleared["reason"], "the channel table changed");
-    let void = event(&mut a, "seat.approval_void").await;
+    let void = voided(&mut a).await;
     schema.assert_valid(&void, Some("seatApprovalVoid"));
-    assert_eq!(void["ids"], json!([r["id"]]));
+    assert_eq!(void["ids"], json!([id]));
     assert_eq!(void["reason"], "the channel table changed");
     let s = p.ok("session.state", json!({})).await;
     assert!(s.get("setup_ready").is_none_or(|r| r == false), "{s}");
     assert!(s.get("requests").is_none_or(|r| r == &json!([])), "{s}");
-    hand_off(&mut p, 3, "until_taken_back").await;
     let e = a.refused("random.start", json!({})).await;
     assert_eq!(e["reason"], "not_approved", "{e}");
 
-    // A person's new setup voids an approval of the old one.
-    let r = a
-        .ok("seat.request", json!({"kind": "run", "module": "random"}))
-        .await;
-    p.ok("seat.setup_ready", json!({})).await;
-    p.ok("seat.approve", json!({"id": r["id"]})).await;
-    p.ok("seat.take_back", json!({})).await;
-    a.events.clear();
+    // Another setup than the approved one.
+    let id = approved_request(&mut p, &mut a).await;
     let mut other = long();
     other["schedule"]["full_level_s"] = json!(300.0);
-    p.ok("random.configure", json!({ "config": other })).await;
-    let void = event(&mut a, "seat.approval_void").await;
-    assert_eq!(void["ids"], json!([r["id"]]));
+    a.ok("random.configure", json!({ "config": other })).await;
+    let void = voided(&mut a).await;
+    assert_eq!(void["ids"], json!([id]));
     assert_eq!(void["reason"], "the setup changed (random.configure)");
-    hand_off(&mut p, 3, "until_taken_back").await;
     let e = a.refused("random.start", json!({})).await;
     assert_eq!(e["reason"], "not_approved", "{e}");
+
+    // A run's inputs changed without a configure: a reference imported.
+    let id = approved_request(&mut p, &mut a).await;
+    let mut text = String::from("time_s,accel_g\n");
+    for i in 0..2048 {
+        let k = ((i + 16) % 64) as f64;
+        let v = 0.25 * (1.0 - (k - 32.0).abs() / 16.0);
+        text.push_str(&format!("{},{v}\n", i as f64 / 12_800.0));
+    }
+    a.ok("twr.reference.import", json!({ "text": text })).await;
+    let void = voided(&mut a).await;
+    assert_eq!(void["ids"], json!([id]));
+    assert_eq!(
+        void["reason"],
+        "the run's inputs changed (twr.reference.import)"
+    );
+    let e = a.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "not_approved", "{e}");
+    p.ok("seat.take_back", json!({})).await;
+}
+
+/// Approvals belong to the hand-off they were asked for under: a take-back voids
+/// them, and the next hand-off starts with none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_take_back_voids_the_hand_offs_approvals() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &long()).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 3, "until_taken_back").await;
+    let id = approved_request(&mut p, &mut a).await;
+    p.events.clear();
+    p.ok("seat.take_back", json!({})).await;
+    let void = voided(&mut p).await;
+    assert_eq!(void["ids"], json!([id]));
+    assert_eq!(void["reason"], "the agent's hand-off ended");
+    assert_eq!(void["by"], "Operator (controller)");
+    hand_off(&mut p, 3, "until_taken_back").await;
+    let s = p.ok("session.state", json!({})).await;
+    assert!(s.get("requests").is_none_or(|r| r == &json!([])), "{s}");
+    let e = a.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "not_approved", "the old approval is gone: {e}");
     p.ok("seat.take_back", json!({})).await;
 }
 
@@ -497,4 +562,71 @@ async fn a_request_and_a_start_are_refused_below_level_3() {
     let e = a.refused("random.start", json!({})).await;
     assert_eq!(e["reason"], "not_approved", "requested, not approved: {e}");
     p.ok("seat.take_back", json!({})).await;
+}
+
+/// Read until the responses to every request in `ids` have come, in `ids`' order.
+async fn answers(c: &mut Client, ids: &[i64]) -> Vec<Value> {
+    let mut got: Vec<Option<Value>> = vec![None; ids.len()];
+    let deadline = std::time::Instant::now() + LONG;
+    while got.iter().any(Option::is_none) {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "no answer to {ids:?}");
+        if let Some(m) = c.read(left).await {
+            if m["type"] == "response" {
+                if let Some(at) = ids.iter().position(|i| m["id"] == *i) {
+                    got[at] = Some(m);
+                }
+            }
+        }
+    }
+    got.into_iter().map(Option::unwrap).collect()
+}
+
+/// A configure and a start sent back to back, without waiting: the start is
+/// checked against the setup the module will run, so it never runs a setup the
+/// person did not approve on another setup's approval.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_start_racing_a_configure_never_runs_an_unapproved_setup() {
+    let (_svc, people, agents) = service().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &long()).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 3, "until_taken_back").await;
+    let approved = long();
+    let mut other = long();
+    other["schedule"]["full_level_s"] = json!(300.0);
+    let mut started = 0;
+    for n in 0..40 {
+        let r = a
+            .ok(
+                "seat.request",
+                json!({"kind": "run", "module": "random", "config": approved}),
+            )
+            .await;
+        p.ok("seat.setup_ready", json!({})).await;
+        p.ok("seat.approve", json!({"id": r["id"]})).await;
+        a.ok("random.configure", json!({ "config": approved }))
+            .await;
+        let c = a.send("random.configure", json!({ "config": other })).await;
+        let s = a.send("random.start", json!({})).await;
+        let got = answers(&mut a, &[c, s]).await;
+        let (configure, start) = (&got[0], &got[1]);
+        if start.get("error").is_none() {
+            started += 1;
+            assert!(
+                configure.get("error").is_some(),
+                "iteration {n}: the start ran on the setup configured after the approval \
+                 ({configure}, {start})"
+            );
+            a.ok("random.abort", json!({})).await;
+            a.wait_phase("idle", LONG).await;
+        } else {
+            assert_eq!(start["error"]["reason"], "not_approved", "{start}");
+        }
+        // The seat (and its level) comes back as it was for the next round.
+        let st = p.ok("session.state", json!({})).await;
+        assert_eq!(st["holder_kind"], "agent", "iteration {n}: {st}");
+    }
+    eprintln!("{started} of 40 starts won the race and ran the approved setup");
 }
