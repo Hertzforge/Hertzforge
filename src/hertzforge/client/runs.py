@@ -118,7 +118,10 @@ async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
     true; otherwise the call answers there, with the run still held (`held` true). `on_state`
     is called with each new state. The state is followed by its event, and read every `poll_s`
     seconds as well, so a missed event costs no more than that. `timeout_s` bounds the whole
-    follow (`TimeoutError`); the run is left as it is.
+    follow (`TimeoutError`). Neither a hold nor a timeout stops the run, and this call does not
+    close the connection; when the caller closes it, control goes back, and unless a client
+    takes control within the service's timeout (`timeout_s` of `session.state`), the service
+    ends a live run with its controlled stop (`safe_stop`).
 
     Answers `{"module","run_id","configured","state","end","held","checks","record",
     "outcome","outcome_from"}`: the configure result, the last state, its `end`, whether the

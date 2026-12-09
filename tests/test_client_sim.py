@@ -26,22 +26,43 @@ ROOT = Path(__file__).resolve().parent.parent
 EXE = '.exe' if sys.platform == 'win32' else ''
 
 
-def _binary() -> Path | None:
-    named = os.environ.get('HERTZFORGE_SDS_CONTROL')
+def _binary(environ=os.environ) -> Path | None:
+    """The `sds-control` binary: the one `HERTZFORGE_SDS_CONTROL` names, else a build in
+    `CARGO_TARGET_DIR` (a `~` and a path relative to this checkout taken as a shell would),
+    else in the target folder cargo reports for this checkout, else in its `target`."""
+    named = environ.get('HERTZFORGE_SDS_CONTROL')
     if named:
-        return Path(named)
-    for target in (os.environ.get('CARGO_TARGET_DIR'), ROOT / 'target'):
-        if target:
-            for profile in ('debug', 'release'):
-                found = Path(target) / profile / f'sds-control{EXE}'
-                if found.is_file():
-                    return found
+        return Path(named).expanduser()
+    targets = []
+    if environ.get('CARGO_TARGET_DIR'):
+        targets.append(ROOT / Path(environ['CARGO_TARGET_DIR']).expanduser())
+    targets.append(_cargo_target(environ))
+    targets.append(ROOT / 'target')
+    for target in targets:
+        if target is None:
+            continue
+        for profile in ('debug', 'release'):
+            found = target / profile / f'sds-control{EXE}'
+            if found.is_file():
+                return found
     return None
 
 
+def _cargo_target(environ) -> Path | None:
+    """The target folder cargo itself would build this checkout into, or None without cargo."""
+    try:
+        done = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--no-deps'],
+                              cwd=ROOT, env=dict(environ), capture_output=True, text=True,
+                              check=True,
+                              timeout=60)
+        return Path(json.loads(done.stdout)['target_directory'])
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return None
+
+
 BINARY = _binary()
-pytestmark = pytest.mark.skipif(BINARY is None or not BINARY.is_file(),
-                                reason='no sds-control binary (cargo build -p sds-control)')
+needs_binary = pytest.mark.skipif(BINARY is None or not BINARY.is_file(),
+                                  reason='no sds-control binary (cargo build -p sds-control)')
 
 #: a short auto run on the simulator: identification, a second at -6 dB, a second at full level
 SETUP = {
@@ -92,6 +113,7 @@ def service(tmp_path_factory):
         process.kill()
 
 
+@needs_binary
 def test_a_random_run_through_the_library_from_setup_to_outcome(service):
     url, data = service
     with SyncClient(url, service='control') as client:
@@ -122,6 +144,7 @@ def test_a_random_run_through_the_library_from_setup_to_outcome(service):
     assert summary['full_level_s'] > 0 and isinstance(summary['all_within'], bool)
 
 
+@needs_binary
 def test_a_random_run_through_the_command_line(service, capsys, tmp_path):
     url, _ = service
     setup = {**SETUP, 'title': 'Client Random, CLI',
@@ -140,3 +163,42 @@ def test_a_random_run_through_the_command_line(service, capsys, tmp_path):
     assert Path(out['record'], 'end.json').is_file()
     code = main(['--url', url, '--text', 'state'])
     assert code == 0 and 'control: nobody' in capsys.readouterr().out
+
+
+@needs_binary
+def test_a_run_held_at_review_is_left_live_and_the_orphan_clock_runs(service, capsys,
+                                                                       tmp_path):
+    """Held at review, `run` exits 5 and its connection's close gives control back: the run
+    stays in review with nobody holding control, and the orphan clock counts down from the
+    service's timeout, which the command names."""
+    url, _ = service
+    (tmp_path / 'setup.json').write_text(json.dumps({**SETUP, 'title': 'Client Random, held'}))
+    code = main(['--url', url, 'run', 'random', '--setup', str(tmp_path / 'setup.json'),
+                 '--run-timeout', '180'])
+    out = json.loads(capsys.readouterr().out)
+    assert code == 5, out
+    assert out['held'] is True and out['end'] is None
+    with SyncClient(url) as client:
+        session = client.session_state()
+        state = client.call('random.state')
+        assert state['state'] == 'review' and state['run_id'] == out['run_id']
+        assert session['controller'] is None
+        assert 0 < session['orphan_s'] <= session['timeout_s']
+        assert out['left_running']['orphan_timeout_s'] == session['timeout_s']
+        assert f"{session['timeout_s']:g} s" in out['left_running']['message']
+        assert 'safe_stop' in out['left_running']['message']
+        # end it here, so the service is free for the next test
+        client.claim('Client test')
+        client.call('random.stop')
+
+
+def test_the_binary_is_found_in_cargo_target_dir_written_as_a_shell_would(tmp_path,
+                                                                             monkeypatch):
+    built = tmp_path / 'builds' / 'target' / 'debug' / f'sds-control{EXE}'
+    built.parent.mkdir(parents=True)
+    built.write_text('')
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    for written in (str(tmp_path / 'builds' / 'target'), '~/builds/target'):
+        assert _binary({'CARGO_TARGET_DIR': written, 'PATH': os.environ.get('PATH', '')}
+                       ) == built

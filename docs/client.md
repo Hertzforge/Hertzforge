@@ -73,8 +73,10 @@ gives its test: `random`, `sine`, `mixed`, `classical_shock`, `srs`, `twr`, `exp
 
 A run set to hold for review stops after its identification with the pre-run checks in
 `checks`. With `proceed=True` the run goes on; without it, `run_module` answers there with
-`held` true, and the run waits for whoever holds control to proceed. If nobody does, the
-service ends it with its controlled stop once nobody has held control for its timeout.
+`held` true, and the run waits for whoever holds control to proceed. Closing the connection
+gives control back; if no client takes control within the service's timeout (`timeout_s` of
+`session.state`, 30 s by default), the service ends the run with its controlled stop
+(`safe_stop`).
 
 The outcome summary is read from the run folder's `end.json` (`docs/run-folder.md`, "The
 Outcome"). It is reachable only when the folder is on the computer the script runs on;
@@ -111,8 +113,9 @@ TLS 1.3 context to pass as `ssl=`.
 ### The Agent Seat
 
 `seat_hand_off`, `seat_take_back`, `seat_request`, `seat_approve`, `seat_decline`, `seat_why`
-and `seat_setup_ready` send the agent seat's methods with the params given. They need a station
-whose control service has the agent seat; any other answers `unknown_method`.
+and `seat_setup_ready` each send the agent seat's method of that name, with the params given
+and nothing checked by the client. They are answered on a station with the agent seat; see the
+protocol description for their params and answers. Any other station answers `unknown_method`.
 
 ## The Command Line
 
@@ -163,6 +166,14 @@ $ hertzforge client --service analysis --text ops
 `run` claims control unless `--no-claim`, which waits up to `--seat-wait` seconds for the seat
 to be handed to its connection. Without `--proceed` it stops at the review hold, the run held,
 and exits 5.
+
+A `run` that ends with its run still live (held at review, exit 5; `--run-timeout` passed, exit
+6; interrupted, 130) does not stop the run, but it closes its connection, and a clean close
+gives control back. Unless a client takes control within the service's timeout (`timeout_s` of
+`session.state`, 30 s by default), the service then ends the run with its controlled stop,
+outcome `safe_stop`. The command says so, with the timeout the service gave, and in JSON adds
+`left_running` (`orphan_timeout_s`, `message`) to a held run's result. To keep a run held for a
+person, hold control from a connection that stays open (`claim`, or the library).
 
 ### Exit Status
 

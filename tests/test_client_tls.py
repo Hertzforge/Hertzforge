@@ -138,3 +138,16 @@ def test_the_command_line_connects_with_its_certificate_options(certificates, ca
     with pytest.raises(SystemExit) as usage:
         main(['--cert', str(cert), 'state'])
     assert usage.value.code == 2
+
+
+def test_tls_options_that_cannot_make_a_context_are_a_usage_error(certificates, tmp_path):
+    cert, key = certificates['agent']
+    url = 'wss://127.0.0.1:9/'
+    for argv in (['--url', url, '--key', str(key), 'state'],
+                 ['--url', url, '--server-cert', str(tmp_path / 'missing.pem'), 'state'],
+                 ['--url', url, '--cert', str(key), 'state'],
+                 ['--url', 'ws://127.0.0.1:9/', '--cert', str(cert), '--key', str(key),
+                  'state']):
+        with pytest.raises(SystemExit) as usage:
+            main(argv)
+        assert usage.value.code == 2, argv

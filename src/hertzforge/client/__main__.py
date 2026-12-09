@@ -13,8 +13,15 @@ Exit status:
 - 3: the service could not be reached, did not greet as ``sds/1``, or the connection was lost
 - 4: ``run``: the run ended, other than ``completed``
 - 5: ``run``: the run is held at the review hold (no ``--proceed``)
-- 6: no answer in time (``--timeout``), or the seat was not handed over in time
+- 6: no answer in time (``--timeout``, ``--run-timeout``), or the seat was not handed over in
+  time
 - 130: interrupted
+
+A ``run`` that ends with its run still live (exit 5, 6 or 130) closes its connection, and a
+clean close gives control back. The run is not stopped then; but unless a client takes control
+within the service's timeout (``timeout_s`` of ``session.state``, 30 s by default), the service
+ends it with its controlled stop, outcome ``safe_stop`` (``schema/PROTOCOL.md``, "Controller
+and Observers").
 """
 
 from __future__ import annotations
@@ -30,7 +37,7 @@ from typing import Any
 
 import numpy as np
 
-from .core import URLS, Client, ConnectionProblem, ServiceError
+from .core import URLS, Client, ConnectionProblem, ServiceError, certificate_sha256, tls_context
 from .runs import MODULES, run_module
 
 OK, SERVICE_ERROR, USAGE, CONNECTION, RUN_NOT_COMPLETED, RUN_HELD, TIMED_OUT = range(7)
@@ -41,6 +48,22 @@ class _Usage(Exception):
     pass
 
 
+#: what happens to a run a `run` command leaves live, for --help
+LEFT_RUNNING_HELP = ('A run that run leaves live (exit 5, 6 or 130) is not stopped by it, but the '
+                     'command\'s connection closes, which gives control back: unless a client '
+                     'takes control within the service\'s timeout (30 s by default), the '
+                     'service ends the run with its controlled stop (safe_stop).')
+
+
+def left_running(timeout_s: Any) -> str:
+    """What happens to a run the command leaves live, with the service's timeout when known."""
+    within = (f'{timeout_s:g} s' if isinstance(timeout_s, (int, float))
+              else 'the service\'s timeout (30 s by default)')
+    return ('This command closes its connection as it ends, which gives control back: the run '
+            f'is not stopped now, but unless a client takes control within {within}, the '
+            'service ends it with its controlled stop (outcome safe_stop).')
+
+
 def parser() -> argparse.ArgumentParser:
     """The command line's parser."""
     top = argparse.ArgumentParser(
@@ -49,7 +72,7 @@ def parser() -> argparse.ArgumentParser:
                     'the sds/1 protocol. Output is JSON unless --text is given.',
         epilog='Exit status: 0 done; 1 the service answered with an error; 2 usage; 3 not '
                'reached or connection lost; 4 a run ended other than completed; 5 a run held at '
-               'review; 6 no answer in time; 130 interrupted.')
+               'review; 6 no answer in time; 130 interrupted. ' + LEFT_RUNNING_HELP)
     top.add_argument('--service', choices=sorted(URLS),
                      help='which service (default control); with --url, the service the '
                           'address must be')
@@ -105,15 +128,16 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument('--setup', required=True,
                      help='the setup: a JSON file (the module\'s configuration), or @file')
     run.add_argument('--proceed', action='store_true',
-                     help='proceed at the review hold (default: stop there, run held, exit 5)')
+                     help='proceed at the review hold (default: stop there and exit 5, the run '
+                          'held; see the end of --help for what then happens to it)')
     run.add_argument('--no-claim', action='store_true',
                      help='do not claim control: wait for the seat to be handed to this '
                           'connection (see --seat-wait)')
     run.add_argument('--seat-wait', type=float, default=300.0,
                      help='with --no-claim, seconds to wait for the seat (default 300)')
     run.add_argument('--run-timeout', type=float,
-                     help='seconds the run may take before the command gives up following it '
-                          '(the run is left as it is)')
+                     help='seconds the run may take before the command stops following it and '
+                          'exits 6; see the end of --help for what then happens to the run')
     commands.add_parser('ops', help='the analysis service\'s operations (catalog.list)')
     op = commands.add_parser('op', help='run one analysis operation (op.run) on this '
                                         'connection\'s project')
@@ -186,13 +210,14 @@ def main(argv: list[str] | None = None) -> int:
     args = top.parse_args(argv)
     out = _Out(args)
     try:
-        if (args.cert or args.key or args.server_cert) and not args.url:
-            raise _Usage('--cert, --key and --server-cert are for a TLS listener: give its '
-                         'address with --url wss://...')
+        _check_tls(args)
         return asyncio.run(_command(args, out))
     except _Usage as error:
         top.error(str(error))
     except KeyboardInterrupt:
+        if args.command == 'run' and getattr(args, 'started', False):
+            print(f'hertzforge client: interrupted. '
+                  f'{left_running(getattr(args, "orphan_timeout_s", None))}', file=sys.stderr)
         return INTERRUPTED
     except ServiceError as error:
         if out.text:
@@ -202,9 +227,24 @@ def main(argv: list[str] | None = None) -> int:
         return SERVICE_ERROR
     except TimeoutError as error:      # before OSError, which it is a kind of
         return _fail(out, 'timeout', str(error), TIMED_OUT)
-    except (ConnectionProblem, OSError, ValueError) as error:
+    except (ConnectionProblem, OSError) as error:
         return _fail(out, 'connection', str(error), CONNECTION)
     return OK  # pragma: no cover - top.error exits
+
+
+def _check_tls(args: argparse.Namespace) -> None:
+    """Refuse, as a usage error, TLS options that cannot make a context."""
+    if not (args.cert or args.key or args.server_cert):
+        return
+    if not args.url or not args.url.startswith('wss://'):
+        raise _Usage('--cert, --key and --server-cert are for a TLS listener: give its '
+                     'address with --url wss://...')
+    try:
+        tls_context(args.cert, args.key, args.server_cert)
+        if args.server_cert:
+            certificate_sha256(args.server_cert)
+    except (OSError, ValueError) as error:          # ssl.SSLError is an OSError
+        raise _Usage(f'the TLS options cannot be used: {error}') from None
 
 
 def _fail(out: _Out, kind: str, message: str, code: int) -> int:
@@ -346,20 +386,31 @@ async def _run(client: Client, args: argparse.Namespace, out: _Out, *,
                setup: dict[str, Any], **_: Any) -> int:
     if args.no_claim:
         await _wait_for_seat(client, args.seat_wait)
+        args.orphan_timeout_s = (await client.session_state()).get('timeout_s')
     else:
-        await client.claim(args.name)
+        args.orphan_timeout_s = (await client.claim(args.name)).get('timeout_s')
 
     def progress(state: dict[str, Any]) -> None:
         if out.text:
             out.say(f'{state.get("run_id")}: {state.get("state")} ({state.get("phase")})')
 
-    result = await run_module(client, args.module, setup, proceed=args.proceed,
-                              timeout_s=args.run_timeout, on_state=progress)
+    args.started = True
+    try:
+        result = await run_module(client, args.module, setup, proceed=args.proceed,
+                                  timeout_s=args.run_timeout, on_state=progress)
+    except TimeoutError as error:
+        raise TimeoutError(f'{error}. {left_running(args.orphan_timeout_s)}') from None
     if out.text:
         _say_outcome(out, result)
+        if result['held']:
+            out.say(left_running(args.orphan_timeout_s))
     else:
-        out.json({key: result[key] for key in ('module', 'run_id', 'held', 'end', 'checks',
-                                                'record', 'outcome', 'outcome_from')})
+        found = {key: result[key] for key in ('module', 'run_id', 'held', 'end', 'checks',
+                                              'record', 'outcome', 'outcome_from')}
+        if result['held']:
+            found['left_running'] = {'orphan_timeout_s': args.orphan_timeout_s,
+                                     'message': left_running(args.orphan_timeout_s)}
+        out.json(found)
     if result['held']:
         return RUN_HELD
     return OK if (result['end'] or {}).get('outcome') == 'completed' else RUN_NOT_COMPLETED
