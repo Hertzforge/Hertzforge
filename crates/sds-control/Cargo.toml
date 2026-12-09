@@ -146,6 +146,13 @@ rpassword = "7"
 # the system configuration folder.
 seat-test-folder = []
 
+# The admin command's root check (`sds-control seat`: a change is root's alone, so
+# it is refused up front rather than after a prompt). The version and the crate
+# hertzforge-capture already uses; its `user` feature (geteuid) adds no crates.
+# MIT.
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.29", default-features = false, features = ["user"] }
+
 [dev-dependencies]
 # This package with its test feature (see `[features]`).
 sds-control = { path = ".", features = ["seat-test-folder"] }

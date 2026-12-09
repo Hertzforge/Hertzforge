@@ -325,3 +325,103 @@ fn the_built_command_reads_only_the_system_folder() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The built `sds-control seat`, as an account that is not root and with no
+/// system folder made: its arguments are checked before anything else (a mistake
+/// exits 2 and says what is wrong); each change is refused at once (exit 1), with
+/// no prompt, saying it is root's to make and how to run it; `status` reads; and
+/// nothing is made in the system folder. What stays untested here, as it needs
+/// root and the system folder: the binary making that folder (mode 0755, or on
+/// Windows its owner and list), its prompts at the terminal (rpassword reads the
+/// terminal, which a test cannot type into), and its writes. The steps after the
+/// prompts are `seat_admin::run`'s, tested above with a typed console.
+#[cfg(unix)]
+#[test]
+fn the_built_command_checks_its_arguments_and_refuses_a_change_without_root() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    if nix::unistd::geteuid().is_root() {
+        eprintln!("skipped: this test is for an account that is not root");
+        return;
+    }
+    let system = SeatPaths::system();
+    let existed = system.dir().exists();
+    let run = |args: &[&str]| -> (i32, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sds-control"))
+            .arg("seat")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let t0 = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            if t0.elapsed() > Duration::from_secs(30) {
+                let _ = child.kill();
+                panic!("seat {args:?} waited, at a prompt or otherwise");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let out = child.wait_with_output().unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    for (args, says) in [
+        (&["frobnicate"][..], "unknown seat command frobnicate"),
+        (
+            &["enable", "--listen", "nowhere"][..],
+            "is not an address and port",
+        ),
+        (&["enable", "now"][..], "enable takes [--listen"),
+        (&["set-ceiling"][..], "set-ceiling takes one level"),
+        (&["set-ceiling", "9"][..], "9"),
+        (&["add-client", "bench"][..], "add-client takes"),
+        (&["set-password", "extra"][..], "usage: sds-control seat"),
+        (&["status", "extra"][..], "usage: sds-control seat"),
+    ] {
+        let (code, out) = run(args);
+        assert_eq!(code, 2, "{args:?}: {out}");
+        assert!(out.contains(says), "{args:?} says {says:?}: {out}");
+        assert!(
+            !out.contains("only root"),
+            "{args:?}: the arguments first: {out}"
+        );
+    }
+    let fp = "ab".repeat(32);
+    for args in [
+        &["set-password"][..],
+        &["enable"][..],
+        &["enable", "--listen", "127.0.0.1:8794"][..],
+        &["disable"][..],
+        &["set-ceiling", "2"][..],
+        &["add-client", "bench box", &fp, "--ceiling", "1"][..],
+        &["remove-client", "bench box"][..],
+    ] {
+        let (code, out) = run(args);
+        assert_eq!(code, 1, "{args:?}: {out}");
+        assert!(
+            out.contains("which only root may do; nothing was changed")
+                && out.contains(&format!("sudo sds-control seat {}", args.join(" "))),
+            "{args:?} is refused for root's: {out}"
+        );
+        assert!(
+            !out.to_lowercase().contains("password:"),
+            "{args:?} asked for nothing: {out}"
+        );
+    }
+    let (code, out) = run(&["status"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(
+        out.contains(&format!("Setting: {}", system.file().display())),
+        "{out}"
+    );
+    assert_eq!(
+        system.dir().exists(),
+        existed,
+        "nothing was made in the system folder"
+    );
+}

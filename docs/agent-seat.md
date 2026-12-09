@@ -59,7 +59,9 @@ so the agent box must have no login on the station.
 
 Run `sds-control seat` on the station as an administrator: through `sudo` on macOS and Linux
 (`sudo sds-control seat status`), from an administrator prompt on Windows. Every command but
-`status` asks for the Hertzforge admin password at the terminal, with no echo.
+`status` asks for the Hertzforge admin password at the terminal, with no echo. Its arguments are
+checked first; on macOS and Linux a change run without `sudo` is refused at once, before any
+prompt, and nothing is made or changed.
 
 | Command | What it does |
 |---|---|

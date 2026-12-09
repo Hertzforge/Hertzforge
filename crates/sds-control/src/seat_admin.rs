@@ -447,6 +447,30 @@ pub fn main(args: &[String]) -> i32 {
         }
         _ => {}
     }
+    // The arguments first: a mistake is told before anything is made or asked.
+    let command = args[0].as_str();
+    let checked = if command == "status" {
+        no_more(&args[1..], 0)
+    } else {
+        Change::parse(command, &args[1..]).map(|_| ())
+    };
+    if let Err(e) = checked {
+        eprintln!("sds-control seat: {e}");
+        return 2;
+    }
+    // A change is root's alone (the file rules honour no other owner): refused
+    // here, before a prompt, rather than at the first file it cannot write. On
+    // Windows the folder's owner and list below can only be set from an
+    // administrator prompt, and say so.
+    #[cfg(unix)]
+    if command != "status" && !nix::unistd::geteuid().is_root() {
+        eprintln!(
+            "sds-control seat: {command} changes the station's seat setting, which only root \
+             may do; nothing was changed. Run it with sudo: sudo sds-control seat {}",
+            args.join(" ")
+        );
+        return 1;
+    }
     let paths = SeatPaths::system();
     // The folder is made for a change, never for `status`.
     let existed = paths.dir().exists();

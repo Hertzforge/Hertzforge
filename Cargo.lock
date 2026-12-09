@@ -2936,6 +2936,7 @@ dependencies = [
  "hertzforge-station",
  "hertzforge-twr",
  "hertzforge-twr-laws",
+ "nix 0.29.0",
  "password-hash",
  "rcgen",
  "rpassword",
