@@ -49,9 +49,15 @@ No method changes the setting or reads its password hash; it is changed only on 
 `sds-control seat`. A request any of whose string parameters reaches the setting's folder is
 refused `refused` with `reason` `seat_folder`, from any connection: by the folder's name (links and
 `..` followed), by what it is (the same folder or one of its files by another path, such as a
-firmlink or a hard link; on Unix, by device and inode), or as a descriptor or process path
-(`/dev/fd/...`, `/dev/stdin`, `/proc/...`). On Unix a path that exists but cannot be examined
-(no permission) is refused too.
+firmlink, a junction or a hard link; by device and inode on Unix, by volume serial number and file
+index on Windows), or as a descriptor or process path (`/dev/fd/...`, `/dev/stdin`, `/proc/...`).
+On Windows a share or device path (`\\host\share\...`, `\\localhost\C$\...`, `\\?\...`,
+`\\.\...`, `\??\...`) is refused outright. A path that exists but cannot be examined (no
+permission), and every path while the folder cannot be listed, is refused too. Only strings that
+could name a file are looked at (one with `/`, `\`, `:` or `.` in it, or starting with `~`), and
+not at all for the stops and aborts, which take no path (`sim.stop`, every `<kind>.stop` and
+`<kind>.abort`, `modal_test.drive_stop`, `modal_test.end`). The look runs off the service's
+event threads; a request whose paths are not checked within 5 s is refused `seat_folder` as well.
 
 Every run's log names the setting at the start: an entry of `kind` `seat`, text "agent seat: on,
 site ceiling <n>, <k> installed clients" or "agent seat: off" (with the reason a setting file is not

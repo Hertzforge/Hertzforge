@@ -355,9 +355,7 @@ fn check_rules(paths: &SeatPaths, path: &Path, what: &str, private: bool) -> Res
     #[cfg(windows)]
     {
         let _ = paths;
-        // The password file's list is the administrators' to read: the service, as
-        // another account, sees only that the file is there; the folder's list
-        // keeps anyone else from making it.
+        // The password file's list has its own rule ([`password_file_there`]).
         if !private {
             crate::seat_acl::rules(hertzforge_capture::winsec::read(path))
                 .map_err(|why| format!("its {what} {} {why}", path.display()))?;
@@ -392,14 +390,18 @@ pub fn read(paths: &SeatPaths) -> Result<Option<Setting>, String> {
         .map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
     let mut setting = Setting::parse(&text)
         .map_err(|e| format!("{} is not a seat setting: {e}", file.display()))?;
-    setting.password_set = password_file_there(paths)?;
+    setting.password_set = password_file_there(paths, false)?;
     Ok(Some(setting))
 }
 
 /// Whether the admin password file is there, as the file rules allow it (owner
-/// root, a plain file, readable and writable by root alone). Its contents are not
-/// read: the service runs as another account and has no use for the hash.
-fn password_file_there(paths: &SeatPaths) -> Result<bool, String> {
+/// root, a plain file, readable and writable by root alone; on Windows owned by
+/// Administrators or SYSTEM and readable by them alone). Its contents are not
+/// read: the service runs as another account and has no use for the hash. On
+/// Windows the service may be kept from reading the file's list by that very
+/// list; it then relies on the admin command (`admin`), which must read it and
+/// checks it before each change ([`crate::seat_acl::private_rules`]).
+fn password_file_there(paths: &SeatPaths, admin: bool) -> Result<bool, String> {
     let file = paths.password();
     match std::fs::symlink_metadata(&file) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -410,6 +412,11 @@ fn password_file_there(paths: &SeatPaths) -> Result<bool, String> {
         Ok(_) => {}
     }
     check_rules(paths, &file, "password file", true)?;
+    #[cfg(windows)]
+    crate::seat_acl::private_rules(hertzforge_capture::winsec::read(&file), admin)
+        .map_err(|why| format!("its password file {} {why}", file.display()))?;
+    #[cfg(not(windows))]
+    let _ = admin;
     Ok(true)
 }
 
@@ -417,7 +424,7 @@ fn password_file_there(paths: &SeatPaths) -> Result<bool, String> {
 /// before the first `set-password`; refused when the file breaks the rules or holds
 /// no Argon2id hash.
 pub fn read_password(paths: &SeatPaths) -> Result<Option<String>, String> {
-    if !password_file_there(paths)? {
+    if !password_file_there(paths, true)? {
         return Ok(None);
     }
     let file = paths.password();
@@ -547,9 +554,10 @@ pub struct SeatLive(Arc<Live>);
 struct Live {
     summary: RwLock<SeatSummary>,
     folder: std::sync::OnceLock<PathBuf>,
-    /// The identities (device, inode) of the folder and of each entry in it, as
-    /// last listed ([`SeatLive::refresh_identities`]).
-    identities: RwLock<Vec<(u64, u64)>>,
+    /// The identities of the folder and of each entry in it, as last listed
+    /// ([`SeatLive::refresh_identities`]); `None` when the folder is there but
+    /// could not be listed in full, and the guard refuses every path.
+    identities: RwLock<Option<Vec<FileId>>>,
     /// Told of each change ([`SeatLive::subscribe`]): the open run records.
     subscribers: std::sync::Mutex<Vec<(u64, Subscriber)>>,
     next_subscriber: std::sync::atomic::AtomicU64,
@@ -652,7 +660,7 @@ impl SeatLive {
         }
     }
 
-    fn identities(&self) -> Vec<(u64, u64)> {
+    fn identities(&self) -> Option<Vec<FileId>> {
         match self.0.identities.read() {
             Ok(v) => v.clone(),
             Err(p) => p.into_inner().clone(),
@@ -661,19 +669,29 @@ impl SeatLive {
 
     /// Whether `text`, read as a path, reaches the setting's folder or anything in
     /// it. No protocol method reads or writes there: not the setting, its password
-    /// or audit file, or the station's key. Three passes, any one of which refuses:
+    /// or audit file, or the station's key. Blocking (it examines the file
+    /// system): the service runs it off its async threads. Four passes, any one
+    /// of which refuses:
     ///
-    /// 1. The path as written, and its longest existing part resolved (links and
+    /// 1. On Windows, a path in a namespace the guard does not follow: a share
+    ///    (`\\localhost\C$\...`) or a device or verbatim path (`\\?\...`,
+    ///    `\\.\...`, `\??\...`), refused outright.
+    /// 2. The path as written, and its longest existing part resolved (links and
     ///    `..` followed), against the folder's name.
-    /// 2. A descriptor or process path (`/dev/fd/...`, `/dev/stdin`, `/proc/...`),
+    /// 3. A descriptor or process path (`/dev/fd/...`, `/dev/stdin`, `/proc/...`),
     ///    which names an open file rather than a place.
-    /// 3. On Unix, the identity (device, inode) of the path and of each existing
-    ///    folder above it, against the folder's and its entries'. A path that
-    ///    exists but cannot be examined (no permission, say) is refused too.
+    /// 4. The identity of the path and of each existing folder above it, against
+    ///    the folder's and its entries' ([`FileId`]): a hard link, a firmlink, a
+    ///    junction or another mount of the volume is known by what it is. A path
+    ///    that exists but cannot be examined (no permission, say) is refused, and
+    ///    so is every path while the folder cannot be listed.
     pub fn guards(&self, text: &str) -> bool {
         let Some(dir) = self.0.folder.get() else {
             return false;
         };
+        if cfg!(windows) && names_a_namespace(text) {
+            return true;
+        }
         let path = Path::new(text);
         // The longest part of the path that exists, resolved; the rest as written.
         let mut head = path.to_path_buf();
@@ -705,12 +723,43 @@ impl SeatLive {
         if names_a_descriptor(path) || names_a_descriptor(&full) {
             return true;
         }
-        #[cfg(unix)]
-        {
-            reaches_by_identity(path, &self.identities())
-        }
-        #[cfg(not(unix))]
-        false
+        let Some(ids) = self.identities() else {
+            return true;
+        };
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            match std::env::current_dir() {
+                Ok(c) => c.join(path),
+                Err(_) => return true,
+            }
+        };
+        reaches_by_identity(&abs, &ids, file_id)
+    }
+}
+
+/// Whether `text` could name a file, so the guard must look at it: it has a
+/// separator (`/`, or `\` and a drive's `:` for Windows), or begins with `.` or
+/// `~`, or has a dot in it (`seat.json`). A plain word (`random`, `Walker`, a
+/// note) is not looked at. Such a word resolves against the service's working
+/// folder, which only an administrator could fill with a link into the seat
+/// folder.
+pub fn looks_like_a_path(text: &str) -> bool {
+    text.contains(['/', '\\', ':', '.']) || text.starts_with('~')
+}
+
+/// A Windows path in a namespace the guard does not follow: two separators first
+/// (a share, `\\host\share`, which reaches this machine's own folders through
+/// `\\localhost\C$`; a device or verbatim path, `\\.\` or `\\?\`, with
+/// `\\?\GLOBALROOT\` among them) or the object manager's `\??\`. Either
+/// separator counts, as Windows takes both.
+pub fn names_a_namespace(text: &str) -> bool {
+    let sep = |c: char| c == '\\' || c == '/';
+    let mut c = text.chars();
+    match (c.next(), c.next(), c.next(), c.next()) {
+        (Some(a), Some(b), _, _) if sep(a) && sep(b) => true,
+        (Some(a), Some('?'), Some('?'), Some(d)) => sep(a) && sep(d),
+        _ => false,
     }
 }
 
@@ -725,56 +774,105 @@ fn names_a_descriptor(path: &Path) -> bool {
             .any(|p| path == Path::new(p))
 }
 
-/// The identities of `dir` and of each entry in it (links not followed: a link in
-/// the folder is not the file it names). Empty when the folder is not there.
-fn identities_in(dir: &Path) -> Vec<(u64, u64)> {
+/// What a file is, whatever name it is reached by: (device, inode) on Unix; on
+/// Windows (volume serial number, file index), read through
+/// `hertzforge_capture::winsec::file_id`.
+pub type FileId = (u64, u64);
+
+/// The identity of the file or folder at `path`, links followed.
+fn file_id(path: &Path) -> std::io::Result<FileId> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        let mut out = Vec::new();
-        let Ok(m) = std::fs::metadata(dir) else {
-            return out;
-        };
-        out.push((m.dev(), m.ino()));
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for e in entries.flatten() {
-                if let Ok(m) = std::fs::symlink_metadata(e.path()) {
-                    out.push((m.dev(), m.ino()));
-                }
-            }
-        }
-        out
+        std::fs::metadata(path).map(|m| (m.dev(), m.ino()))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = dir;
-        Vec::new()
+        hertzforge_capture::winsec::file_id(path, true)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(std::io::ErrorKind::Unsupported.into())
     }
 }
 
-/// Whether `path`, or a folder above it, is the seat folder or one of its entries
-/// by identity. Paths that cannot name a file (no such file, too long a name)
-/// reach nothing; a path that cannot be examined for any other reason (no
-/// permission, a loop of links) is taken to reach the folder.
-#[cfg(unix)]
-fn reaches_by_identity(path: &Path, ids: &[(u64, u64)]) -> bool {
+/// The identity of the entry at `path`, a link itself and not what it names (a
+/// link in the folder is not the file it names).
+fn entry_id(path: &Path) -> std::io::Result<FileId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()))
+    }
+    #[cfg(windows)]
+    {
+        hertzforge_capture::winsec::file_id(path, false)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// The identities of `dir` and of each entry in it. Empty when the folder is not
+/// there; `None` when it is but it or an entry could not be examined (an entry
+/// gone between the listing and the look, a file just renamed into place, is
+/// passed over).
+fn identities_in(dir: &Path) -> Option<Vec<FileId>> {
+    if cfg!(not(any(unix, windows))) {
+        return Some(Vec::new());
+    }
+    let entries = std::fs::read_dir(dir).map(|e| e.map(|e| e.map(|e| e.path())));
+    identities_from(dir, entries, file_id, entry_id)
+}
+
+/// [`identities_in`] from a listing and the two lookups, which tests stand in for.
+fn identities_from<I>(
+    dir: &Path,
+    listing: std::io::Result<I>,
+    id_of: impl Fn(&Path) -> std::io::Result<FileId>,
+    entry_of: impl Fn(&Path) -> std::io::Result<FileId>,
+) -> Option<Vec<FileId>>
+where
+    I: Iterator<Item = std::io::Result<PathBuf>>,
+{
+    use std::io::ErrorKind::NotFound;
+    let mut out = Vec::new();
+    match id_of(dir) {
+        Ok(id) => out.push(id),
+        Err(e) if e.kind() == NotFound => return Some(out),
+        Err(_) => return None,
+    }
+    for entry in listing.ok()? {
+        match entry_of(&entry.ok()?) {
+            Ok(id) => out.push(id),
+            Err(e) if e.kind() == NotFound => {}
+            Err(_) => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Whether the absolute `path`, or a folder above it, is the seat folder or one
+/// of its entries by identity (`id_of`, links followed). Paths that cannot name a
+/// file (no such file, too long a name) reach nothing; a path that cannot be
+/// examined for any other reason (no permission, a loop of links, a device that
+/// has no identity) is taken to reach the folder.
+fn reaches_by_identity(
+    path: &Path,
+    ids: &[FileId],
+    id_of: impl Fn(&Path) -> std::io::Result<FileId>,
+) -> bool {
     use std::io::ErrorKind;
-    use std::os::unix::fs::MetadataExt;
     if ids.is_empty() {
         return false;
     }
-    let abs = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        match std::env::current_dir() {
-            Ok(c) => c.join(path),
-            Err(_) => return true,
-        }
-    };
-    let mut at = Some(abs.as_path());
+    let mut at = Some(path);
     while let Some(p) = at {
-        match std::fs::metadata(p) {
-            Ok(m) if ids.contains(&(m.dev(), m.ino())) => return true,
+        match id_of(p) {
+            Ok(id) if ids.contains(&id) => return true,
             Ok(_) => {}
             Err(e)
                 if matches!(
@@ -1232,6 +1330,172 @@ mod tests {
         assert!(!live.guards("/tmp"));
         std::fs::remove_dir_all(dir).unwrap();
         std::fs::remove_dir_all(other).unwrap();
+    }
+
+    /// The identity walk, with the file system stood in for: any name whose
+    /// identity, or whose folder's, is the seat folder's or an entry's is reached;
+    /// a name that is not there reaches nothing; one that cannot be examined is
+    /// taken to reach it. The same code reads (device, inode) on Unix and (volume
+    /// serial, file index) on Windows.
+    #[test]
+    fn the_identity_walk_compares_what_files_are() {
+        use std::collections::HashMap;
+        use std::io::{Error, ErrorKind};
+        let root = std::env::temp_dir();
+        let seat = (7, 100);
+        let file = (7, 101);
+        let ids = vec![seat, file];
+        let mut fs: HashMap<PathBuf, Result<FileId, ErrorKind>> = HashMap::new();
+        fs.insert(root.clone(), Ok((7, 1)));
+        fs.insert(root.join("share"), Ok((7, 2)));
+        fs.insert(root.join("share").join("hardlink"), Ok(file));
+        fs.insert(root.join("junction"), Ok(seat));
+        fs.insert(root.join("other.csv"), Ok((7, 3)));
+        fs.insert(root.join("locked"), Err(ErrorKind::PermissionDenied));
+        fs.insert(root.join("device"), Err(ErrorKind::Unsupported));
+        fs.insert(
+            root.join("other.csv").join("x"),
+            Err(ErrorKind::NotADirectory),
+        );
+        fs.insert(root.join("same serial"), Ok((8, 100)));
+        let lookup = |p: &Path| -> std::io::Result<FileId> {
+            match fs.get(p) {
+                Some(Ok(id)) => Ok(*id),
+                Some(Err(k)) => Err(Error::from(*k)),
+                None => Err(ErrorKind::NotFound.into()),
+            }
+        };
+        let reach = |p: PathBuf| reaches_by_identity(&p, &ids, lookup);
+        assert!(reach(root.join("share").join("hardlink")), "a hard link");
+        assert!(reach(root.join("junction")), "the folder by another name");
+        assert!(
+            reach(root.join("junction").join("new.json")),
+            "a new file there"
+        );
+        assert!(reach(root.join("locked").join("x")), "cannot tell: refused");
+        assert!(reach(root.join("device")), "no identity: refused");
+        assert!(!reach(root.join("other.csv")));
+        assert!(!reach(root.join("other.csv").join("x")));
+        assert!(!reach(root.join("share").join("nothing").join("here")));
+        assert!(!reach(root.join("same serial")), "both halves must agree");
+        assert!(!reaches_by_identity(&root.join("junction"), &[], lookup));
+    }
+
+    /// The folder's listing: it and each entry, entries gone meanwhile passed
+    /// over; nothing when there is no folder; and `None` (refuse every path) when
+    /// the folder or an entry cannot be examined or the listing fails.
+    #[test]
+    fn the_folder_listing_fails_closed() {
+        use std::io::{Error, ErrorKind};
+        let dir = std::env::temp_dir().join("seat");
+        let ok = |id: FileId| move |_: &Path| -> std::io::Result<FileId> { Ok(id) };
+        let fail =
+            |k: ErrorKind| move |_: &Path| -> std::io::Result<FileId> { Err(Error::from(k)) };
+        let list =
+            |names: &[&str]| -> std::io::Result<std::vec::IntoIter<std::io::Result<PathBuf>>> {
+                Ok(names
+                    .iter()
+                    .map(|n| Ok(dir.join(n)))
+                    .collect::<Vec<_>>()
+                    .into_iter())
+            };
+        let entry = |p: &Path| -> std::io::Result<FileId> {
+            match p.file_name().and_then(|n| n.to_str()) {
+                Some("seat.json") => Ok((1, 2)),
+                Some("gone") => Err(ErrorKind::NotFound.into()),
+                Some("locked") => Err(ErrorKind::PermissionDenied.into()),
+                _ => Ok((1, 9)),
+            }
+        };
+        assert_eq!(
+            identities_from(&dir, list(&["seat.json", "gone"]), ok((1, 1)), entry),
+            Some(vec![(1, 1), (1, 2)])
+        );
+        assert_eq!(
+            identities_from(&dir, list(&[]), fail(ErrorKind::NotFound), entry),
+            Some(vec![])
+        );
+        assert_eq!(
+            identities_from(&dir, list(&[]), fail(ErrorKind::PermissionDenied), entry),
+            None
+        );
+        assert_eq!(
+            identities_from(&dir, list(&["seat.json", "locked"]), ok((1, 1)), entry),
+            None
+        );
+        let broken: std::io::Result<std::vec::IntoIter<std::io::Result<PathBuf>>> =
+            Err(ErrorKind::PermissionDenied.into());
+        assert_eq!(identities_from(&dir, broken, ok((1, 1)), entry), None);
+        let bad_entry: std::io::Result<std::vec::IntoIter<std::io::Result<PathBuf>>> =
+            Ok(vec![Err(ErrorKind::Other.into())].into_iter());
+        assert_eq!(identities_from(&dir, bad_entry, ok((1, 1)), entry), None);
+    }
+
+    /// While the folder cannot be listed, the guard refuses every path.
+    #[test]
+    fn the_guard_refuses_every_path_while_the_folder_cannot_be_listed() {
+        let dir = scratch("unlisted");
+        let live = SeatLive::new();
+        live.set_folder(&dir);
+        let other = scratch("unlisted elsewhere")
+            .join("profile.csv")
+            .display()
+            .to_string();
+        assert!(!live.guards(&other));
+        *live.0.identities.write().unwrap() = None;
+        assert!(live.guards(&other));
+    }
+
+    /// The Windows forms refused outright: shares (the local disks by
+    /// `\\localhost\C$`), device and verbatim paths, the object manager's, with
+    /// either separator; and the ones that are not.
+    #[test]
+    fn windows_namespace_forms_are_known() {
+        for refused in [
+            r"\\localhost\C$\ProgramData\Hertzforge\seat.json",
+            r"\\127.0.0.1\c$\ProgramData",
+            r"\\?\C:\ProgramData\Hertzforge",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume3\ProgramData",
+            r"\\.\C:\ProgramData",
+            r"\??\C:\ProgramData",
+            r"//localhost/C$/ProgramData",
+            r"\/?/C:",
+            r"/??/C:/ProgramData",
+        ] {
+            assert!(names_a_namespace(refused), "{refused}");
+        }
+        for passed in [
+            r"C:\ProgramData\Hertzforge",
+            r"\ProgramData",
+            r"C:profile.csv",
+            r"?",
+            r"\?",
+            "",
+            "random",
+        ] {
+            assert!(!names_a_namespace(passed), "{passed}");
+        }
+    }
+
+    /// Strings the guard looks at, and plain words it does not.
+    #[test]
+    fn only_strings_that_could_name_a_file_are_looked_at() {
+        for path in [
+            "/etc/x",
+            "seat.json",
+            "..",
+            ".",
+            "~root",
+            r"C:\x",
+            r"C:x",
+            r"a\b",
+            "dir/",
+        ] {
+            assert!(looks_like_a_path(path), "{path}");
+        }
+        for word in ["random", "Walker", "ramp_plateau", "a long note", "", "40"] {
+            assert!(!looks_like_a_path(word), "{word}");
+        }
     }
 
     #[test]

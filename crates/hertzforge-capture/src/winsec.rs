@@ -30,7 +30,7 @@ pub struct Security {
 }
 
 #[cfg(windows)]
-pub use imp::{read, set};
+pub use imp::{file_id, read, set};
 
 #[cfg(windows)]
 mod imp {
@@ -38,7 +38,7 @@ mod imp {
     use std::io;
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
-    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Security::Authorization::{
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
         GetNamedSecurityInfoW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
@@ -47,6 +47,11 @@ mod imp {
         GetAce, GetSecurityDescriptorDacl, GetSecurityDescriptorOwner, ACCESS_ALLOWED_ACE,
         ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
         PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
     };
 
     fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
@@ -214,5 +219,56 @@ mod imp {
             return Err(io::Error::from_raw_os_error(err as i32));
         }
         Ok(())
+    }
+    /// An open file or folder, closed when dropped.
+    struct Handle(HANDLE);
+
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: the handle was opened by `file_id` and is closed once.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// The identity of the file or folder at `path`: its volume's serial number
+    /// and its file index, the same for every name it has (a hard link, a
+    /// junction or mapped drive to its folder, another spelling of the path).
+    /// `follow`: the file a link or junction names, else the link itself. Opened
+    /// for its attributes alone, with backup semantics so a folder opens too, and
+    /// shared every way, so no one else's use of it is disturbed.
+    pub fn file_id(path: &Path, follow: bool) -> io::Result<(u64, u64)> {
+        let name = wide(path.as_os_str());
+        let flags = if follow {
+            FILE_FLAG_BACKUP_SEMANTICS
+        } else {
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+        };
+        // SAFETY: `name` is NUL-terminated and outlives the call; no security
+        // attributes or template are passed (null).
+        let h = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                std::ptr::null(),
+                OPEN_EXISTING,
+                flags,
+                std::ptr::null_mut(),
+            )
+        };
+        if h == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let h = Handle(h);
+        // SAFETY: plain data, all zeros is a valid value.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `h` is open; `info` is a valid out-pointer.
+        if unsafe { GetFileInformationByHandle(h.0, &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok((
+            u64::from(info.dwVolumeSerialNumber),
+            (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+        ))
     }
 }

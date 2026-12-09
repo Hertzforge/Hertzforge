@@ -40,13 +40,19 @@ cannot be read, or that has an entry of a kind the service does not read, is ref
 `sds-control seat` gives the folder that owner and list each time it changes anything:
 Administrators and SYSTEM in full, Users to read, nothing inherited from `C:\ProgramData` (which
 lets Users add files to its folders). `seat_admin_password` has a list of its own, Administrators
-and SYSTEM alone; the service only sees that it is there. The station key there is readable by
+and SYSTEM alone: owned by one of them, and no entry may let anyone else read it either.
+`sds-control seat` checks that list before every change and refuses to change anything while it
+is wrong or cannot be read. The service checks it too when it can read it; when that very list
+keeps the service out, the service relies on the admin command's check at each change. The station key there is readable by
 Users; on Windows give it a list of its own if other people log in to the station.
 
 No protocol method changes the setting or reads the password hash, and no method reads or writes
 anything in the folder, whatever path it is given: the service knows the folder and its files by
 what they are, not only by their names, so another path to them (a firmlink such as
-`/System/Volumes/Data/Library/...` on macOS, a hard link, `/dev/fd/...`) is refused as well. Anyone with administrator rights on the station can change the setting,
+`/System/Volumes/Data/Library/...` on macOS, a hard link, a junction, `/dev/fd/...`) is refused as
+well; on Windows so is any share or device path (`\\localhost\C$\...`, `\\?\GLOBALROOT\...`).
+A plain word with no `/`, `\`, `:` or `.` in it is not looked at; it would reach the folder only
+through a link in the service's working folder, which only an administrator can make. Anyone with administrator rights on the station can change the setting,
 so the agent box must have no login on the station.
 
 ## Changing It

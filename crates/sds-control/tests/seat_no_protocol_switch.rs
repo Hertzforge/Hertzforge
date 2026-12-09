@@ -275,7 +275,9 @@ async fn no_protocol_method_changes_the_seat_setting() {
             &hash,
             &bench.fingerprint,
         );
-        if set.ends_with("paths") {
+        // A stop or abort takes no path and is not looked at
+        // (`pathless_calls_take_no_parameters` below).
+        if set.ends_with("paths") && !sds_control::server::PATHLESS_METHODS.contains(&method) {
             assert_eq!(
                 a["error"]["reason"], "seat_folder",
                 "{method} ({by}, {set}) was not refused for the seat folder: {a}"
@@ -476,5 +478,22 @@ fn only_the_station_side_command_writes_the_setting() {
                 f.display()
             );
         }
+    }
+}
+
+/// The stops and aborts the seat-folder guard does not look at take nothing from
+/// their parameters: each one's dispatch arm, on one line, passes no `params`.
+#[test]
+fn pathless_calls_take_no_parameters() {
+    let text = std::fs::read_to_string(src().join("server.rs")).unwrap();
+    for method in sds_control::server::PATHLESS_METHODS {
+        let arm = format!("\"{method}\" =>");
+        let lines: Vec<&str> = text.lines().filter(|l| l.contains(&arm)).collect();
+        assert_eq!(lines.len(), 1, "{method}: one dispatch arm on one line");
+        let line = lines[0];
+        assert!(
+            line.trim_end().ends_with(',') && !line.contains("params"),
+            "{method} reads its parameters, so the guard must look at them: {line}"
+        );
     }
 }

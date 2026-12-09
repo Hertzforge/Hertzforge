@@ -108,6 +108,44 @@ const ARM_WAIT: Duration = Duration::from_secs(120);
 /// How often the shutdown looks whether the run it stopped has ended.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
+/// The calls that end or stop a run. None takes a path, and none waits on the
+/// seat-folder guard ([`Service::refuse_seat_paths`]): stopping is never delayed
+/// by a look at the file system.
+pub const PATHLESS_METHODS: [&str; 32] = [
+    "sim.stop",
+    "random.stop",
+    "random.abort",
+    "mimo_random.stop",
+    "mimo_random.abort",
+    "shock.stop",
+    "shock.abort",
+    "srs.stop",
+    "srs.abort",
+    "mimo_shock.stop",
+    "mimo_shock.abort",
+    "mimo_sine.stop",
+    "mimo_sine.abort",
+    "mimo_twr.stop",
+    "mimo_twr.abort",
+    "sine.stop",
+    "sine.abort",
+    "mixed.stop",
+    "mixed.abort",
+    "mimo_mixed.stop",
+    "mimo_mixed.abort",
+    "explorer.stop",
+    "explorer.abort",
+    "playback.stop",
+    "playback.abort",
+    "modal_test.drive_stop",
+    "modal_test.end",
+    "modal_test.abort",
+    "recorder.stop",
+    "recorder.abort",
+    "twr.stop",
+    "twr.abort",
+];
+
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
 pub(crate) const DRIVE_METHODS: [&str; 83] = [
@@ -2390,7 +2428,7 @@ impl Service {
         method: &str,
         params: &Map<String, Value>,
     ) -> Result<(Value, Arrays), MethodError> {
-        self.refuse_seat_paths(params)?;
+        self.refuse_seat_paths(method, params).await?;
         let _gate = if DRIVE_METHODS.contains(&method) {
             let gate = self.drive_gate.read().await;
             if self.closing.load(Ordering::SeqCst) {
@@ -2732,7 +2770,7 @@ impl Service {
                 self.modal_test_call(conn, "target_from_hit", params).await
             }
             "modal_test.drive_start" => self.modal_test_call(conn, "drive_start", params).await,
-            "modal_test.drive_stop" => self.modal_test_call(conn, "drive_stop", params).await,
+            "modal_test.drive_stop" => self.modal_test_call(conn, "drive_stop", &Map::new()).await,
             "modal_test.sim_hit" => self.modal_test_call(conn, "sim_hit", params).await,
             "modal_test.end" => self.modal_test_end(conn, false).await,
             "modal_test.abort" => self.modal_test_end(conn, true).await,

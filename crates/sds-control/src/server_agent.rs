@@ -9,7 +9,34 @@ use crate::protocol::{ErrorCode, MethodError};
 use crate::seat_setting::SeatSummary;
 use serde_json::{Map, Value};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
+
+/// How long the seat-folder check of one call's paths may take before the call is
+/// refused ([`Service::refuse_seat_paths`]).
+pub const GUARD_WAIT: Duration = Duration::from_secs(5);
+
+/// What the seat-folder check of a call's paths found.
+#[derive(Debug, PartialEq, Eq)]
+enum Guarded {
+    Clear,
+    Reaches,
+    /// Not checked in time, or the check failed: refused as if it reached.
+    Unchecked,
+}
+
+/// The answer of the check `task` (true: a path reaches the folder), or
+/// [`Guarded::Unchecked`] when it does not come within `wait` or the task fails.
+async fn guard_within(
+    wait: Duration,
+    task: impl std::future::Future<Output = Result<bool, tokio::task::JoinError>>,
+) -> Guarded {
+    match tokio::time::timeout(wait, task).await {
+        Ok(Ok(false)) => Guarded::Clear,
+        Ok(Ok(true)) => Guarded::Reaches,
+        Ok(Err(_)) | Err(_) => Guarded::Unchecked,
+    }
+}
 
 /// Ends when the seat setting no longer admits the connection's agent client `agent`
 /// (the seat off, the client removed or reinstalled under another name or ceiling),
@@ -63,28 +90,54 @@ impl Service {
 
     /// Refuse a request any of whose parameters names a path in the seat setting's
     /// folder (`seat_folder`): no method reads the setting, its audit file or the
-    /// station's key, or writes there, whatever file it takes.
-    pub(super) fn refuse_seat_paths(&self, params: &Map<String, Value>) -> Result<(), MethodError> {
+    /// station's key, or writes there, whatever file it takes. A stop or abort
+    /// ([`super::PATHLESS_METHODS`]) is not looked at; of the rest, only strings
+    /// that could name a file ([`crate::seat_setting::looks_like_a_path`]), and
+    /// those on a blocking thread: a call whose paths are not checked within
+    /// [`GUARD_WAIT`] (a file system that hangs) is refused.
+    pub(super) async fn refuse_seat_paths(
+        &self,
+        method: &str,
+        params: &Map<String, Value>,
+    ) -> Result<(), MethodError> {
         let Some(live) = self.opts.record.seat.as_ref() else {
             return Ok(());
         };
-        fn names(live: &crate::seat_setting::SeatLive, v: &Value) -> bool {
+        if super::PATHLESS_METHODS.contains(&method) {
+            return Ok(());
+        }
+        fn texts(v: &Value, out: &mut Vec<String>) {
             match v {
-                Value::String(s) => live.guards(s),
-                Value::Array(a) => a.iter().any(|v| names(live, v)),
-                Value::Object(o) => o.values().any(|v| names(live, v)),
-                _ => false,
+                Value::String(s) if crate::seat_setting::looks_like_a_path(s) => {
+                    out.push(s.clone())
+                }
+                Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
+                Value::Object(o) => o.values().for_each(|v| texts(v, out)),
+                _ => {}
             }
         }
-        if params.values().any(|v| names(live, v)) {
-            return Err(MethodError::named(
+        let mut found = Vec::new();
+        params.values().for_each(|v| texts(v, &mut found));
+        if found.is_empty() {
+            return Ok(());
+        }
+        let live = live.clone();
+        let check = tokio::task::spawn_blocking(move || found.iter().any(|t| live.guards(t)));
+        match guard_within(GUARD_WAIT, check).await {
+            Guarded::Clear => Ok(()),
+            Guarded::Reaches => Err(MethodError::named(
                 ErrorCode::Refused,
                 "seat_folder",
                 "That path is in the station's seat setting folder, which no method reads or \
                  writes.",
-            ));
+            )),
+            Guarded::Unchecked => Err(MethodError::named(
+                ErrorCode::Refused,
+                "seat_folder",
+                "That path could not be checked against the station's seat setting folder in \
+                 time, so it is refused.",
+            )),
         }
-        Ok(())
     }
 
     /// Say a change of the seat setting to every connection (`seat.setting`).
@@ -92,5 +145,29 @@ impl Service {
         let mut data = summary.facts();
         data["text"] = summary.words().into();
         self.emit("seat.setting", data);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The check's answer when it comes in time; a refusal when it is late or its
+    /// task fails.
+    #[tokio::test]
+    async fn a_late_or_failed_check_refuses() {
+        let wait = Duration::from_millis(200);
+        let quick = |v| tokio::task::spawn_blocking(move || v);
+        assert_eq!(guard_within(wait, quick(false)).await, Guarded::Clear);
+        assert_eq!(guard_within(wait, quick(true)).await, Guarded::Reaches);
+        let slow = tokio::task::spawn_blocking(|| {
+            std::thread::sleep(Duration::from_secs(2));
+            false
+        });
+        let t0 = std::time::Instant::now();
+        assert_eq!(guard_within(wait, slow).await, Guarded::Unchecked);
+        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        let failed = tokio::task::spawn_blocking(|| -> bool { panic!("the check failed") });
+        assert_eq!(guard_within(wait, failed).await, Guarded::Unchecked);
     }
 }

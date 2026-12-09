@@ -115,6 +115,49 @@ pub fn rules(read: std::io::Result<Security>) -> Result<(), String> {
     }
 }
 
+/// The rights that read a file's contents: read data, read extended attributes,
+/// and the generic read, all and maximum rights.
+pub const READ_RIGHTS: u32 = 0x0000_0001 | 0x0000_0008 | 0x0200_0000 | 0x1000_0000 | 0x8000_0000;
+
+/// Why the admin password file's `sec` breaks its rule, if it does: the folder's
+/// rule ([`verdict`]), and no entry lets anyone but SYSTEM, Administrators or
+/// TrustedInstaller read it either.
+pub fn private_verdict(sec: &Security) -> Result<(), String> {
+    verdict(sec)?;
+    for Ace {
+        kind, mask, sid, ..
+    } in sec.dacl.iter().flatten()
+    {
+        let sid = sid.as_deref().unwrap_or("");
+        if *kind == ALLOWED
+            && ![SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER].contains(&sid)
+            && mask & READ_RIGHTS != 0
+        {
+            return Err(format!(
+                "lets {} read it (rights 0x{:x})",
+                who(sid),
+                mask & READ_RIGHTS
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The password file's rule from what reading its owner and list gave. The admin
+/// command (`admin`, elevated) must read them and is refused when it cannot. The
+/// service, an ordinary account, may be denied the reading by the very list the
+/// rule asks for; it then relies on the admin command, which checks them before
+/// each change. Any other failure to read refuses.
+pub fn private_rules(read: std::io::Result<Security>, admin: bool) -> Result<(), String> {
+    match read {
+        Ok(sec) => private_verdict(&sec),
+        Err(e) if !admin && e.kind() == std::io::ErrorKind::PermissionDenied => Ok(()),
+        Err(e) => Err(format!(
+            "has an owner and access list that cannot be read ({e}), so they cannot be checked"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +203,7 @@ mod tests {
                             "FX" => 0x0012_00a0,
                             "FW" => 0x0012_0116,
                             "GA" => 0x1000_0000,
+                            "GR" => 0x8000_0000,
                             "GW" => 0x4000_0000,
                             "WD" => 0x0004_0000,
                             "WO" => 0x0008_0000,
@@ -256,5 +300,52 @@ mod tests {
             verdict(&parse_sddl("O:BAD:P(A;;FA;;;BA)(A;;FR;;;WD)(A;;FX;;;BU)")),
             Ok(())
         );
+    }
+
+    /// The admin password file: its rule is the folder's, and no one but SYSTEM,
+    /// Administrators or TrustedInstaller may read it either.
+    #[test]
+    fn the_password_file_may_be_read_by_administrators_alone() {
+        assert_eq!(private_verdict(&parse_sddl(PASSWORD_SDDL)), Ok(()));
+        for (sddl, word) in [
+            // The folder's own list lets Users read: not for this file.
+            (FOLDER_SDDL, "Users"),
+            ("O:BAD:P(A;;FA;;;BA)(A;;FR;;;WD)", "Everyone"),
+            ("O:BAD:P(A;;FA;;;BA)(A;;GR;;;AU)", "Authenticated Users"),
+            (
+                "O:BAD:P(A;;FA;;;BA)(A;;0x1;;;S-1-5-21-1-2-3-1001)",
+                "S-1-5-21-1-2-3-1001",
+            ),
+            ("O:BAD:P(A;;FA;;;BA)(A;;GA;;;IU)", "INTERACTIVE"),
+        ] {
+            let why = private_verdict(&parse_sddl(sddl)).unwrap_err();
+            assert!(why.contains(word), "{sddl}: {why}");
+        }
+        // The folder's rule holds too: the owner, and writing.
+        let why = private_verdict(&parse_sddl("O:BUD:PAI(A;;FA;;;BA)")).unwrap_err();
+        assert!(why.contains("owned by"), "{why}");
+        let why = private_verdict(&parse_sddl("O:BAD:P(A;;FA;;;BA)(A;;0x2;;;BU)")).unwrap_err();
+        assert!(why.contains("write"), "{why}");
+        // Seeing that it is there (attributes, the right to run it) reads nothing.
+        assert_eq!(
+            private_verdict(&parse_sddl("O:BAD:P(A;;FA;;;BA)(A;;FX;;;BU)")),
+            Ok(())
+        );
+    }
+
+    /// The admin command must read the password file's list; the service, when the
+    /// list keeps it out, relies on the admin command's check at each change; any
+    /// other failure refuses both.
+    #[test]
+    fn the_service_may_be_kept_from_the_password_file_list_but_the_admin_may_not() {
+        let denied = || Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(private_rules(denied(), false), Ok(()));
+        let why = private_rules(denied(), true).unwrap_err();
+        assert!(why.contains("cannot be read"), "{why}");
+        let other = || Err(std::io::Error::from(std::io::ErrorKind::Other));
+        assert!(private_rules(other(), false).is_err());
+        assert!(private_rules(other(), true).is_err());
+        assert!(private_rules(Ok(parse_sddl(FOLDER_SDDL)), false).is_err());
+        assert_eq!(private_rules(Ok(parse_sddl(PASSWORD_SDDL)), true), Ok(()));
     }
 }
