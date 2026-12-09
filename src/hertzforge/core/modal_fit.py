@@ -1725,9 +1725,12 @@ class ModalFitSession:
         at the jointly searched ones, and the candidate whose synthesized
         CMIF is closest to the measured CMIF over the cluster's band is
         kept, poles and all, so refining cannot make that score worse. A
-        mode alone in its cluster keeps its pole and its shape. With
-        coherence weights, each response channel's equations are weighted
-        by its coherence weight.
+        mode alone in its cluster has its pole searched the same way, and
+        its shape fitted again at the searched pole as Confirm fits one
+        (`_lone_pole`); the two are kept only when the CMIF over its band
+        comes closer, so a frequency placed a little off the peak is
+        moved to it. With coherence weights, each response channel's
+        equations are weighted by its coherence weight.
 
         Any preview is dropped. Each mode keeps the pole it was confirmed
         at as its pick (`pick`), which is what `confirmed` holds, so taking
@@ -1788,17 +1791,6 @@ class ModalFitSession:
 
         refined = [(mode['frequency'], mode['damping'], {}) for mode in self.modes]
         for members in clusters:
-            if len(members) == 1:
-                # A cluster of one has nobody to borrow from, and
-                # refining it can only chase what is not the mode:
-                # noise, and the smooth tails of louder neighbors —
-                # a quiet fundamental under a loud cluster came back
-                # fourfold inflated from its own locally-judged refit,
-                # because absorbing the cluster's stiffness-line tail
-                # genuinely fits the measurement better. The sequential
-                # estimator's projection is the robust answer for a
-                # lone mode, and it stands.
-                continue
             lines = np.arange(min(bands[r][0] for r in members),
                               max(bands[r][1] for r in members))
             others = [r for r in range(count) if r not in members]
@@ -1808,6 +1800,13 @@ class ModalFitSession:
                                @ prior[columns(others)]).reshape(
                     len(lines), responses, references)
             poles = [(self.modes[r]['frequency'], self.modes[r]['damping']) for r in members]
+            if len(members) == 1:
+                lone = self._lone_pole(members[0], lines, background,
+                                       scalars[lines][:, columns(members)],
+                                       prior[columns(members)], poles[0])
+                if lone is not None:
+                    refined[members[0]] = lone
+                continue
             score, shapes = self._ladder(lines, background, scalars[lines][:, columns(members)],
                                          prior[columns(members)], poles)
             searched = self._joint_poles(lines, self.matrix[lines] - background, poles)
@@ -1840,7 +1839,53 @@ class ModalFitSession:
         self.preview = None
         return count
 
-    def _ladder(self, lines, background, basis, prior, poles):
+    def _lone_pole(self, r, lines, background, basis, prior, pole):
+        """(frequency, damping, what the mode's dict takes) for mode `r`,
+        alone in its cluster, at its searched pole, or None when it keeps
+        the pole and shape it has.
+
+        The pole is searched over the mode's `lines` with the other modes
+        taken out (`_joint_poles`, which holds it inside two half-power
+        half-widths and a factor of four in damping). The shape at the
+        searched pole is the one Confirm would fit there (`_fit_mode`), on
+        the residual of the other modes. `basis` and `prior` are the
+        mode's terms and residues at its current `pole`. Each answer is
+        scored as `_ladder` scores its current residues, and the searched
+        one is kept only when it brings the CMIF over the lines closer.
+        """
+        # A lone mode's residues are not refitted by least squares as a
+        # cluster's are: a quiet fundamental under a loud cluster came
+        # back fourfold inflated from its own locally judged refit,
+        # because absorbing the cluster's stiffness-line tail fits the
+        # measurement better. Its pole was not searched at all at first,
+        # which left a frequency placed by hand half a line off the peak
+        # where it was put, with a damping and amplitude fitted to the
+        # wrong frequency. Confirm's estimator at the searched pole keeps
+        # the robust projection and lets the pole move.
+        searched = self._joint_poles(lines, self.matrix[lines] - background, [pole])
+        if searched is None:
+            return None
+        frequency, damping = searched[0]
+        score, _shapes = self._ladder(lines, background, basis, prior, [pole], rungs=(None,))
+        mode = self.modes.pop(r)
+        try:
+            fitted = self._fit_mode(frequency, damping, mode['description'])
+        finally:
+            self.modes.insert(r, mode)
+        trial = self._basis({'frequency': frequency, 'damping': damping}, self.omega[lines])
+        width = 2 if self.complex_modes else 1
+        moved, _ = self._ladder(lines, background, trial,
+                                self._mode_flat(fitted).reshape(width, -1),
+                                [(frequency, damping)], rungs=(None,))
+        # better by more than rounding, as a cluster's poles must be
+        if moved >= score - 1e-9:
+            return None
+        return frequency, damping, {key: fitted[key] for key in
+                                    ('shape', 'scaled', 'participation', 'modal_a', 'mpc')
+                                    if key in fitted}
+
+    def _ladder(self, lines, background, basis, prior, poles,
+                rungs=(0.0, 0.01, 0.05, 0.2, None)):
         """(score, [what each mode's dict takes]) of the refine's best
         candidate for one cluster, at `poles`, the (frequency, damping) the
         columns of `basis` hold.
@@ -1850,7 +1895,8 @@ class ModalFitSession:
         (lines, columns; `_basis`) and `prior` its current residues
         (columns, responses x references). The score is how far the synthesized
         CMIF lies from the measured one over these lines, relative to the
-        measured one.
+        measured one. `rungs` are the ridge fractions tried, None for the
+        `prior` residues themselves.
         """
         # Each cluster judges its own ladder, on its own band. A
         # global score was tried twice and failed twice: linearly, a
@@ -1874,7 +1920,7 @@ class ModalFitSession:
         scale = float(np.linalg.norm(s_measured)) or 1.0
         width = 2 if self.complex_modes else 1
         best = None
-        for fraction in (0.0, 0.01, 0.05, 0.2, None):
+        for fraction in rungs:
             flat = (prior if fraction is None
                     else self._cluster_residues(lines, basis, target, prior, fraction))
             shapes, adopted = [], []

@@ -62,8 +62,8 @@ def test_refine_finds_the_poles_of_overlapping_modes():
     1.5 lines and kept out of every confirmed mode's half-power width, so
     the poles of modes whose widths overlap come out biased, and their
     amplitudes with them. Refine searches the poles of overlapping modes
-    together, and the cluster comes back on the truth while the modes
-    that stand alone are left as they were."""
+    together, and the cluster comes back on the truth, while each mode
+    that stands alone comes no further from its own."""
     project, truth = _project()
     sequential = project[project.fit_modes('FRF', bounds=BOUNDS, limit=10, name='Sequential')]
     worst = max(abs(sequential.damping[_against(sequential, truth, f)[0]] - 0.01) for f in CLOSE)
@@ -79,8 +79,8 @@ def test_refine_finds_the_poles_of_overlapping_modes():
     for frequency in ALONE:
         i, amplitude, _mac = _against(fit, truth, frequency)
         k, before, _ = _against(sequential, truth, frequency)
-        assert fit.frequency[i] == sequential.frequency[k], 'a mode alone keeps its pole'
-        assert fit.damping[i] == sequential.damping[k]
+        assert abs(fit.frequency[i] - frequency) <= abs(sequential.frequency[k] - frequency)
+        assert abs(fit.damping[i] - 0.01) <= abs(sequential.damping[k] - 0.01)
         # both sets are published as the reciprocal shapes of their own poles, solved
         # with every mode together, so a lone mode's size moves with its neighbors' poles
         assert abs(amplitude - 1.0) <= abs(before - 1.0) + 1e-3
@@ -228,6 +228,59 @@ def _miscalibrated(noise=0.0):
             rng.standard_normal(rows.shape) + 1j * rng.standard_normal(rows.shape))
     return truth, Frf(frf.abscissa, rows, response_dof=list(frf.response_dof),
                       reference_dof=list(frf.reference_dof))
+
+
+@pytest.mark.parametrize('complex_modes', [False, True])
+def test_refine_moves_a_lone_mode_on_frfs_that_are_not_reciprocal(complex_modes):
+    """A mode alone, placed most of a line off its peak on FRFs whose shakers read
+    differently, is fitted there with a damping and residues that belong to the wrong
+    frequency. Refine brings its pole back, and its participation at each reference with
+    its shape, so its residues are the plant's with each shaker's calibration in them."""
+    truth, frf = _miscalibrated()
+    session = ModalFitSession(frf)
+    session.set_complex(complex_modes)
+    spacing = frf.abscissa[1] - frf.abscissa[0]
+    for frequency in ALONE:
+        session.move_to(frequency - 0.8 * spacing)
+        session.confirm()
+    for frequency in CLOSE:
+        session.move_to(frequency)
+        session.confirm()
+    responses = len(session.responses)
+    at_drives = [session.coordinate.index(dof) for dof in session.references]
+    scale = np.array([CALIBRATION[dof] for dof in session.references])
+
+    def missed(frequency):
+        """(pole error in Hz, damping error, how far the mode's term is from the plant's
+        over the mode's half-power band, relative to the plant's)."""
+        mode = min(session.modes, key=lambda entry: abs(entry['frequency'] - frequency))
+        shape = _shape_of(session, truth, frequency)
+        near = np.flatnonzero(np.abs(session.frequencies - frequency) < 0.01 * frequency)
+        omega, pole = session.omega[near], 2 * np.pi * frequency
+        plant = (-omega ** 2 / (pole ** 2 - omega ** 2 + 0.02j * pole * omega))[:, None, None] \
+            * np.outer(shape[:responses], shape[at_drives] * scale)
+        fitted = session._mode_term(mode)[near]
+        return (abs(mode['frequency'] - frequency), abs(mode['damping'] - 0.01),
+                np.linalg.norm(fitted - plant) / np.linalg.norm(plant))
+
+    placed = [missed(frequency) for frequency in ALONE]
+    session.refine_residues()
+    for before, frequency in zip(placed, ALONE):
+        pole, damping, residue = missed(frequency)
+        assert before[0] > 0.7 * spacing, 'placed visibly off, or this checks nothing'
+        assert pole < 0.01 * spacing and damping < 2e-5
+        # what is left is the tails of the modes outside the band, which a complex
+        # shape takes up more of: placed on its pole, a complex mode is 0.03 off
+        assert residue < (0.035 if complex_modes else 0.003)
+        assert residue < 0.7 * before[2]
+
+
+def _shape_of(session, truth, frequency):
+    """The plant's mass-normalized shape nearest `frequency`, on the session's DOFs."""
+    k = int(np.argmin(np.abs(np.asarray(truth.frequency) - frequency)))
+    lookup = {str(dof): value for dof, value in zip(truth.coordinate,
+                                                    np.asarray(truth.shape_matrix)[k])}
+    return np.array([lookup[str(dof)] for dof in session.coordinate], dtype=float)
 
 
 def _refined(frf, complex_modes=False):

@@ -1122,11 +1122,13 @@ def test_refine_leaves_distant_modes_alone():
     low_after = next(np.linalg.norm(m['shape'])
                      for m in session.modes if m['frequency'] < 100.0)
     # untouched, exactly: a cluster of one has nobody to borrow from,
-    # and every refit estimator tried on it — global, locally judged —
+    # and every least-squares refit tried on it — global, locally judged —
     # absorbed the loud cluster's tails or the noise into the quiet
-    # mode. The sequential answer stands for solo modes.
+    # mode. Its pole is searched and its shape fitted again as Confirm
+    # fits one, and kept only where its own band's CMIF comes closer,
+    # which here it does not.
     assert low_after == low_before, (
-        'a lone mode is not refit — there is nothing to un-borrow')
+        'a lone mode keeps its fit unless its own band says otherwise')
     # the sequential answer itself is imperfect on so extreme a
     # disparity — the guarantee is that refine does not make it *worse*,
     # which every refit estimator tried here did
