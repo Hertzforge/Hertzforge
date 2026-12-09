@@ -143,7 +143,6 @@ const fn dry(name: &'static str) -> Method {
 }
 
 /// A seat verb only a person may send.
-#[allow(dead_code)]
 const fn person_seat(name: &'static str) -> Method {
     Method {
         person_only: true,
@@ -473,6 +472,9 @@ pub const TABLE: &[Method] = &[
     m("mimo_mixed.exclude", PersonOnly),
     m("mimo_mixed.identification.save", Prepare),
     m("mimo_mixed.identification.load", Prepare),
+    // The seat's hand-off and take-back: a person's verbs.
+    person_seat("seat.hand_off"),
+    person_seat("seat.take_back"),
 ];
 
 /// A run-class call that changes the setup at a review hold when it carries the
@@ -618,6 +620,99 @@ pub fn decide(
     Ok(())
 }
 
+/// How long a hand-off lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    /// Until the run that is live, or the next one, ends: the seat then returns to
+    /// the person who handed it off.
+    Run,
+    /// A series of runs (the approvals that bound a series end it; until they are
+    /// built it lasts as `until_taken_back`).
+    Series,
+    /// Until a person takes it back or the agent releases it.
+    UntilTakenBack,
+}
+
+impl Scope {
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Run => "run",
+            Scope::Series => "series",
+            Scope::UntilTakenBack => "until_taken_back",
+        }
+    }
+
+    pub fn from_name(s: &str) -> Option<Scope> {
+        [Scope::Run, Scope::Series, Scope::UntilTakenBack]
+            .into_iter()
+            .find(|x| x.name() == s)
+    }
+}
+
+/// The stop conditions of a hand-off: when one is met, the agent's run-class verbs
+/// are suspended and the person is called (`seat.attention`); the run stays as it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StopOn {
+    /// A warning in what the agent's configure, setup, arm or start returned.
+    pub warning: bool,
+    /// The run reaching a review hold.
+    pub hold: bool,
+}
+
+impl StopOn {
+    pub const WARNING: &'static str = "warning";
+    pub const HOLD: &'static str = "hold";
+
+    pub fn names(self) -> Vec<&'static str> {
+        let mut v = Vec::new();
+        if self.warning {
+            v.push(Self::WARNING);
+        }
+        if self.hold {
+            v.push(Self::HOLD);
+        }
+        v
+    }
+}
+
+/// The person who handed the seat off, to whom it returns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hander {
+    pub conn: crate::session::ConnId,
+    pub name: String,
+    pub lease: String,
+}
+
+/// The seat while an agent client holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSeat {
+    pub client: crate::agent_client::AgentClient,
+    /// The level handed off (at most the site's and the client's ceilings then).
+    pub level: Level,
+    pub scope: Scope,
+    pub stop_on: StopOn,
+    pub handed_by: Hander,
+    /// A run has been live under this hand-off (a run scope ends when it ends).
+    pub saw_run: bool,
+    /// The stop condition that has been met, if one has.
+    pub suspended: Option<&'static str>,
+}
+
+impl AgentSeat {
+    /// The members `session.state` and `session.changed` add while an agent holds
+    /// the seat.
+    pub fn members(&self) -> Value {
+        json!({
+            "holder_kind": "agent",
+            "level": self.level.number(),
+            "scope": self.scope.name(),
+            "handed_by": self.handed_by.name,
+            "stop_on": self.stop_on.names(),
+            "suspended": self.suspended,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -745,7 +840,7 @@ mod tests {
         assert_eq!(claim["class"], "prepare");
         assert_eq!(claim["min_level"], 2);
         assert_eq!(claim["dry_run_class"], "plan");
-        let take = rows.iter().find(|r| r["name"] == "laws.import").unwrap();
+        let take = rows.iter().find(|r| r["name"] == "seat.take_back").unwrap();
         assert_eq!(take["person_only"], true);
         assert_eq!(take["min_level"], Value::Null);
     }

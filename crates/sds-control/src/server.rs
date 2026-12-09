@@ -9,6 +9,7 @@
 //! The service listens on loopback only ([`check_loopback`]): every client is on the
 //! computer that runs the test.
 
+use crate::agent_client::{AgentClient, SeatOff, SiteCeiling};
 use crate::codec::{self, Arrays, Frame};
 use crate::mimo::driver::DriverFactory;
 use crate::mimo::MimoRun;
@@ -65,6 +66,9 @@ mod sine_methods;
 
 #[path = "server_explorer.rs"]
 mod explorer_methods;
+#[path = "server_seat.rs"]
+mod seat_methods;
+pub use seat_methods::CallFlags;
 #[path = "server_modal_test.rs"]
 mod modal_test_methods;
 #[path = "server_playback.rs"]
@@ -240,7 +244,7 @@ pub(crate) const METHODS: &str = "session.state, session.claim, session.release,
     modal_test.undo, modal_test.clear_point, modal_test.target_from_hit, modal_test.drive_start, \
     modal_test.drive_stop, modal_test.sim_hit, modal_test.end, modal_test.abort, \
     modal_test.reset, modal_test.clear, modal_test.state, modal_test.log, laws.list, laws.import, laws.check, sim.profiles, \
-    sim.start, sim.stop and sim.state";
+    sim.start, sim.stop, sim.state, seat.hand_off and seat.take_back";
 
 /// Refuse to serve anywhere but loopback. `localhost` and any loopback address pass.
 pub fn check_loopback(host: &str) -> Result<(), String> {
@@ -421,6 +425,9 @@ pub enum Out {
         holder: Option<ConnId>,
         controller: Value,
         orphan_s: Value,
+        /// The members an agent holder adds (`Session::seat_members`), or null; boxed
+        /// to keep the frame small.
+        seat: Box<Value>,
     },
 }
 
@@ -444,14 +451,12 @@ impl Out {
                 holder,
                 controller,
                 orphan_s,
-            } => Message::Text(
-                protocol::event(
-                    "session.changed",
-                    *seq,
-                    Session::changed_for(conn, *holder, controller, orphan_s),
-                )
-                .to_string(),
-            ),
+                seat,
+            } => {
+                let mut data = Session::changed_for(conn, *holder, controller, orphan_s);
+                session::add_members(&mut data, seat);
+                Message::Text(protocol::event("session.changed", *seq, data).to_string())
+            }
         })
     }
 }
@@ -461,6 +466,8 @@ impl Out {
 pub struct Conn {
     pub id: ConnId,
     pub peer: String,
+    /// The agent client this connection arrived as; `None`: a person's connection.
+    pub agent: Option<AgentClient>,
 }
 
 /// One connection's own subscription (schema/PROTOCOL.md, "Live Data
@@ -1037,6 +1044,15 @@ pub struct Service {
     /// shutdown, so a method that passed the check before shutdown began has finished
     /// before the shutdown looks for a live run.
     drive_gate: tokio::sync::RwLock<()>,
+    /// The connections now open, each with the agent client it arrived as (`None`:
+    /// a person's).
+    peers: std::sync::Mutex<HashMap<ConnId, Option<AgentClient>>>,
+    /// The highest level the site allows an agent client ([`SeatOff`] unless the
+    /// station setting says otherwise).
+    site_ceiling: std::sync::RwLock<Arc<dyn SiteCeiling>>,
+    /// Each module's configuration as last configured, by configure method: what
+    /// an agent's configure is held to (`crate::seat_protected`).
+    baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
 }
 
 fn unix_s() -> u64 {
@@ -1248,6 +1264,9 @@ impl Service {
             catalog: Arc::new(std::sync::Mutex::new(None)),
             closing: AtomicBool::new(false),
             drive_gate: tokio::sync::RwLock::new(()),
+            peers: std::sync::Mutex::new(HashMap::new()),
+            site_ceiling: std::sync::RwLock::new(Arc::new(SeatOff)),
+            baselines: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -1258,10 +1277,19 @@ impl Service {
 
     /// A new connection's identity.
     pub fn connect(&self, peer: String) -> Conn {
-        Conn {
+        self.connect_as(peer, None)
+    }
+
+    /// A new connection's identity, as the agent client `agent` (`None`: a person).
+    /// Only the listener a connection arrived on says which it is.
+    pub fn connect_as(&self, peer: String, agent: Option<AgentClient>) -> Conn {
+        let conn = Conn {
             id: self.conns.fetch_add(1, Ordering::Relaxed) + 1,
             peer,
-        }
+            agent,
+        };
+        self.peers().insert(conn.id, conn.agent.clone());
+        conn
     }
 
     fn emit(&self, topic: &str, data: Value) {
@@ -1378,6 +1406,7 @@ impl Service {
             holder: inner.session.holder_conn(),
             controller: inner.session.controller_view(),
             orphan_s: protocol::opt_num(inner.session.orphan_s(Instant::now(), live)),
+            seat: Box::new(inner.session.seat_members()),
         }));
     }
 
@@ -1582,10 +1611,14 @@ impl Service {
     async fn orphan_clock(&self) {
         let mut inner = self.inner.lock().await;
         let live = inner.any_live();
-        let e = inner.session.expire(Instant::now(), live);
+        let open = self.open_conns();
+        let e = inner
+            .session
+            .expire_with(Instant::now(), live, &|c| open.contains(&c));
         if e.changed {
             self.session_changed(&inner);
         }
+        self.seat_tick(&mut inner, live, &open);
         if e.safe_stop {
             if let Some(m) = inner.mimo.clone() {
                 if m.is_live() {
@@ -2172,6 +2205,7 @@ impl Service {
     /// The connection went: with a goodbye (a clean close) control is free at once;
     /// without one, the seat is kept for the timeout.
     pub async fn disconnected(&self, conn: &Conn, goodbye: bool) {
+        self.peers().remove(&conn.id);
         self.displays().remove(&conn.id);
         self.mimo_displays().remove(&conn.id);
         self.shock_displays().remove(&conn.id);
@@ -2280,7 +2314,10 @@ impl Service {
         }
         let now = Instant::now();
         let live = inner.any_live();
-        let changed = if goodbye {
+        let agent_holds = inner.session.holder_conn() == Some(conn.id) && conn.agent.is_some();
+        let changed = if goodbye && agent_holds {
+            self.agent_released(&mut inner, conn, now, live)
+        } else if goodbye {
             inner.session.release(conn.id, now, live)
         } else {
             inner.session.dropped(conn.id, now)
@@ -2300,6 +2337,35 @@ impl Service {
     /// Answer one request from `conn`: the result, and the arrays it references (a
     /// result with arrays travels as a binary frame).
     pub async fn call(
+        self: &Arc<Self>,
+        conn: &Conn,
+        method: &str,
+        params: &Map<String, Value>,
+    ) -> Result<(Value, Arrays), MethodError> {
+        self.call_with(conn, method, params, CallFlags::default())
+            .await
+    }
+
+    /// [`Service::call`] with the call's flags. An agent connection's call passes
+    /// the seat's gate first (`seat_methods`); a person's goes straight through.
+    pub async fn call_with(
+        self: &Arc<Self>,
+        conn: &Conn,
+        method: &str,
+        params: &Map<String, Value>,
+        flags: CallFlags,
+    ) -> Result<(Value, Arrays), MethodError> {
+        let answer = match &conn.agent {
+            Some(client) => self.agent_call(conn, client, method, params, flags).await,
+            None => self.dispatch(conn, method, params).await,
+        };
+        if answer.is_ok() {
+            self.keep_baseline(method, params);
+        }
+        answer
+    }
+
+    async fn dispatch(
         self: &Arc<Self>,
         conn: &Conn,
         method: &str,
@@ -2385,7 +2451,12 @@ impl Service {
                 let now = Instant::now();
                 let live = inner.any_live();
                 let held = inner.session.holder_conn() == Some(conn.id);
-                if inner.session.release(conn.id, now, live) {
+                let released = if held && conn.agent.is_some() {
+                    self.agent_released(&mut inner, conn, now, live)
+                } else {
+                    inner.session.release(conn.id, now, live)
+                };
+                if released {
                     self.session_changed(&inner);
                 }
                 if let Some(s) = inner.shock.as_ref().filter(|_| held) {
@@ -2415,6 +2486,9 @@ impl Service {
                 }
                 Ok(json!({"role": "observer", "orphan_s": inner.session.orphan_s(now, live)}))
             }
+
+            "seat.hand_off" => self.seat_hand_off(conn, params).await,
+            "seat.take_back" => self.seat_take_back(conn, params).await,
 
             "station.list" => self.station_list(params).await,
             "station.select" => self.station_select(conn, params).await,
@@ -2757,9 +2831,21 @@ impl Service {
         }
         let lease = protocol::named_str(params, "lease")?;
         let mut inner = self.inner.lock().await;
-        let c = inner
-            .session
-            .claim(conn.id, name, lease, &conn.peer, Instant::now())?;
+        let taken_from = match &conn.agent {
+            Some(_) => None,
+            None => inner.session.agent_seat().map(|a| a.client.name.clone()),
+        };
+        let c = match &conn.agent {
+            Some(client) => inner
+                .session
+                .claim_agent(conn.id, client, lease, Instant::now())?,
+            None => inner
+                .session
+                .claim(conn.id, name, lease, &conn.peer, Instant::now())?,
+        };
+        if let Some(agent) = taken_from {
+            self.taken_back(&inner, conn, &agent);
+        }
         if c.resumed {
             if let Some(m) = &inner.mimo {
                 let who = inner.session.client_name(conn.id, &conn.peer);
@@ -3830,7 +3916,29 @@ pub async fn serve(listener: TcpListener, service: Arc<Service>) -> std::io::Res
         let (stream, peer) = listener.accept().await?;
         let service = service.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, peer.to_string(), service).await {
+            if let Err(e) = connection(stream, peer.to_string(), service, None).await {
+                eprintln!("sds-control: connection ended: {e}");
+            }
+        });
+    }
+}
+
+/// Accept connections on `listener` as the agent client `client`, until the
+/// listener fails. The loopback seam the wire tests drive an agent connection
+/// through; the station's own agent listener is the only one that serves agents.
+#[doc(hidden)]
+pub async fn serve_as_agent(
+    listener: TcpListener,
+    service: Arc<Service>,
+    client: AgentClient,
+) -> std::io::Result<()> {
+    service.start_background();
+    loop {
+        let (stream, peer) = listener.accept().await?;
+        let service = service.clone();
+        let client = client.clone();
+        tokio::spawn(async move {
+            if let Err(e) = connection(stream, peer.to_string(), service, Some(client)).await {
                 eprintln!("sds-control: connection ended: {e}");
             }
         });
@@ -3841,12 +3949,13 @@ async fn connection(
     stream: TcpStream,
     peer: String,
     service: Arc<Service>,
+    agent: Option<AgentClient>,
 ) -> Result<(), Box<tokio_tungstenite::tungstenite::Error>> {
     let ws = tokio_tungstenite::accept_async(stream).await?;
     let (mut sink, mut source) = ws.split();
     sink.send(Message::Text(protocol::hello().to_string()))
         .await?;
-    let conn = service.connect(peer);
+    let conn = service.connect_as(peer, agent);
 
     // The writer owns the sink: responses and pings arrive on `out`, events on
     // `events`.
