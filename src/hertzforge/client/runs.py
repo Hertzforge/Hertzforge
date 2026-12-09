@@ -11,8 +11,9 @@ asked to, and otherwise answers with the run still held.
 
 The outcome summary is in the run folder's `end.json` (`docs/run-folder.md`, "The Outcome"),
 which the service writes after the end. The client reads it when the folder the state names is
-on this computer; from another computer the summary is not reachable over the protocol, and the
-result says so.
+on this computer. From another computer it asks the service (`run.outcome`, which reads the
+record's `end.json` on the station); a service without that method leaves the summary
+unreachable, and the result says so.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .core import Client, Event
+from .core import Client, Event, ServiceError
 
 
 @dataclass(frozen=True)
@@ -126,7 +127,8 @@ async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
     Answers `{"module","run_id","configured","state","end","held","checks","record",
     "outcome","outcome_from"}`: the configure result, the last state, its `end`, whether the
     run was left at the review hold, the pre-run checks, the run folder, and the outcome
-    summary with where it came from (`read_outcome`)."""
+    summary with where it came from (`read_outcome`; when the folder is on another computer,
+    `outcome_from_service`, which asks the service, and `outcome_from` is `run.outcome`)."""
     m = module(name)
     stream = client.events(m.method(m.state))
     try:
@@ -163,9 +165,31 @@ async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
             else:
                 state = await client.call(m.method(m.state))
         outcome = await asyncio.to_thread(read_outcome, state, outcome_wait_s)
+        if outcome[1] == 'unreachable':
+            outcome = await outcome_from_service(client, m, state, outcome_wait_s)
         return _result(m, configured, state, held=False, outcome=outcome)
     finally:
         stream.close()
+
+
+async def outcome_from_service(client: Client, m: Module, state: Mapping[str, Any],
+                               wait_s: float = 10.0) -> tuple[Any, str]:
+    """(the outcome summary, where it came from) as the service reads the record's `end.json`
+    on the station (`run.outcome`), for a run folder this computer cannot reach: `run.outcome`
+    when the record of the run `state` names has ended within `wait_s`, else `unreachable`
+    (as also from a service without `run.outcome`)."""
+    folder = (state.get('record') or {}).get('folder')
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            answer = await client.run_outcome(m.prefix)
+        except ServiceError:
+            return None, 'unreachable'
+        if answer.get('folder') == folder and answer.get('complete'):
+            return (answer.get('end') or {}).get('outcome'), 'run.outcome'
+        if time.monotonic() >= deadline:
+            return None, 'unreachable'
+        await asyncio.sleep(0.1)
 
 
 def _result(m: Module, configured: Any, state: dict[str, Any], *, held: bool,

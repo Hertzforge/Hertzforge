@@ -11,13 +11,17 @@ import contextlib
 import json
 import threading
 import time
+from pathlib import Path
 
+import jsonschema
 import numpy as np
 import pytest
 from websockets.asyncio.server import serve
 
 from hertzforge.client import Client, ConnectionProblem, ServiceError, SyncClient, run_module
 from hertzforge.service import frames
+
+ROOT = Path(__file__).resolve().parent.parent
 
 HELLO = {'type': 'hello', 'protocol': 'sds/1', 'service': 'control', 'version': '0.0.1'}
 
@@ -32,6 +36,7 @@ class Fake:
     - `drop`: closes the connection without answering
     - `session.claim`: sends `session.changed`, then answers with the lease presented, or
       `lease-1`; `claims` keeps them
+    - `seat.take_back` with `take_back_lease` set: answers as `session.claim` does, with it
     - `session.state`: answers as the control service does
     - `bad_error`: answers with `error` set to params' `error`, whatever it is
     - `silent`: never answers"""
@@ -41,6 +46,7 @@ class Fake:
         self.first = first
         self.claims = []
         self.requests = []
+        self.take_back_lease = None
         self._fast_done = asyncio.Event()
 
     async def handler(self, socket):
@@ -85,6 +91,10 @@ class Fake:
             await socket.send(frames.encode_text({'type': 'response', 'id': ident, 'result': {
                 'role': 'controller', 'lease': params.get('lease', 'lease-1'),
                 'resumed': 'lease' in params, 'heartbeat_s': 5, 'timeout_s': 30}}))
+        elif method == 'seat.take_back' and self.take_back_lease is not None:
+            await socket.send(frames.encode_text({'type': 'response', 'id': ident, 'result': {
+                'role': 'controller', 'lease': self.take_back_lease, 'resumed': False,
+                'heartbeat_s': 5, 'timeout_s': 30}}))
         elif method == 'session.state':
             await socket.send(frames.encode_text({'type': 'response', 'id': ident, 'result': {
                 'role': 'controller', 'controller': {'name': 'x', 'present': True},
@@ -437,26 +447,64 @@ def test_a_claim_after_a_reconnect_presents_the_lease_it_was_given():
     assert fake.claims == [{'name': 'Bench agent'}, {'name': 'Bench agent', 'lease': 'lease-1'}]
 
 
-def test_the_seat_verbs_send_their_method_names_with_the_params_given():
+def test_the_seat_verbs_send_the_params_the_protocol_names():
+    fake = Fake()
+    setup = {'duration_s': 30}
+
+    async def check():
+        async with running(fake) as url, Client(url) as client:
+            for call in (client.seat_hand_off('agent-1', 2, 'run', stop_on=['warning']),
+                         client.seat_take_back(), client.seat_take_back('Bench person'),
+                         client.seat_request('random', setup, 'a first run'),
+                         client.seat_request(runs=[{'module': 'random', 'config': setup}]),
+                         client.seat_approve('r1'), client.seat_decline('r1', 'not today'),
+                         client.seat_decline('r1'),
+                         client.seat_why('r1', 'why this level?'),
+                         client.seat_answer('r1', 'the fixture is rated for it'),
+                         client.seat_setup_ready(), client.seat_setup_ready(False),
+                         client.run_outcome('shock')):
+                with pytest.raises(ServiceError):       # the fake has none of them
+                    await call
+            with pytest.raises(ValueError):
+                await client.seat_request()
+            with pytest.raises(ValueError):
+                await client.seat_request('random', runs=[{'module': 'random'}])
+
+    go(check())
+    sent = [(r['method'], r['params']) for r in fake.requests]
+    assert sent == [
+        ('seat.hand_off', {'to': 'agent-1', 'level': 2, 'scope': 'run', 'stop_on': ['warning']}),
+        ('seat.take_back', {}), ('seat.take_back', {'name': 'Bench person'}),
+        ('seat.request', {'kind': 'run', 'module': 'random', 'config': setup,
+                          'note': 'a first run'}),
+        ('seat.request', {'kind': 'series', 'runs': [{'module': 'random', 'config': setup}]}),
+        ('seat.approve', {'id': 'r1'}),
+        ('seat.decline', {'id': 'r1', 'reason': 'not today'}), ('seat.decline', {'id': 'r1'}),
+        ('seat.why', {'id': 'r1', 'question': 'why this level?'}),
+        ('seat.answer', {'id': 'r1', 'text': 'the fixture is rated for it'}),
+        ('seat.setup_ready', {'ready': True}), ('seat.setup_ready', {'ready': False}),
+        ('run.outcome', {'module': 'shock'})]
+    # every one is what the protocol's schema takes
+    schema = json.loads((ROOT / 'schema' / 'protocol.schema.json').read_text(encoding='utf-8'))
+    for method, params in sent:
+        name = ''.join(w if i == 0 else w[:1].upper() + w[1:]
+                       for i, w in enumerate(method.replace('.', '_').split('_'))) + 'Params'
+        jsonschema.Draft202012Validator(
+            {'$schema': schema['$schema'], '$defs': schema['$defs'],
+             '$ref': f'#/$defs/{name}'}).validate(params)
+
+
+def test_a_take_back_keeps_the_lease_it_answers_with():
     fake = Fake()
 
     async def check():
         async with running(fake) as url, Client(url) as client:
-            for call in (client.seat_hand_off('agent-1', 2, 'run', stop_on=['review']),
-                         client.seat_take_back(), client.seat_request(module='random'),
-                         client.seat_approve('q-1'), client.seat_decline('q-1', 'not today'),
-                         client.seat_why('q-1', 'why this level?'), client.seat_setup_ready()):
-                with pytest.raises(ServiceError):       # the fake has none of them
-                    await call
+            await client.claim('Bench person')
+            fake.take_back_lease = 'lease-9'
+            await client.seat_take_back('Bench person')
+            return client.lease
 
-    go(check())
-    assert [(r['method'], r['params']) for r in fake.requests] == [
-        ('seat.hand_off', {'to': 'agent-1', 'level': 2, 'scope': 'run', 'stop_on': ['review']}),
-        ('seat.take_back', {}), ('seat.request', {'module': 'random'}),
-        ('seat.approve', {'request': 'q-1'}),
-        ('seat.decline', {'request': 'q-1', 'reason': 'not today'}),
-        ('seat.why', {'request': 'q-1', 'question': 'why this level?'}),
-        ('seat.setup_ready', {})]
+    assert go(check()) == 'lease-9'
 
 
 # -- the blocking client -------------------------------------------------------------------
@@ -506,13 +554,19 @@ def test_the_blocking_client_calls_raises_and_iterates_events():
 class FakeRun(Fake):
     """Random's verbs, a run that goes configured, running, review (with pre-run checks),
     running, finished; with `stale`, the configure's own event comes after the start's
-    answer."""
+    answer. With `end_on_station`, `run.outcome` answers as the control service does once the
+    record has ended, the first `outcome_after` asks with the record still open (else, as a
+    service from before it, `unknown_method`)."""
 
-    def __init__(self, folder, stale=True, outcome='completed'):
+    def __init__(self, folder, stale=True, outcome='completed', end_on_station=None,
+                 outcome_after=0):
         super().__init__()
         self.folder = str(folder)
         self.stale = stale
         self.outcome = outcome
+        self.end_on_station = end_on_station
+        self.outcome_after = outcome_after
+        self.outcome_asks = []
 
     def state(self, state, phase, **more):
         return {'run_id': 'r-1', 'state': state, 'phase': phase,
@@ -549,6 +603,12 @@ class FakeRun(Fake):
             await event(self.now('finished', 'stopped', end={'outcome': self.outcome}))
         elif method == 'random.state':
             await reply(self.current)
+        elif method == 'run.outcome' and self.end_on_station is not None:
+            self.outcome_asks.append(request['params'])
+            complete = len(self.outcome_asks) > self.outcome_after
+            await reply({'module': 'random', 'state': self.current['state'],
+                         'folder': self.folder, 'complete': complete,
+                         'end': self.end_on_station if complete else None})
         else:
             await super().answer(socket, request)
 
@@ -577,8 +637,9 @@ def test_a_run_is_followed_to_the_review_hold_and_left_there_unless_told_to_proc
 
 
 def test_an_outcome_whose_folder_is_not_here_is_said_to_be_unreachable_at_once(tmp_path):
-    """A folder that is not on this computer is not waited for: the answer comes well inside
-    the wait an `end.json` still to be written is given."""
+    """A folder that is not on this computer is not waited for, and a service without
+    `run.outcome` cannot say: the answer comes well inside the wait an `end.json` still to be
+    written is given."""
     async def check():
         async with running(FakeRun(tmp_path / 'elsewhere')) as url, Client(url) as client:
             started = time.monotonic()
@@ -588,6 +649,21 @@ def test_an_outcome_whose_folder_is_not_here_is_said_to_be_unreachable_at_once(t
     done, took = go(check())
     assert done['outcome'] is None and done['outcome_from'] == 'unreachable'
     assert took < 2, f'waited {took:.1f} s for a folder that is not here'
+
+
+def test_an_outcome_whose_folder_is_not_here_is_asked_of_the_service(tmp_path):
+    """From another computer the summary comes from `run.outcome`, the service reading the
+    record's `end.json` on the station, once the record has ended."""
+    end = {'end': {'outcome': 'completed'}, 'outcome': {'module': 'random', 'all_within': True}}
+    fake = FakeRun(tmp_path / 'elsewhere', end_on_station=end, outcome_after=2)
+
+    async def check():
+        async with running(fake) as url, Client(url) as client:
+            return await run_module(client, 'random', {}, proceed=True, outcome_wait_s=5)
+
+    done = go(check())
+    assert done['outcome'] == end['outcome'] and done['outcome_from'] == 'run.outcome'
+    assert fake.outcome_asks == [{'module': 'random'}] * 3
 
 
 def test_an_end_json_still_to_be_written_is_waited_for(tmp_path):

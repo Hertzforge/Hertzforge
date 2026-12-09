@@ -206,36 +206,44 @@ class SyncClient:
         """`session.release` (`Client.release`)."""
         return self._run(self.client.release())
 
-    def seat_hand_off(self, to: str, level: int, scope: Any, stop_on: list[str] | None = None,
-                      **params: Any) -> dict[str, Any]:
-        """`seat.hand_off`, as `Client.seat_hand_off` sends it."""
-        return self._run(self.client.seat_hand_off(to, level, scope, stop_on, **params))
+    def seat_hand_off(self, to: str, level: int, scope: str,
+                      stop_on: list[str] | None = None) -> dict[str, Any]:
+        """`seat.hand_off` (`Client.seat_hand_off`)."""
+        return self._run(self.client.seat_hand_off(to, level, scope, stop_on))
 
-    def seat_take_back(self, **params: Any) -> dict[str, Any]:
-        """`seat.take_back`, as `Client.seat_take_back` sends it."""
-        return self._run(self.client.seat_take_back(**params))
+    def seat_take_back(self, name: str | None = None) -> dict[str, Any]:
+        """`seat.take_back`, keeping the lease (`Client.seat_take_back`)."""
+        return self._run(self.client.seat_take_back(name))
 
-    def seat_request(self, **params: Any) -> dict[str, Any]:
-        """`seat.request`, as `Client.seat_request` sends it."""
-        return self._run(self.client.seat_request(**params))
+    def seat_request(self, module: str | None = None, config: Mapping[str, Any] | None = None,
+                     note: str | None = None,
+                     runs: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+        """`seat.request` (`Client.seat_request`)."""
+        return self._run(self.client.seat_request(module, config, note, runs))
 
-    def seat_approve(self, request: Any, **params: Any) -> dict[str, Any]:
-        """`seat.approve`, as `Client.seat_approve` sends it."""
-        return self._run(self.client.seat_approve(request, **params))
+    def seat_approve(self, request_id: str) -> dict[str, Any]:
+        """`seat.approve` (`Client.seat_approve`)."""
+        return self._run(self.client.seat_approve(request_id))
 
-    def seat_decline(self, request: Any, reason: str | None = None,
-                     **params: Any) -> dict[str, Any]:
-        """`seat.decline`, as `Client.seat_decline` sends it."""
-        return self._run(self.client.seat_decline(request, reason, **params))
+    def seat_decline(self, request_id: str, reason: str | None = None) -> dict[str, Any]:
+        """`seat.decline` (`Client.seat_decline`)."""
+        return self._run(self.client.seat_decline(request_id, reason))
 
-    def seat_why(self, request: Any, question: str | None = None,
-                 **params: Any) -> dict[str, Any]:
-        """`seat.why`, as `Client.seat_why` sends it."""
-        return self._run(self.client.seat_why(request, question, **params))
+    def seat_why(self, request_id: str, question: str) -> dict[str, Any]:
+        """`seat.why` (`Client.seat_why`)."""
+        return self._run(self.client.seat_why(request_id, question))
 
-    def seat_setup_ready(self, **params: Any) -> dict[str, Any]:
-        """`seat.setup_ready`, as `Client.seat_setup_ready` sends it."""
-        return self._run(self.client.seat_setup_ready(**params))
+    def seat_answer(self, request_id: str, text: str) -> dict[str, Any]:
+        """`seat.answer` (`Client.seat_answer`)."""
+        return self._run(self.client.seat_answer(request_id, text))
+
+    def seat_setup_ready(self, ready: bool = True) -> dict[str, Any]:
+        """`seat.setup_ready` (`Client.seat_setup_ready`)."""
+        return self._run(self.client.seat_setup_ready(ready))
+
+    def run_outcome(self, module: str) -> dict[str, Any]:
+        """`run.outcome` (`Client.run_outcome`)."""
+        return self._run(self.client.run_outcome(module))
 
     def catalog(self) -> list[dict[str, Any]]:
         """`catalog.list` on the analysis service (`Client.catalog`)."""

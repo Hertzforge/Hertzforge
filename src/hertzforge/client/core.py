@@ -571,58 +571,90 @@ class Client:
         return result
 
     # -- the agent seat --------------------------------------------------------------------
-    # Each sends one of the agent seat's methods, with the params given and nothing checked
-    # here. They are answered on a station with the agent seat; see the protocol description
-    # for their params and answers. Any other station answers `unknown_method`.
+    # The agent seat's methods (the protocol description's "Agent Seat" and "Approvals"),
+    # with the params it names; the service checks them. They are answered on a station with
+    # the agent seat; any other station answers `unknown_method`.
 
-    async def seat_hand_off(self, to: str, level: int, scope: str | Mapping[str, Any],
-                            stop_on: list[str] | None = None, **params: Any) -> dict[str, Any]:
-        """Send `seat.hand_off` with `to`, `level`, `scope`, `stop_on` when given, and any
-        further params, as given. On a station with the agent seat; see the protocol
-        description."""
-        params.update(to=to, level=level, scope=scope)
+    async def seat_hand_off(self, to: str, level: int, scope: str,
+                            stop_on: list[str] | None = None) -> dict[str, Any]:
+        """`seat.hand_off` (the person holding the seat): hand it to the connected agent
+        client named `to` at `level` (0 to 3) for `scope` (`run`, `series` or
+        `until_taken_back`), stopping on `stop_on` (`warning`, `hold`) when given. Answers
+        this connection's `session.state`."""
+        params: dict[str, Any] = {'to': to, 'level': level, 'scope': scope}
         if stop_on is not None:
             params['stop_on'] = stop_on
         return await self.call('seat.hand_off', params)
 
-    async def seat_take_back(self, **params: Any) -> dict[str, Any]:
-        """Send `seat.take_back` with the params given. On a station with the agent seat; see
-        the protocol description."""
-        return await self.call('seat.take_back', params)
+    async def seat_take_back(self, name: str | None = None) -> dict[str, Any]:
+        """`seat.take_back` (any person's connection, while an agent client holds the seat):
+        take it back under `name`. Answers as `session.claim` does; the lease it answers with
+        is kept, as `claim` keeps one."""
+        params: dict[str, Any] = {}
+        if name is not None:
+            params['name'] = name
+        result = await self.call('seat.take_back', params)
+        self.lease = result.get('lease', self.lease)
+        if name is not None:
+            self.name = name
+        return result
 
-    async def seat_request(self, **params: Any) -> dict[str, Any]:
-        """Send `seat.request` with the params given. On a station with the agent seat; see
-        the protocol description."""
+    async def seat_request(self, module: str | None = None,
+                           config: Mapping[str, Any] | None = None, note: str | None = None,
+                           runs: list[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+        """`seat.request` (an agent client at level 3): ask a person to approve a run of
+        `module`, on `config` when given (else the setup it is configured with now), or, with
+        `runs` (each `{"module","config"}`), a series. Answers the request, with its `id`."""
+        params: dict[str, Any]
+        if runs is not None:
+            if module is not None or config is not None:
+                raise ValueError('a series request names its modules in runs')
+            params = {'kind': 'series', 'runs': [dict(r) for r in runs]}
+        elif module is not None:
+            params = {'kind': 'run', 'module': module}
+            if config is not None:
+                params['config'] = dict(config)
+        else:
+            raise ValueError('a request names a module, or runs for a series')
+        if note is not None:
+            params['note'] = note
         return await self.call('seat.request', params)
 
-    async def seat_approve(self, request: Any, **params: Any) -> dict[str, Any]:
-        """Send `seat.approve` with `request` and any further params, as given. On a station
-        with the agent seat; see the protocol description."""
-        params['request'] = request
-        return await self.call('seat.approve', params)
+    async def seat_approve(self, request_id: str) -> dict[str, Any]:
+        """`seat.approve` (a person): approve the request `request_id`. Answers the
+        `seat.approved` event's data."""
+        return await self.call('seat.approve', {'id': request_id})
 
-    async def seat_decline(self, request: Any, reason: str | None = None,
-                           **params: Any) -> dict[str, Any]:
-        """Send `seat.decline` with `request`, `reason` when given, and any further params, as
-        given. On a station with the agent seat; see the protocol description."""
-        params['request'] = request
+    async def seat_decline(self, request_id: str, reason: str | None = None) -> dict[str, Any]:
+        """`seat.decline` (a person): decline the request `request_id`, saying why when
+        `reason` is given. Answers the `seat.declined` event's data."""
+        params: dict[str, Any] = {'id': request_id}
         if reason is not None:
             params['reason'] = reason
         return await self.call('seat.decline', params)
 
-    async def seat_why(self, request: Any, question: str | None = None,
-                       **params: Any) -> dict[str, Any]:
-        """Send `seat.why` with `request`, `question` when given, and any further params, as
-        given. On a station with the agent seat; see the protocol description."""
-        params['request'] = request
-        if question is not None:
-            params['question'] = question
-        return await self.call('seat.why', params)
+    async def seat_why(self, request_id: str, question: str) -> dict[str, Any]:
+        """`seat.why` (a person): ask the agent a question about the request `request_id`.
+        Answers the `seat.why` event's data."""
+        return await self.call('seat.why', {'id': request_id, 'question': question})
 
-    async def seat_setup_ready(self, **params: Any) -> dict[str, Any]:
-        """Send `seat.setup_ready` with the params given. On a station with the agent seat;
-        see the protocol description."""
-        return await self.call('seat.setup_ready', params)
+    async def seat_answer(self, request_id: str, text: str) -> dict[str, Any]:
+        """`seat.answer` (the agent client): answer the questions on the request
+        `request_id`. Answers the `seat.answer` event's data."""
+        return await self.call('seat.answer', {'id': request_id, 'text': text})
+
+    async def seat_setup_ready(self, ready: bool = True) -> dict[str, Any]:
+        """`seat.setup_ready` (a person): set or clear Gate 2, "Setup is ready". Answers the
+        `seat.setup_ready` event's data, or `{"ready","changed":false}` when it already stood
+        so."""
+        return await self.call('seat.setup_ready', {'ready': ready})
+
+    async def run_outcome(self, module: str) -> dict[str, Any]:
+        """`run.outcome` (any level): the last run of the module whose methods begin with
+        `module` (`random`, `shock`, `mimo_random`): `{"module","state","folder","complete",
+        "end"}`, `end` being the record's `end.json` (null until the record has ended), read on
+        the station."""
+        return await self.call('run.outcome', {'module': module})
 
     # -- the analysis service --------------------------------------------------------------
 

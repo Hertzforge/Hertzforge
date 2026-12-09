@@ -79,9 +79,10 @@ gives control back; if no client takes control within the service's timeout (`ti
 (`safe_stop`).
 
 The outcome summary is read from the run folder's `end.json` (`docs/run-folder.md`, "The
-Outcome"). It is reachable only when the folder is on the computer the script runs on;
-otherwise `outcome` is null and `outcome_from` is `unreachable`, and `end` still says how the run
-ended.
+Outcome"), with `outcome_from` `end.json`, when the folder is on the computer the script runs on.
+Otherwise the client asks the service, which reads it on the station (`run.outcome`), and
+`outcome_from` is `run.outcome`. From a service without that method `outcome` is null and
+`outcome_from` is `unreachable`, and `end` still says how the run ended.
 
 ### Analysis Operations
 
@@ -112,10 +113,31 @@ TLS 1.3 context to pass as `ssl=`.
 
 ### The Agent Seat
 
-`seat_hand_off`, `seat_take_back`, `seat_request`, `seat_approve`, `seat_decline`, `seat_why`
-and `seat_setup_ready` each send the agent seat's method of that name, with the params given
-and nothing checked by the client. They are answered on a station with the agent seat; see the
-protocol description for their params and answers. Any other station answers `unknown_method`.
+On a station with the agent seat on (`docs/agent-seat.md`), an agent client connects to the
+agent listener over TLS with its installed certificate, and a person hands it the seat; it never
+claims the seat itself. The methods are the protocol description's "Agent Seat" and
+"Approvals", with the params it names:
+
+| Method | Sent by | Sends |
+|---|---|---|
+| `seat_hand_off(to, level, scope, stop_on=None)` | the person holding the seat | `seat.hand_off` |
+| `seat_take_back(name=None)` | any person, while an agent holds the seat; keeps the lease, as `claim` does | `seat.take_back` |
+| `seat_request(module, config=None, note=None)`, `seat_request(runs=[...], note=None)` | the agent, at level 3: a run, or a series | `seat.request` |
+| `seat_approve(request_id)`, `seat_decline(request_id, reason=None)`, `seat_why(request_id, question)` | a person | `seat.approve`, `seat.decline`, `seat.why` |
+| `seat_answer(request_id, text)` | the agent | `seat.answer` |
+| `seat_setup_ready(ready=True)` | a person: Gate 2, "Setup is ready" | `seat.setup_ready` |
+| `run_outcome(module)` | anyone: the module's last run, as the station reads its record | `run.outcome` |
+
+An agent's start needs a person's approval of that run, on the setup the person saw: the agent
+asks (`seat_request`), a person sets Gate 2 and approves, and the agent then runs, for example
+with `run_module` or `hertzforge client run --no-claim`. Any other station answers
+`unknown_method`.
+
+The repository's end-to-end test of this path (`tests/test_client_agent_seat.py`) runs against
+`seat_test_service`, an example of the `sds-control` package that serves a seat setting from a
+folder the test names. It is for tests only: it is never installed or shipped, and no package,
+installer or desktop build carries it. The test is skipped when the example is not built
+(`cargo build -p sds-control --examples`).
 
 ## The Command Line
 
