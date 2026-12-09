@@ -484,18 +484,21 @@ async fn a_change_during_a_run_is_in_its_log() {
     assert_eq!(seats.len(), 2, "{wire}");
 }
 
-/// Sockets that never begin their handshake hold at most
-/// `agent_seat::MAX_HANDSHAKES` places: one more is closed at once, and once they
-/// go an installed client connects.
+/// Sockets from one address that never begin their handshake hold at most
+/// `agent_seat::MAX_HANDSHAKES_PER_PEER` places: one more is closed at once (so is
+/// an installed client from that address), and once they go the client connects.
+/// The total cap, `agent_seat::MAX_HANDSHAKES` over all addresses, is the same
+/// gate's; it needs more source addresses than this machine's loopback gives, so
+/// it is tested in the gate's unit test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn idle_sockets_cannot_hold_more_than_the_handshake_cap() {
+async fn idle_sockets_from_one_address_cannot_hold_more_than_its_cap() {
     use tokio::io::AsyncReadExt;
     let st = Station::new("cap").await;
     let bench = identity("bench box");
     let port = free_port();
     st.set(st.on(port, &[("bench box", &bench, 1)])).await;
     let mut idle = Vec::new();
-    for _ in 0..agent_seat::MAX_HANDSHAKES {
+    for _ in 0..agent_seat::MAX_HANDSHAKES_PER_PEER {
         idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
     }
     tokio::time::sleep(Duration::from_millis(300)).await;

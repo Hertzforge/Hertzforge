@@ -34,6 +34,107 @@ pub const HANDSHAKE: Duration = Duration::from_secs(10);
 /// How many connections may be in their TLS handshake at once; one more is closed
 /// at once, so idle sockets cannot hold the listener's handshakes.
 pub const MAX_HANDSHAKES: usize = 16;
+/// How many of those one peer address may hold, so one machine cannot take them
+/// all.
+pub const MAX_HANDSHAKES_PER_PEER: usize = 4;
+/// At most one line in this long for connections refused because the caps are
+/// full; the line says how many were refused since the one before.
+pub const REFUSAL_LOG_EVERY: Duration = Duration::from_secs(5);
+
+/// The places for pending handshakes: `total` in all, `per_peer` for each
+/// address (an IPv4 address and its IPv6-mapped form are one).
+struct Gate {
+    total: usize,
+    per_peer: usize,
+    held: std::sync::Mutex<(usize, std::collections::HashMap<std::net::IpAddr, usize>)>,
+}
+
+/// A place held by a pending handshake, given back when dropped.
+struct Ticket {
+    gate: Arc<Gate>,
+    ip: std::net::IpAddr,
+}
+
+/// Why a connection was given no place.
+#[derive(Debug, PartialEq, Eq)]
+enum Full {
+    Total,
+    Peer,
+}
+
+impl Gate {
+    fn new(total: usize, per_peer: usize) -> Arc<Gate> {
+        Arc::new(Gate {
+            total,
+            per_peer,
+            held: Default::default(),
+        })
+    }
+
+    fn admit(self: &Arc<Self>, ip: std::net::IpAddr) -> Result<Ticket, Full> {
+        let ip = ip.to_canonical();
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        let (all, by) = &mut *held;
+        let mine = by.get(&ip).copied().unwrap_or(0);
+        if mine >= self.per_peer {
+            return Err(Full::Peer);
+        }
+        if *all >= self.total {
+            return Err(Full::Total);
+        }
+        *all += 1;
+        by.insert(ip, mine + 1);
+        Ok(Ticket {
+            gate: self.clone(),
+            ip,
+        })
+    }
+}
+
+impl Drop for Ticket {
+    fn drop(&mut self) {
+        let mut held = self.gate.held.lock().unwrap_or_else(|p| p.into_inner());
+        let (all, by) = &mut *held;
+        *all -= 1;
+        if let Some(n) = by.get_mut(&self.ip) {
+            *n -= 1;
+            if *n == 0 {
+                by.remove(&self.ip);
+            }
+        }
+    }
+}
+
+/// A log line at most once in `every`: [`Quiet::note`] says whether to write one
+/// now, and how many it held back since the last.
+struct Quiet {
+    every: Duration,
+    last: Option<std::time::Instant>,
+    held_back: u64,
+}
+
+impl Quiet {
+    fn new(every: Duration) -> Quiet {
+        Quiet {
+            every,
+            last: None,
+            held_back: 0,
+        }
+    }
+
+    fn note(&mut self, now: std::time::Instant) -> Option<u64> {
+        match self.last {
+            Some(last) if now.duration_since(last) < self.every => {
+                self.held_back += 1;
+                None
+            }
+            _ => {
+                self.last = Some(now);
+                Some(std::mem::take(&mut self.held_back))
+            }
+        }
+    }
+}
 
 /// The ring provider, the only one this service uses. rustls marks it deprecated
 /// because ring has no post-quantum key exchange; the provider that has one builds
@@ -231,7 +332,8 @@ async fn listen(
         .local_addr()
         .map_err(|e| format!("cannot read the bound address: {e}"))?;
     let acceptor = tokio_rustls::TlsAcceptor::from(config);
-    let handshakes = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
+    let gate = Gate::new(MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER);
+    let mut quiet = Quiet::new(REFUSAL_LOG_EVERY);
     let task = tokio::spawn(async move {
         loop {
             let (tcp, peer) = match listener.accept().await {
@@ -243,13 +345,27 @@ async fn listen(
                     continue;
                 }
             };
-            let Ok(permit) = handshakes.clone().try_acquire_owned() else {
-                eprintln!(
-                    "sds-control: agent connection from {peer} refused: {MAX_HANDSHAKES} \
-                     handshakes are pending"
-                );
-                drop(tcp);
-                continue;
+            let permit = match gate.admit(peer.ip()) {
+                Ok(t) => t,
+                Err(full) => {
+                    drop(tcp);
+                    if let Some(more) = quiet.note(std::time::Instant::now()) {
+                        let why = match full {
+                            Full::Total => format!("{MAX_HANDSHAKES} handshakes are pending"),
+                            Full::Peer => format!(
+                                "{MAX_HANDSHAKES_PER_PEER} handshakes from {} are pending",
+                                peer.ip()
+                            ),
+                        };
+                        let more = if more > 0 {
+                            format!(" ({more} more refused for the caps since the last line)")
+                        } else {
+                            String::new()
+                        };
+                        eprintln!("sds-control: agent connection from {peer} refused: {why}{more}");
+                    }
+                    continue;
+                }
             };
             let acceptor = acceptor.clone();
             let seat = seat.clone();
@@ -295,4 +411,70 @@ async fn listen(
         }
     });
     Ok((local, task))
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    fn ip(last: u8) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(10, 0, 0, last))
+    }
+
+    /// Four places for one address, sixteen in all, each given back when its
+    /// ticket goes; an IPv4 address and its mapped IPv6 form share their four.
+    #[test]
+    fn the_gate_caps_each_peer_and_all_of_them() {
+        let gate = Gate::new(MAX_HANDSHAKES, MAX_HANDSHAKES_PER_PEER);
+        let mut one: Vec<Ticket> = (0..4).map(|_| gate.admit(ip(1)).unwrap()).collect();
+        assert_eq!(gate.admit(ip(1)).err(), Some(Full::Peer));
+        let mapped = IpAddr::V6(Ipv4Addr::new(10, 0, 0, 1).to_ipv6_mapped());
+        assert_eq!(
+            gate.admit(mapped).err(),
+            Some(Full::Peer),
+            "the mapped form is the same peer"
+        );
+        one.pop();
+        one.push(gate.admit(ip(1)).expect("a place given back is free again"));
+        let mut rest: Vec<Ticket> = Vec::new();
+        for peer in 2..=4 {
+            for _ in 0..4 {
+                rest.push(gate.admit(ip(peer)).unwrap());
+            }
+        }
+        assert_eq!(gate.admit(ip(5)).err(), Some(Full::Total), "sixteen in all");
+        assert_eq!(
+            gate.admit(IpAddr::V6(Ipv6Addr::LOCALHOST)).err(),
+            Some(Full::Total)
+        );
+        assert_eq!(gate.admit(ip(1)).err(), Some(Full::Peer));
+        drop(rest);
+        drop(one);
+        let all: Vec<Ticket> = (0..16)
+            .map(|i| gate.admit(ip(10 + i / 4)).unwrap())
+            .collect();
+        assert_eq!(all.len(), 16);
+        assert_eq!(gate.held.lock().unwrap().1.len(), 4);
+        drop(all);
+        assert_eq!(
+            *gate.held.lock().unwrap(),
+            (0, Default::default()),
+            "all given back"
+        );
+    }
+
+    /// One refusal line in each period; the next says how many were held back.
+    #[test]
+    fn refusal_lines_are_rate_limited() {
+        let mut q = Quiet::new(Duration::from_secs(5));
+        let t0 = std::time::Instant::now();
+        assert_eq!(q.note(t0), Some(0));
+        for i in 1..=99 {
+            assert_eq!(q.note(t0 + Duration::from_millis(40 * i)), None);
+        }
+        assert_eq!(q.note(t0 + Duration::from_secs(5)), Some(99));
+        assert_eq!(q.note(t0 + Duration::from_secs(6)), None);
+        assert_eq!(q.note(t0 + Duration::from_secs(11)), Some(1));
+    }
 }
