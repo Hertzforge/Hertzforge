@@ -1635,7 +1635,13 @@
         "controller": {"$ref": "#/$defs/controllerSeat"},
         "orphan_s": {"type": ["number", "null"], "minimum": 0},
         "heartbeat_s": {"type": "number", "exclusiveMinimum": 0},
-        "timeout_s": {"type": "number", "exclusiveMinimum": 0}
+        "timeout_s": {"type": "number", "exclusiveMinimum": 0},
+        "holder_kind": {"const": "agent"},
+        "level": {"type": "integer", "minimum": 0, "maximum": 3},
+        "scope": {"enum": ["run", "series", "until_taken_back"]},
+        "handed_by": {"type": "string", "minLength": 1},
+        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
+        "suspended": {"enum": [null, "warning", "hold"]}
       }
     },
     "sessionClaimParams": {
@@ -1662,7 +1668,47 @@
       "properties": {
         "role": {"enum": ["controller", "observer"]},
         "controller": {"$ref": "#/$defs/controllerSeat"},
-        "orphan_s": {"type": ["number", "null"], "minimum": 0}
+        "orphan_s": {"type": ["number", "null"], "minimum": 0},
+        "holder_kind": {"const": "agent"},
+        "level": {"type": "integer", "minimum": 0, "maximum": 3},
+        "scope": {"enum": ["run", "series", "until_taken_back"]},
+        "handed_by": {"type": "string", "minLength": 1},
+        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}},
+        "suspended": {"enum": [null, "warning", "hold"]}
+      }
+    },
+    "seatHandOffParams": {
+      "type": "object", "required": ["to", "level", "scope"], "additionalProperties": false,
+      "properties": {
+        "to": {"type": "string", "minLength": 1},
+        "level": {"type": "integer", "minimum": 0, "maximum": 3},
+        "scope": {"enum": ["run", "series", "until_taken_back"]},
+        "stop_on": {"type": "array", "items": {"enum": ["warning", "hold"]}}
+      }
+    },
+    "seatTakeBackParams": {
+      "type": "object", "additionalProperties": false,
+      "properties": {"name": {"type": "string", "minLength": 1}}
+    },
+    "seatRefused": {
+      "type": "object", "required": ["method", "reason", "message", "by", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "method": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 1},
+        "message": {"type": "string"},
+        "by": {"type": "string", "minLength": 1},
+        "detail": {}
+      }
+    },
+    "seatAttention": {
+      "type": "object", "required": ["condition", "holder", "handed_by", "detail"],
+      "additionalProperties": false,
+      "properties": {
+        "condition": {"enum": ["warning", "hold"]},
+        "holder": {"type": "string", "minLength": 1},
+        "handed_by": {"type": "string", "minLength": 1},
+        "detail": {"type": "object"}
       }
     },
     "discoveredChannel": {
