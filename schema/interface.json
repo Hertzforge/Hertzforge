@@ -5104,6 +5104,10 @@
           "geometry",
           "groups",
           "material",
+          "material_name",
+          "modulus",
+          "poisson",
+          "density",
           "thickness"
         ]
       },
