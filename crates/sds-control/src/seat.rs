@@ -162,7 +162,8 @@ pub const TABLE: &[Method] = &[
     m("session.claim", Seat),
     m("session.release", Seat),
     m("station.list", Read),
-    m("station.select", Prepare),
+    // Moving between the simulator and hardware is a person's choice.
+    m("station.select", PersonOnly),
     m("channels.get", Read),
     dry("channels.set"),
     // Applying a restored table is the operator's confirmation of what they were shown.
@@ -286,7 +287,8 @@ pub const TABLE: &[Method] = &[
     // MIMO TWR.
     dry("mimo_twr.configure"),
     m("mimo_twr.config", Read),
-    m("mimo_twr.reference.import", Plan),
+    // Writes the reference into the store under the data root.
+    m("mimo_twr.reference.import", Prepare),
     m("mimo_twr.arm", Run),
     m("mimo_twr.start", Run),
     // Answering a hold (replay the last drive, step down, or end) is a person's call.
@@ -373,7 +375,8 @@ pub const TABLE: &[Method] = &[
     // TWR.
     dry("twr.configure"),
     m("twr.config", Read),
-    m("twr.reference.import", Plan),
+    // Writes the reference into the store under the data root.
+    m("twr.reference.import", Prepare),
     m("twr.reference.preview", Plan),
     m("twr.arm", Run),
     m("twr.start", Run),
@@ -477,6 +480,19 @@ pub const TABLE: &[Method] = &[
     person_seat("seat.take_back"),
 ];
 
+/// Calls a person alone may make in one form: the method with this member set
+/// (not null) is refused to every agent connection, at every level, whatever the
+/// method's class. `laws.check` with `path` imports the law file into the catalog
+/// first, as `laws.import` does, in every module's route.
+pub const PERSON_PARAMS: &[(&str, &str)] = &[("laws.check", "path")];
+
+/// Methods that write where their `path` member says: an agent's call must name a
+/// place under the service's data or records root.
+pub const WRITE_PATHS: &[(&str, &str)] = &[
+    ("mimo_random.identification.save", "path"),
+    ("mimo_mixed.identification.save", "path"),
+];
+
 /// A run-class call that changes the setup at a review hold when it carries the
 /// named parameter (not null): going on past warnings with an acknowledgement, or
 /// another law. Refused to an agent at every level, `hold_change`.
@@ -485,6 +501,30 @@ pub const HOLD_CHANGES: &[(&str, &str)] = &[
     ("mimo_sine.proceed", "acknowledge"),
     ("mimo_random.iterate_prediction", "law"),
 ];
+
+/// `path` is absolute, has no `..` part, and lies under one of `roots`.
+pub fn under_any(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    use std::path::Component;
+    path.is_absolute()
+        && !path.components().any(|c| matches!(c, Component::ParentDir))
+        && roots.iter().any(|r| path.starts_with(r))
+}
+
+/// The module's pre-run checks have warnings: the last setup's answer
+/// (`warnings`, `validation.warnings`), or the module's state now (its top-level
+/// `warnings`, the feasibility verdict `advisory` or `exceeded`, a feasibility check
+/// of severity `warning`, as at arm and at a review hold).
+pub fn has_warnings(answer: &Value, state: &Value) -> bool {
+    let listed = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
+    let f = &state["feasibility"];
+    listed(&answer["warnings"])
+        || listed(&answer["validation"]["warnings"])
+        || listed(&state["warnings"])
+        || matches!(f["verdict"].as_str(), Some("advisory" | "exceeded"))
+        || f["checks"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|c| c["severity"] == "warning"))
+}
 
 /// The row for `method`, if the table has one.
 pub fn classify(method: &str) -> Option<&'static Method> {
@@ -563,6 +603,16 @@ pub fn decide(
             ));
         }
         _ => {}
+    }
+    if let Some((_, param)) = PERSON_PARAMS
+        .iter()
+        .find(|(m, p)| *m == method && params.get(*p).is_some_and(|v| !v.is_null()))
+    {
+        return Err(refuse(
+            "person_only",
+            format!("{method} with \"{param}\" is a person's; an agent client cannot send it."),
+            json!({"method": method, "param": param}),
+        ));
     }
     if let Some((_, param)) = HOLD_CHANGES
         .iter()
@@ -692,8 +742,12 @@ pub struct AgentSeat {
     pub scope: Scope,
     pub stop_on: StopOn,
     pub handed_by: Hander,
-    /// A run has been live under this hand-off (a run scope ends when it ends).
+    /// A run has been live under this hand-off (a run scope ends when it ends):
+    /// set at the hand-off when a run is live, and when the agent's start is carried
+    /// out.
     pub saw_run: bool,
+    /// The module of that run, for the note when the scope ends.
+    pub run_module: Option<String>,
     /// The stop condition that has been met, if one has.
     pub suspended: Option<&'static str>,
 }
@@ -923,5 +977,66 @@ mod tests {
             call_class(classify("random.configure").unwrap(), &p),
             Class::Prepare
         );
+    }
+
+    #[test]
+    fn a_law_import_through_laws_check_and_the_station_are_a_persons() {
+        let mut path = Map::new();
+        path.insert("path".into(), json!("/tmp/law.wasm"));
+        for level in Level::ALL {
+            let e = decide("laws.check", Class::Plan, &path, at(level)).unwrap_err();
+            assert_eq!(e.reason, Some("person_only"), "{level:?}");
+            assert!(
+                decide("laws.check", Class::Plan, &Map::new(), at(level)).is_ok()
+                    || level < Level::Plan
+            );
+        }
+        assert_eq!(classify("station.select").unwrap().class, Class::PersonOnly);
+        for m in ["twr.reference.import", "mimo_twr.reference.import"] {
+            assert_eq!(
+                classify(m).unwrap().class,
+                Class::Prepare,
+                "{m} writes a store"
+            );
+        }
+    }
+
+    #[test]
+    fn a_write_path_must_lie_under_a_root() {
+        let roots = [std::path::PathBuf::from("/data/hf")];
+        let ok = |p: &str| under_any(std::path::Path::new(p), &roots);
+        assert!(ok("/data/hf/id/set1"));
+        assert!(!ok("/data/hfx/set1"), "a sibling with the same prefix");
+        assert!(!ok("/data/hf/../etc"), "no parent parts");
+        assert!(!ok("relative/set1"));
+        assert!(!ok("/etc/set1"));
+    }
+
+    #[test]
+    fn pre_run_warnings_are_read_from_the_setup_and_the_state() {
+        let none = Value::Null;
+        assert!(!has_warnings(&none, &none));
+        assert!(has_warnings(&json!({"warnings": [{"code": "x"}]}), &none));
+        assert!(has_warnings(
+            &json!({"validation": {"warnings": [1]}}),
+            &none
+        ));
+        assert!(!has_warnings(
+            &json!({"warnings": []}),
+            &json!({"feasibility": {"verdict": "pass"}})
+        ));
+        for v in ["advisory", "exceeded"] {
+            assert!(
+                has_warnings(&none, &json!({"feasibility": {"verdict": v}})),
+                "{v}"
+            );
+        }
+        let checks =
+            json!({"feasibility": {"verdict": "pass", "checks": [{"severity": "warning"}]}});
+        assert!(has_warnings(&none, &checks));
+        assert!(!has_warnings(
+            &none,
+            &json!({"feasibility": {"verdict": "pass", "checks": [{"severity": "info"}]}})
+        ));
     }
 }

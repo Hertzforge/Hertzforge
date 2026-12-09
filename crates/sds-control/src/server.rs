@@ -1052,6 +1052,8 @@ pub struct Service {
     site_ceiling: std::sync::RwLock<Arc<dyn SiteCeiling>>,
     /// Each module's configuration as last configured, by configure method: what
     /// an agent's configure is held to (`crate::seat_protected`).
+    /// The pre-run checks the last accepted setup of each setup method answered.
+    checks: std::sync::Mutex<HashMap<&'static str, Value>>,
     baselines: std::sync::Mutex<HashMap<&'static str, Value>>,
 }
 
@@ -1267,6 +1269,7 @@ impl Service {
             peers: std::sync::Mutex::new(HashMap::new()),
             site_ceiling: std::sync::RwLock::new(Arc::new(SeatOff)),
             baselines: std::sync::Mutex::new(HashMap::new()),
+            checks: std::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -2220,6 +2223,7 @@ impl Service {
         self.explorer_displays().remove(&conn.id);
         self.recorder_displays().remove(&conn.id);
         let mut inner = self.inner.lock().await;
+        inner.session.mark_gone(conn.id);
         if inner.session.holder_conn() == Some(conn.id) {
             // Nobody holds control now: a TWR run starts no new play until control
             // is claimed again (or the orphan clock stops it).
@@ -2359,8 +2363,8 @@ impl Service {
             Some(client) => self.agent_call(conn, client, method, params, flags).await,
             None => self.dispatch(conn, method, params).await,
         };
-        if answer.is_ok() {
-            self.keep_baseline(method, params);
+        if let Ok((result, _)) = &answer {
+            self.keep_baseline(method, params, result);
         }
         answer
     }

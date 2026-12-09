@@ -72,7 +72,7 @@ impl Service {
     /// After a configure that was carried out (not a dry run), keep what it set: the
     /// protected settings an agent is held to are the ones last configured, even
     /// after the configuration is cleared.
-    pub(super) fn keep_baseline(&self, method: &str, params: &Map<String, Value>) {
+    pub(super) fn keep_baseline(&self, method: &str, params: &Map<String, Value>, answer: &Value) {
         let Some(p) = seat_protected::of(method) else {
             return;
         };
@@ -81,6 +81,16 @@ impl Service {
         }
         if let Some(config) = params.get(p.param).filter(|c| c.is_object()) {
             self.baselines().insert(p.method, config.clone());
+            self.checks()
+                .insert(p.method, seat_protected::checks_of(answer));
+        }
+    }
+
+    /// The pre-run checks the last accepted setup of each setup method answered.
+    fn checks(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Value>> {
+        match self.checks.lock() {
+            Ok(c) => c,
+            Err(p) => p.into_inner(),
         }
     }
 
@@ -95,14 +105,21 @@ impl Service {
         params: &Map<String, Value>,
         flags: CallFlags,
     ) -> Result<(Value, Arrays), MethodError> {
-        if let Err(e) = self.agent_gate(conn, client, method, params, flags).await {
+        let gate = match self.agent_gate(conn, client, method, params, flags).await {
+            Ok(class) => self.warning_check(conn, method, class).await,
+            Err(e) => Err(e),
+        };
+        if let Err(e) = gate {
             self.agent_refused(client, method, &e).await;
             return Err(e);
         }
         let answer = self.dispatch(conn, method, params).await;
         match &answer {
             Err(e) if e.code == ErrorCode::Refused => self.agent_refused(client, method, e).await,
-            Ok((result, _)) => self.agent_answered(conn, method, params, result).await,
+            Ok((result, _)) => {
+                self.agent_started(conn, method).await;
+                self.agent_answered(conn, method, params, result).await
+            }
             Err(_) => {}
         }
         answer
@@ -115,7 +132,7 @@ impl Service {
         method: &str,
         params: &Map<String, Value>,
         flags: CallFlags,
-    ) -> Result<(), MethodError> {
+    ) -> Result<Class, MethodError> {
         let Some(entry) = seat::classify(method) else {
             return Err(seat::refuse(
                 "unclassified",
@@ -126,6 +143,14 @@ impl Service {
                 json!({"method": method}),
             ));
         };
+        if entry.person_only {
+            return Err(seat::refuse(
+                "person_only",
+                format!("{method} is a person's decision; an agent client cannot send it."),
+                json!({"method": method, "class": entry.class.name()}),
+            ));
+        }
+        self.write_path_check(method, params)?;
         let class = seat::call_class(entry, params);
         if class == Class::Prepare && !flags.person_approved {
             let fields = self.protected_changes(method, params).await;
@@ -143,7 +168,21 @@ impl Service {
             }
         }
         let standing = {
-            let inner = self.inner.lock().await;
+            let mut inner = self.inner.lock().await;
+            // At call time, not only on the clock's tick: a run scope whose run has
+            // ended is over, and a review hold meets the stop condition `hold`.
+            let live = inner.any_live();
+            let open = self.open_conns();
+            self.end_run_scope(&mut inner, live, &open);
+            let due = inner.session.is_controller(conn.id)
+                && inner
+                    .session
+                    .agent_seat()
+                    .is_some_and(|a| a.stop_on.hold && a.suspended.is_none())
+                && at_review(&inner);
+            if due {
+                self.suspend(&mut inner, StopOn::HOLD, json!({"method": method}));
+            }
             let holds = inner.session.is_controller(conn.id);
             let held = inner.session.agent_seat().filter(|_| holds);
             Standing {
@@ -151,7 +190,111 @@ impl Service {
                 suspended: held.and_then(|a| a.suspended),
             }
         };
-        seat::decide(method, class, params, standing)
+        seat::decide(method, class, params, standing).map(|()| class)
+    }
+
+    /// The stop condition `warning`, at call time: an agent's run-class call while
+    /// the module's pre-run checks have warnings (whoever configured it) meets it.
+    async fn warning_check(
+        self: &Arc<Self>,
+        conn: &Conn,
+        method: &str,
+        class: Class,
+    ) -> Result<(), MethodError> {
+        if class != Class::Run {
+            return Ok(());
+        }
+        let watching = {
+            let inner = self.inner.lock().await;
+            inner.session.is_controller(conn.id)
+                && inner
+                    .session
+                    .agent_seat()
+                    .is_some_and(|a| a.stop_on.warning && a.suspended.is_none())
+        };
+        if !watching {
+            return Ok(());
+        }
+        let module = method.split('.').next().unwrap_or(method);
+        let answer = seat_protected::of_module(module)
+            .and_then(|p| self.checks().get(p.method).cloned())
+            .unwrap_or(Value::Null);
+        let state_method = if module == "mimo_random" {
+            "mimo_random.status".to_owned()
+        } else {
+            format!("{module}.state")
+        };
+        let state = if seat::classify(&state_method).is_some() {
+            Box::pin(self.dispatch(conn, &state_method, &Map::new()))
+                .await
+                .map(|(v, _)| v)
+                .unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        if !seat::has_warnings(&answer, &state) {
+            return Ok(());
+        }
+        let mut inner = self.inner.lock().await;
+        self.suspend(
+            &mut inner,
+            StopOn::WARNING,
+            json!({"method": method, "module": module}),
+        );
+        let condition = StopOn::WARNING;
+        Err(seat::refuse(
+            "stop_condition",
+            format!(
+                "A stop condition of the hand-off was met ({condition}: {module}'s pre-run \
+                 checks have warnings); a person decides what happens next."
+            ),
+            json!({"method": method, "condition": condition}),
+        ))
+    }
+
+    /// An agent's start was carried out: its run is the one a run scope lasts for.
+    async fn agent_started(&self, conn: &Conn, method: &str) {
+        let begins = super::DRIVE_METHODS.contains(&method)
+            && (method.ends_with(".arm") || method.ends_with(".start"));
+        if !begins {
+            return;
+        }
+        let mut inner = self.inner.lock().await;
+        if !inner.session.is_controller(conn.id) {
+            return;
+        }
+        if let Some(a) = inner.session.agent_seat_mut() {
+            a.saw_run = true;
+            a.run_module = method.split('.').next().map(str::to_owned);
+        }
+    }
+
+    /// An agent's call of a method that writes where its `path` says must name a
+    /// place under the service's data root or records root.
+    fn write_path_check(
+        &self,
+        method: &str,
+        params: &Map<String, Value>,
+    ) -> Result<(), MethodError> {
+        let Some((_, key)) = seat::WRITE_PATHS.iter().find(|(m, _)| *m == method) else {
+            return Ok(());
+        };
+        let Some(path) = params.get(*key).and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let roots = [self.opts.data_root.clone(), self.opts.records_root()];
+        if seat::under_any(std::path::Path::new(path), &roots) {
+            return Ok(());
+        }
+        Err(seat::refuse(
+            "path_outside_data_root",
+            format!(
+                "An agent client may write only under the service's data folder ({}); {path} \
+                 is not.",
+                roots[0].display()
+            ),
+            json!({"method": method, "param": key, "path": path}),
+        ))
     }
 
     /// The protected settings `params` would change, by path.
@@ -161,33 +304,14 @@ impl Service {
                 return Vec::new();
             };
             let inner = self.inner.lock().await;
-            // Named like table.rs names a row: by its position, in the request for a row
-            // sent, in the current table for a row the request removes.
-            let field = |at: usize| format!("channels[{at}].{}", seat_protected::TABLE_KEYS[0]);
-            let before = &inner.table.table.channels;
-            let mut fields: Vec<String> = new
-                .channels
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| {
-                    before
-                        .iter()
-                        .find(|b| b.index == c.index)
-                        .map(|b| b.abort)
-                        .unwrap_or_default()
-                        != c.abort
-                })
-                .map(|(at, _)| field(at))
-                .collect();
-            fields.extend(
-                before
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, b)| {
-                        !new.channels.iter().any(|c| c.index == b.index)
-                            && b.abort != Default::default()
-                    })
-                    .map(|(at, _)| field(at)),
+            let rows = |t: &[hertzforge_channel_table::Channel]| -> Vec<Value> {
+                t.iter()
+                    .map(|c| serde_json::to_value(c).unwrap_or(Value::Null))
+                    .collect()
+            };
+            let fields = seat_protected::table_changes(
+                &rows(&inner.table.table.channels),
+                &rows(&new.channels),
             );
             return fields;
         }
@@ -368,6 +492,23 @@ impl Service {
                 ))
             }
         }
+        let site = self.site_level();
+        if level > site {
+            return Err(seat::refuse(
+                "above_site_ceiling",
+                format!(
+                    "The site allows agent clients up to level {}; level {} is above it.",
+                    site.number(),
+                    level.number()
+                ),
+                json!({"level": level.number(), "site_ceiling": site.number()}),
+            ));
+        }
+        // The agent's connection is looked up under the service's lock: a connection
+        // that closes is taken out of the peers before its goodbye takes this lock,
+        // so the seat is never handed to a closed connection (and the session refuses
+        // one it has seen close).
+        let mut inner = self.inner.lock().await;
         let found = self
             .peers()
             .iter()
@@ -384,18 +525,6 @@ impl Service {
                 json!({"to": to}),
             ));
         };
-        let site = self.site_level();
-        if level > site {
-            return Err(seat::refuse(
-                "above_site_ceiling",
-                format!(
-                    "The site allows agent clients up to level {}; level {} is above it.",
-                    site.number(),
-                    level.number()
-                ),
-                json!({"level": level.number(), "site_ceiling": site.number()}),
-            ));
-        }
         if level > client.ceiling {
             return Err(seat::refuse(
                 "above_client_ceiling",
@@ -407,12 +536,17 @@ impl Service {
                 json!({"level": level.number(), "client_ceiling": client.ceiling.number()}),
             ));
         }
-        let mut inner = self.inner.lock().await;
         let by = inner.session.client_name(conn.id, &conn.peer);
         let name = agent_name(&client);
         inner
             .session
             .hand_off(conn.id, to_conn, client, level, scope, stop_on)?;
+        let running = live_module(&inner);
+        if let Some(a) = inner.session.agent_seat_mut() {
+            // A run live at the hand-off is the run a run scope lasts for.
+            a.saw_run = running.is_some();
+            a.run_module = running.map(str::to_owned);
+        }
         if inner.any_live() {
             note_live(
                 &inner,
@@ -460,28 +594,60 @@ impl Service {
         self.session_claim(conn, &claim).await
     }
 
+    /// A run scope whose run has ended ends now: the seat returns to the person who
+    /// handed it off, and the run's log says so. True when it ended.
+    pub(super) fn end_run_scope(
+        &self,
+        inner: &mut Inner,
+        live: bool,
+        open: &HashSet<ConnId>,
+    ) -> bool {
+        let Some(a) = inner.session.agent_seat() else {
+            return false;
+        };
+        if a.scope != Scope::Run || !a.saw_run || live {
+            return false;
+        }
+        let (agent, handed_by, module) = (
+            agent_name(&a.client),
+            a.handed_by.name.clone(),
+            a.run_module.clone(),
+        );
+        if !inner
+            .session
+            .return_seat(&|c| open.contains(&c), Instant::now(), false)
+        {
+            return false;
+        }
+        if let Some(m) = module {
+            note_module(
+                inner,
+                &m,
+                format!(
+                    "the run ended, so {agent}'s run scope ended; the seat returns to {handed_by}"
+                ),
+                json!({"action": "run_scope_ended", "by": agent, "to": handed_by}),
+            );
+        }
+        self.session_changed(inner);
+        true
+    }
+
     /// On each orphan-clock tick: a run scope ends with its run, and the stop
     /// condition `hold` is met when a run reaches a review hold.
     pub(super) fn seat_tick(&self, inner: &mut Inner, live: bool, open: &HashSet<ConnId>) {
         let Some(a) = inner.session.agent_seat() else {
             return;
         };
-        if a.scope == Scope::Run {
-            if live && !a.saw_run {
-                if let Some(a) = inner.session.agent_seat_mut() {
-                    a.saw_run = true;
-                }
-            } else if !live && a.saw_run {
-                let agent = agent_name(&a.client);
-                if inner
-                    .session
-                    .return_seat(&|c| open.contains(&c), Instant::now(), false)
-                {
-                    let _ = agent;
-                    self.session_changed(inner);
-                }
-                return;
+        if a.scope == Scope::Run && live && !a.saw_run {
+            let running = live_module(inner);
+            if let Some(a) = inner.session.agent_seat_mut() {
+                a.saw_run = true;
+                a.run_module = running.map(str::to_owned);
             }
+        }
+        if self.end_run_scope(inner, live, open) {
+            return;
         }
         let Some(a) = inner.session.agent_seat() else {
             return;
@@ -511,11 +677,21 @@ fn at_review(inner: &Inner) -> bool {
 /// Write a note to the log of every live run that keeps one through its shared
 /// log (MIMO Random's log is the controller's own and takes no note).
 fn note_live(inner: &Inner, text: String, data: Value) {
+    note_runs(inner, &text, &data, &|_, live| live);
+}
+
+/// Write a note to module `module`'s run log, live or just ended (an ended run's
+/// log keeps it in the service; its record may have closed).
+fn note_module(inner: &Inner, module: &str, text: String, data: Value) {
+    note_runs(inner, &text, &data, &|m, _| m == module);
+}
+
+fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool) -> bool) {
     macro_rules! note {
         ($($run:ident),*) => {$(
             if let Some(s) = &inner.$run {
-                if s.view().state.is_live() {
-                    s.shared.add_log_data("note", text.clone(), Some(data.clone()));
+                if which(stringify!($run), s.view().state.is_live()) {
+                    s.shared.add_log_data("note", text.to_owned(), Some(data.clone()));
                 }
             }
         )*};
@@ -525,9 +701,32 @@ fn note_live(inner: &Inner, text: String, data: Value) {
         explorer, recorder, playback
     );
     if let Some(s) = &inner.modal_test {
-        if s.view().is_live() {
+        if which("modal_test", s.view().is_live()) {
             s.shared
-                .add_log_data("note", text.clone(), Some(data.clone()));
+                .add_log_data("note", text.to_owned(), Some(data.clone()));
         }
     }
+}
+
+/// The module whose run is live, if one is.
+fn live_module(inner: &Inner) -> Option<&'static str> {
+    macro_rules! live {
+        ($($run:ident),*) => {$(
+            if inner.$run.as_ref().is_some_and(|s| s.view().state.is_live()) {
+                return Some(stringify!($run));
+            }
+        )*};
+    }
+    live!(
+        random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
+        explorer, recorder, playback
+    );
+    if inner
+        .modal_test
+        .as_ref()
+        .is_some_and(|s| s.view().is_live())
+    {
+        return Some("modal_test");
+    }
+    inner.mimo_live().then_some("mimo_random")
 }

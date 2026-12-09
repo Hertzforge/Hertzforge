@@ -78,6 +78,8 @@ pub struct Session {
     deadline: Option<Instant>,
     heartbeat: Duration,
     timeout: Duration,
+    /// Connections the service has seen close: no seat is handed to one.
+    gone: std::collections::HashSet<ConnId>,
 }
 
 impl Session {
@@ -88,7 +90,13 @@ impl Session {
             deadline: None,
             heartbeat,
             timeout,
+            gone: std::collections::HashSet::new(),
         }
+    }
+
+    /// The service saw connection `conn` close.
+    pub fn mark_gone(&mut self, conn: ConnId) {
+        self.gone.insert(conn);
     }
 
     pub fn heartbeat(&self) -> Duration {
@@ -187,6 +195,13 @@ impl Session {
         stop_on: StopOn,
     ) -> Result<(), MethodError> {
         self.require_controller(from)?;
+        if self.gone.contains(&to) {
+            return Err(MethodError::named(
+                ErrorCode::Refused,
+                "agent_not_connected",
+                "That agent client's connection has closed.",
+            ));
+        }
         let Some(seat) = self.seat.as_ref() else {
             return Err(MethodError::internal("the holder has no seat"));
         };
@@ -214,6 +229,7 @@ impl Session {
                 stop_on,
                 handed_by,
                 saw_run: false,
+                run_module: None,
                 suspended: None,
             }),
         });
@@ -801,5 +817,18 @@ mod tests {
             Some(30.0),
             "a live run is kept for the timeout"
         );
+    }
+
+    #[test]
+    fn no_seat_is_handed_to_a_connection_that_closed() {
+        let mut s = session();
+        s.claim(1, Some("Operator"), None, "x", Instant::now())
+            .unwrap();
+        s.mark_gone(9);
+        let e = s
+            .hand_off(1, 9, agent(), Level::Run, Scope::Run, StopOn::default())
+            .unwrap_err();
+        assert_eq!(e.reason, Some("agent_not_connected"));
+        assert_eq!(s.holder_conn(), Some(1), "the person keeps the seat");
     }
 }

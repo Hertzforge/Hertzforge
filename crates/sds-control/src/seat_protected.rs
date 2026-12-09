@@ -31,25 +31,25 @@ pub struct Protected {
     pub defaults: &'static [(&'static str, &'static str)],
 }
 
-/// The modules' protected members.
+/// The modules' protected members, each with why it is protected. A key in the
+/// family of protections (aborts, ceilings, clips, limits, divergence, budgets,
+/// misses, caps, monitors, reviews) is listed wherever the module's configuration
+/// has one; `tests/agent_seat_protected.rs` changes one per module as an agent.
 pub const PROTECTED: &[Protected] = &[
-    // Random (`random::config`): the profile's and every breakpoint's abort band,
-    // the drive ceiling and abort, the envelope and loop aborts, the drive clip
-    // (`max_sigma`), the identification's drive ceiling (`pretest.max_vrms`), the
-    // response limits and the review hold after identification.
+    // Random (`random::config`).
     Protected {
         method: "random.configure",
         param: "config",
         keys: &[
-            "abort_db",
-            "drive_ceiling_vrms",
-            "drive_abort_vrms",
-            "max_lines_out",
-            "max_loops_out",
-            "max_sigma",
-            "max_vrms",
-            "limits",
-            "review_after_sysid",
+            "abort_db",           // the profile's and each breakpoint's abort band
+            "drive_ceiling_vrms", // the drive ceiling
+            "drive_abort_vrms",   // the drive abort
+            "max_lines_out",      // the envelope abort: lines allowed outside the abort band
+            "max_loops_out",      // the loop abort: loops allowed out before the run stops
+            "max_sigma",          // the drive clip, in sigma
+            "max_vrms",           // the identification's drive ceiling (`pretest.max_vrms`)
+            "limits",             // the response limits
+            "review_after_sysid", // the review hold after identification
         ],
         defaults: &[
             ("control.drive_ceiling_vrms", "10.0"),
@@ -60,178 +60,280 @@ pub const PROTECTED: &[Protected] = &[
             ("control.review_after_sysid", "true"),
         ],
     },
-    // MIMO Random (`mimo::setup`): each control's abort band, each drive's ceiling,
-    // abort and peak (the clip), the response limits and their abort margins, the
-    // degrees of freedom's bands, the identification's ceiling and its review.
+    // MIMO Random (`mimo::setup`).
     Protected {
         method: "mimo_random.setup",
         param: "setup",
         keys: &[
-            "abort_db",
-            "ceiling_vrms",
-            "abort_vrms",
-            "peak_v",
-            "limits",
-            "dof_bands",
-            "max_vrms",
-            "review",
+            "abort_db",        // each control's abort band
+            "abort_margin_db", // each response limit's abort margin
+            "ceiling_vrms",    // each drive's ceiling
+            "abort_vrms",      // each drive's abort
+            "peak_v",          // each drive's peak, the clip
+            "limits",          // the response limits
+            "dof_bands",       // the degrees of freedom's bands
+            "max_vrms",        // the identification's drive ceiling
+            "condition_limit", // the identification's gate on the plant's condition
+            "max_loops_out",   // the divergence abort (`protections.divergence_loops`)
+            "cap_up_db",       // the cap on each loop's drive rise
+            "cap_down_db",     // the cap on each loop's drive fall
+            "law_budget",      // the law's time budget, past which the run stops
+            "law_misses",      // the law misses allowed before the run stops
+            "review",          // the review holds
         ],
-        defaults: &[],
+        defaults: &[
+            ("control.max_loops_out", "5"),
+            ("identification.condition_limit", "1000.0"),
+        ],
     },
-    // Classical shock (`shock::config`): `limits` (drive ceiling and abort, peak
-    // acceleration, monitors), the standard's overshoot and tolerance aborts, the
-    // identification's drive ceiling and review.
+    // Classical shock (`shock::config`).
     Protected {
         method: "shock.configure",
         param: "config",
         keys: &[
-            "limits",
-            "overshoot_abort",
-            "tolerance_abort",
-            "max_vpk",
-            "review",
+            "limits",            // drive ceiling and abort, peak acceleration, monitors
+            "drive_vpk_ceiling", // the drive ceiling
+            "drive_vpk_abort",   // the drive abort
+            "peak_ceiling",      // the response peak ceiling
+            "monitors",          // the monitor channels' aborts
+            "overshoot_abort",   // the standard's overshoot abort
+            "tolerance_abort",   // the standard's tolerance abort
+            "max_vpk",           // the identification's drive ceiling
+            "divergence_pulses", // the divergence abort
+            "first_drive_ratio", // the first pulse's drive, against the prediction
+            "max_db_per_pulse",  // the cap on each pulse's level step
+            "max_bin_rise_db",   // the cap on each bin's drive rise
+            "max_peak_rise_db",  // the cap on the drive peak's rise
+            "law_budget",        // the law's time budget
+            "call_budget_s",     // the law call's time budget
+            "law_misses",        // the law misses allowed
+            "review",            // the review holds
         ],
         defaults: &[],
     },
-    // SRS shock (`srs::config`): `limits`, the limit channels and their bounds, the
-    // envelope's abort band and abort factor, the identification's ceiling and review.
+    // SRS shock (`srs::config`).
     Protected {
         method: "srs.configure",
         param: "config",
         keys: &[
-            "limits",
-            "limit_channels",
-            "abort_db",
-            "abort_factor",
-            "max_vpk",
-            "review",
+            "limits",               // drive ceiling and abort, monitors
+            "limit_channels",       // the limit channels and their bounds
+            "drive_vpk_ceiling",    // the drive ceiling
+            "drive_vpk_abort",      // the drive abort
+            "peak_ceiling",         // the response peak ceiling
+            "monitors",             // the monitor channels' aborts
+            "abort_db",             // the envelope's abort band
+            "abort_factor",         // the abort factor
+            "headroom_db",          // the drive headroom
+            "max_vpk",              // the identification's drive ceiling
+            "max_db_per_pulse",     // the cap on each pulse's level step
+            "max_gain_db_per_iter", // the cap on each iteration's gain change
+            "max_gain_rise_db",     // the cap on the gain's rise
+            "law_budget",           // the law's time budget
+            "call_budget_s",        // the law call's time budget
+            "law_misses",           // the law misses allowed
+            "review",               // the review holds
         ],
         defaults: &[],
     },
-    // MIMO Shock (`mimo_shock::config`): each drive's ceiling and abort, the
-    // response limits, the control abort band and its scaling, the review.
+    // MIMO Shock (`mimo_shock::config`).
     Protected {
         method: "mimo_shock.configure",
         param: "config",
         keys: &[
-            "ceiling_vpk",
-            "abort_vpk",
-            "limits",
-            "abort_db",
-            "scaled_aborts",
-            "review",
+            "ceiling_vpk",            // each drive's ceiling
+            "abort_vpk",              // each drive's abort
+            "abort_peak",             // each control's peak abort
+            "limits",                 // the response limits
+            "abort_db",               // the control abort band
+            "scaled_aborts",          // the abort band's scaling with level
+            "max_displacement_in",    // the displacement limit
+            "max_velocity_ips",       // the velocity limit
+            "divergence_pulses",      // the divergence abort: pulses allowed to grow
+            "divergence_drive_ratio", // the divergence abort's drive ratio
+            "first_drive_ratio",      // the first pulse's drive, against the prediction
+            "max_growth_db",          // the cap on each pulse's drive growth
+            "max_band_growth_db",     // the cap on each band's drive growth
+            "law_budget",             // the law's time budget
+            "call_budget_s",          // the law call's time budget
+            "seed_budget_s",          // the seed law's time budget
+            "law_misses",             // the law misses allowed
+            "review",                 // the review holds
         ],
         defaults: &[],
     },
-    // MIMO Sine (`mimo_sine::config`): each drive's ceiling and abort, `limits`
-    // (channel limits, kinematic monitor), the control guards (law deadline, step
-    // and rise caps, rotation cap, divergence time, abort ticks), the review.
+    // MIMO Sine (`mimo_sine::config`).
     Protected {
         method: "mimo_sine.configure",
         param: "config",
         keys: &[
-            "ceiling_vpk",
-            "abort_vpk",
-            "limits",
-            "abort_ticks",
-            "law_budget",
-            "max_step_db",
-            "max_rise_db_per_s",
-            "rotation_cap_deg",
-            "divergence_s",
-            "review",
+            "ceiling_vpk",       // each drive's ceiling
+            "abort_vpk",         // each drive's abort
+            "limits",            // channel limits and the kinematic monitor
+            "kinematic_monitor", // the kinematic monitor
+            "abort_ticks",       // the ticks out of tolerance before the abort
+            "law_budget",        // the law's deadline
+            "call_budget_s",     // the law call's time budget
+            "law_misses",        // the law misses allowed
+            "max_step_db",       // the cap on each tick's drive step
+            "max_rise_db_per_s", // the cap on the drive's rise rate
+            "rotation_cap_deg",  // the cap on the drive phase's rotation
+            "divergence_s",      // the divergence abort's time
+            "max_hold_s",        // the longest hold before the run stops
+            "safe_stop_s",       // the safe stop's ramp
+            "safe_stop_budget",  // the safe stop's time budget
+            "review",            // the review holds
         ],
         defaults: &[],
     },
-    // MIMO TWR (`mimo_twr::config`): `limits`, the envelope abort band and the
-    // points it allows out, the identification's drive ceiling, the review.
+    // MIMO TWR (`mimo_twr::config`).
     Protected {
         method: "mimo_twr.configure",
         param: "config",
         keys: &[
-            "limits",
-            "envelope_abort_frac",
-            "envelope_points_out",
-            "max_drive_vrms",
-            "review",
+            "limits",               // the response limits
+            "envelope_abort_frac",  // the envelope abort band
+            "envelope_points_out",  // the points the envelope abort allows out
+            "max_drive_vrms",       // the identification's drive ceiling
+            "divergence_plays",     // the divergence abort: plays allowed to grow
+            "first_drive_ratio",    // the first play's drive, against the prediction
+            "max_line_rise_db",     // the cap on each line's drive rise
+            "max_peak_rise_db",     // the cap on the drive peak's rise
+            "max_plays_per_rung",   // the plays allowed at each level
+            "end_on_repeat_miss",   // the stop on a repeated miss
+            "unseen_peak_stop_pct", // the stop on a peak the identification did not see
+            "law_misses",           // the law misses allowed
+            "review",               // the review holds
         ],
         defaults: &[],
     },
-    // MIMO Mixed Mode (`mimo_mixed::config`, the controller's `MimoMixedConfig`):
-    // each control's abort band, each drive's ceilings, peak and aborts, the
-    // identification's ceiling, the response limits, the drive clip, the gates,
-    // caps and protections.
+    // MIMO Mixed Mode (`mimo_mixed::config`, `MimoMixedConfig`).
     Protected {
         method: "mimo_mixed.configure",
         param: "config",
         keys: &[
-            "abort_db",
-            "ceiling_vrms",
-            "peak_v",
-            "abort_vrms",
-            "abort_vpk",
-            "pretest_max_vrms",
-            "limits",
-            "drive_clip_sigma",
-            "gates",
-            "caps",
-            "protections",
+            "abort_db",         // each control's abort band
+            "ceiling_vrms",     // each drive's rms ceiling
+            "peak_v",           // each drive's peak, the clip
+            "abort_vrms",       // each drive's rms abort
+            "abort_vpk",        // each drive's peak abort
+            "pretest_max_vrms", // the identification's drive ceiling
+            "limits",           // the response limits
+            "drive_clip_sigma", // the drive clip, in sigma
+            "gates",            // the identification's gates
+            "caps",             // the drive change caps
+            "protections",      // the protections: divergence, law guards
+            "max_loops_out",    // the divergence abort
+            "law_budget",       // the law's time budget
+            "law_misses",       // the law misses allowed
         ],
         defaults: &[],
     },
-    // Sine (`sine::config`): `limits` (drive ceiling and abort, channel limits,
-    // kinematic monitor, notching), the review.
+    // Sine (`sine::config`).
     Protected {
         method: "sine.configure",
         param: "config",
-        keys: &["limits", "review"],
+        keys: &[
+            "limits",            // drive ceiling and abort, channel limits, kinematic monitor, notching
+            "drive_vpk_ceiling", // the drive ceiling
+            "drive_vpk_abort",   // the drive abort
+            "kinematic_monitor", // the kinematic monitor
+            "divergence_s",      // the divergence abort's time
+            "max_step_db",       // the cap on each tick's drive step
+            "max_rise_db_per_s", // the cap on the drive's rise rate
+            "max_rate_db_per_s", // the cap on the level's rate
+            "law_budget",        // the law's deadline
+            "call_budget_s",     // the law call's time budget
+            "law_misses",        // the law misses allowed
+            "safe_stop_s",       // the safe stop's ramp
+            "safe_stop_budget",  // the safe stop's time budget
+            "review",            // the review holds
+        ],
         defaults: &[],
     },
-    // Mixed Mode (`mixed::config`): `limits`, every abort band, the random part's
-    // drive ceiling, abort, clip and envelope aborts, the law guards, the review.
+    // Mixed Mode (`mixed::config`).
     Protected {
         method: "mixed.configure",
         param: "config",
         keys: &[
-            "limits",
-            "abort_db",
-            "drive_ceiling_vrms",
-            "drive_abort_vrms",
-            "max_sigma",
-            "max_lines_out",
-            "max_loops_out",
-            "law_guards",
-            "review",
+            "limits",             // the response limits
+            "limit_profiles",     // the limit profiles
+            "abort_db",           // every abort band
+            "drive_ceiling_vrms", // the random part's drive ceiling
+            "drive_abort_vrms",   // the random part's drive abort
+            "drive_vpk_ceiling",  // the peak drive ceiling
+            "drive_vpk_abort",    // the peak drive abort
+            "max_sigma",          // the drive clip, in sigma
+            "drive_clip_sigma",   // the drive clip, in sigma
+            "max_vrms",           // the identification's drive ceiling
+            "max_lines_out",      // the envelope abort
+            "max_loops_out",      // the loop abort
+            "kinematic_monitor",  // the kinematic monitor
+            "divergence_s",       // the divergence abort's time
+            "max_step_db",        // the cap on each tick's drive step
+            "max_rise_db_per_s",  // the cap on the drive's rise rate
+            "max_change_db",      // the cap on each loop's drive change
+            "law_guards",         // the law guards
+            "law_budget",         // the law's time budget
+            "call_budget_s",      // the law call's time budget
+            "law_misses",         // the law misses allowed
+            "review_after_sysid", // the review hold after identification
+            "review",             // the review holds
         ],
         defaults: &[],
     },
-    // TWR (`twr::config`): `limits` (drive ceiling, clip, rms limits, envelope
-    // abort), the review.
+    // TWR (`twr::config`).
     Protected {
         method: "twr.configure",
         param: "config",
-        keys: &["limits", "review"],
+        keys: &[
+            "limits",               // drive ceiling, clip, rms limits, envelope abort
+            "drive_vpk_ceiling",    // the drive ceiling
+            "drive_clip_vpk",       // the drive clip
+            "drive_vrms_limit",     // the drive rms limit
+            "response_rms_limit",   // the response rms limit
+            "envelope_abort_frac",  // the envelope abort band
+            "divergence_plays",     // the divergence abort: plays allowed to grow
+            "divergence_rise_frac", // the divergence abort's rise
+            "first_drive_ratio",    // the first play's drive, against the prediction
+            "max_bin_rise_db",      // the cap on each bin's drive rise
+            "max_peak_rise_db",     // the cap on the drive peak's rise
+            "max_db_per_iter",      // the cap on each iteration's change
+            "law_budget",           // the law's time budget
+            "call_budget_s",        // the law call's time budget
+            "law_misses",           // the law misses allowed
+            "review",               // the review holds
+        ],
         defaults: &[],
     },
-    // Explorer (`explorer::config`): the drive ceiling.
+    // Explorer (`explorer::config`).
     Protected {
         method: "explorer.configure",
         param: "config",
-        keys: &["max_drive_vpk"],
+        keys: &[
+            "max_drive_vpk",         // the drive ceiling
+            "sweep_max_oct_per_min", // the cap on the sweep's rate
+            "safe_stop_budget",      // the safe stop's time budget
+        ],
         defaults: &[],
     },
-    // Playback (`playback::config`): the drive ceiling.
+    // Playback (`playback::config`).
     Protected {
         method: "playback.configure",
         param: "config",
-        keys: &["ceiling_v"],
+        keys: &[
+            "ceiling_v", // the drive ceiling
+        ],
         defaults: &[],
     },
-    // Modal Test (`modal_test::config`): the shaker's drive ceiling.
+    // Modal Test (`modal_test::config`).
     Protected {
         method: "modal_test.configure",
         param: "config",
-        keys: &["ceiling_v"],
+        keys: &[
+            "ceiling_v", // the shaker's drive ceiling
+            "range_v",   // the input range, past which a reading clips
+        ],
         defaults: &[],
     },
     // Recorder (`recorder::config`): it drives nothing and has no abort, ceiling or
@@ -244,9 +346,71 @@ pub const PROTECTED: &[Protected] = &[
     },
 ];
 
-/// The channel table's protected member, per row: its abort limits (`channels.set`).
-/// The station (`station.select`) carries none.
-pub const TABLE_KEYS: &[&str] = &["abort"];
+/// The channel table's protected members, per row (`channels.set`): what scales a
+/// reading, what bounds or clips it, and what decides which channel controls or
+/// aborts. A row added or removed is a change too. The station is a person's
+/// choice (`station.select` is person-only).
+pub const TABLE_KEYS: &[&str] = &[
+    "enabled",               // whether the row is read, controlled or monitored at all
+    "interface",             // the input's coupling and bias, which shape the reading
+    "units",                 // the engineering unit the limits are read in
+    "sensitivity_mv_per_eu", // scales every reading
+    "range_max",             // the full-scale range: the reading clips past it
+    "polarity",              // the reading's sign
+    "role",                  // control, monitor, limit or drive
+    "control_group",         // which readings are averaged for control
+    "abort",                 // the row's abort limits
+    "physical",              // which front-end channel the row reads
+];
+
+/// The protected members a channel table change makes, by path: rows are named by
+/// their position, in `after` for a row sent (as table.rs names a row), in `before`
+/// for a row removed, and matched by their `index`. A row added or removed is named
+/// whole (`channels[2]`).
+pub fn table_changes(before: &[Value], after: &[Value]) -> Vec<String> {
+    let same = |a: &Value, b: &Value| a.get("index") == b.get("index");
+    let mut fields = Vec::new();
+    for (at, row) in after.iter().enumerate() {
+        match before.iter().find(|b| same(b, row)) {
+            None => fields.push(format!("channels[{at}]")),
+            Some(old) => fields.extend(
+                TABLE_KEYS
+                    .iter()
+                    .filter(|k| old.get(**k) != row.get(**k))
+                    .map(|k| format!("channels[{at}].{k}")),
+            ),
+        }
+    }
+    for (at, row) in before.iter().enumerate() {
+        if !after.iter().any(|a| same(a, row)) {
+            fields.push(format!("channels[{at}]"));
+        }
+    }
+    fields
+}
+
+/// The pre-run checks member of a setup's answer: its warnings and validation, or
+/// null.
+pub fn checks_of(answer: &Value) -> Value {
+    let mut m = serde_json::Map::new();
+    for k in ["warnings", "validation", "checks"] {
+        if let Some(v) = answer.get(k).filter(|v| !v.is_null()) {
+            m.insert(k.into(), v.clone());
+        }
+    }
+    if m.is_empty() {
+        Value::Null
+    } else {
+        Value::Object(m)
+    }
+}
+
+/// The setup method of a module (`random` -> `random.configure`), if it has one.
+pub fn of_module(module: &str) -> Option<&'static Protected> {
+    PROTECTED
+        .iter()
+        .find(|p| p.method.split('.').next() == Some(module))
+}
 
 /// The protected list of a configure method, if it has one.
 pub fn of(method: &str) -> Option<&'static Protected> {
@@ -391,5 +555,33 @@ mod tests {
         let s = of("shock.configure").unwrap();
         let limits = json!({"limits": {"drive_vpk_ceiling": 5, "drive_vpk_abort": 6}});
         assert_eq!(changes(s, None, &limits), vec!["limits"]);
+    }
+
+    #[test]
+    fn every_protected_channel_field_is_named_and_others_are_not() {
+        let row = json!({"index": 1, "enabled": true, "interface": "iepe", "units": "g",
+            "sensitivity_mv_per_eu": 100.0, "range_max": 50.0, "polarity": "normal",
+            "role": "control", "control_group": null, "abort": {"accel_g": 20.0},
+            "physical": null, "description": "top", "limit": false});
+        let before = vec![row.clone(), json!({"index": 2, "role": "monitor"})];
+        for k in TABLE_KEYS {
+            let mut changed = row.clone();
+            changed[*k] = json!("other");
+            let after = vec![changed, before[1].clone()];
+            assert_eq!(
+                table_changes(&before, &after),
+                vec![format!("channels[0].{k}")]
+            );
+        }
+        let mut words = row.clone();
+        words["description"] = json!("bottom");
+        words["limit"] = json!(true);
+        assert!(table_changes(&before, &[words, before[1].clone()]).is_empty());
+        // A row removed, and one added in its place.
+        let after = vec![row.clone(), json!({"index": 3, "role": "control"})];
+        assert_eq!(
+            table_changes(&before, &after),
+            vec!["channels[1]", "channels[1]"]
+        );
     }
 }
