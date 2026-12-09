@@ -12,9 +12,9 @@
 //! Unix the files and their folder are owned by root and writable by nobody else,
 //! the password file is readable by nobody else either, and the files are plain
 //! files, not links. A setting that fails is not honoured, and the seat is off with
-//! the reason said. On Windows the rules that can be read without
-//! the system's access lists are checked (a plain file, the fixed folder); the
-//! folder's access list is not (docs/agent-seat.md).
+//! the reason said. On Windows the folder and the setting file are owned by
+//! Administrators or SYSTEM and let nobody else write ([`crate::seat_acl`]); the
+//! password file, whose list the service cannot read, is a plain file there.
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -352,9 +352,26 @@ fn check_rules(paths: &SeatPaths, path: &Path, what: &str, private: bool) -> Res
             ));
         }
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let _ = paths;
+        // The password file's list is the administrators' to read: the service, as
+        // another account, sees only that the file is there; the folder's list
+        // keeps anyone else from making it.
+        if !private {
+            crate::seat_acl::rules(hertzforge_capture::winsec::read(path))
+                .map_err(|why| format!("its {what} {} {why}", path.display()))?;
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
     let _ = (paths, private);
     Ok(())
+}
+
+/// Why the folder is not one the service would honour, if it is not (the admin
+/// command checks it before it writes anything there, a first setting included).
+pub fn check_folder(paths: &SeatPaths) -> Result<(), String> {
+    check_rules(paths, paths.dir(), "folder", false)
 }
 
 /// The setting, if the file is there and passes the file rules. `Ok(None)`: no
@@ -413,9 +430,15 @@ pub fn read_password(paths: &SeatPaths) -> Result<Option<String>, String> {
     }
 }
 
-/// Write the admin password file: the hash alone, root's alone (mode 0600).
+/// Write the admin password file: the hash alone, root's alone (mode 0600; on
+/// Windows SYSTEM's and Administrators' alone, [`crate::seat_acl::PASSWORD_SDDL`]).
 pub fn write_password(paths: &SeatPaths, hash: &str) -> std::io::Result<()> {
-    write_atomic(&paths.password(), format!("{hash}\n").as_bytes(), 0o600)
+    write_atomic_as(
+        &paths.password(),
+        format!("{hash}\n").as_bytes(),
+        0o600,
+        Some(crate::seat_acl::PASSWORD_SDDL),
+    )
 }
 
 /// The setting as the service honours it: what agents and run records see. It
@@ -785,6 +808,17 @@ impl PartialEq for SeatLive {
 /// rename, so a reader sees the old file or the new one whole. On Unix the file has
 /// mode `mode`.
 pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    write_atomic_as(path, bytes, mode, None)
+}
+
+/// [`write_atomic`], and on Windows the owner and protected access list `sddl`
+/// names, given to the temporary file before anything is written to it.
+fn write_atomic_as(
+    path: &Path,
+    bytes: &[u8],
+    mode: u32,
+    sddl: Option<&str>,
+) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let tmp = dir.join(format!(
         ".{}.{}.tmp",
@@ -803,6 +837,12 @@ pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()>
     let _ = mode;
     let result = (|| {
         let mut f = opts.open(&tmp)?;
+        #[cfg(windows)]
+        if let Some(sddl) = sddl {
+            hertzforge_capture::winsec::set(&tmp, sddl)?;
+        }
+        #[cfg(not(windows))]
+        let _ = sddl;
         f.write_all(bytes)?;
         f.sync_all()?;
         #[cfg(unix)]

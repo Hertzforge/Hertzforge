@@ -25,15 +25,23 @@ and honours it only when all of these hold; otherwise the seat is off and the se
 
 - On macOS and Linux, `seat.json` and its folder are owned by root and cannot be written by their
   group or by others, and `seat.json` is a plain file, not a link.
+- The admin command writes nothing into a folder that fails these rules, a first password
+  included.
 - `seat_admin_password`, if there, is owned by root, a plain file, and can be neither read nor
   written by its group or by others.
 - The file is complete and has nothing this version does not read (a hash in `seat.json` is
   refused: it belongs in its own file).
 - A setting that is on has an admin password file.
 
-On Windows the service checks that the file is a plain file in the fixed folder above; it does not
-read the folder's access list. Restrict the folder to Administrators (and read for the account
-that runs Hertzforge) when you first make it.
+On Windows the folder and `seat.json` must be owned by Administrators or SYSTEM, and no entry of
+their access lists may let anyone else (Users, Authenticated Users, Everyone, INTERACTIVE or any
+single account) write, append, delete, or change the list or the owner; an access list that
+cannot be read, or that has an entry of a kind the service does not read, is refused too.
+`sds-control seat` gives the folder that owner and list each time it changes anything:
+Administrators and SYSTEM in full, Users to read, nothing inherited from `C:\ProgramData` (which
+lets Users add files to its folders). `seat_admin_password` has a list of its own, Administrators
+and SYSTEM alone; the service only sees that it is there. The station key there is readable by
+Users; on Windows give it a list of its own if other people log in to the station.
 
 No protocol method changes the setting or reads the password hash, and no method reads or writes
 anything in the folder, whatever path it is given: the service knows the folder and its files by

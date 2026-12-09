@@ -96,6 +96,12 @@ pub fn run(
     };
     // Check the arguments before asking for anything.
     let change = Change::parse(command, rest)?;
+    seat::check_folder(paths).map_err(|why| {
+        format!(
+            "The folder is not one the service would honour, so nothing is written there: \
+             {why}. Fix it (owner root or Administrators, writable by nobody else)."
+        )
+    })?;
     let hash = seat::read_password(paths).map_err(|why| {
         format!(
             "The admin password file is not honoured, so nothing is changed: {why}. Fix it \
@@ -458,6 +464,19 @@ pub fn main(args: &[String]) -> i32 {
     if !existed && paths.dir().exists() {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(paths.dir(), std::fs::Permissions::from_mode(0o755));
+    }
+    // On Windows the folder gets its own owner and list, every time: Administrators
+    // own it, nobody else may write it (`C:\ProgramData` lets Users add files).
+    #[cfg(windows)]
+    if args.first().map(String::as_str) != Some("status") {
+        if let Err(e) = hertzforge_capture::winsec::set(paths.dir(), crate::seat_acl::FOLDER_SDDL) {
+            eprintln!(
+                "sds-control seat: the folder {}'s owner and access list cannot be set ({e}); \
+                 run this from an administrator prompt",
+                paths.dir().display()
+            );
+            return 1;
+        }
     }
     #[cfg(not(unix))]
     let _ = existed;

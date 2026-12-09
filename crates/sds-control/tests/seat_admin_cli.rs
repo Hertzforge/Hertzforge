@@ -272,6 +272,22 @@ fn the_admin_command_will_not_change_a_setting_it_would_not_honour() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Not even a first password goes into a folder others may write: the service
+/// would not honour it, and whoever could write there could read or swap it.
+#[cfg(unix)]
+#[test]
+fn the_admin_command_writes_nothing_into_a_folder_others_can_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("folder");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    let paths = SeatPaths::for_tests(&dir);
+    let o = seat_cmd(&dir, &["set-password"], &[PASSWORD, PASSWORD]);
+    assert_eq!(o.code, 1);
+    assert!(o.stderr.contains("folder is not one"), "{}", o.stderr);
+    assert!(!paths.password().exists() && !paths.file().exists() && !paths.audit().exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The built binary (as `cargo test` builds it, with the test feature) works on the
 /// system folder alone: a folder named in its environment is not read.
 #[test]
