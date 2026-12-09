@@ -3,7 +3,8 @@
 //! write the system configuration folder (root through `sudo` on macOS and Linux,
 //! an administrator on Windows), and asks for the Hertzforge admin password at the
 //! terminal with no echo. Each change is written whole (a temporary file and a
-//! rename) and appended as one line to the audit file beside it.
+//! rename) and appended as one line to the audit file beside it. The password's
+//! hash has a file of its own, root's alone ([`seat::PASSWORD`]).
 //!
 //! No protocol method reaches anything here.
 
@@ -33,21 +34,12 @@ pub trait Console {
     fn account(&self) -> String;
 }
 
-/// The terminal: the password read from it with no echo. With the
-/// `seat-test-folder` feature and `HERTZFORGE_SEAT_TEST_FOLDER` set, the package's
-/// own tests give the passwords on standard input instead.
+/// The terminal: the password read from it with no echo, always (no build reads it
+/// from anywhere else).
 pub struct Terminal;
 
 impl Console for Terminal {
     fn password(&mut self, prompt: &str) -> Result<String, String> {
-        #[cfg(feature = "seat-test-folder")]
-        if std::env::var_os("HERTZFORGE_SEAT_TEST_FOLDER").is_some() {
-            let mut line = String::new();
-            std::io::stdin()
-                .read_line(&mut line)
-                .map_err(|e| format!("the password could not be read: {e}"))?;
-            return Ok(line.trim_end_matches(['\n', '\r']).to_owned());
-        }
         rpassword::prompt_password(prompt)
             .map_err(|e| format!("the password could not be read at the terminal: {e}"))
     }
@@ -104,19 +96,21 @@ pub fn run(
     };
     // Check the arguments before asking for anything.
     let change = Change::parse(command, rest)?;
-    let mut next = current.clone();
-    let words = match current.admin_password.as_deref() {
-        None => {
-            if !matches!(change, Change::SetPassword) {
-                return Err(
-                    "There is no Hertzforge admin password yet. Set one first: sds-control seat \
-                     set-password"
-                        .into(),
-                );
-            }
-            next.admin_password = Some(new_password(console)?);
-            "admin password set".to_owned()
+    let hash = seat::read_password(paths).map_err(|why| {
+        format!(
+            "The admin password file is not honoured, so nothing is changed: {why}. Fix it \
+             (owner root, readable by nobody else), or remove it to set the password again."
+        )
+    })?;
+    match hash.as_deref() {
+        None if !matches!(change, Change::SetPassword) => {
+            return Err(
+                "There is no Hertzforge admin password yet. Set one first: sds-control seat \
+                 set-password"
+                    .into(),
+            );
         }
+        None => {}
         Some(hash) => {
             let given = console.password("Hertzforge admin password: ")?;
             if !seat::verify_password(hash, &given) {
@@ -127,9 +121,38 @@ pub fn run(
                 );
                 return Err("That is not the Hertzforge admin password; nothing changed.".into());
             }
-            change.apply(&mut next, console)?
         }
-    };
+    }
+    if matches!(change, Change::SetPassword) {
+        let new = new_password(console)?;
+        let words = if hash.is_some() {
+            "admin password changed"
+        } else {
+            "admin password set"
+        };
+        let account = console.account();
+        seat::append_audit(paths, &account, words)
+            .map_err(|e| format!("The audit file could not be written, so nothing changed: {e}"))?;
+        if let Err(e) = seat::write_password(paths, &new) {
+            let _ = seat::append_audit(paths, &account, &format!("not applied ({words}): {e}"));
+            return Err(format!(
+                "The admin password could not be written ({}): {e}",
+                paths.password().display()
+            ));
+        }
+        // The first password makes the setting file too (off), so status has one.
+        if !paths.file().exists() {
+            seat::write(paths, &current).map_err(|e| {
+                format!(
+                    "The setting could not be written ({}): {e}",
+                    paths.file().display()
+                )
+            })?;
+        }
+        return Ok(format!("Changed: {words}."));
+    }
+    let mut next = current.clone();
+    let words = change.apply(&mut next)?;
     if next == current {
         return Ok(format!("Nothing to change: {words}."));
     }
@@ -241,12 +264,10 @@ impl Change {
     }
 
     /// Make the change to `s`; the audit file's words for it.
-    fn apply(self, s: &mut Setting, console: &mut dyn Console) -> Result<String, String> {
+    fn apply(self, s: &mut Setting) -> Result<String, String> {
         Ok(match self {
-            Change::SetPassword => {
-                s.admin_password = Some(new_password(console)?);
-                "admin password changed".into()
-            }
+            // Made in `run`, into the password file, never into the setting.
+            Change::SetPassword => return Err("set-password changes no setting".into()),
             Change::Enable(listen) => {
                 s.enabled = true;
                 if let Some(a) = listen {
@@ -361,7 +382,14 @@ pub fn station_fingerprint(paths: &SeatPaths) -> Option<String> {
 fn status(paths: &SeatPaths) -> Result<String, String> {
     let mut out = format!("Setting: {}\n", paths.file().display());
     match seat::read(paths) {
-        Ok(None) => out.push_str("Agent seat: off (no setting file)\nAdmin password: not set\n"),
+        Ok(None) => out.push_str(&format!(
+            "Agent seat: off (no setting file)\nAdmin password: {}\n",
+            if paths.password().exists() {
+                "set"
+            } else {
+                "not set"
+            }
+        )),
         Err(why) => out.push_str(&format!("Agent seat: off (not honoured: {why})\n")),
         Ok(Some(s)) => {
             let summary = seat::SeatSummary::of(Ok(Some(s.clone())));
@@ -377,11 +405,7 @@ fn status(paths: &SeatPaths) -> Result<String, String> {
                 },
                 s.site_ceiling,
                 s.listen,
-                if s.admin_password.is_some() {
-                    "set"
-                } else {
-                    "not set"
-                },
+                if s.password_set { "set" } else { "not set" },
             ));
             if s.clients.is_empty() {
                 out.push_str("Installed clients: none\n");
@@ -403,18 +427,25 @@ fn status(paths: &SeatPaths) -> Result<String, String> {
     Ok(out.trim_end().to_owned())
 }
 
-/// `sds-control seat ...` from `main`: print, and the exit code.
+/// `sds-control seat ...` from `main`: print, and the exit code. It works on the
+/// system folder alone, in every build.
 pub fn main(args: &[String]) -> i32 {
-    let paths = SeatPaths::for_command_line();
-    if paths.dir() != SeatPaths::system().dir() {
-        eprintln!(
-            "sds-control seat: using the test folder {}",
-            paths.dir().display()
-        );
+    match args.first().map(String::as_str) {
+        None => {
+            eprintln!("{USAGE}");
+            return 2;
+        }
+        Some("-h" | "--help" | "help") => {
+            println!("{USAGE}");
+            return 0;
+        }
+        _ => {}
     }
+    let paths = SeatPaths::system();
+    // The folder is made for a change, never for `status`.
     let existed = paths.dir().exists();
-    if let Err(e) = std::fs::create_dir_all(paths.dir()) {
-        if args.first().map(String::as_str) != Some("status") {
+    if args.first().map(String::as_str) != Some("status") {
+        if let Err(e) = std::fs::create_dir_all(paths.dir()) {
             eprintln!(
                 "sds-control seat: the folder {} cannot be made ({e}); run this as an \
                  administrator (sudo on macOS and Linux)",

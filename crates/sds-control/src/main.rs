@@ -239,12 +239,8 @@ async fn main() {
     };
     options.record.seat = Some(seat.clone());
     let service = server::Service::with_options(options);
-    let _seat_watch = agent_seat::spawn(
-        SeatPaths::for_command_line(),
-        seat,
-        service.clone(),
-        agent_seat::POLL,
-    );
+    let _seat_watch =
+        agent_seat::spawn(SeatPaths::system(), seat, service.clone(), agent_seat::POLL);
     // The service goes on serving through the shutdown below, so every screen sees
     // the run end and keeps Stop and Abort.
     let mut serving = tokio::spawn(server::serve(listener, service.clone()));

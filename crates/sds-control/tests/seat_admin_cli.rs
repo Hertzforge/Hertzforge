@@ -1,14 +1,16 @@
 //! `sds-control seat ...`, the station-side admin command (docs/agent-seat.md), run
-//! as the built binary on a folder of the test's own (the `seat-test-folder`
-//! feature, which gives the passwords on standard input in place of the terminal).
-//! Nothing changes without the admin password; the first `set-password` makes it;
-//! every change is written whole and audited in one line; `status` never shows the
-//! password hash.
+//! on a folder of the test's own through the library (`seat_admin::run` with
+//! `SeatPaths::for_tests`, the `seat-test-folder` feature) and a console that gives
+//! the passwords. Nothing changes without the admin password; the first
+//! `set-password` makes it; every change is written whole and audited in one line;
+//! `status` never shows the password hash. The built binary itself reads only the
+//! system folder, whatever its environment says.
 
+use sds_control::seat_admin::{self, Console};
 use sds_control::seat_setting::{self as seat, SeatPaths, SeatSummary};
-use std::io::Write;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const PASSWORD: &str = "a long admin password";
 
@@ -18,29 +20,35 @@ struct Out {
     stderr: String,
 }
 
-fn seat_cmd(dir: &Path, args: &[&str], passwords: &[&str]) -> Out {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_sds-control"))
-        .arg("seat")
-        .args(args)
-        .env("HERTZFORGE_SEAT_TEST_FOLDER", dir)
-        .env_remove("SUDO_USER")
-        .env_remove("SUDO_UID")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    {
-        let mut stdin = child.stdin.take().unwrap();
-        for p in passwords {
-            writeln!(stdin, "{p}").unwrap();
-        }
+/// The person at the terminal: the passwords they type, in turn.
+struct Typed(VecDeque<String>);
+
+impl Console for Typed {
+    fn password(&mut self, _prompt: &str) -> Result<String, String> {
+        self.0
+            .pop_front()
+            .ok_or_else(|| "no password typed".to_owned())
     }
-    let out = child.wait_with_output().unwrap();
-    Out {
-        code: out.status.code().unwrap_or(-1),
-        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    fn account(&self) -> String {
+        "test admin".into()
+    }
+}
+
+fn seat_cmd(dir: &Path, args: &[&str], passwords: &[&str]) -> Out {
+    let paths = SeatPaths::for_tests(dir);
+    let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+    let mut typed = Typed(passwords.iter().map(|p| (*p).to_owned()).collect());
+    match seat_admin::run(&paths, &args, &mut typed) {
+        Ok(stdout) => Out {
+            code: 0,
+            stdout,
+            stderr: String::new(),
+        },
+        Err(stderr) => Out {
+            code: 1,
+            stdout: String::new(),
+            stderr,
+        },
     }
 }
 
@@ -111,18 +119,20 @@ fn the_admin_command_changes_the_setting_only_with_the_password() {
     assert_eq!(o.code, 0, "{}", o.stderr);
     let s = seat::read(&paths).unwrap().expect("the file is there");
     assert!(!s.enabled);
+    assert!(s.password_set);
     assert!(seat::verify_password(
-        s.admin_password.as_deref().unwrap(),
+        &seat::read_password(&paths).unwrap().unwrap(),
         PASSWORD
     ));
+    assert!(!std::fs::read_to_string(paths.file())
+        .unwrap()
+        .contains("argon2"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(paths.file())
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o644);
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&paths.file()), 0o644);
+        assert_eq!(mode(&paths.password()), 0o600);
     }
 
     // The wrong password changes nothing, and the refusal is audited.
@@ -241,7 +251,7 @@ fn the_admin_command_changes_the_setting_only_with_the_password() {
         let f: Vec<&str> = l.split('\t').collect();
         assert_eq!(f.len(), 3, "{l}");
         assert!(f[0].len() == 20 && f[0].ends_with('Z'), "{l}");
-        assert!(!f[1].is_empty(), "{l}");
+        assert_eq!(f[1], "test admin", "{l}");
         assert!(!l.contains("argon2"), "{l}");
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -259,5 +269,43 @@ fn the_admin_command_will_not_change_a_setting_it_would_not_honour() {
     let o = seat_cmd(&dir, &["enable"], &[PASSWORD]);
     assert_eq!(o.code, 1);
     assert!(o.stderr.contains("not honoured"), "{}", o.stderr);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The built binary (as `cargo test` builds it, with the test feature) works on the
+/// system folder alone: a folder named in its environment is not read.
+#[test]
+fn the_built_command_reads_only_the_system_folder() {
+    let dir = scratch("binary");
+    let o = seat_cmd(&dir, &["set-password"], &[PASSWORD, PASSWORD]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let o = seat_cmd(&dir, &["enable"], &[PASSWORD]);
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sds-control"))
+            .arg("seat")
+            .args(args)
+            .env("HERTZFORGE_SEAT_TEST_FOLDER", &dir)
+            .output()
+            .unwrap();
+        (
+            out.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&out.stdout).into_owned()
+                + &String::from_utf8_lossy(&out.stderr),
+        )
+    };
+    let (code, out) = run(&["--help"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("usage: sds-control seat"), "{out}");
+    let (_, out) = run(&["status"]);
+    let system = SeatPaths::system().file();
+    assert!(
+        out.contains(&format!("Setting: {}", system.display())),
+        "status names the system folder: {out}"
+    );
+    assert!(
+        !out.contains(&dir.display().to_string()),
+        "the folder in the environment is not read: {out}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

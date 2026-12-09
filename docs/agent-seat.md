@@ -15,7 +15,8 @@ the agent box reaches the station. The protocol side is in `schema/PROTOCOL.md`,
 
 | File | What it holds |
 |---|---|
-| `seat.json` | on or off, the site's ceiling level (0 to 3), the agent listener's address and port, the installed agent clients (name, certificate fingerprint, own ceiling), and the Argon2id hash of the Hertzforge admin password |
+| `seat.json` | on or off, the site's ceiling level (0 to 3), the agent listener's address and port, and the installed agent clients (name, certificate fingerprint, own ceiling); readable by every account (mode 0644) |
+| `seat_admin_password` | the Argon2id hash of the Hertzforge admin password, readable by root alone (mode 0600); the service only sees that it is there |
 | `seat_audit.log` | one line per change, never rewritten: the UTC time, the OS account and the change, separated by tabs; a wrong admin password is a line too |
 | `seat_cert.pem`, `seat_key.pem` | the station's self-signed certificate for the agent listener and its key, made at the first `enable` |
 
@@ -24,8 +25,11 @@ and honours it only when all of these hold; otherwise the seat is off and the se
 
 - On macOS and Linux, `seat.json` and its folder are owned by root and cannot be written by their
   group or by others, and `seat.json` is a plain file, not a link.
-- The file is complete and has nothing this version does not read.
-- A setting that is on has an admin password.
+- `seat_admin_password`, if there, is owned by root, a plain file, and can be neither read nor
+  written by its group or by others.
+- The file is complete and has nothing this version does not read (a hash in `seat.json` is
+  refused: it belongs in its own file).
+- A setting that is on has an admin password file.
 
 On Windows the service checks that the file is a plain file in the fixed folder above; it does not
 read the folder's access list. Restrict the folder to Administrators (and read for the account

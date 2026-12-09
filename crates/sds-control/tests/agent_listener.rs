@@ -116,8 +116,14 @@ impl Station {
         }
     }
 
-    /// Write the setting and wait for the service to have read it.
+    /// Write the setting (and the admin password file, or none) and wait for the
+    /// service to have read it.
     async fn set(&self, s: Setting) {
+        if s.password_set {
+            seat::write_password(&self.paths, &self.password_hash).unwrap();
+        } else {
+            let _ = std::fs::remove_file(self.paths.password());
+        }
         seat::write(&self.paths, &s).unwrap();
         let want = seat::SeatSummary::of(Ok(Some(s)));
         let t0 = Instant::now();
@@ -142,7 +148,7 @@ impl Station {
                     ceiling: *ceiling,
                 })
                 .collect(),
-            admin_password: Some(self.password_hash.clone()),
+            password_set: true,
         }
     }
 }
@@ -420,7 +426,7 @@ async fn while_the_setting_is_off_the_agent_port_is_not_listening() {
     assert!(!listening(port).await, "off: not listening");
     // A file that is on but has no admin password is not honoured.
     st.set(Setting {
-        admin_password: None,
+        password_set: false,
         ..st.on(port, &[("bench box", &bench, 1)])
     })
     .await;

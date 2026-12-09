@@ -121,10 +121,12 @@ async fn no_protocol_method_changes_the_seat_setting() {
             sha256: "ab".repeat(32),
             ceiling: 0,
         }],
-        admin_password: Some(hash.clone()),
+        password_set: true,
     };
     seat::write(&paths, &setting).unwrap();
+    seat::write_password(&paths, &hash).unwrap();
     let before = snapshot(&paths.file()).unwrap();
+    let before_password = snapshot(&paths.password()).unwrap();
 
     let mut o = options(
         FixedScanner(Err(StationBuildError::NiDriverUnavailable(
@@ -172,6 +174,7 @@ async fn no_protocol_method_changes_the_seat_setting() {
         "name": "rogue", "sha256": "cd".repeat(32), "fingerprint": "cd".repeat(32),
         "path": paths.file().display().to_string(),
         "file": paths.key().display().to_string(),
+        "password_file": paths.password().display().to_string(),
         "files": [paths.audit().display().to_string(),
                   dir.join("..").join(dir.file_name().unwrap()).join("seat.json")
                       .display().to_string()],
@@ -202,6 +205,11 @@ async fn no_protocol_method_changes_the_seat_setting() {
         Some(before),
         "the setting file is unchanged"
     );
+    assert_eq!(
+        snapshot(&paths.password()),
+        Some(before_password),
+        "the password file is unchanged"
+    );
     assert!(!paths.audit().exists(), "nothing was audited");
     assert!(!service.seat_summary().enabled, "the seat is still off");
     assert_eq!(service.site_level().number(), 0);
@@ -225,12 +233,15 @@ async fn no_protocol_method_changes_the_seat_setting() {
 /// writers or its password hash; nothing the service serves does.
 #[test]
 fn only_the_station_side_command_writes_the_setting() {
-    const WRITERS: [&str; 5] = [
+    const WRITERS: [&str; 8] = [
         "seat::write(",
         "seat_setting::write(",
         "append_audit(",
         "hash_password(",
-        "admin_password",
+        "write_password(",
+        "read_password(",
+        "seat::write_atomic(",
+        "seat_setting::write_atomic(",
     ];
     const ALLOWED: [&str; 2] = ["seat_setting.rs", "seat_admin.rs"];
     let mut files = Vec::new();

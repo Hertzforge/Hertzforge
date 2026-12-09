@@ -1,17 +1,18 @@
 //! The station's agent seat setting (docs/agent-seat.md).
 //!
 //! One file in the station's system configuration folder holds whether the agent
-//! seat is on, the site's ceiling level, the agent listener's address, the installed
-//! agent clients and the Argon2id hash of the Hertzforge admin password. A fresh
-//! install has no file, and no file is off. Only the station-side admin command
-//! (`sds-control seat ...`, [`crate::seat_admin`]) writes it; no protocol method
-//! does, and the service never reads the password hash beyond seeing that one is
-//! there.
+//! seat is on, the site's ceiling level, the agent listener's address and the
+//! installed agent clients; a second file beside it, readable by root alone, holds
+//! the Argon2id hash of the Hertzforge admin password. A fresh install has neither,
+//! and no setting file is off. Only the station-side admin command (`sds-control
+//! seat ...`, [`crate::seat_admin`]) writes them; no protocol method does, and the
+//! service never reads the password file, only sees that it is there.
 //!
-//! The service honours the file only when it passes the file rules ([`read`]): on
-//! Unix the file and its folder are owned by root and writable by nobody else, and
-//! the file is a plain file, not a link. A file that fails is not honoured, and the
-//! seat is off with the reason said. On Windows the rules that can be read without
+//! The service honours the setting only when it passes the file rules ([`read`]): on
+//! Unix the files and their folder are owned by root and writable by nobody else,
+//! the password file is readable by nobody else either, and the files are plain
+//! files, not links. A setting that fails is not honoured, and the seat is off with
+//! the reason said. On Windows the rules that can be read without
 //! the system's access lists are checked (a plain file, the fixed folder); the
 //! folder's access list is not (docs/agent-seat.md).
 
@@ -22,6 +23,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
+/// The admin password's hash (a PHC string), root's alone (mode 0600).
+pub const PASSWORD: &str = "seat_admin_password";
 /// The setting's file name, in the folder [`SeatPaths`] names.
 pub const FILE: &str = "seat.json";
 /// The append-only audit file beside it: one line per change.
@@ -97,16 +100,6 @@ impl SeatPaths {
         }
     }
 
-    /// The paths the command line uses: the system folder, or with the
-    /// `seat-test-folder` feature the folder `HERTZFORGE_SEAT_TEST_FOLDER` names.
-    pub fn for_command_line() -> SeatPaths {
-        #[cfg(feature = "seat-test-folder")]
-        if let Some(dir) = std::env::var_os("HERTZFORGE_SEAT_TEST_FOLDER") {
-            return SeatPaths::for_tests(dir);
-        }
-        SeatPaths::system()
-    }
-
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -122,6 +115,9 @@ impl SeatPaths {
     pub fn key(&self) -> PathBuf {
         self.dir.join(KEY)
     }
+    pub fn password(&self) -> PathBuf {
+        self.dir.join(PASSWORD)
+    }
 }
 
 /// An installed agent client.
@@ -134,32 +130,16 @@ pub struct InstalledClient {
     pub ceiling: u8,
 }
 
-/// The setting as the file holds it.
-#[derive(Clone, PartialEq, Eq)]
+/// The setting as the file holds it, and whether the admin password file is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Setting {
     pub enabled: bool,
     pub site_ceiling: u8,
     pub listen: SocketAddr,
     pub clients: Vec<InstalledClient>,
-    /// The PHC string of the admin password's Argon2id hash, `None` before the
-    /// first `set-password`.
-    pub admin_password: Option<String>,
-}
-
-// Written by hand so the hash never reaches a log through `{:?}`.
-impl std::fmt::Debug for Setting {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Setting")
-            .field("enabled", &self.enabled)
-            .field("site_ceiling", &self.site_ceiling)
-            .field("listen", &self.listen)
-            .field("clients", &self.clients)
-            .field(
-                "admin_password",
-                &self.admin_password.as_ref().map(|_| "set"),
-            )
-            .finish()
-    }
+    /// Whether the admin password file is there and passes the file rules ([`read`]
+    /// says; not in the setting file, and never the hash itself).
+    pub password_set: bool,
 }
 
 impl Default for Setting {
@@ -169,7 +149,7 @@ impl Default for Setting {
             site_ceiling: 0,
             listen: DEFAULT_LISTEN.parse().expect("the default address parses"),
             clients: Vec::new(),
-            admin_password: None,
+            password_set: false,
         }
     }
 }
@@ -185,7 +165,6 @@ impl Setting {
             "clients": self.clients.iter().map(|c| json!({
                 "name": c.name, "sha256": c.sha256, "ceiling": c.ceiling,
             })).collect::<Vec<_>>(),
-            "admin_password": self.admin_password,
         })
     }
 
@@ -195,14 +174,7 @@ impl Setting {
         let v: Value =
             serde_json::from_str(text).map_err(|e| format!("it is not readable JSON: {e}"))?;
         let o = v.as_object().ok_or("it is not a JSON object")?;
-        const KNOWN: [&str; 6] = [
-            "version",
-            "enabled",
-            "site_ceiling",
-            "listen",
-            "clients",
-            "admin_password",
-        ];
+        const KNOWN: [&str; 5] = ["version", "enabled", "site_ceiling", "listen", "clients"];
         if let Some(k) = o.keys().find(|k| !KNOWN.contains(&k.as_str())) {
             return Err(format!(
                 "it has a member this version does not read: \"{k}\""
@@ -271,24 +243,12 @@ impl Setting {
                 ceiling,
             });
         }
-        let admin_password = match o.get("admin_password") {
-            None | Some(Value::Null) => None,
-            Some(Value::String(s)) => {
-                let h = argon2::password_hash::PasswordHash::new(s)
-                    .map_err(|_| "\"admin_password\" is not a password hash")?;
-                if h.algorithm.as_str() != "argon2id" {
-                    return Err("\"admin_password\" is not an Argon2id hash".into());
-                }
-                Some(s.clone())
-            }
-            Some(_) => return Err("\"admin_password\" is not a password hash".into()),
-        };
         Ok(Setting {
             enabled,
             site_ceiling,
             listen,
             clients,
-            admin_password,
+            password_set: false,
         })
     }
 }
@@ -359,8 +319,9 @@ pub fn verify_password(hash: &str, password: &str) -> bool {
 }
 
 /// Why a file is not honoured, when the file rules refuse it: the owner, the mode
-/// and the kind of the file and of its folder.
-fn check_rules(paths: &SeatPaths, path: &Path, what: &str) -> Result<(), String> {
+/// and the kind of the file and of its folder. A `private` file may not be read
+/// by its group or by others either.
+fn check_rules(paths: &SeatPaths, path: &Path, what: &str, private: bool) -> Result<(), String> {
     let m = std::fs::symlink_metadata(path)
         .map_err(|e| format!("its {what} {} cannot be read: {e}", path.display()))?;
     if m.file_type().is_symlink() {
@@ -383,9 +344,16 @@ fn check_rules(paths: &SeatPaths, path: &Path, what: &str) -> Result<(), String>
                 m.mode() & 0o7777
             ));
         }
+        if private && m.mode() & 0o077 != 0 {
+            return Err(format!(
+                "its {what} {} can be read by its group or by others (mode {:o})",
+                path.display(),
+                m.mode() & 0o7777
+            ));
+        }
     }
     #[cfg(not(unix))]
-    let _ = paths;
+    let _ = (paths, private);
     Ok(())
 }
 
@@ -401,13 +369,53 @@ pub fn read(paths: &SeatPaths) -> Result<Option<Setting>, String> {
         }
         Ok(_) => {}
     }
-    check_rules(paths, paths.dir(), "folder")?;
-    check_rules(paths, &file, "file")?;
+    check_rules(paths, paths.dir(), "folder", false)?;
+    check_rules(paths, &file, "file", false)?;
     let text = std::fs::read_to_string(&file)
         .map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
-    Setting::parse(&text)
-        .map(Some)
-        .map_err(|e| format!("{} is not a seat setting: {e}", file.display()))
+    let mut setting = Setting::parse(&text)
+        .map_err(|e| format!("{} is not a seat setting: {e}", file.display()))?;
+    setting.password_set = password_file_there(paths)?;
+    Ok(Some(setting))
+}
+
+/// Whether the admin password file is there, as the file rules allow it (owner
+/// root, a plain file, readable and writable by root alone). Its contents are not
+/// read: the service runs as another account and has no use for the hash.
+fn password_file_there(paths: &SeatPaths) -> Result<bool, String> {
+    let file = paths.password();
+    match std::fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
+        Ok(m) if m.file_type().is_symlink() || !m.is_file() => {
+            return Err(format!("{} is not a plain file", file.display()))
+        }
+        Ok(_) => {}
+    }
+    check_rules(paths, &file, "password file", true)?;
+    Ok(true)
+}
+
+/// The admin password's hash, for the admin command (which runs as root): `None`
+/// before the first `set-password`; refused when the file breaks the rules or holds
+/// no Argon2id hash.
+pub fn read_password(paths: &SeatPaths) -> Result<Option<String>, String> {
+    if !password_file_there(paths)? {
+        return Ok(None);
+    }
+    let file = paths.password();
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
+    let hash = text.trim_end_matches(['\n', '\r']);
+    match argon2::password_hash::PasswordHash::new(hash) {
+        Ok(h) if h.algorithm.as_str() == "argon2id" => Ok(Some(hash.to_owned())),
+        _ => Err(format!("{} holds no Argon2id hash", file.display())),
+    }
+}
+
+/// Write the admin password file: the hash alone, root's alone (mode 0600).
+pub fn write_password(paths: &SeatPaths, hash: &str) -> std::io::Result<()> {
+    write_atomic(&paths.password(), format!("{hash}\n").as_bytes(), 0o600)
 }
 
 /// The setting as the service honours it: what agents and run records see. It
@@ -452,7 +460,7 @@ impl SeatSummary {
                 "the station's seat setting is not honoured: {why}"
             ))),
             Ok(Some(s)) if !s.enabled => SeatSummary::off(None),
-            Ok(Some(s)) if s.admin_password.is_none() => SeatSummary::off(Some(
+            Ok(Some(s)) if !s.password_set => SeatSummary::off(Some(
                 "the station's seat setting is not honoured: it is enabled but has no admin \
                  password"
                     .into(),
@@ -697,10 +705,11 @@ mod tests {
                 sha256: "ab".repeat(32),
                 ceiling: 1,
             }],
-            admin_password: Some(hash_password("a long admin password").unwrap()),
+            password_set: true,
             ..Setting::default()
         };
         write(paths, &s).unwrap();
+        write_password(paths, &hash_password("a long admin password").unwrap()).unwrap();
         s
     }
 
@@ -734,7 +743,28 @@ mod tests {
         let facts = summary.facts().to_string();
         assert!(!facts.contains(&"ab".repeat(32)), "no fingerprint: {facts}");
         assert!(!facts.contains("argon2"), "no hash: {facts}");
-        assert!(!format!("{s:?}").contains("argon2"), "Debug hides the hash");
+        let text = std::fs::read_to_string(paths.file()).unwrap();
+        assert!(
+            !text.contains("argon2"),
+            "the setting file holds no hash: {text}"
+        );
+        assert!(read_password(&paths)
+            .unwrap()
+            .unwrap()
+            .starts_with("$argon2id$"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(paths.password())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(
+                mode & 0o777,
+                0o600,
+                "the password file is its owner's alone"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -752,6 +782,43 @@ mod tests {
         assert!(!summary.enabled, "{summary:?}");
         assert_eq!(summary.site_ceiling, 0);
         assert!(summary.problem.unwrap().contains("no admin password"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_password_file_others_can_read_or_write_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        for (mode, word) in [
+            (0o640, "can be read by its group or by others"),
+            (0o604, "can be read by its group or by others"),
+            (0o620, "can be written by its group or by others"),
+        ] {
+            let dir = scratch("pwmode");
+            let paths = SeatPaths::for_tests(&dir);
+            on(&paths);
+            std::fs::set_permissions(paths.password(), std::fs::Permissions::from_mode(mode))
+                .unwrap();
+            let why = read(&paths).unwrap_err();
+            assert!(
+                why.contains(word) && why.contains("password file"),
+                "{mode:o}: {why}"
+            );
+            assert!(!SeatSummary::of(read(&paths)).enabled);
+            assert!(read_password(&paths).is_err());
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        // Not a hash, or a link: refused too.
+        let dir = scratch("pwbad");
+        let paths = SeatPaths::for_tests(&dir);
+        on(&paths);
+        write_atomic(&paths.password(), b"plain text\n", 0o600).unwrap();
+        assert!(read_password(&paths)
+            .unwrap_err()
+            .contains("no Argon2id hash"));
+        std::fs::remove_file(paths.password()).unwrap();
+        std::os::unix::fs::symlink(paths.file(), paths.password()).unwrap();
+        assert!(read(&paths).unwrap_err().contains("not a plain file"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -820,11 +887,7 @@ mod tests {
 
     #[test]
     fn a_malformed_or_padded_file_is_refused() {
-        let good = Setting {
-            admin_password: Some(hash_password("a long admin password").unwrap()),
-            ..Setting::default()
-        }
-        .to_json();
+        let good = Setting::default().to_json();
         type Edit = Box<dyn Fn(&mut Value)>;
         let cases: Vec<(&str, Edit)> = vec![
             ("version", Box::new(|v| v["version"] = json!(2))),
@@ -853,15 +916,12 @@ mod tests {
                     ])
                 }),
             ),
+            // The hash lives in its own file: the setting file may not carry one.
             (
-                "password hash",
-                Box::new(|v| v["admin_password"] = json!("plain text")),
-            ),
-            (
-                "Argon2id",
+                "does not read",
                 Box::new(|v| {
                     v["admin_password"] =
-                        json!("$argon2i$v=19$m=16,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo")
+                        json!("$argon2id$v=19$m=16,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo")
                 }),
             ),
         ];

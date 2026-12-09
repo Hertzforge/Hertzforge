@@ -138,11 +138,12 @@ password-hash = { version = "0.5", features = ["getrandom"] }
 rpassword = "7"
 
 [features]
-# Lets the package's own tests put the station's seat setting in a folder of their own
-# (`SeatPaths::for_tests`, and `HERTZFORGE_SEAT_TEST_FOLDER` for the command line). Off
-# by default, and turned on only by the dev-dependency on this package below, so no
-# build of the service or the desktop app can read the setting from anywhere but the
-# system configuration folder.
+# Lets the package's own tests put the station's seat setting in a folder of their own:
+# the library call `SeatPaths::for_tests`, which the binary never makes. Off by default
+# and turned on only by the dev-dependency on this package below. No environment
+# variable or argument chooses the folder, so every build of the service and of
+# `sds-control seat` (those `cargo test` builds included) reads the setting only from
+# the system configuration folder.
 seat-test-folder = []
 
 [dev-dependencies]
