@@ -412,13 +412,44 @@ impl Service {
         let open = self.open_conns();
         let changed = inner.session.return_seat(&|c| open.contains(&c), now, live);
         if changed && live {
-            note_live(
-                inner,
-                format!("{by} released the seat; it returns to the person who handed it off"),
-                json!({"action": "seat_released", "by": by}),
-            );
+            if inner.session.holder_conn().is_some() {
+                note_live(
+                    inner,
+                    format!("{by} released the seat; it returns to the person who handed it off"),
+                    json!({"action": "seat_released", "by": by}),
+                );
+            } else {
+                let secs = crate::protocol::num(inner.session.timeout().as_secs_f64());
+                note_live(
+                    inner,
+                    format!(
+                        "{by} released the seat and the person who handed it off is gone; \
+                         nobody holds control, and the run stops with its controlled stop \
+                         in {secs} s unless control is claimed"
+                    ),
+                    json!({"action": "seat_released", "by": by, "to": Value::Null}),
+                );
+            }
+        }
+        if changed {
+            self.seat_returned(inner);
         }
         changed
+    }
+
+    /// The seat just went back from an agent client: to the person who handed it off,
+    /// when still connected, whose control is as after a claim (held runs resume, and
+    /// the logs say who holds control again); otherwise to nobody, and the orphan
+    /// clock (set by [`crate::session::Session::return_seat`] while a run is live) stops the run.
+    pub(super) fn seat_returned(&self, inner: &Inner) {
+        let Some(holder) = inner.session.holder_conn() else {
+            return;
+        };
+        if inner.session.agent_seat().is_some() {
+            return;
+        }
+        let who = inner.session.client_name(holder, "");
+        self.control_back(inner, &who, true);
     }
 
     /// A person took the seat back from `agent` (a take-back or a claim).

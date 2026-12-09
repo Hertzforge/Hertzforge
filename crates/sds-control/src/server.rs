@@ -1615,9 +1615,14 @@ impl Service {
         let mut inner = self.inner.lock().await;
         let live = inner.any_live();
         let open = self.open_conns();
+        let agent_held = inner.session.agent_seat().is_some();
         let e = inner
             .session
             .expire_with(Instant::now(), live, &|c| open.contains(&c));
+        if e.changed && agent_held {
+            // An absent agent's timeout ran out: the seat went back to the person.
+            self.seat_returned(&inner);
+        }
         if e.changed {
             self.session_changed(&inner);
         }
@@ -2850,12 +2855,26 @@ impl Service {
         if let Some(agent) = taken_from {
             self.taken_back(&inner, conn, &agent);
         }
-        if c.resumed {
+        let who = inner.session.client_name(conn.id, &conn.peer);
+        self.control_back(&inner, &who, c.resumed);
+        self.session_changed(&inner);
+        Ok(json!({
+            "role": "controller", "lease": c.lease, "resumed": c.resumed,
+            "heartbeat_s": inner.session.heartbeat().as_secs_f64(),
+            "timeout_s": inner.session.timeout().as_secs_f64(),
+        }))
+    }
+
+    /// Control is held again, by `who` (a claim, a take-back, or the seat returned
+    /// to the person who handed it off): runs held when their controller left
+    /// resume, and the logs say who holds control. With `resumed` (control was
+    /// lost, not handed over), MIMO Random and the continuous modules are told the
+    /// controller is back, so the controlled stop their logs announced is off.
+    fn control_back(&self, inner: &Inner, who: &str, resumed: bool) {
+        if resumed {
             if let Some(m) = &inner.mimo {
-                let who = inner.session.client_name(conn.id, &conn.peer);
-                m.controller_back(&who);
+                m.controller_back(who);
             }
-            let who = inner.session.client_name(conn.id, &conn.peer);
             let data = json!({"action": "controller_back", "by": who});
             macro_rules! back {
                 ($($run:ident),*) => {$(
@@ -2875,7 +2894,6 @@ impl Service {
         if let Some(s) = &inner.shock {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared.add_log_data(
                     "note",
                     format!("{who} holds control; firing resumes"),
@@ -2886,7 +2904,6 @@ impl Service {
         if let Some(s) = &inner.srs {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared.add_log_data(
                     "note",
                     format!("{who} holds control; firing resumes"),
@@ -2897,7 +2914,6 @@ impl Service {
         if let Some(s) = &inner.mimo_shock {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared
                     .add_log("note", format!("{who} holds control; firing resumes"));
             }
@@ -2905,7 +2921,6 @@ impl Service {
         if let Some(s) = &inner.mimo_twr {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared
                     .add_log("note", format!("{who} holds control; the plays resume"));
             }
@@ -2913,7 +2928,6 @@ impl Service {
         if let Some(s) = &inner.twr {
             if s.shared.signals.held() {
                 s.hold(false);
-                let who = inner.session.client_name(conn.id, &conn.peer);
                 s.shared.add_log_data(
                     "note",
                     format!("{who} holds control; plays resume"),
@@ -2921,12 +2935,6 @@ impl Service {
                 );
             }
         }
-        self.session_changed(&inner);
-        Ok(json!({
-            "role": "controller", "lease": c.lease, "resumed": c.resumed,
-            "heartbeat_s": inner.session.heartbeat().as_secs_f64(),
-            "timeout_s": inner.session.timeout().as_secs_f64(),
-        }))
     }
 
     // ---- stations and the table ---------------------------------------------------
