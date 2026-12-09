@@ -805,7 +805,13 @@ export function runFolderName(at: Date, runId: string, test = 'random'): string 
 const LIVE_STATES: RandomRunState[] = ['armed', 'running', 'review', 'stopping'];
 const DRIVING: RandomPhase[] = ['engaged', 'full_level'];
 
-export function createControlServer(options: ControlServerOptions = {}): MockServer {
+/** The mock control service, and a way to change the station's seat setting while it serves. */
+export interface ControlMock extends MockServer {
+	/** The setting changes (`undefined`: the setting file is removed): every connection is sent `session.changed`. */
+	setAgentSeat(seat: AgentSeatState | undefined): void;
+}
+
+export function createControlServer(options: ControlServerOptions = {}): ControlMock {
 	const speed = options.speed ?? 1;
 	const timeoutS = options.timeoutS ?? TIMEOUT_S;
 	const niReal = options.niReal ?? false;
@@ -2075,6 +2081,10 @@ export function createControlServer(options: ControlServerOptions = {}): MockSer
 	return {
 		hello: { type: 'hello', protocol: 'sds/1', service: 'control', version: '0.1.0-mock' },
 		latencyMs: () => 25,
+		setAgentSeat: (seat) => {
+			options.agentSeat = seat;
+			sessionChanged();
+		},
 		attach: (c) => {
 			connections.add(c);
 			names.set(c, `client ${++clients}`);

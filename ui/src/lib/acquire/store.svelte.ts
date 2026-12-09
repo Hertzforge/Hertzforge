@@ -582,7 +582,8 @@ export class AcquireState {
 	private onSession(d: SessionChanged) {
 		const was = this.role;
 		if (this.session) this.session = { ...this.session, role: d.role, controller: d.controller, orphan_s: d.orphan_s };
-		if (d.agent_seat !== undefined) this.agentSeat = agentSeatOf(d.agent_seat);
+		// Absent: no setting file (or a service from before the seat), so the seat is off.
+		this.agentSeat = agentSeatOf(d.agent_seat);
 		this.orphanDeadline = d.orphan_s === null ? null : Date.now() + d.orphan_s * 1000;
 		// A screen that let go on purpose dropped its lease first; any other loss is news.
 		if (was === 'controller' && d.role !== 'controller' && this.lease !== null) {

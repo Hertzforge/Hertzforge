@@ -528,4 +528,30 @@ describe('the agent seat', () => {
 		expect(seen(on.acq)).toEqual(seen(old.acq));
 		expect(seen(off.acq)).toEqual(seen(old.acq));
 	});
+
+	it('turns on, then off, in one session, and is off when the setting goes away', async () => {
+		const server = createControlServer({ speed: 10 });
+		const a = await screen(server);
+		const b = await screen(server, 'Shell on laptop');
+		expect(await a.acq.claim()).toBe(true);
+		for (const s of [a, b]) expect(agentControlsShown(s.acq.agentSeat)).toBe(false);
+
+		server.setAgentSeat({ enabled: true, ceiling: 2 });
+		await until(() => a.acq.agentSeat.enabled && b.acq.agentSeat.enabled);
+		for (const s of [a, b]) expect(s.acq.agentSeat).toEqual({ enabled: true, ceiling: 2 });
+		expect(a.acq.role).toBe('controller');
+
+		server.setAgentSeat({ enabled: false, ceiling: 0 });
+		await until(() => !a.acq.agentSeat.enabled && !b.acq.agentSeat.enabled);
+		for (const s of [a, b]) expect(agentControlsShown(s.acq.agentSeat)).toBe(false);
+
+		server.setAgentSeat({ enabled: true, ceiling: 1 });
+		await until(() => a.acq.agentSeat.enabled && b.acq.agentSeat.enabled);
+		server.setAgentSeat(undefined);
+		await until(() => !a.acq.agentSeat.enabled && !b.acq.agentSeat.enabled);
+		for (const s of [a, b]) expect(s.acq.agentSeat).toEqual(SEAT_OFF);
+		expect(a.acq.role).toBe('controller');
+		a.client.close();
+		b.client.close();
+	});
 });

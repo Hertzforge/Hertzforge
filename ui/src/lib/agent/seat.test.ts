@@ -52,21 +52,47 @@ function svelteFiles(dir: string): string[] {
 	});
 }
 
+/** A screen file's text without its comments: a word in a comment neither names the seat nor gates it. */
+function code(text: string): string {
+	return text
+		.replace(/<!--[\s\S]*?-->/g, ' ')
+		.replace(/\/\*[\s\S]*?\*\//g, ' ')
+		.replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+}
+
+// A screen that names the agent seat (its store value, its session member or one of its
+// verbs) shows its agent controls only through the gate: the component as a tag, or the
+// function called.
+const NAMES_THE_SEAT = /agentSeat|agent_seat|seat\.(hand_off|take_back|request|approve|decline|why|answer|setup_ready)/;
+const GATED = /<AgentGate[\s>/]|\bagentControlsShown\s*\(/;
+
+/** Whether a screen file names the agent seat without going through the gate. */
+function ungated(text: string): boolean {
+	const c = code(text);
+	return NAMES_THE_SEAT.test(c) && !GATED.test(c);
+}
+
 describe('the screens and the agent seat', () => {
-	// A screen that names the agent seat (its store value, its session member or one of its
-	// verbs) shows its agent controls only through the gate.
-	const NAMES_THE_SEAT = /agentSeat|agent_seat|seat\.(hand_off|take_back|request|approve|decline|why|answer|setup_ready)/;
-	const GATED = /AgentGate|agentControlsShown/;
 	const src = join(__dirname, '..', '..');
+	const fixtures = join(__dirname, 'fixtures');
+	const fixture = (name: string) => readFileSync(join(fixtures, name), 'utf8');
+
+	it('flags a screen that names the seat and mentions the gate only in a comment or an import', () => {
+		for (const name of ['ungated_comment.svelte.txt', 'ungated_import.svelte.txt']) {
+			expect(ungated(fixture(name)), name).toBe(true);
+		}
+	});
+
+	it('passes a screen that uses the gate, as a tag or as a call', () => {
+		for (const name of ['gated_tag.svelte.txt', 'gated_call.svelte.txt']) {
+			expect(ungated(fixture(name)), name).toBe(false);
+		}
+	});
 
 	it('every screen that names the agent seat goes through the gate', () => {
-		const ungated = svelteFiles(src)
-			.filter((f) => !f.endsWith(join('agent', 'AgentGate.svelte')))
-			.filter((f) => {
-				const text = readFileSync(f, 'utf8');
-				return NAMES_THE_SEAT.test(text) && !GATED.test(text);
-			})
-			.map((f) => relative(src, f));
-		expect(ungated).toEqual([]);
+		const files = svelteFiles(src).filter((f) => !f.endsWith(join('agent', 'AgentGate.svelte')));
+		expect(files.length).toBeGreaterThan(20);
+		const flagged = files.filter((f) => ungated(readFileSync(f, 'utf8'))).map((f) => relative(src, f));
+		expect(flagged).toEqual([]);
 	});
 });
