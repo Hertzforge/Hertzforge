@@ -251,17 +251,26 @@ async fn every_modules_protected_fields_are_refused_to_an_agent() {
             "shaker.range_v",
         ),
     ];
+    // Every case is tried, and every one not refused is named, module by module.
+    let mut missed = Vec::new();
     for (method, param, config, field) in cases {
         let mut params = serde_json::Map::new();
         params.insert((*param).into(), config.clone());
-        let e = a.refused(method, Value::Object(params)).await;
-        assert_eq!(e["reason"], "protected_setting", "{method} {field}: {e}");
-        let fields = e["detail"]["fields"].as_array().unwrap();
-        assert!(
-            fields.iter().any(|f| f == field),
-            "{method}: {field} is not named: {e}"
-        );
+        let r = a.call(method, Value::Object(params)).await;
+        let e = &r["error"];
+        let named = e["reason"] == "protected_setting"
+            && e["detail"]["fields"]
+                .as_array()
+                .is_some_and(|f| f.iter().any(|f| f == field));
+        if !named {
+            missed.push(format!("{method} {field}: {r}"));
+        }
     }
+    assert!(
+        missed.is_empty(),
+        "not refused as protected:\n{}",
+        missed.join("\n")
+    );
     p.ok("seat.take_back", json!({})).await;
 }
 
