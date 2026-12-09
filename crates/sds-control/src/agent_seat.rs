@@ -166,11 +166,15 @@ pub fn spawn(
         let mut last_error: Option<String> = None;
         loop {
             let p = paths.clone();
-            let summary =
-                match tokio::task::spawn_blocking(move || SeatSummary::of(seat::read(&p))).await {
-                    Ok(s) => s,
-                    Err(e) => SeatSummary::off(Some(format!("the setting could not be read: {e}"))),
-                };
+            let l = live.clone();
+            let read = move || {
+                l.refresh_identities();
+                SeatSummary::of(seat::read(&p))
+            };
+            let summary = match tokio::task::spawn_blocking(read).await {
+                Ok(s) => s,
+                Err(e) => SeatSummary::off(Some(format!("the setting could not be read: {e}"))),
+            };
             let changed = last.as_ref() != Some(&summary);
             if changed {
                 live.set(summary.clone());

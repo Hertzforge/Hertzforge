@@ -43,13 +43,19 @@ reinstalling it under another name or ceiling closes that client's connections a
 goodbye: a seat it held is free at once); a new `listen` address rebinds.
 
 No method changes the setting or reads its password hash; it is changed only on the station by
-`sds-control seat`. A request any of whose parameters names a path in the setting's folder is
-refused `refused` with `reason` `seat_folder`, from any connection.
+`sds-control seat`. A request any of whose string parameters reaches the setting's folder is
+refused `refused` with `reason` `seat_folder`, from any connection: by the folder's name (links and
+`..` followed), by what it is (the same folder or one of its files by another path, such as a
+firmlink or a hard link; on Unix, by device and inode), or as a descriptor or process path
+(`/dev/fd/...`, `/dev/stdin`, `/proc/...`). On Unix a path that exists but cannot be examined
+(no permission) is refused too.
 
 Every run's log names the setting at the start: an entry of `kind` `seat`, text "agent seat: on,
 site ceiling <n>, <k> installed clients" or "agent seat: off" (with the reason a setting file is not
 honoured, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
-"problem","by":null}` (`clients` a count; never a fingerprint or the hash). The `seat.setting` text
+"problem","by":null}` (`clients` a count; never a fingerprint or the hash). Each change the service
+reads while the run's record is open is an entry of the same `kind` and `data`, its text beginning
+"agent seat changed:". The `seat.setting` text
 event carries the same `data` with its `text`, to every connection, each time the service reads a
 changed setting.
 

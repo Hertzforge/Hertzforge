@@ -36,7 +36,9 @@ read the folder's access list. Restrict the folder to Administrators (and read f
 that runs Hertzforge) when you first make it.
 
 No protocol method changes the setting or reads the password hash, and no method reads or writes
-anything in the folder. Anyone with administrator rights on the station can change the setting,
+anything in the folder, whatever path it is given: the service knows the folder and its files by
+what they are, not only by their names, so another path to them (a firmlink such as
+`/System/Volumes/Data/Library/...` on macOS, a hard link, `/dev/fd/...`) is refused as well. Anyone with administrator rights on the station can change the setting,
 so the agent box must have no login on the station.
 
 ## Changing It
@@ -83,6 +85,6 @@ one (X25519 and the NIST curves), with no post-quantum exchange.
 
 ## In the Run Records
 
-Every run's log names the setting in force when it started: on or off, the site's ceiling and how
-many clients are installed (never a fingerprint or the hash). A screen connected to the service is
+Every run's log names the setting in force when it started, and each change made while it runs:
+on or off, the site's ceiling and how many clients are installed (never a fingerprint or the hash). A screen connected to the service is
 told of each change it reads (`seat.setting`). The audit file is the record of who changed what.

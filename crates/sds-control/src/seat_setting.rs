@@ -518,7 +518,39 @@ impl SeatSummary {
 /// The setting as the service last read it, shared with every run's record
 /// (`crate::record::RecordOptions::seat`), and the folder it is read from.
 #[derive(Clone, Default)]
-pub struct SeatLive(Arc<RwLock<SeatSummary>>, Arc<std::sync::OnceLock<PathBuf>>);
+pub struct SeatLive(Arc<Live>);
+
+#[derive(Default)]
+struct Live {
+    summary: RwLock<SeatSummary>,
+    folder: std::sync::OnceLock<PathBuf>,
+    /// The identities (device, inode) of the folder and of each entry in it, as
+    /// last listed ([`SeatLive::refresh_identities`]).
+    identities: RwLock<Vec<(u64, u64)>>,
+    /// Told of each change ([`SeatLive::subscribe`]): the open run records.
+    subscribers: std::sync::Mutex<Vec<(u64, Subscriber)>>,
+    next_subscriber: std::sync::atomic::AtomicU64,
+}
+
+type Subscriber = Arc<dyn Fn(&SeatSummary) + Send + Sync>;
+
+/// A subscription to the setting's changes; dropping it ends it.
+pub struct SeatWatch {
+    live: std::sync::Weak<Live>,
+    id: u64,
+}
+
+impl Drop for SeatWatch {
+    fn drop(&mut self) {
+        if let Some(live) = self.live.upgrade() {
+            let mut subs = match live.subscribers.lock() {
+                Ok(s) => s,
+                Err(p) => p.into_inner(),
+            };
+            subs.retain(|(id, _)| *id != self.id);
+        }
+    }
+}
 
 impl SeatLive {
     pub fn new() -> SeatLive {
@@ -526,31 +558,97 @@ impl SeatLive {
     }
 
     pub fn get(&self) -> SeatSummary {
-        match self.0.read() {
+        match self.0.summary.read() {
             Ok(s) => s.clone(),
             Err(p) => p.into_inner().clone(),
         }
     }
 
+    /// Take `summary` as the setting now; when it differs from the one before,
+    /// tell every subscriber.
     pub fn set(&self, summary: SeatSummary) {
-        match self.0.write() {
-            Ok(mut s) => *s = summary,
-            Err(p) => *p.into_inner() = summary,
+        let changed = {
+            let mut s = match self.0.summary.write() {
+                Ok(s) => s,
+                Err(p) => p.into_inner(),
+            };
+            let changed = *s != summary;
+            *s = summary.clone();
+            changed
+        };
+        if changed {
+            let subs: Vec<Subscriber> = match self.0.subscribers.lock() {
+                Ok(s) => s.iter().map(|(_, f)| f.clone()).collect(),
+                Err(p) => p.into_inner().iter().map(|(_, f)| f.clone()).collect(),
+            };
+            for f in subs {
+                f(&summary);
+            }
         }
     }
 
-    /// Name the folder the setting is read from (once; later calls change nothing).
-    pub fn set_folder(&self, dir: &Path) {
-        let _ = self
-            .1
-            .set(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned()));
+    /// Call `f` with the setting at each change from now until the returned watch
+    /// is dropped (a run's record holds one while it is open).
+    pub fn subscribe(&self, f: impl Fn(&SeatSummary) + Send + Sync + 'static) -> SeatWatch {
+        let id = self
+            .0
+            .next_subscriber
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut subs = match self.0.subscribers.lock() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        };
+        subs.push((id, Arc::new(f)));
+        SeatWatch {
+            live: Arc::downgrade(&self.0),
+            id,
+        }
     }
 
-    /// Whether `text`, read as a path, names the setting's folder or anything in it
-    /// (a link or `..` that leads there included). No protocol method reads or
-    /// writes there: not the setting, its audit file or the station's key.
+    /// Name the folder the setting is read from (once; later calls change nothing),
+    /// and list what is in it.
+    pub fn set_folder(&self, dir: &Path) {
+        let _ = self
+            .0
+            .folder
+            .set(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned()));
+        self.refresh_identities();
+    }
+
+    /// List the folder again: its identity and each entry's, so a path that reaches
+    /// them by another name (a firmlink, a hard link, another mount of the same
+    /// volume) is known by what it is. The watch does this on every pass.
+    pub fn refresh_identities(&self) {
+        let Some(dir) = self.0.folder.get() else {
+            return;
+        };
+        let ids = identities_in(dir);
+        match self.0.identities.write() {
+            Ok(mut v) => *v = ids,
+            Err(p) => *p.into_inner() = ids,
+        }
+    }
+
+    fn identities(&self) -> Vec<(u64, u64)> {
+        match self.0.identities.read() {
+            Ok(v) => v.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    /// Whether `text`, read as a path, reaches the setting's folder or anything in
+    /// it. No protocol method reads or writes there: not the setting, its password
+    /// or audit file, or the station's key. Three passes, any one of which refuses:
+    ///
+    /// 1. The path as written, and its longest existing part resolved (links and
+    ///    `..` followed), against the folder's name.
+    /// 2. A descriptor or process path (`/dev/fd/...`, `/dev/stdin`, `/proc/...`),
+    ///    which names an open file rather than a place.
+    /// 3. On Unix, the identity (device, inode) of the path and of each existing
+    ///    folder above it, against the folder's and its entries'. A path that
+    ///    exists but cannot be examined (no permission, say) is refused too.
     pub fn guards(&self, text: &str) -> bool {
-        let Some(dir) = self.1.get() else {
+        let Some(dir) = self.0.folder.get() else {
             return false;
         };
         let path = Path::new(text);
@@ -578,8 +676,96 @@ impl SeatLive {
             }
             None => path.to_path_buf(),
         };
-        full.starts_with(dir) || path.starts_with(dir)
+        if full.starts_with(dir) || path.starts_with(dir) {
+            return true;
+        }
+        if names_a_descriptor(path) || names_a_descriptor(&full) {
+            return true;
+        }
+        #[cfg(unix)]
+        {
+            reaches_by_identity(path, &self.identities())
+        }
+        #[cfg(not(unix))]
+        false
     }
+}
+
+/// A descriptor or process path: `/dev/fd/...`, `/dev/stdin` (and out, err), or
+/// anything under `/proc` (`/proc/self/fd/...`, `/proc/<pid>/root/...`).
+fn names_a_descriptor(path: &Path) -> bool {
+    let dev_fd = Path::new("/dev/fd");
+    path.starts_with(dev_fd)
+        || path.starts_with("/proc")
+        || ["/dev/stdin", "/dev/stdout", "/dev/stderr"]
+            .iter()
+            .any(|p| path == Path::new(p))
+}
+
+/// The identities of `dir` and of each entry in it (links not followed: a link in
+/// the folder is not the file it names). Empty when the folder is not there.
+fn identities_in(dir: &Path) -> Vec<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let mut out = Vec::new();
+        let Ok(m) = std::fs::metadata(dir) else {
+            return out;
+        };
+        out.push((m.dev(), m.ino()));
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                if let Ok(m) = std::fs::symlink_metadata(e.path()) {
+                    out.push((m.dev(), m.ino()));
+                }
+            }
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Vec::new()
+    }
+}
+
+/// Whether `path`, or a folder above it, is the seat folder or one of its entries
+/// by identity. Paths that cannot name a file (no such file, too long a name)
+/// reach nothing; a path that cannot be examined for any other reason (no
+/// permission, a loop of links) is taken to reach the folder.
+#[cfg(unix)]
+fn reaches_by_identity(path: &Path, ids: &[(u64, u64)]) -> bool {
+    use std::io::ErrorKind;
+    use std::os::unix::fs::MetadataExt;
+    if ids.is_empty() {
+        return false;
+    }
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        match std::env::current_dir() {
+            Ok(c) => c.join(path),
+            Err(_) => return true,
+        }
+    };
+    let mut at = Some(abs.as_path());
+    while let Some(p) = at {
+        match std::fs::metadata(p) {
+            Ok(m) if ids.contains(&(m.dev(), m.ino())) => return true,
+            Ok(_) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    ErrorKind::NotFound
+                        | ErrorKind::NotADirectory
+                        | ErrorKind::InvalidFilename
+                        | ErrorKind::InvalidInput
+                ) => {}
+            Err(_) => return true,
+        }
+        at = p.parent();
+    }
+    false
 }
 
 impl std::fmt::Debug for SeatLive {
@@ -932,6 +1118,103 @@ mod tests {
             assert!(why.contains(word), "{word}: {why}");
         }
         assert!(Setting::parse(&good.to_string()).is_ok());
+    }
+
+    /// The guard knows the folder by what it is, not by its name alone.
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_guard_follows_identity_not_names() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::fs::canonicalize(scratch("guard")).unwrap();
+        let paths = SeatPaths::for_tests(&dir);
+        on(&paths);
+        let live = SeatLive::new();
+        live.set_folder(&dir);
+        let s = |p: &Path| p.display().to_string();
+
+        // Names: the folder, its files, a file not there yet, `..` and a link.
+        assert!(live.guards(&s(&paths.file())));
+        assert!(live.guards(&s(&dir.join("new.json"))));
+        let other = std::fs::canonicalize(scratch("guard-other")).unwrap();
+        assert!(live.guards(&s(&other
+            .join("..")
+            .join(dir.file_name().unwrap())
+            .join(KEY))));
+        std::os::unix::fs::symlink(&dir, other.join("door")).unwrap();
+        assert!(live.guards(&s(&other.join("door").join(FILE))));
+
+        // A hard link elsewhere to the setting file: the same file.
+        std::fs::hard_link(paths.file(), other.join("copy.json")).unwrap();
+        assert!(live.guards(&s(&other.join("copy.json"))));
+
+        // macOS: the same folder through the data volume's firmlink.
+        let firm = Path::new("/System/Volumes/Data").join(dir.strip_prefix("/").unwrap());
+        if cfg!(target_os = "macos") {
+            assert!(
+                firm.exists(),
+                "macOS has the data volume: {}",
+                firm.display()
+            );
+            assert!(live.guards(&s(&firm)), "the folder by its firmlink");
+            assert!(live.guards(&s(&firm.join(FILE))), "a file by the firmlink");
+            assert!(live.guards(&s(&firm.join(KEY))), "the key by the firmlink");
+            assert!(
+                live.guards(&s(&firm.join("new.json"))),
+                "a new file by the firmlink"
+            );
+        }
+
+        // An open file by its descriptor, and the standard streams.
+        let open = std::fs::File::open(paths.file()).unwrap();
+        use std::os::fd::AsRawFd;
+        assert!(live.guards(&format!("/dev/fd/{}", open.as_raw_fd())));
+        assert!(live.guards("/dev/stdin"));
+        assert!(live.guards(&format!("/proc/self/fd/{}", open.as_raw_fd())));
+        drop(open);
+
+        // A path that cannot be examined is refused.
+        let locked = other.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("x.json"), "{}").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let examined = std::fs::metadata(locked.join("x.json")).is_ok();
+        if !examined {
+            assert!(live.guards(&s(&locked.join("x.json"))));
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // What is not a path into the folder passes: words, long text, other files.
+        assert!(!live.guards("random"));
+        assert!(!live.guards("Walker"));
+        assert!(!live.guards(&"a long note ".repeat(40)));
+        assert!(!live.guards(&s(&other.join("profile.csv"))));
+        assert!(!live.guards(&s(&other)));
+        assert!(!live.guards("/tmp"));
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(other).unwrap();
+    }
+
+    #[test]
+    fn subscribers_hear_each_change_until_they_drop_the_watch() {
+        let live = SeatLive::new();
+        let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let h = heard.clone();
+        let watch = live.subscribe(move |s| h.lock().unwrap().push(s.site_ceiling));
+        let on = |n| SeatSummary {
+            enabled: true,
+            site_ceiling: n,
+            ..SeatSummary::default()
+        };
+        live.set(on(1));
+        live.set(on(1));
+        live.set(on(2));
+        drop(watch);
+        live.set(on(3));
+        assert_eq!(
+            *heard.lock().unwrap(),
+            vec![1, 2],
+            "changes only, until dropped"
+        );
     }
 
     #[test]

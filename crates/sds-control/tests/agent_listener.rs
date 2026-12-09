@@ -530,3 +530,63 @@ async fn every_run_log_names_the_seat_setting_at_the_start() {
         "{wire}"
     );
 }
+
+/// A change of the setting during a run is in that run's log too, when the service
+/// reads it, and not in a run that has ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_change_during_a_run_is_in_its_log() {
+    let st = Station::new("midrun").await;
+    let bench = identity("bench box");
+    let port = free_port();
+    st.set(st.on(port, &[("bench box", &bench, 1)])).await;
+    let mut c = Client::connect(st.person).await;
+    c.ok("session.claim", json!({"name": "Shell"})).await;
+    c.ok("station.select", json!({"kind": "sim"})).await;
+    let config = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 60.0);
+    c.ok("random.configure", json!({ "config": config })).await;
+    c.ok("random.start", json!({})).await;
+    c.wait_phase("full_level", LONG).await;
+    // The administrator raises the site's ceiling and removes the client.
+    st.set(Setting {
+        site_ceiling: 3,
+        ..st.on(port, &[])
+    })
+    .await;
+    c.ok("random.stop", json!({})).await;
+    let end = c.wait_state("finished", LONG).await;
+    // A change after the end reaches no record.
+    st.set(Setting {
+        enabled: false,
+        ..st.on(port, &[])
+    })
+    .await;
+    let log = record_log(&end);
+    let entries: Vec<&Value> = log.iter().filter(|e| e["kind"] == "seat").collect();
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(
+        entries[0]["text"],
+        "agent seat: on, site ceiling 2, 1 installed client"
+    );
+    assert_eq!(
+        entries[1]["text"],
+        "agent seat changed: on, site ceiling 3, 0 installed clients"
+    );
+    assert_eq!(
+        entries[1]["data"],
+        json!({"action": "seat_setting", "enabled": true, "site_ceiling": 3, "clients": 0,
+               "problem": null, "by": null})
+    );
+    assert!(
+        entries[0]["seq"].as_u64() < entries[1]["seq"].as_u64(),
+        "{entries:?}"
+    );
+    // The ended run's own log (on the wire) took nothing after its end either.
+    let wire = c.ok("random.log", json!({"since": 0})).await;
+    let seats: Vec<&Value> = wire["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "seat")
+        .collect();
+    assert_eq!(seats.len(), 2, "{wire}");
+}
