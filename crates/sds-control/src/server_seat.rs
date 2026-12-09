@@ -56,9 +56,14 @@ impl Service {
 
     /// The site's ceiling now.
     pub fn site_level(&self) -> Level {
+        self.site_ceiling_source().level()
+    }
+
+    /// Where the site's ceiling comes from now ([`Service::set_site_ceiling`]).
+    pub(super) fn site_ceiling_source(&self) -> Arc<dyn SiteCeiling> {
         match self.site_ceiling.read() {
-            Ok(c) => c.level(),
-            Err(p) => p.into_inner().level(),
+            Ok(c) => c.clone(),
+            Err(p) => p.into_inner().clone(),
         }
     }
 
@@ -648,10 +653,14 @@ impl Service {
             );
         }
         self.session_changed(&inner);
-        let state = inner
-            .session
-            .state(conn.id, Instant::now(), inner.any_live());
-        Ok(self.usable_level(&inner, state))
+        let mut state = self.usable_level(
+            &inner,
+            inner
+                .session
+                .state(conn.id, Instant::now(), inner.any_live()),
+        );
+        state["agent_seat"] = self.agent_seat_view();
+        Ok(state)
     }
 
     /// `seat.take_back`: any person's connection takes the seat from the agent

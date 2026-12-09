@@ -1645,7 +1645,8 @@
         "suspended": {"enum": [null, "warning", "hold"]},
         "setup_ready": {"type": "boolean"},
         "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
-        "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]}
+        "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
+        "agent_seat": {"$ref": "#/$defs/agentSeat"}
       }
     },
     "sessionClaimParams": {
@@ -1682,7 +1683,8 @@
         "suspended": {"enum": [null, "warning", "hold"]},
         "setup_ready": {"type": "boolean"},
         "requests": {"type": "array", "items": {"$ref": "#/$defs/seatRequest"}},
-        "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]}
+        "approval_in_force": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seatApprovalInForce"}]},
+        "agent_seat": {"$ref": "#/$defs/agentSeat"}
       }
     },
     "seatHandOffParams": {
@@ -1771,6 +1773,10 @@
           }
         }
       }
+    },
+    "agentSeat": {
+      "type": "object", "required": ["enabled", "ceiling"], "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "ceiling": {"type": "integer", "minimum": 0, "maximum": 3}}
     },
     "seatApprovalInForce": {
       "type": "object", "required": ["id", "module"], "additionalProperties": false,

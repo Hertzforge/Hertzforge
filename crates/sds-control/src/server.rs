@@ -70,10 +70,10 @@ mod mixed_methods;
 #[path = "server_sine.rs"]
 mod sine_methods;
 
-#[path = "server_approvals.rs"]
-mod approval_methods;
 #[path = "server_agent.rs"]
 mod agent_methods;
+#[path = "server_approvals.rs"]
+mod approval_methods;
 #[path = "server_explorer.rs"]
 mod explorer_methods;
 #[path = "server_seat.rs"]
@@ -1482,7 +1482,7 @@ impl Service {
             holder: inner.session.holder_conn(),
             controller: inner.session.controller_view(),
             orphan_s: protocol::opt_num(inner.session.orphan_s(Instant::now(), live)),
-            seat: Box::new(self.usable_level(inner, inner.session.changed_members())),
+            seat: Box::new(self.seat_members(inner)),
         }));
     }
 
@@ -2383,6 +2383,14 @@ impl Service {
         params: &Map<String, Value>,
         flags: CallFlags,
     ) -> Result<(Value, Arrays), MethodError> {
+        // An agent's path into the seat folder is refused `seat_folder` before its
+        // level is looked at, so that the answer is the same whatever the method.
+        if let Some(client) = &conn.agent {
+            if let Err(e) = self.refuse_seat_paths(method, params).await {
+                self.agent_refused(client, method, &e).await;
+                return Err(e);
+            }
+        }
         // The seat's verbs, reads, plans, notes and whatever stops or resets a run
         // never wait behind another call (seat_protected::serialized).
         let mut serial = if seat_protected::serialized(method, params) {
@@ -2499,10 +2507,14 @@ impl Service {
 
             "session.state" => {
                 let inner = self.inner.lock().await;
-                let state = inner
-                    .session
-                    .state(conn.id, Instant::now(), inner.any_live());
-                Ok(self.usable_level(&inner, state))
+                let mut state = self.usable_level(
+                    &inner,
+                    inner
+                        .session
+                        .state(conn.id, Instant::now(), inner.any_live()),
+                );
+                state["agent_seat"] = self.agent_seat_view();
+                Ok(state)
             }
             "session.claim" => self.session_claim(conn, params).await,
             "session.release" => {
@@ -4006,7 +4018,8 @@ pub async fn serve_as_agent(
         let service = service.clone();
         let client = client.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, peer.to_string(), service, Some(client), None).await {
+            if let Err(e) = connection(stream, peer.to_string(), service, Some(client), None).await
+            {
                 eprintln!("sds-control: connection ended: {e}");
             }
         });
@@ -4072,8 +4085,9 @@ where
         let msg = tokio::select! {
             m = source.next() => m,
             _ = agent_methods::dropped_by_seat(conn.agent.as_ref(), &mut seat) => {
-                // The seat setting no longer admits this client: a goodbye, so the
-                // seat it held is free at once.
+                // The seat setting no longer admits this client: a goodbye, so a
+                // seat it held goes back at once to the person who handed it off
+                // (`Service::agent_released`).
                 goodbye = true;
                 break;
             }

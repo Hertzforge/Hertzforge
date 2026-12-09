@@ -284,7 +284,7 @@ pub fn spawn(
                 live.set(summary.clone());
                 tx.send_replace(Arc::new(summary.clone()));
                 eprintln!("sds-control: {}", summary.words());
-                service.seat_changed(&summary);
+                service.seat_changed(&summary).await;
                 last = Some(summary.clone());
             }
             let want = summary.listen.filter(|_| summary.enabled);

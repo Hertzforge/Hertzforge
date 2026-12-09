@@ -68,10 +68,10 @@ prompt, and nothing is made or changed.
 | `status` | the setting, the installed clients and the station certificate's fingerprint; never the hash |
 | `set-password` | the first time, sets the Hertzforge admin password (at least 12 characters, typed twice); after, asks the old one and sets a new one |
 | `enable [--listen <address:port>]` | turns the seat on, listening at the address given (or the one set before; at first `127.0.0.1:8794`). The first `enable` makes the station certificate and prints its fingerprint |
-| `disable` | turns the seat off: the agent listener closes and every agent connection is dropped at once |
+| `disable` | turns the seat off: the agent listener closes and every agent connection is dropped at once; a seat an agent held goes back to the person who handed it off, if still connected |
 | `set-ceiling <0-3>` | the highest seat level allowed at this site |
 | `add-client <name> <sha256 \| cert.pem> [--ceiling <0-3>]` | installs an agent client by its certificate's SHA-256 fingerprint, or by its certificate file; its own ceiling defaults to 0 |
-| `remove-client <name>` | removes a client; its connections are dropped at once |
+| `remove-client <name>` | removes a client; its connections are dropped at once, and a seat it held goes back to the person who handed it off, if still connected |
 
 Nothing is changed before the admin password is set, and nothing is changed with a wrong one.
 Each change writes the whole file anew (a temporary file renamed over it) and adds its line to the
@@ -103,4 +103,5 @@ one (X25519 and the NIST curves), with no post-quantum exchange.
 
 Every run's log names the setting in force when it started, and each change made while it runs:
 on or off, the site's ceiling and how many clients are installed (never a fingerprint or the hash). A screen connected to the service is
-told of each change it reads (`seat.setting`). The audit file is the record of who changed what.
+told of each change it reads (`seat.setting`, and `session.changed` with the seat's on or off and
+its ceiling). The audit file is the record of who changed what.

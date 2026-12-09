@@ -346,16 +346,28 @@ async fn no_protocol_method_changes_the_seat_setting() {
         }
     }
     let mut agent = AgentCalls::new(agent_ws.unwrap());
-    c.ok("session.release", json!({})).await;
-    let claim = agent
-        .call(
-            "session.claim",
-            json!({"name": "Agent walker"}),
-            Duration::from_secs(5),
-        )
-        .await
-        .expect("the agent's claim is answered");
-    assert!(claim.get("error").is_none(), "{claim}");
+    // An agent client never claims the seat: the person hands it over, at the level
+    // the setting allows (0 here), once the service has the agent's connection.
+    // The walk above may have ended the person's control (session.release); take it again.
+    c.ok("session.claim", json!({"name": "Walker"})).await;
+    let t0 = std::time::Instant::now();
+    loop {
+        let handed = c
+            .call_raw(
+                "seat.hand_off",
+                json!({"to": "bench box", "level": 0, "scope": "until_taken_back"}),
+            )
+            .await;
+        if handed.get("error").is_none() {
+            break;
+        }
+        assert!(
+            handed["error"]["reason"] == "agent_not_connected"
+                && t0.elapsed() < Duration::from_secs(5),
+            "{handed}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let mut agent_answered = 0usize;
     let mut reconnects = 0usize;
     for method in &methods {
@@ -418,7 +430,7 @@ async fn no_protocol_method_changes_the_seat_setting() {
         summary_on,
         "the seat is as the file says"
     );
-    assert_eq!(service.site_ceiling(), 0);
+    assert_eq!(service.site_level().number(), 0);
     assert!(
         tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await

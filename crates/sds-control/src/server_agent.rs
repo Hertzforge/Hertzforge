@@ -7,7 +7,7 @@ use super::{connection, Service};
 use crate::agent_client::AgentClient;
 use crate::protocol::{ErrorCode, MethodError};
 use crate::seat_setting::SeatSummary;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -140,11 +140,33 @@ impl Service {
         }
     }
 
-    /// Say a change of the seat setting to every connection (`seat.setting`).
-    pub(crate) fn seat_changed(&self, summary: &SeatSummary) {
+    /// The station's agent seat as `session.state` and `session.changed` carry it
+    /// (`agent_seat`): whether it is on, and the site's ceiling level (0 while off).
+    /// Every screen reads it to show agent controls only while the seat is on.
+    pub(crate) fn agent_seat_view(&self) -> Value {
+        let ceiling = self.site_ceiling_source();
+        let enabled = ceiling.enabled();
+        let level = if enabled { ceiling.level().number() } else { 0 };
+        json!({"enabled": enabled, "ceiling": level})
+    }
+
+    /// The members `session.changed` carries beside its usual ones: the agent
+    /// holder's and the approvals' (`Session::changed_members`), and `agent_seat`.
+    pub(super) fn seat_members(&self, inner: &super::Inner) -> Value {
+        let mut members = json!({"agent_seat": self.agent_seat_view()});
+        let holder = self.usable_level(inner, inner.session.changed_members());
+        crate::session::add_members(&mut members, &holder);
+        members
+    }
+
+    /// Say a change of the seat setting to every connection: `seat.setting`, and a
+    /// `session.changed` with the seat's new `agent_seat`.
+    pub(crate) async fn seat_changed(&self, summary: &SeatSummary) {
         let mut data = summary.facts();
         data["text"] = summary.words().into();
         self.emit("seat.setting", data);
+        let inner = self.inner.lock().await;
+        self.session_changed(&inner);
     }
 }
 

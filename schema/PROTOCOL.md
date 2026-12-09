@@ -44,7 +44,10 @@ A connection's kind comes from the listener it arrived on, never from anything t
 An agent connection carries the installed client its certificate matched (its name and its own
 ceiling level). The setting is read every 2 s: turning the seat off, removing a client, or
 reinstalling it under another name or ceiling closes that client's connections at once (as a
-goodbye: a seat it held is free at once); a new `listen` address rebinds.
+goodbye: a seat it held goes back at once to the person who handed it off, or, with that person
+gone, is free and a live run is kept for the timeout, as Agent Seat says); a new `listen` address
+rebinds. The site's ceiling (Agent Seat) is the setting's, read the same way: Observe while it is
+off.
 
 No method changes the setting or reads its password hash; it is changed only on the station by
 `sds-control seat`. A request any of whose string parameters reaches the setting's folder is
@@ -1907,6 +1910,12 @@ the agent's calls are held to now: the level handed off (`handed_level`), at mos
 the client's ceilings, which may have been lowered since the hand-off. While a person holds the seat, or
 nobody does, those members are absent and the messages are as above. A run log names an agent
 client by its name and `(agent)`, "Bench agent (agent)".
+
+**The seat's setting.** `session.state` and `session.changed` (and the `session.state` that
+`seat.hand_off` answers) also carry `agent_seat`: `{"enabled","ceiling"}`, whether the station's
+agent seat is on and the site's ceiling level (0 while it is off). A `session.changed` goes to
+every connection when the setting changes. A screen shows controls that act on the agent seat only
+while `enabled` is true, and none when the member is absent (a service from before the seat).
 
 **Events.**
 
