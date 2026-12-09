@@ -51,6 +51,7 @@ pub mod agent_seat;
 pub mod approvals;
 pub mod codec;
 pub mod explorer;
+pub mod interface;
 pub mod laws;
 pub mod mimo;
 pub mod mimo_mixed;

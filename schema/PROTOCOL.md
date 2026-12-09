@@ -99,7 +99,8 @@ plus shape) and drops the `arrays` list. Every listed array is referenced exactl
 ## Messages
 
 ```
-hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0"}
+hello     {"type":"hello","protocol":"sds/1","service":"analysis"|"control","version":"0.1.0",
+           "interface":"1.0"}
 request   {"type":"request","id":<int>,"method":"<name>","params":{...}}
 response  {"type":"response","id":<int>,"result":{...}}
           {"type":"response","id":<int>,"error":{"code":"<code>","message":"<text>",
@@ -112,6 +113,31 @@ names the cause in words a user can act on; an error never comes back as an empt
 `reason` (optional) names the cause for a program: a stable snake_case name a client branches
 on, so no client ever parses `message`. `detail` (optional) carries the facts behind it. Every
 error from the hardware and Random methods carries a `reason` (see "Refusals" below).
+
+### Interface Version
+
+`hello` carries `interface` (optional), the version of the methods a service serves, as
+`major.minor`. The minor number goes up for an additive change: a new method, a new optional
+member, a new event topic. The major number goes up for a breaking one: a method removed or
+renamed, a member removed, renamed or made required, a value's meaning changed. Both services
+send `1.0` today.
+
+`protocol` is unchanged by this and keeps its rule: the client compares it for an exact match
+and closes the connection on any difference. The shell checks `protocol` only. A client built on
+the method description reads a missing `interface` as a service older than the member, accepts
+any minor number at or above the one it was written for, and may refuse a different major number
+with a message that names both. Every client ignores members of `hello` it does not know.
+
+`interface.json` beside this file is the machine-readable description of the methods: the
+interface version, and for the control service every method it serves with its seat class, the
+lowest agent level that may send it, whether only a person may send it, whether it changes
+anything, its params and result definitions in `protocol.schema.json` where those exist, and
+the reasons the seat refuses it to an agent client. For the analysis service it lists the
+operations `op.run` runs, with their workspace and params; `catalog.list` describes them in
+full. The file is generated from the services' code and never edited by hand:
+`cargo run -p sds-control --example interface` writes the control part and
+`python schema/make_interface.py` the analysis part. Tests fail when the committed file differs
+from the generated one, and when a method it describes is not served.
 
 ## Views: The Viz Kit's Input
 

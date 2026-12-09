@@ -1,0 +1,6201 @@
+{
+  "about": "The sds/1 protocol's methods, generated from the services' code; do not edit. The control part: cargo run -p sds-control --example interface. The analysis part: python schema/make_interface.py. Shapes are in protocol.schema.json.",
+  "interface": "1.0",
+  "protocol": "sds/1",
+  "control": {
+    "levels": [
+      {
+        "level": 0,
+        "name": "observe"
+      },
+      {
+        "level": 1,
+        "name": "plan"
+      },
+      {
+        "level": 2,
+        "name": "prepare"
+      },
+      {
+        "level": 3,
+        "name": "run"
+      }
+    ],
+    "classes": [
+      {
+        "class": "read",
+        "min_level": 0
+      },
+      {
+        "class": "note",
+        "min_level": 0
+      },
+      {
+        "class": "plan",
+        "min_level": 1
+      },
+      {
+        "class": "prepare",
+        "min_level": 2
+      },
+      {
+        "class": "run",
+        "min_level": 3
+      },
+      {
+        "class": "stop",
+        "min_level": 0
+      },
+      {
+        "class": "seat",
+        "min_level": 0
+      },
+      {
+        "class": "person_only",
+        "min_level": null
+      },
+      {
+        "class": "amplifier_power",
+        "min_level": 3
+      }
+    ],
+    "methods": [
+      {
+        "name": "session.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "session.claim",
+        "class": "seat",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sessionClaimParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sessionClaimResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "session.release",
+        "class": "seat",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sessionReleaseResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "station.list",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "station.select",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/stationSelectParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "channels.get",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "channels.set",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/channelsSetParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/channelsSetResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "channels.apply",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/channelsApplyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/channelsApplyResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "random.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "random.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomArmParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomLevelParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomLevelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.mode",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomModeParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "random.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "random.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "random.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "random.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "random.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "random.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "random.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomLogResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "random.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/randomSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_random.setup",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoSetupParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSetupResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoValidateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoValidateResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_random.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_random.override",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoOverrideParams"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "mimo_random.exclude",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoExcludeParams"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "mimo_random.iterate_prediction",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "hold_change",
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_random.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.status",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_random.report",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReportResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_random.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_random.identification.save",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.identification.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.reference.build_breakpoints",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.reference.build_rigid_body",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.reference.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceValidateParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_random.reference.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceImportParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "shock.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockArmParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.fire",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockLevelParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockLevelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.train",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockTrainParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.burst",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "shock.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "shock.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "shock.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "shock.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "shock.pulses",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPulsesParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockPulsesResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "shock.pulse",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/shockPulseParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockPulseResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "srs.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "srs.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsPreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsPreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.target.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsTargetImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsTargetImportResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.table.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsTableImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsTableImportResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsArmParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "srs.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "srs.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "srs.fire",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "srs.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsLevelParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "srs.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "srs.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "srs.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "srs.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/srsSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "srs.pulses",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsPulsesResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "srs.pulse",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsPulseResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_shock.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_shock.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_shock.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_shock.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_shock.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockProceedParams"
+        },
+        "agent_refusals": [
+          "hold_change",
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_shock.fire",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_shock.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_shock.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_shock.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_shock.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_shock.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_shock.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_shock.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_shock.pulses",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_shock.pulse",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_sine.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_sine.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_sine.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "hold_change",
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.mode",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.hold",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.resume",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.reverse",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.jog",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.goto",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_sine.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_sine.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_sine.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_sine.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_sine.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_sine.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_sine.report",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_sine.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrConfigureParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_twr.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.reference.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_twr.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_twr.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_twr.resolve_hold",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "mimo_twr.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_twr.iterate",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_twr.play",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_twr.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrLevelParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrLevelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_twr.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_twr.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_twr.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_twr.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_twr.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.plays",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.record",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.report",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_twr.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_mixed.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_mixed.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.override",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "mimo_mixed.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedLevelParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.mode",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedModeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedModeResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.hold",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.resume",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.part",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedPartParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_mixed.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_mixed.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_mixed.reference.build_breakpoints",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.reference.build_rigid_body",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.reference.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.reference.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "sine.profile.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineProfileImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineProfileImportResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.profile.validate",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineProfileValidateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineProfileValidateResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineArmParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineLevelParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.mode",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineModeParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.hold",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.resume",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.reverse",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.jog",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineJogParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.goto",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineGotoParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.adjust",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineAdjustParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineAdjustResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sine.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sine.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "sine.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "sine.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/sineSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "mixed.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mixedConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mixed.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mixed.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mixedLevelParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.mode",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.hold",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.resume",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.part",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mixedPartParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.adjust",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mixedAdjustParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mixed.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mixed.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mixed.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mixed.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mixed.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mixed.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mixed.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mixedSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "twr.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "twr.reference.import",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrReferenceImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrReferenceImportResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.reference.preview",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrReferencePreviewParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrReferencePreviewResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrArmParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.proceed",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.iterate",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.play",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.level",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrLevelParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrLevelResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.freeze",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrFreezeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrFreezeResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "twr.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "twr.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "twr.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "twr.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "twr.plays",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrPlaysParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrPlaysResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "twr.record",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/twrRecordParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrRecordResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "explorer.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/explorerConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "explorer.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "explorer.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/explorerStartParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "explorer.steer",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/explorerSteerParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerSteerResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "explorer.sweep",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/explorerSweepParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerSweepResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "explorer.hold",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerHoldResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "explorer.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "explorer.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "explorer.survey",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/explorerSurveyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerSurveyResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "explorer.survey.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerSurveyClearResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "explorer.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "explorer.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "explorer.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "explorer.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "explorer.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/explorerSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "recorder.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "recorder.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "recorder.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "recorder.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderArmResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "recorder.disarm",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "recorder.record",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderRecordResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "recorder.cut",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderCutResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "recorder.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "recorder.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "recorder.recordings",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderRecordingsResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "recorder.marks",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderMarksResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "recorder.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "recorder.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "recorder.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "recorder.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "recorder.subscribe",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderSubscribeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderSubscribeResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "playback.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/playbackConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "playback.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "playback.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "playback.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "playback.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "playback.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "playback.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "playback.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "playback.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/playbackLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackLogResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "modal_test.configure",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "dry_run_class": "plan",
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestConfigureParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestConfigureResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.config",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestConfigResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "modal_test.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.select",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestSelectParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.next",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.previous",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.arm",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.disarm",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.accept",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.reject",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.undo",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.clear_point",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.target_from_hit",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.drive_start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.drive_stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.sim_hit",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestSimHitParams"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "modal_test.end",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.abort",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.reset",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.clear",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "modal_test.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "modal_test.log",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestLogParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestLogResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "laws.list",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/lawsListParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/lawsListResult"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "laws.import",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/lawsImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/lawsImportResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "laws.check",
+        "class": "plan",
+        "min_level": 1,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/lawsCheckParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/lawsCheckResult"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sim.profiles",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "sim.start",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "sim.stop",
+        "class": "stop",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "not_controller"
+        ]
+      },
+      {
+        "name": "sim.state",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "agent_refusals": []
+      },
+      {
+        "name": "mimo_mixed.adjust",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "mimo_mixed.exclude",
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "mimo_mixed.identification.save",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      },
+      {
+        "name": "mimo_mixed.identification.load",
+        "class": "prepare",
+        "min_level": 2,
+        "person_only": false,
+        "mutates": true,
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller"
+        ]
+      }
+    ]
+  },
+  "analysis": {
+    "operations_called_by": "op.run",
+    "operation": {
+      "$ref": "protocol.schema.json#/$defs/operation"
+    },
+    "operations": [
+      {
+        "id": "project.waterfall",
+        "workspace": "signals",
+        "params": [
+          "data",
+          "component",
+          "page",
+          "quantity"
+        ]
+      },
+      {
+        "id": "project.plot",
+        "workspace": "signals",
+        "params": [
+          "data",
+          "records",
+          "component",
+          "limits"
+        ]
+      },
+      {
+        "id": "project.compute_psds",
+        "workspace": "random",
+        "params": [
+          "history",
+          "records"
+        ]
+      },
+      {
+        "id": "project.compute_frfs",
+        "workspace": "modal",
+        "params": [
+          "history",
+          "method",
+          "records"
+        ]
+      },
+      {
+        "id": "project.fit_modes",
+        "workspace": "modal",
+        "params": [
+          "frf",
+          "low_hz",
+          "high_hz",
+          "count",
+          "records"
+        ]
+      },
+      {
+        "id": "project.mac",
+        "workspace": "modal",
+        "params": [
+          "first",
+          "second",
+          "first_modes",
+          "second_modes"
+        ]
+      },
+      {
+        "id": "project.mode_shapes",
+        "workspace": "modal",
+        "params": [
+          "shapes",
+          "geometry"
+        ]
+      },
+      {
+        "id": "project.integrate",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "drift_corner",
+          "records"
+        ]
+      },
+      {
+        "id": "project.differentiate",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.filter_data",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.truncate_data",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.resample",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "rate",
+          "anti_alias",
+          "records"
+        ]
+      },
+      {
+        "id": "project.rescale",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "by",
+          "factor",
+          "recorded",
+          "correct",
+          "records",
+          "more",
+          "more_records",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.compute_spectra",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.compute_cpsds",
+        "workspace": "random",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.compute_srs",
+        "workspace": "shock",
+        "params": [
+          "source",
+          "per_octave",
+          "q",
+          "kind",
+          "low",
+          "high",
+          "records"
+        ]
+      },
+      {
+        "id": "project.compute_multiple_coherence",
+        "workspace": "random",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.compute_octave",
+        "workspace": "random",
+        "params": [
+          "source",
+          "per_octave",
+          "records"
+        ]
+      },
+      {
+        "id": "project.make_realizable",
+        "workspace": "random",
+        "params": [
+          "source",
+          "keep_diagonal",
+          "records"
+        ]
+      },
+      {
+        "id": "project.convert_to_specification",
+        "workspace": "random",
+        "params": [
+          "source"
+        ]
+      },
+      {
+        "id": "project.convert_to_psd",
+        "workspace": "random",
+        "params": [
+          "source",
+          "spacing"
+        ]
+      },
+      {
+        "id": "project.detect_shocks",
+        "workspace": "shock",
+        "params": [
+          "source",
+          "records"
+        ]
+      },
+      {
+        "id": "project.extract_sine",
+        "workspace": "sine",
+        "params": [
+          "source",
+          "specification",
+          "records"
+        ]
+      },
+      {
+        "id": "project.transform",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "shapes",
+          "records",
+          "modes"
+        ]
+      },
+      {
+        "id": "project.expand",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "shapes",
+          "distance"
+        ]
+      },
+      {
+        "id": "project.generate_rigid_body_modes",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "x",
+          "y",
+          "z",
+          "normalize",
+          "mass",
+          "ixx",
+          "iyy",
+          "izz",
+          "ixy",
+          "ixz",
+          "iyz",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.solve_modes",
+        "workspace": "geometry",
+        "params": [
+          "source",
+          "by",
+          "num_modes",
+          "maximum_frequency",
+          "damping"
+        ]
+      },
+      {
+        "id": "project.set_projection",
+        "workspace": "modal",
+        "params": [
+          "first",
+          "second",
+          "direction",
+          "distance"
+        ]
+      },
+      {
+        "id": "project.project_onto_basis",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "onto",
+          "direction",
+          "distance",
+          "modes"
+        ]
+      },
+      {
+        "id": "project.expand_modes",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "onto",
+          "modes",
+          "basis",
+          "distance",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.set_averaging",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "frame_length",
+          "overlap",
+          "window",
+          "frames",
+          "start",
+          "detrend",
+          "record"
+        ]
+      },
+      {
+        "id": "project.drag_averaging",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "frame_length",
+          "overlap",
+          "window",
+          "detrend",
+          "start",
+          "stop",
+          "was_stop"
+        ]
+      },
+      {
+        "id": "project.detect_averaging",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "record"
+        ]
+      },
+      {
+        "id": "project.set_filter",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "kind",
+          "low",
+          "high",
+          "order",
+          "record",
+          "more",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.filter_response",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "kind",
+          "low",
+          "high",
+          "order",
+          "record"
+        ]
+      },
+      {
+        "id": "project.set_truncation",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "start",
+          "stop",
+          "record",
+          "dragged",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.view_geometry",
+        "workspace": "geometry",
+        "params": [
+          "geometry"
+        ]
+      },
+      {
+        "id": "project.group_properties",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "groups",
+          "material",
+          "thickness"
+        ]
+      },
+      {
+        "id": "project.merge_coincident_nodes",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "groups",
+          "tolerance",
+          "left_out",
+          "toggle",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.element_groups",
+        "workspace": "geometry",
+        "params": [
+          "geometry"
+        ]
+      },
+      {
+        "id": "project.merge_element_groups",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "groups"
+        ]
+      },
+      {
+        "id": "project.delete_element_groups",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "groups"
+        ]
+      },
+      {
+        "id": "project.tie_elements",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "elements",
+          "to",
+          "second",
+          "side",
+          "add",
+          "drop",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.align_meshes",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "groups",
+          "reach",
+          "left_out",
+          "toggle",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.derive_specification",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "records",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "max_overshoot_db",
+          "rms",
+          "margin_db",
+          "max_breakpoints",
+          "dof"
+        ]
+      },
+      {
+        "id": "project.rms_check",
+        "workspace": "signals",
+        "params": [
+          "spectrum",
+          "record"
+        ]
+      },
+      {
+        "id": "project.time_statistics",
+        "workspace": "signals",
+        "params": [
+          "history",
+          "record"
+        ]
+      },
+      {
+        "id": "project.overload",
+        "workspace": "signals",
+        "params": [
+          "history",
+          "step_db",
+          "margin",
+          "record"
+        ]
+      },
+      {
+        "id": "project.spec_spectra",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "specification",
+          "record"
+        ]
+      },
+      {
+        "id": "project.spec_rms_error",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "specification",
+          "low",
+          "high",
+          "spectrum_records",
+          "specification_records"
+        ]
+      },
+      {
+        "id": "project.spec_lines_out",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "specification",
+          "ceiling",
+          "spectrum_records",
+          "specification_records"
+        ]
+      },
+      {
+        "id": "project.spec_chance",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "specification",
+          "record",
+          "combine",
+          "dof"
+        ]
+      },
+      {
+        "id": "project.spec_composite",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "specification",
+          "spectrum_records",
+          "specification_records",
+          "strategy",
+          "weights",
+          "composite_band",
+          "composite_low",
+          "composite_high",
+          "individual_band",
+          "individual_low",
+          "individual_high"
+        ]
+      },
+      {
+        "id": "project.comparison_scale",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "specification",
+          "level"
+        ]
+      },
+      {
+        "id": "project.spec_rms",
+        "workspace": "random",
+        "params": [
+          "specification",
+          "specification_records"
+        ]
+      },
+      {
+        "id": "project.psd_overlay",
+        "workspace": "random",
+        "params": [
+          "first",
+          "second",
+          "first_records",
+          "second_records"
+        ]
+      },
+      {
+        "id": "project.signal_to_noise",
+        "workspace": "random",
+        "params": [
+          "first",
+          "second",
+          "first_records",
+          "second_records"
+        ]
+      },
+      {
+        "id": "project.rms_signal_to_noise",
+        "workspace": "random",
+        "params": [
+          "first",
+          "second",
+          "floor",
+          "first_records",
+          "second_records"
+        ]
+      },
+      {
+        "id": "project.signature",
+        "workspace": "modal",
+        "params": [
+          "before",
+          "after",
+          "record",
+          "modes",
+          "find",
+          "frequency_limit",
+          "amplitude_limit"
+        ]
+      },
+      {
+        "id": "project.matrix_comparison",
+        "workspace": "random",
+        "params": [
+          "specification",
+          "cpsd",
+          "coherence_tolerance",
+          "phase_tolerance",
+          "coherence_floor",
+          "specification_records",
+          "cpsd_records"
+        ]
+      },
+      {
+        "id": "project.srs_spectra",
+        "workspace": "shock",
+        "params": [
+          "srs",
+          "requirement",
+          "record"
+        ]
+      },
+      {
+        "id": "project.srs_error",
+        "workspace": "shock",
+        "params": [
+          "srs",
+          "requirement",
+          "low",
+          "high",
+          "srs_records",
+          "requirement_records"
+        ]
+      },
+      {
+        "id": "project.srs_points",
+        "workspace": "shock",
+        "params": [
+          "srs",
+          "requirement",
+          "record",
+          "rule",
+          "percent",
+          "limits",
+          "inner_low",
+          "inner_high",
+          "outer",
+          "outer_low",
+          "outer_high"
+        ]
+      },
+      {
+        "id": "project.replication_waveforms",
+        "workspace": "transient",
+        "params": [
+          "history",
+          "reference",
+          "record",
+          "playing"
+        ]
+      },
+      {
+        "id": "project.waveform_error",
+        "workspace": "transient",
+        "params": [
+          "history",
+          "reference",
+          "ceiling",
+          "history_records",
+          "reference_records"
+        ]
+      },
+      {
+        "id": "project.replication_segments",
+        "workspace": "transient",
+        "params": [
+          "history",
+          "reference",
+          "record",
+          "playing",
+          "segments",
+          "taper_percent",
+          "band_low",
+          "band_high",
+          "asd_db",
+          "variance_percent",
+          "envelope_db",
+          "window",
+          "srs_low",
+          "srs_high",
+          "peak_percent"
+        ]
+      },
+      {
+        "id": "project.element_shapes",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "groups",
+          "modes",
+          "quantity",
+          "component"
+        ]
+      },
+      {
+        "id": "project.color_element_shapes",
+        "workspace": "modal",
+        "params": [
+          "object",
+          "quantity",
+          "component",
+          "modes",
+          "color_groups",
+          "color_max"
+        ]
+      },
+      {
+        "id": "project.play_element_shapes",
+        "workspace": "modal",
+        "params": [
+          "object",
+          "data",
+          "data_records",
+          "quantity",
+          "component",
+          "color_groups",
+          "color_max"
+        ]
+      },
+      {
+        "id": "project.save_as",
+        "workspace": "signals",
+        "params": [
+          "object",
+          "format",
+          "path",
+          "units",
+          "creator",
+          "object_records"
+        ]
+      },
+      {
+        "id": "project.rattlesnake_preview",
+        "workspace": "signals",
+        "params": [
+          "path",
+          "record",
+          "stream",
+          "start",
+          "stop",
+          "last",
+          "channels"
+        ]
+      },
+      {
+        "id": "project.import_rattlesnake_part",
+        "workspace": "signals",
+        "params": [
+          "path",
+          "start",
+          "stop",
+          "last",
+          "channels"
+        ]
+      },
+      {
+        "id": "project.truncate_rattlesnake_file",
+        "workspace": "signals",
+        "params": [
+          "path",
+          "start",
+          "stop",
+          "last",
+          "target"
+        ]
+      },
+      {
+        "id": "project.text_preview",
+        "workspace": "signals",
+        "params": [
+          "path",
+          "delimiter",
+          "decimal",
+          "time_column",
+          "sample_rate",
+          "columns",
+          "names",
+          "units"
+        ]
+      },
+      {
+        "id": "project.import_text",
+        "workspace": "signals",
+        "params": [
+          "path",
+          "delimiter",
+          "decimal",
+          "time_column",
+          "sample_rate",
+          "columns",
+          "names",
+          "units"
+        ]
+      },
+      {
+        "id": "project.generate_signal",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "source_records",
+          "kind",
+          "sample_rate",
+          "duration",
+          "frame_length",
+          "seed",
+          "correlated",
+          "bursts",
+          "burst",
+          "taper",
+          "periods",
+          "repeats",
+          "low",
+          "high",
+          "level",
+          "at",
+          "peak",
+          "width",
+          "shape",
+          "pulse_duration",
+          "edge",
+          "tone",
+          "dofs"
+        ]
+      },
+      {
+        "id": "project.srs_synthesis",
+        "workspace": "shock",
+        "params": [
+          "requirement",
+          "sample_rate",
+          "half_cycles",
+          "stroke",
+          "velocity",
+          "force",
+          "moving_mass",
+          "body_mass",
+          "dofs",
+          "record"
+        ]
+      },
+      {
+        "id": "project.compute_modal_responses",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "shapes",
+          "response",
+          "modes",
+          "records"
+        ]
+      },
+      {
+        "id": "project.synthesize_modal_frfs",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "sample_rate",
+          "frame_length",
+          "response",
+          "modes",
+          "residual"
+        ]
+      },
+      {
+        "id": "project.sweep_rate",
+        "workspace": "sine",
+        "params": [
+          "specification",
+          "tone",
+          "modes",
+          "margin",
+          "levels"
+        ]
+      },
+      {
+        "id": "project.fatigue",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "record",
+          "b",
+          "q",
+          "method",
+          "duration",
+          "test",
+          "test_record",
+          "test_duration"
+        ]
+      },
+      {
+        "id": "project.drive_prediction",
+        "workspace": "specify",
+        "params": [
+          "frf",
+          "specification",
+          "frf_records",
+          "specification_records",
+          "method",
+          "tolerance",
+          "weight",
+          "duration",
+          "drive_limit",
+          "stroke",
+          "velocity",
+          "force",
+          "moving_mass",
+          "body_mass",
+          "response"
+        ]
+      },
+      {
+        "id": "project.notch_prediction",
+        "workspace": "specify",
+        "params": [
+          "frf",
+          "specification",
+          "profiles",
+          "tolerance",
+          "frf_records",
+          "specification_records",
+          "profiles_records"
+        ]
+      },
+      {
+        "id": "project.conditioning",
+        "workspace": "modal",
+        "params": [
+          "data",
+          "frequency",
+          "records"
+        ]
+      },
+      {
+        "id": "project.realizability",
+        "workspace": "random",
+        "params": [
+          "data",
+          "frequency",
+          "records"
+        ]
+      },
+      {
+        "id": "project.view_entities",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "kind",
+          "family",
+          "groups",
+          "cs",
+          "together",
+          "whole"
+        ]
+      },
+      {
+        "id": "project.add_node",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "x",
+          "y",
+          "z",
+          "id",
+          "placement_cs",
+          "displacement_cs"
+        ]
+      },
+      {
+        "id": "project.add_coordinate_system",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "x",
+          "y",
+          "z",
+          "rx",
+          "ry",
+          "rz",
+          "name",
+          "type",
+          "id"
+        ]
+      },
+      {
+        "id": "project.add_element",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "family",
+          "nodes",
+          "type",
+          "group",
+          "groups"
+        ]
+      },
+      {
+        "id": "project.move_elements",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "elements",
+          "group"
+        ]
+      },
+      {
+        "id": "project.add_element_group",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "name",
+          "id",
+          "family"
+        ]
+      },
+      {
+        "id": "project.set_entity",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "kind",
+          "entity",
+          "field",
+          "value"
+        ]
+      },
+      {
+        "id": "project.delete_entities",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "kind",
+          "ids",
+          "family",
+          "groups"
+        ]
+      },
+      {
+        "id": "project.rotate_coordinate_system",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "cs",
+          "axis",
+          "angle",
+          "together",
+          "whole"
+        ]
+      },
+      {
+        "id": "project.slide_coordinate_system",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "cs",
+          "axis",
+          "distance",
+          "together",
+          "whole"
+        ]
+      },
+      {
+        "id": "project.reset_rotation",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "cs"
+        ]
+      },
+      {
+        "id": "project.dof_arrows",
+        "workspace": "geometry",
+        "params": [
+          "source",
+          "measured",
+          "role"
+        ]
+      },
+      {
+        "id": "project.sensors",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "size"
+        ]
+      },
+      {
+        "id": "project.set_channel_role",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "record",
+          "role",
+          "picked"
+        ]
+      },
+      {
+        "id": "project.rename_dof",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "old",
+          "measured",
+          "new",
+          "source_records"
+        ]
+      },
+      {
+        "id": "project.rename_dofs",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "records",
+          "more",
+          "more_records",
+          "dofs"
+        ]
+      },
+      {
+        "id": "project.channel_table_view",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "environment",
+          "form"
+        ]
+      },
+      {
+        "id": "project.set_control",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "environment",
+          "record",
+          "control",
+          "picked"
+        ]
+      },
+      {
+        "id": "project.link",
+        "workspace": "signals",
+        "params": [
+          "first",
+          "second",
+          "more",
+          "name"
+        ]
+      },
+      {
+        "id": "project.unlink",
+        "workspace": "signals",
+        "params": [
+          "object"
+        ]
+      },
+      {
+        "id": "project.set_basis",
+        "workspace": "signals",
+        "params": [
+          "object"
+        ]
+      },
+      {
+        "id": "project.place",
+        "workspace": "signals",
+        "params": [
+          "object",
+          "side"
+        ]
+      },
+      {
+        "id": "project.set_role",
+        "workspace": "signals",
+        "params": [
+          "object",
+          "role"
+        ]
+      },
+      {
+        "id": "project.name_object_group",
+        "workspace": "signals",
+        "params": [
+          "object",
+          "name"
+        ]
+      },
+      {
+        "id": "project.set_entity_cell",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "kind",
+          "row",
+          "column",
+          "value",
+          "family",
+          "groups"
+        ]
+      },
+      {
+        "id": "project.work_up_sysid",
+        "workspace": "sysid",
+        "params": []
+      },
+      {
+        "id": "project.work_up_random",
+        "workspace": "random",
+        "params": []
+      },
+      {
+        "id": "project.work_up_shock",
+        "workspace": "shock",
+        "params": []
+      },
+      {
+        "id": "project.work_up_transient",
+        "workspace": "transient",
+        "params": []
+      },
+      {
+        "id": "project.work_up_sine",
+        "workspace": "sine",
+        "params": []
+      },
+      {
+        "id": "project.work_up_modal",
+        "workspace": "modal",
+        "params": []
+      },
+      {
+        "id": "project.kurtosis",
+        "workspace": "signals",
+        "params": [
+          "history",
+          "low",
+          "high",
+          "history_records"
+        ]
+      },
+      {
+        "id": "project.amplitude_spectrum",
+        "workspace": "signals",
+        "params": [
+          "history",
+          "window",
+          "record"
+        ]
+      },
+      {
+        "id": "project.resample_reading",
+        "workspace": "signals",
+        "params": [
+          "history",
+          "factor",
+          "record",
+          "frequencies"
+        ]
+      },
+      {
+        "id": "project.plan_instrumentation",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "modes",
+          "triaxial",
+          "uniaxial",
+          "axes",
+          "groups",
+          "leave_out",
+          "put_back",
+          "edge_angle",
+          "edge_distance",
+          "name",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.export_state_space",
+        "workspace": "modal",
+        "params": [
+          "shapes",
+          "table",
+          "maximum",
+          "rigid",
+          "path",
+          "modes"
+        ]
+      },
+      {
+        "id": "project.project_onto_channels",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "table",
+          "rows",
+          "distance",
+          "modes"
+        ]
+      },
+      {
+        "id": "project.projection_overlay",
+        "workspace": "modal",
+        "params": [
+          "first",
+          "second",
+          "first_modes",
+          "second_modes"
+        ]
+      },
+      {
+        "id": "project.reprocess_modal_test",
+        "workspace": "modal",
+        "params": [
+          "source",
+          "method",
+          "force",
+          "exponential",
+          "block",
+          "captures",
+          "shaker_window"
+        ]
+      },
+      {
+        "id": "project.geometry_from_motion",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "low",
+          "high",
+          "known",
+          "span",
+          "mirror",
+          "model",
+          "records",
+          "more",
+          "more_records",
+          "slides",
+          "x",
+          "y",
+          "z",
+          "seen",
+          "handle",
+          "slide_by",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.merge",
+        "workspace": "signals",
+        "params": [
+          "first",
+          "second",
+          "more",
+          "name"
+        ]
+      },
+      {
+        "id": "project.report_features",
+        "workspace": "report",
+        "params": [
+          "source",
+          "preset",
+          "skeleton_sections",
+          "run_sections",
+          "test_requirement",
+          "findings",
+          "check_blocks",
+          "prediction",
+          "cross_axis",
+          "control_uncertainty",
+          "data_index",
+          "calibration_in_date",
+          "report_identity",
+          "flash_report",
+          "record_captions",
+          "plot_conventions",
+          "shared_decades"
+        ]
+      },
+      {
+        "id": "project.report_requirement",
+        "workspace": "report",
+        "params": [
+          "report",
+          "measured_records",
+          "specification_records",
+          "specification",
+          "measured",
+          "document",
+          "revision",
+          "clause",
+          "dofs",
+          "low",
+          "high",
+          "below_db",
+          "above_db",
+          "grms_percent",
+          "rule",
+          "combine",
+          "duration_run"
+        ]
+      },
+      {
+        "id": "project.report_finding",
+        "workspace": "report",
+        "params": [
+          "report",
+          "number",
+          "kind",
+          "run",
+          "dof",
+          "low",
+          "high",
+          "status",
+          "fact",
+          "cause",
+          "effect",
+          "approval",
+          "remove"
+        ]
+      },
+      {
+        "id": "project.draft_finding_fact",
+        "workspace": "report",
+        "params": [
+          "report",
+          "measured_records",
+          "specification_records",
+          "number",
+          "measured",
+          "specification",
+          "dof",
+          "limits"
+        ]
+      },
+      {
+        "id": "project.draft_finding_from_requirement",
+        "workspace": "report",
+        "params": [
+          "report",
+          "number",
+          "measured",
+          "specification",
+          "criterion"
+        ]
+      },
+      {
+        "id": "project.draft_findings_from_run_log",
+        "workspace": "report",
+        "params": [
+          "report",
+          "run_log"
+        ]
+      },
+      {
+        "id": "project.accept_finding",
+        "workspace": "report",
+        "params": [
+          "report",
+          "number",
+          "offered",
+          "decision",
+          "fact"
+        ]
+      },
+      {
+        "id": "project.report_check_block",
+        "workspace": "report",
+        "params": [
+          "report",
+          "check",
+          "source",
+          "measured",
+          "specification",
+          "shapes",
+          "settings"
+        ]
+      },
+      {
+        "id": "project.report_check",
+        "workspace": "report",
+        "params": [
+          "report"
+        ]
+      },
+      {
+        "id": "project.report_test_date",
+        "workspace": "report",
+        "params": [
+          "report",
+          "start",
+          "end"
+        ]
+      },
+      {
+        "id": "project.report_calibration",
+        "workspace": "report",
+        "params": [
+          "report",
+          "insert"
+        ]
+      },
+      {
+        "id": "project.report_prediction",
+        "workspace": "report",
+        "params": [
+          "report",
+          "measured",
+          "predictions",
+          "level",
+          "caption"
+        ]
+      },
+      {
+        "id": "project.report_run_identity",
+        "workspace": "report",
+        "params": [
+          "report",
+          "history",
+          "field",
+          "value"
+        ]
+      },
+      {
+        "id": "project.report_runs",
+        "workspace": "report",
+        "params": [
+          "report"
+        ]
+      },
+      {
+        "id": "project.report_chronology",
+        "workspace": "report",
+        "params": [
+          "report",
+          "window",
+          "drop",
+          "shortest"
+        ]
+      },
+      {
+        "id": "project.accept_chronology",
+        "workspace": "report",
+        "params": [
+          "report",
+          "text"
+        ]
+      },
+      {
+        "id": "project.report_flash",
+        "workspace": "report",
+        "params": [
+          "report",
+          "condition",
+          "next_steps",
+          "report_date",
+          "opinions",
+          "opinions_none"
+        ]
+      },
+      {
+        "id": "project.index_file",
+        "workspace": "report",
+        "params": [
+          "path",
+          "holds",
+          "role"
+        ]
+      },
+      {
+        "id": "project.unindex_file",
+        "workspace": "report",
+        "params": [
+          "file"
+        ]
+      },
+      {
+        "id": "project.verify_data_index",
+        "workspace": "report",
+        "params": [
+          "search"
+        ]
+      },
+      {
+        "id": "project.export_report_template",
+        "workspace": "report",
+        "params": [
+          "report",
+          "path"
+        ]
+      },
+      {
+        "id": "project.generate_from_template",
+        "workspace": "report",
+        "params": [
+          "template",
+          "name"
+        ]
+      },
+      {
+        "id": "project.reports_from_runs",
+        "workspace": "report",
+        "params": [
+          "runs",
+          "folder",
+          "kind",
+          "last",
+          "geometry",
+          "marking"
+        ]
+      },
+      {
+        "id": "project.attach_run_log",
+        "workspace": "report",
+        "params": [
+          "path",
+          "test",
+          "upto",
+          "name"
+        ]
+      },
+      {
+        "id": "project.refresh_run_log",
+        "workspace": "report",
+        "params": [
+          "run_log",
+          "upto"
+        ]
+      },
+      {
+        "id": "project.detach_run_log",
+        "workspace": "report",
+        "params": [
+          "run_log"
+        ]
+      },
+      {
+        "id": "project.index_run_log_files",
+        "workspace": "report",
+        "params": [
+          "run_log",
+          "search"
+        ]
+      },
+      {
+        "id": "project.report_identity",
+        "workspace": "report",
+        "params": [
+          "source",
+          "number",
+          "revision",
+          "laboratory",
+          "address",
+          "location",
+          "customer",
+          "contact",
+          "received",
+          "tested",
+          "issued",
+          "authorized",
+          "distribution"
+        ]
+      },
+      {
+        "id": "project.amend_report",
+        "workspace": "report",
+        "params": [
+          "source",
+          "where",
+          "was",
+          "now",
+          "reason",
+          "revision",
+          "number"
+        ]
+      },
+      {
+        "id": "project.rigid_body_check",
+        "workspace": "signals",
+        "params": [
+          "source",
+          "geometry",
+          "low",
+          "high",
+          "records",
+          "station"
+        ]
+      },
+      {
+        "id": "project.create_sensors",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.set_sensor",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "row",
+          "column",
+          "value"
+        ]
+      },
+      {
+        "id": "project.set_scan_set",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "row",
+          "column",
+          "value"
+        ]
+      },
+      {
+        "id": "project.new_channel_table",
+        "workspace": "geometry",
+        "params": [
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_channels",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "count"
+        ]
+      },
+      {
+        "id": "project.delete_channels",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "ids"
+        ]
+      },
+      {
+        "id": "project.set_channel_cell",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "row",
+          "column",
+          "value"
+        ]
+      },
+      {
+        "id": "project.add_controller_settings",
+        "workspace": "geometry",
+        "params": [
+          "table"
+        ]
+      },
+      {
+        "id": "project.remove_controller_settings",
+        "workspace": "geometry",
+        "params": [
+          "table"
+        ]
+      },
+      {
+        "id": "project.set_sensor_model",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "row",
+          "model",
+          "picked"
+        ]
+      },
+      {
+        "id": "project.calibration_check",
+        "workspace": "geometry",
+        "params": [
+          "table",
+          "start",
+          "end",
+          "rows"
+        ]
+      },
+      {
+        "id": "project.create_specification",
+        "workspace": "specify",
+        "params": [
+          "table",
+          "rows",
+          "name",
+          "breakpoints",
+          "entry",
+          "pairs",
+          "all_pairs",
+          "warning",
+          "abort",
+          "symmetric",
+          "uniform",
+          "form",
+          "spacing",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.edit_specification",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "channels",
+          "breakpoints",
+          "entry",
+          "pairs",
+          "all_pairs",
+          "warning",
+          "abort",
+          "symmetric",
+          "uniform",
+          "form",
+          "spacing",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.set_breakpoint",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "row",
+          "column",
+          "value",
+          "entry",
+          "channels"
+        ]
+      },
+      {
+        "id": "project.specification_areas",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "channels",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.add_breakpoint",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "frequency",
+          "channels",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.remove_breakpoint",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "frequency",
+          "channels",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.scale_specification",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "decibels",
+          "channels",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.set_band_edge",
+        "workspace": "specify",
+        "params": [
+          "specification",
+          "kind",
+          "side",
+          "segments",
+          "decibels",
+          "channels",
+          "drawn"
+        ]
+      },
+      {
+        "id": "project.predict",
+        "workspace": "report",
+        "params": [
+          "name",
+          "dof",
+          "predicted",
+          "peaks",
+          "unit",
+          "level_db",
+          "reference",
+          "source",
+          "customer",
+          "frequency_uncertainty",
+          "level_uncertainty"
+        ]
+      },
+      {
+        "id": "project.sine_extraction",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "smoothing",
+          "cycles",
+          "target",
+          "refine"
+        ]
+      },
+      {
+        "id": "project.level_error",
+        "workspace": "sine",
+        "params": [
+          "specification",
+          "levels",
+          "tone",
+          "threshold",
+          "specification_records",
+          "levels_records"
+        ]
+      },
+      {
+        "id": "project.sine_distortion",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "tone",
+          "record",
+          "excess"
+        ]
+      },
+      {
+        "id": "project.sine_frequency",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "tone",
+          "record",
+          "tolerance",
+          "floor"
+        ]
+      },
+      {
+        "id": "project.dwell",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "specification",
+          "record",
+          "share"
+        ]
+      },
+      {
+        "id": "project.mixed_mode",
+        "workspace": "sine",
+        "params": [
+          "history",
+          "floor",
+          "specification",
+          "record",
+          "exclusion",
+          "band",
+          "tone_tolerance"
+        ]
+      },
+      {
+        "id": "project.pulse_check",
+        "workspace": "shock",
+        "params": [
+          "history",
+          "record",
+          "shape",
+          "peak",
+          "duration",
+          "edge",
+          "band",
+          "duration_tolerance",
+          "edge_limit",
+          "velocity_tolerance",
+          "quiet"
+        ]
+      },
+      {
+        "id": "project.stroke",
+        "workspace": "shock",
+        "params": [
+          "history",
+          "record",
+          "stroke",
+          "velocity",
+          "force",
+          "moving_mass",
+          "body_mass"
+        ]
+      },
+      {
+        "id": "project.replication_fit",
+        "workspace": "transient",
+        "params": [
+          "history",
+          "record",
+          "force",
+          "stroke",
+          "velocity",
+          "moving_mass",
+          "body_mass",
+          "cutoffs",
+          "cutoff",
+          "logged"
+        ]
+      },
+      {
+        "id": "project.wavelet",
+        "workspace": "shock",
+        "params": [
+          "history",
+          "record",
+          "low",
+          "high",
+          "per_octave",
+          "omega0"
+        ]
+      },
+      {
+        "id": "project.set_shock",
+        "workspace": "shock",
+        "params": [
+          "history",
+          "shock",
+          "start",
+          "stop",
+          "record"
+        ]
+      },
+      {
+        "id": "project.remove_shock",
+        "workspace": "shock",
+        "params": [
+          "history",
+          "shock",
+          "record"
+        ]
+      },
+      {
+        "id": "project.shocks",
+        "workspace": "shock",
+        "params": [
+          "history",
+          "record"
+        ]
+      },
+      {
+        "id": "project.new_geometry",
+        "workspace": "geometry",
+        "params": [
+          "name",
+          "unit"
+        ]
+      },
+      {
+        "id": "project.solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry"
+        ]
+      },
+      {
+        "id": "project.add_solid_block",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "x",
+          "y",
+          "z",
+          "width_x",
+          "width_y",
+          "width_z",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "corner",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_cylinder",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "x",
+          "y",
+          "z",
+          "radius",
+          "length",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_cone",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "x",
+          "y",
+          "z",
+          "radius",
+          "top_radius",
+          "height",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_sphere",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "x",
+          "y",
+          "z",
+          "radius",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_section",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "shape",
+          "dimensions",
+          "length",
+          "x",
+          "y",
+          "z",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_plate",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "x",
+          "y",
+          "z",
+          "width_x",
+          "width_y",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_disk",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "x",
+          "y",
+          "z",
+          "radius",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_solid_hole",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "x",
+          "y",
+          "z",
+          "diameter",
+          "depth",
+          "counterbore_diameter",
+          "counterbore_depth",
+          "angle_x",
+          "angle_y",
+          "angle_z",
+          "name"
+        ]
+      },
+      {
+        "id": "project.edit_solid",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solid",
+          "center",
+          "widths",
+          "angles",
+          "radius",
+          "top_radius",
+          "length",
+          "corner",
+          "dimensions",
+          "counts",
+          "spacing",
+          "name"
+        ]
+      },
+      {
+        "id": "project.move_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids",
+          "offset_x",
+          "offset_y",
+          "offset_z",
+          "turn_x",
+          "turn_y",
+          "turn_z"
+        ]
+      },
+      {
+        "id": "project.copy_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids",
+          "into"
+        ]
+      },
+      {
+        "id": "project.reorder_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids",
+          "within"
+        ]
+      },
+      {
+        "id": "project.combine_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "operation",
+          "solids",
+          "name"
+        ]
+      },
+      {
+        "id": "project.separate_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids"
+        ]
+      },
+      {
+        "id": "project.delete_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids"
+        ]
+      },
+      {
+        "id": "project.pattern_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids",
+          "count_x",
+          "count_y",
+          "count_z",
+          "spacing_x",
+          "spacing_y",
+          "spacing_z"
+        ]
+      },
+      {
+        "id": "project.mesh_solids",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "solids",
+          "elements",
+          "size",
+          "sizes",
+          "detect",
+          "apart",
+          "parts_apart",
+          "anyway"
+        ]
+      },
+      {
+        "id": "project.mate_surfaces",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "mate",
+          "groups",
+          "tolerance",
+          "patch",
+          "name",
+          "normal",
+          "normal_stiffness",
+          "shear",
+          "shear_stiffness",
+          "side",
+          "nodes_a",
+          "nodes_b",
+          "nodes_for",
+          "toggle",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.delete_mated_surfaces",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "mates"
+        ]
+      },
+      {
+        "id": "project.set_view",
+        "workspace": "geometry",
+        "params": [
+          "geometry",
+          "eye_x",
+          "eye_y",
+          "eye_z",
+          "up_x",
+          "up_y",
+          "up_z"
+        ]
+      },
+      {
+        "id": "project.tone_readout",
+        "workspace": "sine",
+        "params": [
+          "spectrum",
+          "record",
+          "frequency",
+          "window",
+          "parameter"
+        ]
+      },
+      {
+        "id": "project.transmissibility",
+        "workspace": "random",
+        "params": [
+          "frf",
+          "record",
+          "frequency"
+        ]
+      },
+      {
+        "id": "project.confidence_band",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "record",
+          "level",
+          "dof"
+        ]
+      },
+      {
+        "id": "project.partial_coherence",
+        "workspace": "random",
+        "params": [
+          "coherence",
+          "record"
+        ]
+      },
+      {
+        "id": "project.rigid_body_residual",
+        "workspace": "modal",
+        "params": [
+          "density"
+        ]
+      },
+      {
+        "id": "project.field_limit",
+        "workspace": "specify",
+        "params": [
+          "source",
+          "records",
+          "statistic",
+          "coverage",
+          "confidence",
+          "k",
+          "sigma_db",
+          "max_overshoot_db",
+          "max_breakpoints",
+          "rms",
+          "margin_db"
+        ]
+      },
+      {
+        "id": "project.octave_bands",
+        "workspace": "random",
+        "params": [
+          "spectrum",
+          "record",
+          "per_octave"
+        ]
+      },
+      {
+        "id": "project.sine_profile",
+        "workspace": "sine",
+        "params": [
+          "specification",
+          "tone",
+          "control",
+          "slope_tolerance",
+          "interpolated",
+          "specification_records"
+        ]
+      },
+      {
+        "id": "project.cmif",
+        "workspace": "modal",
+        "params": [
+          "frf",
+          "records",
+          "shapes",
+          "modes",
+          "indicator",
+          "resynthesis"
+        ]
+      },
+      {
+        "id": "project.drive_points",
+        "workspace": "modal",
+        "params": [
+          "data",
+          "component",
+          "records"
+        ]
+      },
+      {
+        "id": "project.paired_stage",
+        "workspace": "random",
+        "params": [
+          "first",
+          "second",
+          "mode",
+          "page",
+          "first_records",
+          "second_records"
+        ]
+      },
+      {
+        "id": "project.spec_stage",
+        "workspace": "random",
+        "params": [
+          "specification",
+          "spectrum",
+          "specification_records",
+          "spectrum_records"
+        ]
+      },
+      {
+        "id": "project.table",
+        "workspace": "signals",
+        "params": [
+          "object"
+        ]
+      },
+      {
+        "id": "project.describe_mode",
+        "workspace": "modal",
+        "params": [
+          "shapes",
+          "row",
+          "column",
+          "value"
+        ]
+      },
+      {
+        "id": "project.match_modes",
+        "workspace": "modal",
+        "params": [
+          "first",
+          "second",
+          "threshold",
+          "first_modes",
+          "second_modes",
+          "name"
+        ]
+      },
+      {
+        "id": "project.add_matches",
+        "workspace": "modal",
+        "params": [
+          "first",
+          "second",
+          "pairs"
+        ]
+      },
+      {
+        "id": "project.delete_matches",
+        "workspace": "modal",
+        "params": [
+          "matched",
+          "rows"
+        ]
+      },
+      {
+        "id": "project.shape_values",
+        "workspace": "modal",
+        "params": [
+          "shapes",
+          "form",
+          "dofs"
+        ]
+      },
+      {
+        "id": "project.compare_time_histories",
+        "workspace": "transient",
+        "params": [
+          "first",
+          "second",
+          "first_records",
+          "second_records",
+          "first_more",
+          "second_more",
+          "swap",
+          "pairing",
+          "whole",
+          "start",
+          "stop",
+          "station",
+          "keep"
+        ]
+      },
+      {
+        "id": "project.time_comparison",
+        "workspace": "transient",
+        "params": [
+          "comparison",
+          "station",
+          "records",
+          "node",
+          "correlation",
+          "fem"
+        ]
+      },
+      {
+        "id": "project.set_time_comparison_window",
+        "workspace": "transient",
+        "params": [
+          "source",
+          "start",
+          "stop",
+          "correlation",
+          "fem",
+          "station",
+          "records",
+          "node"
+        ]
+      },
+      {
+        "id": "project.edit_time_comparison_pairs",
+        "workspace": "transient",
+        "params": [
+          "source"
+        ]
+      },
+      {
+        "id": "project.set_time_comparison_pair",
+        "workspace": "transient",
+        "params": [
+          "source",
+          "row",
+          "column",
+          "value"
+        ]
+      },
+      {
+        "id": "project.remove_time_comparison_pairs",
+        "workspace": "transient",
+        "params": [
+          "source",
+          "ids"
+        ]
+      },
+      {
+        "id": "project.time_comparison_map",
+        "workspace": "transient",
+        "params": [
+          "comparison",
+          "geometry",
+          "score",
+          "draw",
+          "fem"
+        ]
+      }
+    ]
+  }
+}
