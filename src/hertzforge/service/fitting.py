@@ -413,16 +413,21 @@ def _indicator_lines(label: str, f: np.ndarray, measured: np.ndarray,
 
 def resynthesized_indicators(project: Any, frf_name: str, records: list[int] | None,
                              shapes_name: str, modes: list[int] | None,
-                             indicator: str) -> dict[str, Any]:
+                             indicator: str, resynthesis: str = 'set') -> dict[str, Any]:
     """Mode Indicators on an FRF with a shape set: the FRF's CMIF or QMIF and the set's
-    resynthesis of it, as Edit Fit draws them, with no fit open.
+    resynthesis of it, with no fit open.
 
-    The set is read as Edit Fit reads it (`ModalFitSession.adopt`): on the records it says
-    something about (`adoptable_records`), each mode's participation fitted to the FRFs
-    with its pole and shape held, weighted by the coherence the project would weight a fit
-    by (`Project.fit_coherence`). So the curves are the ones Edit Fit opens on, for a set
-    fitted here or imported. `modes` (picked under the set) limit the synthesis to them;
-    `records` (picked under the FRF) limit the matrix."""
+    The set is read on the records it says something about (`adoptable_records`). With
+    `resynthesis` "set" each mode participates as its shape says, residues phi phi^T / m:
+    the set alone, as it resynthesizes wherever it is exported to, and the check of what
+    was published. With "fitted" the set is read as Edit Fit opens it
+    (`ModalFitSession.adopt`): each mode's shape and participation fitted to the FRFs with
+    its pole held, weighted by the coherence the project would weight a fit by
+    (`Project.fit_coherence`), so the curves are the ones Edit Fit opens on, for a set
+    fitted here or imported. The two differ by however far the FRFs are from reciprocal (a
+    force gauge's calibration, a shaker's interaction with the structure). `modes` (picked
+    under the set) limit the synthesis to them; `records` (picked under the FRF) limit the
+    matrix."""
     from hertzforge.core.modal_fit import ModalFitSession, adoptable_records, fit_refusal
 
     frf = project[frf_name]
@@ -437,15 +442,16 @@ def resynthesized_indicators(project: Any, frf_name: str, records: list[int] | N
         session = ModalFitSession(frf, records=records, coherence=(
             None if coherence is None else project[coherence]))
         session.set_indicator(indicator)
-        session.adopt(shapes)
+        session.adopt(shapes, fit_participation=resynthesis == 'fitted')
     label = indicator.upper()
     lines = _indicator_lines(label, session.frequencies,
                              session.measured_singular_values()[:CMIF_LINES],
                              session.synthesis_singular_values(include_preview=False))
     count = shapes.num_shapes
     unit = unit_text(frf.known_dim(session.rows[0]))
+    reading = 'fitted to the FRFs' if resynthesis == 'fitted' else 'from the set alone'
     return v.spectrum(f'{label} of {frf_name} with {shapes_name} resynthesized from {count} '
-                      f'mode{"s" * (count != 1)}', v.axis('Frequency', 'Hz', 'linear'),
+                      f'mode{"s" * (count != 1)}, {reading}', v.axis('Frequency', 'Hz', 'linear'),
                       v.axis(label, unit, 'log'), lines, link='frequency')
 
 

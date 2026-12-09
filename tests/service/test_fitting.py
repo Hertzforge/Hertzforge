@@ -434,7 +434,9 @@ def test_a_kept_dof_follows_its_mode_when_the_fit_flips_it():
     fit = fitting.start(project, {'frf': 'H', 'shapes': 'Big'})
     fit.session.modes[0]['shape'] = -2.0 * fit.session.modes[0]['shape']
     published = fit.session.shape_set()
-    assert np.allclose(published.shape_matrix, [[*(-2.0 * PHI[0]), -1.4]])
+    # the published shape is solved from the FRFs, so its size is theirs and not the
+    # doubled one; the sign is the fit's, and the DOF the fit does not cover follows it
+    assert np.allclose(published.shape_matrix, [[*(-PHI[0]), -0.7]], atol=1e-3)
 
 
 def test_edit_fit_honors_a_modal_mass():
@@ -488,7 +490,9 @@ def test_a_drive_point_written_with_opposite_signs_is_a_drive_point():
     overlay = synthesize_overlay(published, negated)
     scale = np.abs(negated.ordinate).max()
     assert np.abs(overlay.ordinate - negated.ordinate).max() < 1e-3 * scale
-    assert np.allclose(fit.session.synthesis_records(), overlay.ordinate)
+    # the fit draws its own shapes and the set holds the reciprocal ones solved from the
+    # same FRFs: one curve to the tolerance either meets the measurement with
+    assert np.abs(fit.session.synthesis_records() - overlay.ordinate).max() < 1e-3 * scale
 
 
 def test_fit_modes_stops_when_no_mode_is_left():
