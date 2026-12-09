@@ -21,6 +21,38 @@ loopback only (see "Controller and Observers").
 On connect the **server** sends a `hello` first. The client compares `protocol` for an exact
 match and closes the connection on any difference (no graceful degradation across versions).
 
+### Agent Listener
+
+Agent clients (an AI agent on a computer of its own) reach the control service through a second
+listener, never the people's. The people's listener is unchanged and still serves loopback only.
+The agent listener exists only while the station's agent seat setting is on
+(`docs/agent-seat.md`); in a fresh install it is off and nothing listens.
+
+| | People's listener | Agent listener |
+|---|---|---|
+| Address | loopback only (`ws://127.0.0.1:8792/`) | the setting's `listen` (default `127.0.0.1:8794`); may be a network address |
+| Transport | WebSocket | WebSocket over TLS 1.3 (`wss://`); no TLS 1.2, no plain WebSocket |
+| Client certificate | none | required; accepted only if its SHA-256 fingerprint (of the DER certificate) is installed |
+| Server certificate | none | the station's self-signed certificate; the agent box pins its SHA-256 fingerprint |
+| Protocol | `sds/1` | `sds/1`, the same `hello` and the same methods and events |
+
+A connection's kind comes from the listener it arrived on, never from anything the client sends.
+An agent connection carries the installed client its certificate matched (its name and its own
+ceiling level). The setting is read every 2 s: turning the seat off, removing a client, or
+reinstalling it under another name or ceiling closes that client's connections at once (as a
+goodbye: a seat it held is free at once); a new `listen` address rebinds.
+
+No method changes the setting or reads its password hash; it is changed only on the station by
+`sds-control seat`. A request any of whose parameters names a path in the setting's folder is
+refused `refused` with `reason` `seat_folder`, from any connection.
+
+Every run's log names the setting at the start: an entry of `kind` `seat`, text "agent seat: on,
+site ceiling <n>, <k> installed clients" or "agent seat: off" (with the reason a setting file is not
+honoured, in brackets), and `data` `{"action":"seat_setting","enabled","site_ceiling","clients",
+"problem","by":null}` (`clients` a count; never a fingerprint or the hash). The `seat.setting` text
+event carries the same `data` with its `text`, to every connection, each time the service reads a
+changed setting.
+
 ## Frames
 
 - **Text frame:** one UTF-8 JSON message that carries no arrays.
