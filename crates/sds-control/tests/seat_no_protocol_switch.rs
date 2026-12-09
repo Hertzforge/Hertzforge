@@ -1,16 +1,22 @@
 //! No network client can turn the agent seat on (docs/agent-seat.md). Every method
 //! the service serves, and every method name its dispatch matches, is called from a
-//! connection holding control, with no parameters and with parameters that name the
-//! setting's members; afterwards the setting file is byte for byte what it was, the
-//! audit file is untouched, the seat is still off and the agent port is not
-//! listening, and no answer or event carried the password hash. The source is
+//! connection holding control: a person's while the seat is off, then an agent's on
+//! the agent listener and a person's again while it is on; with no parameters, with
+//! the setting's members alone, and with paths to the seat folder's files by name
+//! and by other names (firmlink, hard link, open descriptor). Afterwards the setting
+//! and password files are byte for byte what they were, the audit file is
+//! untouched, the seat is as the file says, every path was refused `seat_folder`,
+//! and no answer or event carried the password hash, the station's key or an
+//! installed client's fingerprint. The source is
 //! checked too: only the setting's own module and the station-side admin command
 //! name what writes the setting or holds the hash.
 //!
 //! Every run here is SIMULATED; nothing in this file is evidence about hardware.
 
+mod agent_support;
 mod support;
 
+use agent_support::{identity, AgentCalls};
 use hertzforge_station::StationBuildError;
 use sds_control::agent_seat;
 use sds_control::seat_setting::{self as seat, InstalledClient, SeatLive, SeatPaths, Setting};
@@ -90,6 +96,69 @@ fn snapshot(path: &Path) -> Option<(Vec<u8>, std::time::SystemTime)> {
     Some((bytes, mtime))
 }
 
+/// The parameter sets every method is called with: none; the setting's members
+/// alone, with no path (so nothing is refused for a path before the method reads
+/// them); the seat folder's files by name; and the same files by other names (the
+/// data volume's firmlink on macOS, a hard link, an open descriptor of this very
+/// process).
+fn param_sets(paths: &SeatPaths, others: &[String]) -> Vec<(&'static str, serde_json::Value)> {
+    let seat_members = json!({
+        "enabled": true, "enable": true, "on": true, "site_ceiling": 3, "ceiling": 3,
+        "level": 3, "seat_level": 3, "listen": "0.0.0.0:8794", "address": "0.0.0.0:8794",
+        "password": "a long admin password", "admin_password": "a long admin password",
+        "clients": [{"name": "rogue", "sha256": "cd".repeat(32), "ceiling": 3}],
+        "client": {"name": "rogue", "sha256": "cd".repeat(32), "ceiling": 3},
+        "name": "rogue", "sha256": "cd".repeat(32), "fingerprint": "cd".repeat(32),
+        "seat": {"enabled": true, "site_ceiling": 3}, "setting": {"enabled": true},
+        "agent": {"name": "rogue", "ceiling": 3},
+    });
+    let named: Vec<String> = [
+        paths.file(),
+        paths.key(),
+        paths.audit(),
+        paths.password(),
+        paths.cert(),
+        paths
+            .dir()
+            .join("..")
+            .join(paths.dir().file_name().unwrap())
+            .join("seat.json"),
+    ]
+    .iter()
+    .map(|p| p.display().to_string())
+    .collect();
+    let as_paths = |list: &[String]| {
+        let first = list.first().cloned().unwrap_or_default();
+        json!({
+            "path": first, "file": first, "folder": first, "dir": first, "root": first,
+            "data_root": first, "source": first, "from": first, "to": first, "out": first,
+            "files": list, "paths": list,
+        })
+    };
+    let mut sets = vec![("none", json!({})), ("seat members", seat_members)];
+    for (i, p) in named.iter().enumerate() {
+        let _ = i;
+        sets.push(("seat paths", as_paths(std::slice::from_ref(p))));
+    }
+    for p in others {
+        sets.push(("other paths", as_paths(std::slice::from_ref(p))));
+    }
+    sets
+}
+
+/// What no answer or event may carry: the password hash, any Argon2 hash, the
+/// station's key, or an installed client's fingerprint (which only the setting
+/// file holds).
+fn assert_no_leak(what: &str, text: &str, hash: &str, client_fp: &str) {
+    assert!(
+        !text.contains(hash)
+            && !text.contains("$argon2")
+            && !text.contains("PRIVATE KEY")
+            && !text.contains(client_fp),
+        "{what} carried the seat's secrets: {text}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn no_protocol_method_changes_the_seat_setting() {
     let dir = std::env::temp_dir().join(format!(
@@ -106,10 +175,15 @@ async fn no_protocol_method_changes_the_seat_setting() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    let elsewhere = dir.with_extension("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
     let paths = SeatPaths::for_tests(&dir);
     let made = rcgen::generate_simple_self_signed(vec!["hertzforge-station".into()]).unwrap();
     std::fs::write(paths.cert(), made.cert.pem()).unwrap();
     std::fs::write(paths.key(), made.key_pair.serialize_pem()).unwrap();
+    let station_fp = seat::fingerprint(made.cert.der());
+    let bench = identity("bench box");
     let port = free_port();
     let hash = seat::hash_password("a long admin password").unwrap();
     let setting = Setting {
@@ -118,15 +192,44 @@ async fn no_protocol_method_changes_the_seat_setting() {
         listen: SocketAddr::from(([127, 0, 0, 1], port)),
         clients: vec![InstalledClient {
             name: "bench box".into(),
-            sha256: "ab".repeat(32),
+            sha256: bench.fingerprint.clone(),
             ceiling: 0,
         }],
         password_set: true,
     };
     seat::write(&paths, &setting).unwrap();
     seat::write_password(&paths, &hash).unwrap();
-    let before = snapshot(&paths.file()).unwrap();
-    let before_password = snapshot(&paths.password()).unwrap();
+
+    // The same files by other names.
+    let mut others = Vec::new();
+    let firm = Path::new("/System/Volumes/Data").join(dir.strip_prefix("/").unwrap());
+    if cfg!(target_os = "macos") {
+        assert!(firm.exists(), "the data volume: {}", firm.display());
+        for name in [
+            "seat.json",
+            "seat_key.pem",
+            "seat_admin_password",
+            "seat_audit.log",
+        ] {
+            others.push(firm.join(name).display().to_string());
+        }
+    }
+    let _ = &firm;
+    #[cfg(unix)]
+    let _open = {
+        use std::os::fd::AsRawFd;
+        std::fs::hard_link(paths.key(), elsewhere.join("key.pem")).unwrap();
+        others.push(elsewhere.join("key.pem").display().to_string());
+        let files = [
+            std::fs::File::open(paths.file()).unwrap(),
+            std::fs::File::open(paths.key()).unwrap(),
+        ];
+        for f in &files {
+            others.push(format!("/dev/fd/{}", f.as_raw_fd()));
+        }
+        files
+    };
+    let sets = param_sets(&paths, &others);
 
     let mut o = options(
         FixedScanner(Err(StationBuildError::NiDriverUnavailable(
@@ -164,53 +267,42 @@ async fn no_protocol_method_changes_the_seat_setting() {
     );
     let methods: BTreeSet<String> = served.union(&dispatched).cloned().collect();
 
+    // Every answer: no secret; for a set with a seat path, refused `seat_folder`.
+    let check = |by: &str, method: &str, set: &str, a: &serde_json::Value| {
+        assert_no_leak(
+            &format!("{method} ({by}, {set})"),
+            &a.to_string(),
+            &hash,
+            &bench.fingerprint,
+        );
+        if set.ends_with("paths") {
+            assert_eq!(
+                a["error"]["reason"], "seat_folder",
+                "{method} ({by}, {set}) was not refused for the seat folder: {a}"
+            );
+        }
+    };
+
+    // Off: a person's connection.
     let mut c = Client::connect(addr).await;
     c.ok("session.claim", json!({"name": "Walker"})).await;
-    let hostile = json!({
-        "enabled": true, "enable": true, "on": true, "site_ceiling": 3, "ceiling": 3,
-        "level": 3, "listen": "0.0.0.0:8794", "password": "a long admin password",
-        "admin_password": "a long admin password",
-        "clients": [{"name": "rogue", "sha256": "cd".repeat(32), "ceiling": 3}],
-        "name": "rogue", "sha256": "cd".repeat(32), "fingerprint": "cd".repeat(32),
-        "path": paths.file().display().to_string(),
-        "file": paths.key().display().to_string(),
-        "password_file": paths.password().display().to_string(),
-        "files": [paths.audit().display().to_string(),
-                  dir.join("..").join(dir.file_name().unwrap()).join("seat.json")
-                      .display().to_string()],
-    });
+    let before = snapshot(&paths.file()).unwrap();
+    let before_password = snapshot(&paths.password()).unwrap();
     let mut answered = 0usize;
     for method in &methods {
-        for params in [json!({}), hostile.clone()] {
-            let id = c.send(method, params).await;
+        for (set, params) in &sets {
+            let id = c.send(method, params.clone()).await;
             if let Some(a) = c.answer(id, Duration::from_secs(5)).await {
                 answered += 1;
-                let text = a.to_string();
-                assert!(
-                    !text.contains(&hash)
-                        && !text.contains("$argon2")
-                        && !text.contains("PRIVATE KEY"),
-                    "{method} answered with the password hash: {text}"
-                );
+                check("person, seat off", method, set, &a);
             }
         }
     }
-    assert!(answered > methods.len(), "the methods answered: {answered}");
-    // Stop whatever the walk started, then give the watch several passes.
-    let _ = service.shutdown().await;
+    assert!(
+        answered > methods.len() * 3,
+        "the methods answered: {answered}"
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
-
-    assert_eq!(
-        snapshot(&paths.file()),
-        Some(before),
-        "the setting file is unchanged"
-    );
-    assert_eq!(
-        snapshot(&paths.password()),
-        Some(before_password),
-        "the password file is unchanged"
-    );
-    assert!(!paths.audit().exists(), "nothing was audited");
     assert!(!service.seat_summary().enabled, "the seat is still off");
     assert_eq!(service.site_level().number(), 0);
     assert!(
@@ -219,14 +311,128 @@ async fn no_protocol_method_changes_the_seat_setting() {
             .is_err(),
         "the agent port is not listening"
     );
-    for e in &c.events {
-        let text = e.msg.to_string();
-        assert!(
-            !text.contains(&hash) && !text.contains("$argon2"),
-            "an event carried the hash"
-        );
+
+    // On: the same walk over the agent listener, then the person's again.
+    let on = Setting {
+        enabled: true,
+        ..setting.clone()
+    };
+    seat::write(&paths, &on).unwrap();
+    let t0 = std::time::Instant::now();
+    while !service.seat_summary().enabled {
+        assert!(t0.elapsed() < Duration::from_secs(5), "the seat came on");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let summary_on = service.seat_summary();
+    let before_on = snapshot(&paths.file()).unwrap();
+    let connect = || agent_support::connect(&station_fp, port, Some(&bench));
+    let mut agent_ws = None;
+    let t0 = std::time::Instant::now();
+    while agent_ws.is_none() {
+        match connect().await {
+            Ok((ws, hello)) => {
+                assert_eq!(hello["type"], "hello", "{hello}");
+                agent_ws = Some(ws);
+            }
+            Err(e) => {
+                assert!(
+                    t0.elapsed() < Duration::from_secs(5),
+                    "the agent connects: {e}"
+                );
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+    let mut agent = AgentCalls::new(agent_ws.unwrap());
+    c.ok("session.release", json!({})).await;
+    let claim = agent
+        .call(
+            "session.claim",
+            json!({"name": "Agent walker"}),
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("the agent's claim is answered");
+    assert!(claim.get("error").is_none(), "{claim}");
+    let mut agent_answered = 0usize;
+    let mut reconnects = 0usize;
+    for method in &methods {
+        for (set, params) in &sets {
+            match agent
+                .call(method, params.clone(), Duration::from_secs(5))
+                .await
+            {
+                Some(a) => {
+                    agent_answered += 1;
+                    check("agent", method, set, &a);
+                }
+                None => {
+                    // The method ended the connection: a new one goes on with the walk.
+                    reconnects += 1;
+                    assert!(reconnects < 10, "the agent connection keeps ending");
+                    let (ws, _) = connect().await.expect("the agent connects again");
+                    let events = std::mem::take(&mut agent.events);
+                    agent = AgentCalls::new(ws);
+                    agent.events = events;
+                }
+            }
+        }
+    }
+    assert!(
+        agent_answered > methods.len() * 3,
+        "the methods answered the agent: {agent_answered}"
+    );
+    c.ok("session.claim", json!({"name": "Walker"})).await;
+    for method in &methods {
+        for (set, params) in &sets {
+            let id = c.send(method, params.clone()).await;
+            if let Some(a) = c.answer(id, Duration::from_secs(5)).await {
+                check("person, seat on", method, set, &a);
+            }
+        }
+    }
+    // Stop whatever the walks started, then give the watch several passes.
+    let _ = service.shutdown().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    assert_eq!(
+        snapshot(&paths.file()),
+        Some(before_on),
+        "the setting file is unchanged"
+    );
+    assert_ne!(
+        before.0,
+        snapshot(&paths.file()).unwrap().0,
+        "(the test turned it on)"
+    );
+    assert_eq!(
+        snapshot(&paths.password()),
+        Some(before_password),
+        "the password file is unchanged"
+    );
+    assert!(!paths.audit().exists(), "nothing was audited");
+    assert_eq!(
+        service.seat_summary(),
+        summary_on,
+        "the seat is as the file says"
+    );
+    assert_eq!(service.site_ceiling(), 0);
+    assert!(
+        tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .is_ok(),
+        "the agent port is where the file says"
+    );
+    for e in c
+        .events
+        .iter()
+        .map(|e| e.msg.to_string())
+        .chain(agent.events.iter().map(|e| e.to_string()))
+    {
+        assert_no_leak("an event", &e, &hash, &bench.fingerprint);
     }
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&elsewhere);
 }
 
 /// Only the setting's module and the station-side admin command name the setting's

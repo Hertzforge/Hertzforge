@@ -7,13 +7,12 @@
 //!
 //! Every run here is SIMULATED; nothing in this file is evidence about hardware.
 
+mod agent_support;
 mod support;
 
+use agent_support::{identity, AgentWs, Identity};
 use futures_util::StreamExt;
 use hertzforge_station::StationBuildError;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
-use rustls::{DigitallySignedStruct, SignatureScheme};
 use sds_control::agent_seat;
 use sds_control::seat_setting::{self as seat, InstalledClient, SeatLive, SeatPaths, Setting};
 use sds_control::server::{self, Service};
@@ -30,23 +29,6 @@ use tokio_tungstenite::tungstenite::Message;
 const POLL: Duration = Duration::from_millis(100);
 const WAIT: Duration = Duration::from_secs(5);
 const LONG: Duration = Duration::from_secs(300);
-
-/// A certificate and its key, made here.
-struct Identity {
-    cert: CertificateDer<'static>,
-    key: Vec<u8>,
-    fingerprint: String,
-}
-
-fn identity(name: &str) -> Identity {
-    let made = rcgen::generate_simple_self_signed(vec![name.to_owned()]).unwrap();
-    let cert = made.cert.der().clone();
-    Identity {
-        fingerprint: seat::fingerprint(cert.as_ref()),
-        cert,
-        key: made.key_pair.serialize_der(),
-    }
-}
 
 /// A station: its seat folder (with its certificate), the service, its person
 /// listener and the watch on the setting.
@@ -159,60 +141,6 @@ impl Drop for Station {
     }
 }
 
-/// The agent box's check of the station: its certificate's fingerprint, pinned.
-#[derive(Debug)]
-struct Pinned {
-    fingerprint: String,
-    provider: Arc<rustls::crypto::CryptoProvider>,
-}
-
-impl ServerCertVerifier for Pinned {
-    fn verify_server_cert(
-        &self,
-        end_entity: &CertificateDer<'_>,
-        _intermediates: &[CertificateDer<'_>],
-        _server_name: &ServerName<'_>,
-        _ocsp: &[u8],
-        _now: UnixTime,
-    ) -> Result<ServerCertVerified, rustls::Error> {
-        if seat::fingerprint(end_entity.as_ref()) == self.fingerprint {
-            Ok(ServerCertVerified::assertion())
-        } else {
-            Err(rustls::Error::General(
-                "not the station's certificate".into(),
-            ))
-        }
-    }
-    fn verify_tls12_signature(
-        &self,
-        _m: &[u8],
-        _c: &CertificateDer<'_>,
-        _d: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Err(rustls::Error::General("TLS 1.2".into()))
-    }
-    fn verify_tls13_signature(
-        &self,
-        m: &[u8],
-        c: &CertificateDer<'_>,
-        d: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(
-            m,
-            c,
-            d,
-            &self.provider.signature_verification_algorithms,
-        )
-    }
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.provider
-            .signature_verification_algorithms
-            .supported_schemes()
-    }
-}
-
-type AgentWs = tokio_tungstenite::WebSocketStream<tokio_rustls::client::TlsStream<TcpStream>>;
-
 /// Connect as an agent box: TLS 1.3, the station pinned, `me` as the client
 /// certificate (or none). The WebSocket and the first frame, or why not.
 async fn agent(
@@ -220,42 +148,7 @@ async fn agent(
     port: u16,
     me: Option<&Identity>,
 ) -> Result<(AgentWs, Value), String> {
-    let provider = agent_seat::provider();
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .unwrap()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(Pinned {
-            fingerprint: station.station.fingerprint.clone(),
-            provider,
-        }));
-    let config = match me {
-        Some(id) => builder
-            .with_client_auth_cert(
-                vec![id.cert.clone()],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(id.key.clone())),
-            )
-            .unwrap(),
-        None => builder.with_no_client_auth(),
-    };
-    let tcp = TcpStream::connect(("127.0.0.1", port))
-        .await
-        .map_err(|e| format!("tcp: {e}"))?;
-    let tls = tokio_rustls::TlsConnector::from(Arc::new(config))
-        .connect(ServerName::try_from("hertzforge-station").unwrap(), tcp)
-        .await
-        .map_err(|e| format!("tls: {e}"))?;
-    let (mut ws, _) = tokio::time::timeout(
-        WAIT,
-        tokio_tungstenite::client_async("wss://hertzforge-station/", tls),
-    )
-    .await
-    .map_err(|_| "ws: no answer".to_string())?
-    .map_err(|e| format!("ws: {e}"))?;
-    match tokio::time::timeout(WAIT, ws.next()).await {
-        Ok(Some(Ok(Message::Text(t)))) => Ok((ws, serde_json::from_str(&t).unwrap())),
-        other => Err(format!("no hello: {other:?}")),
-    }
+    agent_support::connect(&station.station.fingerprint, port, me).await
 }
 
 /// Whether anything listens on the port.
