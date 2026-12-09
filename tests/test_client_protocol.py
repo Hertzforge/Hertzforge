@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import threading
+import time
 
 import numpy as np
 import pytest
@@ -28,7 +30,10 @@ class Fake:
     - `slow` / `fast`: `slow` answers only after `fast` has, so the answers cross
     - `emit`: sends the events in params (`events`: [topic, data]) then answers
     - `drop`: closes the connection without answering
-    - `session.claim`: answers with the lease presented, or `lease-1`; `claims` keeps them
+    - `session.claim`: sends `session.changed`, then answers with the lease presented, or
+      `lease-1`; `claims` keeps them
+    - `session.state`: answers as the control service does
+    - `bad_error`: answers with `error` set to params' `error`, whatever it is
     - `silent`: never answers"""
 
     def __init__(self, hello=None, first=None):
@@ -74,9 +79,19 @@ class Fake:
             await socket.close()
         elif method == 'session.claim':
             self.claims.append(dict(params))
+            # as the control service does: the change is told before the claim is answered
+            await socket.send(frames.encode_text({'type': 'event', 'topic': 'session.changed',
+                                                  'seq': 0, 'data': {'role': 'controller'}}))
             await socket.send(frames.encode_text({'type': 'response', 'id': ident, 'result': {
                 'role': 'controller', 'lease': params.get('lease', 'lease-1'),
                 'resumed': 'lease' in params, 'heartbeat_s': 5, 'timeout_s': 30}}))
+        elif method == 'session.state':
+            await socket.send(frames.encode_text({'type': 'response', 'id': ident, 'result': {
+                'role': 'controller', 'controller': {'name': 'x', 'present': True},
+                'orphan_s': None, 'heartbeat_s': 5, 'timeout_s': 30}}))
+        elif method == 'bad_error':
+            await socket.send(frames.encode_text({'type': 'response', 'id': ident,
+                                                  'error': params['error']}))
         elif method == 'silent':
             pass
         else:
@@ -120,6 +135,33 @@ def test_anything_but_an_exact_sds1_hello_is_refused(hello, says):
     async def check():
         async with running(Fake(hello)) as url:
             client = Client(url)
+            with pytest.raises(ConnectionProblem, match=says):
+                await client.open()
+            assert not client.connected
+
+    go(check())
+
+
+@pytest.mark.parametrize('greeting, says', [
+    ('close', 'closed the connection before its hello'),
+    ('nothing', 'sent no hello in 0.5 s'),
+    ('not json', 'sent an unreadable hello'),
+    (b'SDS0 not a frame', 'sent an unreadable hello'),
+])
+def test_a_hello_that_never_comes_or_cannot_be_read_is_a_connection_problem(greeting, says):
+    async def handler(socket):
+        if greeting == 'close':
+            await socket.close()
+        elif greeting == 'nothing':
+            await asyncio.sleep(3)
+        else:
+            await socket.send(greeting)
+            await asyncio.sleep(3)
+
+    async def check():
+        async with serve(handler, '127.0.0.1', 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            client = Client(f'ws://127.0.0.1:{port}/', open_timeout=0.5)
             with pytest.raises(ConnectionProblem, match=says):
                 await client.open()
             assert not client.connected
@@ -205,6 +247,32 @@ def test_an_error_response_is_raised_with_its_code_reason_message_and_detail():
     assert unknown.code == 'unknown_method'
 
 
+@pytest.mark.parametrize('error', ['oops', ['refused'], 7])
+def test_an_error_that_is_not_an_object_fails_that_call_only(error):
+    async def check():
+        async with running(Fake()) as url:
+            client = Client(url)
+            await client.open()
+            with pytest.raises(ServiceError) as raised:
+                await client.call('bad_error', {'error': error})
+            assert raised.value.code == 'internal' and raised.value.detail == {'error': error}
+            assert await client.call('echo', {'still': 'here'}) == {'still': 'here'}
+            await client.close()                    # and closing raises nothing
+
+    go(check())
+
+
+def test_an_error_whose_detail_is_not_an_object_keeps_it_under_detail():
+    async def check():
+        async with running(Fake()) as url, Client(url) as client:
+            with pytest.raises(ServiceError) as raised:
+                await client.call('bad_error', {'error': {'code': 'refused', 'message': 'm',
+                                                          'detail': 'words'}})
+            return raised.value
+
+    assert go(check()).detail == {'detail': 'words'}
+
+
 def test_a_connection_lost_before_the_answer_fails_the_call_and_ends_the_event_streams():
     async def check():
         async with running(Fake()) as url, Client(url) as client:
@@ -262,6 +330,68 @@ def test_events_reach_iterators_by_topic_pattern_and_callbacks_with_their_arrays
     assert [e.data['state'] for e in got_states] == ['running', 'finished']
     assert [e.data for e in called] == [{'role': 'observer'}]
     assert seen_async == ['random.live']
+
+
+def test_a_callback_may_call_the_client_without_holding_up_the_answers():
+    """The control service tells `session.changed` before it answers the claim. A callback
+    that asks `session.state` from there must not stall the reader the answers come by."""
+    async def check():
+        async with running(Fake()) as url, Client(url, timeout=3) as client:
+            asked = asyncio.Event()
+            found = []
+
+            async def ask(event):
+                found.append(await client.session_state())
+                asked.set()
+
+            client.on('session.changed', ask)
+            claimed = await client.claim('x')
+            await asyncio.wait_for(asked.wait(), 3)
+            return claimed, client.lease, found
+
+    claimed, lease, found = go(check())
+    assert claimed['lease'] == 'lease-1' and lease == 'lease-1'
+    assert found[0]['timeout_s'] == 30
+
+
+def test_a_callback_gets_its_events_one_at_a_time_in_order():
+    events = [['t', {'n': n}] for n in range(12)]
+
+    async def check():
+        async with running(Fake()) as url, Client(url) as client:
+            seen, busy = [], []
+
+            async def slow(event):
+                busy.append(1)
+                assert len(busy) == 1, 'called again before it returned'
+                await asyncio.sleep(0.01 * (event.data['n'] % 3))
+                seen.append(event.data['n'])
+                busy.pop()
+
+            client.on('t', slow)
+            await client.call('emit', {'events': events})
+            for _ in range(100):
+                if len(seen) == 12:
+                    break
+                await asyncio.sleep(0.02)
+            return seen
+
+    assert go(check()) == list(range(12))
+
+
+def test_a_cancelled_callback_is_called_no_more():
+    async def check():
+        async with running(Fake()) as url, Client(url) as client:
+            seen = []
+            subscription = client.on('t', lambda e: seen.append(e.data['n']))
+            await client.call('emit', {'events': [['t', {'n': 1}]]})
+            await asyncio.sleep(0.1)
+            subscription.cancel()
+            await client.call('emit', {'events': [['t', {'n': 2}]]})
+            await asyncio.sleep(0.1)
+            return seen
+
+    assert go(check()) == [1]
 
 
 def test_an_unread_stream_keeps_its_latest_events_and_counts_what_it_dropped():
@@ -338,7 +468,6 @@ def test_the_blocking_client_calls_raises_and_iterates_events():
             ready.set()
             await asyncio.sleep(seconds)
 
-    import threading
     ready, url_box = threading.Event(), []
     server = threading.Thread(target=lambda: asyncio.run(serve_for(8, ready, url_box)))
     server.start()
@@ -355,6 +484,19 @@ def test_the_blocking_client_calls_raises_and_iterates_events():
             client.call('emit', {'events': [['a.one', {'n': 1}], ['b', {}], ['a.two', {}]]})
             assert [stream.next(5).topic, stream.next(5).topic] == ['a.one', 'a.two']
             assert client.claim('Script')['lease'] == 'lease-1'
+            # a callback on its own thread may make blocking calls on the client
+            answered, found = threading.Event(), []
+
+            def ask(event):
+                found.append(client.session_state())
+                answered.set()
+
+            subscription = client.on('session.changed', ask)
+            done = asyncio.run_coroutine_threadsafe(client.client.claim('Script'),
+                                                    client.loop).result(5)
+            assert done['lease'] == 'lease-1'
+            assert answered.wait(5) and found[0]['timeout_s'] == 30
+            subscription.cancel()
     finally:
         server.join()
 
@@ -434,13 +576,34 @@ def test_a_run_is_followed_to_the_review_hold_and_left_there_unless_told_to_proc
     assert seen == ['running', 'review', 'running', 'finished']
 
 
-def test_an_outcome_whose_folder_is_not_here_is_said_to_be_unreachable(tmp_path):
+def test_an_outcome_whose_folder_is_not_here_is_said_to_be_unreachable_at_once(tmp_path):
+    """A folder that is not on this computer is not waited for: the answer comes well inside
+    the wait an `end.json` still to be written is given."""
     async def check():
         async with running(FakeRun(tmp_path / 'elsewhere')) as url, Client(url) as client:
-            return await run_module(client, 'random', {}, proceed=True, outcome_wait_s=0.2)
+            started = time.monotonic()
+            done = await run_module(client, 'random', {}, proceed=True, outcome_wait_s=5)
+            return done, time.monotonic() - started
+
+    done, took = go(check())
+    assert done['outcome'] is None and done['outcome_from'] == 'unreachable'
+    assert took < 2, f'waited {took:.1f} s for a folder that is not here'
+
+
+def test_an_end_json_still_to_be_written_is_waited_for(tmp_path):
+    async def check():
+        async with running(FakeRun(tmp_path)) as url, Client(url) as client:
+            async def write_later():
+                await asyncio.sleep(0.5)
+                (tmp_path / 'end.json').write_text('{"outcome": {"module": "random"}}')
+
+            writer = asyncio.create_task(write_later())
+            done = await run_module(client, 'random', {}, proceed=True, outcome_wait_s=5)
+            await writer
+            return done
 
     done = go(check())
-    assert done['outcome'] is None and done['outcome_from'] == 'unreachable'
+    assert done['outcome'] == {'module': 'random'} and done['outcome_from'] == 'end.json'
 
 
 # -- the analysis service itself -----------------------------------------------------------

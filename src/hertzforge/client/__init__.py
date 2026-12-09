@@ -22,9 +22,9 @@ from .core import (
     tls_context,
 )
 from .runs import MODULES, Module, module, read_outcome, run_module
-from .sync import SyncClient, SyncEvents
+from .sync import SyncClient, SyncEvents, SyncSubscription
 
 __all__ = ['ANALYSIS_URL', 'CONTROL_URL', 'MODULES', 'URLS', 'Client', 'ConnectionProblem',
            'Event', 'EventStream', 'Hello', 'Module', 'ServiceError', 'Subscription',
-           'SyncClient', 'SyncEvents', 'certificate_sha256', 'module', 'read_outcome',
-           'run_module', 'tls_context']
+           'SyncClient', 'SyncEvents', 'SyncSubscription', 'certificate_sha256', 'module',
+           'read_outcome', 'run_module', 'tls_context']

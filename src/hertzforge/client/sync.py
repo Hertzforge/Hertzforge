@@ -9,6 +9,7 @@ the client's own thread, so it should be quick and hand longer work elsewhere.
 from __future__ import annotations
 
 import asyncio
+import logging
 import queue
 import threading
 from collections.abc import Callable, Coroutine, Iterator, Mapping
@@ -19,6 +20,7 @@ from .core import EVENT_BUFFER, Client, Event, Hello, Subscription
 from .runs import run_module
 
 T = TypeVar('T')
+log = logging.getLogger(__name__)
 _END = object()
 
 
@@ -80,6 +82,42 @@ class SyncEvents:
 
 async def _open_stream(client: Client, topics: tuple[str, ...], buffer: int) -> Any:
     return client.events(*topics, buffer=buffer)
+
+
+class SyncSubscription:
+    """A function called for each matching event (`SyncClient.on`), on a thread of its own:
+    never on the client's event loop, so it may make blocking calls on the client. Events are
+    handed over one at a time in the order they came; `cancel()` stops it."""
+
+    def __init__(self, client: SyncClient, topics: tuple[str, ...],
+                 callback: Callable[[Event], Any]) -> None:
+        """Subscribe `callback` to `client`'s events whose topics match `topics`."""
+        self.callback: Callable[[Event], Any] = callback
+        self._queue: queue.Queue[Any] = queue.Queue()
+        self._thread = threading.Thread(target=self._work, daemon=True,
+                                        name='hertzforge client callback')
+        self._thread.start()
+        self._client = client
+        self._inner = client._run(_subscribe(client.client, topics, self._queue.put_nowait))
+
+    def _work(self) -> None:
+        while (event := self._queue.get()) is not _END:
+            try:
+                self.callback(event)
+            except Exception as error:     # a caller's function never ends its subscription
+                log.exception('the function called for %s failed', event.topic)
+                self._client.client.unreadable.append(
+                    f'callback for {event.topic} failed: {error!r}')
+
+    def cancel(self) -> None:
+        """Stop calling the function; an event it is being called with is finished."""
+        self._client.loop.call_soon_threadsafe(self._inner.cancel)
+        self._queue.put(_END)
+
+
+async def _subscribe(client: Client, topics: tuple[str, ...],
+                     forward: Callable[[Event], Any]) -> Subscription:
+    return client.on(topics, forward)
 
 
 class SyncClient:
@@ -149,9 +187,11 @@ class SyncClient:
         return SyncEvents(self, topics, buffer)
 
     def on(self, topics: str | tuple[str, ...],
-           callback: Callable[[Event], Any]) -> Subscription:
-        """Call `callback(event)`, on the client's thread, for each matching event."""
-        return self.client.on(topics, callback)
+           callback: Callable[[Event], Any]) -> SyncSubscription:
+        """Call `callback(event)` for each matching event, one at a time in order, on a thread
+        of its own for this subscription, so it may call this client (`SyncSubscription`)."""
+        return SyncSubscription(self, (topics,) if isinstance(topics, str) else tuple(topics),
+                                callback)
 
     def session_state(self) -> dict[str, Any]:
         """`session.state` (`Client.session_state`)."""
@@ -168,34 +208,33 @@ class SyncClient:
 
     def seat_hand_off(self, to: str, level: int, scope: Any, stop_on: list[str] | None = None,
                       **params: Any) -> dict[str, Any]:
-        """`seat.hand_off`; needs a station with the agent seat (`Client.seat_hand_off`)."""
+        """`seat.hand_off`, as `Client.seat_hand_off` sends it."""
         return self._run(self.client.seat_hand_off(to, level, scope, stop_on, **params))
 
     def seat_take_back(self, **params: Any) -> dict[str, Any]:
-        """`seat.take_back`; needs a station with the agent seat (`Client.seat_take_back`)."""
+        """`seat.take_back`, as `Client.seat_take_back` sends it."""
         return self._run(self.client.seat_take_back(**params))
 
     def seat_request(self, **params: Any) -> dict[str, Any]:
-        """`seat.request`; needs a station with the agent seat (`Client.seat_request`)."""
+        """`seat.request`, as `Client.seat_request` sends it."""
         return self._run(self.client.seat_request(**params))
 
     def seat_approve(self, request: Any, **params: Any) -> dict[str, Any]:
-        """`seat.approve`; needs a station with the agent seat (`Client.seat_approve`)."""
+        """`seat.approve`, as `Client.seat_approve` sends it."""
         return self._run(self.client.seat_approve(request, **params))
 
     def seat_decline(self, request: Any, reason: str | None = None,
                      **params: Any) -> dict[str, Any]:
-        """`seat.decline`; needs a station with the agent seat (`Client.seat_decline`)."""
+        """`seat.decline`, as `Client.seat_decline` sends it."""
         return self._run(self.client.seat_decline(request, reason, **params))
 
     def seat_why(self, request: Any, question: str | None = None,
                  **params: Any) -> dict[str, Any]:
-        """`seat.why`; needs a station with the agent seat (`Client.seat_why`)."""
+        """`seat.why`, as `Client.seat_why` sends it."""
         return self._run(self.client.seat_why(request, question, **params))
 
     def seat_setup_ready(self, **params: Any) -> dict[str, Any]:
-        """`seat.setup_ready`; needs a station with the agent seat
-        (`Client.seat_setup_ready`)."""
+        """`seat.setup_ready`, as `Client.seat_setup_ready` sends it."""
         return self._run(self.client.seat_setup_ready(**params))
 
     def catalog(self) -> list[dict[str, Any]]:

@@ -19,7 +19,6 @@ It pings the service in turn, so a service that has gone is noticed.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import fnmatch
 import hashlib
 import inspect
@@ -215,18 +214,69 @@ class EventStream:
 
 
 class Subscription:
-    """A function called for each matching event (`Client.on`); `cancel()` stops it."""
+    """A function called for each matching event (`Client.on`); `cancel()` stops it.
+
+    The function runs in a task of its own, never in the client's reader, so it may call the
+    client (await `session_state()` from a `session.changed` handler) without holding up the
+    answers it waits for. It is called with one event at a time, in the order they came;
+    events that come while it runs wait for it, the latest `EVENT_BUFFER` kept and the rest
+    counted in `dropped`."""
 
     def __init__(self, client: Client, patterns: tuple[str, ...],
-                 callback: Callable[[Event], Any]) -> None:
+                 callback: Callable[[Event], Any], buffer: int = EVENT_BUFFER) -> None:
         """Call `callback` with each of `client`'s events whose topic matches `patterns`."""
         self._client = client
         self.patterns: tuple[str, ...] = patterns
         self.callback: Callable[[Event], Any] = callback
+        self.dropped: int = 0
+        self._queue: deque[Event | None] = deque()
+        self._buffer = buffer
+        self._ready: asyncio.Event | None = None
+        self._worker: asyncio.Task[None] | None = None
+
+    def _put(self, event: Event | None) -> None:
+        # on the client's loop, from its reader: never waits
+        if event is not None and len(self._queue) >= self._buffer:
+            self._queue.popleft()
+            self.dropped += 1
+        self._queue.append(event)
+        if self._worker is None:
+            self._ready = asyncio.Event()
+            self._worker = asyncio.create_task(self._work(), name='sds/1 event callback')
+        assert self._ready is not None
+        self._ready.set()
+
+    async def _work(self) -> None:
+        assert self._ready is not None
+        while True:
+            while not self._queue:
+                self._ready.clear()
+                await self._ready.wait()
+            event = self._queue.popleft()
+            if event is None:
+                if self._queue:          # events after a reconnect: go on with them
+                    continue
+                self._worker = None
+                return
+            try:
+                done = self.callback(event)
+                if inspect.isawaitable(done):
+                    await done
+            except Exception as error:    # a caller's function never ends its subscription
+                log.exception('the function called for %s failed', event.topic)
+                self._client.unreadable.append(f'callback for {event.topic} failed: {error!r}')
+
+    def _end(self) -> None:
+        # the events already come are still handed over, then the worker ends
+        if self._worker is not None:
+            self._put(None)
 
     def cancel(self) -> None:
-        """Stop calling the function."""
+        """Stop calling the function; an event it is being called with is finished."""
         self._client._callbacks.discard(self)
+        self._queue.clear()
+        if self._worker is not None:
+            self._put(None)
 
 
 class Client:
@@ -340,10 +390,16 @@ class Client:
         socket, self._socket = self._socket, None
         if socket is not None:
             await socket.close()
-        if self._reader is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._reader
-            self._reader = None
+        reader, self._reader = self._reader, None
+        if reader is not None:
+            try:
+                await reader
+            except asyncio.CancelledError:
+                pass
+            except Exception as error:
+                # the reader's own failure, surfaced once here rather than raised from close
+                log.exception('the reader of %s failed', self.url)
+                self.unreadable.append(f'the reader failed: {error!r}')
 
     async def reconnect(self, resume: bool = True) -> Hello:
         """Open a new connection to the same address; with `resume`, a seat this client held
@@ -380,10 +436,14 @@ class Client:
                     continue
                 kind = message.get('type')
                 if kind == 'response':
-                    self._answer(message)
+                    try:
+                        self._answer(message)
+                    except Exception as error:      # one bad answer never ends the reader
+                        log.exception('an answer from %s could not be read', self.url)
+                        self.unreadable.append(f'an answer could not be read: {error!r}')
                 elif kind == 'event':
-                    await self._dispatch(Event(str(message.get('topic')), message.get('seq'),
-                                               message.get('data')))
+                    self._dispatch(Event(str(message.get('topic')), message.get('seq'),
+                                         message.get('data')))
         except ConnectionClosed as closed:
             why = f'the connection closed ({closed})'
         finally:
@@ -395,6 +455,8 @@ class Client:
             self._pending.clear()
             for stream in list(self._streams):
                 stream.close()
+            for subscription in list(self._callbacks):
+                subscription._end()
 
     def _answer(self, message: dict[str, Any]) -> None:
         entry = self._pending.pop(message.get('id'), None)
@@ -404,26 +466,27 @@ class Client:
         if future.done():
             return
         error = message.get('error')
-        if error is not None:
+        if error is not None and not isinstance(error, Mapping):
+            # a broken answer fails its own call, and nothing else
+            future.set_exception(ServiceError(
+                'internal', f'the service answered {method} with an error that is not an '
+                f'object: {error!r}', None, {'error': error}, method))
+        elif error is not None:
+            detail = error.get('detail')
             future.set_exception(ServiceError(
                 str(error.get('code', 'internal')), str(error.get('message', '')),
-                error.get('reason'), error.get('detail'), method))
+                error.get('reason'), detail if isinstance(detail, Mapping) else
+                ({} if detail is None else {'detail': detail}), method))
         else:
             future.set_result(message.get('result', {}))
 
-    async def _dispatch(self, event: Event) -> None:
+    def _dispatch(self, event: Event) -> None:
         for stream in list(self._streams):
             if topic_matches(event.topic, stream.patterns):
                 stream._put(event)
         for subscription in list(self._callbacks):
             if topic_matches(event.topic, subscription.patterns):
-                try:
-                    done = subscription.callback(event)
-                    if inspect.isawaitable(done):
-                        await done
-                except Exception as error:    # a caller's function never ends the reader
-                    log.exception('the function called for %s failed', event.topic)
-                    self.unreadable.append(f'callback for {event.topic} failed: {error!r}')
+                subscription._put(event)
 
     # -- requests and events ---------------------------------------------------------------
 
@@ -468,7 +531,10 @@ class Client:
            callback: Callable[[Event], Awaitable[Any] | Any]) -> Subscription:
         """Call `callback(event)` for each event whose topic matches `topics` (a name, a
         pattern, or a tuple of them; an empty tuple matches every event). An async function is
-        awaited. A function that raises is noted in `unreadable` and keeps its subscription."""
+        awaited. The function runs in a task of its own, one event at a time in order, so it
+        may call the client; a plain function runs on the event loop and should be quick
+        (`Subscription`). A function that raises is noted in `unreadable` and keeps its
+        subscription."""
         patterns = (topics,) if isinstance(topics, str) else tuple(topics)
         subscription = Subscription(self, patterns, callback)
         self._callbacks.add(subscription)
@@ -505,44 +571,40 @@ class Client:
         return result
 
     # -- the agent seat --------------------------------------------------------------------
-    # Each needs a station whose control service has the agent seat; on one without it the
-    # service answers `unknown_method`. The params are passed as given.
+    # Each sends one of the agent seat's methods, with the params given and nothing checked
+    # here. They are answered on a station with the agent seat; see the protocol description
+    # for their params and answers. Any other station answers `unknown_method`.
 
     async def seat_hand_off(self, to: str, level: int, scope: str | Mapping[str, Any],
                             stop_on: list[str] | None = None, **params: Any) -> dict[str, Any]:
-        """`seat.hand_off` (needs a station with the agent seat; from the person holding the
-        seat): hand the seat to the connected agent client `to` at `level` (0 to 3, at most both
-        ceilings), for `scope` (this run, a series, or until taken back), stopping on
-        `stop_on` (such as any pre-run warning, or every review hold). Further params go as
-        given."""
+        """Send `seat.hand_off` with `to`, `level`, `scope`, `stop_on` when given, and any
+        further params, as given. On a station with the agent seat; see the protocol
+        description."""
         params.update(to=to, level=level, scope=scope)
         if stop_on is not None:
             params['stop_on'] = stop_on
         return await self.call('seat.hand_off', params)
 
     async def seat_take_back(self, **params: Any) -> dict[str, Any]:
-        """`seat.take_back` (needs a station with the agent seat; from any person connection):
-        take the seat back from an agent, with no agent consent; a live run keeps running under
-        the person."""
+        """Send `seat.take_back` with the params given. On a station with the agent seat; see
+        the protocol description."""
         return await self.call('seat.take_back', params)
 
     async def seat_request(self, **params: Any) -> dict[str, Any]:
-        """`seat.request` (needs a station with the agent seat; from an agent at level 3): ask
-        a person to approve a run or a series on the module's configured setup, which the
-        request binds by digest with its pre-run checks. Params go as given (such as `module`
-        and, for a series, its `runs`)."""
+        """Send `seat.request` with the params given. On a station with the agent seat; see
+        the protocol description."""
         return await self.call('seat.request', params)
 
     async def seat_approve(self, request: Any, **params: Any) -> dict[str, Any]:
-        """`seat.approve` (needs a station with the agent seat; a person connection only):
-        approve the request named `request`."""
+        """Send `seat.approve` with `request` and any further params, as given. On a station
+        with the agent seat; see the protocol description."""
         params['request'] = request
         return await self.call('seat.approve', params)
 
     async def seat_decline(self, request: Any, reason: str | None = None,
                            **params: Any) -> dict[str, Any]:
-        """`seat.decline` (needs a station with the agent seat; a person connection only):
-        decline the request named `request`, with the person's `reason` when given."""
+        """Send `seat.decline` with `request`, `reason` when given, and any further params, as
+        given. On a station with the agent seat; see the protocol description."""
         params['request'] = request
         if reason is not None:
             params['reason'] = reason
@@ -550,16 +612,16 @@ class Client:
 
     async def seat_why(self, request: Any, question: str | None = None,
                        **params: Any) -> dict[str, Any]:
-        """`seat.why` (needs a station with the agent seat; a person connection only): ask the
-        agent why, about the request named `request`, in the person's `question` when given."""
+        """Send `seat.why` with `request`, `question` when given, and any further params, as
+        given. On a station with the agent seat; see the protocol description."""
         params['request'] = request
         if question is not None:
             params['question'] = question
         return await self.call('seat.why', params)
 
     async def seat_setup_ready(self, **params: Any) -> dict[str, Any]:
-        """`seat.setup_ready` (needs a station with the agent seat; a person's seat verb): say
-        the setup is ready (Gate 2). Any channel or station change clears it."""
+        """Send `seat.setup_ready` with the params given. On a station with the agent seat;
+        see the protocol description."""
         return await self.call('seat.setup_ready', params)
 
     # -- the analysis service --------------------------------------------------------------
