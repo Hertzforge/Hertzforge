@@ -30,12 +30,21 @@ fn no_driver() -> FixedScanner {
 }
 
 async fn service() -> (Arc<Service>, SocketAddr, SocketAddr) {
-    let svc = Service::with_options(options(
+    let (svc, people, agents, _) = service_in().await;
+    (svc, people, agents)
+}
+
+/// As [`service`], with the service's data root (made).
+async fn service_in() -> (Arc<Service>, SocketAddr, SocketAddr, std::path::PathBuf) {
+    let opts = options(
         no_driver(),
         4.0,
         Duration::from_secs(30),
         Duration::from_secs(5),
-    ));
+    );
+    let root = opts.data_root.clone();
+    std::fs::create_dir_all(&root).unwrap();
+    let svc = Service::with_options(opts);
     svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
     let people = serve(svc.clone()).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -45,7 +54,7 @@ async fn service() -> (Arc<Service>, SocketAddr, SocketAddr) {
         svc.clone(),
         AgentClient::for_tests(AGENT, Level::Run),
     ));
-    (svc, people, agents)
+    (svc, people, agents, root)
 }
 
 fn manual(full_level_s: f64) -> Value {
@@ -430,4 +439,92 @@ async fn a_review_hold_meets_the_hold_stop_condition_at_call_time() {
     assert_eq!(e["detail"]["condition"], "hold");
     p.ok("seat.take_back", json!({})).await;
     p.ok("random.abort", json!({})).await;
+}
+
+/// `params` with `value` at the dotted member path `at`.
+fn params_at(at: &str, value: &str) -> Value {
+    let mut v = json!({});
+    let mut cur = &mut v;
+    let parts: Vec<&str> = at.split('.').collect();
+    for k in &parts[..parts.len() - 1] {
+        cur[*k] = json!({});
+        cur = &mut cur[*k];
+    }
+    cur[parts[parts.len() - 1]] = json!(value);
+    v
+}
+
+/// Every file or folder member an agent can send, in each form that leaves the data
+/// root, is refused `path_outside_data_root`; one inside it passes the gate.
+async fn every_path_form(form: &str) {
+    let (_svc, people, agents, root) = service_in().await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agents).await;
+    configured(&mut p, &manual(600.0)).await;
+    connected(&mut p).await;
+    hand_off(&mut p, 3, "until_taken_back", json!([])).await;
+    let outside = std::env::temp_dir().join(format!("sds-seat-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("key.txt"), "secret").unwrap();
+    let path = match form {
+        "absolute" => outside.join("key.txt"),
+        "dotdot" => root
+            .join("..")
+            .join(outside.file_name().unwrap())
+            .join("key.txt"),
+        _ => {
+            let link = root.join("out");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            link.join("key.txt")
+        }
+    };
+    let path = path.to_str().unwrap().to_owned();
+    let mut missed = Vec::new();
+    for (method, member) in sds_control::seat_protected::PATH_FORMS {
+        let want = if method.starts_with("laws.") {
+            "person_only"
+        } else {
+            "path_outside_data_root"
+        };
+        let r = a.call(method, params_at(member, &path)).await;
+        if r["error"]["reason"] != want {
+            missed.push(format!("{method} {member}: {r}"));
+        }
+        // Inside the root the gate lets it through (the method may still refuse it).
+        if want == "path_outside_data_root" {
+            let inside = root.join("sets").join("x.json");
+            let r = a
+                .call(method, params_at(member, inside.to_str().unwrap()))
+                .await;
+            if r["error"]["reason"] == "path_outside_data_root" {
+                missed.push(format!("{method} {member} inside the root: {r}"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{form}:\n{}", missed.join("\n"));
+    // Nothing the agent read came back: the outside file's words are in no answer.
+    assert!(
+        !a.events
+            .iter()
+            .any(|e| e.data().to_string().contains("secret")),
+        "an event carried the outside file"
+    );
+    let _ = std::fs::remove_dir_all(&outside);
+    p.ok("seat.take_back", json!({})).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_absolute_path_outside_the_data_root_is_refused_in_every_form() {
+    every_path_form("absolute").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_path_climbing_out_of_the_data_root_is_refused_in_every_form() {
+    every_path_form("dotdot").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_symlink_out_of_the_data_root_is_refused_in_every_form() {
+    every_path_form("symlink").await;
 }

@@ -486,13 +486,6 @@ pub const TABLE: &[Method] = &[
 /// first, as `laws.import` does, in every module's route.
 pub const PERSON_PARAMS: &[(&str, &str)] = &[("laws.check", "path")];
 
-/// Methods that write where their `path` member says: an agent's call must name a
-/// place under the service's data or records root.
-pub const WRITE_PATHS: &[(&str, &str)] = &[
-    ("mimo_random.identification.save", "path"),
-    ("mimo_mixed.identification.save", "path"),
-];
-
 /// A run-class call that changes the setup at a review hold when it carries the
 /// named parameter (not null): going on past warnings with an acknowledgement, or
 /// another law. Refused to an agent at every level, `hold_change`.
@@ -501,14 +494,6 @@ pub const HOLD_CHANGES: &[(&str, &str)] = &[
     ("mimo_sine.proceed", "acknowledge"),
     ("mimo_random.iterate_prediction", "law"),
 ];
-
-/// `path` is absolute, has no `..` part, and lies under one of `roots`.
-pub fn under_any(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
-    use std::path::Component;
-    path.is_absolute()
-        && !path.components().any(|c| matches!(c, Component::ParentDir))
-        && roots.iter().any(|r| path.starts_with(r))
-}
 
 /// The module's pre-run checks have warnings: the last setup's answer
 /// (`warnings`, `validation.warnings`), or the module's state now (its top-level
@@ -999,17 +984,6 @@ mod tests {
                 "{m} writes a store"
             );
         }
-    }
-
-    #[test]
-    fn a_write_path_must_lie_under_a_root() {
-        let roots = [std::path::PathBuf::from("/data/hf")];
-        let ok = |p: &str| under_any(std::path::Path::new(p), &roots);
-        assert!(ok("/data/hf/id/set1"));
-        assert!(!ok("/data/hfx/set1"), "a sibling with the same prefix");
-        assert!(!ok("/data/hf/../etc"), "no parent parts");
-        assert!(!ok("relative/set1"));
-        assert!(!ok("/etc/set1"));
     }
 
     #[test]

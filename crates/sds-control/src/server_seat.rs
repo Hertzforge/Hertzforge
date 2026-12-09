@@ -150,7 +150,6 @@ impl Service {
                 json!({"method": method, "class": entry.class.name()}),
             ));
         }
-        self.write_path_check(method, params)?;
         let class = seat::call_class(entry, params);
         if class == Class::Prepare && !flags.person_approved {
             let fields = self.protected_changes(method, params).await;
@@ -190,7 +189,9 @@ impl Service {
                 suspended: held.and_then(|a| a.suspended),
             }
         };
-        seat::decide(method, class, params, standing).map(|()| class)
+        seat::decide(method, class, params, standing)?;
+        self.path_check(method, params)?;
+        Ok(class)
     }
 
     /// The stop condition `warning`, at call time: an agent's run-class call while
@@ -269,31 +270,27 @@ impl Service {
         }
     }
 
-    /// An agent's call of a method that writes where its `path` says must name a
-    /// place under the service's data root or records root.
-    fn write_path_check(
-        &self,
-        method: &str,
-        params: &Map<String, Value>,
-    ) -> Result<(), MethodError> {
-        let Some((_, key)) = seat::WRITE_PATHS.iter().find(|(m, _)| *m == method) else {
-            return Ok(());
-        };
-        let Some(path) = params.get(*key).and_then(Value::as_str) else {
-            return Ok(());
-        };
+    /// Every file or folder an agent's call names, read or written, must resolve
+    /// inside the service's data root or records root ([`seat_protected::PATH_KEYS`]).
+    fn path_check(&self, method: &str, params: &Map<String, Value>) -> Result<(), MethodError> {
         let roots = [self.opts.data_root.clone(), self.opts.records_root()];
-        if seat::under_any(std::path::Path::new(path), &roots) {
+        let outside: Vec<(String, String)> =
+            seat_protected::path_values(&Value::Object(params.clone()))
+                .into_iter()
+                .filter(|(_, p)| !seat_protected::inside_roots(std::path::Path::new(p), &roots))
+                .collect();
+        let Some((member, path)) = outside.first() else {
             return Ok(());
-        }
+        };
         Err(seat::refuse(
             "path_outside_data_root",
             format!(
-                "An agent client may write only under the service's data folder ({}); {path} \
-                 is not.",
+                "An agent client may name files only inside the service's data folder ({}); \
+                 {member} ({path}) is not.",
                 roots[0].display()
             ),
-            json!({"method": method, "param": key, "path": path}),
+            json!({"method": method, "param": member, "path": path,
+                   "params": outside.iter().map(|(m, _)| m.clone()).collect::<Vec<_>>()}),
         ))
     }
 

@@ -389,6 +389,101 @@ pub fn table_changes(before: &[Value], after: &[Value]) -> Vec<String> {
     fields
 }
 
+/// The members that name a file or folder, read or written, wherever they appear in
+/// an agent's params (at any depth, a string or a list of strings). Each must resolve
+/// inside the service's data root or records root: absolute, no `..`, and the
+/// nearest part that exists canonicalized (so a symlink out of the root is out), or
+/// the call is refused `path_outside_data_root`. A person's calls are not checked.
+/// An import's errors echo what it read, so reading counts as much as writing.
+pub const PATH_KEYS: &[&str] = &["path", "folder", "pair_path"];
+
+/// Where those members are, method by method, from reading every handler that
+/// takes one (for the reader and for `tests/agent_seat_fixes.rs`, which sends each).
+pub const PATH_FORMS: &[(&str, &str)] = &[
+    ("laws.import", "path"),                           // the law file copied in
+    ("laws.check", "path"),                            // imports the file first, every route
+    ("mimo_random.identification.save", "path"),       // writes the set
+    ("mimo_random.identification.load", "path"),       // reads the set
+    ("mimo_mixed.identification.save", "path"),        // writes the set
+    ("mimo_mixed.identification.load", "path"),        // reads the set
+    ("mimo_random.reference.import", "path"),          // the reference file, and `pair_path`
+    ("mimo_random.reference.validate", "path"),        // the reference file
+    ("mimo_mixed.reference.import", "path"),           // the reference file, and `pair_path`
+    ("mimo_mixed.reference.validate", "path"),         // the reference file
+    ("mimo_random.setup", "setup.reference.path"),     // a file reference
+    ("mimo_mixed.configure", "config.reference.path"), // a file reference
+    ("srs.target.import", "path"),                     // the target file
+    ("srs.table.import", "path"),                      // the table file
+    ("sine.profile.import", "path"),                   // the profile file
+    ("sine.profile.validate", "path"),                 // the profile file
+    ("twr.reference.import", "path"),                  // the reference file
+    ("twr.configure", "config.reference.path"),        // the reference's file
+    ("mimo_twr.reference.import", "path"),             // the reference folder
+    ("playback.configure", "config.folder"),           // the recording played back
+];
+
+/// Every member of `params` named in [`PATH_KEYS`], by path, with its value(s).
+pub fn path_values(params: &Value) -> Vec<(String, String)> {
+    fn walk(v: &Value, at: &str, out: &mut Vec<(String, String)>) {
+        match v {
+            Value::Object(m) => {
+                for (k, x) in m {
+                    let here = if at.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{at}.{k}")
+                    };
+                    if PATH_KEYS.contains(&k.as_str()) {
+                        match x {
+                            Value::String(s) => out.push((here.clone(), s.clone())),
+                            Value::Array(a) => out.extend(
+                                a.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(|s| (here.clone(), s.to_owned())),
+                            ),
+                            _ => {}
+                        }
+                    }
+                    walk(x, &here, out);
+                }
+            }
+            Value::Array(a) => {
+                for (i, x) in a.iter().enumerate() {
+                    walk(x, &format!("{at}[{i}]"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(params, "", &mut out);
+    out
+}
+
+/// `path` resolves inside one of `roots`: absolute, no `..` part, and its nearest
+/// existing ancestor (itself, when it exists), canonicalized, lies under a
+/// canonicalized root. A symlink out of a root resolves out of it.
+pub fn inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
+    use std::path::Component;
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let mut at = path;
+    let real = loop {
+        if let Ok(r) = at.canonicalize() {
+            break r;
+        }
+        match at.parent() {
+            Some(p) => at = p,
+            None => return false,
+        }
+    };
+    roots
+        .iter()
+        .filter_map(|r| r.canonicalize().ok())
+        .any(|r| real.starts_with(r))
+}
+
 /// The pre-run checks member of a setup's answer: its warnings and validation, or
 /// null.
 pub fn checks_of(answer: &Value) -> Value {
@@ -583,5 +678,44 @@ mod tests {
             table_changes(&before, &after),
             vec!["channels[1]", "channels[1]"]
         );
+    }
+
+    #[test]
+    fn paths_are_found_at_any_depth_and_must_resolve_inside_a_root() {
+        let params = json!({"path": "/a", "config": {"reference": {"path": "/b"}},
+                            "rows": [{"folder": "/c"}], "pair_path": ["/d"], "name": "x"});
+        let mut got = path_values(&params);
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                ("config.reference.path".to_owned(), "/b".to_owned()),
+                ("pair_path".to_owned(), "/d".to_owned()),
+                ("path".to_owned(), "/a".to_owned()),
+                ("rows[0].folder".to_owned(), "/c".to_owned()),
+            ]
+        );
+        let base = std::env::temp_dir().join(format!("sds-seat-paths-{}", std::process::id()));
+        let root = base.join("root");
+        let out = base.join("out");
+        std::fs::create_dir_all(root.join("sets")).unwrap();
+        std::fs::create_dir_all(&out).unwrap();
+        let link = root.join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&out, &link).unwrap();
+        let roots = [root.clone()];
+        assert!(inside_roots(&root.join("sets"), &roots));
+        assert!(
+            inside_roots(&root.join("sets/new/file.json"), &roots),
+            "not yet written"
+        );
+        assert!(!inside_roots(&out, &roots));
+        assert!(!inside_roots(&root.join("sets/../../out"), &roots), "no ..");
+        assert!(!inside_roots(&link.join("x"), &roots), "a symlink out");
+        assert!(
+            !inside_roots(std::path::Path::new("sets/x"), &roots),
+            "relative"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
