@@ -71,6 +71,15 @@ async fn configured(p: &mut Client, config: &Value) -> Value {
     p.ok("random.configure", json!({ "config": config })).await
 }
 
+/// The agent asks for a run of `module`, the person marks the setup ready and approves.
+async fn approved(p: &mut Client, a: &mut Client, module: &str) {
+    let r = a
+        .ok("seat.request", json!({"kind": "run", "module": module}))
+        .await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+}
+
 async fn hand_off(p: &mut Client, level: u8, scope: &str, stop_on: Value) {
     p.ok(
         "seat.hand_off",
@@ -395,6 +404,7 @@ async fn a_run_scope_ends_at_its_runs_end_and_the_log_says_so() {
     configured(&mut p, &manual(600.0)).await;
     connected(&mut p).await;
     hand_off(&mut p, 3, "run", json!([])).await;
+    approved(&mut p, &mut a, "random").await;
     a.ok("random.start", json!({})).await;
     a.ok("random.abort", json!({})).await;
     let e = a.refused("random.start", json!({})).await;
@@ -426,6 +436,7 @@ async fn a_review_hold_meets_the_hold_stop_condition_at_call_time() {
     configured(&mut p, &held).await;
     connected(&mut p).await;
     hand_off(&mut p, 3, "until_taken_back", json!(["hold"])).await;
+    approved(&mut p, &mut a, "random").await;
     a.ok("random.start", json!({})).await;
     loop {
         let st = a.ok("random.state", json!({})).await;
