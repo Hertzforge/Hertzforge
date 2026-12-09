@@ -36,6 +36,8 @@
 //! - [`laws`]: the control-law catalog on the wire.
 //! - [`prerun`]: the pre-run checks a run takes when its identification is done.
 //! - [`server`]: the WebSocket service, loopback only.
+//! - [`seat_setting`], [`seat_admin`]: the agent seat's station setting and its
+//!   admin command.
 //!
 //! Hardware is reached only through `hertzforge-station`, the controller's one
 //! construction point; a run's `source` is `HARDWARE` only on physical NI devices,
@@ -63,7 +65,9 @@ pub mod random;
 pub mod record;
 pub mod recorder;
 pub mod seat;
+pub mod seat_admin;
 pub mod seat_protected;
+pub mod seat_setting;
 pub mod server;
 pub mod session;
 pub mod shock;

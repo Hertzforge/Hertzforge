@@ -1,0 +1,915 @@
+//! The station's agent seat setting (docs/agent-seat.md).
+//!
+//! One file in the station's system configuration folder holds whether the agent
+//! seat is on, the site's ceiling level, the agent listener's address, the installed
+//! agent clients and the Argon2id hash of the Hertzforge admin password. A fresh
+//! install has no file, and no file is off. Only the station-side admin command
+//! (`sds-control seat ...`, [`crate::seat_admin`]) writes it; no protocol method
+//! does, and the service never reads the password hash beyond seeing that one is
+//! there.
+//!
+//! The service honours the file only when it passes the file rules ([`read`]): on
+//! Unix the file and its folder are owned by root and writable by nobody else, and
+//! the file is a plain file, not a link. A file that fails is not honoured, and the
+//! seat is off with the reason said. On Windows the rules that can be read without
+//! the system's access lists are checked (a plain file, the fixed folder); the
+//! folder's access list is not (docs/agent-seat.md).
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::io::Write;
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
+
+/// The setting's file name, in the folder [`SeatPaths`] names.
+pub const FILE: &str = "seat.json";
+/// The append-only audit file beside it: one line per change.
+pub const AUDIT: &str = "seat_audit.log";
+/// The station's self-signed certificate for the agent listener (PEM).
+pub const CERT: &str = "seat_cert.pem";
+/// The certificate's private key (PEM).
+pub const KEY: &str = "seat_key.pem";
+/// The agent listener's address when the administrator names none: loopback, so an
+/// agent box on the network is reached only once the administrator says where.
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8794";
+/// The highest seat level.
+pub const MAX_LEVEL: u8 = 3;
+/// The file format's version.
+pub const VERSION: u64 = 1;
+/// The shortest admin password the command accepts.
+pub const MIN_PASSWORD: usize = 12;
+/// The longest installed client name.
+pub const MAX_NAME: usize = 64;
+
+/// Where the setting lives, and whom its files may belong to.
+#[derive(Debug, Clone)]
+pub struct SeatPaths {
+    dir: PathBuf,
+    /// The owners (Unix user ids) the file and its folder may have: root alone,
+    /// outside the package's own tests.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    owners: Vec<u32>,
+}
+
+impl SeatPaths {
+    /// The station's system configuration folder: macOS
+    /// `/Library/Application Support/Hertzforge`, Windows `C:\ProgramData\Hertzforge`
+    /// (fixed, not read from the environment, which the user who starts the service
+    /// sets), elsewhere `/etc/hertzforge`.
+    pub fn system() -> SeatPaths {
+        let dir = if cfg!(target_os = "macos") {
+            PathBuf::from("/Library/Application Support/Hertzforge")
+        } else if cfg!(windows) {
+            PathBuf::from(r"C:\ProgramData\Hertzforge")
+        } else {
+            PathBuf::from("/etc/hertzforge")
+        };
+        SeatPaths {
+            dir,
+            owners: vec![0],
+        }
+    }
+
+    /// A folder of a test's own, whose files may belong to root or to the folder's
+    /// owner. Only with the `seat-test-folder` feature, which only this package's
+    /// own tests turn on.
+    #[cfg(feature = "seat-test-folder")]
+    pub fn for_tests(dir: impl Into<PathBuf>) -> SeatPaths {
+        let dir = dir.into();
+        let mut owners = vec![0];
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let Ok(m) = std::fs::metadata(&dir) {
+                owners.push(m.uid());
+            }
+        }
+        SeatPaths { dir, owners }
+    }
+
+    /// A folder of a test's own whose files may belong only to `owners`.
+    #[cfg(feature = "seat-test-folder")]
+    pub fn for_tests_owned_by(dir: impl Into<PathBuf>, owners: Vec<u32>) -> SeatPaths {
+        SeatPaths {
+            dir: dir.into(),
+            owners,
+        }
+    }
+
+    /// The paths the command line uses: the system folder, or with the
+    /// `seat-test-folder` feature the folder `HERTZFORGE_SEAT_TEST_FOLDER` names.
+    pub fn for_command_line() -> SeatPaths {
+        #[cfg(feature = "seat-test-folder")]
+        if let Some(dir) = std::env::var_os("HERTZFORGE_SEAT_TEST_FOLDER") {
+            return SeatPaths::for_tests(dir);
+        }
+        SeatPaths::system()
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+    pub fn file(&self) -> PathBuf {
+        self.dir.join(FILE)
+    }
+    pub fn audit(&self) -> PathBuf {
+        self.dir.join(AUDIT)
+    }
+    pub fn cert(&self) -> PathBuf {
+        self.dir.join(CERT)
+    }
+    pub fn key(&self) -> PathBuf {
+        self.dir.join(KEY)
+    }
+}
+
+/// An installed agent client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstalledClient {
+    pub name: String,
+    /// The SHA-256 of its certificate (DER), 64 lowercase hex digits.
+    pub sha256: String,
+    /// Its own ceiling level, 0 to 3.
+    pub ceiling: u8,
+}
+
+/// The setting as the file holds it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Setting {
+    pub enabled: bool,
+    pub site_ceiling: u8,
+    pub listen: SocketAddr,
+    pub clients: Vec<InstalledClient>,
+    /// The PHC string of the admin password's Argon2id hash, `None` before the
+    /// first `set-password`.
+    pub admin_password: Option<String>,
+}
+
+// Written by hand so the hash never reaches a log through `{:?}`.
+impl std::fmt::Debug for Setting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Setting")
+            .field("enabled", &self.enabled)
+            .field("site_ceiling", &self.site_ceiling)
+            .field("listen", &self.listen)
+            .field("clients", &self.clients)
+            .field(
+                "admin_password",
+                &self.admin_password.as_ref().map(|_| "set"),
+            )
+            .finish()
+    }
+}
+
+impl Default for Setting {
+    fn default() -> Self {
+        Setting {
+            enabled: false,
+            site_ceiling: 0,
+            listen: DEFAULT_LISTEN.parse().expect("the default address parses"),
+            clients: Vec::new(),
+            admin_password: None,
+        }
+    }
+}
+
+impl Setting {
+    /// The file's text.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "version": VERSION,
+            "enabled": self.enabled,
+            "site_ceiling": self.site_ceiling,
+            "listen": self.listen.to_string(),
+            "clients": self.clients.iter().map(|c| json!({
+                "name": c.name, "sha256": c.sha256, "ceiling": c.ceiling,
+            })).collect::<Vec<_>>(),
+            "admin_password": self.admin_password,
+        })
+    }
+
+    /// The setting a file's text holds, every member checked; unknown members are
+    /// refused, so nothing the service does not read can ride in the file.
+    pub fn parse(text: &str) -> Result<Setting, String> {
+        let v: Value =
+            serde_json::from_str(text).map_err(|e| format!("it is not readable JSON: {e}"))?;
+        let o = v.as_object().ok_or("it is not a JSON object")?;
+        const KNOWN: [&str; 6] = [
+            "version",
+            "enabled",
+            "site_ceiling",
+            "listen",
+            "clients",
+            "admin_password",
+        ];
+        if let Some(k) = o.keys().find(|k| !KNOWN.contains(&k.as_str())) {
+            return Err(format!(
+                "it has a member this version does not read: \"{k}\""
+            ));
+        }
+        if o.get("version").and_then(Value::as_u64) != Some(VERSION) {
+            return Err(format!("its version is not {VERSION}"));
+        }
+        let enabled = o
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or("\"enabled\" is not true or false")?;
+        let site_ceiling = level(o.get("site_ceiling"), "site_ceiling")?;
+        let listen = o
+            .get("listen")
+            .and_then(Value::as_str)
+            .ok_or("\"listen\" is not an address")?;
+        let listen: SocketAddr = listen
+            .parse()
+            .map_err(|_| format!("\"listen\" ({listen}) is not an address and port"))?;
+        let mut clients: Vec<InstalledClient> = Vec::new();
+        for c in o
+            .get("clients")
+            .and_then(Value::as_array)
+            .ok_or("\"clients\" is not a list")?
+        {
+            let c = c.as_object().ok_or("a client is not an object")?;
+            if let Some(k) = c
+                .keys()
+                .find(|k| !["name", "sha256", "ceiling"].contains(&k.as_str()))
+            {
+                return Err(format!(
+                    "a client has a member this version does not read: \"{k}\""
+                ));
+            }
+            let name = c
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("a client has no name")?;
+            check_name(name)?;
+            let sha = c
+                .get("sha256")
+                .and_then(Value::as_str)
+                .ok_or_else(|| format!("client \"{name}\" has no sha256"))?;
+            if sha.len() != 64
+                || !sha
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            {
+                return Err(format!(
+                    "client \"{name}\": sha256 is not 64 lowercase hex digits"
+                ));
+            }
+            let ceiling = level(c.get("ceiling"), "ceiling")?;
+            if clients.iter().any(|x| x.name == name) {
+                return Err(format!("client \"{name}\" is installed twice"));
+            }
+            if clients.iter().any(|x| x.sha256 == sha) {
+                return Err(format!(
+                    "client \"{name}\": its certificate is installed twice"
+                ));
+            }
+            clients.push(InstalledClient {
+                name: name.to_owned(),
+                sha256: sha.to_owned(),
+                ceiling,
+            });
+        }
+        let admin_password = match o.get("admin_password") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => {
+                let h = argon2::password_hash::PasswordHash::new(s)
+                    .map_err(|_| "\"admin_password\" is not a password hash")?;
+                if h.algorithm.as_str() != "argon2id" {
+                    return Err("\"admin_password\" is not an Argon2id hash".into());
+                }
+                Some(s.clone())
+            }
+            Some(_) => return Err("\"admin_password\" is not a password hash".into()),
+        };
+        Ok(Setting {
+            enabled,
+            site_ceiling,
+            listen,
+            clients,
+            admin_password,
+        })
+    }
+}
+
+fn level(v: Option<&Value>, what: &str) -> Result<u8, String> {
+    match v.and_then(Value::as_u64) {
+        Some(n) if n <= u64::from(MAX_LEVEL) => Ok(n as u8),
+        _ => Err(format!("\"{what}\" is not a level from 0 to {MAX_LEVEL}")),
+    }
+}
+
+/// An installed client's name: 1 to 64 printable characters, no control
+/// characters (it reaches run logs and the audit file).
+pub fn check_name(name: &str) -> Result<(), String> {
+    if name.trim().is_empty() || name.chars().count() > MAX_NAME {
+        return Err(format!("a client name has 1 to {MAX_NAME} characters"));
+    }
+    if name.chars().any(char::is_control) {
+        return Err("a client name has no control characters".into());
+    }
+    Ok(())
+}
+
+/// The SHA-256 of a certificate's DER bytes, 64 lowercase hex digits.
+pub fn fingerprint(der: &[u8]) -> String {
+    Sha256::digest(der)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A fingerprint as an administrator may type it (upper or lower case, with or
+/// without colons or spaces), as the setting holds it.
+pub fn normalize_fingerprint(text: &str) -> Result<String, String> {
+    let hex: String = text
+        .chars()
+        .filter(|c| !matches!(c, ':' | ' '))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(hex)
+    } else {
+        Err(format!(
+            "\"{text}\" is not a SHA-256 fingerprint (64 hex digits, colons allowed)"
+        ))
+    }
+}
+
+/// The Argon2id hash of `password`, as a PHC string.
+pub fn hash_password(password: &str) -> Result<String, String> {
+    use argon2::password_hash::{rand_core::OsRng, PasswordHasher, SaltString};
+    let salt = SaltString::generate(&mut OsRng);
+    argon2::Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| format!("the password could not be hashed: {e}"))
+}
+
+/// Whether `password` is the one `hash` was made from.
+pub fn verify_password(hash: &str, password: &str) -> bool {
+    use argon2::password_hash::{PasswordHash, PasswordVerifier};
+    match PasswordHash::new(hash) {
+        Ok(h) => argon2::Argon2::default()
+            .verify_password(password.as_bytes(), &h)
+            .is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Why a file is not honoured, when the file rules refuse it: the owner, the mode
+/// and the kind of the file and of its folder.
+fn check_rules(paths: &SeatPaths, path: &Path, what: &str) -> Result<(), String> {
+    let m = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("its {what} {} cannot be read: {e}", path.display()))?;
+    if m.file_type().is_symlink() {
+        return Err(format!("its {what} {} is a link", path.display()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if !paths.owners.contains(&m.uid()) {
+            return Err(format!(
+                "its {what} {} is owned by user {}, not by root",
+                path.display(),
+                m.uid()
+            ));
+        }
+        if m.mode() & 0o022 != 0 {
+            return Err(format!(
+                "its {what} {} can be written by its group or by others (mode {:o})",
+                path.display(),
+                m.mode() & 0o7777
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = paths;
+    Ok(())
+}
+
+/// The setting, if the file is there and passes the file rules. `Ok(None)`: no
+/// file (the seat is off). `Err`: a file that is not honoured, and why.
+pub fn read(paths: &SeatPaths) -> Result<Option<Setting>, String> {
+    let file = paths.file();
+    match std::fs::symlink_metadata(&file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{} cannot be read: {e}", file.display())),
+        Ok(m) if m.file_type().is_symlink() || !m.is_file() => {
+            return Err(format!("{} is not a plain file", file.display()))
+        }
+        Ok(_) => {}
+    }
+    check_rules(paths, paths.dir(), "folder")?;
+    check_rules(paths, &file, "file")?;
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
+    Setting::parse(&text)
+        .map(Some)
+        .map_err(|e| format!("{} is not a seat setting: {e}", file.display()))
+}
+
+/// The setting as the service honours it: what agents and run records see. It
+/// holds no password hash.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeatSummary {
+    /// On: the file is there, passes the rules, says enabled and has an admin
+    /// password.
+    pub enabled: bool,
+    /// The site's ceiling level; 0 while off.
+    pub site_ceiling: u8,
+    /// The agent listener's address while on.
+    pub listen: Option<SocketAddr>,
+    /// The installed clients while on (none while off).
+    pub clients: Vec<InstalledClient>,
+    /// Why a setting file there is not honoured, in words.
+    pub problem: Option<String>,
+}
+
+impl Default for SeatSummary {
+    fn default() -> Self {
+        SeatSummary::off(None)
+    }
+}
+
+impl SeatSummary {
+    pub fn off(problem: Option<String>) -> SeatSummary {
+        SeatSummary {
+            enabled: false,
+            site_ceiling: 0,
+            listen: None,
+            clients: Vec::new(),
+            problem,
+        }
+    }
+
+    /// What [`read`] gave, as the service honours it.
+    pub fn of(read: Result<Option<Setting>, String>) -> SeatSummary {
+        match read {
+            Ok(None) => SeatSummary::off(None),
+            Err(why) => SeatSummary::off(Some(format!(
+                "the station's seat setting is not honoured: {why}"
+            ))),
+            Ok(Some(s)) if !s.enabled => SeatSummary::off(None),
+            Ok(Some(s)) if s.admin_password.is_none() => SeatSummary::off(Some(
+                "the station's seat setting is not honoured: it is enabled but has no admin \
+                 password"
+                    .into(),
+            )),
+            Ok(Some(s)) => SeatSummary {
+                enabled: true,
+                site_ceiling: s.site_ceiling,
+                listen: Some(s.listen),
+                clients: s.clients,
+                problem: None,
+            },
+        }
+    }
+
+    /// The installed client a certificate's fingerprint names, while on.
+    pub fn client(&self, sha256: &str) -> Option<&InstalledClient> {
+        if !self.enabled {
+            return None;
+        }
+        self.clients.iter().find(|c| c.sha256 == sha256)
+    }
+
+    /// The run log's words for the setting.
+    pub fn words(&self) -> String {
+        if self.enabled {
+            let n = self.clients.len();
+            format!(
+                "agent seat: on, site ceiling {}, {n} installed client{}",
+                self.site_ceiling,
+                if n == 1 { "" } else { "s" }
+            )
+        } else {
+            match &self.problem {
+                Some(p) => format!("agent seat: off ({p})"),
+                None => "agent seat: off".into(),
+            }
+        }
+    }
+
+    /// The setting's facts, for a run log entry's `data` and the `seat.setting`
+    /// event: never a fingerprint or the password hash. `by` is null: the setting
+    /// is no client's command.
+    pub fn facts(&self) -> Value {
+        let mut m = Map::new();
+        m.insert("action".into(), "seat_setting".into());
+        m.insert("enabled".into(), self.enabled.into());
+        m.insert("site_ceiling".into(), self.site_ceiling.into());
+        m.insert("clients".into(), self.clients.len().into());
+        m.insert("problem".into(), json!(self.problem));
+        m.insert("by".into(), Value::Null);
+        Value::Object(m)
+    }
+}
+
+/// The setting as the service last read it, shared with every run's record
+/// (`crate::record::RecordOptions::seat`), and the folder it is read from.
+#[derive(Clone, Default)]
+pub struct SeatLive(Arc<RwLock<SeatSummary>>, Arc<std::sync::OnceLock<PathBuf>>);
+
+impl SeatLive {
+    pub fn new() -> SeatLive {
+        SeatLive::default()
+    }
+
+    pub fn get(&self) -> SeatSummary {
+        match self.0.read() {
+            Ok(s) => s.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    pub fn set(&self, summary: SeatSummary) {
+        match self.0.write() {
+            Ok(mut s) => *s = summary,
+            Err(p) => *p.into_inner() = summary,
+        }
+    }
+
+    /// Name the folder the setting is read from (once; later calls change nothing).
+    pub fn set_folder(&self, dir: &Path) {
+        let _ = self
+            .1
+            .set(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_owned()));
+    }
+
+    /// Whether `text`, read as a path, names the setting's folder or anything in it
+    /// (a link or `..` that leads there included). No protocol method reads or
+    /// writes there: not the setting, its audit file or the station's key.
+    pub fn guards(&self, text: &str) -> bool {
+        let Some(dir) = self.1.get() else {
+            return false;
+        };
+        let path = Path::new(text);
+        // The longest part of the path that exists, resolved; the rest as written.
+        let mut head = path.to_path_buf();
+        let mut tail = Vec::new();
+        let resolved = loop {
+            if let Ok(c) = std::fs::canonicalize(&head) {
+                break Some(c);
+            }
+            match (head.file_name().map(|n| n.to_owned()), head.parent()) {
+                (Some(name), Some(parent)) => {
+                    tail.push(name);
+                    head = parent.to_path_buf();
+                }
+                _ => break None,
+            }
+        };
+        let full = match resolved {
+            Some(mut c) => {
+                for part in tail.iter().rev() {
+                    c.push(part);
+                }
+                c
+            }
+            None => path.to_path_buf(),
+        };
+        full.starts_with(dir) || path.starts_with(dir)
+    }
+}
+
+impl std::fmt::Debug for SeatLive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("SeatLive").field(&self.get()).finish()
+    }
+}
+
+// Two handles are equal when they share one setting.
+impl PartialEq for SeatLive {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// Write `bytes` to `path` through a temporary file in the same folder and a
+/// rename, so a reader sees the old file or the new one whole. On Unix the file has
+/// mode `mode`.
+pub fn write_atomic(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let tmp = dir.join(format!(
+        ".{}.{}.tmp",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("seat"),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let result = (|| {
+        let mut f = opts.open(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(mode))?;
+        }
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Write the setting file (mode 0644: the service reads it as any user).
+pub fn write(paths: &SeatPaths, setting: &Setting) -> std::io::Result<()> {
+    let mut text = serde_json::to_string_pretty(&setting.to_json())?;
+    text.push('\n');
+    write_atomic(&paths.file(), text.as_bytes(), 0o644)
+}
+
+/// `unix` seconds as `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn utc_iso(unix: f64) -> String {
+    let s = crate::random::record::utc_stamp(unix);
+    format!(
+        "{}-{}-{}T{}:{}:{}Z",
+        &s[0..4],
+        &s[4..6],
+        &s[6..8],
+        &s[9..11],
+        &s[11..13],
+        &s[13..15]
+    )
+}
+
+/// Append one line to the audit file: the UTC time, the OS account and the change,
+/// separated by tabs. The file is only ever opened to append.
+pub fn append_audit(paths: &SeatPaths, account: &str, change: &str) -> std::io::Result<()> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0);
+    let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+    let line = format!("{}\t{}\t{}\n", utc_iso(now), clean(account), clean(change));
+    let mut opts = std::fs::OpenOptions::new();
+    opts.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o644);
+    }
+    let mut f = opts.open(paths.audit())?;
+    f.write_all(line.as_bytes())?;
+    f.sync_all()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "sds-seat-unit-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        dir
+    }
+
+    fn on(paths: &SeatPaths) -> Setting {
+        let s = Setting {
+            enabled: true,
+            site_ceiling: 2,
+            clients: vec![InstalledClient {
+                name: "bench box".into(),
+                sha256: "ab".repeat(32),
+                ceiling: 1,
+            }],
+            admin_password: Some(hash_password("a long admin password").unwrap()),
+            ..Setting::default()
+        };
+        write(paths, &s).unwrap();
+        s
+    }
+
+    #[test]
+    fn no_file_is_off() {
+        let dir = scratch("none");
+        let paths = SeatPaths::for_tests(&dir);
+        assert_eq!(read(&paths).unwrap(), None);
+        let s = SeatSummary::of(read(&paths));
+        assert!(!s.enabled);
+        assert_eq!(s.site_ceiling, 0);
+        assert_eq!(s.problem, None);
+        assert_eq!(s.words(), "agent seat: off");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_good_file_is_on_and_round_trips() {
+        let dir = scratch("good");
+        let paths = SeatPaths::for_tests(&dir);
+        let s = on(&paths);
+        assert_eq!(read(&paths).unwrap(), Some(s.clone()));
+        let summary = SeatSummary::of(read(&paths));
+        assert!(summary.enabled);
+        assert_eq!(summary.site_ceiling, 2);
+        assert_eq!(summary.clients.len(), 1);
+        assert_eq!(
+            summary.words(),
+            "agent seat: on, site ceiling 2, 1 installed client"
+        );
+        let facts = summary.facts().to_string();
+        assert!(!facts.contains(&"ab".repeat(32)), "no fingerprint: {facts}");
+        assert!(!facts.contains("argon2"), "no hash: {facts}");
+        assert!(!format!("{s:?}").contains("argon2"), "Debug hides the hash");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn enabled_without_a_password_hash_is_refused() {
+        let dir = scratch("nohash");
+        let paths = SeatPaths::for_tests(&dir);
+        let s = Setting {
+            enabled: true,
+            site_ceiling: 3,
+            ..Setting::default()
+        };
+        write(&paths, &s).unwrap();
+        let summary = SeatSummary::of(read(&paths));
+        assert!(!summary.enabled, "{summary:?}");
+        assert_eq!(summary.site_ceiling, 0);
+        assert!(summary.problem.unwrap().contains("no admin password"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_others_can_write_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        for mode in [0o664, 0o646, 0o666] {
+            let dir = scratch("mode");
+            let paths = SeatPaths::for_tests(&dir);
+            on(&paths);
+            std::fs::set_permissions(paths.file(), std::fs::Permissions::from_mode(mode)).unwrap();
+            let why = read(&paths).unwrap_err();
+            assert!(
+                why.contains("can be written by its group or by others"),
+                "{why}"
+            );
+            assert!(!SeatSummary::of(read(&paths)).enabled);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_others_can_write_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("dirmode");
+        let paths = SeatPaths::for_tests(&dir);
+        on(&paths);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let why = read(&paths).unwrap_err();
+        assert!(why.contains("folder"), "{why}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_not_owned_by_root_is_refused() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = scratch("owner");
+        let mine = std::fs::metadata(&dir).unwrap().uid();
+        assert_ne!(mine, 0, "the test runs as a user who is not root");
+        // The system rule: root alone. The file and folder are the test user's.
+        let paths = SeatPaths::for_tests_owned_by(&dir, vec![0]);
+        on(&SeatPaths::for_tests(&dir));
+        let why = read(&paths).unwrap_err();
+        assert!(why.contains("not by root"), "{why}");
+        assert!(!SeatSummary::of(read(&paths)).enabled);
+        assert!(SeatPaths::system().owners == vec![0]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_refused() {
+        let dir = scratch("link");
+        let elsewhere = scratch("link-target");
+        let paths = SeatPaths::for_tests(&dir);
+        on(&SeatPaths::for_tests(&elsewhere));
+        std::os::unix::fs::symlink(elsewhere.join(FILE), paths.file()).unwrap();
+        let why = read(&paths).unwrap_err();
+        assert!(why.contains("not a plain file"), "{why}");
+        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(elsewhere).unwrap();
+    }
+
+    #[test]
+    fn a_malformed_or_padded_file_is_refused() {
+        let good = Setting {
+            admin_password: Some(hash_password("a long admin password").unwrap()),
+            ..Setting::default()
+        }
+        .to_json();
+        type Edit = Box<dyn Fn(&mut Value)>;
+        let cases: Vec<(&str, Edit)> = vec![
+            ("version", Box::new(|v| v["version"] = json!(2))),
+            ("does not read", Box::new(|v| v["extra"] = json!(true))),
+            ("site_ceiling", Box::new(|v| v["site_ceiling"] = json!(4))),
+            ("listen", Box::new(|v| v["listen"] = json!("nowhere"))),
+            ("enabled", Box::new(|v| v["enabled"] = json!("yes"))),
+            (
+                "sha256",
+                Box::new(|v| {
+                    v["clients"] = json!([{"name": "a", "sha256": "AB".repeat(32), "ceiling": 0}])
+                }),
+            ),
+            (
+                "ceiling",
+                Box::new(|v| {
+                    v["clients"] = json!([{"name": "a", "sha256": "ab".repeat(32), "ceiling": 9}])
+                }),
+            ),
+            (
+                "twice",
+                Box::new(|v| {
+                    v["clients"] = json!([
+                        {"name": "a", "sha256": "ab".repeat(32), "ceiling": 0},
+                        {"name": "b", "sha256": "ab".repeat(32), "ceiling": 0}
+                    ])
+                }),
+            ),
+            (
+                "password hash",
+                Box::new(|v| v["admin_password"] = json!("plain text")),
+            ),
+            (
+                "Argon2id",
+                Box::new(|v| {
+                    v["admin_password"] =
+                        json!("$argon2i$v=19$m=16,t=2,p=1$c2FsdHNhbHQ$aGFzaGhhc2hoYXNo")
+                }),
+            ),
+        ];
+        for (word, change) in cases {
+            let mut v = good.clone();
+            change(&mut v);
+            let why = Setting::parse(&v.to_string()).unwrap_err();
+            assert!(why.contains(word), "{word}: {why}");
+        }
+        assert!(Setting::parse(&good.to_string()).is_ok());
+    }
+
+    #[test]
+    fn the_password_check() {
+        let hash = hash_password("correct horse battery").unwrap();
+        assert!(hash.starts_with("$argon2id$"), "{hash}");
+        assert!(verify_password(&hash, "correct horse battery"));
+        assert!(!verify_password(&hash, "correct horse batterz"));
+        assert!(!verify_password(&hash, ""));
+        assert!(!verify_password("not a hash", "correct horse battery"));
+        // A second hash of the same password has its own salt.
+        assert_ne!(hash, hash_password("correct horse battery").unwrap());
+    }
+
+    #[test]
+    fn fingerprints() {
+        assert_eq!(
+            fingerprint(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let colons = "BA:78:16:BF:8F:01:CF:EA:41:41:40:DE:5D:AE:22:23:B0:03:61:A3:96:17:7A:9C:\
+                      B4:10:FF:61:F2:00:15:AD";
+        assert_eq!(normalize_fingerprint(colons).unwrap(), fingerprint(b"abc"));
+        assert!(normalize_fingerprint("abc").is_err());
+    }
+
+    #[test]
+    fn the_audit_file_only_grows() {
+        let dir = scratch("audit");
+        let paths = SeatPaths::for_tests(&dir);
+        append_audit(&paths, "admin", "enabled").unwrap();
+        append_audit(&paths, "admin\tx", "site ceiling 0 -> 2\nforged").unwrap();
+        let text = std::fs::read_to_string(paths.audit()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].ends_with("\tadmin\tenabled"), "{}", lines[0]);
+        assert_eq!(lines[1].split('\t').count(), 3, "{}", lines[1]);
+        assert!(lines[0].as_bytes()[10] == b'T' && lines[0].as_bytes()[19] == b'Z');
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

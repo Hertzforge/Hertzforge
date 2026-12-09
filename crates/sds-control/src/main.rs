@@ -9,6 +9,9 @@
 //! so a parent that starts this service (the desktop app) stops it by closing the pipe
 //! on its standard input, never by killing it, and the operating system closes that
 //! pipe for the parent if the parent dies.
+//!
+//! `sds-control seat <command>` changes the station's agent seat setting instead
+//! (`sds_control::seat_admin`, docs/agent-seat.md).
 
 use sds_control::{protocol, server, DEFAULT_HOST, DEFAULT_PORT};
 use std::io::{Read, Write};
@@ -16,6 +19,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 
 const USAGE: &str = "usage: sds-control [--host <addr>] [--port <port>] [--watch-stdin]\n\
+       sds-control seat <command>   (the agent seat setting; sds-control seat --help)\n\
 \n\
 Serves the sds/1 control protocol over WebSocket (default ws://127.0.0.1:8792/), on\n\
 loopback only. Runs closed-loop Random on the simulator or on NI-DAQmx hardware.\n\
@@ -157,6 +161,10 @@ impl Signals {
 
 #[tokio::main]
 async fn main() {
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("seat") {
+        std::process::exit(sds_control::seat_admin::main(&argv[2..]));
+    }
     let args = match parse_args() {
         Ok(v) => v,
         Err(e) => {
