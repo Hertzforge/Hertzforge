@@ -190,6 +190,14 @@ impl Session {
         self.agent_seat().map_or(Value::Null, AgentSeat::members)
     }
 
+    /// The hand-off an agent client holds the seat under now: its name and the
+    /// seat's lease, new at every hand-off.
+    pub fn hand_off_key(&self) -> Option<(String, String)> {
+        let s = self.seat.as_ref()?;
+        s.agent.as_ref()?;
+        Some((s.name.clone(), s.lease.clone()))
+    }
+
     /// The agent's seat, present or absent, while an agent client holds it.
     pub fn agent_seat(&self) -> Option<&AgentSeat> {
         self.seat.as_ref().and_then(|s| s.agent.as_ref())

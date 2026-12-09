@@ -303,6 +303,8 @@ pub const PROTECTED: &[Protected] = &[
             "call_budget_s",        // the law call's time budget
             "law_misses",           // the law misses allowed
             "review",               // the review holds
+            "gate_pct",             // the level gate: the rms error a level must reach
+            "on_gate_fail",         // what a level that misses its gate does (stop or go on)
         ],
         defaults: &[],
     },
@@ -314,6 +316,10 @@ pub const PROTECTED: &[Protected] = &[
             "max_drive_vpk",         // the drive ceiling
             "sweep_max_oct_per_min", // the cap on the sweep's rate
             "safe_stop_budget",      // the safe stop's time budget
+            // The drive slew: it sets the controlled stop's time (`stop_s`, 40 dB at
+            // this slew). `stop_s` and `stop_wait_s` are figures the service derives
+            // from it and its own stop wait, not inputs.
+            "drive_db_per_s",
         ],
         defaults: &[],
     },
@@ -396,6 +402,30 @@ pub fn table_changes(before: &[Value], after: &[Value]) -> Vec<String> {
 /// even to a file not yet written), or the call is refused `path_outside_data_root`. A person's calls are not checked.
 /// An import's errors echo what it read, so reading counts as much as writing.
 pub const PATH_KEYS: &[&str] = &["path", "folder", "pair_path"];
+
+/// Methods that change what a run starts from without a configure, so they void
+/// every approval (schema/PROTOCOL.md, "Approvals"): the method, and the parameter
+/// it must carry (not null) to do so, if any. One line per method on why.
+pub const RUN_INPUTS: &[(&str, Option<&str>)] = &[
+    // The identification a MIMO run starts from, loaded from a file.
+    ("mimo_random.identification.load", None),
+    ("mimo_mixed.identification.load", None),
+    // The reference a TWR run's setup names, written into the store.
+    ("twr.reference.import", None),
+    ("mimo_twr.reference.import", None),
+    // A law a setup names by its id, brought into the catalog.
+    ("laws.import", None),
+    ("laws.check", Some("path")),
+    // A restored channel table (its revision changes as well).
+    ("channels.apply", None),
+];
+
+/// Whether this call changes a run's inputs without a configure.
+pub fn changes_run_inputs(method: &str, params: &serde_json::Map<String, Value>) -> bool {
+    RUN_INPUTS
+        .iter()
+        .any(|(m, p)| *m == method && p.is_none_or(|p| params.get(p).is_some_and(|v| !v.is_null())))
+}
 
 /// Where those members are, method by method, from reading every handler that
 /// takes one (for the reader and for `tests/agent_seat_fixes.rs`, which sends each).

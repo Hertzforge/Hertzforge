@@ -982,6 +982,11 @@ impl MimoRunHandle for Handle {
         self.shared
             .log_line("operator", format!("controller back: {name}"));
     }
+
+    fn note(&self, text: &str, data: &Value) {
+        self.shared
+            .log_line_data("note", text.to_owned(), Some(data.clone()));
+    }
 }
 
 /// Wait up to `wait` for the run thread's answer to the start. When it does not
@@ -1337,6 +1342,10 @@ impl MimoRunDriver for ServiceDriver {
 
     fn controller_back(&mut self, name: &str) {
         self.handle.controller_back(name);
+    }
+
+    fn note(&mut self, text: &str, data: &Value) {
+        self.handle.note(text, data);
     }
 
     fn load_identification(

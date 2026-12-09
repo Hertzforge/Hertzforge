@@ -21,6 +21,7 @@ use crate::random::run::{self as rrun, ArmContext, Cmd, LevelTarget, RunPlan, Ru
 use crate::random::subscribe::{self, Subscription};
 use crate::random::view::{self, RunView, State, StationRef};
 use crate::random::RandomRun;
+use crate::seat::{self, Class};
 use crate::session::{self, ConnId, Session, Signed};
 use crate::sim::{self, RunRequest, SimRun};
 use crate::station::{self, NiScanner, Selection, StationPlan, Stations};
@@ -1047,6 +1048,11 @@ pub struct Service {
     /// shutdown, so a method that passed the check before shutdown began has finished
     /// before the shutdown looks for a live run.
     drive_gate: tokio::sync::RwLock<()>,
+    /// Held across a call that changes the setup, drives, or decides for the seat,
+    /// from the seat's check through the call to its effect on the approvals: an
+    /// agent's start is checked against the setup the module runs, never one a
+    /// configure in flight is about to replace.
+    seat_serial: tokio::sync::Mutex<()>,
     /// The connections now open, each with the agent client it arrived as (`None`:
     /// a person's).
     peers: std::sync::Mutex<HashMap<ConnId, Option<AgentClient>>>,
@@ -1270,6 +1276,7 @@ impl Service {
             catalog: Arc::new(std::sync::Mutex::new(None)),
             closing: AtomicBool::new(false),
             drive_gate: tokio::sync::RwLock::new(()),
+            seat_serial: tokio::sync::Mutex::new(()),
             peers: std::sync::Mutex::new(HashMap::new()),
             site_ceiling: std::sync::RwLock::new(Arc::new(SeatOff)),
             baselines: std::sync::Mutex::new(HashMap::new()),
@@ -1631,6 +1638,7 @@ impl Service {
             self.session_changed(&inner);
         }
         self.seat_tick(&mut inner, live, &open);
+        self.hand_off_void(&mut inner, "the service");
         if e.safe_stop {
             if let Some(m) = inner.mimo.clone() {
                 if m.is_live() {
@@ -2368,6 +2376,18 @@ impl Service {
         params: &Map<String, Value>,
         flags: CallFlags,
     ) -> Result<(Value, Arrays), MethodError> {
+        // Reads, plans, notes and stops never wait behind another call.
+        let serial = seat::classify(method).is_some_and(|m| {
+            !matches!(
+                seat::call_class(m, params),
+                Class::Read | Class::Note | Class::Plan | Class::Stop
+            )
+        });
+        let _serial = if serial {
+            Some(self.seat_serial.lock().await)
+        } else {
+            None
+        };
         let before = self.marks().await;
         let answer = match &conn.agent {
             Some(client) => self.agent_call(conn, client, method, params, flags).await,
@@ -2375,7 +2395,8 @@ impl Service {
         };
         if let Ok((result, _)) = &answer {
             let setup = self.keep_baseline(method, params, result);
-            self.after_change(conn, method, setup, before).await;
+            self.after_change(conn, method, params, setup, before).await;
+            self.after_seat(conn).await;
         }
         answer
     }

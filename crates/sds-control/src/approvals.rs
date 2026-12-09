@@ -141,6 +141,9 @@ pub struct Approvals {
     /// Gate 2: who said the setup is ready, while it stands.
     pub setup_ready: Option<String>,
     pub in_force: Option<InForce>,
+    /// The hand-off the requests were made under: the agent client and the seat's
+    /// lease for that hand-off. A take-back or another hand-off voids them.
+    pub under: Option<(String, String)>,
 }
 
 fn refused(reason: &'static str, message: String, detail: Value) -> MethodError {

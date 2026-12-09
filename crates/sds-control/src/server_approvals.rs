@@ -66,19 +66,6 @@ fn module_live(inner: &Inner, module: &str) -> bool {
     }
 }
 
-/// How a person is named in the approvals' events and the run log: the name they
-/// give, else as the session names them.
-fn person_name(inner: &Inner, conn: &Conn, params: &Map<String, Value>) -> String {
-    match params
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-    {
-        Some(n) => n.trim().to_owned(),
-        None => who(inner, conn),
-    }
-}
-
 /// How the session names a connection, and the person who handed the seat to an
 /// agent by the name they held it under.
 fn who(inner: &Inner, conn: &Conn) -> String {
@@ -193,6 +180,7 @@ impl Service {
         &self,
         conn: &Conn,
         method: &str,
+        params: &Map<String, Value>,
         setup_changed: Option<Value>,
         before: Marks,
     ) {
@@ -206,6 +194,9 @@ impl Service {
             if inner.session.approvals.approved_setup(method, &d).is_none() {
                 reason = Some(format!("the setup changed ({method})"));
             }
+        }
+        if seat_protected::changes_run_inputs(method, params) {
+            reason = Some(format!("the run's inputs changed ({method})"));
         }
         if table || station {
             reason = Some(if table {
@@ -246,6 +237,44 @@ impl Service {
         self.session_changed(&inner);
     }
 
+    /// The requests and the approval in force belong to the hand-off they were made
+    /// under: once the seat is taken back, handed off again or returned, they are
+    /// void, and the event says so.
+    pub(super) fn hand_off_void(&self, inner: &mut Inner, by: &str) {
+        let key = inner.session.hand_off_key();
+        let a = &mut inner.session.approvals;
+        if a.under.is_none() || a.under == key {
+            return;
+        }
+        let reason = if key.is_none() {
+            "the agent's hand-off ended"
+        } else {
+            "the seat was handed off again"
+        };
+        a.under = None;
+        let ids = a.void_all();
+        if ids.is_empty() {
+            return;
+        }
+        self.emit(
+            "seat.approval_void",
+            json!({"ids": ids, "reason": reason, "by": by}),
+        );
+        note_live(
+            inner,
+            format!("{} voided: {reason} ({by})", ids.join(", ")),
+            json!({"action": "approval_void", "ids": ids, "by": by}),
+        );
+        self.session_changed(inner);
+    }
+
+    /// After a call: the approvals of a hand-off that is over are void.
+    pub(super) async fn after_seat(&self, conn: &Conn) {
+        let mut inner = self.inner.lock().await;
+        let by = who(&inner, conn);
+        self.hand_off_void(&mut inner, &by);
+    }
+
     /// `seat.request`: an agent client at level 3 asks to run (the setup configured
     /// now, or the one it carries) or to run a series (each run's setup carried).
     pub(super) async fn seat_request(
@@ -266,7 +295,12 @@ impl Service {
             .get("note")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let step = |module: &str, setup: Option<&Value>| -> Result<Step, MethodError> {
+        // `before`: the setup the run follows (the series' previous run of the same
+        // module), else the one configured now.
+        let step = |module: &str,
+                    setup: Option<&Value>,
+                    before: Option<&Value>|
+         -> Result<Step, MethodError> {
             let p = seat_protected::of_module(module).ok_or_else(|| {
                 MethodError::bad_params("module", "a module with a setup (random, shock, ...)")
             })?;
@@ -289,7 +323,7 @@ impl Service {
                 }
             };
             if let Some(s) = &carried {
-                let fields = seat_protected::changes(p, now.as_ref(), s);
+                let fields = seat_protected::changes(p, before.or(now.as_ref()), s);
                 if !fields.is_empty() {
                     let mut m = Map::new();
                     m.insert("protected_changes".into(), json!(fields));
@@ -306,7 +340,11 @@ impl Service {
             })
         };
         let steps = match kind {
-            Kind::Run => vec![step(str_param(params, "module")?, params.get("config"))?],
+            Kind::Run => vec![step(
+                str_param(params, "module")?,
+                params.get("config"),
+                None,
+            )?],
             Kind::Series => {
                 let runs = params
                     .get("runs")
@@ -316,6 +354,7 @@ impl Service {
                         MethodError::bad_params("runs", "a non-empty list of {module, config}")
                     })?;
                 let mut steps = Vec::new();
+                let mut last: std::collections::HashMap<&str, &Value> = Default::default();
                 for r in runs {
                     let module = r
                         .get("module")
@@ -324,13 +363,19 @@ impl Service {
                     let config = r.get("config").filter(|c| c.is_object()).ok_or_else(|| {
                         MethodError::bad_params("runs[].config", "each run's setup, an object")
                     })?;
-                    steps.push(step(module, Some(config))?);
+                    steps.push(step(module, Some(config), last.get(module).copied())?);
+                    last.insert(module, config);
                 }
                 steps
             }
         };
         let mut inner = self.inner.lock().await;
         let by = agent_name(client);
+        let key = inner.session.hand_off_key();
+        if inner.session.approvals.under != key {
+            self.hand_off_void(&mut inner, &by);
+        }
+        inner.session.approvals.under = key;
         let r = inner
             .session
             .approvals
@@ -371,7 +416,7 @@ impl Service {
     ) -> Result<Value, MethodError> {
         Self::person_only(conn, method)?;
         let mut inner = self.inner.lock().await;
-        let by = person_name(&inner, conn, params);
+        let by = who(&inner, conn);
         let a = &mut inner.session.approvals;
         let (topic, data, text) = match method {
             "seat.setup_ready" => {

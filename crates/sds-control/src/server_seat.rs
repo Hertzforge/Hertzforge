@@ -781,6 +781,12 @@ fn note_runs(inner: &Inner, text: &str, data: &Value, which: &dyn Fn(&str, bool)
         random, shock, srs, mimo_shock, mimo_sine, mimo_twr, sine, mixed, mimo_mixed, twr,
         explorer, recorder, playback
     );
+    // MIMO Random's log is the controller's own; the note goes in through its run.
+    if let Some(m) = &inner.mimo {
+        if which("mimo_random", m.is_live()) {
+            m.note(text, data);
+        }
+    }
     if let Some(s) = &inner.modal_test {
         if which("modal_test", s.view().is_live()) {
             s.shared

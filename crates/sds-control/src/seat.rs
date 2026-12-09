@@ -466,8 +466,9 @@ pub const TABLE: &[Method] = &[
     m("laws.check", Plan),
     // The simulator's demonstration runs.
     m("sim.profiles", Read),
-    m("sim.start", Run),
-    m("sim.stop", Stop),
+    // The station's simulated source is a person's choice, as the station is.
+    m("sim.start", PersonOnly),
+    m("sim.stop", PersonOnly),
     m("sim.state", Read),
     // The verbs MIMO Mixed Mode refuses by name (`mimo_mixed::NOT_BUILT`), classed
     // as their MIMO Random counterparts.
