@@ -1846,6 +1846,10 @@
         "reason": {"type": ["string", "null"]}
       }
     },
+    "seatSetupReadyUnchanged": {
+      "type": "object", "required": ["ready", "changed"], "additionalProperties": false,
+      "properties": {"ready": {"type": "boolean"}, "changed": {"const": false}}
+    },
     "seatApprovalUsed": {
       "type": "object", "required": ["id", "run", "left", "module", "digest", "method", "by"],
       "additionalProperties": false,

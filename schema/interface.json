@@ -118,9 +118,9 @@
       },
       {
         "name": "station.select",
-        "class": "prepare",
-        "min_level": 2,
-        "person_only": false,
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/stationSelectParams"
@@ -129,8 +129,7 @@
           "$ref": "protocol.schema.json#/$defs/stationSelected"
         },
         "agent_refusals": [
-          "level_too_low",
-          "not_controller"
+          "person_only"
         ]
       },
       {
@@ -1842,8 +1841,8 @@
       },
       {
         "name": "mimo_twr.reference.import",
-        "class": "plan",
-        "min_level": 1,
+        "class": "prepare",
+        "min_level": 2,
         "person_only": false,
         "mutates": true,
         "writes_files": true,
@@ -3122,8 +3121,8 @@
       },
       {
         "name": "twr.reference.import",
-        "class": "plan",
-        "min_level": 1,
+        "class": "prepare",
+        "min_level": 2,
         "person_only": false,
         "mutates": true,
         "writes_files": true,
@@ -4469,32 +4468,30 @@
       },
       {
         "name": "sim.start",
-        "class": "run",
-        "min_level": 3,
-        "person_only": false,
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
         "mutates": true,
         "no_definition": {
           "params": "protocol.schema.json has no definition for it",
           "result": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
-          "level_too_low",
-          "not_controller",
-          "stop_condition"
+          "person_only"
         ]
       },
       {
         "name": "sim.stop",
-        "class": "stop",
-        "min_level": 0,
-        "person_only": false,
+        "class": "person_only",
+        "min_level": null,
+        "person_only": true,
         "mutates": true,
         "no_definition": {
           "params": "protocol.schema.json has no definition for it",
           "result": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
-          "not_controller"
+          "person_only"
         ]
       },
       {
@@ -4568,6 +4565,155 @@
           "level_too_low",
           "not_controller"
         ]
+      },
+      {
+        "name": "seat.hand_off",
+        "class": "seat",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatHandOffParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sessionState"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "seat.take_back",
+        "class": "seat",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatTakeBackParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sessionClaimResult"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "seat.request",
+        "class": "run",
+        "min_level": 3,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatRequestParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seatRequest"
+        },
+        "agent_refusals": [
+          "level_too_low",
+          "not_controller",
+          "stop_condition"
+        ]
+      },
+      {
+        "name": "seat.answer",
+        "class": "note",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatAnswerParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seatAnswer"
+        },
+        "agent_refusals": []
+      },
+      {
+        "name": "seat.approve",
+        "class": "seat",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatApproveParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seatApproved"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "seat.decline",
+        "class": "seat",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatDeclineParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seatDeclined"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "seat.why",
+        "class": "seat",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatWhyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/seatWhy"
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "seat.setup_ready",
+        "class": "seat",
+        "min_level": null,
+        "person_only": true,
+        "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/seatSetupReadyParams"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "protocol.schema.json#/$defs/seatSetupReady"
+            },
+            {
+              "$ref": "protocol.schema.json#/$defs/seatSetupReadyUnchanged"
+            }
+          ]
+        },
+        "agent_refusals": [
+          "person_only"
+        ]
+      },
+      {
+        "name": "run.outcome",
+        "class": "read",
+        "min_level": 0,
+        "person_only": false,
+        "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/runOutcomeParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/runOutcomeResult"
+        },
+        "agent_refusals": []
       }
     ]
   },

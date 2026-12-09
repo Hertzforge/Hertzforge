@@ -66,6 +66,18 @@ pub const MEMBERS: [&str; 2] = ["params", "result"];
 /// `dry_run_result` is the result of a call with `"dry_run": true`.
 pub const NAMED: &[(&str, &str, &[&str])] = &[
     ("session.state", "result", &["sessionState"]),
+    ("seat.hand_off", "result", &["sessionState"]),
+    ("seat.take_back", "result", &["sessionClaimResult"]),
+    ("seat.request", "result", &["seatRequest"]),
+    ("seat.approve", "result", &["seatApproved"]),
+    ("seat.decline", "result", &["seatDeclined"]),
+    ("seat.why", "result", &["seatWhy"]),
+    ("seat.answer", "result", &["seatAnswer"]),
+    (
+        "seat.setup_ready",
+        "result",
+        &["seatSetupReady", "seatSetupReadyUnchanged"],
+    ),
     ("station.list", "result", &["stationList"]),
     ("station.select", "result", &["stationSelected"]),
     ("channels.get", "result", &["channelTable"]),
@@ -690,7 +702,8 @@ fn mutates(entry: &Method) -> bool {
 }
 
 /// The reasons the seat refuses `entry` to an agent client, found by asking
-/// [`seat::decide`] at every standing (no seat, each level, a stop condition met)
+/// [`seat::decide`] at every standing (no seat, each level, a stop condition met,
+/// Gate 2 cleared or not, an approval in force or not)
 /// with the params that change its class or the test at a hold.
 pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
     let mut found = BTreeSet::new();
@@ -711,12 +724,19 @@ pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
     let levels = std::iter::once(None).chain(Level::ALL.into_iter().map(Some));
     for level in levels {
         for suspended in [None, Some("probe")] {
-            let standing = Standing { level, suspended };
-            for params in &probes {
-                let class = seat::call_class(entry, params);
-                if let Err(e) = seat::decide(entry.name, class, params, standing) {
-                    if let Some(reason) = e.reason {
-                        found.insert(reason);
+            for (setup_ready, approved) in [(false, false), (true, false), (true, true)] {
+                let standing = Standing {
+                    level,
+                    suspended,
+                    setup_ready,
+                    approved,
+                };
+                for params in &probes {
+                    let class = seat::call_class(entry, params);
+                    if let Err(e) = seat::decide(entry.name, class, params, standing) {
+                        if let Some(reason) = e.reason {
+                            found.insert(reason);
+                        }
                     }
                 }
             }
