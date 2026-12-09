@@ -31,6 +31,9 @@ use tokio::task::JoinHandle;
 pub const POLL: Duration = Duration::from_secs(2);
 /// How long a connection has to finish its TLS handshake.
 pub const HANDSHAKE: Duration = Duration::from_secs(10);
+/// How many connections may be in their TLS handshake at once; one more is closed
+/// at once, so idle sockets cannot hold the listener's handshakes.
+pub const MAX_HANDSHAKES: usize = 16;
 
 /// The ring provider, the only one this service uses. rustls marks it deprecated
 /// because ring has no post-quantum key exchange; the provider that has one builds
@@ -228,6 +231,7 @@ async fn listen(
         .local_addr()
         .map_err(|e| format!("cannot read the bound address: {e}"))?;
     let acceptor = tokio_rustls::TlsAcceptor::from(config);
+    let handshakes = Arc::new(tokio::sync::Semaphore::new(MAX_HANDSHAKES));
     let task = tokio::spawn(async move {
         loop {
             let (tcp, peer) = match listener.accept().await {
@@ -239,11 +243,21 @@ async fn listen(
                     continue;
                 }
             };
+            let Ok(permit) = handshakes.clone().try_acquire_owned() else {
+                eprintln!(
+                    "sds-control: agent connection from {peer} refused: {MAX_HANDSHAKES} \
+                     handshakes are pending"
+                );
+                drop(tcp);
+                continue;
+            };
             let acceptor = acceptor.clone();
             let seat = seat.clone();
             let service = service.clone();
             tokio::spawn(async move {
-                let tls = match tokio::time::timeout(HANDSHAKE, acceptor.accept(tcp)).await {
+                let shaken = tokio::time::timeout(HANDSHAKE, acceptor.accept(tcp)).await;
+                drop(permit);
+                let tls = match shaken {
                     Ok(Ok(tls)) => tls,
                     Ok(Err(e)) => {
                         eprintln!("sds-control: agent connection from {peer} refused: {e}");

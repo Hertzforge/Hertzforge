@@ -36,6 +36,9 @@ The agent listener exists only while the station's agent seat setting is on
 | Server certificate | none | the station's self-signed certificate; the agent box pins its SHA-256 fingerprint |
 | Protocol | `sds/1` | `sds/1`, the same `hello` and the same methods and events |
 
+At most 16 connections may be in their TLS handshake at once (10 s each); one more is closed at
+once.
+
 A connection's kind comes from the listener it arrived on, never from anything the client sends.
 An agent connection carries the installed client its certificate matched (its name and its own
 ceiling level). The setting is read every 2 s: turning the seat off, removing a client, or

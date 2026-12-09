@@ -590,3 +590,37 @@ async fn a_change_during_a_run_is_in_its_log() {
         .collect();
     assert_eq!(seats.len(), 2, "{wire}");
 }
+
+/// Sockets that never begin their handshake hold at most
+/// `agent_seat::MAX_HANDSHAKES` places: one more is closed at once, and once they
+/// go an installed client connects.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn idle_sockets_cannot_hold_more_than_the_handshake_cap() {
+    use tokio::io::AsyncReadExt;
+    let st = Station::new("cap").await;
+    let bench = identity("bench box");
+    let port = free_port();
+    st.set(st.on(port, &[("bench box", &bench, 1)])).await;
+    let mut idle = Vec::new();
+    for _ in 0..agent_seat::MAX_HANDSHAKES {
+        idle.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut one_more = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut buf = [0u8; 16];
+    let read = tokio::time::timeout(Duration::from_secs(2), one_more.read(&mut buf)).await;
+    assert!(
+        matches!(read, Ok(Ok(0)) | Ok(Err(_))),
+        "one more socket is closed at once: {read:?}"
+    );
+    assert!(
+        agent(&st, port, Some(&bench)).await.is_err(),
+        "nor is an installed client served while the cap is full"
+    );
+    drop(idle);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (_ws, hello) = agent(&st, port, Some(&bench))
+        .await
+        .expect("served once the idle sockets are gone");
+    assert_eq!(hello["type"], "hello", "{hello}");
+}
