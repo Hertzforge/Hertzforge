@@ -66,11 +66,11 @@ class ServiceError(Exception):
                  detail: Mapping[str, Any] | None = None, method: str | None = None) -> None:
         """Hold an error as the service sent it; `method` is the request's method."""
         super().__init__(message)
-        self.code = code
-        self.message = message
-        self.reason = reason
+        self.code: str = code
+        self.message: str = message
+        self.reason: str | None = reason
         self.detail: dict[str, Any] = dict(detail or {})
-        self.method = method
+        self.method: str | None = method
 
     def to_dict(self) -> dict[str, Any]:
         """The error as the protocol spells it, with the method it answered."""
@@ -164,12 +164,12 @@ class EventStream:
                  buffer: int = EVENT_BUFFER) -> None:
         """A stream of `client`'s events whose topics match `patterns`."""
         self._client = client
-        self.patterns = patterns
+        self.patterns: tuple[str, ...] = patterns
         self._queue: deque[Event] = deque()
         self._buffer = buffer
         self._ready = asyncio.Event()
         self._closed = False
-        self.dropped = 0
+        self.dropped: int = 0
 
     def _put(self, event: Event) -> None:
         if len(self._queue) >= self._buffer:
@@ -221,8 +221,8 @@ class Subscription:
                  callback: Callable[[Event], Any]) -> None:
         """Call `callback` with each of `client`'s events whose topic matches `patterns`."""
         self._client = client
-        self.patterns = patterns
-        self.callback = callback
+        self.patterns: tuple[str, ...] = patterns
+        self.callback: Callable[[Event], Any] = callback
 
     def cancel(self) -> None:
         """Stop calling the function."""
@@ -248,12 +248,14 @@ class Client:
             ssl = tls_context(cert, key, server_cert)
         if ssl is not None and not url.startswith('wss://'):
             raise ValueError(f'a TLS context needs a wss:// address, not {url}')
-        self.url = url
-        self.ssl = ssl
-        self.pin = certificate_sha256(server_cert) if server_cert is not None else None
-        self.service = service
-        self.timeout = timeout
-        self.open_timeout = open_timeout
+        self.url: str = url
+        self.ssl: _ssl.SSLContext | None = ssl
+        #: the SHA-256 of the pinned listener certificate, checked after the handshake
+        self.pin: str | None = (certificate_sha256(server_cert) if server_cert is not None
+                                else None)
+        self.service: str | None = service
+        self.timeout: float | None = timeout
+        self.open_timeout: float = open_timeout
         self.hello: Hello | None = None
         #: the lease of the last claim this client made, presented again to resume it
         self.lease: str | None = None
@@ -283,14 +285,26 @@ class Client:
             raise ConnectionProblem(f'could not connect to {self.url}: {error}') from error
         try:
             self._check_pin()
-            first = await asyncio.wait_for(self._socket.recv(), self.open_timeout)
-            self.hello = self._check_hello(frames.decode(first))
+            try:
+                first = await asyncio.wait_for(self._socket.recv(), self.open_timeout)
+            except ConnectionClosed as closed:
+                raise ConnectionProblem(f'{self.url} closed the connection before its hello '
+                                        f'({closed})') from None
+            except TimeoutError:
+                raise ConnectionProblem(f'{self.url} sent no hello in {self.open_timeout:g} s'
+                                        ) from None
+            try:
+                self.hello = self._check_hello(frames.decode(first))
+            except frames.FrameError as error:
+                raise ConnectionProblem(f'{self.url} sent an unreadable hello: {error}'
+                                        ) from None
         except BaseException:
             await self._socket.close()
             self._socket = None
             raise
         self._lost = None
-        self._reader = asyncio.create_task(self._read(), name=f'sds/1 reader {self.url}')
+        self._reader = asyncio.create_task(self._read(self._socket),
+                                           name=f'sds/1 reader {self.url}')
         return self.hello
 
     def _check_pin(self) -> None:
@@ -355,11 +369,10 @@ class Client:
         """Close on leaving."""
         await self.close()
 
-    async def _read(self) -> None:
-        assert self._socket is not None
+    async def _read(self, socket: ClientConnection) -> None:
         why = 'the connection closed'
         try:
-            async for frame in self._socket:
+            async for frame in socket:
                 try:
                     message = frames.decode(frame)
                 except frames.FrameError as error:

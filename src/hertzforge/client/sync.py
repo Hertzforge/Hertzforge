@@ -30,7 +30,7 @@ class SyncEvents:
         """Collect `client`'s events whose topics match `topics`, keeping at most `buffer`."""
         self._queue: queue.Queue[Any] = queue.Queue(maxsize=buffer)
         self._client = client
-        self.dropped = 0
+        self.dropped: int = 0
         self._stream = client._run(_open_stream(client.client, topics, buffer))
         self._pump = client._submit(self._forward())
 
@@ -88,7 +88,7 @@ class SyncClient:
 
     def __init__(self, *args: Any, open: bool = True, **kwargs: Any) -> None:
         """Start the client's thread and, with `open`, connect."""
-        self.loop = asyncio.new_event_loop()
+        self.loop: asyncio.AbstractEventLoop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self.loop.run_forever, daemon=True,
                                         name='hertzforge client')
         self._thread.start()

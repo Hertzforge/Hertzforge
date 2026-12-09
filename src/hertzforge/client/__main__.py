@@ -166,8 +166,8 @@ def plain(value: Any, arrays: str = 'summary') -> Any:
 
 class _Out:
     def __init__(self, args: argparse.Namespace) -> None:
-        self.text = args.text
-        self.arrays = args.arrays
+        self.text: bool = args.text
+        self.arrays: str = args.arrays
 
     def json(self, value: Any, indent: int | None = 1) -> None:
         print(json.dumps(plain(value, self.arrays), indent=indent, ensure_ascii=False),

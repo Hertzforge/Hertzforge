@@ -148,9 +148,11 @@ async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
             event: Event | None = await stream.next(poll_s)
             if (event is not None and isinstance(event.data, dict)
                     and event.data.get('run_id') == state.get('run_id')
-                    and event.data.get('state') not in BEFORE_START):
-                # the configure's own event can come after the start's answer: a started run
-                # never goes back to being configured (a reset is a new run)
+                    and event.data.get('state') not in BEFORE_START
+                    and not (proceeded and event.data.get('state') == 'review')):
+                # events sent before an answer can arrive after it: the configure's after the
+                # start's, the hold's after a poll that saw it. A started run never goes back
+                # to being configured (a reset is a new run), nor to a hold it has left.
                 state = event.data
             else:
                 state = await client.call(m.method(m.state))
