@@ -129,10 +129,21 @@ any minor number at or above the one it was written for, and may refuse a differ
 with a message that names both. Every client ignores members of `hello` it does not know.
 
 `interface.json` beside this file is the machine-readable description of the methods: the
-interface version, and for the control service every method it serves with its seat class, the
-lowest agent level that may send it, whether only a person may send it, whether it changes
-anything, its params and result definitions in `protocol.schema.json` where those exist, and
-the reasons the seat refuses it to an agent client. For the analysis service it lists the
+interface version, and for the control service every method it serves, each with:
+
+- `class`, `min_level` and `person_only`: its seat class, the lowest agent level that may send
+  it (`null`: no agent), and whether only a person may send it.
+- `mutates`: `false` for the read and plan classes, `true` for every other class, and `true` for
+  a method that writes files whatever its class, which also carries `"writes_files": true`.
+  `dry_run_class` (`plan`) marks a method that changes nothing when sent with `"dry_run": true`.
+- `params`, `result` and `dry_run_result`: a `$ref` to the definition in `protocol.schema.json`,
+  or `oneOf` such references when the result takes one of several shapes. A params or result
+  that has no definition is named in `no_definition` with the reason instead; every method has
+  one or the other for both.
+- `agent_refusals`: the reasons the seat refuses it to an agent client at some level or
+  standing.
+
+For the analysis service it lists the
 operations `op.run` runs, with their workspace and params; `catalog.list` describes them in
 full. The file is generated from the services' code and never edited by hand:
 `cargo run -p sds-control --example interface` writes the control part and

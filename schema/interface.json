@@ -66,6 +66,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sessionState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -91,6 +97,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/sessionReleaseResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -99,6 +108,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/stationList"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -109,6 +124,9 @@
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/stationSelectParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/stationSelected"
         },
         "agent_refusals": [
           "level_too_low",
@@ -121,6 +139,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/channelTable"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -170,6 +194,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/randomDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -184,6 +211,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/randomArmParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -196,6 +226,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -208,6 +244,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -241,6 +281,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/randomModeParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -253,6 +296,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -263,6 +312,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -273,6 +326,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -284,6 +341,12 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -295,6 +358,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/randomState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -305,6 +374,9 @@
         "mutates": false,
         "result": {
           "$ref": "protocol.schema.json#/$defs/randomConfigResult"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -377,6 +449,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -389,6 +467,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -404,6 +486,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoOverrideParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "person_only"
         ]
@@ -417,6 +502,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoExcludeParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "person_only"
         ]
@@ -427,6 +515,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoIterateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoPredictionResult"
+        },
         "agent_refusals": [
           "hold_change",
           "level_too_low",
@@ -440,6 +534,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -450,6 +548,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -460,6 +562,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoStatus"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -470,6 +578,9 @@
         "mutates": false,
         "result": {
           "$ref": "protocol.schema.json#/$defs/mimoReportResult"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -493,6 +604,12 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoIdentificationParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoIdentificationResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -504,6 +621,12 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoIdentificationParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoIdentificationResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -515,6 +638,12 @@
         "min_level": 1,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceBuildParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -526,6 +655,12 @@
         "min_level": 1,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoRigidParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoRigidResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -540,6 +675,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoReferenceValidateParams"
         },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -553,6 +691,9 @@
         "mutates": false,
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoReferenceImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -572,6 +713,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/shockDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -585,6 +729,9 @@
         "mutates": false,
         "result": {
           "$ref": "protocol.schema.json#/$defs/shockConfigResult"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -614,6 +761,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/shockArmParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -626,6 +776,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -638,6 +794,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -650,6 +810,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -683,6 +847,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/shockTrainParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -695,6 +862,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -707,6 +878,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -717,6 +892,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -727,6 +906,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -738,6 +921,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -749,6 +936,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/shockState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -757,6 +950,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -814,6 +1011,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/srsDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -827,6 +1027,9 @@
         "mutates": false,
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsConfigResult"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -890,6 +1093,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/srsArmParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -902,6 +1108,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -914,6 +1126,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -926,6 +1142,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -941,6 +1161,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/srsLevelParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -953,6 +1176,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -963,6 +1190,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -973,6 +1204,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -984,6 +1219,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -995,6 +1234,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/srsState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1003,6 +1248,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1028,6 +1277,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsPulsesResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1038,6 +1290,9 @@
         "mutates": false,
         "result": {
           "$ref": "protocol.schema.json#/$defs/srsPulseResult"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1065,6 +1320,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1073,6 +1332,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1085,6 +1348,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1100,6 +1367,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoShockProceedParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "hold_change",
           "level_too_low",
@@ -1113,6 +1383,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1125,6 +1399,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1135,6 +1413,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1145,6 +1427,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1156,6 +1442,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1167,6 +1457,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoShockState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1175,6 +1471,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1197,6 +1497,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1205,6 +1509,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1214,6 +1522,10 @@
         "person_only": false,
         "mutates": true,
         "dry_run_class": "plan",
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1225,6 +1537,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": []
       },
       {
@@ -1233,6 +1549,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1245,6 +1565,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1257,6 +1581,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "hold_change",
           "level_too_low",
@@ -1270,6 +1598,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1282,6 +1614,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1294,6 +1630,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1306,6 +1646,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1318,6 +1662,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1330,6 +1678,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1342,6 +1694,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1354,6 +1710,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1364,6 +1724,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1374,6 +1738,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1385,6 +1753,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1396,6 +1768,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": []
       },
       {
@@ -1404,6 +1780,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": []
       },
       {
@@ -1412,6 +1792,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": []
       },
       {
@@ -1420,6 +1804,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes",
+          "result": "protocol.schema.json has no MIMO Sine definitions; PROTOCOL.md, \"MIMO Sine\", gives the shapes"
+        },
         "agent_refusals": []
       },
       {
@@ -1432,6 +1820,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoTwrConfigureParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1443,6 +1834,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1450,7 +1845,12 @@
         "class": "plan",
         "min_level": 1,
         "person_only": false,
-        "mutates": false,
+        "mutates": true,
+        "writes_files": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1462,6 +1862,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1474,6 +1878,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1486,6 +1894,10 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "person_only"
         ]
@@ -1496,6 +1908,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1508,6 +1924,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1520,6 +1940,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1550,6 +1974,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1560,6 +1988,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1570,6 +2002,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1581,6 +2017,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1592,6 +2032,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoTwrState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1600,6 +2046,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1608,6 +2058,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1616,6 +2070,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1624,6 +2082,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1664,6 +2126,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1672,6 +2138,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1684,6 +2154,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1696,6 +2170,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1708,6 +2186,12 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoOverrideParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "person_only"
         ]
@@ -1720,6 +2204,9 @@
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedLevelParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -1751,6 +2238,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1763,6 +2254,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1778,6 +2273,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mimoMixedPartParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1790,6 +2288,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1800,6 +2302,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -1810,6 +2316,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1821,6 +2331,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1832,6 +2346,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoMixedState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1840,6 +2360,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -1862,6 +2386,12 @@
         "min_level": 1,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceBuildParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1873,6 +2403,12 @@
         "min_level": 1,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoRigidParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoRigidResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1884,6 +2420,12 @@
         "min_level": 1,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceValidateParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1895,6 +2437,12 @@
         "min_level": 1,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceImportParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mimoReferenceResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1913,6 +2461,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/sineConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/sineDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -1926,6 +2477,9 @@
         "mutates": false,
         "result": {
           "$ref": "protocol.schema.json#/$defs/sineConfigResult"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": []
       },
@@ -1972,6 +2526,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineArmParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1984,6 +2541,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -1996,6 +2557,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2010,6 +2575,9 @@
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineLevelParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2026,6 +2594,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineModeParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2038,6 +2609,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2050,6 +2625,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2062,6 +2641,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2077,6 +2660,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineJogParams"
         },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineFrequencyResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2091,6 +2677,9 @@
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/sineGotoParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineFrequencyResult"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2122,6 +2711,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2132,6 +2725,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2142,6 +2739,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2153,6 +2754,12 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2164,6 +2771,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/sineState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2172,6 +2785,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2212,6 +2829,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2220,6 +2841,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2232,6 +2857,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2244,6 +2873,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2259,6 +2892,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mixedLevelParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2271,6 +2907,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2283,6 +2923,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2295,6 +2939,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2309,6 +2957,9 @@
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/mixedPartParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2325,6 +2976,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/mixedAdjustParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2337,6 +2991,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2347,6 +3005,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2357,6 +3019,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2368,6 +3034,12 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2379,6 +3051,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/mixedState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2387,6 +3065,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2416,6 +3098,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/twrDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2430,6 +3115,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/twrConfigResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2437,7 +3125,8 @@
         "class": "plan",
         "min_level": 1,
         "person_only": false,
-        "mutates": false,
+        "mutates": true,
+        "writes_files": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/twrReferenceImportParams"
         },
@@ -2475,6 +3164,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/twrArmParams"
         },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2487,6 +3179,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2499,6 +3197,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2511,6 +3213,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2523,6 +3229,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2571,6 +3281,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2581,6 +3295,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2591,6 +3309,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2602,6 +3324,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2613,6 +3339,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/twrState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2621,6 +3353,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2678,6 +3414,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/explorerDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2692,6 +3431,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerConfigResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2702,6 +3444,9 @@
         "mutates": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/explorerStartParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
         },
         "agent_refusals": [
           "level_too_low",
@@ -2754,6 +3499,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerHoldResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2766,6 +3514,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2776,6 +3528,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2803,6 +3559,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/explorerSurveyClearResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2814,6 +3573,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2825,6 +3588,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2836,6 +3603,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/explorerState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2844,6 +3617,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2873,6 +3650,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/recorderDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -2887,6 +3667,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderConfigResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -2895,6 +3678,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -2907,6 +3696,9 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderEmptyParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderArmResult"
         },
@@ -2922,6 +3714,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderEmptyParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2932,6 +3730,9 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderEmptyParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderRecordResult"
         },
@@ -2947,6 +3748,9 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderEmptyParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderCutResult"
         },
@@ -2962,6 +3766,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2972,6 +3780,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -2982,6 +3794,9 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderListParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderRecordingsResult"
         },
@@ -2993,6 +3808,9 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderListParams"
+        },
         "result": {
           "$ref": "protocol.schema.json#/$defs/recorderMarksResult"
         },
@@ -3004,6 +3822,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3015,6 +3837,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3026,6 +3852,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/recorderState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3034,6 +3866,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/recorderListParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3063,6 +3901,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/playbackConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/playbackDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3077,6 +3918,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/playbackConfigResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3085,6 +3929,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/playbackEmptyParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3097,6 +3947,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3107,6 +3961,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3117,6 +3975,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3128,6 +3990,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3139,6 +4005,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/playbackState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3168,6 +4040,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestConfigureResult"
         },
+        "dry_run_result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestDryRunResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3182,6 +4057,9 @@
         "result": {
           "$ref": "protocol.schema.json#/$defs/modalTestConfigResult"
         },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3190,6 +4068,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "no_definition": {
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3205,6 +4089,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/modalTestSelectParams"
         },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3217,6 +4104,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3229,6 +4122,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3241,6 +4140,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3253,6 +4158,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3263,6 +4174,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3275,6 +4192,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3287,6 +4210,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3299,6 +4228,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3311,6 +4246,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3323,6 +4264,12 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3335,6 +4282,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "params": {
+          "$ref": "protocol.schema.json#/$defs/modalTestEmptyParams"
+        },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3348,6 +4301,9 @@
         "params": {
           "$ref": "protocol.schema.json#/$defs/modalTestSimHitParams"
         },
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestCallResult"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3360,6 +4316,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3370,6 +4332,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3380,6 +4348,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3391,6 +4363,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3402,6 +4378,12 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "result": {
+          "$ref": "protocol.schema.json#/$defs/modalTestState"
+        },
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3453,12 +4435,20 @@
         "class": "plan",
         "min_level": 1,
         "person_only": false,
-        "mutates": false,
+        "mutates": true,
+        "writes_files": true,
         "params": {
           "$ref": "protocol.schema.json#/$defs/lawsCheckParams"
         },
         "result": {
-          "$ref": "protocol.schema.json#/$defs/lawsCheckResult"
+          "oneOf": [
+            {
+              "$ref": "protocol.schema.json#/$defs/lawsCheckResult"
+            },
+            {
+              "$ref": "protocol.schema.json#/$defs/mixedLawsCheckResult"
+            }
+          ]
         },
         "agent_refusals": [
           "level_too_low",
@@ -3471,6 +4461,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3479,6 +4473,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3491,6 +4489,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "not_controller"
         ]
@@ -3501,6 +4503,10 @@
         "min_level": 0,
         "person_only": false,
         "mutates": false,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": []
       },
       {
@@ -3509,6 +4515,10 @@
         "min_level": 3,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller",
@@ -3521,6 +4531,10 @@
         "min_level": null,
         "person_only": true,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "person_only"
         ]
@@ -3531,6 +4545,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"
@@ -3542,6 +4560,10 @@
         "min_level": 2,
         "person_only": false,
         "mutates": true,
+        "no_definition": {
+          "params": "protocol.schema.json has no definition for it",
+          "result": "protocol.schema.json has no definition for it"
+        },
         "agent_refusals": [
           "level_too_low",
           "not_controller"

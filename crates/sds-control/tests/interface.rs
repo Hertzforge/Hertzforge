@@ -106,6 +106,7 @@ fn the_golden_requests_are_described() {
     .collect();
     let mut checked = 0;
     let mut missing = Vec::new();
+    let mut undescribed = Vec::new();
     for entry in std::fs::read_dir(&golden).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -121,9 +122,16 @@ fn the_golden_requests_are_described() {
             missing.push(format!("{name}: {method}"));
             continue;
         };
+        let given = msg["params"].as_object().unwrap();
+        if row["params"].is_null() {
+            // Params a golden carries are described, or explicitly have no definition.
+            if !given.is_empty() && row["no_definition"]["params"].is_null() {
+                undescribed.push(format!("{name}: {method}"));
+            }
+            continue;
+        }
         if let Some(r) = row["params"]["$ref"].as_str() {
             let def = &schema["$defs"][r.rsplit('/').next().unwrap()];
-            let given = msg["params"].as_object().unwrap();
             if let Some(props) = def["properties"].as_object() {
                 for key in given.keys() {
                     assert!(props.contains_key(key), "{name}: {key} is not in {r}");
@@ -141,6 +149,11 @@ fn the_golden_requests_are_described() {
         "golden requests to methods not in schema/interface.json: {missing:?}"
     );
     assert!(
+        undescribed.is_empty(),
+        "golden requests with params, to methods with neither a params definition nor a \
+         reason for none: {undescribed:?}"
+    );
+    assert!(
         checked > 20,
         "only {checked} golden requests had a params definition"
     );
@@ -152,8 +165,17 @@ fn every_reference_resolves() {
     let (_, file) = committed();
     let schema = schema();
     for row in described(&file) {
-        for key in ["params", "result"] {
-            if let Some(r) = row[key]["$ref"].as_str() {
+        for key in ["params", "result", "dry_run_result"] {
+            let refs: Vec<&str> = match row[key]["oneOf"].as_array() {
+                Some(any) => any.iter().filter_map(|r| r["$ref"].as_str()).collect(),
+                None => row[key]["$ref"].as_str().into_iter().collect(),
+            };
+            assert!(
+                row[key].is_null() || !refs.is_empty(),
+                "{}: {key} is neither a reference nor a choice of references",
+                row["name"]
+            );
+            for r in refs {
                 let def = r
                     .strip_prefix("protocol.schema.json#/$defs/")
                     .unwrap_or_else(|| panic!("{r} is not a protocol schema reference"));
