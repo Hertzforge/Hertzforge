@@ -101,6 +101,12 @@ The listener speaks TLS 1.3 alone, with a client certificate required. A certifi
 by its fingerprint alone; its names and dates are not read. The key exchange is the classical
 one (X25519 and the NIST curves), with no post-quantum exchange.
 
+From Python, the client library and `hertzforge client` connect as an agent box with `cert`,
+`key` and `server_cert` (`docs/client.md`, "The Agent Seat"). Their end-to-end test runs against
+`seat_test_service`, an example of the `sds-control` package that reads its seat setting from a
+folder the test names. It exists for that test alone: it is never installed or shipped, and no
+package, installer or desktop build carries it.
+
 ## In the Run Records
 
 Every run's log names the setting in force when it started, and each change made while it runs:
