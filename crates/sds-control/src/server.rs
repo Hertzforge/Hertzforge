@@ -95,7 +95,7 @@ const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
 /// The methods that could start a drive or raise one. Once shutdown has begun
 /// ([`Service::shutdown`]) they are refused; one already under way finishes first.
-const DRIVE_METHODS: [&str; 83] = [
+pub(crate) const DRIVE_METHODS: [&str; 83] = [
     "random.arm",
     "random.start",
     "random.proceed",
@@ -182,7 +182,7 @@ const DRIVE_METHODS: [&str; 83] = [
 ];
 
 /// The methods this service serves, for the unknown-method message.
-const METHODS: &str = "session.state, session.claim, session.release, station.list, \
+pub(crate) const METHODS: &str = "session.state, session.claim, session.release, station.list, \
     station.select, channels.get, channels.set, channels.apply, random.configure, random.arm, random.start, \
     random.proceed, random.level, random.mode, random.stop, random.abort, random.reset, \
     random.clear, random.state, random.config, random.log, random.subscribe, mimo_random.setup, \
