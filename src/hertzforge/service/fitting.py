@@ -418,8 +418,9 @@ def resynthesized_indicators(project: Any, frf_name: str, records: list[int] | N
     resynthesis of it, as Edit Fit draws them, with no fit open.
 
     The set is read as Edit Fit reads it (`ModalFitSession.adopt`): on the records it says
-    something about (`adoptable_records`), each mode answering as the set resynthesizes it
-    (`ShapeSet.synthesize_frf`). So the curves are the ones Edit Fit opens on, for a set
+    something about (`adoptable_records`), each mode's participation fitted to the FRFs
+    with its pole and shape held, weighted by the coherence the project would weight a fit
+    by (`Project.fit_coherence`). So the curves are the ones Edit Fit opens on, for a set
     fitted here or imported. `modes` (picked under the set) limit the synthesis to them;
     `records` (picked under the FRF) limit the matrix."""
     from hertzforge.core.modal_fit import ModalFitSession, adoptable_records, fit_refusal
@@ -432,7 +433,9 @@ def resynthesized_indicators(project: Any, frf_name: str, records: list[int] | N
         raise refused(why)
     with core_refusals():
         records = adoptable_records(frf, shapes, records)
-        session = ModalFitSession(frf, records=records)
+        coherence = project.fit_coherence(frf_name, records)
+        session = ModalFitSession(frf, records=records, coherence=(
+            None if coherence is None else project[coherence]))
         session.set_indicator(indicator)
         session.adopt(shapes)
     label = indicator.upper()

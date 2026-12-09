@@ -1462,42 +1462,33 @@ def _miscalibrated_plant(gain=1.3, second=57.0):
                ordinate_dim='acceleration/force')
 
 
-def test_a_confirmed_mode_takes_out_what_its_shape_resynthesizes():
-    # The residual is the measurement less phi phi^T, the published set's own resynthesis,
-    # so the second gauge's error stays in it for the residual to show, where residues
-    # fitted free at each reference hid it and drew a fit the set could not give back.
-    from test_modal_fit_close_modes import _resynthesis
-
+def test_a_confirmed_mode_takes_out_what_its_fit_found():
+    # The residual is the measurement less the modes as fitted. Subtracting the
+    # mass-normalized shape instead, whose drive-point participation reciprocity ties to its
+    # response there, left a quarter of each mode behind here, and on the plate the residual
+    # rose with every mode confirmed after the eighth.
     session = ModalFitSession(_miscalibrated_plant())
+    scale = float(np.linalg.norm(session.matrix))
     for frequency in (50.0, 57.0):
         session.confirm(frequency, 0.01)
-    np.testing.assert_allclose(session.synthesis_matrix(),
-                               _resynthesis(session, session.shape_set()), rtol=1e-9, atol=0)
-    scale = float(np.linalg.norm(session.matrix))
-    assert np.linalg.norm(session.residual_matrix()) > 0.05 * scale
-    reciprocal = ModalFitSession(_miscalibrated_plant(gain=1.0))
-    for frequency in (50.0, 57.0):
-        reciprocal.confirm(frequency, 0.01)
-    assert np.linalg.norm(reciprocal.residual_matrix()) < 1e-3 * np.linalg.norm(reciprocal.matrix)
+    assert np.linalg.norm(session.residual_matrix()) < 1e-3 * scale
     singular = np.linalg.svd(session.synthesis_matrix(), compute_uv=False).T
     assert np.allclose(session.synthesis_singular_values()[:len(singular)], singular)
 
 
-def test_each_mode_confirmed_lowers_the_residual_over_its_band():
-    # the plant's two modes, on FRFs that are not reciprocal; a mode confirmed on what is left
-    # after them can raise it, since its scale is the drive points' and not a least squares
+def test_each_confirm_lowers_the_residual_over_its_band():
     session = ModalFitSession(_miscalibrated_plant())
-    for _ in range(2):
+    for _ in range(3):
         frequency, _damping = session.suggest()
         band = session._band(int(np.argmin(np.abs(session.frequencies - frequency))))
         before = float(np.linalg.norm(session.residual_matrix()[band]))
         session.confirm()
-        assert np.linalg.norm(session.residual_matrix()[band]) < 0.2 * before
+        assert np.linalg.norm(session.residual_matrix()[band]) <= before * (1 + 1e-9)
 
 
-def test_refine_brings_an_overlapping_pair_to_the_measurement():
+def test_refine_keeps_the_fitted_participation():
     # half-power bands that overlap, so Refine solves the pair together and replaces both fits
-    session = ModalFitSession(_miscalibrated_plant(gain=1.0, second=51.0))
+    session = ModalFitSession(_miscalibrated_plant(second=51.0))
     for frequency in (50.0, 51.0):
         session.confirm(frequency, 0.01)
     before = float(np.linalg.norm(session.residual_matrix()))
@@ -1507,7 +1498,7 @@ def test_refine_brings_an_overlapping_pair_to_the_measurement():
 
 
 def test_the_published_shapes_stay_mass_normalized_from_the_drive_points():
-    # the published shape is mass-normalized from the drive points: at the first drive point
+    # what is published is the shape, not the fit's participation: at the first drive point
     # the residue is phi squared, so the shape there is the root of it
     session = ModalFitSession(_miscalibrated_plant(gain=1.0))
     session.confirm(50.0, 0.01)
