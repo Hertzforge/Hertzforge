@@ -30,7 +30,8 @@
         "type": {"const": "hello"},
         "protocol": {"const": "sds/1"},
         "service": {"enum": ["analysis", "control"]},
-        "version": {"type": "string"}
+        "version": {"type": "string"},
+        "interface": {"type": "string", "description": "The interface version, major.minor (PROTOCOL.md, \"Interface Version\"); optional"}
       }
     },
     "request": {

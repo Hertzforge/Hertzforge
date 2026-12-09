@@ -10,6 +10,9 @@ from typing import Any
 
 PROTOCOL = 'sds/1'
 SERVICE = 'analysis'
+#: the interface version in `hello`, major.minor: the minor raised for an additive change, the
+#: major for a breaking one (`schema/PROTOCOL.md`, "Interface Version")
+INTERFACE = '1.0'
 
 try:
     VERSION = _version('hertzforge')
@@ -83,4 +86,4 @@ def refusing(call: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
 def hello() -> dict:
     """The `hello` message the server sends first on every connection."""
     return {'type': 'hello', 'protocol': PROTOCOL, 'service': SERVICE,
-            'version': VERSION}
+            'version': VERSION, 'interface': INTERFACE}

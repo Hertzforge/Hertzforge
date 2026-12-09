@@ -34,6 +34,9 @@ export interface Hello {
 	protocol: string;
 	service: ServiceName;
 	version: string;
+	/** The interface version, major.minor (PROTOCOL.md, "Interface Version"); absent from a
+	 * service older than it. The shell matches `protocol` only. */
+	interface?: string;
 }
 
 export interface Request<P = Record<string, unknown>> {
