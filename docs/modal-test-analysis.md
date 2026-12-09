@@ -83,6 +83,32 @@ badly off when the damping is very small and poorly estimated, since the window'
 then most of what was fitted. Capturing more of the decay (a longer frame, a finer line
 spacing) is better than correcting for a short time constant.
 
+## The Shapes A Fit Publishes
+
+A shape set holds one value per DOF and mode, and a mode's residue between a response and a
+reference is the product of its two shape values (over modal A for a complex mode). That
+product is all the set says, here and wherever it is exported to. Measured FRFs are seldom
+exactly reciprocal, so while fitting, each mode keeps a participation per reference apart
+from its shape: a confirmed mode then leaves the residual as fully as the measurement
+allows, and the next mode shows.
+
+The set that is published is solved for the product alone. With the frequencies and
+dampings the fit found held, the shapes are the least squares answer on every FRF at once,
+each response at its coherence weight, over the lines about each mode, with a lower and an
+upper residual term per FRF for the modes outside them. A mode a shaker barely excites then
+takes its scale from the shakers that excite it, not from that drive point alone. Three
+cases keep the fit's own shapes: a fit with no reference also measured as a response, a mode
+outside the measured band, and a mode the solve would change in size by more than a factor
+of three, which is the mark of a drive point whose residue is noise.
+
+Mode Indicators, on an FRF picked with the set, draws the check. "From the set alone" is the
+set's own resynthesis, what anyone who receives the set will get; "fitted to the FRFs" adds
+the participation back. Where the two differ, the FRFs are not reciprocal by that much (a
+force gauge's calibration, a shaker loading the structure, a structure that changed between
+runs), and no shape set can close the difference. Edit Fit, opening a set, fits each mode's
+shape and participation to the FRFs again with the poles held, so it opens on a residual no
+larger than the one the set was published from.
+
 ## Estimating A Measurement Again
 
 Estimate Again (`project.reprocess_modal_test`) takes one measurement's frames and estimates

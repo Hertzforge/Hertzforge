@@ -2379,9 +2379,14 @@ def _plot_block(block, source, objects, us):
 
 def _synthesized_cmif(frf, shapes, us):
     """The modal model's CMIF over the FRF's own records — the dashed
-    line the measured indicator is judged against, exactly as in the
-    fitting screen. Records at DOFs the shapes do not cover are left
-    out of the synthesis matrix (they contribute zero)."""
+    line the measured indicator is judged against: the set alone, each
+    mode's residues phi phi^T / m, as the set resynthesizes wherever it
+    is exported to and as Mode Indicators draws it "from the set alone".
+    The fitting screen keeps each mode's participation apart from its
+    shape, so on FRFs that are not reciprocal its curve follows them more
+    closely.
+    Records at DOFs the shapes do not cover are left out of the synthesis
+    matrix (they contribute zero)."""
     from ..core.data import Frf
     from ..drawing.plot import cmif_curves
 

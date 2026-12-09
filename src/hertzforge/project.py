@@ -7789,6 +7789,11 @@ class Project(dict):
         plot is what gets searched. A script has no plot, so it gives
         `bounds` instead.
 
+        The set made holds the reciprocal shapes of the poles found: the
+        least squares answer on every FRF under residues phi_j phi_k, which
+        is how the set resynthesizes anywhere
+        (`ModalFitSession.shape_set`).
+
         Parameters
         ----------
         source : str
