@@ -7820,7 +7820,9 @@ class Project(dict):
             How many times to refine the fit after the confirms (the
             screen's Refine): modes whose half-power bands overlap get
             their poles searched together and their residues fitted
-            together (`ModalFitSession.refine_residues`).
+            together, and a mode alone gets its pole searched and its
+            shape fitted again there, kept where the CMIF over its band
+            comes closer (`ModalFitSession.refine_residues`).
         records : sequence of int, optional
             Fit these records only; the screen fits the records picked
             in the tree. Every record when omitted.
