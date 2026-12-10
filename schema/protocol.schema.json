@@ -3165,6 +3165,47 @@
       "allOf": [{"if": {"properties": {"world": {"const": "sine"}}},
                  "then": {"required": ["live"]}, "else": {"properties": {"live": false}}}]
     },
+    "importedMimoLawEntry": {
+      "description": "A MIMO Sine or MIMO TWR law file as laws.import returns it: the catalog entry alone, before the world's own listing adds its shapes and, for MIMO Sine, its test types, amplitude_only, default and limits. The members otherwise read as in lawEntry.",
+      "type": "object",
+      "required": ["id", "world", "builtin", "name", "version", "author", "summary", "sha256", "check",
+                   "params", "diagnostics", "shapes", "needs"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "world": {"enum": ["sine_mimo", "twr_mimo"]},
+        "builtin": {"const": false},
+        "name": {"type": "string", "minLength": 1},
+        "version": {"type": "string", "minLength": 1},
+        "author": {"type": "string"},
+        "summary": {"type": "string"},
+        "sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+        "check": {
+          "type": "object", "required": ["status", "date", "tool_version", "cases", "hardware", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "status": {"enum": ["built_in", "unchecked", "passed", "failed", "unreadable"]},
+            "date": {"type": ["string", "null"]},
+            "tool_version": {"type": ["string", "null"]},
+            "cases": {"type": "array", "items": {
+              "type": "object", "required": ["name", "passed", "detail"], "additionalProperties": false,
+              "properties": {"name": {"type": "string"}, "passed": {"type": "boolean"}, "detail": {"type": "string"}}}},
+            "hardware": {"type": "boolean"},
+            "message": {"type": "string", "minLength": 1}
+          }
+        },
+        "params": {"type": "array", "items": {"$ref": "#/$defs/lawParam"}},
+        "diagnostics": {"type": "array", "items": {
+          "type": "object", "required": ["key", "label", "unit", "help", "layout"], "additionalProperties": false,
+          "properties": {
+            "key": {"type": "string"}, "label": {"type": "string"}, "unit": {"type": "string"},
+            "help": {"type": "string"},
+            "layout": {"enum": ["scalar", "per_line", "per_control_line", "per_drive_line", null]}
+          }}},
+        "shapes": {"type": "null"},
+        "needs": {"type": "null"}
+      }
+    },
     "lawsListParams": {
       "type": "object", "additionalProperties": false,
       "properties": {"world": {"enum": ["single", "mimo", "shock_classical", "shock_srs", "sine", "twr", "shock_mimo", "sine_mimo", "twr_mimo", null]}}
@@ -3184,7 +3225,7 @@
     },
     "lawsImportResult": {
       "type": "object", "required": ["law"], "additionalProperties": false,
-      "properties": {"law": {"$ref": "#/$defs/lawEntry"}}
+      "properties": {"law": {"anyOf": [{"$ref": "#/$defs/lawEntry"}, {"$ref": "#/$defs/importedMimoLawEntry"}]}}
     },
     "lawsCheckParams": {
       "type": "object", "additionalProperties": false,
