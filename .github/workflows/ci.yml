@@ -86,7 +86,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install the package and its test tools
-        run: pip install -e . pytest pytest-xdist pytest-cov jsonschema ruff
+        run: pip install -e '.[mcp]' pytest pytest-xdist pytest-cov jsonschema ruff
       # The ESCDF reference implementation, which io/escdf.py and
       # io/escdf_objects.py are tested against both ways. It is not on PyPI,
       # so it is installed here rather than declared in pyproject, and its

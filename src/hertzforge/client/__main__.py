@@ -14,7 +14,8 @@ Exit status:
 - 4: ``run``: the run ended, other than ``completed``
 - 5: ``run``: the run is held at the review hold (no ``--proceed``)
 - 6: no answer in time (``--timeout``, ``--run-timeout``), or the seat was not handed over in
-  time
+  time, or (``run --request``) the request was not answered in time
+- 7: ``run --request``: the request was declined, or voided before the run started
 - 130: interrupted
 
 A ``run`` that ends with its run still live (exit 5, 6 or 130) closes its connection, and a
@@ -37,10 +38,12 @@ from typing import Any
 
 import numpy as np
 
+from .approvals import NotApproved, request_approval, wait_for_seat
 from .core import URLS, Client, ConnectionProblem, ServiceError, certificate_sha256, tls_context
 from .runs import MODULES, run_module
 
-OK, SERVICE_ERROR, USAGE, CONNECTION, RUN_NOT_COMPLETED, RUN_HELD, TIMED_OUT = range(7)
+OK, SERVICE_ERROR, USAGE, CONNECTION, RUN_NOT_COMPLETED, RUN_HELD, TIMED_OUT, NOT_APPROVED = \
+    range(8)
 INTERRUPTED = 130
 
 
@@ -72,7 +75,8 @@ def parser() -> argparse.ArgumentParser:
                     'the sds/1 protocol. Output is JSON unless --text is given.',
         epilog='Exit status: 0 done; 1 the service answered with an error; 2 usage; 3 not '
                'reached or connection lost; 4 a run ended other than completed; 5 a run held at '
-               'review; 6 no answer in time; 130 interrupted. ' + LEFT_RUNNING_HELP)
+               'review; 6 no answer in time; 7 a request declined or voided; 130 interrupted. '
+               + LEFT_RUNNING_HELP)
     top.add_argument('--service', choices=sorted(URLS),
                      help='which service (default control); with --url, the service the '
                           'address must be')
@@ -134,7 +138,16 @@ def parser() -> argparse.ArgumentParser:
                      help='do not claim control: wait for the seat to be handed to this '
                           'connection (see --seat-wait)')
     run.add_argument('--seat-wait', type=float, default=300.0,
-                     help='with --no-claim, seconds to wait for the seat (default 300)')
+                     help='with --no-claim or --request, seconds to wait for the seat '
+                          '(default 300)')
+    run.add_argument('--request', action='store_true',
+                     help='an agent client\'s whole approved test on one connection: wait for '
+                          'the seat to be handed over (as --no-claim), ask a person to approve '
+                          'the run on this setup (seat.request), wait for the approval, then '
+                          'run it. Exit 7 when the request is declined or voided')
+    run.add_argument('--note', help='with --request, a note for the person who approves')
+    run.add_argument('--approval-wait', type=float, default=600.0,
+                     help='with --request, seconds to wait for the approval (default 600)')
     run.add_argument('--run-timeout', type=float,
                      help='seconds the run may take before the command stops following it and '
                           'exits 6; see the end of --help for what then happens to the run')
@@ -144,6 +157,15 @@ def parser() -> argparse.ArgumentParser:
     op.add_argument('op', help='the operation id, as ops lists it')
     _params(op)
     op.add_argument('--preview', action='store_true', help='run it as a preview')
+    mcp = commands.add_parser(
+        'mcp', help='serve the control service\'s methods as MCP tools over stdio, one per '
+                    'method of the protocol description, on one connection for as long as it '
+                    'runs (needs the optional MCP extra: pip install \'hertzforge[mcp]\'). '
+                    'The address and certificates fall back on HERTZFORGE_URL, '
+                    'HERTZFORGE_CLIENT_CERT, HERTZFORGE_CLIENT_KEY and HERTZFORGE_SERVER_CERT')
+    from hertzforge.mcp.__main__ import add_arguments as mcp_arguments
+
+    mcp_arguments(mcp, connection=False)
     return top
 
 
@@ -209,11 +231,19 @@ def main(argv: list[str] | None = None) -> int:
     top = parser()
     args = top.parse_args(argv)
     out = _Out(args)
+    if args.command == 'mcp':
+        return _mcp(top, args)
     try:
         _check_tls(args)
         return asyncio.run(_command(args, out))
     except _Usage as error:
         top.error(str(error))
+    except NotApproved as error:
+        if out.text:
+            print(f'hertzforge client: {error}', file=sys.stderr)
+        else:
+            out.json({'error': error.to_dict()})
+        return NOT_APPROVED
     except KeyboardInterrupt:
         if args.command == 'run' and getattr(args, 'started', False):
             print(f'hertzforge client: interrupted. '
@@ -230,6 +260,16 @@ def main(argv: list[str] | None = None) -> int:
     except (ConnectionProblem, OSError) as error:
         return _fail(out, 'connection', str(error), CONNECTION)
     return OK  # pragma: no cover - top.error exits
+
+
+def _mcp(top: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    """The MCP adapter on the control service (`hertzforge.mcp`); its standard output is the
+    MCP channel."""
+    from hertzforge.mcp.__main__ import connection, run
+
+    if args.service == 'analysis':
+        top.error('the MCP adapter serves the control service')
+    return run(args, timeout=args.timeout, **connection(args))
 
 
 def _check_tls(args: argparse.Namespace) -> None:
@@ -384,9 +424,20 @@ async def _release(client: Client, args: argparse.Namespace, out: _Out, **_: Any
 
 async def _run(client: Client, args: argparse.Namespace, out: _Out, *,
                setup: dict[str, Any], **_: Any) -> int:
-    if args.no_claim:
-        await _wait_for_seat(client, args.seat_wait)
+    request = None
+    if args.no_claim or args.request:
+        await wait_for_seat(client, args.seat_wait)
         args.orphan_timeout_s = (await client.session_state()).get('timeout_s')
+        if args.request:
+            if out.text:
+                out.say(f'holding the seat; asking for a run of {args.module}')
+            request = await request_approval(
+                client, args.module, setup, note=args.note, seconds=args.approval_wait,
+                on_request=lambda r: out.say(f'request {r.get("id")}: waiting for a person\'s '
+                                             'approval') if out.text else None)
+            if out.text:
+                out.say(f'request {request.get("id")}: approved by '
+                        f'{request.get("approved_by")}')
     else:
         args.orphan_timeout_s = (await client.claim(args.name)).get('timeout_s')
 
@@ -407,6 +458,8 @@ async def _run(client: Client, args: argparse.Namespace, out: _Out, *,
     else:
         found = {key: result[key] for key in ('module', 'run_id', 'held', 'end', 'checks',
                                               'record', 'outcome', 'outcome_from')}
+        if request is not None:
+            found['request'] = request
         if result['held']:
             found['left_running'] = {'orphan_timeout_s': args.orphan_timeout_s,
                                      'message': left_running(args.orphan_timeout_s)}
@@ -414,23 +467,6 @@ async def _run(client: Client, args: argparse.Namespace, out: _Out, *,
     if result['held']:
         return RUN_HELD
     return OK if (result['end'] or {}).get('outcome') == 'completed' else RUN_NOT_COMPLETED
-
-
-async def _wait_for_seat(client: Client, seconds: float) -> None:
-    stream = client.events('session.changed')
-    try:
-        if (await client.session_state()).get('role') == 'controller':
-            return
-        deadline = time.monotonic() + seconds
-        while (left := deadline - time.monotonic()) > 0:
-            event = await stream.next(left)
-            if event is not None and (event.data or {}).get('role') == 'controller':
-                return
-            if event is None and not client.connected:
-                raise ConnectionProblem(f'the connection to {client.url} closed')
-        raise TimeoutError(f'the seat was not handed to this connection in {seconds:g} s')
-    finally:
-        stream.close()
 
 
 def _say_outcome(out: _Out, result: dict[str, Any]) -> None:

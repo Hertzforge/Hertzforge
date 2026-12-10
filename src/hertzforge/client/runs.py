@@ -19,9 +19,10 @@ unreachable, and the result says so.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -108,15 +109,20 @@ def checks_of(state: Mapping[str, Any]) -> list[Any] | None:
     return None
 
 
+#: a decision at the review hold: called with the client and the held state, true to proceed
+Proceed = Callable[[Client, dict[str, Any]], Awaitable[bool] | bool]
+
+
 async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
-                     proceed: bool = False, poll_s: float = 1.0,
+                     proceed: bool | Proceed = False, poll_s: float = 1.0,
                      timeout_s: float | None = None,
                      on_state: Callable[[dict[str, Any]], Any] | None = None,
                      outcome_wait_s: float = 10.0) -> dict[str, Any]:
     """Configure module `name` with `setup`, start it and follow it to its end.
 
     The connection must hold control. At the review hold the run proceeds when `proceed` is
-    true; otherwise the call answers there, with the run still held (`held` true). `on_state`
+    true, or when it is a function (`Proceed`) and answers true for the held state; otherwise
+    the call answers there, with the run still held (`held` true). `on_state`
     is called with each new state. The state is followed by its event, and read every `poll_s`
     seconds as well, so a missed event costs no more than that. `timeout_s` bounds the whole
     follow (`TimeoutError`). Neither a hold nor a timeout stops the run, and this call does not
@@ -145,7 +151,7 @@ async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
             if state.get('state') == 'finished':
                 break
             if state.get('state') == 'review' and not proceeded:
-                if not proceed:
+                if not await _decide(proceed, client, state):
                     return _result(m, configured, state, held=True, outcome=(None, 'held'))
                 proceeded = True
                 state = await client.call(m.method('proceed'))
@@ -170,6 +176,15 @@ async def run_module(client: Client, name: str, setup: Mapping[str, Any], *,
         return _result(m, configured, state, held=False, outcome=outcome)
     finally:
         stream.close()
+
+
+async def _decide(proceed: bool | Proceed, client: Client, state: dict[str, Any]) -> bool:
+    if not callable(proceed):
+        return bool(proceed)
+    answer = proceed(client, state)
+    if inspect.isawaitable(answer):
+        answer = await answer
+    return bool(answer)
 
 
 async def outcome_from_service(client: Client, m: Module, state: Mapping[str, Any],

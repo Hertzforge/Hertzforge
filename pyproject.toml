@@ -63,6 +63,14 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 
+[project.optional-dependencies]
+# The MCP adapter (`hertzforge.mcp`), for an agent host that speaks the
+# Model Context Protocol; the station needs none of it.
+mcp = [
+    # MIT: the official MCP Python SDK
+    "mcp",
+]
+
 [project.urls]
 Homepage = "https://hertzforge.com"
 Source = "https://github.com/hertzforge/hertzforge"
