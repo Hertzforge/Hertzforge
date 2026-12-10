@@ -22,7 +22,8 @@
 use crate::{ArgType, CommandSpec, Error, Instrument, ReadingSpec};
 use serde_json::{json, Map, Value};
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 /// The driver's name in the station list.
@@ -307,11 +308,67 @@ fn io_error(e: &io::Error, what: &str) -> Error {
 pub struct Scpi {
     s: ScpiSettings,
     link: Option<Box<dyn Link>>,
+    /// A host name's lookup still under way, from a connection that gave up on it.
+    lookup: Option<Lookup>,
+}
+
+/// A host name's lookup on a thread of its own: the system's resolver has no
+/// timeout, so the connection waits for its answer at most its own.
+type Lookup = Receiver<io::Result<Vec<SocketAddr>>>;
+
+/// `address`'s first address, waiting at most `timeout` for a name to be looked
+/// up by `look` (on a thread of its own; a literal address needs none). A lookup
+/// that outlives its wait is kept in `pending`, and the next call waits on it
+/// rather than starting another, so a resolver that hangs holds one thread.
+fn resolve(
+    address: &str,
+    timeout: Duration,
+    pending: &mut Option<Lookup>,
+    look: impl FnOnce(String) -> io::Result<Vec<SocketAddr>> + Send + 'static,
+) -> Result<SocketAddr, Error> {
+    if let Ok(a) = address.parse::<SocketAddr>() {
+        return Ok(a);
+    }
+    let rx = match pending.take() {
+        Some(rx) => rx,
+        None => {
+            let (tx, rx) = mpsc::channel();
+            let a = address.to_owned();
+            std::thread::Builder::new()
+                .name("instrument-lookup".into())
+                .spawn(move || {
+                    let _ = tx.send(look(a));
+                })
+                .map_err(|e| Error::Io(format!("{address}: the lookup could not start: {e}")))?;
+            rx
+        }
+    };
+    match rx.recv_timeout(timeout) {
+        Ok(Ok(addrs)) => addrs
+            .into_iter()
+            .next()
+            .ok_or_else(|| Error::Io(format!("{address} names no address"))),
+        Ok(Err(e)) => Err(Error::Io(format!("{address}: {e}"))),
+        Err(RecvTimeoutError::Timeout) => {
+            *pending = Some(rx);
+            Err(Error::Timeout(format!(
+                "{address}: the name was not looked up within {} s",
+                timeout.as_secs_f64()
+            )))
+        }
+        Err(RecvTimeoutError::Disconnected) => Err(Error::Io(format!(
+            "{address}: the lookup ended with no answer"
+        ))),
+    }
 }
 
 impl Scpi {
     pub fn new(s: ScpiSettings) -> Scpi {
-        Scpi { s, link: None }
+        Scpi {
+            s,
+            link: None,
+            lookup: None,
+        }
     }
 
     /// An instrument on a connection already open (a test's, or a port opened
@@ -320,18 +377,25 @@ impl Scpi {
         Scpi {
             s,
             link: Some(link),
+            lookup: None,
         }
     }
 
-    fn open(&self) -> Result<Box<dyn Link>, Error> {
+    /// Open the transport; a TCP connection's lookup and connect together take at
+    /// most the timeout.
+    fn open(&mut self) -> Result<Box<dyn Link>, Error> {
         match &self.s.transport {
             Transport::Tcp { address } => {
-                let addr = address
-                    .to_socket_addrs()
-                    .map_err(|e| Error::Io(format!("{address}: {e}")))?
-                    .next()
-                    .ok_or_else(|| Error::Io(format!("{address} names no address")))?;
-                let stream = TcpStream::connect_timeout(&addr, self.s.timeout)
+                let started = Instant::now();
+                let addr = resolve(address, self.s.timeout, &mut self.lookup, |a| {
+                    a.to_socket_addrs().map(Iterator::collect)
+                })?;
+                let left = self
+                    .s
+                    .timeout
+                    .saturating_sub(started.elapsed())
+                    .max(Duration::from_millis(1));
+                let stream = TcpStream::connect_timeout(&addr, left)
                     .map_err(|e| io_error(&e, &format!("connecting to {address}")))?;
                 let _ = stream.set_nodelay(true);
                 Ok(Box::new(stream))
@@ -515,6 +579,51 @@ impl Instrument for Scpi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lookup that hangs is given up after the timeout, its thread is reused by
+    /// the next call, and a literal address needs no lookup.
+    #[test]
+    fn a_hanging_lookup_times_out_and_is_not_started_twice() {
+        let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut pending = None;
+        let hang = |n: std::sync::Arc<std::sync::atomic::AtomicUsize>| {
+            move |_: String| {
+                n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(600));
+                Ok(vec!["127.0.0.1:5025".parse().unwrap()])
+            }
+        };
+        let t = Instant::now();
+        let r = resolve(
+            "slow.invalid:5025",
+            Duration::from_millis(100),
+            &mut pending,
+            hang(starts.clone()),
+        );
+        assert!(matches!(r, Err(Error::Timeout(_))), "{r:?}");
+        assert!(
+            t.elapsed() < Duration::from_millis(400),
+            "{:?}",
+            t.elapsed()
+        );
+        assert!(pending.is_some());
+        let r = resolve(
+            "slow.invalid:5025",
+            Duration::from_secs(5),
+            &mut pending,
+            hang(starts.clone()),
+        );
+        assert_eq!(r.unwrap(), "127.0.0.1:5025".parse::<SocketAddr>().unwrap());
+        assert_eq!(
+            starts.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "one lookup"
+        );
+        let r = resolve("10.0.0.1:5025", Duration::from_millis(1), &mut None, |_| {
+            panic!("a literal address is not looked up")
+        });
+        assert_eq!(r.unwrap(), "10.0.0.1:5025".parse::<SocketAddr>().unwrap());
+    }
 
     #[test]
     fn arguments_take_their_places_and_no_second_command() {

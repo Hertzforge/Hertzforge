@@ -10,7 +10,9 @@
 //! - Every sample goes into each open run record's folder
 //!   (`instruments/<name>.jsonl`, `crate::record::InstrumentStreams`).
 //! - A reading beyond a limit asks for the service's safe stop of every live run,
-//!   the stop the orphan clock takes, sent by [`crate::session::LIMIT_BY`].
+//!   the stop the orphan clock takes, sent by [`crate::session::LIMIT_BY`]. So does a
+//!   limit that cannot be read (its instrument faulting or silent), unless the
+//!   station list says `on_fault: "warn"`: a limit nobody can read is not a limit.
 //!
 //! Instruments are never in the control loop: each runs on a thread of its own, its
 //! I/O bounded by its timeout; a call here waits for one on a blocking thread, never
@@ -76,6 +78,27 @@ impl InstrumentProvider for BankProvider {
                 Err(e) => Err(e.to_string()),
             }
         })
+    }
+
+    /// The condition's form, and a reading the instrument gives.
+    fn check_condition(&self, instrument: &str, condition: &Value) -> Result<(), String> {
+        let c = Condition::parse(condition).map_err(|e| e.to_string())?;
+        let info = self
+            .0
+            .info(instrument)
+            .ok_or("the station has no such instrument")?;
+        if !info.readings.iter().any(|r| r.name == c.reading) {
+            return Err(format!(
+                "{instrument} gives no reading \"{}\" (it gives {})",
+                c.reading,
+                info.readings
+                    .iter()
+                    .map(|r| r.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -151,6 +174,7 @@ impl Service {
         };
         let bank = Arc::new(Bank::start(list::build_all(entries), hooks));
         for (name, why) in bank.problems() {
+            let name = Some(name).filter(|n| !n.is_empty());
             station
                 .problems
                 .push(json!({"instrument": name, "message": why}));
@@ -171,27 +195,37 @@ impl Service {
         self.instruments.get().and_then(|s| s.bank.clone())
     }
 
-    /// A reading crossed a limit: say so, note it in every live run's log, and stop
-    /// every live run with the safe stop.
+    /// A reading crossed a limit, or a limit cannot be read: say so, note it in every
+    /// live run's log, and (unless the instrument only warns of an unreadable limit)
+    /// stop every live run with the safe stop.
     async fn instrument_limit(&self, trip: LimitTrip) {
         let by = crate::session::LIMIT_BY;
         let inner = self.inner.lock().await;
         let live = inner.any_live();
+        let stopping = live && trip.stop;
         let mut event = trip.to_json();
-        event["stopping"] = json!(live);
+        event["stopping"] = json!(stopping);
         self.emit("instrument.limit", event);
         if !live {
             return;
         }
         let mut data = trip.to_json();
         data["action"] = json!("instrument_limit");
+        data["stopping"] = json!(stopping);
         data["by"] = json!(by);
+        let then = if stopping {
+            "the run is stopped"
+        } else {
+            "a warning only (on_fault warn)"
+        };
         note_live(
             &inner,
-            format!("instrument limit: {}; the run is stopped", trip.words()),
+            format!("instrument limit: {}; {then}", trip.words()),
             data,
         );
-        self.safe_stop_all(inner, by).await;
+        if stopping {
+            self.safe_stop_all(inner, by).await;
+        }
     }
 
     /// `instrument.list {}`.

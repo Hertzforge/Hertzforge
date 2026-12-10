@@ -9,13 +9,21 @@
 //! after a reading back within it. The hooks run on the instrument's thread and must
 //! not wait.
 //!
+//! A limit nobody can read is not a limit: when an instrument with limits gives no
+//! value for one of them [`FAULTS_TO_TRIP`] samples in a row, or no sample at all
+//! for [`Info::silent_s`], that too is handed to [`Hooks::on_limit`] (`unreadable`),
+//! once, until every limited reading is read again; the entry's `on_fault` says
+//! whether it stops a run (the default) or only warns.
+//!
 //! A caller never waits longer than the instrument's `timeout_s` (twice it for an
 //! action, which may wait behind a sample): a driver that hangs times out its own
 //! callers, and nothing else.
 
+use crate::list::OnFault;
 use crate::{station_now, CommandSpec, Condition, Error, Instrument, Limit, ReadingSpec};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,6 +32,9 @@ use std::time::{Duration, Instant};
 const HISTORY: usize = 20_000;
 /// The actions that may wait for an instrument's thread.
 const QUEUE: usize = 8;
+/// Samples in a row without a value for a limited reading before the limit is
+/// called unreadable.
+pub const FAULTS_TO_TRIP: u32 = 3;
 
 /// One sample of an instrument's stream.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,31 +71,47 @@ impl Sample {
     }
 }
 
-/// A reading beyond a limit.
+/// A reading beyond a limit, or a limit that cannot be read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitTrip {
     pub instrument: String,
     pub limit: Limit,
-    pub value: f64,
+    /// The reading beyond the limit; `None` when it could not be read.
+    pub value: Option<f64>,
     pub at_unix: f64,
+    /// Why the limit could not be read; `None` for a reading beyond it.
+    pub unreadable: Option<String>,
+    /// Whether a run is to be stopped: always for a reading beyond a limit; for an
+    /// unreadable one, as the entry's `on_fault` says.
+    pub stop: bool,
 }
 
 impl LimitTrip {
     pub fn words(&self) -> String {
-        format!(
-            "{}: {} read {} ({} the limit {})",
-            self.instrument,
-            self.limit.reading,
-            self.value,
-            self.limit.side.name(),
-            self.limit.bound
-        )
+        match (&self.unreadable, self.value) {
+            (Some(why), _) => format!(
+                "{}: the limit on {} ({} {}) cannot be read: {why}",
+                self.instrument,
+                self.limit.reading,
+                self.limit.side.name(),
+                self.limit.bound
+            ),
+            (None, v) => format!(
+                "{}: {} read {} ({} the limit {})",
+                self.instrument,
+                self.limit.reading,
+                v.unwrap_or(f64::NAN),
+                self.limit.side.name(),
+                self.limit.bound
+            ),
+        }
     }
 
     pub fn to_json(&self) -> Value {
         json!({"instrument": self.instrument, "reading": self.limit.reading,
                "value": self.value, "side": self.limit.side.name(),
-               "bound": self.limit.bound, "at_unix": self.at_unix})
+               "bound": self.limit.bound, "at_unix": self.at_unix,
+               "unreadable": self.unreadable})
     }
 }
 
@@ -109,6 +136,7 @@ pub struct Info {
     pub limits: Vec<Limit>,
     pub period_s: f64,
     pub timeout_s: f64,
+    pub on_fault: OnFault,
 }
 
 impl Info {
@@ -123,12 +151,20 @@ impl Info {
             "limits": self.limits.iter().map(Limit::to_json).collect::<Vec<_>>(),
             "period_s": self.period_s,
             "timeout_s": self.timeout_s,
+            "on_fault": self.on_fault.name(),
         })
     }
 
     /// How old the latest sample may be for a condition to be judged on it.
     pub fn stale_s(&self) -> f64 {
         (3.0 * self.period_s).max(self.timeout_s + self.period_s)
+    }
+
+    /// How long the instrument may give no sample at all before its limits are
+    /// called unreadable: an action and a read may each take `timeout_s` between
+    /// two samples.
+    pub fn silent_s(&self) -> f64 {
+        3.0 * self.period_s + 2.0 * self.timeout_s
     }
 }
 
@@ -146,11 +182,27 @@ struct Unit {
     history: Arc<Mutex<VecDeque<Sample>>>,
 }
 
+/// An instrument with limits as the watch sees it; `unreadable` is set while its
+/// limits are called unreadable (shared with its thread, so either says so once).
+struct Watched {
+    info: Info,
+    history: Arc<Mutex<VecDeque<Sample>>>,
+    unreadable: Arc<AtomicBool>,
+}
+
 /// The station's instruments, each on its own thread.
 pub struct Bank {
     units: BTreeMap<String, Unit>,
     /// Instruments of the list that could not be started: (name, why).
     problems: Vec<(String, String)>,
+    /// Ends the watch over limited instruments.
+    closed: Arc<AtomicBool>,
+}
+
+impl Drop for Bank {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Bank {
@@ -160,6 +212,7 @@ impl Bank {
     pub fn start(built: Vec<crate::list::Built>, hooks: Hooks) -> Bank {
         let mut units = BTreeMap::new();
         let mut problems = Vec::new();
+        let mut watched = Vec::new();
         for (entry, driver) in built {
             let inst = match driver {
                 Ok(i) => i,
@@ -179,7 +232,9 @@ impl Bank {
                 limits,
                 period_s: entry.period_s,
                 timeout_s: entry.timeout_s,
+                on_fault: entry.on_fault,
             };
+            let unreadable = Arc::new(AtomicBool::new(false));
             let (jobs, rx) = mpsc::sync_channel::<Job>(QUEUE);
             let history = Arc::new(Mutex::new(VecDeque::new()));
             let worker = Worker {
@@ -188,6 +243,8 @@ impl Bank {
                 history: history.clone(),
                 hooks: hooks.clone(),
                 tripped: vec![false; info.limits.len()],
+                unreadable: unreadable.clone(),
+                faults: 0,
             };
             let spawned = std::thread::Builder::new()
                 .name(format!("instrument-{}", entry.name))
@@ -199,6 +256,13 @@ impl Bank {
                 ));
                 continue;
             }
+            if !info.limits.is_empty() {
+                watched.push(Watched {
+                    info: info.clone(),
+                    history: history.clone(),
+                    unreadable,
+                });
+            }
             units.insert(
                 entry.name.clone(),
                 Unit {
@@ -208,7 +272,25 @@ impl Bank {
                 },
             );
         }
-        Bank { units, problems }
+        let closed = Arc::new(AtomicBool::new(false));
+        if let (false, Some(hook)) = (watched.is_empty(), hooks.on_limit.clone()) {
+            let c = closed.clone();
+            let spawned = std::thread::Builder::new()
+                .name("instrument-watch".into())
+                .spawn(move || watch(watched, hook, c));
+            if let Err(e) = spawned {
+                // Without its watch a silent instrument's limits would go unnoticed.
+                problems.push((
+                    String::new(),
+                    format!("the watch over limited instruments could not start: {e}"),
+                ));
+            }
+        }
+        Bank {
+            units,
+            problems,
+            closed,
+        }
     }
 
     pub fn has(&self, name: &str) -> bool {
@@ -323,12 +405,48 @@ impl Bank {
     }
 }
 
+/// Every limited instrument that has given no sample for its `silent_s` has its
+/// limits called unreadable, once: its thread may be stuck in a driver.
+fn watch(watched: Vec<Watched>, hook: LimitHook, closed: Arc<AtomicBool>) {
+    let started = station_now();
+    let tick = watched
+        .iter()
+        .map(|w| w.info.period_s / 2.0)
+        .fold(1.0_f64, f64::min)
+        .max(0.05);
+    while !closed.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_secs_f64(tick));
+        let now = station_now();
+        for w in &watched {
+            let last = {
+                let h = w.history.lock().unwrap_or_else(|p| p.into_inner());
+                h.back().map_or(started, |s| s.at_unix)
+            };
+            let silent = now - last;
+            if silent > w.info.silent_s() && !w.unreadable.swap(true, Ordering::SeqCst) {
+                hook(LimitTrip {
+                    instrument: w.info.name.clone(),
+                    limit: w.info.limits[0].clone(),
+                    value: None,
+                    at_unix: now,
+                    unreadable: Some(format!("no sample for {silent:.1} s")),
+                    stop: w.info.on_fault == OnFault::Stop,
+                });
+            }
+        }
+    }
+}
+
 struct Worker {
     inst: Box<dyn Instrument>,
     info: Info,
     history: Arc<Mutex<VecDeque<Sample>>>,
     hooks: Hooks,
     tripped: Vec<bool>,
+    /// Set while the limits are called unreadable (shared with the watch).
+    unreadable: Arc<AtomicBool>,
+    /// Samples in a row without a value for some limited reading.
+    faults: u32,
 }
 
 impl Worker {
@@ -336,20 +454,24 @@ impl Worker {
         let period = Duration::from_secs_f64(self.info.period_s);
         let mut next = Instant::now();
         loop {
+            // A sample that is due comes before the next action, so a queue of
+            // actions never starves the stream (and the limits).
+            if Instant::now() >= next {
+                self.sample();
+                next += period;
+                let now = Instant::now();
+                if next < now {
+                    next = now + period;
+                }
+                continue;
+            }
             let wait = next.saturating_duration_since(Instant::now());
             match jobs.recv_timeout(wait) {
                 Ok(job) => {
                     let r = self.inst.action(&job.command, &job.args);
                     let _ = job.reply.send(r);
                 }
-                Err(RecvTimeoutError::Timeout) => {
-                    self.sample();
-                    next += period;
-                    let now = Instant::now();
-                    if next < now {
-                        next = now + period;
-                    }
-                }
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
         }
@@ -380,8 +502,10 @@ impl Worker {
         if let Some(f) = &self.hooks.on_sample {
             f(&self.info, &s);
         }
+        let mut unread: Option<&Limit> = None;
         for (k, limit) in self.info.limits.iter().enumerate() {
             let Some(v) = s.value(&limit.reading) else {
+                unread.get_or_insert(limit);
                 continue;
             };
             let beyond = limit.breached_by(v);
@@ -390,12 +514,42 @@ impl Worker {
                     f(LimitTrip {
                         instrument: self.info.name.clone(),
                         limit: limit.clone(),
-                        value: v,
+                        value: Some(v),
                         at_unix,
+                        unreadable: None,
+                        stop: true,
                     });
                 }
             }
             self.tripped[k] = beyond;
+        }
+        match unread {
+            None => {
+                self.faults = 0;
+                self.unreadable.store(false, Ordering::SeqCst);
+            }
+            Some(limit) => {
+                self.faults += 1;
+                if self.faults >= FAULTS_TO_TRIP && !self.unreadable.swap(true, Ordering::SeqCst) {
+                    let why = match &s.fault {
+                        Some(f) => format!("{} samples in a row failed: {f}", self.faults),
+                        None => format!(
+                            "{} samples in a row did not give {}",
+                            self.faults, limit.reading
+                        ),
+                    };
+                    if let Some(f) = &self.hooks.on_limit {
+                        f(LimitTrip {
+                            instrument: self.info.name.clone(),
+                            limit: limit.clone(),
+                            value: None,
+                            at_unix,
+                            unreadable: Some(why),
+                            stop: self.info.on_fault == OnFault::Stop,
+                        });
+                    }
+                }
+            }
         }
     }
 }

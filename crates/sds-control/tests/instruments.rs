@@ -263,6 +263,73 @@ async fn a_stalled_chamber_times_the_wait_for_out() {
     assert_eq!(read["readings"]["temperature_c"], 20.0, "{read}");
 }
 
+/// Start a long manual Random run on the simulator and wait until it is `running`
+/// in one of `phases`, which it returns; the events seen so far are cleared.
+async fn random_in(p: &mut Client, phases: &[&str]) -> String {
+    let long = sim_config(
+        "manual",
+        json!([{"db": -6, "dwell_s": 1}, {"db": 0}]),
+        600.0,
+    );
+    p.ok("random.configure", json!({ "config": long })).await;
+    p.ok("random.start", json!({})).await;
+    let phases: Vec<String> = phases.iter().map(|s| s.to_string()).collect();
+    let i = p
+        .wait_for("the phase", LONG, |e| {
+            e.topic() == "random.state"
+                && e.data()["state"] == "running"
+                && e.data()["phase"]
+                    .as_str()
+                    .is_some_and(|ph| phases.iter().any(|x| x == ph))
+        })
+        .await;
+    let phase = p.events[i].data()["phase"].as_str().unwrap().to_owned();
+    p.events.clear();
+    phase
+}
+
+/// The run's end as its state gave it, and the last phase it was shown in before
+/// (`since`, the one it was in when the events were cleared, when none since).
+async fn random_end(p: &mut Client, since: &str) -> (Value, String) {
+    let i = p
+        .wait_for("the run's end", LONG, |e| {
+            e.topic() == "random.state" && !e.data()["end"].is_null()
+        })
+        .await;
+    let before = p.events[..i]
+        .iter()
+        .rev()
+        .filter(|e| e.topic() == "random.state" && e.data()["state"] == "running")
+        .find_map(|e| e.data()["phase"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| since.to_owned());
+    (p.events[i].data()["end"].clone(), before)
+}
+
+/// The folder's log: its limit entry, and its end entry sent by the limit.
+fn limit_stop_logged(folder: &std::path::Path) -> Value {
+    let log = lines(&folder.join("log.jsonl"));
+    let limit = log
+        .iter()
+        .find(|e| e["data"]["action"] == "instrument_limit")
+        .unwrap_or_else(|| panic!("no limit entry: {log:?}"))
+        .clone();
+    assert_eq!(limit["data"]["by"], LIMIT_BY, "{limit}");
+    assert_eq!(limit["data"]["stopping"], true, "{limit}");
+    let ending = log
+        .iter()
+        .rev()
+        .find(|e| e["data"]["outcome"].is_string())
+        .unwrap_or_else(|| panic!("no end entry: {log:?}"));
+    assert_eq!(ending["data"]["outcome"], "safe_stop", "{ending}");
+    assert_eq!(ending["data"]["by"], LIMIT_BY, "{ending}");
+    assert!(
+        log.iter()
+            .all(|e| e["data"]["by"] != "a sender the run was not told of"),
+        "{log:?}"
+    );
+    limit
+}
+
 /// A reading past a limit stops the live simulator run with the safe stop, sent by
 /// the service, and says so in the run's log and an event.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -271,22 +338,7 @@ async fn a_limit_stops_a_simulator_run_with_the_safe_stop() {
     let (_svc, people, _) = service(json!([limited])).await;
     let mut p = Client::connect(people).await;
     claimed(&mut p).await;
-    let long = sim_config(
-        "manual",
-        json!([{"db": -6, "dwell_s": 1}, {"db": 0}]),
-        600.0,
-    );
-    p.ok("random.configure", json!({ "config": long })).await;
-    p.ok("random.start", json!({})).await;
-    // Under control: a stop during identification ends as a stop the run was not
-    // told the sender of, whoever sends it (the Random run's own behaviour).
-    p.wait_for("the loop engaged", LONG, |e| {
-        e.topic() == "random.state"
-            && e.data()["state"] == "running"
-            && matches!(e.data()["phase"].as_str(), Some("engaged" | "full_level"))
-    })
-    .await;
-    p.events.clear();
+    let phase = random_in(&mut p, &["engaged", "full_level"]).await;
     let a = p
         .ok(
             "instrument.action",
@@ -300,32 +352,132 @@ async fn a_limit_stops_a_simulator_run_with_the_safe_stop() {
     let trip = p.events[i].data().clone();
     assert_eq!(trip["stopping"], true, "{trip}");
     assert!(trip["value"].as_f64().unwrap() > 30.0, "{trip}");
-    let i = p
-        .wait_for("the run's end", LONG, |e| {
-            e.topic() == "random.state" && !e.data()["end"].is_null()
-        })
-        .await;
-    let end = p.events[i].data()["end"].clone();
+    assert!(trip["unreadable"].is_null(), "{trip}");
+    let (end, _) = random_end(&mut p, &phase).await;
     assert_eq!(end["outcome"], "safe_stop", "{end}");
+    assert!(
+        end["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("instrument crossed a limit"),
+        "{end}"
+    );
     let folder = last_folder(&mut p).await;
+    limit_stop_logged(&folder);
     let log = lines(&folder.join("log.jsonl"));
-    let limit = log
-        .iter()
-        .find(|e| e["data"]["action"] == "instrument_limit")
-        .unwrap_or_else(|| panic!("no limit entry: {log:?}"));
-    assert_eq!(limit["data"]["by"], LIMIT_BY, "{limit}");
     let action = log
         .iter()
         .find(|e| e["data"]["action"] == "instrument_action")
         .expect("the command is in the log");
     assert_eq!(action["data"]["by"], "Operator (controller)", "{action}");
-    let ending = log
-        .iter()
-        .rev()
-        .find(|e| e["data"]["outcome"] == "safe_stop")
-        .unwrap_or_else(|| panic!("no end entry: {log:?}"));
-    assert_eq!(ending["data"]["by"], LIMIT_BY, "{ending}");
     assert!(folder.join("instruments/chamber.jsonl").is_file());
+}
+
+/// The same stop during system identification: the run ends as the service's
+/// limit stop, by its sender, never as a stop by a sender it was not told of.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_during_system_identification_is_the_services_limit_stop() {
+    // Quick to cross: from 20 C toward 40 C past 30 C in about 0.03 s.
+    let limited = chamber(json!({"tau_s": 0.05, "period_s": 0.05,
+                                 "limits": [{"reading": "temperature_c", "above": 30}]}));
+    let (_svc, people, _) = service(json!([limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    let phase = random_in(&mut p, &["sysid"]).await;
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "set_temperature", "args": {"c": 40}}),
+    )
+    .await;
+    let i = p
+        .wait_for("the limit", LONG, |e| e.topic() == "instrument.limit")
+        .await;
+    assert_eq!(p.events[i].data()["stopping"], true);
+    let (end, phase) = random_end(&mut p, &phase).await;
+    assert!(
+        matches!(phase.as_str(), "sysid" | "coherence_gate"),
+        "stopped in {phase}, not in identification"
+    );
+    assert_eq!(end["outcome"], "safe_stop", "{end}");
+    let folder = last_folder(&mut p).await;
+    limit_stop_logged(&folder);
+}
+
+/// A limit nobody can read is not a limit: the limited chamber failing stops the
+/// run (fail closed, the default), by the same sender, saying why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_limit_that_cannot_be_read_stops_the_run() {
+    let limited = chamber(json!({"limits": [{"reading": "temperature_c", "above": 30}]}));
+    let (_svc, people, _) = service(json!([limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    let phase = random_in(&mut p, &["engaged", "full_level"]).await;
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "fail"}),
+    )
+    .await;
+    let i = p
+        .wait_for("the limit", LONG, |e| e.topic() == "instrument.limit")
+        .await;
+    let trip = p.events[i].data().clone();
+    assert_eq!(trip["stopping"], true, "{trip}");
+    assert!(trip["value"].is_null(), "{trip}");
+    assert!(
+        trip["unreadable"]
+            .as_str()
+            .unwrap_or("")
+            .contains("in a row failed"),
+        "{trip}"
+    );
+    let (end, _) = random_end(&mut p, &phase).await;
+    assert_eq!(end["outcome"], "safe_stop", "{end}");
+    let folder = last_folder(&mut p).await;
+    let limit = limit_stop_logged(&folder);
+    assert!(
+        limit["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("cannot be read"),
+        "{limit}"
+    );
+}
+
+/// `on_fault: "warn"`: the unreadable limit is said, in the event and the log, and
+/// the run goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn on_fault_warn_says_so_and_the_run_goes_on() {
+    let limited = chamber(json!({"on_fault": "warn",
+                                 "limits": [{"reading": "temperature_c", "above": 30}]}));
+    let (_svc, people, _) = service(json!([limited])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    let listed = p.ok("instrument.list", json!({})).await;
+    assert_eq!(listed["instruments"][0]["on_fault"], "warn", "{listed}");
+    let phase = random_in(&mut p, &["engaged", "full_level"]).await;
+    p.ok(
+        "instrument.action",
+        json!({"instrument": "chamber", "command": "fail"}),
+    )
+    .await;
+    let i = p
+        .wait_for("the limit", LONG, |e| e.topic() == "instrument.limit")
+        .await;
+    let trip = p.events[i].data().clone();
+    assert_eq!(trip["stopping"], false, "{trip}");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let st = p.ok("random.state", json!({})).await;
+    assert_eq!(st["state"], "running", "the run goes on: {st}");
+    p.ok("random.stop", json!({})).await;
+    let (end, _) = random_end(&mut p, &phase).await;
+    assert_eq!(end["outcome"], "operator_stop", "{end}");
+    let folder = last_folder(&mut p).await;
+    let log = lines(&folder.join("log.jsonl"));
+    let warned = log
+        .iter()
+        .find(|e| e["data"]["action"] == "instrument_limit")
+        .unwrap_or_else(|| panic!("no limit entry: {log:?}"));
+    assert_eq!(warned["data"]["stopping"], false, "{warned}");
 }
 
 /// Wait until `p` sees the agent connected (the hand-off needs it).
@@ -457,4 +609,68 @@ async fn visa_is_left_out_and_a_bad_list_is_not_used() {
     );
     let v = q.ok("sequence.validate", json!({ "sequence": seq })).await;
     assert_eq!(v["valid"], false, "{v}");
+}
+
+/// A wait_for is checked whole when the sequence is validated: its condition's
+/// form and types, a reading the instrument gives, and its timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_malformed_wait_for_is_refused_at_validation_by_name() {
+    let (_svc, people, _) = service(json!([chamber(json!({}))])).await;
+    let mut p = Client::connect(people).await;
+    claimed(&mut p).await;
+    let run = json!({"step": "run", "module": "random", "setup": short(1.0)});
+    let wait = |condition: Value| {
+        json!({"step": "wait_for", "instrument": "chamber", "timeout_s": 5,
+               "condition": condition})
+    };
+    let good = sequence("good", json!([at_25(1.0, 5.0), run.clone()]));
+    let v = p.ok("sequence.validate", json!({ "sequence": good })).await;
+    assert_eq!(v["valid"], true, "{v}");
+    for (condition, what) in [
+        (
+            json!({"reading": "humidity_pct", "target": 25, "band": 1}),
+            "gives no reading",
+        ),
+        (
+            json!({"reading": "temperature_c", "target": 25, "band": "1"}),
+            "target",
+        ),
+        (json!({"reading": "temperature_c", "target": 25}), "target"),
+        (
+            json!({"reading": "temperature_c", "min": 30, "max": 20}),
+            "min",
+        ),
+        (
+            json!({"reading": "temperature_c", "target": 25, "band": 1, "hold_s": -1}),
+            "hold_s",
+        ),
+        (
+            json!({"reading": "temperature_c", "target": 25, "band": 1, "hold_s": "1"}),
+            "hold_s",
+        ),
+        (json!({"target": 25, "band": 1}), "reading"),
+        (
+            json!({"reading": "temperature_c", "target": 25, "band": 1, "at_c": 3}),
+            "at_c",
+        ),
+    ] {
+        let seq = sequence("bad", json!([wait(condition.clone()), run.clone()]));
+        let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
+        assert_eq!(v["valid"], false, "{condition}: {v}");
+        let problem = &v["problems"][0];
+        assert_eq!(problem["reason"], "bad_condition", "{condition}: {v}");
+        assert_eq!(problem["step"], 0, "{v}");
+        assert!(
+            problem["message"].as_str().unwrap().contains(what),
+            "{condition}: {problem}"
+        );
+    }
+    // A wait with no timeout is refused as a step, before any instrument is asked.
+    let mut no_timeout = at_25(1.0, 5.0);
+    no_timeout.as_object_mut().unwrap().remove("timeout_s");
+    let seq = json!({"format": "hertzforge-sequence/1", "name": "bad",
+                     "steps": [no_timeout, run]});
+    let v = p.ok("sequence.validate", json!({ "sequence": seq })).await;
+    assert_eq!(v["valid"], false, "{v}");
+    assert_eq!(v["problems"][0]["reason"], "bad_step", "{v}");
 }

@@ -3949,6 +3949,9 @@ async fn stop_run(run: &RandomRun, outcome: &'static str, by: String, wait: bool
     }
     run.note_request_level();
     if v.state == State::Running && matches!(v.phase, "sysid" | "coherence_gate") {
+        // Who sent it goes first: the signal alone ends the phase, as a stop whose
+        // sender the run was not told of.
+        run.note_stop(outcome, &by);
         run.signal(STOP);
     }
     // While the loop drives, the drive starts down at the next output block, not

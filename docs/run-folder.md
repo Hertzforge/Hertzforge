@@ -263,7 +263,9 @@ clock, the clock of the log's `at_unix`. An instrument is declared in
 `title`, `readings` each `name` and `unit`, `period_s`), and `end.json`
 `instruments` gives each file's `lines` and `fault`. A folder with no
 instruments has neither. The last line of a folder whose run did not end may
-be cut short; a reader skips it. The converter does not carry these files yet.
+be cut short; a reader skips it. The converter carries each into the run
+record as `instruments/<name>` (kind `instrument_stream`): `at_unix` and each
+reading as arrays, NaN where a sample gave none, its faults in the description.
 
 ### `end.json`
 

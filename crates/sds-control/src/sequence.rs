@@ -247,6 +247,13 @@ pub trait InstrumentProvider: Send + Sync {
     ) -> Answer<'a, Value>;
     /// Whether `condition` holds now.
     fn condition<'a>(&'a self, instrument: &'a str, condition: &'a Value) -> Answer<'a, bool>;
+    /// Whether `condition` is one the instrument `instrument` can judge, checked when
+    /// the sequence is validated: `Err` with why not. A provider that cannot tell
+    /// before it is asked accepts every condition.
+    fn check_condition(&self, instrument: &str, condition: &Value) -> Result<(), String> {
+        let _ = (instrument, condition);
+        Ok(())
+    }
 }
 
 /// The providers a service has (none by default).
@@ -707,9 +714,23 @@ pub fn provider_problems(seq: &Sequence, providers: &Providers) -> Vec<Problem> 
                 )),
                 Some(_) => {}
             },
-            Step::WaitFor { instrument: n, .. } | Step::Action { instrument: n, .. } => {
-                instrument(at, n, &mut out)
+            Step::WaitFor {
+                instrument: n,
+                condition,
+                ..
+            } => {
+                instrument(at, n, &mut out);
+                if let Some(p) = providers.instruments.as_ref().filter(|p| p.knows(n)) {
+                    if let Err(why) = p.check_condition(n, condition) {
+                        out.push(Problem::at(
+                            at,
+                            "bad_condition",
+                            format!("The wait for \"{n}\" cannot be judged: {why}"),
+                        ));
+                    }
+                }
             }
+            Step::Action { instrument: n, .. } => instrument(at, n, &mut out),
             Step::Run { hooks, .. } => {
                 for name in hooks.iter().filter_map(hook_needs) {
                     instrument(at, &name, &mut out);

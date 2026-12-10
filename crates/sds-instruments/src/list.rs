@@ -16,7 +16,8 @@
 //!
 //! Every entry has `name` (letters, digits, `_` and `-`: it names the instrument's
 //! stream file), `driver`, and may have `title`, `period_s` (between samples, 1 s),
-//! `timeout_s` (each I/O, 2 s) and `limits`. The rest are the driver's own
+//! `timeout_s` (each I/O, 2 s), `limits` and `on_fault` (`stop`, the default, or
+//! `warn`: what a limit does when its reading cannot be taken). The rest are the driver's own
 //! ([`crate::sim`], [`crate::scpi`], [`crate::visa`]).
 //!
 //! A file that cannot be read or does not follow this form is not used at all, and
@@ -35,7 +36,32 @@ pub const FILE: &str = "instruments.json";
 /// What the file says it is.
 pub const FORMAT: &str = "hertzforge-instruments/1";
 
-const COMMON: &[&str] = &["name", "driver", "title", "period_s", "timeout_s", "limits"];
+const COMMON: &[&str] = &[
+    "name",
+    "driver",
+    "title",
+    "period_s",
+    "timeout_s",
+    "limits",
+    "on_fault",
+];
+
+/// What a limit nobody can read does: stop a run (the default), or only warn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OnFault {
+    #[default]
+    Stop,
+    Warn,
+}
+
+impl OnFault {
+    pub fn name(self) -> &'static str {
+        match self {
+            OnFault::Stop => "stop",
+            OnFault::Warn => "warn",
+        }
+    }
+}
 
 /// One instrument of the list.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,6 +72,8 @@ pub struct Entry {
     pub period_s: f64,
     pub timeout_s: f64,
     pub limits: Vec<Limit>,
+    /// What a limit nobody can read does.
+    pub on_fault: OnFault,
     /// The entry as given, for the driver's own members.
     pub members: Map<String, Value>,
 }
@@ -150,6 +178,11 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
             Some(Value::String(s)) => Some(s.clone()),
             Some(_) => return Err(at("\"title\" is text".into())),
         };
+        let on_fault = match e.get("on_fault").map(Value::as_str) {
+            None | Some(Some("stop")) => OnFault::Stop,
+            Some(Some("warn")) => OnFault::Warn,
+            Some(_) => return Err(at("\"on_fault\" is stop or warn".into())),
+        };
         let mut limits = Vec::new();
         for (j, l) in e
             .get("limits")
@@ -209,6 +242,7 @@ pub fn parse(v: &Value) -> Result<Vec<Entry>, String> {
             period_s,
             timeout_s,
             limits,
+            on_fault,
             members: e.clone(),
         });
     }
