@@ -9,17 +9,26 @@ A recipe is a JSON object:
 - `inputs`: the run folders it reads: `run` always, and any other by name (`reference_run`),
   each `{"name", "kind": "run_folder", "required"}`;
 - `parameters`: each parameter's default; a run may give any of them, and no other;
+- `ranges` (optional): `{name: [low, high]}`, the values a run may give a parameter. A run may
+  tighten a criterion's limit freely; it may loosen one only within the limit's range, and a
+  recipe that declares none for it refuses the looser value. A parameter that is not a limit
+  may be given any value of its kind, within its range when it has one. Every value that departs
+  from the default is named in the verdict (`departures`), and a loosened limit says so;
 - `operations`: what it measures, in order: `{"op", "params"}`, the op one of
   `checks.OPERATIONS`, a param value "$name" taking the recipe parameter `name`;
 - `criteria`: how the numbers are judged: `{"id", "measure", "test", "limit", "applies_to",
   "text"}`, `test` one of at_least, at_most, within (limit [low, high]) and equals, the limit a
   number, a pair or "$name", `applies_to` the row groups it judges, and `optional` true for a
-  measure some rows do not have (a row without it is listed as not checked, not as unjudged).
+  measure some rows do not have (a row without it is listed as not checked, not as unjudged),
+  and `undetermined` "fail" for a criterion whose check fails, not goes unjudged, when the
+  measure cannot be read on a row (a sign that cannot be read is not a sign that passed).
 
 The digest is the SHA-256 of the recipe's canonical JSON (keys sorted, no spaces, without a
 `digest` member). Recipes are kept in two places: the ones Hertzforge ships (`builtin/`) and the
 ones a station saves (`recipes/` in the data folder, `<id>/v<version>.json`). A version once
-kept is never written again: a changed recipe is a new version.
+kept is never written again: a changed recipe is a new version. A shipped recipe's id is the
+package's: a station saves its own recipes under ids of their own, and a saved file under a
+shipped id is left out, so no saved version stands in for a shipped one.
 """
 
 from __future__ import annotations
@@ -38,7 +47,9 @@ FORMAT = 'hertzforge-recipe/1'
 TESTS = ('at_least', 'at_most', 'within', 'equals')
 STATUSES = ('ready', 'waits')
 KNOWN = ('format', 'id', 'version', 'title', 'summary', 'status', 'waits_on', 'inputs',
-         'parameters', 'operations', 'criteria')
+         'parameters', 'ranges', 'operations', 'criteria')
+#: what a criterion does with a row whose measure cannot be read
+UNDETERMINED = ('not_judged', 'fail')
 ID = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
 BUILTIN = Path(__file__).resolve().parent / 'builtin'
 
@@ -145,6 +156,19 @@ def check(body: Any) -> dict[str, Any]:
     parameters = body.get('parameters')
     if not isinstance(parameters, dict):
         raise RecipeError('a recipe\'s parameters are an object of defaults')
+    ranges = body.get('ranges', {})
+    if not isinstance(ranges, dict):
+        raise RecipeError('a recipe\'s ranges are an object: {name: [low, high]}')
+    for name, span in ranges.items():
+        if name not in parameters:
+            raise RecipeError(f'ranges names {name!r}, which is not a parameter')
+        default = parameters[name]
+        if not (isinstance(span, list) and len(span) == 2 and all(map(_is_number, span))
+                and span[0] <= span[1]):
+            raise RecipeError(f'the range of {name!r} is [low, high]')
+        values = default if isinstance(default, list) else [default]
+        if not all(_is_number(v) and span[0] <= v <= span[1] for v in values):
+            raise RecipeError(f'the range of {name!r} holds its default')
     operations = body.get('operations')
     if not isinstance(operations, list):
         raise RecipeError('a recipe\'s operations are a list')
@@ -168,9 +192,10 @@ def check(body: Any) -> dict[str, Any]:
     seen = set()
     for one in criteria:
         if not isinstance(one, dict) or set(one) - {'id', 'measure', 'test', 'limit',
-                                                    'applies_to', 'text', 'optional'}:
+                                                    'applies_to', 'text', 'optional',
+                                                    'undetermined'}:
             raise RecipeError('a criterion is {"id", "measure", "test", "limit", '
-                              '"applies_to", "text", "optional"}')
+                              '"applies_to", "text", "optional", "undetermined"}')
         if not isinstance(one.get('id'), str) or one['id'] in seen:
             raise RecipeError('each criterion has an id of its own')
         seen.add(one['id'])
@@ -187,6 +212,9 @@ def check(body: Any) -> dict[str, Any]:
             raise RecipeError(f'criterion {one["id"]}: says in words what it asks')
         if not isinstance(one.get('optional', False), bool):
             raise RecipeError(f'criterion {one["id"]}: optional is true or false')
+        if one.get('undetermined', 'not_judged') not in UNDETERMINED:
+            raise RecipeError(f'criterion {one["id"]}: undetermined is one of '
+                              f'{", ".join(UNDETERMINED)}')
     return body
 
 
@@ -216,6 +244,7 @@ def every(saved: Path | None = None) -> list[Recipe]:
 
 def _every(saved: Path | None) -> tuple[list[Recipe], list[str]]:
     out = [_load(p, True) for p in sorted(BUILTIN.glob('*.json'))]
+    shipped = {r.id for r in out}
     problems = []
     folder = saved if saved is not None else saved_folder()
     if folder.is_dir():
@@ -228,6 +257,10 @@ def _every(saved: Path | None) -> tuple[list[Recipe], list[str]]:
             if path.parent.name != one.id or path.name != f'v{one.version}.json':
                 problems.append(f'{path} holds {one.id} version {one.version}, not what its '
                                 'name says')
+                continue
+            if one.id in shipped:
+                problems.append(f'{path} takes the id of a recipe Hertzforge ships '
+                                f'({one.id}); a station\'s recipe has an id of its own')
                 continue
             if any(r.id == one.id and r.version == one.version for r in out):
                 problems.append(f'{path} is a second {one.id} version {one.version}')
@@ -260,10 +293,18 @@ def find(recipe_id: Any, version: Any = None, saved: Path | None = None) -> Reci
     return one
 
 
+def shipped_ids() -> set[str]:
+    """The ids of the recipes Hertzforge ships."""
+    return {_load(p, True).id for p in BUILTIN.glob('*.json')}
+
+
 def save(body: Any, saved: Path | None = None) -> Recipe:
     """Keep a new recipe, or a new version of one; refused for a version already kept."""
     body = check(body)
     folder = saved if saved is not None else saved_folder()
+    if body['id'] in shipped_ids():
+        raise RecipeError(f'{body["id"]} is a recipe Hertzforge ships; a station\'s recipe is '
+                          'saved under an id of its own')
     if any(r.id == body['id'] and r.version == body['version'] for r in every(folder)):
         raise RecipeError(f'{body["id"]} version {body["version"]} is kept already; a changed '
                           'recipe is a new version')
@@ -278,17 +319,34 @@ def save(body: Any, saved: Path | None = None) -> Recipe:
 
 
 def merged_parameters(recipe: Recipe, given: Any) -> dict[str, Any]:
-    """The recipe's parameters with those a run gives; RecipeError for one it has not."""
+    """The recipe's parameters with those a run gives; RecipeError for one it has not, or one
+    it may not give (`judged_parameters`)."""
+    return judged_parameters(recipe, given)[0]
+
+
+def judged_parameters(recipe: Recipe, given: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The recipe's parameters with those a run gives, and each departure from the recipe's
+    defaults: `{"name", "default", "given", "kind"}`, `kind` `tightened` or `loosened` for a
+    criterion's limit, `changed` for any other parameter. RecipeError for a parameter the recipe
+    has not, a value of the wrong kind, one outside the parameter's range, or a limit loosened
+    where the recipe declares no range for it."""
     if given is None:
         given = {}
     if not isinstance(given, Mapping):
         raise RecipeError('a run\'s parameters are an object')
     defaults = recipe.body['parameters']
+    ranges = recipe.body.get('ranges', {})
     unknown = sorted(set(given) - set(defaults))
     if unknown:
         raise RecipeError(f'{recipe.id} has no parameter {", ".join(map(repr, unknown))}; it '
                           f'takes {", ".join(map(repr, defaults)) or "none"}')
+    tests: dict[str, list[str]] = {}
+    for criterion in recipe.body['criteria']:
+        limit = criterion['limit']
+        if isinstance(limit, str) and limit.startswith('$'):
+            tests.setdefault(limit[1:], []).append(criterion['test'])
     out = dict(defaults)
+    departures = []
     for name, value in given.items():
         default = defaults[name]
         if _is_number(default) and not _is_number(value):
@@ -300,5 +358,35 @@ def merged_parameters(recipe: Recipe, given: Any) -> dict[str, Any]:
         if isinstance(default, dict) and not isinstance(value, Mapping):
             raise RecipeError(f'parameter {name!r} is an object')
         out[name] = value
-    return out
+        if value == default:
+            continue
+        span = ranges.get(name)
+        if span is not None and not all(span[0] <= v <= span[1] for v in
+                                        (value if isinstance(value, list) else [value])):
+            raise RecipeError(f'{recipe.id} takes {name!r} from {span[0]:g} to {span[1]:g}; '
+                              f'{value} is outside that')
+        if name in tests:
+            looser = any(_looser(test, default, value) for test in tests[name])
+            if looser and span is None:
+                raise RecipeError(
+                    f'{value} for {name!r} loosens a pass criterion of {recipe.id} from its '
+                    f'{default}, and the recipe gives that limit no range; a limit may be '
+                    'tightened, or a recipe with a range for it saved')
+            kind = 'loosened' if looser else 'tightened'
+        else:
+            kind = 'changed'
+        departures.append({'name': name, 'default': default, 'given': value, 'kind': kind})
+    return out, departures
 
+
+def _looser(test: str, default: Any, value: Any) -> bool:
+    """Whether `value` passes more than `default` does as a limit of `test`."""
+    if test == 'at_least':
+        return not (_is_number(default) and _is_number(value)) or value < default
+    if test == 'at_most':
+        return not (_is_number(default) and _is_number(value)) or value > default
+    if test == 'within':
+        if not (isinstance(default, list) and isinstance(value, list)):
+            return True
+        return value[0] < default[0] or value[1] > default[1]
+    return value != default

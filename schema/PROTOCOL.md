@@ -917,7 +917,9 @@ inputs it takes (other run folders, such as the run before), its parameters and 
 and its pass criteria. Its digest is the SHA-256 of its canonical JSON (keys sorted, no spaces),
 so a recipe is named by `id` and `version` and pinned by `digest`. Built-in recipes ship with the
 package; saved ones are kept in `<data root>/recipes/<id>/v<version>.json` and a version, once
-kept, is never changed.
+kept, is never changed. A shipped recipe's id is the package's: `recipe.save` refuses it, and a
+file kept under it is left out (`problems` says so), so no saved version stands in for a shipped
+one.
 
 | Method | Params | Result |
 |---|---|---|
@@ -933,7 +935,14 @@ by the caller: `verdict` is `pass`, `fail` or `not_judged`, with `counts`, `reas
 `criteria` in words, `data` (each run folder, its run id, stream, frames, rate and the stream's
 SHA-256), the `parameters` used, and `checks`, each one channel against one criterion with its
 `measured` value (or `why` it could not be judged), `test`, `limit` and `result`, failures first,
-at most `max_checks` (64 by default; `more_checks` counts the rest). A recipe whose `status` is
+at most `max_checks` (64 by default; `more_checks` counts the rest). A run may tighten a pass
+criterion's limit; it may loosen one only within the range the recipe declares for it
+(`ranges`), and is refused `refused` otherwise. `departures` names each parameter given other
+than the recipe's default (`{"name","default","given","kind"}`, `kind` `tightened`, `loosened`
+or `changed`), and `limits` is `as_recipe`, `tightened` or `loosened`; a loosened limit is also
+the first of the `reasons`, and every report made from the verdict says so at its top, whatever
+its template. A sign that cannot be read (coherence below the recipe's minimum) fails the
+polarity checks rather than passing them. A recipe whose `status` is
 `waits` is listed and answered `not_judged` with what it waits on. `recipe.report` lays a verdict
 out with a report template; it takes only a verdict this service gave, unchanged (the verdict's
 `seal`), and marks the narrative as its author's words, not part of the verdict.

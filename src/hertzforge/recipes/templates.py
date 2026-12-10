@@ -141,15 +141,33 @@ def _cell(value: Any) -> str:
     return '-' if value is None else str(value).replace('|', '/')
 
 
+def _departures(verdict: Mapping[str, Any]) -> list[str]:
+    """What every report says, whatever its template, when the verdict was judged with
+    parameters other than the recipe's: which, and whether a pass criterion was loosened."""
+    departures = verdict.get('departures') or []
+    if not departures:
+        return []
+    if verdict.get('limits') == 'loosened':
+        out = ['**Judged against pass criteria loosened from the recipe\'s.**', '']
+    else:
+        out = ['**Judged with parameters changed from the recipe\'s.**', '']
+    out += ['| Parameter | Recipe | Used | Change |', '|---|---|---|---|']
+    out += [f'| {_cell(d.get("name"))} | {_cell(d.get("default"))} | {_cell(d.get("given"))} '
+            f'| {_cell(d.get("kind"))} |' for d in departures]
+    return [*out, '']
+
+
 def render(template: Mapping[str, Any], verdict: Mapping[str, Any],
            narrative: str | None = None) -> str:
-    """The report, as Markdown."""
+    """The report, as Markdown. A verdict judged with parameters other than the recipe's says
+    so at the top, whatever the template (`_departures`)."""
     out: list[str] = []
     inst = template['institution']
     if inst['name']:
         out.append(f'**{inst["name"]}**')
         out.extend(inst['lines'])
         out.append('')
+    out += _departures(verdict)
     for s in template['sections']:
         kind = s['kind']
         if kind == 'heading':
