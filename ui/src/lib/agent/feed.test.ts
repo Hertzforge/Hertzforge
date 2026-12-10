@@ -6,6 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { RequestError } from '$lib/protocol/client.svelte';
 import { AgentSeatFeed, SEAT_TOPICS, activityOf, checkLines, handOffLevels, handOffParams, holderOf } from './feed.svelte';
 import { AGENT_HOLDS, PERSON_HOLDS, REQUEST, fakeControl, fakeHost } from './fixtures/seatData';
+import { checksOf, goldenResult, mimoSetupExceeded } from './fixtures/golden';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 function feedOf() {
 	const control = fakeControl();
@@ -40,18 +43,67 @@ describe('the hand-off', () => {
 });
 
 describe('a request run\'s pre-run checks', () => {
-	it('lists protected changes, validation and warnings as warnings, information as such', () => {
-		expect(checkLines(REQUEST.runs[0].checks)).toEqual([
-			{ tone: 'warn', text: 'Changes protected settings: control.abort_db.' },
-			{ tone: 'warn', text: '20 to 25 Hz within 1.5 dB of the abort band.' },
-			{ tone: 'info', text: 'Predicted drive 0.46 V rms against a 1.0 V ceiling.' }
+	const NOT_EVALUATED = 'not evaluated yet. The drive this test needs is predicted after system identification, before the loop engages.';
+
+	it('shows MIMO Random\'s drive feasibility from its setup answer, each channel\'s verdict a warning unless it passes', () => {
+		expect(checkLines(checksOf(goldenResult('response_mimo_random_setup.json')))).toEqual([
+			{ tone: 'warn', text: `Drive channel 3: ${NOT_EVALUATED}` },
+			{ tone: 'warn', text: `Drive channel 4: ${NOT_EVALUATED}` }
 		]);
-		expect(checkLines({ validation: { errors: [{ message: 'Bad band.' }], warnings: [{ message: 'Short run.' }] }, warnings: ['Odd level.'] })).toEqual([
-			{ tone: 'warn', text: 'Bad band.' },
-			{ tone: 'warn', text: 'Short run.' },
-			{ tone: 'warn', text: 'Odd level.' }
+		expect(checkLines(REQUEST.runs[0].checks)).toEqual([
+			{ tone: 'warn', text: 'Drive channel 3: over its ceiling (2.6 V rms predicted, 2 V rms ceiling). The predicted drive is above the channel ceiling.' },
+			{ tone: 'warn', text: `Drive channel 4: ${NOT_EVALUATED}` }
+		]);
+		const passing = mimoSetupExceeded();
+		const v = passing.validation as { feasibility: Record<string, unknown>[]; law: Record<string, unknown> };
+		v.feasibility = v.feasibility.map((f) => ({ ...f, verdict: 'pass', predicted_vrms: 0.8, message: 'Within the ceiling.' }));
+		v.law = { ...v.law, admitted: false };
+		expect(checkLines(checksOf(passing))).toEqual([
+			{ tone: 'info', text: 'Drive channel 3: within its ceiling. Within the ceiling.' },
+			{ tone: 'info', text: 'Drive channel 4: within its ceiling. Within the ceiling.' },
+			{ tone: 'warn', text: 'Control law pseudo-inverse, closed loop is not admitted.' }
+		]);
+	});
+
+	it('shows a setup that did not validate with its errors', () => {
+		const detail = (JSON.parse(readFileSync(fileURLToPath(new URL('../../../../schema/golden/response_error_setup_invalid.json', import.meta.url)), 'utf8')) as { error: { detail: Record<string, unknown> } }).error.detail;
+		const lines = checkLines({ validation: detail });
+		expect(lines[0]).toEqual({ tone: 'warn', text: 'The setup did not validate.' });
+		expect(lines).toContainEqual({ tone: 'warn', text: 'Error: Channel 9 is not an enabled control row of the channel table; set its role to control, or remove it from the setup.' });
+		expect(lines.every((l) => l.tone === 'warn')).toBe(true);
+	});
+
+	it('lists each family\'s warnings, and a carried setup\'s protected changes', () => {
+		const mixed = checkLines(checksOf(goldenResult('response_mixed_configure.json')));
+		expect(mixed).toHaveLength(2);
+		for (const l of mixed) expect(l).toEqual({ tone: 'warn', text: expect.stringMatching(/^sweep rate .* oct\/min against tracking bandwidth/) });
+		expect(checkLines(checksOf(goldenResult('response_recorder_configure.json')))).toEqual([{ tone: 'warn', text: 'Row 5 is a drive row; a Recorder run does not open or record it.' }]);
+		expect(checkLines(checksOf(goldenResult('response_random_configure.json')))).toEqual([]);
+		expect(checkLines({ protected_changes: ['channels[0].role', 'control.abort_db'] })).toEqual([{ tone: 'warn', text: 'Changes protected settings: channels[0].role, control.abort_db.' }]);
+		expect(checkLines({ checks: [{ code: 'drive_headroom', severity: 'warning', message: 'Little drive headroom.', values: {} }, { code: 'none_apply', severity: 'info', message: 'No other check applies.', values: {} }] })).toEqual([
+			{ tone: 'warn', text: 'Little drive headroom.' },
+			{ tone: 'info', text: 'No other check applies.' }
 		]);
 		expect(checkLines(null)).toEqual([]);
+	});
+
+	it('shows anything it cannot read as a warning, never drops it', () => {
+		const odd = mimoSetupExceeded();
+		const v = odd.validation as Record<string, unknown> & { feasibility: unknown[] };
+		v.feasibility = [{ channel: 3, ceiling_vrms: 2 }, { channel: 4, verdict: 'marginal', message: 'New verdict.' }];
+		v.novel = { x: 1 };
+		const lines = checkLines({ ...checksOf(odd), warnings: [42, { reason: 'x' }], future: 'y', checks: 5 });
+		expect(lines.every((l) => l.tone === 'warn')).toBe(true);
+		expect(lines.map((l) => l.text)).toEqual([
+			'Drive feasibility: A check the screen cannot read: {"channel":3,"ceiling_vrms":2}',
+			'Drive channel 4: verdict "marginal". New verdict.',
+			'A validation member the screen does not know (novel): {"x":1}',
+			'A check the screen cannot read: 42',
+			'A check the screen cannot read: {"reason":"x"}',
+			'A check the screen does not know (future): "y"',
+			'Pre-run checks the screen cannot read: 5'
+		]);
+		expect(checkLines('odd')).toEqual([{ tone: 'warn', text: 'Checks the screen cannot read: "odd"' }]);
 	});
 });
 
@@ -59,7 +111,7 @@ describe('the activity entries', () => {
 	it('names each seat event in words', () => {
 		expect(activityOf('seat.refused', { method: 'random.configure', reason: 'protected_setting', message: 'Changes an abort limit.', by: 'Bench agent (agent)', detail: {} })).toEqual({ kind: 'refused', by: 'Bench agent (agent)', text: 'random.configure: Changes an abort limit.' });
 		expect(activityOf('seat.attention', { condition: 'hold', holder: 'Bench agent', handed_by: 'Dana', detail: {} })?.kind).toBe('attention');
-		expect(activityOf('seat.request', { request: REQUEST, by: 'Bench agent' })?.text).toBe('Asks to start a random run: Run 4 of 9, X axis');
+		expect(activityOf('seat.request', { request: REQUEST, by: 'Bench agent' })?.text).toBe('Asks to start a MIMO Random run: Run 4 of 9, X axis');
 		expect(activityOf('seat.declined', { id: 'r1', by: 'Dana', reason: 'not today' })?.text).toBe('Request r1 declined: not today');
 		expect(activityOf('seat.setup_ready', { ready: false, by: 'service', reason: 'the channel table changed' })?.text).toBe('Setup is not ready: the channel table changed');
 		expect(activityOf('seat.approval_void', { ids: ['r1', 'r2'], reason: 'the agent\'s hand-off ended', by: 'Dana' })?.text).toBe('Approval void (r1, r2): the agent\'s hand-off ended.');
@@ -140,6 +192,40 @@ describe('the feed', () => {
 			{ method: 'seat.why', params: { id: 'r1', question: 'Why X?' } },
 			{ method: 'seat.setup_ready', params: { ready: true } }
 		]);
+	});
+
+	it('takes the seat back while another verb is still in flight', async () => {
+		const { control, host, feed } = feedOf();
+		control.answers['seat.take_back'] = { role: 'controller', lease: 'L1', resumed: false, heartbeat_s: 2, timeout_s: 30 };
+		let answer!: () => void;
+		const request = control.request.bind(control);
+		control.request = (async (method: string, params?: Record<string, unknown>) => {
+			if (method === 'seat.approve') await new Promise<void>((r) => (answer = r));
+			return request(method, params);
+		}) as typeof control.request;
+		const approving = feed.approve('r1');
+		expect(feed.busy).toBe('Approve');
+		expect(feed.takingBack).toBe(false);
+		const taking = feed.takeBack();
+		expect(feed.takingBack).toBe(true);
+		expect(await taking).toBe(true);
+		expect(host.claims).toHaveLength(1);
+		expect(feed.takingBack).toBe(false);
+		expect(feed.busy).toBe('Approve');
+		answer();
+		expect(await approving).toBe(true);
+		expect(feed.busy).toBeNull();
+	});
+
+	it('marks a run of a request used at once, and drops a request with none left', () => {
+		const { control, feed } = feedOf();
+		const series = { ...REQUEST, id: 'r2', kind: 'series' as const, state: 'approved' as const, runs: [REQUEST.runs[0], { ...REQUEST.runs[0], digest: 'cd'.padEnd(64, '0') }] };
+		feed.onSession({ ...AGENT_HOLDS, requests: [REQUEST, series] });
+		control.emit('seat.approval_used', { id: 'r2', run: 0, left: 1, module: 'mimo_random', digest: series.runs[0].digest, method: 'mimo_random.start', by: 'Bench agent' });
+		expect(feed.requests.find((r) => r.id === 'r2')?.runs.map((r) => r.used)).toEqual([true, false]);
+		expect(feed.approvalInForce).toEqual({ id: 'r2', module: 'mimo_random' });
+		control.emit('seat.approval_used', { id: 'r2', run: 1, left: 0, module: 'mimo_random', digest: series.runs[1].digest, method: 'mimo_random.start', by: 'Bench agent' });
+		expect(feed.requests.map((r) => r.id)).toEqual(['r1']);
 	});
 
 	it('keeps a refusal in words, and adopts nothing', async () => {

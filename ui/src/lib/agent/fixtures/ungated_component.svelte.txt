@@ -1,0 +1,9 @@
+<script lang="ts">
+	import AgentGate from './AgentGate.svelte';
+	let { seat, request } = $props();
+</script>
+
+{#if request}
+	<AgentGate {seat}><p>The agent asks to start a run.</p></AgentGate>
+	<button data-agent="approve">Approve</button>
+{/if}

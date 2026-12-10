@@ -5,14 +5,14 @@
 	 * setting, the route shows no agent control, only the way to the shell.
 	 */
 	import { onMount } from 'svelte';
-	import { getApp } from '$lib/app/state.svelte';
+	import { getApp, type AppState } from '$lib/app/state.svelte';
 	import { theme } from '$lib/theme/theme.svelte';
-	import AgentGate from './AgentGate.svelte';
-	import TechnicianView from './TechnicianView.svelte';
-	import { agentControlsShown } from './seat';
-	import { checklistOf } from './technician';
+	import AgentGate from '$lib/agent/AgentGate.svelte';
+	import TechnicianView from '$lib/agent/TechnicianView.svelte';
+	import { checklistOf } from '$lib/agent/technician';
 
-	const app = getApp();
+	/** `app`: the shell's state; the shell's own by default. */
+	let { app = getApp() }: { app?: AppState } = $props();
 	onMount(() => {
 		theme.init(app.config.theme);
 		app.start();
@@ -50,14 +50,11 @@
 		{runWords}
 		onsetupready={(ready) => void feed.markSetupReady(ready)}
 		onabort={() => void live?.abort()}
-		onapprove={(id) => void feed.approve(id)}
-		ondecline={(id, why) => void feed.decline(id, why)}
-		onwhy={(id, q) => void feed.why(id, q)}
 	/>
+	{#snippet off()}
+		<p class="off">{acq.connected ? 'There is nothing to show here on this station.' : 'Waiting for the control service.'} <a href="/">Open Hertzforge</a></p>
+	{/snippet}
 </AgentGate>
-{#if !agentControlsShown(acq.agentSeat)}
-	<p class="off">{acq.connected ? 'There is nothing to show here on this station.' : 'Waiting for the control service.'} <a href="/">Open Hertzforge</a></p>
-{/if}
 
 <style>
 	.off {

@@ -1,14 +1,13 @@
 <script lang="ts">
 	/**
 	 * The technician's view, sized for a tablet at the shaker: who holds the seat, the setup
-	 * checklist, Setup is ready (Gate 2) once every item is ticked, the agent's requests for a
-	 * person, and Abort, always in reach.
+	 * checklist, Setup is ready (Gate 2) once every item is ticked, and Abort, always in reach. An
+	 * agent's request is shown for information only: it is answered at the operator's screen.
 	 */
 	import type { AgentSeatState, SeatRequest } from '$lib/protocol/types';
 	import AgentGate from './AgentGate.svelte';
-	import ApprovalPrompt from './ApprovalPrompt.svelte';
 	import SeatChip from './SeatChip.svelte';
-	import type { SeatHolder } from './feed.svelte';
+	import { runsWords, type SeatHolder } from './feed.svelte';
 	import type { ChecklistItem } from './technician';
 
 	interface Props {
@@ -26,11 +25,8 @@
 		runWords: string | null;
 		onsetupready: (ready: boolean) => void;
 		onabort: () => void;
-		onapprove: (id: string) => void;
-		ondecline: (id: string, reason: string) => void;
-		onwhy: (id: string, question: string) => void;
 	}
-	let { seat, holder, items, setupReady, requests, connected, busy, refusal, abortEnabled, runWords, onsetupready, onabort, onapprove, ondecline, onwhy }: Props = $props();
+	let { seat, holder, items, setupReady, requests, connected, busy, refusal, abortEnabled, runWords, onsetupready, onabort }: Props = $props();
 
 	let ticked = $state<Record<string, boolean>>({});
 	const done = $derived(items.filter((i) => ticked[i.id]).length);
@@ -66,11 +62,15 @@
 			{/each}
 		</ol>
 
-		{#each requests as r (r.id)}
-			<ApprovalPrompt {seat} request={r} {setupReady} {connected} {busy} {refusal} {onapprove} {ondecline} {onwhy} {onsetupready} />
-		{/each}
+		{#if requests.length}
+			<ul class="asks" aria-label="Requests waiting at the operator's screen" data-agent="tech-requests">
+				{#each requests as r (r.id)}
+					<li>{r.agent} asks to start {runsWords(r)}. The operator answers it.</li>
+				{/each}
+			</ul>
+		{/if}
 
-		{#if refusal && !requests.length}<p class="err" role="alert">{refusal}</p>{/if}
+		{#if refusal}<p class="err" role="alert">{refusal}</p>{/if}
 
 		<footer class="foot">
 			{#if setupReady}
@@ -203,6 +203,15 @@
 		gap: var(--sp-2);
 		font-size: var(--text-lg);
 		font-weight: var(--weight-strong);
+	}
+
+	.asks {
+		margin: 0;
+		padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-6);
+		font-size: var(--text-sm);
+		color: var(--text-2);
+		border: 1.5px dashed var(--line-3);
+		border-radius: var(--radius-lg);
 	}
 
 	.err {

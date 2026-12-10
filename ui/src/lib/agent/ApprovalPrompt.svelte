@@ -7,7 +7,7 @@
 	 */
 	import type { AgentSeatState, SeatRequest } from '$lib/protocol/types';
 	import AgentGate from './AgentGate.svelte';
-	import { checkLines, runsWords } from './feed.svelte';
+	import { checkLines, moduleTitle, runsWords } from './feed.svelte';
 
 	interface Props {
 		seat: AgentSeatState | null | undefined;
@@ -49,7 +49,7 @@
 				{@const lines = checkLines(r.checks)}
 				<li>
 					<div class="run-head">
-						<b>{request.runs.length > 1 ? `Run ${i + 1}: ` : ''}{r.module}</b>
+						<b>{request.runs.length > 1 ? `Run ${i + 1}: ` : ''}{moduleTitle(r.module)}</b>
 						{#if r.used}<span class="tag">Used</span>{/if}
 						<span class="digest" title="Setup digest (SHA-256): {r.digest}">Setup <code>{r.digest.slice(0, 12)}</code></span>
 					</div>
