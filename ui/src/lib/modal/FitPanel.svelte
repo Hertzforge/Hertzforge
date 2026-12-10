@@ -23,6 +23,9 @@
 		[false, 'Real', 'Real normal modes: every point moves in phase or in antiphase, the shapes mass-normalized'],
 		[true, 'Complex', "Complex modes: each point has its own phase, as a structure with non-proportional damping moves, the shapes scaled by modal A. The MPC column shows how far a real fit's modes are from real"]
 	];
+	/** What the Scale column sets. */
+	const SCALE_TITLE =
+		"Where the mode's published scale, its modal mass, comes from. All: every record, the steadier answer when the FRFs are reciprocal. A reference: its drive point alone, for when another reference's gauge or shaker is not to be trusted (Reciprocal Pairs shows where the FRFs disagree). The shape is the one every record gives either way. Modes scaled from different references carry their gauges' calibrations";
 	/** What the MPC column reads, and where it cannot be trusted. */
 	const MPC_TITLE =
 		"Modal phase collinearity of the complex shape the residual gave at the mode's line when it was fitted: 1 when every point moves in phase or in antiphase, lower as the phases spread. The fit holds real normal modes, so where it is low part of the mode stays in the residual. An unfitted close neighbor, or noise on a weak mode, lowers it too";
@@ -90,6 +93,8 @@
 	});
 
 	const modeLines = $derived(modeMarks(s?.modes ?? []));
+	/** The references a mode's scale can come from; the Scale column shows only when there are some. */
+	const scales = $derived(s?.scale_references ?? []);
 	/** Where the half-power reading crosses, drawn beside the cursor. */
 	const crossings = $derived([s?.half_power?.low, s?.half_power?.high].filter((x): x is number => x !== null && x !== undefined));
 
@@ -144,6 +149,15 @@
 	function editDamping(i: number, text: string) {
 		const percent = Number(text);
 		if (Number.isFinite(percent) && percent !== s!.modes[i].damping * 100) void fit.edit(i, { damping: percent / 100 });
+	}
+
+	/**
+	 * A scale source picked in a row: every picked row takes it when the row is among them, so one
+	 * pick sets them all. A refusal leaves the rows as they were, and the menu is put back.
+	 */
+	async function editScale(i: number, select: HTMLSelectElement) {
+		const rows = picked.includes(i) && picked.length > 1 ? picked : [i];
+		if (!(await fit.scale(rows, select.value))) select.value = s!.modes[i].scale ?? '';
 	}
 
 	function editDescription(i: number, text: string) {
@@ -253,9 +267,9 @@
 		<div class="list">
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (the table takes Delete for its picked rows) -->
 		<table class="modes" data-testid="fit-modes" aria-label="Confirmed modes" tabindex="0" onkeydown={tableKey}>
-			<thead><tr><th>Mode</th><th>Frequency (Hz)</th><th>Damping (%)</th><th title={MPC_TITLE}>MPC</th><th>Description</th><th></th></tr></thead>
+			<thead><tr><th>Mode</th><th>Frequency (Hz)</th><th>Damping (%)</th><th title={MPC_TITLE}>MPC</th>{#if scales.length}<th title={SCALE_TITLE}>Scale</th>{/if}<th>Description</th><th></th></tr></thead>
 			<tbody>
-				{#each s.modes as md, i (`${i}:${md.frequency}:${md.damping}:${md.description}`)}
+				{#each s.modes as md, i (`${i}:${md.frequency}:${md.damping}:${md.description}:${md.scale}:${md.scale_note}`)}
 					<tr data-testid="fit-mode-{i}" class:on={picked.includes(i)} aria-selected={picked.includes(i)} onclick={(e) => pickRow(e, i)}>
 						<td class="num">{i + 1}</td>
 						<td class="num">{formatFixed(md.frequency, 5)}</td>
@@ -264,6 +278,17 @@
 								onchange={(e) => editDamping(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
 						</td>
 						<td class="num" data-testid="fit-mode-mpc-{i}" title={md.mpc == null ? 'Adopted from a set: the fit did not measure this mode' : MPC_TITLE}>{md.mpc == null ? '' : formatFixed(md.mpc, 3)}</td>
+						{#if scales.length}
+							<td class="scale">
+								<select class="cell" aria-label="Scale of mode {i + 1}" data-testid="fit-mode-scale-{i}" value={md.scale ?? ''}
+									title={md.scale_note || SCALE_TITLE} aria-invalid={!!md.scale_note}
+									onchange={(e) => editScale(i, e.currentTarget)} disabled={fit.busy !== null}>
+									<option value="">All</option>
+									{#each scales as reference (reference)}<option value={reference}>{reference}</option>{/each}
+								</select>
+								{#if md.scale_note}<span class="note" data-testid="fit-mode-scale-note-{i}" title={md.scale_note}>by all</span>{/if}
+							</td>
+						{/if}
 						<td>
 							<input class="cell" aria-label="Description of mode {i + 1}" data-testid="fit-mode-description-{i}" value={md.description ?? ''}
 								onchange={(e) => editDescription(i, e.currentTarget.value)} onkeydown={enter} disabled={fit.busy !== null} />
@@ -275,7 +300,7 @@
 						</td>
 					</tr>
 				{:else}
-					<tr><td colspan="6" class="muted">No mode confirmed yet. Find Mode, then Confirm Mode.</td></tr>
+					<tr><td colspan={scales.length ? 7 : 6} class="muted">No mode confirmed yet. Find Mode, then Confirm Mode.</td></tr>
 				{/each}
 			</tbody>
 		</table>
@@ -470,6 +495,24 @@
 	.cell.num {
 		width: 6em;
 		text-align: right;
+	}
+
+	.scale {
+		white-space: nowrap;
+	}
+
+	select.cell {
+		width: auto;
+	}
+
+	.cell[aria-invalid='true'],
+	.note {
+		color: var(--amber-);
+	}
+
+	.note {
+		margin-left: 4px;
+		font-size: var(--text-xs);
 	}
 
 	.toggle {

@@ -527,6 +527,13 @@ class ModalFitSession:
             # canonical reading of a set whose sequence is gone
             self.confirmed.append((float(shapes.frequency[m]),
                                    float(shapes.damping[m])))
+        # a mode scaled from one reference keeps that choice, when this fit has that
+        # reference's drive point; otherwise every record sets it again
+        choices = {_split_sign(dof)[0]: dof for dof in self.scale_references()}
+        for mode, reference in zip(self.modes[-shapes.num_shapes:],
+                                   getattr(shapes, 'scale_reference', ())):
+            if reference and _split_sign(reference)[0] in choices:
+                mode['scale_from'] = choices[_split_sign(reference)[0]]
         self.modes.sort(key=lambda mode: mode['frequency'])
         self.confirmed.sort()
         if fit_participation:
@@ -2420,7 +2427,7 @@ class ModalFitSession:
 
     def replay(self) -> dict[str, Any] | None:
         """What `Project.fit_modes` takes to fit these modes again: `at`,
-        `refine`, `records` and `complex_modes`. None when no call can: an adopted set's other
+        `refine`, `records`, `complex_modes` and `scale_from`. None when no call can: an adopted set's other
         DOFs or modal mass are not in the FRF."""
         if self.kept or any(mode.get('modal_mass', 1.0) != 1.0 for mode in self.modes):
             return None
@@ -2428,8 +2435,10 @@ class ModalFitSession:
         at = [(*pick, described[pick]) if described.get(pick) else pick
               for pick in self.confirmed]
         every = self.rows == list(range(self.frf.num_records))
+        scale_from = [mode.get('scale_from', '') for mode in self.modes]
         return {'at': at, 'refine': self.refined, 'records': None if every else list(self.rows),
-                'complex_modes': self.complex_modes}
+                'complex_modes': self.complex_modes,
+                'scale_from': scale_from if any(scale_from) else None}
 
     def shape_set(self) -> ShapeSet:
         """The confirmed modes as a ShapeSet, ready for the project.
@@ -2440,7 +2449,9 @@ class ModalFitSession:
         as, here or wherever it is exported to. The fit itself keeps each reference's
         participation apart from the shape; that is what it draws while fitting, and it
         is not in the set. Where no reference is also a response, or the lines say too
-        little, the shapes are the fit's own.
+        little, the shapes are the fit's own. A mode given a reference to take its scale
+        from (`set_scale_from`) keeps that shape and takes its size from that reference
+        alone (`_scaled_from`).
 
         The mass unit is kg when every fit record has a defined dimension
         of a motion per force, and None otherwise, since shapes fitted to
@@ -2471,8 +2482,9 @@ class ModalFitSession:
         adopted = [] if self._adopted is None else [
             dof for dof in self._adopted.reference_only if dof in kept]
         reciprocal = self._reciprocal_shapes()
-        modes = self.modes if reciprocal is None else [
-            {**mode, 'shape': shape} for mode, shape in zip(self.modes, reciprocal)]
+        rows = self._scaled_from(np.array([mode['shape'] for mode in self.modes])
+                                 if reciprocal is None else reciprocal)
+        modes = [{**mode, 'shape': shape} for mode, shape in zip(self.modes, rows)]
         return ShapeSet(
             frequency=[mode['frequency'] for mode in self.modes],
             damping=[mode['damping'] for mode in self.modes],
@@ -2480,6 +2492,9 @@ class ModalFitSession:
             shape_matrix=np.array([self._published_shape(mode) for mode in modes]),
             description=[mode['description'] for mode in self.modes],
             comment=[mode.get('comment', '') for mode in self.modes],
+            # what was done: a mode its reference could not scale was scaled by every record
+            scale_reference=['' if mode.get('scale_note') else mode.get('scale_from', '')
+                             for mode in self.modes],
             # a complex mode's scale is its modal A (`_complex_shape_from`)
             modal_mass=[mode['modal_a'] if self.complex_modes else mode.get('modal_mass', 1.0)
                         for mode in self.modes],
@@ -2490,6 +2505,111 @@ class ModalFitSession:
             unscaled=(False in per_force
                       or any(not mode.get('scaled', True) for mode in self.modes)),
             reference_only=self.coordinate[len(self.responses):] + adopted)
+
+    def scale_references(self) -> list[str]:
+        """The references a mode's scale can be taken from (`set_scale_from`): those also
+        measured as responses, so each has a drive point. None when fewer than two are,
+        since then every record already takes a mode's scale from the one drive point."""
+        found = [dof for dof in self.references
+                 if self.coordinate.index(dof) < len(self.responses)]
+        return found if len(found) > 1 else []
+
+    def set_scale_from(self, index: int, reference: str | None) -> None:
+        """Take mode `index`'s published scale from one reference, or from every record
+        again when `reference` is None or ''.
+
+        Every record sets a mode's scale by default, which is the steadier answer when the
+        FRFs are reciprocal. Where they are not (one force gauge reading high, a shaker
+        loading the structure near some modes), least squares splits the difference, and
+        every modal mass carries part of the error. Scaled from the reference trusted, the
+        mode's shape is still the one every record gives, and only its size comes from that
+        reference's drive point (`_source_scale`, `_scaled_from`). A mode's modal mass then carries that
+        reference's calibration, and modes scaled from different references differ by
+        their gauges' errors.
+
+        `reference` is a DOF of `scale_references`, either sign. ValueError names the cause
+        for any other, and for a reference that gives this mode no scale: its drive point at
+        the mode's node, or a real mode's drive-point residue of the wrong sign, which a
+        reciprocal mode cannot have.
+        """
+        mode = self.modes[index]
+        if not reference:
+            mode.pop('scale_from', None)
+            mode.pop('scale_note', None)
+            return
+        choices = self.scale_references()
+        if not choices:
+            raise ValueError('fewer than two references are also measured as responses, so '
+                             'every record already takes the scale from the one drive point')
+        found = [dof for dof in choices
+                 if _split_sign(dof)[0] == _split_sign(str(reference))[0]]
+        if not found:
+            raise ValueError(f'{reference} is not a reference with a drive point in this fit; '
+                             f'the scale can come from {", ".join(choices)}')
+        _factor, why = self._source_scale(mode, found[0])
+        if why:
+            raise ValueError(f'the mode at {mode["frequency"]:.4g} Hz cannot take its scale '
+                             f'from {found[0]}: {why}')
+        mode['scale_from'] = found[0]
+        mode.pop('scale_note', None)
+
+    def _source_scale(self, mode: Mapping[str, Any], reference: str) -> tuple[Any, str]:
+        """(c, '') that scales the fit's shape of `mode` to what `reference` says of its
+        size, or (1, why) when it says nothing.
+
+        The fit's residues with reference k are s_j P_k, its shape times the reference's
+        participation. A reciprocal mode's are phi_j phi_k / A (A is one for a real mode),
+        so with phi = c s the drive point, where j is k, gives c^2 = A P_k / s_k.
+        """
+        shape = mode['shape'][:len(self.responses)]
+        size = float(np.sqrt(np.vdot(shape, shape).real))
+        at = shape[self.coordinate.index(reference)]
+        if size == 0.0 or abs(at) <= 1e-6 * size:
+            return 1.0, 'its drive point is at a node of this mode'
+        participation = self._participation(mode)[self.references.index(reference)]
+        squared = (mode['modal_a'] if self.complex_modes else 1.0) * participation / at
+        if self.complex_modes:
+            if squared == 0:
+                return 1.0, 'it carries none of this mode'
+            return np.sqrt(complex(squared)), ''
+        squared = float(np.real(squared))
+        if not squared > 0.0:
+            return 1.0, ('its drive-point residue has the wrong sign for this mode, which '
+                         'a reciprocal mode cannot have: the drive point is near a node or '
+                         'the residue there is noise')
+        return float(np.sqrt(squared)), ''
+
+    def _scaled_from(self, rows: np.ndarray) -> np.ndarray:
+        """The published shapes, (modes, DOFs), each mode given a reference sized as that
+        reference says.
+
+        The size comes from the fit's own shape, scaled at the reference's drive point
+        (`_source_scale`): the fit keeps each reference's participation apart, so a gauge
+        reading high changes that reference's participation and not the shape, while the
+        reciprocal shape takes part of the error into its values at the drive points. The
+        published shape is then the reciprocal one at the size that matches the fit's so
+        scaled, by least squares over the responses. A mode whose reference no longer gives
+        a scale (after Refine) keeps the size every record gives, and says why in its
+        `scale_note`."""
+        rows = rows.copy()
+        responses = len(self.responses)
+        for r, mode in enumerate(self.modes):
+            mode.pop('scale_note', None)
+            reference = mode.get('scale_from')
+            if not reference:
+                continue
+            factor, why = self._source_scale(mode, reference)
+            if why:
+                mode['scale_note'] = f'scaled by every record, since {reference}: {why}'
+                continue
+            target = factor * mode['shape'][:responses]
+            published = rows[r, :responses]
+            size = np.vdot(published, published)
+            if size == 0:
+                continue
+            along = np.vdot(published, target) / size
+            rows[r] = (along if self.complex_modes else float(np.real(along))) * rows[r]
+        return rows
 
     def _reciprocal_shapes(self) -> np.ndarray | None:
         """Every mode's shape over the coordinate as the reciprocal model best fits the
