@@ -229,10 +229,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -252,9 +254,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -507,9 +511,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -852,10 +858,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -875,9 +883,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -1243,10 +1253,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -1266,9 +1278,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -1532,9 +1546,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -1554,9 +1570,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -1803,10 +1821,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -1826,9 +1846,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -2204,9 +2226,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -2226,9 +2250,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -2545,9 +2571,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -2567,9 +2595,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -2995,10 +3025,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -3018,9 +3050,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -3380,10 +3414,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -3403,9 +3439,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -3764,10 +3802,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -3787,9 +3827,11 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -4097,10 +4139,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -4368,10 +4412,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -4391,10 +4437,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -4657,10 +4705,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -4815,10 +4865,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -4898,10 +4950,12 @@
           "level_too_low",
           "not_approved",
           "not_controller",
+          "person_absent",
           "seat_folder",
           "sequence_bound",
           "start_pending",
-          "stop_condition"
+          "stop_condition",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -5273,8 +5327,10 @@
         "agent_refusals": [
           "approval_void",
           "not_approved",
+          "person_absent",
           "person_only",
-          "sequence_bound"
+          "sequence_bound",
+          "walk_away_lapsed"
         ]
       },
       {
@@ -5816,6 +5872,12 @@
         "topic": "seat.approval_void",
         "data": {
           "$ref": "protocol.schema.json#/$defs/seatApprovalVoid"
+        }
+      },
+      {
+        "topic": "seat.notify_dropped",
+        "data": {
+          "$ref": "protocol.schema.json#/$defs/seatNotifyDropped"
         }
       },
       {

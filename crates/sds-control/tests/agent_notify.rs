@@ -22,13 +22,15 @@ use sds_control::notify::{self, Channel, Kind, Message, Notifier, Roots, Securit
 use sds_control::seat::Level;
 use sds_control::seat_admin::{self, Console};
 use sds_control::seat_setting::{self as seat, InstalledClient, SeatLive, SeatPaths, SeatSummary};
+use sds_control::sequence::{Answer, InstrumentProvider, Providers};
 use sds_control::server::{self, Service};
 use sds_control::station::FixedScanner;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use support::{options, serve, sim_config, Client};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -148,24 +150,87 @@ async fn webhook(status: u16) -> (SocketAddr, mpsc::UnboundedReceiver<Posted>) {
 /// A service watching `live`, with the site ceiling at Run, a person's listener and
 /// an agent client's, and notifications from `notifier`.
 async fn service(live: &SeatLive, notifier: Notifier) -> (Arc<Service>, SocketAddr) {
+    service_with(Some(live), notifier, server::PERSON_GRACE).await
+}
+
+/// A service as [`service`], watching `live` if given, with a person's absence
+/// tolerated for `grace`.
+async fn service_with(
+    live: Option<&SeatLive>,
+    notifier: Notifier,
+    grace: Duration,
+) -> (Arc<Service>, SocketAddr) {
     let mut o = options(no_driver(), 4.0, LONG, Duration::from_secs(5));
-    o.record.seat = Some(live.clone());
+    std::fs::create_dir_all(&o.data_root).unwrap();
+    o.record.seat = live.cloned();
     o.record.notify = notifier;
+    o.person_grace = grace;
     let svc = Service::with_options(o);
     svc.set_site_ceiling(Arc::new(FixedCeiling(Level::Run)));
     let people = serve(svc.clone()).await;
     (svc, people)
 }
 
-async fn agent_listener(svc: &Arc<Service>) -> SocketAddr {
+/// An agent client named `name` connecting from this computer.
+async fn local_agent(svc: &Arc<Service>, name: &str) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let agents = listener.local_addr().unwrap();
     tokio::spawn(server::serve_as_agent(
         listener,
         svc.clone(),
-        AgentClient::for_tests(AGENT, Level::Run),
+        AgentClient::for_tests(name, Level::Run),
     ));
     agents
+}
+
+/// The agent client [`AGENT`], its connections named as from another computer (a
+/// documentation address), as an agent box's are.
+async fn agent_listener(svc: &Arc<Service>) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agents = listener.local_addr().unwrap();
+    tokio::spawn(server::serve_as_agent_from(
+        listener,
+        svc.clone(),
+        AgentClient::for_tests(AGENT, Level::Run),
+        "192.0.2.10:50000".parse().unwrap(),
+    ));
+    agents
+}
+
+/// Sending quick enough for a test: short waits between attempts.
+fn quick() -> Sending {
+    Sending {
+        timeout: Duration::from_secs(5),
+        retry_after: vec![Duration::from_millis(100); 2],
+        ..Sending::default()
+    }
+}
+
+/// The admin command, run while the service reads the setting as its watch does
+/// (`test-notify` waits for the service's answer).
+async fn admin_live(
+    paths: &SeatPaths,
+    live: &SeatLive,
+    args: &[&str],
+    typed: &[&str],
+) -> Result<String, String> {
+    let owned = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<String>>();
+    let (p, a, t) = (paths.clone(), owned(args), owned(typed));
+    let job = tokio::task::spawn_blocking(move || {
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let t: Vec<&str> = t.iter().map(String::as_str).collect();
+        admin(&p, &a, &t)
+    });
+    tokio::pin!(job);
+    loop {
+        tokio::select! {
+            r = &mut job => {
+                reread(paths, live);
+                return r.unwrap();
+            }
+            () = tokio::time::sleep(Duration::from_millis(100)) => reread(paths, live),
+        }
+    }
 }
 
 fn walk_away() -> Value {
@@ -225,10 +290,15 @@ async fn walk_away_is_refused_without_a_tested_channel_and_accepted_with_one() {
     assert!(live.get().enabled, "{:?}", live.get());
 
     let (hook, mut posted) = webhook(200).await;
-    let (svc, people) = service(&live, Notifier::start(paths.clone(), live.clone())).await;
+    let (svc, people) = service(
+        &live,
+        Notifier::start_with(paths.clone(), live.clone(), quick()),
+    )
+    .await;
     let agents = agent_listener(&svc).await;
     let mut p = Client::connect(people).await;
     let a = Client::connect(agents).await;
+    let _local = Client::connect(local_agent(&svc, "Local agent").await).await;
     p.ok("session.claim", json!({"name": "Operator"})).await;
 
     // The site does not allow walk-away yet.
@@ -240,6 +310,28 @@ async fn walk_away_is_refused_without_a_tested_channel_and_accepted_with_one() {
     // Allowed, but no channel.
     let e = p.refused("seat.hand_off", walk_away()).await;
     assert_eq!(e["reason"], "walk_away_no_channel", "{e}");
+
+    // A channel that does not take alarms and requests for a person is no channel
+    // for walk-away.
+    let (runs_hook, _runs) = webhook(200).await;
+    admin(
+        &paths,
+        &["add-notify", "runs", "webhook", "--events", "run_end"],
+        &[PASSWORD, &format!("http://{runs_hook}/r")],
+    )
+    .unwrap();
+    reread(&paths, &live);
+    let e = p.refused("seat.hand_off", walk_away()).await;
+    assert_eq!(e["reason"], "walk_away_no_channel", "{e}");
+    assert!(e["message"].as_str().unwrap().contains("alarms"), "{e}");
+    admin_live(&paths, &live, &["test-notify", "runs"], &[PASSWORD])
+        .await
+        .unwrap();
+    let e = p.refused("seat.hand_off", walk_away()).await;
+    assert_eq!(
+        e["reason"], "walk_away_no_channel",
+        "tested, still not alarms: {e}"
+    );
 
     // A header value with a control character is refused.
     let url = format!("http://{hook}/hook/{TOKEN}");
@@ -273,14 +365,19 @@ async fn walk_away_is_refused_without_a_tested_channel_and_accepted_with_one() {
         &[PASSWORD, &format!("http://{bad_hook}/x")],
     )
     .unwrap();
-    let e = admin(&paths, &["test-notify", "broken"], &[PASSWORD]).unwrap_err();
-    assert!(e.contains("HTTP 500"), "{e}");
     reread(&paths, &live);
+    let e = admin_live(&paths, &live, &["test-notify", "broken"], &[PASSWORD])
+        .await
+        .unwrap_err();
+    assert!(e.contains("HTTP 500"), "{e}");
     let e = p.refused("seat.hand_off", walk_away()).await;
     assert_eq!(e["reason"], "walk_away_untested", "{e}");
 
-    // The test answered: walk-away is accepted.
-    let out = admin(&paths, &["test-notify", "lab"], &[PASSWORD]).unwrap();
+    // The service's test answered: walk-away is accepted, though not for an agent
+    // on this computer.
+    let out = admin_live(&paths, &live, &["test-notify", "lab"], &[PASSWORD])
+        .await
+        .unwrap();
     assert!(out.contains("delivered (HTTP 200)"), "{out}");
     let test = tokio::time::timeout(LONG, posted.recv())
         .await
@@ -298,8 +395,11 @@ async fn walk_away_is_refused_without_a_tested_channel_and_accepted_with_one() {
         "{}",
         test.head
     );
-    reread(&paths, &live);
     assert!(live.get().walk_away_refusal().is_none());
+    let mut local = walk_away();
+    local["to"] = json!("Local agent");
+    let e = p.refused("seat.hand_off", local).await;
+    assert_eq!(e["reason"], "walk_away_same_computer", "{e}");
     // A walk-away is a series.
     let e = p
         .refused(
@@ -369,7 +469,10 @@ async fn a_run_end_reaches_the_webhook_and_its_secret_reaches_no_run_file() {
     };
     let paths = SeatPaths::for_tests(&dir);
     let (hook, mut posted) = webhook(200).await;
-    put_secrets(&paths, json!({"lab": {"url": format!("http://{hook}/hook/{TOKEN}")}}));
+    put_secrets(
+        &paths,
+        json!({"lab": {"url": format!("http://{hook}/hook/{TOKEN}")}}),
+    );
     let live = SeatLive::new();
     live.set(SeatSummary {
         enabled: true,
@@ -436,11 +539,95 @@ async fn a_run_end_reaches_the_webhook_and_its_secret_reaches_no_run_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Putting messages on the queue never waits: with a webhook that takes the
-/// connection and never answers, a burst is queued or dropped at once.
+/// A webhook channel to `host`, taking every event.
+fn hook_channel(name: &str) -> Channel {
+    Channel {
+        name: name.into(),
+        kind: Kind::Webhook {
+            host: "127.0.0.1".into(),
+            header: None,
+        },
+        events: notify::EVENTS.iter().map(|e| (*e).to_owned()).collect(),
+        last_test: None,
+    }
+}
+
+/// Putting messages on the queue never waits; a channel that never answers holds up
+/// no other; alarms go first, and a full queue drops run ends, never an alarm, and
+/// says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_queue_never_waits_for_a_channel() {
+async fn a_dead_channel_holds_up_no_other_and_alarms_are_never_dropped_for_run_ends() {
     let Some(dir) = seat_folder("queue") else {
+        return;
+    };
+    let paths = SeatPaths::for_tests(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let hang = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((s, _)) = listener.accept().await {
+            held.push(s);
+        }
+    });
+    let (fast, mut posted) = webhook(200).await;
+    put_secrets(
+        &paths,
+        json!({"slow": {"url": format!("http://{hang}/")},
+               "fast": {"url": format!("http://{fast}/")}}),
+    );
+    let live = SeatLive::new();
+    live.set(SeatSummary {
+        enabled: true,
+        notify: vec![hook_channel("slow"), hook_channel("fast")],
+        present: true,
+        ..SeatSummary::default()
+    });
+    let n = Notifier::start_with(
+        paths,
+        live,
+        Sending {
+            queue: 4,
+            timeout: Duration::from_secs(20),
+            ..quick()
+        },
+    );
+    let t0 = Instant::now();
+    // The alarms first, then a flood of run ends behind them.
+    for i in 0..3 {
+        n.notify(notify::Event::Alarm, format!("alarm {i}"), "x", json!({}));
+    }
+    for i in 0..100 {
+        n.notify(notify::Event::RunEnd, format!("end {i}"), "x", json!({}));
+    }
+    let took = t0.elapsed();
+    assert!(took < Duration::from_millis(500), "the burst took {took:?}");
+    // The fast channel has every alarm long before the slow one's first attempt
+    // times out (20 s).
+    let mut alarms = 0;
+    while alarms < 3 {
+        let m = tokio::time::timeout(Duration::from_secs(5), posted.recv())
+            .await
+            .expect("the fast channel waited on the slow one")
+            .unwrap();
+        if m.body["event"] == "alarm" {
+            alarms += 1;
+        }
+    }
+    assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+    let reports = n.take_reports();
+    assert!(!reports.is_empty(), "nothing was dropped");
+    assert!(
+        reports.iter().all(|r| r["event"] == "run_end"),
+        "{reports:?}"
+    );
+    assert!(n.dropped() >= 90, "{} dropped", n.dropped());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the queue drops reaches every connection as an event.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_notification_is_an_event() {
+    let Some(dir) = seat_folder("dropped") else {
         return;
     };
     let paths = SeatPaths::for_tests(&dir);
@@ -456,33 +643,315 @@ async fn the_queue_never_waits_for_a_channel() {
     let live = SeatLive::new();
     live.set(SeatSummary {
         enabled: true,
-        notify: vec![Channel {
-            name: "slow".into(),
-            kind: Kind::Webhook {
-                host: "127.0.0.1".into(),
-                header: None,
-            },
-            events: notify::EVENTS.iter().map(|e| (*e).to_owned()).collect(),
-            last_test: None,
-        }],
+        notify: vec![hook_channel("slow")],
         present: true,
         ..SeatSummary::default()
     });
     let n = Notifier::start_with(
         paths,
-        live,
+        live.clone(),
         Sending {
-            queue: 4,
-            ..Sending::default()
+            queue: 1,
+            timeout: Duration::from_secs(30),
+            ..quick()
         },
     );
-    let t0 = Instant::now();
-    for i in 0..200 {
-        n.notify(notify::Event::Alarm, format!("burst {i}"), "x", json!({}));
+    let (_svc, people) = service_with(Some(&live), n.clone(), server::PERSON_GRACE).await;
+    let mut p = Client::connect(people).await;
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    for i in 0..10 {
+        n.notify(notify::Event::RunEnd, format!("end {i}"), "x", json!({}));
     }
-    let took = t0.elapsed();
-    assert!(took < Duration::from_millis(500), "the burst took {took:?}");
-    assert!(n.dropped() >= 190, "{} dropped", n.dropped());
+    let i = p
+        .wait_for("a dropped notification", LONG, |e| {
+            e.topic() == "seat.notify_dropped"
+        })
+        .await;
+    let e = p.events[i].data().clone();
+    assert_eq!(e["event"], "run_end", "{e}");
+    assert!(e["why"].as_str().unwrap().contains("queue is full"), "{e}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An alarm queued behind run ends is sent before them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alarm_goes_before_the_run_ends_waiting() {
+    let Some(dir) = seat_folder("order") else {
+        return;
+    };
+    let paths = SeatPaths::for_tests(&dir);
+    let (hook, mut posted) = webhook(200).await;
+    put_secrets(&paths, json!({"lab": {"url": format!("http://{hook}/")}}));
+    let live = SeatLive::new();
+    live.set(SeatSummary {
+        enabled: true,
+        notify: vec![hook_channel("lab")],
+        present: true,
+        ..SeatSummary::default()
+    });
+    let n = Notifier::start_with(paths, live, quick());
+    for i in 0..20 {
+        n.notify(notify::Event::RunEnd, format!("end {i}"), "x", json!({}));
+    }
+    n.notify(notify::Event::Alarm, "the alarm", "x", json!({}));
+    let mut order = Vec::new();
+    while order.len() < 21 {
+        let m = tokio::time::timeout(LONG, posted.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        order.push(m.body["event"].as_str().unwrap_or_default().to_owned());
+    }
+    let at = order.iter().position(|e| e == "alarm").unwrap();
+    assert!(at < 4, "the alarm went {}th: {order:?}", at + 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A channel whose last alarms all failed lapses; what waits when the seat turns
+/// off is discarded and said.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_whose_alarms_fail_lapses_and_seat_off_discards_are_said() {
+    let Some(dir) = seat_folder("lapse") else {
+        return;
+    };
+    let paths = SeatPaths::for_tests(&dir);
+    let (bad, _posted) = webhook(500).await;
+    put_secrets(&paths, json!({"lab": {"url": format!("http://{bad}/")}}));
+    let live = SeatLive::new();
+    let on = SeatSummary {
+        enabled: true,
+        notify: vec![hook_channel("lab")],
+        present: true,
+        ..SeatSummary::default()
+    };
+    live.set(on.clone());
+    let n = Notifier::start_with(paths, live.clone(), quick());
+    for i in 0..notify::LAPSE_AFTER {
+        assert!(!n.lapsed("lab"), "lapsed after {i}");
+        n.notify(notify::Event::Alarm, format!("alarm {i}"), "x", json!({}));
+    }
+    let t0 = Instant::now();
+    while !n.lapsed("lab") {
+        assert!(t0.elapsed() < LONG, "never lapsed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    live.set(SeatSummary {
+        enabled: false,
+        ..on
+    });
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    n.take_reports();
+    n.notify(notify::Event::Alarm, "while off", "x", json!({}));
+    let t0 = Instant::now();
+    loop {
+        let r = n.take_reports();
+        if let Some(r) = r.iter().find(|r| r["title"] == "while off") {
+            assert!(r["why"].as_str().unwrap().contains("seat is off"), "{r}");
+            break;
+        }
+        assert!(t0.elapsed() < LONG, "the discard was never said");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- walk-away and a person present ----------------------------------------------
+
+/// A chamber whose condition holds until the test opens it; its calls recorded.
+#[derive(Default)]
+struct Gate {
+    calls: Mutex<Vec<String>>,
+    open: AtomicBool,
+}
+
+impl Gate {
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl InstrumentProvider for Gate {
+    fn knows(&self, name: &str) -> bool {
+        name == "chamber"
+    }
+    fn action<'a>(&'a self, i: &'a str, command: &'a str, _: &'a Value) -> Answer<'a, Value> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!("{i} {command}"));
+            Ok(json!("ok"))
+        })
+    }
+    fn condition<'a>(&'a self, i: &'a str, _: &'a Value) -> Answer<'a, bool> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push(format!("{i} condition"));
+            while !self.open.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Ok(true)
+        })
+    }
+}
+
+/// The person hands the agent a series (`hand_off`), the agent runs a sequence
+/// that waits on the gate before an action and a run; returns once it waits.
+async fn gated_series(
+    svc: &Arc<Service>,
+    p: &mut Client,
+    a: &mut Client,
+    hand_off: Value,
+) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    svc.set_sequence_providers(Providers {
+        confirm: None,
+        instruments: Some(gate.clone()),
+    });
+    let short = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 1.0);
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    p.ok("station.select", json!({"kind": "sim"})).await;
+    p.ok("random.configure", json!({ "config": short })).await;
+    p.ok("seat.hand_off", hand_off).await;
+    let seq = json!({"format": "hertzforge-sequence/1", "name": "away", "steps": [
+        {"step": "wait_for", "instrument": "chamber", "condition": {"at_c": 40},
+         "timeout_s": 50},
+        {"step": "action", "instrument": "chamber", "command": "set", "args": {"c": 20}},
+        {"step": "run", "module": "random", "setup": short}
+    ]});
+    let loaded = a.ok("sequence.load", json!({ "sequence": seq })).await;
+    assert_eq!(loaded["valid"], true, "{loaded}");
+    let r = a
+        .ok("seat.request", json!({"kind": "series", "sequence": true}))
+        .await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    a.ok("sequence.start", json!({})).await;
+    let t0 = Instant::now();
+    while gate.calls().is_empty() {
+        assert!(t0.elapsed() < LONG, "the wait never began");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    gate
+}
+
+/// Poll `sequence.status` until the series ended.
+async fn series_end(c: &mut Client) -> Value {
+    let t0 = Instant::now();
+    loop {
+        let s = c.ok("sequence.status", json!({})).await;
+        if matches!(s["state"].as_str(), Some("completed" | "stopped")) {
+            return s;
+        }
+        assert!(t0.elapsed() < LONG, "the series never ended: {s}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A series handed off without walk-away stops at its next step once no person has
+/// been connected for the grace period; its action is never sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_series_without_walk_away_stops_when_no_person_is_connected() {
+    let grace = Duration::from_millis(800);
+    let (svc, people) = service_with(None, Notifier::none(), grace).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(local_agent(&svc, AGENT).await).await;
+    let gate = gated_series(
+        &svc,
+        &mut p,
+        &mut a,
+        json!({"to": AGENT, "level": 3, "scope": "series"}),
+    )
+    .await;
+    drop(p);
+    tokio::time::sleep(grace + Duration::from_millis(400)).await;
+    gate.open.store(true, Ordering::SeqCst);
+    let done = series_end(&mut a).await;
+    assert_eq!(done["state"], "stopped", "{done}");
+    let why = done["stop_reason"].as_str().unwrap_or_default();
+    assert!(why.contains("no person has been connected"), "{done}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        gate.calls(),
+        ["chamber condition"],
+        "no action after the stop"
+    );
+}
+
+/// The next run of an approved series (no sequence) is refused `person_absent`
+/// once no person has been connected for the grace period.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_approved_series_starts_no_run_when_no_person_is_connected() {
+    let grace = Duration::from_millis(800);
+    let (svc, people) = service_with(None, Notifier::none(), grace).await;
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(local_agent(&svc, AGENT).await).await;
+    let short = sim_config("auto", json!([{"db": -6, "dwell_s": 1}, {"db": 0}]), 1.0);
+    p.ok("session.claim", json!({"name": "Operator"})).await;
+    p.ok("station.select", json!({"kind": "sim"})).await;
+    p.ok("random.configure", json!({ "config": short })).await;
+    p.ok(
+        "seat.hand_off",
+        json!({"to": AGENT, "level": 3, "scope": "series"}),
+    )
+    .await;
+    let r = a
+        .ok(
+            "seat.request",
+            json!({"kind": "series", "runs": [{"module": "random", "config": short},
+                                               {"module": "random", "config": short}]}),
+        )
+        .await;
+    p.ok("seat.setup_ready", json!({})).await;
+    p.ok("seat.approve", json!({"id": r["id"]})).await;
+    drop(p);
+    tokio::time::sleep(grace + Duration::from_millis(400)).await;
+    let e = a.refused("random.start", json!({})).await;
+    assert_eq!(e["reason"], "person_absent", "{e}");
+}
+
+/// A walk-away series stops at its next step once the channel it relies on is
+/// removed; its action is never sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_walk_away_series_stops_when_its_channel_is_removed() {
+    let Some(dir) = seat_folder("lapsed") else {
+        return;
+    };
+    let paths = SeatPaths::for_tests(&dir);
+    admin(&paths, &["set-password"], &[PASSWORD, PASSWORD]).unwrap();
+    admin(&paths, &["enable"], &[PASSWORD]).unwrap();
+    admin(&paths, &["set-ceiling", "3"], &[PASSWORD]).unwrap();
+    admin(&paths, &["walk-away", "on"], &[PASSWORD]).unwrap();
+    let (hook, _posted) = webhook(200).await;
+    admin(
+        &paths,
+        &["add-notify", "lab", "webhook"],
+        &[PASSWORD, &format!("http://{hook}/x")],
+    )
+    .unwrap();
+    let live = SeatLive::new();
+    reread(&paths, &live);
+    let notifier = Notifier::start_with(paths.clone(), live.clone(), quick());
+    let (svc, people) = service_with(Some(&live), notifier, server::PERSON_GRACE).await;
+    admin_live(&paths, &live, &["test-notify", "lab"], &[PASSWORD])
+        .await
+        .unwrap();
+    let mut p = Client::connect(people).await;
+    let mut a = Client::connect(agent_listener(&svc).await).await;
+    let gate = gated_series(&svc, &mut p, &mut a, walk_away()).await;
+    admin(&paths, &["remove-notify", "lab"], &[PASSWORD]).unwrap();
+    reread(&paths, &live);
+    gate.open.store(true, Ordering::SeqCst);
+    let done = series_end(&mut a).await;
+    assert_eq!(done["state"], "stopped", "{done}");
+    let why = done["stop_reason"].as_str().unwrap_or_default();
+    assert!(why.contains("walk-away no longer holds"), "{done}");
+    assert!(
+        why.contains("none is configured"),
+        "the setting's reason: {done}"
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        gate.calls(),
+        ["chamber condition"],
+        "no action after the stop"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

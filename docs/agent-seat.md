@@ -19,6 +19,7 @@ the agent box reaches the station. The protocol side is in `schema/PROTOCOL.md`,
 | `seat_admin_password` | the Argon2id hash of the Hertzforge admin password, readable by root alone (mode 0600); the service only sees that it is there |
 | `seat_audit.log` | one line per change, never rewritten: the UTC time, the OS account and the change, separated by tabs; a wrong admin password is a line too |
 | `seat_cert.pem`, `seat_key.pem` | the station's self-signed certificate for the agent listener and its key, made at the first `enable` |
+| `seat_notify_results.json` | the service's answer to each `test-notify`; made by `test-notify`, owned by the account that ran `sudo` and readable by it alone (mode 0600), written in place by the service |
 | `seat_notify_secrets.json` | each notification channel's secrets: a webhook's URL and its header's value, an email account's password; made by `add-notify`, owned by the account that ran `sudo` (as the station key is) and readable by it alone (mode 0600) |
 
 No file is off. The control service reads the setting when it starts and every 2 seconds after,
@@ -79,7 +80,7 @@ prompt, and nothing is made or changed.
 | `add-notify <name> webhook [--header <name>] [--events <list>]` | adds a webhook channel: it asks for the URL (HTTPS; plain HTTP only to this computer) and, with `--header`, that header's value |
 | `add-notify <name> email --host <host> --from <address> --to <address,...> [--port <n>] [--security starttls\|tls\|none] [--user <account>] [--events <list>]` | adds an email channel over SMTP: STARTTLS (the default, port 587) or TLS (port 465); `none` (port 25) only to this computer. With `--user` it asks for the account's password |
 | `remove-notify <name>` | removes a channel and its secrets |
-| `test-notify <name>` | sends the channel a test message and records whether it was delivered, and when |
+| `test-notify <name>` | asks the running service to send the channel a test message, waits for its answer (at most 90 s) and records whether it was delivered, and when; the seat must be on |
 
 `--events` names what a channel is sent, from `alarm`, `run_end`, `hand_back` and `person`, all
 four by default (`schema/PROTOCOL.md`, "Notifications", says when each is sent). A setting holds at
@@ -99,15 +100,40 @@ open and the service says why.
 
 A walk-away hand-off is a series handed to an agent with no person at the station. The service
 refuses it, with the reason named, unless `walk-away on` is set, the setting has a notification
-channel, and one channel's last `test-notify` was delivered. Test a channel again after changing
-anything at its far end; a failed test counts as none.
+channel that takes both `alarm` and `person` messages, and such a channel's last `test-notify`
+was delivered. It is refused too for an agent connected from the station itself (a loopback
+address): an agent on the same computer is never for walk-away. Test a channel again after
+changing anything at its far end; a failed test counts as none.
+
+The test is sent by the running service, not by the admin command, so it proves that the service
+can send (its account, its secrets file, its network). `test-notify` marks the test as requested
+in `seat.json`, the service sends it within a few seconds and writes the outcome to
+`seat_notify_results.json`, and the command records that outcome as the channel's last test. If
+the service does not answer within 90 s (it is not running, or the seat is off), the test is
+recorded as failed.
+
+While a walk-away series runs, the service checks before each of its steps that walk-away is
+still allowed, that a channel it relies on is still there, and that it is still delivering (not
+the last 3 alarm and run-end messages to every such channel failed); otherwise the series stops
+there. A series handed off without walk-away needs a person present: when no person's screen
+has been connected for 30 s, it stops at its next step. A live run is never aborted for either;
+it finishes or stops under its own rules.
 
 The channel's name, kind, host, events and last test are in `seat.json`, readable by every
 account; its URL, header value and password are in `seat_notify_secrets.json` only. The service
-sends while the seat is on, from a queue that never holds it up (64 messages, 15 s timeout, three
-tries), and its log names each try by the channel's name, never a secret. Nothing sent to a
-channel goes into the run records. A person sees the channels (never their secrets) on the admin
-page, through `seat.clients`.
+sends while the seat is on. Each channel has its own queue (64 messages) and sender, so one that
+does not answer holds up no other; alarms go first, then requests for a person, then the rest.
+A full queue drops its least urgent message, never an alarm while a less urgent one waits. Each
+try has a 15 s timeout and a message is tried three times. The service's log names each try by
+the channel's name, never a secret; a dropped message, and what is discarded when the seat turns
+off, is said in the log, as an event to every screen, and as a note in the live run's log. Nothing
+sent to a channel goes into the run records. A person sees the channels (never their secrets) on
+the admin page, through `seat.clients`.
+
+Notifications cannot be configured on Windows yet: the secrets file would need an access list
+naming the account the control service runs as, and that account cannot be named cleanly there.
+`add-notify` and `test-notify` say so and change nothing, so walk-away is refused on a Windows
+station.
 
 ## The Agent Box
 

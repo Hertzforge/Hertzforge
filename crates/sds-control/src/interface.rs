@@ -664,6 +664,7 @@ pub const EVENT_TOPICS: &[(&str, &[&str])] = &[
     ("seat.setup_ready", &["seatSetupReady"]),
     ("seat.approval_used", &["seatApprovalUsed"]),
     ("seat.approval_void", &["seatApprovalVoid"]),
+    ("seat.notify_dropped", &["seatNotifyDropped"]),
     ("seat.setting", &["seatSettingEvent"]),
     ("random.state", &["randomState"]),
     ("random.live", &["randomLive"]),
@@ -934,6 +935,9 @@ pub fn agent_refusals(entry: &Method) -> Vec<&'static str> {
         // A start's approval voided while the station was made ready.
         if entry.name.ends_with(".arm") || entry.name.ends_with(".start") {
             found.insert("approval_void");
+            // The next run of a series whose hand-off's terms no longer hold.
+            found.insert("person_absent");
+            found.insert("walk_away_lapsed");
         }
     }
     if !entry.person_only {
@@ -1468,9 +1472,11 @@ mod tests {
                 "level_too_low",
                 "not_approved",
                 "not_controller",
+                "person_absent",
                 "sequence_bound",
                 "start_pending",
-                "stop_condition"
+                "stop_condition",
+                "walk_away_lapsed"
             ]
         );
         assert!(refusals("mimo_random.iterate_prediction").contains(&"hold_change"));

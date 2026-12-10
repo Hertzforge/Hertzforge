@@ -10,7 +10,7 @@
 
 use crate::notify::{self, Channel, Kind, Security};
 use crate::seat_setting::{self as seat, InstalledClient, SeatPaths, Setting};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::net::SocketAddr;
 
 pub const USAGE: &str = "usage: sds-control seat <command>\n\
@@ -148,9 +148,7 @@ pub fn run(
     let change = match change {
         Change::AddNotify(channel) => return add_notify(paths, &current, channel, console),
         Change::RemoveNotify(name) => return remove_notify(paths, &current, &name, console),
-        Change::TestNotify(name) => {
-            return test_notify(paths, &current, &name, console, &notify::Roots::default())
-        }
+        Change::TestNotify(name) => return test_notify(paths, &current, &name, console, TEST_WAIT),
         other => other,
     };
     if matches!(change, Change::SetPassword) {
@@ -524,6 +522,9 @@ fn add_notify(
     mut channel: Channel,
     console: &mut dyn Console,
 ) -> Result<String, String> {
+    if cfg!(windows) {
+        return Err(NOT_ON_WINDOWS.into());
+    }
     let name = channel.name.clone();
     if current.notify.iter().any(|c| c.name == name) {
         return Err(format!(
@@ -601,68 +602,134 @@ fn remove_notify(
     Ok(out)
 }
 
-/// `test-notify`: one test message, sent now with the channel's secrets (no
-/// retries), and the outcome recorded as the channel's last test. `Err` when it
-/// was not delivered, after recording that.
+/// Why notifications are not configured on Windows: the secrets file would need an
+/// access list giving the service's account alone read, and that account cannot be
+/// named cleanly (the service runs as whoever starts it).
+pub const NOT_ON_WINDOWS: &str = "Notification channels cannot be configured on Windows \
+    yet: their secrets file would need an access list naming the account the control \
+    service runs as, and that account cannot be named cleanly here. Nothing changed. \
+    Walk-away hand-offs, which need a channel, are refused on this station.";
+
+/// How long `test-notify` waits for the service's answer: longer than its three
+/// attempts at a channel that does not answer.
+pub const TEST_WAIT: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// `test-notify`: the running service sends the test, so it proves what walk-away
+/// relies on (the service's account, its secrets file, its network), not what root
+/// can do. The command records the channel's last test as requested
+/// ([`notify::TEST_REQUESTED`]) in the setting, which the service reads within its
+/// look; the service sends the test to that channel and writes the outcome to
+/// [`notify::RESULTS`], which this command made for it and reads back, waiting at
+/// most `wait`. The outcome becomes the channel's last test. `Err` when it was not
+/// delivered or the service did not answer, after recording that.
 pub fn test_notify(
     paths: &SeatPaths,
     current: &Setting,
     name: &str,
     console: &mut dyn Console,
-    roots: &notify::Roots,
+    wait: std::time::Duration,
 ) -> Result<String, String> {
+    if cfg!(windows) {
+        return Err(NOT_ON_WINDOWS.into());
+    }
     let Some(i) = current.notify.iter().position(|c| c.name == name) else {
         return Err(format!(
             "No notification channel named \"{name}\" is there."
         ));
     };
-    let channel = current.notify[i].clone();
-    let secrets = read_secrets(paths)?;
-    let secret = secrets.get(name).cloned().unwrap_or(Value::Null);
-    let msg = notify::Message::new(
-        notify::Event::Test,
-        format!("Hertzforge: a test of notification channel {name}"),
-        "This is a test message from the Hertzforge station's admin command. Alarms, run \
-         ends, hand-backs and requests for a person will come this way.",
-        json!({"channel": name}),
-    );
-    // On a thread of its own, so the command works inside a runtime or out of one.
-    let (c, s, r) = (channel.clone(), secret.clone(), roots.clone());
-    let sent = std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| format!("the sender could not start: {e}"))?
-            .block_on(notify::deliver(&c, &s, &msg, &r, notify::TIMEOUT))
-    })
-    .join()
-    .unwrap_or_else(|_| Err("the sender failed".into()));
-    let sent = sent.map_err(|why| notify::scrub(&why, &secret));
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |d| d.as_secs_f64());
-    let (ok, detail) = match &sent {
-        Ok(answer) => (true, answer.clone()),
-        Err(why) => (false, why.clone()),
+    if !current.enabled {
+        return Err(
+            "The agent seat is off, and the service sends notifications only while it is \
+             on. Turn it on (enable), then test the channel."
+                .into(),
+        );
+    }
+    let results = paths.notify_results();
+    let mut answers: Map<String, Value> = std::fs::read(&results)
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    answers.remove(name);
+    write_for_service(&results, &Value::Object(answers))?;
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
     };
+    let at = seat::utc_iso(now().as_secs_f64());
+    let asked = format!("{} ({})", notify::TEST_REQUESTED, now().as_nanos());
+    let key = format!("{at} {asked}");
     let mut next = current.clone();
     next.notify[i].last_test = Some(notify::LastTest {
-        at: seat::utc_iso(now),
+        at,
+        ok: false,
+        detail: asked.clone(),
+    });
+    let account = console.account();
+    commit(
+        paths,
+        &account,
+        &next,
+        &format!("notify channel \"{name}\" test requested of the service"),
+    )?;
+    let t0 = std::time::Instant::now();
+    let answer = loop {
+        let found = std::fs::read(&results)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Map<String, Value>>(&b).ok())
+            .and_then(|m| m.get(name).cloned())
+            .filter(|a| a["request"] == key.as_str());
+        if let Some(a) = found {
+            break Some((
+                a["ok"].as_bool().unwrap_or(false),
+                a["detail"].as_str().unwrap_or_default().to_owned(),
+            ));
+        }
+        if t0.elapsed() >= wait {
+            break None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    };
+    let (ok, detail) = answer.unwrap_or_else(|| {
+        (
+            false,
+            format!(
+                "the service did not answer within {} s (is it running, with the seat on?)",
+                wait.as_secs()
+            ),
+        )
+    });
+    // The setting as it is now: another change may have come meanwhile.
+    let mut latest = seat::read(paths)
+        .map_err(|why| format!("The setting could not be read again: {why}"))?
+        .unwrap_or_default();
+    let Some(c) = latest.notify.iter_mut().find(|c| c.name == name) else {
+        return Err(format!(
+            "The channel \"{name}\" was removed while its test was sent."
+        ));
+    };
+    if c.last_test.as_ref().map(|t| t.detail.as_str()) != Some(asked.as_str()) {
+        return Err(format!(
+            "Another test of \"{name}\" was asked for meanwhile; this one is not recorded."
+        ));
+    }
+    c.last_test = Some(notify::LastTest {
+        at: seat::utc_iso(now().as_secs_f64()),
         ok,
         detail: detail.clone(),
     });
     let words = if ok {
-        format!("notify channel \"{name}\" tested: delivered ({detail})")
+        format!("notify channel \"{name}\" tested by the service: delivered ({detail})")
     } else {
-        format!("notify channel \"{name}\" tested: not delivered ({detail})")
+        format!("notify channel \"{name}\" tested by the service: not delivered ({detail})")
     };
-    let out = commit(paths, &console.account(), &next, &words)?;
+    let out = commit(paths, &account, &latest, &words)?;
     if ok {
         Ok(out)
     } else {
         Err(format!(
-            "The test message was not delivered: {detail}. The channel's last test is \
-             recorded as failed, so walk-away is refused until a test succeeds."
+            "The service's test message was not delivered: {detail}. The channel's last test \
+             is recorded as failed, so walk-away is refused until a test succeeds."
         ))
     }
 }
@@ -903,18 +970,22 @@ pub fn main(args: &[String]) -> i32 {
 /// ran `sudo` (the one that runs the service, as the station key is), so the
 /// service can read it and nobody else can.
 pub(crate) fn write_secrets(paths: &SeatPaths, secrets: &notify::Secrets) -> Result<(), String> {
-    let file = paths.notify_secrets();
-    let mut text =
-        serde_json::to_string_pretty(&Value::Object(secrets.clone())).map_err(|e| e.to_string())?;
+    write_for_service(&paths.notify_secrets(), &Value::Object(secrets.clone()))
+}
+
+/// Write `value` to `file` whole: mode 0600, and on Unix owned by the account that
+/// ran `sudo` (the one that runs the service), as the station key is.
+fn write_for_service(file: &std::path::Path, value: &Value) -> Result<(), String> {
+    let mut text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
     text.push('\n');
-    crate::seat_setting::write_atomic(&file, text.as_bytes(), 0o600)
+    crate::seat_setting::write_atomic(file, text.as_bytes(), 0o600)
         .map_err(|e| format!("{} could not be written: {e}", file.display()))?;
     #[cfg(unix)]
     if let Some(uid) = std::env::var("SUDO_UID")
         .ok()
         .and_then(|u| u.parse::<u32>().ok())
     {
-        std::os::unix::fs::chown(&file, Some(uid), None)
+        std::os::unix::fs::chown(file, Some(uid), None)
             .map_err(|e| format!("{}'s owner could not be set: {e}", file.display()))?;
     }
     Ok(())
