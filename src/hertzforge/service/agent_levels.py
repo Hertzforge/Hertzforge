@@ -118,6 +118,7 @@ METHODS: dict[str, int | None] = {
     'recipe.get': OBSERVE,
     'recipe.run': PLAN,
     'recipe.report': OBSERVE,
+    'recipe.verify': OBSERVE,
     'recipe.templates': OBSERVE,
     'recipe.save': PREPARE,
 }

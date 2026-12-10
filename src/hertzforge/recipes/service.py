@@ -8,7 +8,9 @@
 - `recipe.save` `{recipe}`: a new recipe, or a new version of one, kept in the data folder;
 - `recipe.templates`: the report templates;
 - `recipe.report` `{verdict, template?, narrative?}`: a verdict this service judged, laid out by
-  a template as Markdown; the narrative is the caller's words, marked as such.
+  a template as Markdown; the narrative is the caller's words, marked as such;
+- `recipe.verify` `{verdict}`: whether the verdict is one this service judged, unchanged (its
+  seal is genuine): `{"genuine"}`. The control service asks it of every confirm step's verdict.
 """
 
 from __future__ import annotations
@@ -21,13 +23,14 @@ from . import data, templates, verdict
 from . import recipe as recipes
 
 RECIPE_METHODS = ('recipe.list', 'recipe.get', 'recipe.run', 'recipe.save', 'recipe.templates',
-                  'recipe.report')
+                  'recipe.report', 'recipe.verify')
 
 PARAMS = {'recipe.list': (), 'recipe.get': ('id', 'version'),
           'recipe.run': ('id', 'version', 'run', 'inputs', 'parameters', 'digest',
                          'max_checks'),
           'recipe.save': ('recipe',), 'recipe.templates': (),
-          'recipe.report': ('verdict', 'template', 'narrative')}
+          'recipe.report': ('verdict', 'template', 'narrative'),
+          'recipe.verify': ('verdict',)}
 
 
 def _only(params: Any, method: str) -> Mapping[str, Any]:
@@ -72,6 +75,10 @@ def request(method: str, params: Any) -> dict[str, Any]:
                                    'institution': t['institution']['name']}
                                   for t in templates.every()]}
         given = params.get('verdict')
+        if method == 'recipe.verify':
+            if 'verdict' not in params:
+                raise bad_request('recipe.verify takes the verdict to verify')
+            return {'genuine': verdict.sealed(given)}
         if not verdict.sealed(given):
             raise refused('recipe.report takes a verdict as this service gave it; this one is '
                           'not, or was changed')

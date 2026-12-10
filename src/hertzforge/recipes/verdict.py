@@ -166,9 +166,18 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
                 'measure': criterion['measure'], 'test': criterion['test'],
                 'limit': _round(limit if not isinstance(limit, int) else float(limit))}
             value = row.measures.get(criterion['measure'])
-            if value is None:
-                if criterion.get('optional'):
+            if value is None and criterion.get('optional'):
+                # a row the measure is not for is left out; one that says why it has none is
+                # listed as not checked, which neither passes nor holds the verdict back
+                why = row.why.get(criterion['measure'])
+                if why is None:
                     continue
+                check.update({'result': 'not_checked', 'why': why})
+                if row.data:
+                    check['context'] = _round(row.data)
+                found.append(check)
+                continue
+            if value is None:
                 check['result'] = criterion.get('undetermined', 'not_judged')
                 check['why'] = row.why.get(criterion['measure'],
                                            f'{criterion["measure"]} was not measured')
@@ -180,23 +189,25 @@ def run_recipe(recipe_id: Any, version: Any, run: Any, parameters: Any = None,
                 check['context'] = _round(row.data)
             found.append(check)
     counts = {k: sum(1 for c in found if c['result'] == k)
-              for k in ('pass', 'fail', 'not_judged')}
+              for k in ('pass', 'fail', 'not_judged', 'not_checked')}
     if counts['fail']:
         verdict = 'fail'
-    elif counts['not_judged'] or reasons or not found:
+    elif counts['not_judged'] or reasons or not counts['pass']:
         verdict = 'not_judged'
-        if not found and not reasons:
+        if not counts['pass'] and not reasons:
             reasons.append('no criterion applied to any channel of this run')
     else:
         verdict = 'pass'
     if loosened:
-        reasons.insert(0, 'judged against pass criteria loosened from the recipe\'s, within '
-                          f'the ranges it allows: {"; ".join(loosened)}')
-    order = {'fail': 0, 'not_judged': 1, 'pass': 2}
+        reasons.insert(0, 'judged against pass criteria loosened from the recipe\'s (or '
+                          'parameters given the way that weakens it), within what it allows: '
+                          f'{"; ".join(loosened)}')
+    order = {'fail': 0, 'not_judged': 1, 'not_checked': 2, 'pass': 3}
     found.sort(key=lambda c: order[c['result']])
     out.update({'verdict': verdict,
                 'counts': {'passed': counts['pass'], 'failed': counts['fail'],
-                           'not_judged': counts['not_judged']},
+                           'not_judged': counts['not_judged'],
+                           'not_checked': counts['not_checked']},
                 'reasons': reasons,
                 'criteria': [{'id': c['id'], 'text': c['text']}
                              for c in recipe.body['criteria']],

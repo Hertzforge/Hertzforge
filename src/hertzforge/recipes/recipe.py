@@ -14,6 +14,12 @@ A recipe is a JSON object:
   recipe that declares none for it refuses the looser value. A parameter that is not a limit
   may be given any value of its kind, within its range when it has one. Every value that departs
   from the default is named in the verdict (`departures`), and a loosened limit says so;
+- `weakens` (optional): `{name: "up" | "down" | "either"}`, for a parameter that is not a limit,
+  the direction in which a value other than the default weakens the check; and `neutral`
+  (optional): the parameters a run may change without weakening it (a channel the lab names).
+  A parameter that is not a limit, not neutral, departs from its default as `loosened` unless it
+  moves against the direction `weakens` gives (then `tightened`); one that `weakens` does not
+  name weakens in either direction. A loosened parameter counts as a loosened limit does;
 - `operations`: what it measures, in order: `{"op", "params"}`, the op one of
   `checks.OPERATIONS`, a param value "$name" taking the recipe parameter `name`;
 - `criteria`: how the numbers are judged: `{"id", "measure", "test", "limit", "applies_to",
@@ -47,7 +53,9 @@ FORMAT = 'hertzforge-recipe/1'
 TESTS = ('at_least', 'at_most', 'within', 'equals')
 STATUSES = ('ready', 'waits')
 KNOWN = ('format', 'id', 'version', 'title', 'summary', 'status', 'waits_on', 'inputs',
-         'parameters', 'ranges', 'operations', 'criteria')
+         'parameters', 'ranges', 'weakens', 'neutral', 'operations', 'criteria')
+#: the directions in which a parameter that is not a limit weakens a check
+DIRECTIONS = ('up', 'down', 'either')
 #: what a criterion does with a row whose measure cannot be read
 UNDETERMINED = ('not_judged', 'fail')
 ID = re.compile(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$')
@@ -215,7 +223,29 @@ def check(body: Any) -> dict[str, Any]:
         if one.get('undetermined', 'not_judged') not in UNDETERMINED:
             raise RecipeError(f'criterion {one["id"]}: undetermined is one of '
                               f'{", ".join(UNDETERMINED)}')
+    limits = _limit_names(criteria)
+    weakens = body.get('weakens', {})
+    neutral = body.get('neutral', [])
+    if not isinstance(weakens, dict) or not all(v in DIRECTIONS for v in weakens.values()):
+        raise RecipeError(f'a recipe\'s weakens is an object: {{name: one of '
+                          f'{", ".join(DIRECTIONS)}}}')
+    if not isinstance(neutral, list) or not all(isinstance(n, str) for n in neutral):
+        raise RecipeError('a recipe\'s neutral lists parameter names')
+    for name in [*weakens, *neutral]:
+        if name not in parameters:
+            raise RecipeError(f'weakens or neutral names {name!r}, which is not a parameter')
+        if name in limits:
+            raise RecipeError(f'{name!r} is a criterion\'s limit; how a limit weakens is its '
+                              'test\'s')
+    if set(weakens) & set(neutral):
+        raise RecipeError('a parameter is in weakens or in neutral, not both')
     return body
+
+
+def _limit_names(criteria: Any) -> set[str]:
+    """The parameters a criterion takes as its limit."""
+    return {c['limit'][1:] for c in criteria if isinstance(c, dict)
+            and isinstance(c.get('limit'), str) and c['limit'].startswith('$')}
 
 
 def _load(path: Path, builtin: bool) -> Recipe:
@@ -327,7 +357,8 @@ def merged_parameters(recipe: Recipe, given: Any) -> dict[str, Any]:
 def judged_parameters(recipe: Recipe, given: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """The recipe's parameters with those a run gives, and each departure from the recipe's
     defaults: `{"name", "default", "given", "kind"}`, `kind` `tightened` or `loosened` for a
-    criterion's limit, `changed` for any other parameter. RecipeError for a parameter the recipe
+    criterion's limit, and for any other parameter as the recipe's `weakens` says (`loosened`
+    when it does not say), `changed` only for a parameter the recipe calls `neutral`. RecipeError for a parameter the recipe
     has not, a value of the wrong kind, one outside the parameter's range, or a limit loosened
     where the recipe declares no range for it."""
     if given is None:
@@ -374,9 +405,22 @@ def judged_parameters(recipe: Recipe, given: Any) -> tuple[dict[str, Any], list[
                     'tightened, or a recipe with a range for it saved')
             kind = 'loosened' if looser else 'tightened'
         else:
-            kind = 'changed'
+            kind = _parameter_kind(recipe.body, name, default, value)
         departures.append({'name': name, 'default': default, 'given': value, 'kind': kind})
     return out, departures
+
+
+def _parameter_kind(body: Mapping[str, Any], name: str, default: Any, value: Any) -> str:
+    """How a value other than the default of a parameter that is not a limit stands: `changed`
+    for a neutral one, else `loosened`, or `tightened` when it moves against the direction in
+    which the recipe says it weakens."""
+    if name in body.get('neutral', []):
+        return 'changed'
+    way = body.get('weakens', {}).get(name, 'either')
+    if way != 'either' and _is_number(default) and _is_number(value):
+        return 'loosened' if (value > default if way == 'up' else value < default) \
+            else 'tightened'
+    return 'loosened'
 
 
 def _looser(test: str, default: Any, value: Any) -> bool:

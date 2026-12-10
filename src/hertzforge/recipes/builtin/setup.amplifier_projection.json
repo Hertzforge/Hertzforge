@@ -3,7 +3,7 @@
  "id": "setup.amplifier_projection",
  "version": 1,
  "title": "Amplifier projection to full level",
- "summary": "Each drive, measured at a low level once the loop is engaged, projected to full level (or above it) against the drive ceiling of the run's own setup, with headroom to spare.",
+ "summary": "Each drive, measured at a low level once the loop is engaged against the control's rms in the profile's band, projected to full level (or above it) against the drive ceiling of the run's own setup, with headroom to spare beyond a margin for nonlinearity.",
  "status": "ready",
  "inputs": [
   {
@@ -22,6 +22,7 @@
   ],
   "after_state": "engaged",
   "headroom_min_db": 1.0,
+  "nonlinearity_margin_db": 1.0,
   "max_seconds": 600.0
  },
  "ranges": {
@@ -32,7 +33,20 @@
   "full_level_db": [
    0.0,
    12.0
+  ],
+  "nonlinearity_margin_db": [
+   0.0,
+   12.0
   ]
+ },
+ "weakens": {
+  "reference": "either",
+  "full_level_db": "down",
+  "block_s": "either",
+  "levels_db": "either",
+  "after_state": "either",
+  "nonlinearity_margin_db": "down",
+  "max_seconds": "down"
  },
  "operations": [
   {
@@ -42,7 +56,8 @@
     "full_level_db": "$full_level_db",
     "block_s": "$block_s",
     "levels_db": "$levels_db",
-    "after_state": "$after_state"
+    "after_state": "$after_state",
+    "nonlinearity_margin_db": "$nonlinearity_margin_db"
    }
   }
  ],
@@ -55,7 +70,7 @@
    "applies_to": [
     "drive"
    ],
-   "text": "The drive projected to full level stays this many dB under the drive ceiling."
+   "text": "The drive projected to full level stays this many dB under the drive ceiling, after the margin kept for nonlinearity (nonlinearity_margin_db)."
   }
  ]
 }

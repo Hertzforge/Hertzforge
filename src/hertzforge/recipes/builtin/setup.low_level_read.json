@@ -24,6 +24,13 @@
   ],
   "max_seconds": 120.0
  },
+ "weakens": {
+  "level_db": "either",
+  "predictions": "either",
+  "reference": "either",
+  "segment_s": "either",
+  "max_seconds": "down"
+ },
  "operations": [
   {
    "op": "level_against_prediction",

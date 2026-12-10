@@ -28,6 +28,15 @@
   "peak_shift_pct_max": 5.0,
   "max_seconds": 120.0
  },
+ "weakens": {
+  "low_hz": "either",
+  "high_hz": "either",
+  "reference": "either",
+  "segment_s": "either",
+  "coherence_min": "down",
+  "peak_ratio": "either",
+  "max_seconds": "down"
+ },
  "operations": [
   {
    "op": "signature_against",

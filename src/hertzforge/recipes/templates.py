@@ -37,7 +37,7 @@ KINDS = ('heading', 'fields', 'checks', 'narrative', 'text', 'signatures')
 SHIPPED = Path(__file__).resolve().parent / 'templates'
 ID = re.compile(r'^[a-z][a-z0-9_-]*$')
 FIELD = re.compile(r'\{([a-z_]+(?:\.[a-z_0-9]+)*)\}')
-WORDS = {'pass': 'PASS', 'fail': 'FAIL', 'not_judged': 'NOT JUDGED'}
+WORDS = {'pass': 'PASS', 'fail': 'FAIL', 'not_judged': 'NOT JUDGED', 'not_checked': 'NOT CHECKED'}
 
 
 class TemplateError(ValueError):

@@ -22,6 +22,9 @@
    10.0
   ]
  },
+ "weakens": {
+  "max_seconds": "down"
+ },
  "operations": [
   {
    "op": "teds_against_table",
