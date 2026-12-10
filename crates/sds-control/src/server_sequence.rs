@@ -253,6 +253,18 @@ impl Service {
         }
     }
 
+    /// What the service's binary does as it starts: `confirm` becomes the provider
+    /// of confirmation runs, then the station's instruments start from the list in
+    /// its data folder ([`Service::start_instruments`], whose answer this is) and
+    /// become the instrument provider. Both stay set, whichever is set first.
+    pub fn start_sequence_providers(
+        self: &std::sync::Arc<Self>,
+        confirm: std::sync::Arc<dyn sequence::ConfirmProvider>,
+    ) -> Result<usize, String> {
+        self.set_confirm_provider(confirm);
+        self.start_instruments()
+    }
+
     fn providers(&self) -> Providers {
         match self.sequence_providers.read() {
             Ok(p) => p.clone(),
