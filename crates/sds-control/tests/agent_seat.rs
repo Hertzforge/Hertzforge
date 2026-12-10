@@ -452,9 +452,22 @@ async fn an_agent_never_claims_resumes_its_own_lease_and_an_orphaned_seat_goes_b
     a.ok("random.start", json!({})).await;
     a.wait_phase("engaged", LONG).await;
 
-    // Dropped without a goodbye, the agent resumes its own seat with its lease.
+    // Dropped without a goodbye, the agent resumes its own seat with its lease once
+    // the service has seen the old connection go. Until then that connection holds
+    // the seat and a resume is refused (as it was in CI when the claim beat the drop).
+    let mut back = Client::connect(agents).await;
+    let e = back
+        .refused("session.claim", json!({"lease": lease.clone()}))
+        .await;
+    assert_eq!(e["reason"], "agent_cannot_claim", "{e}");
+    assert_eq!(e["detail"]["holder"], AGENT, "{e}");
+    p.events.clear();
     drop(a);
-    let mut a = Client::connect(agents).await;
+    p.wait_for("the agent's connection gone", LONG, |e| {
+        e.topic() == "session.changed" && e.data()["controller"]["present"] == false
+    })
+    .await;
+    let mut a = back;
     let r = a.ok("session.claim", json!({"lease": lease})).await;
     assert_eq!(r["resumed"], true);
     assert_eq!(
