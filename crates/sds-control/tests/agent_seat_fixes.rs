@@ -463,7 +463,9 @@ async fn every_path_form(form: &str) {
     configured(&mut p, &manual(600.0)).await;
     connected(&mut p).await;
     hand_off(&mut p, 3, "until_taken_back", json!([])).await;
-    let outside = std::env::temp_dir().join(format!("sds-seat-outside-{}", std::process::id()));
+    // Each form its own folder: the forms run in parallel.
+    let outside =
+        std::env::temp_dir().join(format!("sds-seat-outside-{}-{form}", std::process::id()));
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("key.txt"), "secret").unwrap();
     let path = match form {
@@ -472,6 +474,14 @@ async fn every_path_form(form: &str) {
             .join("..")
             .join(outside.file_name().unwrap())
             .join("key.txt"),
+        #[cfg(unix)]
+        "dangling" => {
+            // A link inside the root to a file not yet written outside it.
+            let link = root.join("x.json");
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(outside.join("new.json"), &link).unwrap();
+            link
+        }
         #[cfg(unix)]
         _ => {
             let link = root.join("out");
@@ -506,6 +516,10 @@ async fn every_path_form(form: &str) {
         }
     }
     assert!(missed.is_empty(), "{form}:\n{}", missed.join("\n"));
+    assert!(
+        !outside.join("new.json").exists(),
+        "a save through the link wrote outside the data root"
+    );
     // Nothing the agent read came back: the outside file's words are in no answer.
     assert!(
         !a.events
@@ -531,4 +545,10 @@ async fn a_path_climbing_out_of_the_data_root_is_refused_in_every_form() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_symlink_out_of_the_data_root_is_refused_in_every_form() {
     every_path_form("symlink").await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_dangling_symlink_out_of_the_data_root_is_refused_in_every_form() {
+    every_path_form("dangling").await;
 }

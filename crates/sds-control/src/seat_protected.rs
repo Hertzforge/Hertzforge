@@ -391,9 +391,9 @@ pub fn table_changes(before: &[Value], after: &[Value]) -> Vec<String> {
 
 /// The members that name a file or folder, read or written, wherever they appear in
 /// an agent's params (at any depth, a string or a list of strings). Each must resolve
-/// inside the service's data root or records root: absolute, no `..`, and the
-/// nearest part that exists canonicalized (so a symlink out of the root is out), or
-/// the call is refused `path_outside_data_root`. A person's calls are not checked.
+/// inside the service's data root or records root: absolute, no `..`, and every
+/// symlink along it followed, a dangling one too (so a link out of the root is out,
+/// even to a file not yet written), or the call is refused `path_outside_data_root`. A person's calls are not checked.
 /// An import's errors echo what it read, so reading counts as much as writing.
 pub const PATH_KEYS: &[&str] = &["path", "folder", "pair_path"];
 
@@ -460,28 +460,77 @@ pub fn path_values(params: &Value) -> Vec<(String, String)> {
     out
 }
 
-/// `path` resolves inside one of `roots`: absolute, no `..` part, and its nearest
-/// existing ancestor (itself, when it exists), canonicalized, lies under a
-/// canonicalized root. A symlink out of a root resolves out of it.
+/// `path` resolves inside one of `roots`: absolute, no `..` part, and where it
+/// lands once every symlink along it is followed (each part looked at with
+/// `symlink_metadata`, a link's target read with `read_link`, a dangling link
+/// followed to where it points, so a save cannot create a file outside) lies under a
+/// canonicalized root.
 pub fn inside_roots(path: &std::path::Path, roots: &[std::path::PathBuf]) -> bool {
     use std::path::Component;
     if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
         return false;
     }
-    let mut at = path;
-    let real = loop {
-        if let Ok(r) = at.canonicalize() {
-            break r;
-        }
-        match at.parent() {
-            Some(p) => at = p,
-            None => return false,
-        }
+    let Some(real) = resolved(path) else {
+        return false;
     };
     roots
         .iter()
         .filter_map(|r| r.canonicalize().ok())
         .any(|r| real.starts_with(r))
+}
+
+/// Where an absolute `path` lands: every symlink part followed, existing or not;
+/// parts past the last existing one taken as they are. `None` for a link loop.
+fn resolved(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::collections::VecDeque;
+    use std::ffi::OsString;
+    use std::path::{Component, PathBuf};
+    let mut out = PathBuf::new();
+    let mut parts: VecDeque<OsString> = VecDeque::new();
+    let push_front = |parts: &mut VecDeque<OsString>, p: &std::path::Path, out: &mut PathBuf| {
+        let mut front = Vec::new();
+        for c in p.components() {
+            match c {
+                Component::Prefix(x) => {
+                    *out = PathBuf::from(x.as_os_str());
+                    front.clear();
+                }
+                Component::RootDir => {
+                    out.push(std::path::MAIN_SEPARATOR_STR);
+                    front.clear();
+                }
+                Component::CurDir => {}
+                Component::ParentDir => front.push(OsString::from("..")),
+                Component::Normal(n) => front.push(n.to_owned()),
+            }
+        }
+        for f in front.into_iter().rev() {
+            parts.push_front(f);
+        }
+    };
+    push_front(&mut parts, path, &mut out);
+    let mut hops = 0;
+    while let Some(part) = parts.pop_front() {
+        if part == ".." {
+            out.pop();
+            continue;
+        }
+        let next = out.join(&part);
+        match std::fs::symlink_metadata(&next) {
+            Ok(m) if m.file_type().is_symlink() => {
+                hops += 1;
+                if hops > 40 {
+                    return None;
+                }
+                let target = std::fs::read_link(&next).ok()?;
+                // A relative target is taken from the link's folder (`out`); an
+                // absolute one starts over from its root.
+                push_front(&mut parts, &target, &mut out);
+            }
+            _ => out = next,
+        }
+    }
+    Some(out)
 }
 
 /// The pre-run checks member of a setup's answer: its warnings and validation, or
@@ -721,10 +770,40 @@ mod tests {
         assert!(!inside_roots(&out, &roots));
         assert!(!inside_roots(&root.join("sets/../../out"), &roots), "no ..");
         assert!(!inside_roots(&link.join("x"), &roots), "a symlink out");
+        // A dangling link out: a save through it would create the outside file.
+        let dangling = root.join("x.json");
+        let _ = std::fs::remove_file(&dangling);
+        std::os::unix::fs::symlink(out.join("new.json"), &dangling).unwrap();
+        assert!(!inside_roots(&dangling, &roots), "a dangling symlink out");
+        // A relative link that stays inside, and a loop.
+        let inner = root.join("inner");
+        let _ = std::fs::remove_file(&inner);
+        std::os::unix::fs::symlink("sets", &inner).unwrap();
+        assert!(inside_roots(&inner.join("y.json"), &roots), "a link inside");
+        let (l1, l2) = (root.join("l1"), root.join("l2"));
+        let _ = std::fs::remove_file(&l1);
+        let _ = std::fs::remove_file(&l2);
+        std::os::unix::fs::symlink(&l2, &l1).unwrap();
+        std::os::unix::fs::symlink(&l1, &l2).unwrap();
+        assert!(!inside_roots(&l1, &roots), "a loop");
+        // The same root named through a symlink to its folder (as /var is to
+        // /private/var on macOS): the answers do not change.
+        let via = base.with_extension("via");
+        let _ = std::fs::remove_file(&via);
+        std::os::unix::fs::symlink(&base, &via).unwrap();
+        let roots = [via.join("root")];
+        assert!(inside_roots(&via.join("root/sets/new.json"), &roots));
+        assert!(inside_roots(&root.join("sets/new.json"), &roots));
         assert!(
-            !inside_roots(std::path::Path::new("sets/x"), &roots),
-            "relative"
+            !inside_roots(&via.join("root/link/x"), &roots),
+            "a symlink out"
         );
+        assert!(
+            !inside_roots(&via.join("root/x.json"), &roots),
+            "a dangling one"
+        );
+        assert!(!inside_roots(&via.join("out/x"), &roots));
+        std::fs::remove_file(&via).unwrap();
         std::fs::remove_dir_all(&base).unwrap();
     }
 }
