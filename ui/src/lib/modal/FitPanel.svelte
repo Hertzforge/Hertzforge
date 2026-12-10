@@ -240,7 +240,8 @@
 		<!-- one line that is always there, so what it says never moves the plot -->
 		<div class="status">
 			{#if fit.error}<p class="error" role="alert" data-testid="fit-error">{fit.error}</p>
-			{:else if fit.busy}<p class="muted" role="status">{fit.busy}.</p>{/if}
+			{:else if fit.busy}<p class="muted" role="status">{fit.busy}.</p>
+			{:else if s.drive_points?.length}<p class="caution" role="status" data-testid="fit-drive-points" title={s.drive_points.join('. ')}>{s.drive_points.join('. ')}</p>{/if}
 		</div>
 
 		<div class="plot">
@@ -389,6 +390,10 @@
 		overflow: hidden;
 	}
 
+	.status .caution {
+		color: var(--amber-1);
+	}
+
 	.status p {
 		margin: 0;
 		white-space: nowrap;
@@ -507,7 +512,7 @@
 
 	.cell[aria-invalid='true'],
 	.note {
-		color: var(--amber-);
+		color: var(--amber-1);
 	}
 
 	.note {

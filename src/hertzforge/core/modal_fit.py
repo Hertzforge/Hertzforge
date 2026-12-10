@@ -75,7 +75,7 @@ pole, was inspired by SMAC; its computations are not the ones here.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -84,7 +84,7 @@ if TYPE_CHECKING:                                    # pragma: no cover
     from .data import Frf
 
 from ..units import UNKNOWN
-from .data import channel_quantities
+from .data import _dof_sign, channel_quantities, drive_point_records
 from .half_power import HALF_POWER, HalfPower, crossings, read_half_power
 from .reciprocal_shapes import reciprocal_fit
 from .shapes import ShapeSet, _split_sign
@@ -132,6 +132,130 @@ def quadrature(values: Any, power: int) -> np.ndarray:
     part of each mode in the part left out."""
     values = np.asarray(values)
     return values.real if power == 1 else values.imag
+
+
+#: how far a drive point's peak stands over the median around it before its sign is read: noise
+#: alone reaches this at fewer than one line in ten million
+_CLEAR_PEAK = 5.0
+
+#: how far the magnitude falls between two peaks for both to count
+_APART = 2.0
+
+#: how much of a peak is quadrature before its sign is read: within 45 degrees of it
+_IN_QUADRATURE = np.sqrt(0.5)
+
+#: the share of a mode's largest response a drive point must have before its sign is read,
+#: since nearer a node the sign is the noise's
+_OFF_NODE = 0.1
+
+
+@dataclass(frozen=True)
+class DrivePointSign:
+    """How often one drive point is negative, which a force and the motion it drives at one
+    point and in one direction cannot be.
+
+    Parameters
+    ----------
+    name : str
+        The drive point.
+    negative, judged : int
+        At how many places it is negative, of how many its sign could be read at.
+    places : str
+        What was read: 'peaks' of the FRF, or 'modes' of a fit.
+    assumed : bool
+        Whether the record does not say what it measures, so it was read as acceleration per
+        force.
+    """
+
+    name: str
+    negative: int
+    judged: int
+    places: str = 'peaks'
+    assumed: bool = False
+
+    @property
+    def reversed(self) -> bool:
+        """Whether it is negative at more than half of them, as a sensor turned around makes
+        it."""
+        return 2 * self.negative > self.judged
+
+    @property
+    def count(self) -> str:
+        """'2 of 5 modes'."""
+        places = self.places.removesuffix('s') if self.judged == 1 else self.places
+        return f'{self.negative} of {self.judged} {places}'
+
+
+def drive_point_warnings(signs: Sequence[DrivePointSign]) -> list[str]:
+    """What the negative drive points among `signs` mean, a sentence for those that look
+    reversed and one for those negative at some places only; empty when none is negative."""
+    found = []
+    for turned, meaning in (
+            (True, ('the force gauge or accelerometer there is probably reversed, or a '
+                    'direction is written with the wrong sign')),
+            (False, ('a reversed sensor would turn most of them, so the drive point is '
+                     'probably near a node or in noise there'))):
+        these = [s for s in signs if s.negative and s.reversed == turned]
+        if not these:
+            continue
+        one = 's' if len(these) > 1 else ''
+        names = ', '.join(f'{s.name} ({s.count})' for s in these)
+        read = ' (read as acceleration per force, which the records do not say)' * any(
+            s.assumed for s in these)
+        found.append(f'Negative drive point{one} {names}: {meaning}{read}')
+    return found
+
+
+def _motion_per_force(frf: Frf, record: int) -> bool:
+    """Whether a record's sign at resonance is known: it measures a translation per force, or
+    does not say what it measures, which the fit reads as acceleration per force."""
+    dim = frf.known_dim(record)
+    motion, _, reference = dim.partition('/')
+    return dim == UNKNOWN or (motion in _POWERS and reference == 'force')
+
+
+def drive_point_signs(frf: Frf, records: Sequence[int] | None = None) -> list[DrivePointSign]:
+    """The sign of each drive-point FRF at its resonances.
+
+    Each mode of a drive point adds the square of its shape there, so at resonance the
+    quadrature part (`quadrature`) has one sign: positive for accelerance and mobility,
+    negative for receptance, in the directions the two DOFs are written with. A reversed force
+    gauge or accelerometer turns every one. The sign is read at each peak of the magnitude that
+    stands clear of the lines around it and lies within 45 degrees of quadrature. A drive point
+    with no such peak has 0 `judged`, and so has one that is not a translation per force.
+
+    Parameters
+    ----------
+    frf : Frf
+        The FRFs.
+    records : sequence of int, optional
+        The records to look among, every record when None.
+
+    Returns
+    -------
+    list of DrivePointSign
+        One per drive-point record, in the order given.
+    """
+    from scipy.signal import find_peaks
+
+    found = []
+    frequency = np.asarray(frf.abscissa)
+    for i in drive_point_records(frf, records):
+        values = np.asarray(frf.ordinate[i])
+        kept = np.isfinite(values) & (frequency > 0.0)
+        values = values[kept] * _dof_sign(frf.response_dof[i]) * _dof_sign(frf.reference_dof[i])
+        size, power = np.abs(values), measured_power(frf, [i])
+        part = quadrature(values, power) * (-1.0 if power == 0 else 1.0)
+        # a dip between two peaks, so noise on the top of one is not read as several
+        peaks = (find_peaks(np.log(np.maximum(size, 1e-300)), prominence=np.log(_APART))[0]
+                 if _motion_per_force(frf, i) else np.zeros(0, int))
+        clear = prominence(size, peaks, prominence_window(len(size))) >= np.log(_CLEAR_PEAK)
+        peaks = peaks[clear & (np.abs(part[peaks]) >= _IN_QUADRATURE * size[peaks])]
+        found.append(DrivePointSign(frf.record_label(i), int(np.sum(part[peaks] < 0.0)),
+                                    len(peaks), assumed=frf.known_dim(i) == UNKNOWN))
+    return found
+
+
 #: what a residue that means mass-normalized shapes has over a force
 _MOTIONS = (*_POWERS, 'angle', 'angular_velocity', 'angular_acceleration')
 
@@ -2505,6 +2629,37 @@ class ModalFitSession:
             unscaled=(False in per_force
                       or any(not mode.get('scaled', True) for mode in self.modes)),
             reference_only=self.coordinate[len(self.responses):] + adopted)
+
+    def drive_point_signs(self) -> list[DrivePointSign]:
+        """The sign of each drive point in the confirmed modes, one per reference also measured
+        as a response (`DrivePointSign`).
+
+        A mode's residue at a drive point is the square of its shape there (over its modal A,
+        for a complex mode), so it is never negative. The fit's shape is right either way, since
+        each reference keeps its own participation, but the set published from a reversed one is
+        not: one reference of several bends the shapes, and all of them turn every FRF the set
+        resynthesizes around. A mode whose drive point is near its node, under a tenth of its
+        largest response, is not counted, nor one whose participation was not fitted.
+        """
+        if not all(_motion_per_force(self.frf, i) for i in self.rows):
+            return []
+        assumed = any(self.frf.known_dim(i) == UNKNOWN for i in self.rows)
+        responses, found = len(self.responses), []
+        for k, dof in enumerate(self.references):
+            at = self.coordinate.index(dof)
+            if at >= responses:
+                continue
+            signs = []
+            for mode in self.modes:
+                shape = mode['shape'][:responses]
+                if ('participation' not in mode
+                        or abs(shape[at]) <= _OFF_NODE * np.abs(shape).max()):
+                    continue
+                residue = mode['participation'][k] * shape[at]
+                signs.append(np.real(residue * (mode['modal_a'] if self.complex_modes else 1.0)))
+            found.append(DrivePointSign(dof, int(np.sum(np.array(signs) < 0.0)), len(signs),
+                                        'modes', assumed))
+        return found
 
     def scale_references(self) -> list[str]:
         """The references a mode's scale can be taken from (`set_scale_from`): those also

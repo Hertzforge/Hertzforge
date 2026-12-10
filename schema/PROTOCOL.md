@@ -1387,7 +1387,9 @@ frequency order, damping a fraction of critical. `scale` is the reference the mo
 scale is taken from, or `""` where every record sets it; `scale_note` says why a mode given a
 reference was scaled by every record after all (that reference no longer gives it a scale, after
 `fit.refine`), or is `""`. `scale_references` lists the references a scale can come from, those
-also measured as responses, and is empty when fewer than two are. `mpc` is the modal phase collinearity of the complex
+also measured as responses, and is empty when fewer than two are. `drive_points` is a sentence
+for each thing wrong with the sign of the fit's drive points (a force gauge or accelerometer that
+looks reversed), empty when none is negative. `mpc` is the modal phase collinearity of the complex
 shape the mode was fitted from, the residual's at its line (`phase_collinearity`): 1 for a real
 normal mode, lower as its DOFs' phases spread, where a real-mode fit leaves part of the mode in the
 residual. It is null for a mode adopted from a set. `view` is a `spectrum` view, frames carrying its

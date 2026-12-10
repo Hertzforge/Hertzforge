@@ -1055,6 +1055,8 @@ export interface FitStateView {
 	half_power?: HalfPowerReading;
 	/** The references a mode's scale can be taken from; empty when fewer than two have a drive point. */
 	scale_references?: string[];
+	/** What is wrong with the sign of the fit's drive points, a sentence each; empty when none is negative. */
+	drive_points?: string[];
 }
 
 /** Q read off the half-power width of the residual CMIF peak; null where it could not be read. */

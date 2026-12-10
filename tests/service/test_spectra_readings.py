@@ -306,8 +306,9 @@ def test_one_frf_s_cmif_is_its_magnitude(modal_project, validate):
 
 
 def test_the_drive_points_are_the_frfs_at_their_own_reference(modal_project, validate):
-    (view,) = run(modal_project, 'project.drive_points', data='Time History Hv FRFs')
-    wire_views([view], validate)
+    view, sign = run(modal_project, 'project.drive_points', data='Time History Hv FRFs')
+    wire_views([view, sign], validate)
+    assert list(rows(sign)) == ['101Z+/101Z+', '1310Z+/1310Z+']
     assert [s['name'] for s in view['series']] == ['101Z+/101Z+', '1310Z+/1310Z+']
     with pytest.raises(ProtocolError, match='no references'):
         run(modal_project, 'project.drive_points', data='Time History PSDs')
@@ -322,9 +323,30 @@ def test_a_drive_point_measured_opposite_its_force_is_a_drive_point():
                             response_dof=['206X-', '207X+', '207Y+', '206RX+'],
                             reference_dof=['206X+', '206X+', '207Y-', '206X+'],
                             ordinate_dim='acceleration/force'))
-    (view,) = run(project, 'project.drive_points', data='FRFs')
+    view, sign = run(project, 'project.drive_points', data='FRFs')
     assert [s['name'] for s in view['series']] == ['206X-/206X+', '207Y+/207Y-']
     assert view['title'].endswith('2 of 4 records')
+    # flat lines have no resonance, so neither is called positive
+    assert {row['value'] for row in sign['rows']} == {'no clear resonance to read the sign at'}
+
+
+def test_a_negative_drive_point_is_said_where_the_drive_points_are_drawn(validate):
+    from hertzforge.service.show import show
+    state, _ = projects.import_file(None, {'path': str(PLATE / 'frfs.unv')})
+    project, frf = state.project, state.project['FRF']
+    drives = [i for i in range(frf.num_records) if frf.response_dof[i] == frf.reference_dof[i]]
+    (_view, sign) = run(project, 'project.drive_points', data='FRF')
+    assert {row['status'] for row in sign['rows']} == {'pass'}
+    assert 'egative' not in show(project, ['FRF'], {'FRF': drives}, None)['note']
+    turned = next(i for i in drives if frf.reference_dof[i] == '110Z+')
+    frf.ordinate[turned] = -frf.ordinate[turned]
+    view, sign = run(project, 'project.drive_points', data='FRF')
+    wire_views([view, sign], validate)
+    warned = [row for row in sign['rows'] if row['status'] == 'warn']
+    assert [row['label'] for row in warned] == ['110Z+/110Z+', 'Note']
+    for prefs in ({'flat': True}, {'flat': False}):
+        note = show(project, ['FRF'], {'FRF': drives}, None, prefs)['note']
+        assert note.startswith('Negative drive point 110Z+/110Z+ ('), note
 
 
 def test_drive_point_records_pairs_either_sign_and_reads_a_density_by_its_autospectra():
