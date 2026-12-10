@@ -948,6 +948,25 @@ def test_drive_points_picks_the_drive_point_records_and_asks_nothing(plate, vali
     assert drive['reason'] == 'It has no drive points among the records picked'
 
 
+def test_reciprocal_pairs_picks_the_pairs_and_draws_them(plate, validate):
+    # as Drive Points, it picks what it finds among the records picked, every record of an
+    # object picked whole; it also shows, so the pairs are drawn as they are picked
+    from hertzforge.core.data import reciprocal_pairs
+
+    name = named(plate, 'frf')
+    frf = plate.project[name]
+    found = sorted(r for a, b, _sign in reciprocal_pairs(frf) for r in (a, b))
+    assert 0 < len(found) < int(frf.num_records)
+    current = column(table(plate, name, validate=validate), 'frf')
+    pairs = next(r for r in current['rows'] if r['id'] == 'project.reciprocal_pairs')
+    assert pairs['ready'] and pairs['picks'] == {name: found} and pairs['shows']
+    others = [r for r in range(int(frf.num_records)) if r not in found]
+    none = column(table(plate, name, records={name: [found[0], *others[:2]]}), 'frf')
+    pairs = next(r for r in none['rows'] if r['id'] == 'project.reciprocal_pairs')
+    assert not pairs['ready'] and 'picks' not in pairs
+    assert pairs['reason'] == 'It has no reciprocal pairs among the records picked'
+
+
 def test_drive_points_of_a_density_with_no_references_says_why(plate):
     f = np.arange(0.0, 100.0, 5.0)
     plate.project.add('Autos', Psd(f, np.ones((2, len(f))), response_dof=['1X+', '2X+'],

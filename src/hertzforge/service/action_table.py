@@ -107,6 +107,7 @@ LIVE = frozenset({'project.set_averaging', 'project.set_projection',
 #: since running them changes nothing. Live rows that carry `shows`
 SHOWN_LIVE = frozenset({'project.wavelet', 'project.color_element_shapes',
                         'project.play_element_shapes', 'project.shocks', 'project.cmif',
+                        'project.reciprocal_pairs',
                         # a comparison's Scores: it keeps a window only when it is changed
                         'project.set_time_comparison_window'})
 #: forms that open as their object is picked alone, beside the views it draws, so the settings
@@ -1007,6 +1008,18 @@ def _current(project: Any, chosen: list[Chosen], records: dict[str, list[int]],
                 rows.append(_op_row(op, f'It has no {what}{among}', fill=fill))
                 continue
             more['picks'] = {fill['data']: found}
+        if op.id == 'project.reciprocal_pairs':
+            # it picks the pairs in the tree, as Drive Points does, and draws them a pair to a
+            # color, so a shape set picked next resynthesizes those records alone
+            from hertzforge.core.data import reciprocal_pairs
+
+            picked = records.get(fill['frf']) or None
+            found = reciprocal_pairs(project[fill['frf']], picked)
+            if not found:
+                among = ' among the records picked' if picked else ''
+                rows.append(_op_row(op, f'It has no reciprocal pairs{among}', fill=fill))
+                continue
+            more['picks'] = {fill['frf']: sorted(r for a, b, _sign in found for r in (a, b))}
         if op.id in LIVE or op.id in SHOWN_LIVE:
             more['live'] = True
         if op.id in SHOWN_LIVE:
