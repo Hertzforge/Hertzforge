@@ -172,6 +172,18 @@ fn walk_away() -> Value {
     json!({"to": AGENT, "level": 3, "scope": "series", "walk_away": true})
 }
 
+/// The secrets file as `add-notify` leaves it (mode 0600, this account's), written
+/// here because only the admin command's own writer may write it in the service.
+fn put_secrets(paths: &SeatPaths, secrets: Value) {
+    let f = paths.notify_secrets();
+    std::fs::write(&f, serde_json::to_vec_pretty(&secrets).unwrap()).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+}
+
 /// Wait until `live` holds what the admin command wrote.
 fn reread(paths: &SeatPaths, live: &SeatLive) {
     live.set(SeatSummary::of(seat::read(paths)));
@@ -357,12 +369,7 @@ async fn a_run_end_reaches_the_webhook_and_its_secret_reaches_no_run_file() {
     };
     let paths = SeatPaths::for_tests(&dir);
     let (hook, mut posted) = webhook(200).await;
-    seat_admin::write_secrets(
-        &paths,
-        &serde_json::from_value(json!({"lab": {"url": format!("http://{hook}/hook/{TOKEN}")}}))
-            .unwrap(),
-    )
-    .unwrap();
+    put_secrets(&paths, json!({"lab": {"url": format!("http://{hook}/hook/{TOKEN}")}}));
     let live = SeatLive::new();
     live.set(SeatSummary {
         enabled: true,
@@ -445,11 +452,7 @@ async fn the_queue_never_waits_for_a_channel() {
             held.push(s);
         }
     });
-    seat_admin::write_secrets(
-        &paths,
-        &serde_json::from_value(json!({"slow": {"url": format!("http://{hang}/")}})).unwrap(),
-    )
-    .unwrap();
+    put_secrets(&paths, json!({"slow": {"url": format!("http://{hang}/")}}));
     let live = SeatLive::new();
     live.set(SeatSummary {
         enabled: true,
