@@ -251,15 +251,16 @@ async fn main() {
     };
     options.record.seat = Some(seat.clone());
     let service = server::Service::with_options(options);
-    match AnalysisRecipes::new(&args.analysis) {
-        Ok(p) => service.set_confirm_provider(std::sync::Arc::new(p)),
+    let confirm = match AnalysisRecipes::new(&args.analysis) {
+        Ok(p) => std::sync::Arc::new(p),
         Err(e) => {
             say(&format!("sds-control: --analysis {e}"));
             std::process::exit(2);
         }
-    }
-    // The station's instruments, from the list in its data folder (none without one).
-    match service.start_instruments() {
+    };
+    // The confirm provider, then the station's instruments, from the list in its
+    // data folder (none without one); both stay set.
+    match service.start_sequence_providers(confirm) {
         Ok(0) => {}
         Ok(n) => say(&format!("sds-control: {n} instrument(s) started")),
         Err(e) => say(&format!("sds-control: instruments: {e}")),
