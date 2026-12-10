@@ -177,18 +177,39 @@ def _missing_pairs(responses: list[str], references: list[str],
             'every response against every reference, so pick records that fill that table')
 
 
+def _named_modes(shapes: ShapeSet, bad: np.ndarray, value: str) -> str:
+    """The modes `bad` marks, by frequency with their `value`, so the one to
+    remove or refit can be found in a set of many. A frequency, not a mode
+    number: the set may be a subset of the one in the tree."""
+    found = np.flatnonzero(bad)
+    named = [f'{shapes.frequency[m]:.4g} Hz ({value} {_mass_text(shapes.modal_mass[m])})'
+             for m in found[:3]]
+    more = f', and {len(found) - 3} more' if len(found) > 3 else ''
+    return ', '.join(named) + more
+
+
+def _mass_text(mass: complex) -> str:
+    mass = complex(mass)
+    return f'{mass:.4g}' if mass.imag else f'{mass.real:.4g}'
+
+
 def _adoption_refusal(shapes: ShapeSet) -> str:
-    """Why a fit cannot hold this set's modes as they are, or ''."""
+    """Why a fit cannot hold this set's modes as they are, or '', naming the
+    modes that stand in the way."""
+    mass = np.asarray(shapes.modal_mass)
     if shapes.is_complex:
-        modal_a = np.asarray(shapes.modal_mass)
-        if not np.all(np.isfinite(modal_a)) or np.any(modal_a == 0.0):
-            return 'its modal A is not finite and nonzero for every mode, as a complex fit needs'
+        bad = ~np.isfinite(mass) | (mass == 0.0)
+        if bad.any():
+            return ('its modal A is not finite and nonzero for every mode, as a complex fit '
+                    f'needs: {_named_modes(shapes, bad, "modal A")}')
         if np.any(np.asarray(shapes.frequency) == 0.0):
             return ('it holds a complex mode at 0 Hz, which has no pole pair for a complex fit '
                     'to hold')
         return ''
-    if np.iscomplexobj(shapes.modal_mass) or not np.all(shapes.modal_mass > 0.0):
-        return 'its modal masses are not all real and positive, as a fit\'s scaling needs'
+    bad = (mass.imag != 0.0) | ~(mass.real > 0.0)
+    if bad.any():
+        return ('its modal masses are not all real and positive, as a fit\'s scaling needs: '
+                f'{_named_modes(shapes, bad, "modal mass")}')
     return ''
 
 

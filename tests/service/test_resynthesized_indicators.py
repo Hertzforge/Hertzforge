@@ -207,3 +207,34 @@ def test_fitted_to_the_frfs_with_no_set_is_refused():
     assert _run(state, blank)['title'].startswith('CMIF of FRF: ')
     with pytest.raises(ProtocolError, match='shape set'):
         _run(state, blank, resynthesis='fitted')
+
+
+@pytest.mark.parametrize('indicator', ['cmif', 'qmif'])
+@pytest.mark.parametrize(('mass', 'said'), [(-1.0, '-1'), (0.0, '0'), (1.0 + 0.5j, '1+0.5j')])
+def test_a_mode_whose_modal_mass_a_fit_cannot_scale_by_is_named(indicator, mass, said):
+    # an imported set may carry one mode with a negative modal mass (a residue of the wrong
+    # sign, as a computational mode of the fit it came from has); the refusal names that mode
+    # by its frequency and mass, since the set in the tree may hold dozens
+    truth, frf = _plant()
+    masses = np.ones(truth.num_shapes, dtype=complex)
+    masses[2] = mass
+    shapes = ShapeSet(truth.frequency, truth.damping, truth.coordinate, truth.shape_matrix,
+                      modal_mass=masses)
+    state = _state(frf, shapes)
+    named = f'{truth.frequency[2]:.4g} Hz (modal mass {said})'
+    with pytest.raises(ProtocolError) as refusal:
+        _run(state, _row(state), indicator=indicator)
+    message = str(refusal.value)
+    assert named in message, message
+    others = [f'{f:.4g} Hz' for k, f in enumerate(truth.frequency) if k != 2]
+    assert not any(other in message for other in others), message
+
+
+def test_past_three_bad_modes_the_rest_are_counted():
+    truth, frf = _plant()
+    assert truth.num_shapes >= 5
+    shapes = ShapeSet(truth.frequency, truth.damping, truth.coordinate, truth.shape_matrix,
+                      modal_mass=-np.ones(truth.num_shapes))
+    state = _state(frf, shapes)
+    with pytest.raises(ProtocolError, match=f', and {truth.num_shapes - 3} more$'):
+        _run(state, _row(state))

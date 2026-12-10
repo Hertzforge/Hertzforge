@@ -387,8 +387,8 @@ def test_edit_fit_refuses_a_complex_set_with_no_modal_a_and_says_so_before_it_is
                            modal_mass=[2j, 0.0, 2j], mass_unit='kg')
     project = _project_of(H=_frf(), C=complex_set)
     row = _row_of(project, ['H', 'C'], 'self.edit_fit')
-    assert not row['ready'] and 'modal A' in row['reason']
-    with pytest.raises(ProtocolError, match='modal A'):
+    assert not row['ready'] and row['reason'].endswith(': 50 Hz (modal A 0)'), row['reason']
+    with pytest.raises(ProtocolError, match=r': 50 Hz \(modal A 0\)$'):
         fitting.start(project, {'frf': 'H', 'shapes': 'C'})
 
 
