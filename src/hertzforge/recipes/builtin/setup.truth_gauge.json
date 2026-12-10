@@ -35,6 +35,16 @@
    1.0
   ]
  },
+ "weakens": {
+  "reference": "either",
+  "low_hz": "either",
+  "high_hz": "either",
+  "segment_s": "either",
+  "max_seconds": "down"
+ },
+ "neutral": [
+  "gauge"
+ ],
  "operations": [
   {
    "op": "gauge_against_control",

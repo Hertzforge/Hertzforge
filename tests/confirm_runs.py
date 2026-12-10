@@ -25,7 +25,7 @@ RESONANCE_HZ, DAMPING, CROSS, NOISE = 300.0, 0.03, 0.05, 1e-3
 DRIVE_PER_G, CEILING_VRMS = 0.1, 2.0
 
 
-def rows(*, bias_v: float = 11.5) -> list[dict[str, Any]]:
+def rows(*, bias_v: float | None = 11.5) -> list[dict[str, Any]]:
     return [
         row(CONTROL, 'control', description='Control', control_group=0, interface='iepe',
             iepe_bias_v=bias_v, serial_number='A100', direction='Z+', node=101),
@@ -53,16 +53,20 @@ def teds(*, scale: dict[int, float] | None = None) -> dict[str, Any]:
 def low_level_run(folder: str, *, seed: int = 1, level_db: float = -12.0,
                   flip_gauge: bool = False, dead: int | None = None,
                   dropout: int | None = None, noisy: int | None = None,
-                  gauge_gain: float = 1.0, drive_gain: float = 1.0, bias_v: float = 11.5,
+                  gauge_gain: float = 1.0, drive_gain: float = 1.0, bias_v: float | None = 11.5,
                   with_teds: bool = True, teds_scale: dict[int, float] | None = None,
-                  seconds: float = 8.0, sysid_s: float = 0.0) -> str:
+                  seconds: float = 8.0, sysid_s: float = 0.0, hum: int | None = None,
+                  out_of_band: float = 0.0) -> str:
     """A low-level Random run as the simulator would record it, engaged from its first frame.
     `flip_gauge` flips the gauge's sign; `dead` leaves a channel reading a trace of noise;
     `dropout` holds a channel at 0 for a quarter second; `noisy` adds noise of 1 % of range;
     `gauge_gain` scales the gauge; `drive_gain` scales the drive (an amplifier that needs more);
     `bias_v` is the control's recorded IEPE bias; `with_teds` writes `teds.json`; `sysid_s`
     puts an identification of that long first, at the same level but driven ten times harder
-    (an unshaped drive), the loop engaged only after it."""
+    (an unshaped drive), the loop engaged only after it; `hum` leaves a channel floating,
+    reading only 60 Hz mains hum and a trace of noise; `out_of_band` adds that rms of noise
+    between 3 and 15 Hz, under the profile's band, to the control channel alone (the drive did
+    not make it)."""
     n = int(seconds * FS)
     rng = np.random.default_rng(seed)
     f = np.fft.rfftfreq(n, 1.0 / FS)
@@ -86,6 +90,16 @@ def low_level_run(folder: str, *, seed: int = 1, level_db: float = -12.0,
         inputs[:, order.index(dead)] = rng.normal(0.0, 1e-6, n)
     if noisy is not None:
         inputs[:, order.index(noisy)] += rng.normal(0.0, 0.5, n)
+    if hum is not None:
+        t = np.arange(n) / FS
+        inputs[:, order.index(hum)] = 0.02 * np.sin(2 * np.pi * 60.0 * t) \
+            + rng.normal(0.0, 1e-5, n)
+    if out_of_band:
+        extra = np.zeros(f.size, dtype=complex)
+        above = (f >= 3.0) & (f <= 15.0)
+        extra[above] = np.exp(1j * rng.uniform(0, 2 * np.pi, int(above.sum())))
+        noise = np.fft.irfft(extra, n)
+        inputs[:, order.index(CONTROL)] += noise * out_of_band / np.sqrt(np.mean(noise ** 2))
     if dropout is not None:
         at = n // 2
         inputs[at:at + int(FS / 4), order.index(dropout)] = 0.0

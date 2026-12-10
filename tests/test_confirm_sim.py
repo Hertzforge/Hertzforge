@@ -167,6 +167,12 @@ def test_confirmations_pass_and_an_undetermined_teds_stops_the_series(services):
         one = verdicts[recipe_id]
         assert one['passed'] is True and one['verdict']['verdict'] == 'pass', one
         assert one['verdict']['seal'] and one['verdict']['data']['source'] == 'SIM'
+    # every input responds coherently with the simulator's drive (the seal of each verdict
+    # was verified by the analysis service, or the step would have failed)
+    probe = verdicts['setup.low_level_probe']['verdict']
+    coherent = [c for c in probe['checks'] if c['criterion'] == 'coherent_response']
+    assert coherent and all(c['result'] == 'pass' for c in coherent)
+    assert probe['facts'][0]['coherence_against'] == 'drive'
     teds = verdicts['setup.teds']
     assert teds['passed'] is False and teds['verdict']['verdict'] == 'not_judged'
     new = [p for p in _folders(data) if p not in before]

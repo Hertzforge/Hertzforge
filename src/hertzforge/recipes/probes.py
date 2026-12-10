@@ -91,10 +91,33 @@ def _iepe(row: Mapping[str, Any]) -> float | None:
     return None
 
 
+def _drive_alongside(data: RunData) -> np.ndarray | None:
+    """The run's first drive over the frames of its input samples, or None when the run has
+    no drive stream covering them."""
+    drives = data.run.streams.get('drives')
+    if drives is None or not drives.channels:
+        return None
+    parts = [block for _first, block in drives.blocks(1 << 16)]
+    if not parts:
+        return None
+    drive = np.concatenate(parts).astype(np.float64)
+    description = drives.description if isinstance(drives.description, dict) else {}
+    first = description.get('first_station_frame')
+    at = data.first_frame - (int(first) if isinstance(first, int) else 0)
+    n = data.samples.shape[0]
+    if at < 0 or at + n > drive.shape[0]:
+        return None
+    return drive[at:at + n, 0] if drive.ndim == 2 else drive[at:at + n]
+
+
 def probe_channels(data: RunData, params: Mapping[str, Any],
                    inputs: Mapping[str, RunData]) -> Measured:
-    """The low-level probe, one row per input (group `input`): `iepe_bias_v` on an IEPE row
-    whose bias the run folder's table records; `noise_of_range`, the rms of the noise band's
+    """The low-level probe, one row per input (group `input`): `recorded_iepe_bias_v`, the IEPE
+    bias the run folder's table records for an IEPE row (what the table says, not a measured
+    bias; an IEPE row whose table records none says so and is not checked); `drive_coherence`,
+    the mean coherence over the test band between the row and the drive (the control channel
+    where the run has no drive stream), so a floating input that picks up hum or noise is no
+    response; `noise_of_range`, the rms of the noise band's
     density carried across the test band, over the row's range; `response_db`, the test band's
     mean density over the noise band's; and `dropouts`, the stream's gaps plus, on the row,
     samples that are not numbers and runs of at least `stuck_frames` samples at one value."""
@@ -117,6 +140,13 @@ def probe_channels(data: RunData, params: Mapping[str, Any],
                          f'at {f[1] - f[0]:g} Hz a line')
     rows_by_index = {int(r['index']): r for r in data.run.rows
                      if isinstance(r, dict) and 'index' in r}
+    clean = np.where(finite, data.samples, 0.0)
+    against = _drive_alongside(data)
+    against_name = 'drive'
+    if against is None:
+        against = clean[:, _reference(data, 0).column]
+        against_name = 'control channel'
+    against = np.where(np.isfinite(against), against, 0.0)
     rows = []
     without_bias = []
     for c in data.channels:
@@ -124,9 +154,14 @@ def probe_channels(data: RunData, params: Mapping[str, Any],
         row = Row(c.index, c.label, 'input')
         bias = _iepe(table_row)
         if bias is not None:
-            row.measures['iepe_bias_v'] = bias
+            row.measures['recorded_iepe_bias_v'] = bias
         elif table_row.get('interface') == 'iepe':
             without_bias.append(c.index)
+            row.why['recorded_iepe_bias_v'] = ('the table records no IEPE bias for this IEPE '
+                                               'channel, so its bias is not checked')
+        fc, coh = signal.coherence(against, clean[:, c.column], fs=data.rate, nperseg=nper)
+        lines = (fc >= low) & (fc <= high)
+        row.measures['drive_coherence'] = float(np.mean(np.nan_to_num(coh[lines])))
         x = data.samples[:, c.column]
         bad = int((~finite[:, c.column]).sum())
         runs, longest = _stuck_runs(x[finite[:, c.column]], least)
@@ -145,7 +180,7 @@ def probe_channels(data: RunData, params: Mapping[str, Any],
         rows.append(row)
     facts: dict[str, Any] = {'band_hz': [low, high], 'noise_band_hz': [noise_low, noise_high],
                              'segment_frames': nper, 'stuck_frames': least,
-                             'stream_gaps': gap_count}
+                             'stream_gaps': gap_count, 'coherence_against': against_name}
     if without_bias:
         facts['iepe_rows_without_bias'] = without_bias
     return Measured(rows, facts)
@@ -290,14 +325,21 @@ def _engaged_frame(data: RunData, state: str) -> int | None:
 def drive_projection(data: RunData, params: Mapping[str, Any],
                      inputs: Mapping[str, RunData]) -> Measured:
     """The amplifier's projection: from the log entry that moves the run into `after_state`
-    on, the run is cut into blocks of `block_s`; a block whose control rms stands within
+    on, the run is cut into blocks of `block_s`. The control's rms in a block is taken over the
+    profile's band only, so content outside it (which the profile does not ask for, and the
+    drive did not make) cannot shrink the gain. A block whose in-band control rms stands within
     `levels_db` of the profile's full-level rms is a low-level block, and in each such block
-    each drive's rms over the control's is its gain. The drive at `full_level_db` is the median
-    gain times the full-level rms scaled to that level. One row per drive (group `drive`):
-    `projected_vrms`, and `headroom_db`, 20 log10 of the ceiling over the projection. The ceiling
-    is the setup's own `control.drive_ceiling_vrms`; no parameter raises it."""
-    full, _low, _high = profile_rms(_profile(data))
+    each drive's whole rms over the control's in-band rms is its gain. The drive at
+    `full_level_db` is the median gain times the full-level rms scaled to that level. One row
+    per drive (group `drive`): `projected_vrms`, and `headroom_db`, 20 log10 of the ceiling over
+    the projection less `nonlinearity_margin_db`, the margin kept for an amplifier and shaker
+    that do not scale linearly up to full level. The ceiling is the setup's own
+    `control.drive_ceiling_vrms`; no parameter raises it."""
+    full, band_low, band_high = profile_rms(_profile(data))
     level = _number(params, 'full_level_db')
+    margin = _number(params, 'nonlinearity_margin_db')
+    if margin < 0:
+        raise CheckError('parameter \'nonlinearity_margin_db\' is at least 0')
     ceiling = _ceiling(data)
     ref = _reference(data, int(params.get('reference') or 0))
     span = params.get('levels_db')
@@ -323,10 +365,17 @@ def drive_projection(data: RunData, params: Mapping[str, Any],
     n = max(16, round(_number(params, 'block_s') * data.rate))
     x = data.samples[:, ref.column]
     start = max(first - data.first_frame, 0)
+    lines = np.fft.rfftfreq(n, 1.0 / data.rate)
+    in_band = (lines >= band_low) & (lines <= band_high)
     gains: list[np.ndarray] = []
     levels = []
     for at in range(start, x.shape[0] - n + 1, n):
-        control = math.sqrt(float(np.mean(x[at:at + n] ** 2)))
+        spectrum = np.fft.rfft(x[at:at + n])
+        # Parseval: the block's mean square carried by the profile's band alone (the lines
+        # other than 0 and Nyquist count twice in a one-sided spectrum)
+        weight = np.where((lines > 0) & (lines < data.rate / 2.0), 2.0, 1.0)
+        power = float(np.sum(weight[in_band] * np.abs(spectrum[in_band]) ** 2)) / n ** 2
+        control = math.sqrt(power)
         if control <= 0:
             continue
         level_db = 20.0 * math.log10(control / full)
@@ -353,12 +402,14 @@ def drive_projection(data: RunData, params: Mapping[str, Any],
                   data={'gain_v_per_unit': float(gain[k]), 'ceiling_vrms': ceiling})
         row.measures['projected_vrms'] = projected
         if projected > 0:
-            row.measures['headroom_db'] = 20.0 * math.log10(ceiling / projected)
+            row.measures['headroom_db'] = 20.0 * math.log10(ceiling / projected) - margin
         else:
             row.why['headroom_db'] = 'the drive read nothing in the low-level blocks'
         rows.append(row)
     return Measured(rows, {'reference_channel': ref.index, 'full_level_rms': full,
                            'full_level_db': level, 'ceiling_vrms': ceiling,
+                           'nonlinearity_margin_db': margin, 'control_band_hz': [band_low,
+                                                                                band_high],
                            'after_state': state, 'block_frames': n, 'blocks': len(gains),
                            'levels_db_measured': [min(levels), max(levels)]})
 

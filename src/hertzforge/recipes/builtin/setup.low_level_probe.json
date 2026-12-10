@@ -3,7 +3,7 @@
  "id": "setup.low_level_probe",
  "version": 1,
  "title": "Low-level probe",
- "summary": "Every input of a low-level run: its IEPE bias where the run folder records one, its noise floor outside the test band, no dropouts, and a response in the test band that stands clear of its noise.",
+ "summary": "Every input of a low-level run: the IEPE bias its channel table records, against the sensor's window (a recorded value, not a measured one; not checked where none is recorded), its noise floor outside the test band, no dropouts, a response in the test band that stands clear of its noise, and that response coherent with the drive, so a floating input picking up hum is no response.",
  "status": "ready",
  "inputs": [
   {
@@ -21,20 +21,17 @@
   ],
   "segment_s": 0.5,
   "stuck_frames": 64,
-  "bias_range_v": [
+  "recorded_bias_range_v": [
    8.0,
    16.0
   ],
   "noise_max": 0.001,
   "response_min_db": 10.0,
+  "coherence_min": 0.5,
   "dropouts_max": 0,
   "max_seconds": 120.0
  },
  "ranges": {
-  "bias_range_v": [
-   0.0,
-   30.0
-  ],
   "noise_max": [
    0.0,
    0.01
@@ -46,7 +43,23 @@
   "stuck_frames": [
    16,
    4096
+  ],
+  "recorded_bias_range_v": [
+   0.0,
+   30.0
+  ],
+  "coherence_min": [
+   0.1,
+   1.0
   ]
+ },
+ "weakens": {
+  "low_hz": "either",
+  "high_hz": "either",
+  "noise_band_hz": "either",
+  "segment_s": "either",
+  "stuck_frames": "up",
+  "max_seconds": "down"
  },
  "operations": [
   {
@@ -62,15 +75,15 @@
  ],
  "criteria": [
   {
-   "id": "iepe_bias",
-   "measure": "iepe_bias_v",
+   "id": "recorded_iepe_bias",
+   "measure": "recorded_iepe_bias_v",
    "test": "within",
-   "limit": "$bias_range_v",
+   "limit": "$recorded_bias_range_v",
    "applies_to": [
     "input"
    ],
    "optional": true,
-   "text": "An IEPE input whose bias the run folder records sits inside the sensor's bias window (an open sensor reads near the supply, a short near 0)."
+   "text": "The IEPE bias the channel table records for an IEPE input sits inside the sensor's bias window. It is the table's recorded value, not a measurement; an IEPE input whose table records none is listed as not checked."
   },
   {
    "id": "noise_floor",
@@ -101,6 +114,16 @@
     "input"
    ],
    "text": "Every input responds: the test band stands at least this far above its noise."
+  },
+  {
+   "id": "coherent_response",
+   "measure": "drive_coherence",
+   "test": "at_least",
+   "limit": "$coherence_min",
+   "applies_to": [
+    "input"
+   ],
+   "text": "Every input's response is coherent with the drive (the control channel where the run has none) across the test band: a dead or floating input that picks up hum or noise is not."
   }
  ]
 }

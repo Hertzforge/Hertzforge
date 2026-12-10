@@ -25,6 +25,13 @@
   "cross_axis_max": 0.3,
   "max_seconds": 120.0
  },
+ "weakens": {
+  "low_hz": "either",
+  "high_hz": "either",
+  "reference": "either",
+  "segment_s": "either",
+  "max_seconds": "down"
+ },
  "operations": [
   {
    "op": "transfer_to_reference",
